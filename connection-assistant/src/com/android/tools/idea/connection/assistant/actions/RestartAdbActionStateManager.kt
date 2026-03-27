@@ -26,8 +26,8 @@ import com.android.tools.idea.assistant.AssistActionState
 import com.android.tools.idea.assistant.AssistActionStateManager
 import com.android.tools.idea.assistant.datamodel.ActionData
 import com.android.tools.idea.assistant.datamodel.DefaultActionState
+import com.android.tools.idea.assistant.view.HtmlPane
 import com.android.tools.idea.assistant.view.StatefulButtonMessage
-import com.android.tools.idea.assistant.view.UIUtils
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.utils.HtmlBuilder
 import com.google.common.util.concurrent.FutureCallback
@@ -219,11 +219,7 @@ class RestartAdbActionStateManager : AssistActionStateManager() {
     } else {
       val title =
         HtmlBuilder()
-          .addHtml(
-            "<span style=\"color: ${UIUtils.getCssColor(UIUtils.getSuccessColor())};\">" +
-              AndroidBundle.message("connection.assistant.adb.devices") +
-              "</span>"
-          )
+          .addHtml("<span class=\"${HtmlPane.SUCCESS_CLASS}\">" + AndroidBundle.message("connection.assistant.adb.devices") + "</span>")
           .html
 
       val htmlBodyBuilder = HtmlBuilder()

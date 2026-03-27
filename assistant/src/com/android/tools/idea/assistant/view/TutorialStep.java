@@ -47,6 +47,7 @@ import com.intellij.ui.components.panels.HorizontalLayout;
 import com.intellij.ui.scale.JBUIScale;
 import com.intellij.util.ui.JBEmptyBorder;
 import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -76,7 +77,6 @@ import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.ImageIcon;
-import javax.swing.JEditorPane;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollBar;
@@ -154,7 +154,11 @@ public class TutorialStep extends JPanel {
       switch (element.getType()) {
         case SECTION:
           // TODO: Make a custom inner class to handle this.
-          JEditorPane section = new JEditorPane() {
+          String content = element.getSection();
+          if (myUseLocalHTMLPaths) {
+            content = UIUtils.addLocalHTMLPaths(myResourceClass, content);
+          }
+          HtmlPane section = new HtmlPane(content, () -> "") {
             // Set the section to be as small as possible: this will make long lines wrap properly instead of forcing the panel to extend
             // as long as the line. When a line can't be wrapped (e.g. a long word or an image), the horizontal scrollbar should appear.
             // Don't override the height. If this is done the scroll pane will change its height as needed when scrolling down and more
@@ -165,18 +169,8 @@ public class TutorialStep extends JPanel {
               return (new Dimension(1, (int)super.getPreferredSize().getHeight()));
             }
           };
-          final DefaultCaret caret = new DefaultCaret();
-          caret.setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
-          section.setCaret(caret);
-          section.setOpaque(false);
           section.setBorder(BorderFactory.createEmptyBorder());
           section.setDragEnabled(false);
-          String content = element.getSection();
-          if (myUseLocalHTMLPaths) {
-            content = UIUtils.addLocalHTMLPaths(myResourceClass, content);
-          }
-          // HACK ALERT: Without a margin on the outer html container, the contents are set to a height of zero on theme change.
-          UIUtils.setHtml(section, content, ".as-shim { margin-top: 1px; }");
           myContents.add(section);
           addedNewComponent = true;
           break;
@@ -287,10 +281,13 @@ public class TutorialStep extends JPanel {
    * Create and add the step label.
    */
   private void initLabel() {
-    JBLabel label = new JBLabel(myStep.getLabel());
-    Font font = label.getFont();
-    Font plainFont = new Font(font.getFontName(), Font.PLAIN, JBUIScale.scaleFontSize(18));
-    label.setFont(plainFont);
+    JBLabel label = new JBLabel(myStep.getLabel()) {
+      @Override
+      public void updateUI() {
+        super.updateUI();
+        setFont(UIUtil.getLabelFont().deriveFont((float)JBUIScale.scaleFontSize(18)));
+      }
+    };
 
     GridBagConstraints c = new GridBagConstraints();
     c.gridx = 1;
@@ -325,23 +322,27 @@ public class TutorialStep extends JPanel {
    * display characteristics. It's unclear if a form can be leveraged for this.
    */
   private void initStepNumber() {
-    // Get standard label font.
-    Font font = new JLabel().getFont();
-    JTextPane stepNumber = new JTextPane();
+    JTextPane stepNumber = new JTextPane() {
+      @Override
+      public void updateUI() {
+        super.updateUI();
+        setFont(UIUtil.getLabelFont().deriveFont(Font.BOLD, (float)JBUIScale.scaleFontSize(11)));
+
+        // The circle must be scaled with the font, otherwise the number is cut off.
+        Dimension size = JBUI.size(21, 21);
+        setSize(size);
+        setPreferredSize(size);
+        setMinimumSize(size);
+        setMaximumSize(size);
+      }
+    };
     DefaultCaret ct = (DefaultCaret) stepNumber.getCaret();
     ct.setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
     stepNumber.setEditable(false);
     stepNumber.setText(String.valueOf(myIndex + 1));
-    Font boldFont = new Font(font.getFontName(), Font.BOLD, JBUIScale.scaleFontSize(11));
-    stepNumber.setFont(boldFont);
     stepNumber.setOpaque(false);
     stepNumber.setForeground(NUMBER_COLOR);
     stepNumber.setBorder(new NumberBorder());
-    Dimension size = JBUI.size(21, 21);
-    stepNumber.setSize(size);
-    stepNumber.setPreferredSize(size);
-    stepNumber.setMinimumSize(size);
-    stepNumber.setMaximumSize(size);
 
     StyledDocument doc = stepNumber.getStyledDocument();
     SimpleAttributeSet center = new SimpleAttributeSet();
@@ -469,6 +470,9 @@ public class TutorialStep extends JPanel {
     // so we cache the value (which should be the same across instantiations) each time the scrollpane is created.
     private int myScrollBarHeight = 0;
 
+    // This is false when updateUI() is called from the super constructor.
+    private boolean myInitialized;
+
     private CodePane(@NotNull StepElementData element) {
       // Default to JAVA rather than PLAIN_TEXT display for better support for quoted strings and properties.
       super(element.getCode() != null ? element.getCode() : "", myProject,
@@ -476,20 +480,47 @@ public class TutorialStep extends JPanel {
       // Tell the editor that it's a multiline editor, defaults to false and can't be overridden in ctor unless passing in a document
       // instead of text as first argument.
       setOneLineMode(false);
+      getDocument().setReadOnly(true);
+      updateFontAndSize();
+      myInitialized = true;
+    }
+
+    @Override
+    public void updateUI() {
+      super.updateUI();
+      if (myInitialized) {
+        updateFontAndSize();
+      }
+    }
+
+    private void updateFontAndSize() {
       // NOTE: Monospace must be used or the preferred width will be inaccurate (most likely due to line length calculations based on the
       // width of a sample character.
       setFont(new Font(Font.MONOSPACED, Font.PLAIN, JBUIScale.scaleFontSize(11)));
+
+      // Clear the size computed for the previous font.
+      setPreferredSize(null);
       ensureWillComputePreferredSize();
-      getDocument().setReadOnly(true);
 
       // NO-OP to ensure that the editor is created, which has the side effect of instantiating the scroll pane, necessary to get the scroll
       // track height.
       getPreferredSize();
 
+      // An existing editor is reused when this component is showing, but the height of its scrollbar may have changed.
+      EditorEx editor = getEditor(false);
+      if (editor != null) {
+        updateScrollBarHeight(editor);
+      }
+
       int height = Math.min(MAX_HEIGHT, getActualPreferredHeight());
       // Preferred height is ignored for some reason, setting the the desired final height via minimum.
       setMinimumSize(new Dimension(1, height));
       setPreferredSize(new Dimension(getActualPreferredWidth(), height));
+    }
+
+    private void updateScrollBarHeight(@NotNull EditorEx editor) {
+      // HACK ALERT: In Mac, with scrollbars always on, this value is reported as 2px less than it is. Adding 2px for safety.
+      myScrollBarHeight = editor.getScrollPane().getHorizontalScrollBar().getPreferredSize().height + 2;
     }
 
     /**
@@ -586,8 +617,7 @@ public class TutorialStep extends JPanel {
       // Code typically overflows width, causing a horizontal scrollbar, and we need to account for the additional height so as to not
       // occlude the last line in the code sample. Value is used in the constructor so this method _must_ be triggered at least once prior
       // to setting minimum and preferred heights.
-      // HACK ALERT: In Mac, with scrollbars always on, this value is reported as 2px less than it is. Adding 2px for safety.
-      myScrollBarHeight = scroll.getHorizontalScrollBar().getPreferredSize().height + 2;
+      updateScrollBarHeight(editor);
 
       // Set the scrollbars to show if the content overflows.
       // TODO(b/28357327): Why isn't this the default...

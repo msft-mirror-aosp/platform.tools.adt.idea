@@ -56,11 +56,8 @@ public class TutorialChooser extends CardViewPanel {
     JPanel header = new TutorialChooserHeader(bundle);
 
     // TODO: Figure out where extra padding is coming from.
-    JTextPane welcome = new JTextPane();
-    welcome.setOpaque(false);
     String text = "<p class=\"welcome\">" + bundle.getWelcome() + "</p>";
-    UIUtils.setHtml(welcome, text, ".welcome { margin: 10px; color: " + UIUtils.getCssColor(UIUtils.getSecondaryColor()) + "}");
-    header.add(welcome);
+    header.add(new HtmlPane(text, () -> ".welcome { margin: 10px; color: " + UIUtils.getCssColor(UIUtils.getSecondaryColor()) + "}"));
     add(header, BorderLayout.NORTH);
 
     // NOTE: BoxLayout doesn't work because the sub elements are greedy and

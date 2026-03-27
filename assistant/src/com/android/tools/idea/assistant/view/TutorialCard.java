@@ -35,12 +35,12 @@ import com.intellij.ui.scale.JBUIScale;
 import com.intellij.util.messages.MessageBusConnection;
 import com.intellij.util.ui.JBInsets;
 import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.event.ActionEvent;
@@ -51,7 +51,6 @@ import java.util.List;
 import javax.swing.BorderFactory;
 import javax.swing.BoundedRangeModel;
 import javax.swing.Box;
-import javax.swing.JEditorPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
@@ -226,9 +225,14 @@ public class TutorialCard extends CardViewPanel {
     c.anchor = GridBagConstraints.NORTHWEST;
     c.insets = JBUI.insetsBottom(5);
 
-    JBLabel title = new JBLabel(myTutorial.getLabel());
-    title.setFont(title.getFont().deriveFont(Font.PLAIN, JBUIScale.scaleFontSize(24)));
-    title.setBorder(JBUI.Borders.empty(10, 10, 0, 10));
+    JBLabel title = new JBLabel(myTutorial.getLabel()) {
+      @Override
+      public void updateUI() {
+        super.updateUI();
+        setFont(UIUtil.getLabelFont().deriveFont((float)JBUIScale.scaleFontSize(24)));
+        setBorder(JBUI.Borders.empty(10, 10, 0, 10));
+      }
+    };
     if (myTutorial.getIcon() != null) {
       title.setIcon(myTutorial.getIcon());
     }
@@ -236,7 +240,6 @@ public class TutorialCard extends CardViewPanel {
     c.gridy++;
 
     if (myTutorial.getDescription() != null && !myTutorial.getDescription().isEmpty()) {
-      TutorialDescription description = new TutorialDescription();
       StringBuilder sb = new StringBuilder();
       String descriptionContent = myTutorial.getDescription();
       if (myTutorial.hasLocalHTMLPaths()) {
@@ -248,14 +251,13 @@ public class TutorialCard extends CardViewPanel {
           .append(myTutorial.getRemoteLinkLabel()).append("</a>");
       }
       sb.append("</p>");
-      UIUtils.setHtml(description, sb.toString(), ".description { margin: 10px;}");
 
-      contents.add(description, c);
+      contents.add(new TutorialDescription(sb.toString()), c);
       c.gridy++;
     }
 
     // Add extra padding for tutorial steps.
-    c.insets = JBUI.insets(0, 5, 0, 5);
+    c.insets = JBUI.insets(0, 5);
 
     boolean hideStepIndex = myBundle.hideStepIndex();
     if (myBundle.isStepByStep()) {
@@ -303,10 +305,9 @@ public class TutorialCard extends CardViewPanel {
     myContentsScroller.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
   }
 
-  private static class TutorialDescription extends JEditorPane {
-    TutorialDescription() {
-      super();
-      setOpaque(false);
+  private static class TutorialDescription extends HtmlPane {
+    TutorialDescription(@NotNull String content) {
+      super(content, () -> ".description { margin: 10px;}");
       setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, UIUtils.getSeparatorColor()));
     }
 
@@ -427,14 +428,9 @@ public class TutorialCard extends CardViewPanel {
       }
 
       setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-
-      // As the button is presented as a label, use the label font.
-      Font font = new JBLabel().getFont();
-      setFont(font.deriveFont(Font.PLAIN, font.getSize()));
     }
   }
 
-  // Determine why the border, contentfill, etc are reset to default on theme change. Note that this doesn't persist across restart.
   private class BackButton extends NavigationButton {
     private BackButton(@Nullable String label) {
       super(label, TutorialChooser.NAVIGATION_KEY, myListener);
@@ -442,13 +438,10 @@ public class TutorialCard extends CardViewPanel {
       setHorizontalTextPosition(RIGHT);
       setContentAreaFilled(false);
       setBorderPainted(false);
-      setBorder(null);
+      // Swing would replace a null border with the default button border on UI updates.
+      setBorder(JBUI.Borders.empty());
       setOpaque(false);
       setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-
-      // As the button is presented as a label, use the label font.
-      Font font = new JBLabel().getFont();
-      setFont(new Font(font.getFontName(), Font.PLAIN, font.getSize()));
     }
   }
 }

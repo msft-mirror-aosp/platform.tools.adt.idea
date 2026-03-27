@@ -19,8 +19,10 @@ import com.android.ddmlib.AdbDevice
 import com.android.ddmlib.IDevice
 import com.android.tools.idea.assistant.datamodel.ActionData
 import com.android.tools.idea.assistant.datamodel.DefaultActionState
+import com.android.tools.idea.assistant.view.HtmlPane
 import com.android.tools.usb.UsbDevice
 import com.android.tools.usb.UsbDeviceCollector
+import com.google.common.truth.Truth.assertThat
 import com.intellij.ide.IdeEventQueue
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
@@ -72,6 +74,25 @@ class ListUsbDevicesActionStateManagerTest : AndroidTestCase() {
     myStateManager.refresh()
     IdeEventQueue.getInstance().flushQueue()
     TestCase.assertEquals(CustomSuccessState, myStateManager.getState(project, emptyActionData))
+  }
+
+  @Test
+  fun testMessagesDoNotContainThemeColors() {
+    // Colors in the html would not be updated on a theme change.
+    myStateManager.refresh()
+    IdeEventQueue.getInstance().flushQueue()
+    val failure = myStateManager.getStateDisplay(project, emptyActionData, null)!!
+    assertThat(failure.title).contains("class=\"${HtmlPane.FAILURE_CLASS}\"")
+    assertThat(failure.title + failure.body).doesNotContain("color:")
+
+    whenever(testUsbDeviceCollector.listUsbDevices())
+      .thenReturn(CompletableFuture.completedFuture(listOf(UsbDevice("test", "test", "test"))))
+    myStateManager.refresh()
+    IdeEventQueue.getInstance().flushQueue()
+    val success = myStateManager.getStateDisplay(project, emptyActionData, null)!!
+    assertThat(success.title).contains("class=\"${HtmlPane.SUCCESS_CLASS}\"")
+    assertThat(success.body).contains("class=\"${HtmlPane.HEADING_CLASS}\"")
+    assertThat(success.title + success.body).doesNotContain("color:")
   }
 
   @Test

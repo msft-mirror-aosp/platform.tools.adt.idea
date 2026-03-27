@@ -21,9 +21,7 @@ import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.util.Objects
 import javax.swing.BorderFactory
-import javax.swing.JEditorPane
 import javax.swing.JPanel
-import javax.swing.text.DefaultCaret
 import org.jetbrains.annotations.TestOnly
 
 /**
@@ -56,26 +54,16 @@ open class StatefulButtonMessage @JvmOverloads constructor(val title: String, va
       add(myMessageDisplay, c)
       c.gridx++
     }
-    val titlePane = JEditorPane()
-    val caret = DefaultCaret()
-    caret.updatePolicy = DefaultCaret.NEVER_UPDATE
-    titlePane.caret = caret
-    titlePane.isOpaque = false
+    val titlePane = HtmlPane(title) { "body {color: " + UIUtils.getCssColor(state.foreground) + "}" }
     titlePane.border = BorderFactory.createEmptyBorder()
     titlePane.dragEnabled = false
-    UIUtils.setHtml(titlePane, title, "body {color: " + UIUtils.getCssColor(state.foreground) + "}")
     c.fill = GridBagConstraints.HORIZONTAL
     c.weightx = 0.99
     add(titlePane, c)
     body?.let {
-      val bodyPane = JEditorPane()
-      bodyPane.isOpaque = false
-      val caret = DefaultCaret()
-      caret.updatePolicy = DefaultCaret.NEVER_UPDATE
-      bodyPane.caret = caret
+      val bodyPane = HtmlPane(it) { "body {color: " + UIUtils.getCssColor(state.foreground) + "}" }
       bodyPane.border = BorderFactory.createEmptyBorder()
       bodyPane.dragEnabled = false
-      UIUtils.setHtml(bodyPane, it, "body {color: " + UIUtils.getCssColor(state.foreground) + "}")
       c.anchor = GridBagConstraints.WEST
       c.fill = GridBagConstraints.HORIZONTAL
       c.weightx = 1.0

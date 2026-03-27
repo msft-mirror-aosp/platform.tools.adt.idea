@@ -24,10 +24,9 @@ import com.android.tools.idea.assistant.AssistActionState
 import com.android.tools.idea.assistant.AssistActionStateManager
 import com.android.tools.idea.assistant.datamodel.ActionData
 import com.android.tools.idea.assistant.datamodel.DefaultActionState
+import com.android.tools.idea.assistant.view.HtmlPane
 import com.android.tools.idea.assistant.view.StatefulButtonMessage
-import com.android.tools.idea.assistant.view.UIUtils
 import com.android.tools.idea.concurrency.toCompletionStage
-import com.android.tools.idea.rendering.HtmlBuilderHelper
 import com.android.tools.usb.Platform
 import com.android.tools.usb.UsbDeviceCollector
 import com.android.tools.usb.UsbDeviceCollectorImpl
@@ -159,13 +158,10 @@ class ListUsbDevicesActionStateManager : AssistActionStateManager(), Disposable 
 
     val titleHtmlBuilder = HtmlBuilder().openHtmlBody()
     if (devices.isNotEmpty()) {
-      titleHtmlBuilder
-        .beginSpan("color: " + UIUtils.getCssColor(UIUtils.getSuccessColor()))
-        .add("Android Studio detected ${devices.size} device(s).")
-        .endSpan()
+      titleHtmlBuilder.beginClassSpan(HtmlPane.SUCCESS_CLASS).add("Android Studio detected ${devices.size} device(s).").endSpan()
     } else {
       titleHtmlBuilder
-        .beginSpan("color: " + UIUtils.getCssColor(UIUtils.getFailureColor()))
+        .beginClassSpan(HtmlPane.FAILURE_CLASS)
         .add(AndroidBundle.message("connection.assistant.usb.no_devices.title"))
         .endSpan()
     }
@@ -179,10 +175,10 @@ class ListUsbDevicesActionStateManager : AssistActionStateManager(), Disposable 
     bodyHtmlBuilder.newline()
 
     if (workingDevices.isNotEmpty()) {
-      bodyHtmlBuilder.addHeading(
-        "Found ${workingDevices.size} Android device(s) ready for debugging:",
-        HtmlBuilderHelper.getHeaderFontColor(),
-      )
+      bodyHtmlBuilder
+        .beginClassSpan(HtmlPane.HEADING_CLASS)
+        .add("Found ${workingDevices.size} Android device(s) ready for debugging:")
+        .endSpan()
 
       workingDevices.forEach { device ->
         val name = device.label
@@ -193,10 +189,10 @@ class ListUsbDevicesActionStateManager : AssistActionStateManager(), Disposable 
     }
 
     if (problemDevices.isNotEmpty()) {
-      bodyHtmlBuilder.addHeading(
-        "Found ${problemDevices.size} Android device(s) with possible problems:",
-        HtmlBuilderHelper.getHeaderFontColor(),
-      )
+      bodyHtmlBuilder
+        .beginClassSpan(HtmlPane.HEADING_CLASS)
+        .add("Found ${problemDevices.size} Android device(s) with possible problems:")
+        .endSpan()
 
       problemDevices.forEach { device ->
         val name = device.label
@@ -209,10 +205,10 @@ class ListUsbDevicesActionStateManager : AssistActionStateManager(), Disposable 
     }
 
     if (usbDevices.isNotEmpty()) {
-      bodyHtmlBuilder.addHeading(
-        "Found ${usbDevices.size} USB device(s) not recognized as Android devices:",
-        HtmlBuilderHelper.getHeaderFontColor(),
-      )
+      bodyHtmlBuilder
+        .beginClassSpan(HtmlPane.HEADING_CLASS)
+        .add("Found ${usbDevices.size} USB device(s) not recognized as Android devices:")
+        .endSpan()
       // Instead of displaying multiple devices of the same name, merge them into one and display the count
       usbDevices
         .groupBy { usbDevice -> usbDevice }

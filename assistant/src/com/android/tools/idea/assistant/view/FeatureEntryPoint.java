@@ -23,6 +23,7 @@ import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.VerticalFlowLayout;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.util.ui.UIUtil;
 import com.intellij.util.ui.accessibility.AccessibleContextUtil;
 import org.jetbrains.annotations.NotNull;
 
@@ -85,10 +86,15 @@ public class FeatureEntryPoint extends JPanel implements Accessible {
     // of a feature icon.
     int innerContentsOffset = 0;
 
-    JBLabel featureLabel = new JBLabel();
+    JBLabel featureLabel = new JBLabel() {
+      @Override
+      public void updateUI() {
+        super.updateUI();
+        setFont(UIUtil.getLabelFont().deriveFont(Font.BOLD));
+      }
+    };
     addHandlers(featureLabel, summaryMouseHandler, keyboardhandler);
     featureLabel.setBorder(BorderFactory.createEmptyBorder(5, 0, 5, 5));
-    featureLabel.setFont(featureLabel.getFont().deriveFont(Font.BOLD));
     featureLabel.setText(label);
     Icon featureIcon = myFeature.getIcon();
     if (featureIcon != null) {
@@ -98,10 +104,9 @@ public class FeatureEntryPoint extends JPanel implements Accessible {
     }
     summary.add(featureLabel);
 
-    JTextPane descriptionPane = new JTextPane();
-    descriptionPane.setOpaque(false);
+    HtmlPane descriptionPane =
+      new HtmlPane(description, () -> "body {color: " + UIUtils.getCssColor(UIUtils.getSecondaryColor()) + "}");
     addHandlers(descriptionPane, summaryMouseHandler, keyboardhandler);
-    UIUtils.setHtml(descriptionPane, description, "body {color: " + UIUtils.getCssColor(UIUtils.getSecondaryColor()) + "}");
     descriptionPane.setBorder(BorderFactory.createEmptyBorder(0, innerContentsOffset, 5, 10));
     summary.add(descriptionPane);
 

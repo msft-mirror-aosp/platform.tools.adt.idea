@@ -22,6 +22,7 @@ import com.android.sdklib.AndroidApiLevel
 import com.android.tools.adblib.testutils.FakeAdbServerAdbLibRule
 import com.android.tools.idea.assistant.datamodel.ActionData
 import com.android.tools.idea.assistant.datamodel.DefaultActionState
+import com.android.tools.idea.assistant.view.HtmlPane
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.google.common.truth.Truth.assertThat
 import com.intellij.testFramework.RunsInEdt
@@ -85,5 +86,28 @@ class RestartAdbActionStateManagerTest {
     assertThat(stateDisplay!!.state).isEqualTo(CustomSuccessState)
     assertThat(stateDisplay.body).contains("google-pixel_8-device-1")
     assertThat(stateDisplay.body).contains("API 34")
+  }
+
+  @Test
+  fun testMessagesDoNotContainThemeColors() = runBlocking {
+    // Colors in the html would not be updated on a theme change.
+    val serialNumber = "device-1"
+    fakeAdbRule.connectDevice(
+      deviceId = serialNumber,
+      manufacturer = "Google",
+      deviceModel = "Pixel 8",
+      release = "14",
+      sdk = AndroidApiLevel(34),
+      hostConnectionType = DeviceState.HostConnectionType.USB,
+    )
+    val bridge = AndroidDebugBridge.getBridge() ?: error("No bridge")
+    yieldUntil { bridge.devices.any { it.serialNumber == serialNumber } }
+
+    stateManager.init(projectRule.project, unusedActionData)
+    yieldUntil { stateManager.getState(projectRule.project, unusedActionData) == CustomSuccessState }
+
+    val display = runInEdtAndGet { stateManager.getStateDisplay(projectRule.project, unusedActionData, null) }!!
+    assertThat(display.title).contains("class=\"${HtmlPane.SUCCESS_CLASS}\"")
+    assertThat(display.title + display.body).doesNotContain("color:")
   }
 }

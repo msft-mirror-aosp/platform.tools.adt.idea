@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.assistant.view;
 
+import com.intellij.util.ui.JBUI;
 import icons.StudioIcons;
 import java.awt.Cursor;
 import java.awt.event.ActionListener;
@@ -30,18 +31,35 @@ import javax.swing.SwingConstants;
  * into a new class, just leaving the insets here.
  */
 public class TutorialButton extends NavigationButton {
+  private static final int ICON_TEXT_GAP = 5;
+
+  // This is null when updateUI() is called from the super constructor. Do not add an initializer.
+  private String myLabel;
 
   public TutorialButton(String label, String key, ActionListener listener) {
     // Render the button as a link to conform with the document-style presentation. We're using a button rather than a link with a
     // click handler to retain built-in accessibility benefits of a button.
-    super(UIUtils.getHtml("<a href=\"#\">" + label + "</a>"), key, listener);
+    super("", key, listener);
+    myLabel = "<a href=\"#\">" + label + "</a>";
+    setText(UIUtils.getHtml(myLabel));
     setIcon(StudioIcons.Misc.TUTORIAL_INDICATOR);
-    setIconTextGap(5);
+    setIconTextGap(ICON_TEXT_GAP);
     setHorizontalAlignment(SwingConstants.LEFT);
     setContentAreaFilled(false);
     setBorderPainted(false);
-    setBorder(null);
+    // Swing would replace a null border with the default button border on UI updates.
+    setBorder(JBUI.Borders.empty());
     setOpaque(false);
     setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+  }
+
+  @Override
+  public void updateUI() {
+    super.updateUI();
+    if (myLabel != null) {
+      // The button UI always resets the gap.
+      setIconTextGap(ICON_TEXT_GAP);
+      setText(UIUtils.getHtml(myLabel));
+    }
   }
 }

@@ -18,9 +18,9 @@ package com.android.tools.idea.assistant.view;
 import com.google.common.annotations.VisibleForTesting;
 import com.intellij.ui.BrowserHyperlinkListener;
 import com.intellij.ui.JBColor;
-import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.HTMLEditorKitBuilder;
 import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.NamedColorUtil;
 import com.intellij.util.ui.UIUtil;
 import java.net.URL;
 import org.jetbrains.annotations.NotNull;
@@ -46,18 +46,13 @@ public class UIUtils {
 
   /**
    * Foreground color for positive indication of results.
-   * TODO: Currently mirrors the quoted string editor colors. Directly leveraging something else that shares semantics would be ideal.
-   * NOTE: The colors may be found at Settings -> Editor -> Colors & Fonts -> Custom [String].
    */
-  private static final Color SUCCESS_COLOR = new JBColor(0x008000, 0x6A8759);
+  private static final Color SUCCESS_COLOR = UIUtil.getLabelSuccessForeground();
 
   /**
    * Foreground color for negative indication of results.
-   * TODO: Currently mirrors the keyword (4th variant) editor colors. Directly leveraging something else that shares semantics would be
-   * ideal.
-   * NOTE: The colors may be found at Settings -> Editor -> Colors & Fonts -> Custom [Keyword4].
    */
-  private static final Color FAILURE_COLOR = new JBColor(0x660000, 0xC93B48);
+  private static final Color FAILURE_COLOR = NamedColorUtil.getErrorForeground();
 
   /**
    * Default color for inline <code></code> tags. Currently set to Material Teal 600/200.
@@ -183,6 +178,8 @@ public class UIUtils {
     pane.setMargin(new Insets(0, 0, 0, 0));
     pane.putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true);
     // Enable links opening in the default browser.
+    // This method may be called multiple times for the same pane: avoid opening a link more than once.
+    pane.removeHyperlinkListener(BrowserHyperlinkListener.INSTANCE);
     pane.addHyperlinkListener(BrowserHyperlinkListener.INSTANCE);
 
     pane.setText(getHtml(content, "a, a:visited, a:active { color: " + getCssColor(OFFSITE_LINK_COLOR) + "; }" + css, headContent));
@@ -209,7 +206,7 @@ public class UIUtils {
                                @Nullable/*not required*/ String headContent) {
     // Use the label font as the default for markup so that it appears more consistent with non-html elements.
     // TODO: Determine if the label font is the ideal font choice.
-    Font defaultFont = new JBLabel().getFont();
+    Font defaultFont = UIUtil.getLabelFont();
 
     // NOTE: HTMLBuilder has poor support for granular/structured css and header manipulation. The rest of its methods are just a more
     // verbose way of emitting string constants like "<html>" which isn't useful. Opting to directly manipulate markup instead.
