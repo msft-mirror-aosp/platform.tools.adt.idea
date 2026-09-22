@@ -52,12 +52,13 @@ constructor(
 
   @Throws(IOException::class)
   override fun asCrashReport(): CrashReport {
-    val edtStack =
-      threadDumpPath?.let { ThreadDumper.getEdtStackForCrash(String(Files.readAllBytes(it)), "com.android.ApplicationNotResponding") }
-        ?: EMPTY_ANR_STACKTRACE
+    // threadDumpPath points to the hot path stack trace of the EDT, see ThreadSamplingReportContributor.
+    val edtHotPathStack = threadDumpPath?.let { String(Files.readAllBytes(it)) }
+    val edtStack = edtHotPathStack?.let { ThreadDumper.getEdtStackForCrash(it, EXCEPTION_TYPE) } ?: EMPTY_ANR_STACKTRACE
 
     val contents = TreeMap<String, String>()
     reportParts.forEach { (name, path) -> contents[name] = String(Files.readAllBytes(path)) }
+    val signature = contents.remove(KEY_SIGNATURE)
 
     return object : DiagnosticCrashReport(type, properties) {
       override fun serialize(builder: MultipartEntityBuilder) {
@@ -65,6 +66,7 @@ constructor(
         totalDuration?.let { GoogleCrashReporter.addBodyToBuilder(builder, "totalDuration", it.toString()) }
         GoogleCrashReporter.addBodyToBuilder(builder, "timedOut", timedOut.toString())
         GoogleCrashReporter.addBodyToBuilder(builder, StudioExceptionReport.KEY_EXCEPTION_INFO, edtStack)
+        signature?.let { GoogleCrashReporter.addBodyToBuilder(builder, KEY_SIGNATURE, it) }
         contents.forEach { name, contents ->
           GoogleCrashReporter.addBodyToBuilder(builder, name, contents, ContentType.create("text/plain", Charsets.UTF_8))
         }
@@ -75,6 +77,13 @@ constructor(
 
   companion object {
     const val REPORT_TYPE = "Freeze"
+
+    /**
+     * The report part with the signature of the freeze, calculated by
+     * [ThreadSamplingReportContributor][com.android.tools.idea.diagnostics.ThreadSamplingReportContributor] and sent in the field with the
+     * same name. Freeze reports are only created with a signature, but reports saved by older versions may not have it.
+     */
+    const val KEY_SIGNATURE = "signature"
     private const val EXCEPTION_TYPE = "com.android.ApplicationNotResponding"
     private val EMPTY_ANR_STACKTRACE =
       EXCEPTION_TYPE + ": \n" + "\tat " + FreezeReport::class.java.name + ".missingEdtStack(Unknown source)"

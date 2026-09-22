@@ -133,6 +133,11 @@ public class DiagnosticReportBuilder {
       if (!reportPaths.containsKey("hotPathStackTrace")) {
         return null;
       }
+      if (!reportPaths.containsKey(FreezeReport.KEY_SIGNATURE)) {
+        // Freeze reports are only sent with a signature calculated in Studio, see ThreadSamplingReportContributor.
+        LOG.info("No freeze report is created because no signature could be calculated");
+        return null;
+      }
       Path hotPathStackTrace = reportPaths.remove("hotPathStackTrace");
       return new FreezeReport(hotPathStackTrace, reportPaths, myBinaryReportPaths, myIsTimedOut, totalDurationMs, null);
     }
@@ -157,7 +162,9 @@ public class DiagnosticReportBuilder {
       myFutureStop.cancel(false);
 
       DiagnosticReport report = generateReport(totalDurationMs);
-      myController.reportReady(report);
+      if (report != null) {
+        myController.reportReady(report);
+      }
     }
   }
 

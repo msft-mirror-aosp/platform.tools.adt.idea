@@ -153,7 +153,7 @@ class ExceptionDataCollection {
       return "$signaturePrefix-$hash"
     }
 
-    private val STUDIO_OWNED_PREFIXES =
+    val STUDIO_OWNED_PREFIXES =
       listOf(
         "com.android.", // Covers tools, build, adblib, layoutlib, profilers, etc.
         "org.jetbrains.android.", // Core AS plugin for IntelliJ
