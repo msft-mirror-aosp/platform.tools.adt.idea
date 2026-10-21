@@ -374,7 +374,7 @@ public abstract class AndroidTestCase extends AndroidTestBase {
   }
 
   protected boolean shouldPerfomThreadingChecks() {
-    return false;
+    return true;
   }
 
   protected static AndroidXmlCodeStyleSettings getAndroidCodeStyleSettings() {
