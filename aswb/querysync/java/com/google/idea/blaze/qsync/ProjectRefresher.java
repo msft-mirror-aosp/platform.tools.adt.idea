@@ -55,18 +55,20 @@ public class ProjectRefresher {
   }
 
   public RefreshOperation startPartialRefresh(RefreshParameters params, Context<?> context) {
-    if (params.requireFullSync.invoke(context)) {
+    AffectedPackages affected = params.calculateAffectedPackages(context);
+    // A refresh that queries every package of the project queries its directories, rather than
+    // listing every package.
+    if (params.queriesWholeProject(affected)) {
       return startFullUpdate(
           context, params.projectDefinition, params.projectStructureData, params.mtimeReader);
     }
-    AffectedPackages affected = params.calculateAffectedPackages(context);
 
     if (affected.isEmpty()) {
       // No consequential changes since last sync
       if (latestProjectSnapshotSupplier.get().isPresent()) {
         // We have full project state. We don't need to do anything.
         context.output(PrintOutput.log("Nothing has changed since last sync."));
-        return new NoopProjectRefresh(latestProjectSnapshotSupplier.get()::get);
+        return new NoopProjectRefresh(params.lastQuery);
       }
       // else we need to recalculate the project structure. This happens on the first sync
       // after reloading the project.

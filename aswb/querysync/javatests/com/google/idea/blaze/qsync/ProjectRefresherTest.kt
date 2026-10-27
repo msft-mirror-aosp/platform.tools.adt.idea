@@ -69,7 +69,7 @@ class ProjectRefresherTest {
 
   @Test
   @Throws(Exception::class)
-  fun testStartPartialRefresh_requireFullSync() {
+  fun testStartPartialRefresh_wholeProjectWithNoQueryData_returnsFullUpdate() {
     val project = PostQuerySyncData.EMPTY
     val update =
       createRefresher()
@@ -78,13 +78,157 @@ class ProjectRefresherTest {
             lastQuery = project,
             projectDefinition = ProjectDefinition.EMPTY,
             projectStructureData = ProjectStructureData.EMPTY,
-            requestedPackages = emptySet(),
-            requireFullSync = { true },
+            requestedPackages = null,
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
     Truth.assertThat(update).isInstanceOf(FullProjectUpdate::class.java)
+  }
+
+  /**
+   * Starts a refresh of [requestedPackages] in a project whose packages have the stamps in [packageStamps]: by default only package/path,
+   * with stamp 2.
+   */
+  private fun startRefreshOfPackagePath(
+    lastQuery: PostQuerySyncData,
+    requestedPackages: Set<Path>?,
+    packageStamps: Map<String, Long> = mapOf("package/path" to 2L),
+  ): RefreshOperation {
+    val projectStructureData =
+      ProjectStructureData.create(
+        listOf(
+          ProjectStructureRoot(
+            Path.of("package"),
+            packageStamps.entries.associate { (path, stamp) -> Path.of(path) to BuildPackage(Path.of(path), emptyList(), stamp = stamp) },
+          )
+        ),
+        setOf(QuerySyncLanguage.JVM),
+      )
+    return createRefresher(QuerySyncProjectSnapshot.EMPTY.withProjectDefinition(projectDef))
+      .startPartialRefresh(
+        RefreshParameters(
+          lastQuery = lastQuery,
+          projectDefinition = projectDef,
+          projectStructureData = projectStructureData,
+          requestedPackages = requestedPackages,
+          mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+        ),
+        QuerySyncTestUtils.LOGGING_CONTEXT,
+      )
+  }
+
+  @Test
+  fun testStartPartialRefresh_wholeProjectWithQueryData_queriesModifiedPackages() {
+    val querySummary =
+      QuerySummaryImpl.newBuilder()
+        .putAllPackages(
+          QuerySummaryImpl.create(QuerySummaryTestUtil.createProtoForPackages("//package/path:rule", "//package/other:rule")).buildPackages
+        )
+        .putPackageStamp(Label.of("//package/path:path"), 1L)
+        .putPackageStamp(Label.of("//package/other:other"), 3L)
+        .build()
+    val lastQuery = PostQuerySyncData.EMPTY.toBuilder().setQuerySummary(querySummary).build()
+
+    val update =
+      startRefreshOfPackagePath(lastQuery, requestedPackages = null, packageStamps = mapOf("package/path" to 2L, "package/other" to 3L))
+
+    // The earlier query data is reused, so only the modified package is queried, not the unchanged one.
+    Truth.assertThat(update).isInstanceOf(PartialProjectRefresh::class.java)
+    Truth.assertThat((update as PartialProjectRefresh).modifiedPackages).containsExactly(Path.of("package/path"))
+  }
+
+  @Test
+  fun testStartPartialRefresh_wholeProjectWithStalePackages_returnsFullUpdate() {
+    val querySummary =
+      QuerySummaryImpl.newBuilder()
+        .putAllPackages(QuerySummaryImpl.create(QuerySummaryTestUtil.createProtoForPackages("//package/path:rule")).buildPackages)
+        .putPackageStamp(Label.of("//package/path:path"), 2L)
+        .build()
+    // After an upstream revision or Bazel version change, every package is marked stale.
+    val lastQuery = PostQuerySyncData.EMPTY.toBuilder().setQuerySummary(querySummary).build().withAllPackagesStale()
+
+    val update = startRefreshOfPackagePath(lastQuery, requestedPackages = null)
+
+    // Every package needs a query, so the refresh of the whole project queries the project's directories rather than listing them.
+    Truth.assertThat(update).isInstanceOf(FullProjectUpdate::class.java)
+  }
+
+  @Test
+  fun testStartPartialRefresh_requestedPackagesWithNoQueryData_queriesThem() {
+    val update = startRefreshOfPackagePath(PostQuerySyncData.EMPTY, requestedPackages = setOf(Path.of("package/path")))
+
+    // Only the requested package is queried, from scratch.
+    Truth.assertThat(update).isInstanceOf(PartialProjectRefresh::class.java)
+    Truth.assertThat((update as PartialProjectRefresh).modifiedPackages).containsExactly(Path.of("package/path"))
+  }
+
+  @Test
+  fun testStartPartialRefresh_stalePackages_queriesOnlyRequestedOnes() {
+    val querySummary =
+      QuerySummaryImpl.newBuilder()
+        .putAllPackages(
+          QuerySummaryImpl.create(QuerySummaryTestUtil.createProtoForPackages("//package/parent:rule", "//package/parent/child:rule"))
+            .buildPackages
+        )
+        .putPackageStamp(Label.of("//package/parent:parent"), 50L)
+        .putPackageStamp(Label.of("//package/parent/child:child"), 100L)
+        .build()
+    // After an upstream revision or Bazel version change, every package is marked stale.
+    val lastQuery = PostQuerySyncData.EMPTY.toBuilder().setQuerySummary(querySummary).build().withAllPackagesStale()
+    Truth.assertThat(lastQuery.querySummary().buildPackages.map { it.stamp }).containsExactly(0L, 0L)
+    Truth.assertThat(lastQuery.querySummary().packages.asPathSet())
+      .containsExactly(Path.of("package/parent"), Path.of("package/parent/child"))
+
+    // Neither package changed since it was queried.
+    val projectStructureData =
+      ProjectStructureData.create(
+        listOf(
+          ProjectStructureRoot(
+            Path.of("package"),
+            mapOf(
+              Path.of("package/parent") to BuildPackage(Path.of("package/parent"), emptyList(), stamp = 50L),
+              Path.of("package/parent/child") to BuildPackage(Path.of("package/parent/child"), emptyList(), stamp = 100L),
+            ),
+          )
+        ),
+        setOf(QuerySyncLanguage.JVM),
+      )
+    val update =
+      createRefresher(QuerySyncProjectSnapshot.EMPTY.withProjectDefinition(projectDef))
+        .startPartialRefresh(
+          RefreshParameters(
+            lastQuery = lastQuery,
+            projectDefinition = projectDef,
+            projectStructureData = projectStructureData,
+            requestedPackages = setOf(Path.of("package/parent/child")),
+            mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+          ),
+          QuerySyncTestUtils.LOGGING_CONTEXT,
+        )
+
+    // The requested package is queried again. Its parent package isn't, and keeps its data until it's requested.
+    Truth.assertThat(update).isInstanceOf(PartialProjectRefresh::class.java)
+    val partialQuery = update as PartialProjectRefresh
+    Truth.assertThat(partialQuery.deletedPackages).isEmpty()
+    Truth.assertThat(partialQuery.modifiedPackages).containsExactly(Path.of("package/parent/child"))
+  }
+
+  @Test
+  fun testStartPartialRefresh_nothingToQuery_returnsTheQueryDataItStartedFrom() {
+    val querySummary =
+      QuerySummaryImpl.newBuilder()
+        .putAllPackages(QuerySummaryImpl.create(QuerySummaryTestUtil.createProtoForPackages("//package/path:rule")).buildPackages)
+        .putPackageStamp(Label.of("//package/path:path"), 1L)
+        .build()
+    val lastQuery = PostQuerySyncData.EMPTY.toBuilder().setQuerySummary(querySummary).build().withAllPackagesStale()
+
+    val update = startRefreshOfPackagePath(lastQuery, requestedPackages = emptySet())
+
+    // The snapshot has no query data. A refresh that queries nothing returns the data that it started from, so that packages marked
+    // stale stay marked.
+    Truth.assertThat(update).isInstanceOf(NoopProjectRefresh::class.java)
+    Truth.assertThat(update.createPostQuerySyncData(QuerySummary.EMPTY)).isSameInstanceAs(lastQuery)
   }
 
   @Test
@@ -100,7 +244,6 @@ class ProjectRefresherTest {
             projectDefinition = ProjectDefinition.EMPTY,
             projectStructureData = ProjectStructureData.EMPTY,
             requestedPackages = emptySet(),
-            requireFullSync = { false },
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
@@ -121,7 +264,6 @@ class ProjectRefresherTest {
             projectDefinition = ProjectDefinition.EMPTY,
             projectStructureData = ProjectStructureData.EMPTY,
             requestedPackages = emptySet(),
-            requireFullSync = { false },
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
@@ -162,7 +304,6 @@ class ProjectRefresherTest {
             projectDefinition = projectDef,
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/path")),
-            requireFullSync = { false },
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
@@ -212,7 +353,6 @@ class ProjectRefresherTest {
           projectDefinition = projectDef,
           projectStructureData = projectStructureData,
           requestedPackages = setOf(Path.of("package/path")),
-          requireFullSync = { false },
           mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(tempDir.root.toPath())),
         ),
         QuerySyncTestUtils.LOGGING_CONTEXT,
@@ -264,7 +404,6 @@ class ProjectRefresherTest {
             projectDefinition = projectDef,
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/newpkg")),
-            requireFullSync = { false },
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
@@ -309,7 +448,6 @@ class ProjectRefresherTest {
             projectDefinition = projectDef,
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/parent/child")),
-            requireFullSync = { false },
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
@@ -351,7 +489,6 @@ class ProjectRefresherTest {
             projectDefinition = projectDef,
             projectStructureData = projectStructureData,
             requestedPackages = emptySet(),
-            requireFullSync = { false },
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
@@ -396,7 +533,6 @@ class ProjectRefresherTest {
             projectDefinition = projectDef,
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/mod")),
-            requireFullSync = { false },
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
@@ -438,7 +574,6 @@ class ProjectRefresherTest {
             projectDefinition = projectDef,
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("other/package")),
-            requireFullSync = { false },
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
@@ -477,7 +612,6 @@ class ProjectRefresherTest {
             projectDefinition = projectDef,
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/path")),
-            requireFullSync = { false },
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
@@ -500,7 +634,6 @@ class ProjectRefresherTest {
             projectDefinition = projectDef,
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/nonexistent")),
-            requireFullSync = { false },
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
@@ -533,7 +666,6 @@ class ProjectRefresherTest {
         projectDefinition = projectDef,
         projectStructureData = projectStructureData,
         requestedPackages = setOf(Path.of("package/path")),
-        requireFullSync = { false },
         mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
       ),
       QuerySyncTestUtils.LOGGING_CONTEXT,

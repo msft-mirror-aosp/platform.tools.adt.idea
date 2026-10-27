@@ -43,12 +43,9 @@ public class ProjectQuerierImpl implements ProjectQuerier {
    * Performs a delta query to update the state based on the state from the last query run, if
    * possible. The project view is not reloaded.
    *
-   * <p>There are various cases when we will fall back, including:
-   *
-   * <ul>
-   *   <li>if the VCS state is not available for any reason
-   *   <li>if the upstream revision has changed
-   * </ul>
+   * <p>When every package is requested and every one needs a query, e.g. with no query data to
+   * reuse, it runs a full query of the project's directories instead. {@link QuerySyncProject}
+   * picks the query data to reuse.
    */
   @Override
   public PostQuerySyncData update(RefreshParameters refreshParameters, BlazeContext context)

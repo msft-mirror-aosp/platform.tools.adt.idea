@@ -37,6 +37,17 @@ public abstract class PostQuerySyncData {
   /** The summarised output from the query. */
   public abstract QuerySummary querySummary();
 
+  /**
+   * Returns a copy whose packages are all stale: their stamps are 0, which no computed stamp
+   * equals. Each package is then queried again from scratch when it's requested, and keeps its data
+   * until then.
+   */
+  public PostQuerySyncData withAllPackagesStale() {
+    return toBuilder()
+        .setQuerySummary(querySummary().withPackageAndSubincludeStamps(pkg -> 0L, pkg -> null))
+        .build();
+  }
+
   public static Builder builder() {
     return new AutoValue_PostQuerySyncData.Builder();
   }

@@ -142,8 +142,7 @@ class ProjectQuerierImplTest {
     val workspaceRoot = tempDir.root.toPath()
     val refresher =
       ProjectRefresher(workspaceRoot, QuerySpec.QueryStrategy.PLAIN, Suppliers.ofInstance(Optional.empty<QuerySyncProjectSnapshot>()))
-    val parameters =
-      RefreshParameters(lastQuery, projectDefinition, projectStructure, requested, requireFullSync = { false }, mtimeReader = mtimeReader)
+    val parameters = RefreshParameters(lastQuery, projectDefinition, projectStructure, requested, mtimeReader = mtimeReader)
     return ProjectQuerierImpl(queryRunner, refresher).update(parameters, BlazeContext.create())
   }
 

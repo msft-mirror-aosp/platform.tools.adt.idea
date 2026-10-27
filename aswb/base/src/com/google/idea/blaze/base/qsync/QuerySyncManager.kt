@@ -404,8 +404,13 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
     operation(title = "Updating project structure", subTitle = "Re-importing project", operationType = OperationType.SYNC) { context ->
       val result = reloadProjectIfDefinitionHasChanged(context)
       syncStatsScope(context) { context ->
+        // With no earlier query data, and every package requested, this is a full query of the project's directories.
         runQueryAndReadProjectStructureAndApply(context, lastQuery = null, lastProjectStructureData = null, pathsToQuery = { null })
       }
+      // A full sync re-imports the project: apply the project structure and update the artifact store even if the query result
+      // is unchanged, so that missing build artifacts are found.
+      lastProjectUpdateFromArtifactState = ArtifactTracker.State.EMPTY
+      lastProjectUpdateFromSnapshot = QuerySyncProjectSnapshot.EMPTY
       if (userPreferences.commitProjectStructureAfterInitialScan) {
         updateProjectStructureAndSnapshot(context)
       }
@@ -607,9 +612,10 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
    * @param pathsToQuery Returns the paths to query, given the project structure that the query uses (a new directory scan unless
    *   [lastProjectStructureData] is given).
    *     - If `null`: Evaluates all packages known across the workspace. Return `null` for workspace-wide full/delta syncs so the Querier
-   *       can evaluate all changes.
-   *     - If `emptyList()`: Evaluates exactly zero packages, skipping the query phase entirely. Return `emptyList()` when you want to avoid
-   *       running queries (e.g., during IDE startup).
+   *       can evaluate all changes. When every package needs a query, e.g. with no [lastQuery] to reuse, this runs a full query of the
+   *       project's directories.
+   *     - If `emptyList()`: Requests no package, so no Bazel query runs, but packages that are no longer in the project are still dropped.
+   *       Return `emptyList()` when you want to avoid running queries (e.g., during IDE startup).
    *     - Otherwise: Evaluates strictly the packages corresponding to the returned paths.
    */
   private fun runQueryAndReadProjectStructureAndApply(
@@ -626,9 +632,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
 
       val projectStructureDataToUse = readProjectStructureData(context, lastProjectStructureData)
       val paths = projectStructureDataToUse.pathsToQuery()
-      val requestedPackages =
-        paths?.mapNotNull { projectStructureDataToUse.getBuildPackage(it)?.path }?.toSet()
-          ?: projectStructureDataToUse.roots.flatMap { it.buildPackages.keys }.toSet()
+      val requestedPackages = paths?.mapNotNull { projectStructureDataToUse.getBuildPackage(it)?.path }?.toSet()
 
       val postQuerySyncData =
         runQueryAndComputePostQuerySyncData(
@@ -662,7 +666,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
     vcsState: VcsState?,
     bazelVersion: String?,
     projectStructureData: ProjectStructureData,
-    requestedPackages: Set<Path>,
+    requestedPackages: Set<Path>?,
   ): PostQuerySyncData {
     SaveUtil.saveAllFiles()
     lastQueryInstant = Clock.System.now()

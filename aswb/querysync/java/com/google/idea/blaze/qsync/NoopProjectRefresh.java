@@ -19,20 +19,22 @@ import com.google.idea.blaze.qsync.project.PostQuerySyncData;
 import com.google.idea.blaze.qsync.query.QuerySpec;
 import com.google.idea.blaze.qsync.query.QuerySummary;
 import java.util.Optional;
-import java.util.function.Supplier;
 
 /**
- * A project update that does nothing other than return the existing query data.
+ * A project update that does nothing other than return the query data that the refresh started
+ * from.
  *
  * <p>This is used when performing a partial sync when there have been no significant changes to
  * targets in the workspace (e.g. dependencies modified or source files added) since the last sync.
+ * The snapshot's query data can differ, e.g. after an environment change marked every package
+ * stale, so it isn't used.
  */
 public class NoopProjectRefresh implements RefreshOperation {
 
-  private final Supplier<QuerySyncProjectSnapshot> latestProjectSnapshotSupplier;
+  private final PostQuerySyncData queryData;
 
-  public NoopProjectRefresh(Supplier<QuerySyncProjectSnapshot> latestProjectSnapshotSupplier) {
-    this.latestProjectSnapshotSupplier = latestProjectSnapshotSupplier;
+  public NoopProjectRefresh(PostQuerySyncData queryData) {
+    this.queryData = queryData;
   }
 
   @Override
@@ -42,6 +44,6 @@ public class NoopProjectRefresh implements RefreshOperation {
 
   @Override
   public PostQuerySyncData createPostQuerySyncData(QuerySummary output) {
-    return latestProjectSnapshotSupplier.get().getQueryData();
+    return queryData;
   }
 }

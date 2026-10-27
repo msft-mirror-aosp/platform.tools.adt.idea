@@ -162,15 +162,29 @@ class QuerySyncProject(
     vcsState: VcsState?,
     bazelVersion: String?,
     projectStructureData: ProjectStructureData,
-    requestedPackages: Set<Path>,
+    requestedPackages: Set<Path>?,
   ): PostQuerySyncData {
+    val queryDataToReuse =
+      when {
+        lastQuery == null -> PostQuerySyncData.EMPTY
+        // Query data written by an older IDE may not merge with a new query.
+        !lastQuery.querySummary().isCompatibleWithCurrentPluginVersion -> {
+          context.output(PrintOutput.output("IDE has updated since last sync: querying the requested packages from scratch"))
+          PostQuerySyncData.EMPTY
+        }
+        !hasUpstreamRevisionOrBazelVersionChanged(context, vcsState, bazelVersion) -> lastQuery
+        // The packages that aren't requested keep their data until they are.
+        else -> {
+          context.output(PrintOutput.output("Querying the requested packages from scratch, and the others when they're requested"))
+          lastQuery.withAllPackagesStale()
+        }
+      }
     val refreshParameters =
       RefreshParameters(
-        lastQuery ?: PostQuerySyncData.EMPTY,
+        queryDataToReuse,
         projectDefinition,
         projectStructureData,
         requestedPackages = requestedPackages,
-        requireFullSync = { ctx -> requireFullSync(ctx, lastQuery, vcsState, bazelVersion) },
         mtimeReader = createMtimeReader(context),
       )
     val postQuerySyncData = projectQuerier.update(refreshParameters, context)
@@ -208,51 +222,38 @@ class QuerySyncProject(
   /** Returns the path that `bazel info` gives for [key], or null if it gives none. */
   private fun BlazeInfo.pathOf(key: String): Path? = get(key)?.takeIf { it.isNotEmpty() }?.let { Path.of(it) }
 
-  fun requireFullSync(context: Context<*>, lastQuery: PostQuerySyncData?, latestVcsState: VcsState?, latestBazelVersion: String?): Boolean {
-    val currentProject = lastQuery ?: PostQuerySyncData.EMPTY
+  /**
+   * Returns whether the upstream revision or the Bazel version changed since the last sync. Query data from before such a change is out of
+   * date.
+   */
+  private fun hasUpstreamRevisionOrBazelVersionChanged(
+    context: Context<*>,
+    latestVcsState: VcsState?,
+    latestBazelVersion: String?,
+  ): Boolean {
     val currentSnapshot = snapshotHolder.current.getOrNull()
-    val currentProjectDefinition = currentSnapshot?.projectDefinition ?: projectDefinition
     val snapshotVcsState = currentSnapshot?.vcsState
     val snapshotBazelVersion = currentSnapshot?.bazelVersion
 
-    if (!currentProject.querySummary().isCompatibleWithCurrentPluginVersion) {
-      context.output(PrintOutput.output("IDE has updated since last sync; performing full query"))
-      return true
-    }
-    if (currentProjectDefinition != projectDefinition) {
-      context.output(PrintOutput.output("Project definition has changed; performing full query"))
-      return true
-    }
-    if (snapshotVcsState == null) {
-      context.output(PrintOutput.output("No VCS state from last sync: performing full query"))
-      return true
-    }
-    if (latestVcsState == null) {
-      context.output(PrintOutput.output("VCS doesn't support delta updates: performing full query"))
-      return true
-    }
-    if (snapshotVcsState.workspaceId != latestVcsState.workspaceId) {
+    if (snapshotVcsState != null && latestVcsState != null && snapshotVcsState.upstreamRevision != latestVcsState.upstreamRevision) {
       context.output(
         PrintOutput.output(
-          "Workspace has changed %s -> %s: performing full query",
-          snapshotVcsState.workspaceId,
-          latestVcsState.workspaceId,
-        )
-      )
-      return true
-    }
-    if (snapshotVcsState.upstreamRevision != latestVcsState.upstreamRevision) {
-      context.output(
-        PrintOutput.output(
-          "Upstream revision has changed %s -> %s: performing full query",
+          "Upstream revision has changed %s -> %s",
           snapshotVcsState.upstreamRevision,
           latestVcsState.upstreamRevision,
         )
       )
       return true
     }
-    if (snapshotBazelVersion != latestBazelVersion) {
-      context.output(PrintOutput.output("Bazel version has changed %s -> %s", snapshotBazelVersion, latestBazelVersion))
+    // As with the VCS state, an unknown version, e.g. when `bazel info` failed, isn't a change.
+    if (snapshotBazelVersion != null && latestBazelVersion != null && snapshotBazelVersion != latestBazelVersion) {
+      context.output(
+        PrintOutput.output(
+          "Bazel version has changed %s -> %s",
+          snapshotBazelVersion,
+          latestBazelVersion,
+        )
+      )
       return true
     }
     return false

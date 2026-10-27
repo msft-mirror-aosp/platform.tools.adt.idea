@@ -32,8 +32,8 @@ class RefreshParameters(
   @JvmField val lastQuery: PostQuerySyncData,
   @JvmField val projectDefinition: ProjectDefinition,
   @JvmField val projectStructureData: ProjectStructureData,
-  @JvmField val requestedPackages: Set<Path>,
-  @JvmField val requireFullSync: (Context<*>) -> Boolean,
+  /** The packages to refresh, or null for every package in the project structure. */
+  @JvmField val requestedPackages: Set<Path>?,
   /** Reads the mtimes of subincluded files for this refresh. */
   @JvmField val mtimeReader: CachingFileMtimeReader,
 ) {
@@ -55,7 +55,7 @@ class RefreshParameters(
         latestProjectDataPackageStamp = projectStamps,
         // A view of lastQueryPackages, not a copy.
         latestBuildGraphDataPackageStamp = Maps.transformValues(lastQueryPackages) { it.stamp },
-        packagesToUpdate = requestedPackages,
+        packagesToUpdate = requestedPackages ?: projectStamps.keys,
         projectScope = { projectDefinition.isIncluded(it) },
         haveSubincludesChanged = { path ->
           // Only called for a package whose stamp is unchanged, so it's in lastQueryPackages.
@@ -77,4 +77,12 @@ class RefreshParameters(
     }
     return affected
   }
+
+  /**
+   * Returns whether a refresh with [affected] queries the whole project: every package is requested, and every package of the project
+   * structure needs a query, e.g. with no query data to reuse or after every package was marked stale. Such a refresh queries the project's
+   * directories rather than listing every package.
+   */
+  fun queriesWholeProject(affected: AffectedPackages): Boolean =
+    requestedPackages == null && projectStructureData.roots.all { affected.modifiedPackages.containsAll(it.buildPackages.keys) }
 }
