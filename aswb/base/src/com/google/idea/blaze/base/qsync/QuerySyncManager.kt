@@ -908,7 +908,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
   private fun resetQuerySyncOperation(): QuerySyncOperation =
     operation(
       title = "Resetting query sync",
-      subTitle = "Clearing artifacts and running full query",
+      subTitle = "Clearing artifacts and query data",
       operationType = OperationType.OTHER,
     ) { context ->
       val loadedProject = assertProjectLoaded()
@@ -927,8 +927,16 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
           bazelVersion = null,
         )
       }
+      // As when a project is first opened, read the project structure again and query nothing. If the whole project is built next, query
+      // all of it: with no query data left, that's a full query.
+      val buildWholeProject = userPreferences.enableCodeAnalysisOnSync
       syncStatsScope(context) { context ->
-        runQueryAndReadProjectStructureAndApply(context, lastQuery = null, lastProjectStructureData = null, pathsToQuery = { null })
+        runQueryAndReadProjectStructureAndApply(
+          context,
+          lastQuery = null,
+          lastProjectStructureData = null,
+          pathsToQuery = { if (buildWholeProject) null else emptyList() },
+        )
       }
       autoEnableCodeAnalysis(context)
     }
