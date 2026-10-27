@@ -66,6 +66,7 @@ import com.google.idea.blaze.qsync.project.SnapshotDeserializer
 import com.google.idea.blaze.qsync.project.SnapshotSerializer
 import com.google.idea.blaze.qsync.project.TargetsToBuild
 import com.google.idea.blaze.qsync.project.getBuildPackage
+import com.google.idea.blaze.qsync.project.withBuildPackagesUnder
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.notification.Notifications
@@ -200,11 +201,13 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
     operation(title = "Loading project", subTitle = "Re-loading project", operationType = OperationType.SYNC) { context ->
       val result = reloadProjectIfDefinitionHasChanged(context) as? ReloadProjectResult.SnapshotRetained
       syncStatsScope(context) { context ->
+        // Reload the project definition and structure, and rebuild the graph from the existing query data. Packages are queried when
+        // they're needed.
         runQueryAndReadProjectStructureAndApply(
           context,
           lastQuery = result?.existingPostQuerySyncData,
           lastProjectStructureData = null,
-          pathsToQuery = { null },
+          pathsToQuery = { emptyList() },
         )
       }
     }
@@ -417,14 +420,25 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       autoEnableCodeAnalysis(context)
     }
 
+  /**
+   * Refreshes the packages of [workspaceRelativePaths], the files or directories that the user asked to sync, and the packages that are
+   * already in the build graph. A directory requests every package under it. A package is only queried if it changed since it was last
+   * queried, or was never queried. Packages that nobody asked for are queried when they're needed. With enable_code_analysis_on_sync, every
+   * package of the project is refreshed instead, since the whole project is built next.
+   */
   @CanIgnoreReturnValue
-  fun deltaSync(querySyncActionStats: QuerySyncActionStatsScope, taskOrigin: TaskOrigin): ListenableFuture<Boolean> {
+  @JvmOverloads
+  fun deltaSync(
+    querySyncActionStats: QuerySyncActionStatsScope,
+    taskOrigin: TaskOrigin,
+    workspaceRelativePaths: Collection<Path> = emptyList(),
+  ): ListenableFuture<Boolean> {
     return coroutineScope
-      .async { runOperationWithToolWindow(this, querySyncActionStats, taskOrigin, deltaSyncOperation()) }
+      .async { runOperationWithToolWindow(this, querySyncActionStats, taskOrigin, deltaSyncOperation(workspaceRelativePaths)) }
       .asListenableFuture()
   }
 
-  private fun deltaSyncOperation(): QuerySyncOperation =
+  private fun deltaSyncOperation(workspaceRelativePaths: Collection<Path>): QuerySyncOperation =
     operation(title = "Updating project structure", subTitle = "Refreshing project", operationType = OperationType.SYNC) { context ->
       val result = reloadProjectIfDefinitionHasChanged(context) as? ReloadProjectResult.SnapshotRetained
       syncStatsScope(context) { context ->
@@ -432,7 +446,14 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
           context,
           lastQuery = result?.existingPostQuerySyncData,
           lastProjectStructureData = null,
-          pathsToQuery = { null },
+          // With enable_code_analysis_on_sync, the whole project is built next, so every package is refreshed. Otherwise a directory
+          // requests every package under it, as Build Dependencies does.
+          pathsToQuery = {
+            if (userPreferences.enableCodeAnalysisOnSync) null
+            else
+              workspaceRelativePaths.flatMap { withBuildPackagesUnder(it) } +
+                result?.existingPostQuerySyncData?.querySummary()?.packages?.asPathSet().orEmpty()
+          },
         )
       }
       if (userPreferences.commitProjectStructureAfterInitialScan) {
