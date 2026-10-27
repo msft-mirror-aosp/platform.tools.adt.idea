@@ -1119,13 +1119,6 @@ public final class StudioFlags {
     " having to match by Gradle coordinate. This flag will have no effect if used with a version of AGP before 8.1.0-alpha8."
   );
 
-  public static final Flag<Boolean> USE_FLAT_DEPENDENCY_GRAPH_MODEL = new BooleanFlag(
-    GRADLE_IDE,
-    "use.flat.dependency.graph.model",
-    "Switches to a flat representation of the dependency model to improve performance",
-    "Switches to a flat representation of the dependency model to improve performance. The behaviour is guarded behind a flag " +
-    "until we can decide to enable it. This currently reduces some functionality around views / analyses regarding dependency structure");
-
   public static final Flag<Boolean> MULTIPLE_DEVICE_SPECS_ENABLED = new BooleanFlag(
     GRADLE_IDE,
     "enable.multiple.device.specs",
@@ -2074,6 +2067,15 @@ public final class StudioFlags {
       PlayFindingsEndpoint.STAGING
     );
 
+  // TODO(b/517599039): Temporary flag for development/testing; remove once the Play Findings API is publicly available.
+  public static final Flag<Boolean> PLAY_FINDINGS_USE_FAKE =
+    new BooleanFlag(
+      APP_INSIGHTS,
+      "play.findings.use.fake",
+      "Use Fake Play Findings Client",
+      "Use fake client that returns static mock data for Play Findings."
+    );
+
   // endregion App Insights
 
   // region App Links Assistant
@@ -2335,6 +2337,11 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "skills.agent.tools.enabled",
                     "Enable Studio Bot Skills Agent Tools.",
                     "When enabled, agents can use skills tools.");
+
+  public static final Flag<Boolean> STUDIOBOT_IS_CUSTOM_SKILL_CATALOGS_ENABLED =
+    new BooleanFlag(STUDIOBOT, "skills.custom.catalogs.enabled",
+                    "Enable Studio Bot Custom Skill Catalogs.",
+                    "When enabled, users can add and delete custom skill catalogs.");
 
   public static final Flag<Boolean> STUDIOBOT_IS_QUICK_EDIT_ENABLED =
     new BooleanFlag(STUDIOBOT, "quick.edit.enabled",
@@ -2806,6 +2813,11 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "conversation.search.enabled",
                     "Enable past conversation search",
                     "Enables a conversational search feature inside the Studio Bot tool window to allow users to search their historical chat histories.");
+
+  public static final Flag<Boolean> STUDIOBOT_OPEN_UI_ENABLED =
+    new BooleanFlag(STUDIOBOT, "openui.enabled",
+                    "Enable OpenUI 1.0 rendering and catalog",
+                    "When enabled, renders openui-lang blocks as interactive Compose surfaces and provides the OpenUI prompt and skill.");
 
   // endregion STUDIO_BOT
 

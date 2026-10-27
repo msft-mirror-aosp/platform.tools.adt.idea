@@ -36,6 +36,8 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/onboarding-test-utils/aiplugin.android.onboarding-test-utils.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/onboarding-test-utils/aiplugin.android.onboarding-test-utils.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/quickedit-evals/aiplugin.android.quickedit.evals.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/quickedit-evals/aiplugin.android.quickedit.evals.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/rag-evals/aiplugin.android.rag.evals.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/rag-evals/aiplugin.android.rag.evals.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/shared/aiplugin.android.shared.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/shared/aiplugin.android.shared.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/shared/aiplugin.android.shared.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/shared/aiplugin.android.shared.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/skills-evals/aiplugin.android.skills.evals.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/skills-evals/aiplugin.android.skills.evals.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/aiplugin.android.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/aiplugin.android.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/uitools-evals/aiplugin.android.uitools.evals.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/uitools-evals/aiplugin.android.uitools.evals.iml" />
@@ -200,6 +202,7 @@
       <module fileurl="file://$PROJECT_DIR$/../../base/lint/libs/lint-api/android.sdktools.lint-api.iml" filepath="$PROJECT_DIR$/../../base/lint/libs/lint-api/android.sdktools.lint-api.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/lint/libs/lint-checks/android.sdktools.lint-checks.iml" filepath="$PROJECT_DIR$/../../base/lint/libs/lint-checks/android.sdktools.lint-checks.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/lint/libs/lint-model/android.sdktools.lint-model.iml" filepath="$PROJECT_DIR$/../../base/lint/libs/lint-model/android.sdktools.lint-model.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../base/visual-lint/android.sdktools.visual-lint.iml" filepath="$PROJECT_DIR$/../../base/visual-lint/android.sdktools.visual-lint.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/lint/cli/android.sdktools.lint.cli.iml" filepath="$PROJECT_DIR$/../../base/lint/cli/android.sdktools.lint.cli.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/lint/cli/android.sdktools.lint.cli.uast.test.iml" filepath="$PROJECT_DIR$/../../base/lint/cli/android.sdktools.lint.cli.uast.test.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/lint/libs/lint-gradle/android.sdktools.lint.gradle.iml" filepath="$PROJECT_DIR$/../../base/lint/libs/lint-gradle/android.sdktools.lint.gradle.iml" />
@@ -350,8 +353,6 @@
       <module fileurl="file://$PROJECT_DIR$/android-adb/intellij.android.adb.tests.iml" filepath="$PROJECT_DIR$/android-adb/intellij.android.adb.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/android-adb-ui/intellij.android.adb.ui.iml" filepath="$PROJECT_DIR$/android-adb-ui/intellij.android.adb.ui.iml" />
       <module fileurl="file://$PROJECT_DIR$/android-adb-ui/intellij.android.adb.ui.tests.iml" filepath="$PROJECT_DIR$/android-adb-ui/intellij.android.adb.ui.tests.iml" />
-      <module fileurl="file://$PROJECT_DIR$/swingp/intellij.android.adt.swingp.iml" filepath="$PROJECT_DIR$/swingp/intellij.android.adt.swingp.iml" />
-      <module fileurl="file://$PROJECT_DIR$/swingp/intellij.android.adt.swingp.tests.iml" filepath="$PROJECT_DIR$/swingp/intellij.android.adt.swingp.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/adt-testutils/intellij.android.adt.testutils.iml" filepath="$PROJECT_DIR$/adt-testutils/intellij.android.adt.testutils.iml" />
       <module fileurl="file://$PROJECT_DIR$/adt-ui/intellij.android.adt.ui.iml" filepath="$PROJECT_DIR$/adt-ui/intellij.android.adt.ui.iml" />
       <module fileurl="file://$PROJECT_DIR$/adt-ui-compose/intellij.android.adt.ui.compose.iml" filepath="$PROJECT_DIR$/adt-ui-compose/intellij.android.adt.ui.compose.iml" />
@@ -359,6 +360,7 @@
       <module fileurl="file://$PROJECT_DIR$/adt-ui-model/intellij.android.adt.ui.model.iml" filepath="$PROJECT_DIR$/adt-ui-model/intellij.android.adt.ui.model.iml" />
       <module fileurl="file://$PROJECT_DIR$/adt-ui-model/intellij.android.adt.ui.model.tests.iml" filepath="$PROJECT_DIR$/adt-ui-model/intellij.android.adt.ui.model.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/adt-ui/intellij.android.adt.ui.tests.iml" filepath="$PROJECT_DIR$/adt-ui/intellij.android.adt.ui.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/analytics-utils/intellij.android.analytics-utils.iml" filepath="$PROJECT_DIR$/analytics-utils/intellij.android.analytics-utils.iml" />
       <module fileurl="file://$PROJECT_DIR$/android-material/intellij.android.android-material.iml" filepath="$PROJECT_DIR$/android-material/intellij.android.android-material.iml" />
       <module fileurl="file://$PROJECT_DIR$/android-material/intellij.android.android-material.tests.iml" filepath="$PROJECT_DIR$/android-material/intellij.android.android-material.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/androidx-integration-tests/intellij.android.androidx-integration-tests.iml" filepath="$PROJECT_DIR$/androidx-integration-tests/intellij.android.androidx-integration-tests.iml" />
@@ -650,7 +652,6 @@
       <module fileurl="file://$PROJECT_DIR$/studio-updater/intellij.android.updater.studio-updater.iml" filepath="$PROJECT_DIR$/studio-updater/intellij.android.updater.studio-updater.iml" />
       <module fileurl="file://$PROJECT_DIR$/studio-updater/intellij.android.updater.studio-updater.tests.iml" filepath="$PROJECT_DIR$/studio-updater/intellij.android.updater.studio-updater.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/updater-ui/intellij.android.updater.ui.iml" filepath="$PROJECT_DIR$/updater-ui/intellij.android.updater.ui.iml" />
-      <module fileurl="file://$PROJECT_DIR$/visual-lint/intellij.android.visual-lint.iml" filepath="$PROJECT_DIR$/visual-lint/intellij.android.visual-lint.iml" />
       <module fileurl="file://$PROJECT_DIR$/wear-designer/intellij.android.wear-designer.iml" filepath="$PROJECT_DIR$/wear-designer/intellij.android.wear-designer.iml" />
       <module fileurl="file://$PROJECT_DIR$/wear-designer/intellij.android.wear-designer.tests.iml" filepath="$PROJECT_DIR$/wear-designer/intellij.android.wear-designer.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/wear-dwf/intellij.android.wear-dwf.iml" filepath="$PROJECT_DIR$/wear-dwf/intellij.android.wear-dwf.iml" />
@@ -763,6 +764,8 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/google3/altlang.google3.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/google3/altlang.google3.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/test/emulator/altlang.test.emulator.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/test/emulator/altlang.test.emulator.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/languages/optional-file-type/altlang.languages.optional-file-type.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/languages/optional-file-type/altlang.languages.optional-file-type.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/lsp/parserless-commenter/altlang.lsp.parserless-commenter.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/lsp/parserless-commenter/altlang.lsp.parserless-commenter.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/lsp/parserless-commenter/altlang.lsp.parserless-commenter.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/lsp/parserless-commenter/altlang.lsp.parserless-commenter.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/exception-breakpoints/altlang.dap.exception-breakpoints.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/exception-breakpoints/altlang.dap.exception-breakpoints.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/android-debugger/altlang.dap.android-debugger.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/android-debugger/altlang.dap.android-debugger.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/android-debugger/altlang.dap.android-debugger.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/android-debugger/altlang.dap.android-debugger.tests.iml" />

@@ -180,6 +180,7 @@ studio_plugin(
         ],
         "android-common.jar": [
             "//tools/adt/idea/android-common:intellij.android.common",
+            "//tools/adt/idea/analytics-utils:intellij.android.analytics-utils",
             "//tools/adt/idea/android-concurrency:intellij.android.concurrency",
             "//tools/adt/idea/jps-model:intellij.android.jps.model",
             "//tools/adt/idea/studio-flags:studio-flags",
@@ -625,7 +626,7 @@ studio_plugin(
             "//tools/adt/idea/nav/editor:intellij.android.nav.editor.gradle",
             "//tools/adt/idea/preview-designer:intellij.android.preview-designer",
             "//tools/adt/idea/wear-designer:intellij.android.wear-designer",
-            "//tools/adt/idea/visual-lint:intellij.android.visual-lint",
+            "//tools/base/visual-lint:studio.android.sdktools.visual-lint",
         ],
     },
     resources = {

@@ -170,11 +170,11 @@ MODULE                        : project
                             - dependencies                : DefaultExternalLibraryDependency
                                 file                          : <M2>/org/jetbrains/kotlin/kotlin-reflect/<KOTLIN_VERSION>/kotlin-reflect-<KOTLIN_VERSION>.jar
                             - dependencies                : DefaultExternalLibraryDependency
-                                file                          : <M2>/org/ow2/asm/asm-commons/9.7.1/asm-commons-9.7.1.jar
+                                file                          : <M2>/org/ow2/asm/asm-commons/<GRADLE_VERSION>/asm-commons-9.7.1.jar
                             - dependencies                : DefaultExternalLibraryDependency
-                                file                          : <M2>/org/ow2/asm/asm-tree/9.7.1/asm-tree-9.7.1.jar
+                                file                          : <M2>/org/ow2/asm/asm-tree/<GRADLE_VERSION>/asm-tree-9.7.1.jar
                             - dependencies                : DefaultExternalLibraryDependency
-                                file                          : <M2>/org/ow2/asm/asm/9.7.1/asm-9.7.1.jar
+                                file                          : <M2>/org/ow2/asm/asm/<GRADLE_VERSION>/asm-9.7.1.jar
                             - dependencies                : DefaultExternalLibraryDependency
                                 file                          : <M2>/org/jetbrains/kotlin/kotlin-stdlib-jdk7/<KOTLIN_VERSION>/kotlin-stdlib-jdk7-<KOTLIN_VERSION>.jar
                             - dependencies                : DefaultExternalLibraryDependency
@@ -471,8 +471,6 @@ MODULE                        : project.app
     GroupId                       : project
     Namespace                     : com.example.app
     TestNamespace                 : com.example.app.test
-    AaptOptions
-        NameSpacing                   : DISABLED
     LintOptions
         IsCheckTestSources            : false
         IsCheckDependencies           : false
@@ -866,8 +864,6 @@ MODULE                        : project.library
     GroupId                       : project
     Namespace                     : com.example.library
     TestNamespace                 : com.example.library.test
-    AaptOptions
-        NameSpacing                   : DISABLED
     LintOptions
         IsCheckTestSources            : false
         IsCheckDependencies           : false
@@ -1230,8 +1226,6 @@ MODULE                        : project.library-remote
     GroupId                       : com.example.google
     Namespace                     : com.example.library
     TestNamespace                 : com.example.library.test
-    AaptOptions
-        NameSpacing                   : DISABLED
     LintOptions
         IsCheckTestSources            : false
         IsCheckDependencies           : false

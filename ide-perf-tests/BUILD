@@ -59,8 +59,8 @@ iml_module(
     # keep sorted
     test_data = [
         ":test_deps",
-        "//prebuilts/studio/buildbenchmarks:JetNews_project",
-        "//prebuilts/studio/buildbenchmarks:SantaTrackerKotlin_project",
+        "//prebuilts/studio/buildbenchmarks/ide-perf-tests:JetNews_project",
+        "//prebuilts/studio/buildbenchmarks/ide-perf-tests:SantaTrackerKotlin_project",
         "//prebuilts/studio/layoutlib/data:framework_res.jar",
         "//prebuilts/studio/sdk:build-tools/latest",
         "//prebuilts/studio/sdk:platform-tools",
@@ -178,7 +178,7 @@ maven_repository(
         "@maven//:javax.annotation.javax.annotation-api_1.2",
         "@maven//:junit.junit_4.13.2",
         "@maven//:org.jdeferred.jdeferred-android-aar_1.2.3",
-        "@maven//:org.jetbrains.kotlin.kotlin-stdlib-common_2.3.21",  # Used by com.android.tools.idea.benchmarks.tests.JetNewsBenchmarkTest
+        "@maven//:org.jetbrains.kotlin.kotlin-stdlib-common_2.4.0",  # Used by com.android.tools.idea.benchmarks.tests.JetNewsBenchmarkTest
         "@maven//:org.jetbrains.kotlin.plugin.parcelize.org.jetbrains.kotlin.plugin.parcelize.gradle.plugin_" + KGP_VERSION_FOR_TESTS,  # Used by com.android.tools.idea.benchmarks.tests.JetNewsBenchmarkTest
         "@maven//:org.mockito.mockito-core_5.12.0",
     ],

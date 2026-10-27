@@ -31,17 +31,15 @@ import com.android.tools.idea.gradle.model.ARTIFACT_NAME_MAIN
 import com.android.tools.idea.gradle.model.ARTIFACT_NAME_SCREENSHOT_TEST
 import com.android.tools.idea.gradle.model.ARTIFACT_NAME_TEST_FIXTURES
 import com.android.tools.idea.gradle.model.ARTIFACT_NAME_UNIT_TEST
-import com.android.tools.idea.gradle.model.IdeAaptOptions
 import com.android.tools.idea.gradle.model.IdeAndroidLibraryImpl
 import com.android.tools.idea.gradle.model.IdeAndroidProjectType
 import com.android.tools.idea.gradle.model.IdeArtifactName
-import com.android.tools.idea.gradle.model.IdeArtifactName.Companion.toWellKnownSourceSet
+import com.android.tools.idea.gradle.model.IdeArtifactName.Companion.toSourceSet
 import com.android.tools.idea.gradle.model.IdeJavaLibraryImpl
 import com.android.tools.idea.gradle.model.IdeLibraryModelResolver
 import com.android.tools.idea.gradle.model.IdePreResolvedModuleLibraryImpl
 import com.android.tools.idea.gradle.model.IdeSourceProvider
 import com.android.tools.idea.gradle.model.IdeTestOptions
-import com.android.tools.idea.gradle.model.impl.IdeAaptOptionsImpl
 import com.android.tools.idea.gradle.model.impl.IdeAndroidArtifactCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeAndroidGradlePluginProjectFlagsImpl
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
@@ -1473,7 +1471,6 @@ fun AndroidProjectStubBuilder.buildAndroidProjectStub(): IdeAndroidProjectImpl {
     compileTarget = getLatestAndroidPlatform(),
     bootClasspath = listOf(),
     signingConfigs = listOf(),
-    aaptOptions = IdeAaptOptionsImpl(IdeAaptOptions.Namespacing.DISABLED),
     lintOptions = IdeLintOptionsImpl(),
     javaCompileOptions =
       IdeJavaCompileOptionsImpl(
@@ -2005,15 +2002,14 @@ private fun createAndroidModuleDataNode(
   }
 
   val selectedVariant = gradleAndroidModel.selectedVariantCore
-  selectedVariant.mainArtifact.name.let { setupSourceSetDataNode(ModuleUtil.getModuleName(it), it.toWellKnownSourceSet()) }
-  selectedVariant.deviceTestArtifacts
-    .find { it.name == IdeArtifactName.ANDROID_TEST }
-    ?.name
-    ?.let { setupSourceSetDataNode(ModuleUtil.getModuleName(it), it.toWellKnownSourceSet()) }
-  selectedVariant.hostTestArtifacts.forEach { artifact ->
-    artifact.name.let { setupSourceSetDataNode(ModuleUtil.getModuleName(it), it.toWellKnownSourceSet()) }
+  selectedVariant.mainArtifact.name.let { setupSourceSetDataNode(ModuleUtil.getModuleName(it), it.toSourceSet()) }
+  selectedVariant.deviceTestArtifacts.forEach { artifact ->
+    artifact.name.let { setupSourceSetDataNode(ModuleUtil.getModuleName(it), it.toSourceSet()) }
   }
-  selectedVariant.testFixturesArtifact?.name?.let { setupSourceSetDataNode(ModuleUtil.getModuleName(it), it.toWellKnownSourceSet()) }
+  selectedVariant.hostTestArtifacts.forEach { artifact ->
+    artifact.name.let { setupSourceSetDataNode(ModuleUtil.getModuleName(it), it.toSourceSet()) }
+  }
+  selectedVariant.testFixturesArtifact?.name?.let { setupSourceSetDataNode(ModuleUtil.getModuleName(it), it.toSourceSet()) }
   selectedVariant.testSuiteArtifacts.forEach { testSuite ->
     testSuite.suiteName.let {
       val sourceSet = IdeModuleSourceSetImpl(it, canBeConsumed = false)
