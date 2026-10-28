@@ -22,6 +22,13 @@ import java.io.FileReader
 object JVMReportSanitizer {
   private val LINE_LIMIT = 10
 
+  /**
+   * Subsections of the PROCESS section that can get very long, e.g. with tens of thousands of threads or memory mappings. Only their first
+   * [LINE_LIMIT] lines are kept, so that the SYSTEM section at the end of the report is not cut off when the report is truncated.
+   */
+  private val TRIMMED_PROCESS_SUBSECTIONS =
+    listOf("Classes loaded by more than one classloader:", "Threads class SMR info:", "Java Threads:", "Dynamic libraries:")
+
   @JvmStatic
   fun sanitize(report: File): String {
     val builder = SanitizedBuilder()
@@ -82,7 +89,7 @@ object JVMReportSanitizer {
         return
       } else if (line.startsWith("Heap Regions: ") || line.startsWith("Environment Variables:")) {
         skipSubsection(line, parser, builder)
-      } else if (line.startsWith("Classes loaded by more than one classloader:")) {
+      } else if (TRIMMED_PROCESS_SUBSECTIONS.any { line.startsWith(it) }) {
         trimSubsection(line, parser, builder)
       } else {
         builder.sanitizeUntilEOL(line)

@@ -22,6 +22,8 @@ import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.file.Path
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -87,5 +89,58 @@ class JVMReportSanitizerTest {
   fun testSanitizeEmptyFile() {
     val emptyFile = tmpFolder.newFile("emptyFile")
     assertEquals("", JVMReportSanitizer.sanitize(emptyFile))
+  }
+
+  @Test
+  fun testTrimThreadAndDynamicLibrarySubsections() {
+    // Native out-of-memory crashes can have tens of thousands of threads or memory mappings, which used to push the SYSTEM section out of
+    // the uploaded report.
+    val report = tmpFolder.newFile("manyThreads.log")
+    report.writeText(
+      buildString {
+        appendLine("#")
+        appendLine("# There is insufficient memory for the Java Runtime Environment to continue.")
+        appendLine("#")
+        appendLine()
+        appendLine("---------------  P R O C E S S  ---------------")
+        appendLine()
+        appendLine("Threads class SMR info:")
+        appendLine("_java_thread_list=0x0000639a37453200, length=3000, elements={")
+        repeat(750) { appendLine("0x0000639a645571b0, 0x0000639a645591d0, 0x0000639a6455af70, 0x0000639a6455cd10,") }
+        appendLine("}")
+        appendLine()
+        appendLine("Java Threads: ( => current thread )")
+        repeat(3000) {
+          appendLine(
+            "  0x0000639a645571b0 JavaThread \"ApplicationImpl pooled thread $it\" [_thread_blocked, id=$it, stack(0x0,0x0) (1024K)]"
+          )
+        }
+        appendLine()
+        appendLine("Dynamic libraries:")
+        repeat(5000) { appendLine("7d6520a28000-7d6520bc0000 r-xp 00028000 08:02 56364113                   /home/user/lib/libfoo.so") }
+        appendLine()
+        appendLine("---------------  S Y S T E M  ---------------")
+        appendLine()
+        appendLine("Memory: 4k page, physical 15717456k(1341328k free), swap 20971516k(15555268k free)")
+      }
+    )
+
+    val sanitized = JVMReportSanitizer.sanitize(report)
+
+    // The first lines of each subsection are kept, including the thread count.
+    assertTrue(sanitized.contains("Threads class SMR info:\n_java_thread_list=0x0000639a37453200, length=3000, elements={\n"))
+    assertEquals(10, sanitized.lines().count { it.contains("JavaThread \"ApplicationImpl pooled thread") })
+    assertEquals(10, sanitized.lines().count { it.startsWith("7d6520a28000-7d6520bc0000 r-xp") })
+    // The rest is replaced by the number of skipped lines.
+    assertTrue(sanitized.contains("<Skipped 742 lines>"))
+    assertTrue(sanitized.contains("<Skipped 2990 lines>"))
+    assertTrue(sanitized.contains("<Skipped 4990 lines>"))
+    assertFalse(sanitized.contains("/home/user/lib/libfoo.so"))
+    // The SYSTEM section is kept in full.
+    assertTrue(
+      sanitized.endsWith(
+        "---------------  S Y S T E M  ---------------\n\nMemory: 4k page, physical 15717456k(1341328k free), swap 20971516k(15555268k free)\n"
+      )
+    )
   }
 }
