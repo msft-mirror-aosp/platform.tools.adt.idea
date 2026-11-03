@@ -16,6 +16,7 @@
 package com.android.tools.idea.gradle.project;
 
 import static com.android.tools.idea.gradle.util.GradleProjectSystemUtil.GRADLE_SYSTEM_ID;
+import static com.android.tools.idea.testing.Facets.createAndAddAndroidFacet;
 import static com.google.common.truth.Truth.assertThat;
 import static com.intellij.notification.NotificationType.ERROR;
 import static org.mockito.ArgumentMatchers.any;
@@ -68,10 +69,30 @@ public class SupportedModuleCheckerTest extends HeavyPlatformTestCase {
 
     Module supportedModule = doCreateRealModuleIn("gradleModule", myProject, JavaModuleType.getModuleType());
     ExternalSystemModulePropertyManager.getInstance(supportedModule).setExternalId(GRADLE_SYSTEM_ID);
+    createAndAddAndroidFacet(supportedModule);
 
     myModuleChecker.checkForSupportedModules(project);
 
     verify(androidNotification, never()).showBalloon(any(), any(), any());
+  }
+
+  public void testCheckForSupportedModulesWithNonAndroidGradleProject() {
+    Project project = getProject();
+    ProjectSystemService.getInstance(project).replaceProjectSystemForTests(new GradleProjectSystem(project));
+    AndroidNotificationStub androidNotification = new AndroidNotificationStub(project);
+    new IdeComponents(project).replaceProjectService(AndroidNotification.class, androidNotification);
+
+    // Non-Gradle modules would be "unsupported" only if the project had Android-Gradle modules.
+    doCreateRealModuleIn("lib1", myProject, JavaModuleType.getModuleType());
+    doCreateRealModuleIn("lib2", myProject, JavaModuleType.getModuleType());
+
+    // A pure JVM Gradle module (e.g. in the R8 project) has no AndroidFacet.
+    Module gradleJavaModule = doCreateRealModuleIn("gradleJavaModule", myProject, JavaModuleType.getModuleType());
+    ExternalSystemModulePropertyManager.getInstance(gradleJavaModule).setExternalId(GRADLE_SYSTEM_ID);
+
+    myModuleChecker.checkForSupportedModules(project);
+
+    assertThat(androidNotification.displayedTitle).isNull();
   }
 
   public void testCheckForSupportedModulesWithNonGradleModules() {
@@ -86,6 +107,7 @@ public class SupportedModuleCheckerTest extends HeavyPlatformTestCase {
 
     Module supportedModule = doCreateRealModuleIn("gradleModule", myProject, JavaModuleType.getModuleType());
     ExternalSystemModulePropertyManager.getInstance(supportedModule).setExternalId(GRADLE_SYSTEM_ID);
+    createAndAddAndroidFacet(supportedModule);
 
     myModuleChecker.checkForSupportedModules(project);
 
