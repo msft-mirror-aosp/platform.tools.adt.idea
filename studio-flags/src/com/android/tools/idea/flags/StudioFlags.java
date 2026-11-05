@@ -2647,6 +2647,12 @@ public final class StudioFlags {
                     "When enabled, scrolling a user query off the top of the agent timeline pins a short summary of it to the top; " +
                     "clicking the summary scrolls back to (and expands) the query.");
 
+  public static final Flag<Boolean> STUDIOBOT_CONVERSATION_FORK_ENABLED =
+    new BooleanFlag(STUDIOBOT, "conversation.fork.enabled",
+                    "Enable conversation forking",
+                    "Allows forking an existing conversation (full or from a turn checkpoint) into a new conversation with the same or a " +
+                    "different agent.");
+
   // endregion STUDIO_BOT
 
   // region EXPERIMENTAL_UI
