@@ -24,13 +24,16 @@ object WizardConstants {
     const val EMPTY_ACTIVITY = "empty-activity"
   }
 
+  object ConfigureStepConstants {
+    val LabelColumnWidth = 240.dp
+    val ValueColumnWidth = 450.dp
+    val RowSpace = 15.dp
+  }
+
   // UI Titles & Buttons
   const val DIALOG_TITLE = "New Project Wizard (New Engine)"
   const val FINISH_BUTTON_TEXT = "Finish"
   const val TASK_TITLE = "Creating Project"
-
-  // SDK Template Payload Relative Subpath
-  const val RELATIVE_PATH_TEMPLATES_ZIP = "build/templates/android-project-templates.zip"
 
   // Project Parameter Defaults
   const val DEFAULT_APPLICATION_NAME = "My Application"

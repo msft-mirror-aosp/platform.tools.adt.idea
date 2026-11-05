@@ -17,6 +17,7 @@ package com.android.tools.idea.gradle.project.build.invoker
 
 import com.android.testutils.AssumeUtil
 import com.android.testutils.VirtualTimeScheduler
+import com.android.testutils.waitForCondition
 import com.android.tools.analytics.TestUsageTracker
 import com.android.tools.analytics.UsageTracker
 import com.android.tools.idea.gradle.project.build.events.GradleErrorQuickFixProvider
@@ -31,10 +32,12 @@ import com.google.wireless.android.sdk.stats.BuildErrorMessage.ErrorType.UNKNOWN
 import com.google.wireless.android.sdk.stats.BuildErrorMessage.ErrorType.XML_PARSER
 import com.google.wireless.android.sdk.stats.BuildErrorMessage.FileType.PROJECT_FILE
 import com.google.wireless.android.sdk.stats.BuildErrorMessage.FileType.UNKNOWN_FILE_TYPE
+import com.intellij.build.BuildProgressListener
 import com.intellij.build.BuildTreeConsoleView
 import com.intellij.build.BuildTreeNode
 import com.intellij.build.BuildViewManager
 import com.intellij.build.events.BuildEvent
+import com.intellij.build.events.FinishBuildEvent
 import com.intellij.build.events.MessageEvent
 import com.intellij.build.events.impl.FailureResultImpl
 import com.intellij.build.events.impl.FinishEventImpl
@@ -42,12 +45,15 @@ import com.intellij.build.events.impl.StartEventImpl
 import com.intellij.build.events.impl.SuccessResultImpl
 import com.intellij.execution.impl.ConsoleViewImpl
 import com.intellij.execution.process.ProcessOutputType
+import com.intellij.execution.ui.ExecutionConsole
+import com.intellij.execution.ui.unwrapDelegate
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskType
 import com.intellij.openapi.externalSystem.model.task.event.ExternalSystemBuildEvent
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.module.Module
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.testFramework.assertion.BuildViewAssertions
@@ -57,6 +63,8 @@ import com.intellij.testFramework.registerExtension
 import com.intellij.testFramework.runInEdtAndGet
 import com.intellij.util.ui.tree.TreeUtil
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.function.Predicate
 import javax.swing.tree.DefaultMutableTreeNode
 import junit.framework.TestCase.assertEquals
@@ -151,36 +159,55 @@ class BuildOutputParsersIntegrationTest {
     val myRequest = GradleBuildInvoker.Request.builder(projectRule.project, File(basePath)).setTaskId(myTaskId).build()
     val buildListener =
       GradleBuildInvokerImpl.Companion.createBuildTaskListenerForTests(projectRule.project, myFileDocumentManager, myRequest, "")
-    buildListener.onStart(basePath, myTaskId)
-    output.lines().forEach { line ->
-      if (line.startsWith("> Task :")) {
-        // Send out task start and task finish events. GradleOutputMessageDispatcher creates sub-readers for each task,
-        // which work in parallel, and it is important to mimic this process fully.
-        val taskName = line.removePrefix("> Task ").substringBefore(' ')
-        val eventId = "[root build id] > [Task $taskName]"
-        // See org.jetbrains.plugins.gradle.service.execution.GradleProgressEventConverter.convertTaskProgressEventResult for real
-        // conversion
-        val result =
-          when {
-            line.endsWith(" FAILED") -> FailureResultImpl(null, null)
-            line.endsWith(" UP-TO-DATE") -> SuccessResultImpl(/* isUpToDate= */ true)
-            else -> SuccessResultImpl(/* isUpToDate= */ false)
-          }
-        buildListener.onStatusChange(
-          ExternalSystemBuildEvent(myTaskId, StartEventImpl(eventId, myTaskId, System.currentTimeMillis(), taskName))
+    val finishBuildEventDelivered = CountDownLatch(1)
+    val listenerDisposable = Disposer.newDisposable(projectRule.testRootDisposable)
+    try {
+      buildListener.onStart(basePath, myTaskId)
+      // Attach after onStart so this listener runs after BuildOutputErrorsListener (registered by
+      // BuildOutputParserManager.onBuildStart) in AbstractViewManager.onEvent's FIFO listener list.
+      projectRule.project
+        .getService(BuildViewManager::class.java)
+        .addListener(
+          BuildProgressListener { buildId, event ->
+            if (buildId == myTaskId && event is FinishBuildEvent) {
+              finishBuildEventDelivered.countDown()
+            }
+          },
+          listenerDisposable,
         )
-        buildListener.onStatusChange(
-          ExternalSystemBuildEvent(myTaskId, FinishEventImpl(eventId, myTaskId, System.currentTimeMillis(), taskName, result))
-        )
+      output.lines().forEach { line ->
+        if (line.startsWith("> Task :")) {
+          // Send out task start and task finish events. GradleOutputMessageDispatcher creates sub-readers for each task,
+          // which work in parallel, and it is important to mimic this process fully.
+          val taskName = line.removePrefix("> Task ").substringBefore(' ')
+          val eventId = "[root build id] > [Task $taskName]"
+          // See org.jetbrains.plugins.gradle.service.execution.GradleProgressEventConverter.convertTaskProgressEventResult for real
+          // conversion
+          val result =
+            when {
+              line.endsWith(" FAILED") -> FailureResultImpl(null, null)
+              line.endsWith(" UP-TO-DATE") -> SuccessResultImpl(/* isUpToDate= */ true)
+              else -> SuccessResultImpl(/* isUpToDate= */ false)
+            }
+          buildListener.onStatusChange(
+            ExternalSystemBuildEvent(myTaskId, StartEventImpl(eventId, myTaskId, System.currentTimeMillis(), taskName))
+          )
+          buildListener.onStatusChange(
+            ExternalSystemBuildEvent(myTaskId, FinishEventImpl(eventId, myTaskId, System.currentTimeMillis(), taskName, result))
+          )
+        }
       }
+      buildListener.onTaskOutput(myTaskId, output, ProcessOutputType.STDOUT)
+      if (exception != null) {
+        buildListener.onFailure(basePath, myTaskId, exception)
+      } else {
+        buildListener.onSuccess(basePath, myTaskId)
+      }
+      buildListener.onEnd(basePath, myTaskId)
+      assertThat(finishBuildEventDelivered.await(10, TimeUnit.SECONDS)).isTrue()
+    } finally {
+      Disposer.dispose(listenerDisposable)
     }
-    buildListener.onTaskOutput(myTaskId, output, ProcessOutputType.STDOUT)
-    if (exception != null) {
-      buildListener.onFailure(basePath, myTaskId, exception)
-    } else {
-      buildListener.onSuccess(basePath, myTaskId)
-    }
-    buildListener.onEnd(basePath, myTaskId)
   }
 
   private fun List<BuildErrorMessage>.checkSentMetricsData(assertions: List<(BuildErrorMessage) -> Unit>) {
@@ -205,38 +232,74 @@ class BuildOutputParsersIntegrationTest {
     val eventView = buildView.getView(BuildTreeConsoleView::class.java.name, BuildTreeConsoleView::class.java)!!
     BuildViewAssertions.showAllNodes(eventView)
     BuildViewAssertions.assertBuildViewTreeText(buildView) { println("=== Tree Presentation\n$it\n===") }
+    // Drain BuildTreeConsoleView's background invoker so all build events (including
+    // FinishBuildEvent's fallback root-console selection) have settled before driving selection.
+    eventView.invokeLater {}.blockingGet(10, TimeUnit.SECONDS)
 
+    val rootConsole = checkNotNull(buildView.consoleView).unwrapDelegate()
     val tree = eventView.tree
-    val nodes = runInEdtAndGet {
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-      PlatformTestUtil.waitWhileBusy(tree)
+    val (progressRootNode, nodes) =
+      runInEdtAndGet {
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        PlatformTestUtil.waitWhileBusy(tree)
 
-      TreeUtil.treeNodeTraverser(tree.model.root as DefaultMutableTreeNode)
-        .filter {
-          val userObject = (it as DefaultMutableTreeNode).userObject
-          nameFilter.test(userObject.toString())
-        }
-        .toList()
-    }
+        val root = tree.model.root as DefaultMutableTreeNode
+        val progressRoot = root.firstChild as DefaultMutableTreeNode
+        val matchingNodes =
+          TreeUtil.treeNodeTraverser(root)
+            .filter {
+              val userObject = (it as DefaultMutableTreeNode).userObject
+              nameFilter.test(userObject.toString())
+            }
+            .toList()
+        progressRoot to matchingNodes
+      }
 
     val result = mutableListOf<String>()
 
     nodes.forEach { node ->
-      val selectedPathComponent =
-        if (node != tree.selectionPath?.lastPathComponent) {
-          runInEdtAndGet {
-            TreeUtil.selectNode(tree, node)
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-            PlatformTestUtil.waitWhileBusy(tree)
-            tree.selectionPath!!.lastPathComponent
-          }
-        } else {
-          tree.selectionPath!!.lastPathComponent
+      // With build.toolwindow.split enabled, JTree selection propagates asynchronously to the
+      // console view via coroutines (BuildTreeView -> BuildTreeViewModel ->
+      // BuildTreeConsoleView.selectNode), and auto-selection of the first error node can leave the
+      // JTree selected before the console switches (or after FinishBuildEvent resets the console
+      // view to the progress root node). Select the progress root node first as a barrier, then
+      // select the target node and wait until its console becomes active.
+      if (node != progressRootNode) {
+        runInEdtAndGet {
+          TreeUtil.selectNode(tree, progressRootNode)
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          PlatformTestUtil.waitWhileBusy(tree)
         }
+        waitForCondition(10, TimeUnit.SECONDS) {
+          runInEdtAndGet {
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            eventView.selectedNodeConsole === rootConsole
+          }
+        }
+      }
+
+      val selectedPathComponent = runInEdtAndGet {
+        TreeUtil.selectNode(tree, node)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        PlatformTestUtil.waitWhileBusy(tree)
+        tree.selectionPath!!.lastPathComponent
+      }
       if (node != selectedPathComponent) {
         assertEquals(node.toString(), selectedPathComponent.toString())
       }
-      val selectedNodeConsole = runInEdtAndGet { eventView.selectedNodeConsole }
+
+      var selectedNodeConsole: ExecutionConsole? = null
+      waitForCondition(10, TimeUnit.SECONDS) {
+        val console = runInEdtAndGet {
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          eventView.selectedNodeConsole
+        }
+        val ready = console != null && (node == progressRootNode || console !== rootConsole)
+        if (ready) {
+          selectedNodeConsole = console
+        }
+        ready
+      }
 
       val buildTreeNode = (node as DefaultMutableTreeNode).userObject as BuildTreeNode
       val kind =
@@ -246,11 +309,20 @@ class BuildOutputParsersIntegrationTest {
           else -> ""
         }
 
+      val (selectedPathText, consoleText) =
+        runInEdtAndGet {
+          val pathText =
+            tree.selectionPath!!.path.joinToString(prefix = "Path:", separator = " > ") {
+              it.toString()
+            }
+          pathText to (selectedNodeConsole as? ConsoleViewImpl)?.text
+        }
+
       result.add(
         buildString {
-          appendLine(tree.selectionPath!!.path.joinToString(prefix = "Path:", separator = " > ") { it.toString() })
+          appendLine(selectedPathText)
           appendLine(kind)
-          appendLine((selectedNodeConsole as? ConsoleViewImpl)?.text)
+          appendLine(consoleText)
           append("---")
         }
       )

@@ -19,20 +19,21 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
-import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsNotFocused
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.text.TextLayoutResult
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule
 import com.android.tools.idea.compose.preview.BackNavigationEdge
 import com.android.tools.idea.compose.preview.InteractivePreviewNavigationController
@@ -42,11 +43,13 @@ import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.preview.analytics.InteractivePreviewUsageTracker
 import com.android.tools.idea.testing.flags.overrideForTest
 import com.intellij.testFramework.ProjectRule
-import java.awt.image.BufferedImage
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -213,8 +216,6 @@ class NavigationControlsPanelUiTest {
         override fun trackNavigationPanelEdgeDropdownPress() {
           edgeDropdownPressTracked = true
         }
-
-        override fun trackNavigateButtonClick() {}
       }
 
     val composeViewAdapterObjFake = TestComposeViewAdapterViewObj(onBackPressCancelledCallback = { cancelledCalled = true })
@@ -440,99 +441,35 @@ class NavigationControlsPanelUiTest {
   }
 
   @Test
-  fun testVisualStackNavigateButtonClick() {
-    StudioFlags.COMPOSE_INTERACTIVE_PREVIEW_PREDICTIVE_BACK_STACK_VISUAL.overrideForTest(true, projectRule.project)
-    val fpsUpdater = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val historyList = listOf("Screen1", "Screen2")
-    var backToStateTarget: Any? = null
-
-    composeTestRule.setContent {
-      NavigationControlsPanel(
-        isEdgeNavigationImplemented = { true },
-        getNavigationHistory = { historyList },
-        canBackPress = { true },
-        onBackPress = {},
-        onBackPressStart = {},
-        onBackPressProgress = { _, _ -> },
-        onBackPressTrackProgress = {},
-        onEdgeDropdownPress = {},
-        backToState = { backToStateTarget = it },
-        fpsUpdater = fpsUpdater,
-      )
-    }
-
-    // Top item (Screen2) is the current active item and clicking it is a no-op
-    composeTestRule.onNodeWithText(message("action.navigate.back.stack.current")).assertIsDisplayed()
-    composeTestRule.onNodeWithText("Screen2").assertIsDisplayed().performClick()
-    assertEquals(null, backToStateTarget)
-
-    // Clicking a previous item (Screen1) navigates back to that state
-    composeTestRule.onNodeWithText("Screen1").assertIsDisplayed().performClick()
-    assertEquals("Screen1", backToStateTarget)
-  }
-
-  @Test
-  fun testVisualStackItemShowsFocusOnClick() {
-    // Enable the visual back stack feature flag for the test
-    StudioFlags.COMPOSE_INTERACTIVE_PREVIEW_PREDICTIVE_BACK_STACK_VISUAL.overrideForTest(true, projectRule.project)
-    val fpsUpdater = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    var historyList = listOf("Screen1", "Screen2", "Screen3")
-
-    composeTestRule.setContent {
-      NavigationControlsPanel(
-        isEdgeNavigationImplemented = { true },
-        getNavigationHistory = { historyList },
-        canBackPress = { true },
-        onBackPress = {},
-        onBackPressStart = {},
-        onBackPressProgress = { _, _ -> },
-        onBackPressTrackProgress = {},
-        onEdgeDropdownPress = {},
-        fpsUpdater = fpsUpdater,
-      )
-    }
-
-    // Verify the clickable back stack items are not focused initially and capture the baseline panel image
-    composeTestRule.onNodeWithText("Screen1").assertIsNotFocused()
-    composeTestRule.onNodeWithText("Screen2").assertIsNotFocused()
-    val idlePanelImage = composeTestRule.onNodeWithTag(NavigationControlsPanelTestTags.panel).captureToImage().toAwtImage()
-
-    // Click on the current active item (Screen3); it is disabled so it should not change appearance
-    composeTestRule.onNodeWithText("Screen3").performMouseInput { click() }
-    composeTestRule.waitForIdle()
-    val activeItemClickedImage = composeTestRule.onNodeWithTag(NavigationControlsPanelTestTags.panel).captureToImage().toAwtImage()
-    assertTrue(
-      "Clicking the current active item should not render a focus outline",
-      areImagesIdentical(idlePanelImage, activeItemClickedImage),
+  fun testVisualStackItemsAreReadOnlyAndShowCurrentBadge() {
+    StudioFlags.COMPOSE_INTERACTIVE_PREVIEW_PREDICTIVE_BACK_STACK_VISUAL.overrideForTest(
+      true,
+      projectRule.project,
     )
+    val fpsUpdater =
+      MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+      )
+    val historyList = listOf("Screen1", "Screen2")
 
-    // Click on a non-current item (Screen2) and verify it gains focus and renders a focus outline
-    composeTestRule.onNodeWithText("Screen2").performMouseInput { click() }
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Screen2").assertIsFocused()
-    val focusedItemImage = composeTestRule.onNodeWithTag(NavigationControlsPanelTestTags.panel).captureToImage().toAwtImage()
-    assertFalse("Clicking a non-current item should render a visible focus outline", areImagesIdentical(idlePanelImage, focusedItemImage))
-
-    // Pop Screen3 so Screen2 becomes the active item and verify Screen1 does not inherit focus at the shifted reversed index
-    historyList = listOf("Screen1", "Screen2")
-    fpsUpdater.tryEmit(Unit)
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Screen1").assertIsNotFocused()
-  }
-
-  private fun areImagesIdentical(firstImage: BufferedImage, secondImage: BufferedImage): Boolean {
-    // Compare dimensions before checking individual pixel RGB values
-    if (firstImage.width != secondImage.width || firstImage.height != secondImage.height) {
-      return false
+    composeTestRule.setContent {
+      NavigationControlsPanel(
+        isEdgeNavigationImplemented = { true },
+        getNavigationHistory = { historyList },
+        canBackPress = { true },
+        onBackPress = {},
+        onBackPressStart = {},
+        onBackPressProgress = { _, _ -> },
+        onBackPressTrackProgress = {},
+        onEdgeDropdownPress = {},
+        fpsUpdater = fpsUpdater,
+      )
     }
-    for (pixelX in 0 until firstImage.width) {
-      for (pixelY in 0 until firstImage.height) {
-        if (firstImage.getRGB(pixelX, pixelY) != secondImage.getRGB(pixelX, pixelY)) {
-          return false
-        }
-      }
-    }
-    return true
+
+    composeTestRule.onNodeWithText(message("action.navigate.back.stack.current")).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Screen2").assertIsDisplayed().assertHasNoClickAction()
+    composeTestRule.onNodeWithText("Screen1").assertIsDisplayed().assertHasNoClickAction()
   }
 
   @Test
@@ -564,13 +501,12 @@ class NavigationControlsPanelUiTest {
   }
 
   @Test
-  fun testNavigationControlsContentSandboxesParseAndBackToState() {
+  fun testNavigationControlsContentSandboxesParse() {
     // Enable the visual back stack feature flag for the test
     StudioFlags.COMPOSE_INTERACTIVE_PREVIEW_PREDICTIVE_BACK_STACK_VISUAL.overrideForTest(true, projectRule.project)
     val fpsUpdater = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     var isRenderSessionReady = false
     var renderSessionActionCount = 0
-    var navigateButtonTracked = false
 
     val tracker =
       object : InteractivePreviewUsageTracker {
@@ -585,18 +521,13 @@ class NavigationControlsPanelUiTest {
         override fun trackNavigationPanelVisibilityChange(isShown: Boolean) {}
 
         override fun trackNavigationPanelEdgeDropdownPress() {}
-
-        override fun trackNavigateButtonClick() {
-          navigateButtonTracked = true
-        }
       }
 
-    // Set up a fake adapter with two items in history and a matching back stack
+    // Set up a fake adapter with two items in history
     val composeViewAdapterObjFake =
       TestComposeViewAdapterViewObj(
         canBackPress = true,
         history = listOf("Screen0", "Screen1"),
-        backStack = listOf("Screen1", "Screen0"),
       )
 
     val controller =
@@ -634,12 +565,6 @@ class NavigationControlsPanelUiTest {
     fpsUpdater.tryEmit(Unit)
     composeTestRule.waitForIdle()
     assertEquals(2, renderSessionActionCount)
-
-    // Clicking a previous item dispatches backToState through the sandboxed render session executor
-    composeTestRule.onNodeWithText("Screen0").performClick()
-    composeTestRule.waitForIdle()
-    assertEquals(3, renderSessionActionCount)
-    assertTrue(navigateButtonTracked)
   }
 
   @Test
@@ -689,5 +614,76 @@ class NavigationControlsPanelUiTest {
 
     // Verify slider position remains preserved (not reset to 0.0f)
     composeTestRule.onNodeWithText(message("action.navigate.back.predictive.back.progress", 0.0f)).assertDoesNotExist()
+  }
+
+  @Test
+  fun testVisualStackCurrentItemTextUsesAccessibleContrastColor() {
+    // Enable the visual back stack feature flag and capture the active Jewel theme colors
+    StudioFlags.COMPOSE_INTERACTIVE_PREVIEW_PREDICTIVE_BACK_STACK_VISUAL.overrideForTest(true, projectRule.project)
+    val fpsUpdater = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val historyList = listOf("Screen1", "Screen2")
+    var expectedNormalTextColor = Color.Unspecified
+    var focusedOutlineAccentColor = Color.Unspecified
+    var panelBackgroundColor = Color.Unspecified
+
+    composeTestRule.setContent {
+      expectedNormalTextColor = JewelTheme.globalColors.text.normal
+      focusedOutlineAccentColor = JewelTheme.globalColors.outlines.focused
+      panelBackgroundColor = JewelTheme.globalColors.panelBackground
+      NavigationControlsPanel(
+        isEdgeNavigationImplemented = { true },
+        getNavigationHistory = { historyList },
+        canBackPress = { true },
+        onBackPress = {},
+        onBackPressStart = {},
+        onBackPressProgress = { _, _ -> },
+        onBackPressTrackProgress = {},
+        onEdgeDropdownPress = {},
+        fpsUpdater = fpsUpdater,
+      )
+    }
+
+    // Verify the active card route text, the "Current" badge text, and the inactive card route text all use text.normal
+    val currentRouteTextColor = retrieveNodeTextColor("Screen2")
+    val currentBadgeTextColor = retrieveNodeTextColor(message("action.navigate.back.stack.current"))
+    val previousRouteTextColor = retrieveNodeTextColor("Screen1")
+
+    assertEquals(expectedNormalTextColor, currentRouteTextColor)
+    assertEquals(expectedNormalTextColor, currentBadgeTextColor)
+    assertEquals(expectedNormalTextColor, previousRouteTextColor)
+    assertNotEquals(focusedOutlineAccentColor, currentRouteTextColor)
+    assertNotEquals(focusedOutlineAccentColor, currentBadgeTextColor)
+
+    // Verify WCAG 1.4.3 / GAR 2026 minimum 4.5:1 contrast ratio against both the 12% tinted card and 20% tinted badge backgrounds
+    val activeCardBackgroundColor = focusedOutlineAccentColor.copy(alpha = 0.12f).compositeOver(panelBackgroundColor)
+    val currentBadgeBackgroundColor = focusedOutlineAccentColor.copy(alpha = 0.2f).compositeOver(activeCardBackgroundColor)
+    val routeTextContrastRatio = calculateContrastRatio(currentRouteTextColor, activeCardBackgroundColor)
+    val currentBadgeContrastRatio = calculateContrastRatio(currentBadgeTextColor, currentBadgeBackgroundColor)
+
+    assertTrue(
+      "Expected active route text contrast >= 4.5:1 against card background, but was $routeTextContrastRatio",
+      routeTextContrastRatio >= 4.5f,
+    )
+    assertTrue(
+      "Expected 'Current' badge text contrast >= 4.5:1 against badge background, but was $currentBadgeContrastRatio",
+      currentBadgeContrastRatio >= 4.5f,
+    )
+  }
+
+  private fun retrieveNodeTextColor(nodeText: String): Color {
+    // Query the unmerged semantics tree so each Text node inside the clickable Row exposes its own TextLayoutResult
+    val textLayoutResults = mutableListOf<TextLayoutResult>()
+    val semanticsNode = composeTestRule.onNodeWithText(nodeText, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+    semanticsNode.config[SemanticsActions.GetTextLayoutResult].action?.invoke(textLayoutResults)
+    return textLayoutResults.single().layoutInput.style.color
+  }
+
+  private fun calculateContrastRatio(foregroundColor: Color, backgroundColor: Color): Float {
+    // Compute WCAG 2.x relative luminance contrast ratio between two opaque colors
+    val foregroundLuminance = foregroundColor.luminance()
+    val backgroundLuminance = backgroundColor.luminance()
+    val lighterLuminance = max(foregroundLuminance, backgroundLuminance)
+    val darkerLuminance = min(foregroundLuminance, backgroundLuminance)
+    return (lighterLuminance + 0.05f) / (darkerLuminance + 0.05f)
   }
 }

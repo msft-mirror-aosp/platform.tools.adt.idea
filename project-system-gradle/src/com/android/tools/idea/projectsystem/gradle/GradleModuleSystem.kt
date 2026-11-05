@@ -35,7 +35,7 @@ import com.android.tools.idea.gradle.model.IdeDeclaredDependencies
 import com.android.tools.idea.gradle.model.IdeDependencies
 import com.android.tools.idea.gradle.model.IdeJavaLibrary
 import com.android.tools.idea.gradle.model.IdeModuleLibrary
-import com.android.tools.idea.gradle.project.entities.getGradleAndroidModel
+import com.android.tools.idea.gradle.project.entities.getGradleAndroidModelForHolder
 import com.android.tools.idea.gradle.project.model.GradleAndroidDependencyModel
 import com.android.tools.idea.gradle.project.model.GradleAndroidModel
 import com.android.tools.idea.gradle.project.model.gradleModuleModel
@@ -114,16 +114,29 @@ data class GradleRegisteredDependencyId(val dependency: Dependency) : Registered
   override fun toString(): String = dependency.toString()
 }
 
-class GradleModuleSystem(
+class GradleModuleSystem
+private constructor(
   override val module: Module,
   private val projectBuildModelHandler: ProjectBuildModelHandler,
   private val moduleHierarchyProvider: ModuleHierarchyProvider,
+  holderModule: Module,
 ) :
   AndroidModuleSystem,
   RegisteringModuleSystem<GradleRegisteredDependencyQueryId, GradleRegisteredDependencyId>,
-  SampleDataDirectoryProvider by MainContentRootSampleDataDirectoryProvider(module.getHolderModule()) {
+  SampleDataDirectoryProvider by MainContentRootSampleDataDirectoryProvider(holderModule) {
 
-  override val androidModel: GradleAndroidModel? = module.project.workspaceModel.currentSnapshot.getGradleAndroidModel(module)
+  constructor(
+    module: Module,
+    projectBuildModelHandler: ProjectBuildModelHandler,
+    moduleHierarchyProvider: ModuleHierarchyProvider,
+  ) : this(module, projectBuildModelHandler, moduleHierarchyProvider, module.getHolderModule())
+
+  override val androidModel: GradleAndroidModel? =
+    if (module.isLinkedAndroidModule()) {
+      module.project.workspaceModel.currentSnapshot.getGradleAndroidModelForHolder(holderModule)
+    } else {
+      null
+    }
 
   override val type: Type
     get() =
@@ -667,9 +680,10 @@ class GradleModuleSystem(
   override fun isProductionAndroidModule() = super.isProductionAndroidModule() && module.isMainModule()
 
   override fun getProductionAndroidModule() =
-    when (val linkedModuleData = module.getUserData(LINKED_ANDROID_GRADLE_MODULE_GROUP)) {
-      null -> super.getProductionAndroidModule()
-      else -> linkedModuleData.main?.module
+    if (module.isLinkedAndroidModule()) {
+      module.getMainModule()
+    } else {
+      super.getProductionAndroidModule()
     }
 
   override fun getHolderModule(): Module = module.getHolderModule()
@@ -713,7 +727,7 @@ private fun AndroidFacet.getLibraryManifests(dependencies: List<AndroidFacet>): 
       .flatMap { androidFacet ->
         GradleAndroidDependencyModel.get(androidFacet)
           ?.mainArtifactWithDependencies
-          ?.compileClasspath
+          ?.runtimeClasspath
           ?.libraries
           ?.filterIsInstance<IdeAndroidLibrary>()
           ?.mapNotNull { it.manifestFile() }

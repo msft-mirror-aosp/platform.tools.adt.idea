@@ -27,6 +27,7 @@ import com.android.tools.idea.gradle.dsl.parser.elements.GradleDslElement;
 import com.android.tools.idea.gradle.dsl.parser.elements.GradleNameElement;
 import com.android.tools.idea.gradle.dsl.parser.semantics.ExternalToModelMap;
 import com.android.tools.idea.gradle.dsl.parser.semantics.PropertiesElementDescription;
+import com.android.tools.idea.gradle.dsl.parser.semantics.VersionConstraint;
 import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 
@@ -40,16 +41,13 @@ public class AbiDslElement extends BaseSplitOptionsDslElement {
 
   public static final ExternalToModelMap groovyToModelNameMap = Stream.of(new Object[][]{
     {"universalApk", property, UNIVERSAL_APK, VAR},
-    {"universalApk", exactly(1), UNIVERSAL_APK, SET},
+    {"universalApk", exactly(1), UNIVERSAL_APK, SET, VersionConstraint.gradleBefore("10.0")},
   }).collect(toModelMap(BaseSplitOptionsDslElement.groovyToModelNameMap));
 
-  public static final ExternalToModelMap declarativeToModelNameMap = Stream.of(new Object[][]{
-    {"universalApk", property, UNIVERSAL_APK, VAR},
-  }).collect(toModelMap(BaseSplitOptionsDslElement.declarativeToModelNameMap));
 
   @Override
   public @NotNull ExternalToModelMap getExternalToModelMap(@NotNull GradleDslNameConverter converter) {
-    return getExternalToModelMap(converter, groovyToModelNameMap, ktsToModelNameMap, declarativeToModelNameMap);
+    return getExternalToModelMap(converter, groovyToModelNameMap, ktsToModelNameMap);
   }
 
   public AbiDslElement(@NotNull GradleDslElement parent, @NotNull GradleNameElement name) {

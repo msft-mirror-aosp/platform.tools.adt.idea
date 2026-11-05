@@ -38,7 +38,6 @@ import com.google.common.collect.ImmutableSet
 import com.google.common.collect.Table
 
 /** Cache for resolved resources. */
-// TODO(namespaces): Cache AAR contents if namespaces are used.
 class ResourceResolverCache(
   /** The configuration manager this cache corresponds to. */
   private val settings: ConfigurationSettings
@@ -141,7 +140,8 @@ class ResourceResolverCache(
     val configuredAppRes =
       getCachedAppResources(qualifierString)
         ?: run {
-          // Get the project resource values based on the current config.
+          // Get the project resource values based on the current config (including dynamic
+          // pseudolocalization when fullConfiguration specifies en-rXA or ar-rXB).
           val newAppRes = resources.getConfiguredResources(fullConfiguration)
           cacheAppResources(qualifierString, newAppRes)
           newAppRes
@@ -151,12 +151,10 @@ class ResourceResolverCache(
     val allResources: Map<ResourceNamespace, Map<ResourceType, ResourceValueMap>> =
       DisjointUnionMap(mapOf(ResourceNamespace.ANDROID to targetFrameworkResources), configuredAppRes.rowMap())
 
-    // TODO(namespaces): the ResourceReference needs to be created by the caller, by resolving prefixes in the Manifest.
     var theme: ResourceReference? = null
     val themeUrl = ResourceUrl.parse(themeStyle)
     if (themeUrl != null) {
-      val contextNamespace = repositoryManager.namespace
-      theme = themeUrl.resolve(contextNamespace, ResourceNamespace.Resolver.EMPTY_RESOLVER)
+      theme = themeUrl.resolve(ResourceNamespace.RES_AUTO, ResourceNamespace.Resolver.EMPTY_RESOLVER)
     }
 
     val resolver = ResourceResolver.create(allResources, theme)
@@ -221,7 +219,10 @@ class ResourceResolverCache(
         }
 
     val locale = configuration.localeQualifier ?: settings.locale.qualifier
-    val language = locale.language
+    // For pseudolocales (especially ar-rXB whose language code is "ar"), do not load language-specific
+    // framework translations (e.g. values-ar real Arabic strings); instead load only the default
+    // English framework strings so getConfiguredResources can pseudolocalize them.
+    val language = if (locale.isPseudoLocale) null else locale.language
     val languages = if (language == null) ImmutableSet.of() else ImmutableSet.of(language)
     return targetData.getFrameworkResources(languages, overlays)
   }

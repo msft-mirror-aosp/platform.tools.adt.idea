@@ -24,6 +24,7 @@ import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.ignoreExceptionsAndGet
 import com.intellij.gradle.toolingExtension.modelAction.GradleModelFetchPhase
 import java.io.File
+import java.util.Collections
 import kotlin.collections.component1
 import kotlin.collections.component2
 import kotlin.collections.forEach
@@ -44,7 +45,8 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
     buildModels: MutableCollection<out GradleBuild>,
     modelConsumer: ProjectImportModelProvider.GradleModelConsumer,
   ) {
-    val exceptionsPerProject = mutableListOf<Pair<BasicGradleProject, Throwable>>()
+    // Synchronized because the nested actions below add to it in parallel.
+    val exceptionsPerProject: MutableList<Pair<BasicGradleProject, Throwable>> = Collections.synchronizedList(mutableListOf())
     val buildPathMap = buildBuildPathMap(controller, buildModels)
     val internedModels = InternedModels(buildModels.first().buildIdentifier.rootDir)
 
@@ -104,6 +106,7 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
                     internedModels,
                     androidProjectPathResolver = androidProjectPathResolver,
                     buildPathMap = buildPathMap,
+                    syncOptions.syncTestMode,
                   )
                 exceptionsPerProject += result.exceptions.map { gradleProject to it }
                 result.ignoreExceptionsAndGet()?.let { gradleProject to it }
@@ -152,10 +155,11 @@ private fun fetchAndProcessAndroidDependenciesModel(
   internedModels: InternedModels,
   androidProjectPathResolver: AndroidProjectPathResolver,
   buildPathMap: Map<String, BuildId>,
+  testSyncMode: SyncTestMode,
 ): ModelResult<IdeVariantWithPostProcessor> {
   // We need to be lenient when modules are being resolved as some might not be set up yet if not supported by phased sync
   // - for instance, the KMP modules are not supported and not yet populated in this case
-  val modelCacheV2Impl = modelCacheV2Impl(internedModels, versions, syncTestMode = SyncTestMode.PRODUCTION, lenientModuleResolution = true)
+  val modelCacheV2Impl = modelCacheV2Impl(internedModels, versions, syncTestMode = testSyncMode, lenientModuleResolution = true)
 
   return modelCacheV2Impl.variantFrom(
     BuildId(buildModel.buildIdentifier.rootDir),

@@ -22,10 +22,13 @@ import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.util.SystemInfo.isMac
 import java.awt.Color
 import java.awt.Dimension
+import java.awt.Font
 import java.awt.FontMetrics
 import java.awt.event.KeyEvent.VK_CONTROL
 import java.awt.event.KeyEvent.VK_META
+import java.awt.event.KeyEvent.VK_SHIFT
 import java.awt.geom.Rectangle2D
+import kotlin.math.max
 import org.junit.Before
 import org.junit.Test
 
@@ -51,22 +54,24 @@ class HTreeChartTest {
 
   private fun setUp(orientation: HTreeChart.Orientation) {
     myRange = Range(0.0, 100.0)
-    val treeHeight = 4
     myChart =
-      HTreeChart.Builder(HNodeTree(0, treeHeight, 2), myRange, FakeRenderer())
+      HTreeChart.Builder(HNodeTree(0, TREE_HEIGHT, 2), myRange, FakeRenderer())
         .setGlobalXRange(Range(0.0, 100.0))
         .setOrientation(orientation)
         .build()
-    val contentHeight =
-      (HTreeChart.getDefaultNodeHeight(myChart.defaultFontMetrics.height) + HTreeChart.PADDING) * /* Default padding */
-        treeHeight /* Height of tree node. */
-    myTotalHeight = contentHeight + HTreeChart.HEIGHT_PADDING
+    myTotalHeight = expectedMaximumHeight(myChart.font)
 
     myChart.size = Dimension(100, myViewHeight)
     myUi = FakeUi(myChart)
     myChart.yRange.set(10.0, 10.0)
     // Set a root pointing to a tree with more than one nodes, to perform some meaningful drags.
     assertThat(myChart.maximumHeight).isEqualTo(myTotalHeight)
+  }
+
+  /** Returns the chart's expected maximum height, i.e. the height of its content plus padding, when its nodes are sized for [font]. */
+  private fun expectedMaximumHeight(font: Font): Int {
+    val contentHeight = (HTreeChart.getDefaultNodeHeight(myChart.getFontMetrics(font).height) + HTreeChart.PADDING) * TREE_HEIGHT
+    return contentHeight + HTreeChart.HEIGHT_PADDING
   }
 
   /**
@@ -353,12 +358,75 @@ class HTreeChartTest {
   }
 
   @Test
+  fun testChartHorizontalMouseWheelPansWithoutScrolling() {
+    // Zoom in by 2X. Only zoomed-in chart supports horizontal panning.
+    myRange.set(10.0, 60.0)
+    myUi.keyboard.press(VK_SHIFT) // Shift+wheel == horizontal wheel
+
+    myUi.mouse.wheel(25, 25, 1)
+    assertThat(myRange.min).isWithin(EPSILON).of(14.0)
+    assertThat(myRange.max).isWithin(EPSILON).of(64.0)
+
+    myUi.mouse.wheel(25, 25, -2)
+    assertThat(myRange.min).isWithin(EPSILON).of(6.0)
+    assertThat(myRange.max).isWithin(EPSILON).of(56.0)
+
+    assertThat(myChart.yRange.min).isWithin(EPSILON).of(10.0)
+    assertThat(myChart.yRange.max).isWithin(EPSILON).of(10.0)
+  }
+
+  @Test
+  fun testChartHorizontalMouseWheelDoesNotZoom() {
+    myUi.keyboard.press(getFakeActionKey())
+    myUi.keyboard.press(VK_SHIFT) // Shift+wheel == horizontal wheel
+
+    myUi.mouse.wheel(40, 20, -1)
+
+    assertThat(myRange.min).isWithin(EPSILON).of(0.0)
+    assertThat(myRange.max).isWithin(EPSILON).of(100.0)
+  }
+
+  @Test
   fun testUpdateUIResetsCanvas() {
     // Render once to populate canvas
     myUi.render()
     myChart.updateUI()
     // Verify render succeeds after updateUI without error
     myUi.render()
+  }
+
+  @Test
+  fun testNodeHeightFollowsFont() {
+    val largerFont = myChart.font.deriveFont(myChart.font.size2D * 2)
+
+    myChart.font = largerFont
+
+    assertThat(myChart.maximumHeight).isEqualTo(expectedMaximumHeight(largerFont))
+    assertThat(myChart.maximumHeight).isGreaterThan(myTotalHeight)
+    assertThat(myChart.preferredSize.height).isEqualTo(myChart.maximumHeight)
+  }
+
+  @Test
+  fun testUpdateUIKeepsFont() {
+    val customFont = myChart.font.deriveFont(myChart.font.size2D * 2)
+    myChart.font = customFont
+
+    myChart.updateUI()
+
+    assertThat(myChart.font).isSameAs(customFont)
+    assertThat(myChart.maximumHeight).isEqualTo(expectedMaximumHeight(customFont))
+  }
+
+  @Test
+  fun testSmallerFontKeepsScrollPositionWithinContent() {
+    // Scroll to the bottom of the content.
+    val bottom = (myChart.maximumHeight - myViewHeight).toDouble()
+    myChart.yRange.set(bottom, bottom)
+
+    myChart.font = myChart.font.deriveFont(myChart.font.size2D / 2)
+
+    val newBottom = max(0, myChart.maximumHeight - myViewHeight).toDouble()
+    assertThat(myChart.yRange.min).isWithin(EPSILON).of(newBottom)
   }
 
   class FakeRenderer : DefaultHRenderer<String>() {
@@ -369,5 +437,6 @@ class HTreeChartTest {
 
   companion object {
     private val EPSILON = 1e-3
+    private const val TREE_HEIGHT = 4
   }
 }

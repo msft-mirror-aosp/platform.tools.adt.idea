@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.compose.preview
 
+import com.android.SdkConstants
 import com.android.ide.common.rendering.api.Bridge
 import com.android.tools.analytics.UsageTracker
 import com.android.tools.compose.COMPOSE_VIEW_ADAPTER_FQN
@@ -38,6 +39,7 @@ import com.android.tools.idea.compose.preview.flow.ComposePreviewFlowManager
 import com.android.tools.idea.compose.preview.navigation.ComposePreviewNavigationHandler
 import com.android.tools.idea.compose.preview.resize.RESIZE_PANEL_INSTANCE_KEY
 import com.android.tools.idea.compose.preview.resize.ResizePanel
+import com.android.tools.idea.compose.preview.resize.layoutSize
 import com.android.tools.idea.compose.preview.scene.ComposeAnimationToolbarUpdater
 import com.android.tools.idea.compose.preview.scene.ComposeSceneComponentProvider
 import com.android.tools.idea.compose.preview.scene.ComposeScreenViewProvider
@@ -266,6 +268,7 @@ fun configureLayoutlibSceneManager(
   runVisualAnalysis: Boolean,
   quality: Float,
   disableAnimation: Boolean,
+  screenScale: Float = 0f,
 ): LayoutlibSceneManager = sceneManager.apply {
   sceneRenderConfiguration.let { config ->
     config.useTransparentRendering = !showDecorations
@@ -290,6 +293,7 @@ fun configureLayoutlibSceneManager(
     // Scene Manager to not report it via the regular log.
     config.reportOutOfDateUserClasses = false
     config.quality = quality
+    config.screenScale = screenScale
     config.customContentHierarchyParser = if (runVisualAnalysis) accessibilityBasedHierarchyParser else null
     config.layoutScannerConfig.isLayoutScannerEnabled = runVisualAnalysis
     config.disableAnimation = disableAnimation
@@ -550,6 +554,12 @@ constructor(
           // Whether to paint the debug boundaries or not
           .toolsAttribute("paintBounds", showDebugBoundaries.toString())
           .apply {
+            val resizePanel = activeResizePanelInFocusMode
+            val isCustomSized = resizePanel != null && resizePanel.matchesPreviewElement(previewElement) && resizePanel.isCustomSized
+            val (layoutWidth, layoutHeight) = previewElement.layoutSize(isCustomSized)
+            androidAttribute(SdkConstants.ATTR_LAYOUT_WIDTH, layoutWidth)
+            androidAttribute(SdkConstants.ATTR_LAYOUT_HEIGHT, layoutHeight)
+
             if (mode.value is PreviewMode.AnimationInspection) {
               // If the animation inspection is active, start the PreviewAnimationClock with the current epoch time.
               toolsAttribute("animationClockStartTime", System.currentTimeMillis().toString())
@@ -803,7 +813,12 @@ constructor(
 
   private val previewModeManager: PreviewModeManager = CommonPreviewModeManager()
   private val allowQualityChangeIfInactive = AtomicBoolean(false)
-  private val qualityPolicy = DefaultRenderQualityPolicy { surface.zoomController.screenScalingFactor }
+  private val qualityPolicy =
+    DefaultRenderQualityPolicy(
+      screenScalingFactorProvider = { surface.zoomController.screenScalingFactor },
+      // Interactive and animation previews render continuously, so they are not upscaled to keep frames cheap.
+      isUpscalingEnabled = { previewModeManager.mode.value !is PreviewMode.SingleItemMode<*> },
+    )
   private val qualityManager: RenderQualityManager =
     CommonPreviewRenderQualityManager(
       previewModeManager,
@@ -847,6 +862,7 @@ constructor(
 
   init {
     Disposer.register(this, navigationHandler)
+    installComposePreviewDnDSource(surface.interactionPane, surface, this)
     launch {
       // Keep track of the last mode that was set to ensure it is correctly disposed
       var lastMode: PreviewMode? = null
@@ -1086,6 +1102,7 @@ constructor(
       runVisualAnalysis = mode.value is PreviewMode.UiCheck,
       quality = qualityManager.getTargetQuality(layoutlibSceneManager),
       disableAnimation = mode.value.isNormal,
+      screenScale = qualityManager.getTargetScreenScale(layoutlibSceneManager),
     )
   }
 
@@ -1404,7 +1421,7 @@ constructor(
               },
               refreshOrder = { sceneManager ->
                 // decreasing quality before increasing
-                qualityManager.getTargetQuality(sceneManager).compareTo(sceneManager.lastRenderQuality)
+                qualityManager.compareTargetToLastRender(sceneManager)
               },
               refreshEventBuilder = refreshRequest.refreshEventBuilder,
             )
@@ -1572,30 +1589,36 @@ constructor(
         invalidateAndRefresh()
       }
       is PreviewMode.Focus -> {
-        withContext(Dispatchers.EDT) {
-          if (StudioFlags.COMPOSE_PREVIEW_RESIZING.get()) {
-            activeResizePanelInFocusMode = ResizePanel(composeWorkBench.mainSurface)
-          }
-          composeWorkBench.focusMode =
-            activeResizePanelInFocusMode?.let { resizePanel ->
-              FocusMode(composeWorkBench.mainSurface, resizePanel).apply { addSelectionListener { resizePanel.clear() } }
-            } ?: FocusMode(composeWorkBench.mainSurface)
-        }
+        val resizePanel = withContext(Dispatchers.EDT) { ResizePanel(composeWorkBench.mainSurface) }
+        activeResizePanelInFocusMode = resizePanel
         // Only refresh if exiting the previous mode invalidated the state of the preview. This is
         // expected for example when exiting interactive or animation inspection modes.
-        if (invalidated.get()) requestRefresh()
-        else {
-          // If file had one Preview, on Entering Focus mode render will not be invoked,
-          // so [onAfterRender] and [updateResizePanel] will not be invoked either, we need to do it
-          // manually.
-          surface.sceneManagers.singleOrNull()?.let { updateResizePanel() }
-          // as [onAfterRender] would not be invoked we also need to apply zoom-to-fit manually.
-          withContext(Dispatchers.EDT) { surface.zoomController.zoomToFit() }
+        if (invalidated.get()) {
+          // The refresh binds the ResizePanel to the rendered preview in [onAfterRender].
+          withContext(Dispatchers.EDT) { showFocusMode(resizePanel) }
+          requestRefresh()
+        } else {
+          // The focused preview is already rendered (e.g. the file has a single Preview), so no render, and no [onAfterRender], will
+          // follow. Bind the ResizePanel before showing Focus mode, so that it never shows a ResizePanel that ignores device changes.
+          val focusedSceneManager = surface.sceneManagers.singleOrNull()
+          focusedSceneManager?.let { updateResizePanel() }
+          withContext(Dispatchers.EDT) {
+            showFocusMode(resizePanel)
+            // as [onAfterRender] would not be invoked we also need to apply zoom-to-fit manually.
+            surface.zoomController.zoomToFit()
+          }
+          // The zoom-to-fit above handled the mode change. Consume it here, as [onAfterRender] would do, or the next refresh would apply it
+          // again, e.g. after the user resized and zoomed the preview. With several previews, the refresh that filters them consumes it.
+          if (focusedSceneManager != null) isPreviewModeChanging.set(false)
         }
       }
     }
     surface.background = mode.backgroundColor
     surface.layeredPane.remove(blankTransitionPanel)
+  }
+
+  private fun showFocusMode(resizePanel: ResizePanel) {
+    composeWorkBench.focusMode = FocusMode(composeWorkBench.mainSurface, resizePanel).apply { addSelectionListener { resizePanel.clear() } }
   }
 
   /** Performs cleanup for [mode] when leaving this mode to go to a mode of a different class. */

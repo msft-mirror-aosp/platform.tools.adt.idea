@@ -25,8 +25,10 @@ import com.android.tools.adtui.instructions.TextInstruction
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.adtui.swing.findDescendant
 import com.android.tools.compose.COMPOSABLE_ANNOTATION_FQ_NAME
+import com.android.tools.configurations.Configuration
 import com.android.tools.idea.common.model.DefaultModelUpdater
 import com.android.tools.idea.common.model.NlDataProvider
+import com.android.tools.idea.common.model.NlModel
 import com.android.tools.idea.common.surface.NopInteractionHandler
 import com.android.tools.idea.common.surface.SceneViewPanel
 import com.android.tools.idea.common.surface.SceneViewPeerPanel
@@ -40,6 +42,7 @@ import com.android.tools.idea.configurations.ConfigurationManager
 import com.android.tools.idea.editors.build.RenderingBuildStatus
 import com.android.tools.idea.editors.build.RenderingBuildStatusManager
 import com.android.tools.idea.gradle.model.IdeAndroidProjectType
+import com.android.tools.idea.preview.PreviewElementModelAdapter
 import com.android.tools.idea.preview.createOrReuseModelForPreviewElement
 import com.android.tools.idea.preview.find.PreviewElementProvider
 import com.android.tools.idea.preview.modes.PreviewMode
@@ -364,8 +367,8 @@ class ComposePreviewViewImplTest {
   fun `empty preview state respects action visibility and text`() {
     // Configure actions
     // We set a stub title here ("Stub Action"). The test passes only if ComposePreviewViewImpl
-    // correctly overwrites this with the actual localized title ("Generate Preview for
-    // Composable").
+    // correctly overwrites this with the actual localized title ("Select Composable and Generate
+    // Preview with AI").
     fakeStudioBotActionFactory.previewGeneratorAction.apply {
       templatePresentation.text = "Stub Action"
       isVisible = true
@@ -375,7 +378,7 @@ class ComposePreviewViewImplTest {
       isVisible = false
     }
 
-    checkEmptyPreviewState(listOf("Generate Preview for Composable"))
+    checkEmptyPreviewState(listOf("Select Composable and Generate Preview with AI"))
   }
 
   private fun checkEmptyPreviewState(expectedActions: List<String>) = runBlocking {
@@ -391,9 +394,8 @@ class ComposePreviewViewImplTest {
     retryUntilPassing(2.seconds) {
       val expectedText =
         listOfNotNull(
-            "No preview found.",
-            "Add preview by annotating Composables with @Preview.",
-            "Note: syntax errors could cause existing previews not to be found.",
+            "No preview found. (If unexpected, check for syntax errors)",
+            "Add manually by annotating Composables with @Preview",
             "[Using the Compose preview]",
           )
           .plus(expectedActions.map { "[$it]" })
@@ -457,17 +459,23 @@ class ComposePreviewViewImplTest {
 
   @Test
   fun `empty preview state respects action order`() {
-    // Configure actions
+    // Configure actions with stub titles to verify ComposePreviewViewImpl sets both empty-panel
+    // labels and preserves their order.
     fakeStudioBotActionFactory.previewGeneratorAction.apply {
-      templatePresentation.text = "Generate Preview for Composable"
+      templatePresentation.text = "Stub Preview Action"
       isVisible = true
     }
     fakeStudioBotActionFactory.screenshotToCodeAction.apply {
-      templatePresentation.text = "Generate Code From Screenshot"
+      templatePresentation.text = "Stub Screenshot Action"
       isVisible = true
     }
 
-    checkEmptyPreviewState(listOf("Generate Code From Screenshot", "Generate Preview for Composable"))
+    checkEmptyPreviewState(
+      listOf(
+        "Generate Composable and Preview from Screenshot",
+        "Select Composable and Generate Preview with AI",
+      )
+    )
   }
 
   private fun configureComposePreviewView(psiFile: PsiFile) {
@@ -612,7 +620,23 @@ class ComposePreviewViewImplTest {
     val composePreviewManager = TestComposePreviewManager()
     val fakePreviewElement =
       SingleComposePreviewElementInstance.forTesting<SmartPsiElementPointer<PsiElement>>("Fake Test Method", "Display1")
-    val testPreviewElementModelAdapter = createPreviewElementModelAdapter(composePreviewManager)
+    var configurationDuringReuse: Configuration? = null
+    var modelConfigurationDuringReuse: Configuration? = null
+    var createdModel: NlModel? = null
+    val delegateAdapter = createPreviewElementModelAdapter(composePreviewManager)
+    val testPreviewElementModelAdapter =
+      object : PreviewElementModelAdapter<PsiComposePreviewElementInstance, NlModel> by delegateAdapter {
+        override fun applyToConfiguration(
+          previewElement: PsiComposePreviewElementInstance,
+          configuration: Configuration,
+        ) {
+          createdModel?.let {
+            configurationDuringReuse = configuration
+            modelConfigurationDuringReuse = it.configuration
+          }
+          delegateAdapter.applyToConfiguration(previewElement, configuration)
+        }
+      }
     val configurationManager = ConfigurationManager.getOrCreateInstance(projectRule.module)
     previewView.mainSurface.colorBlindMode = ColorBlindMode.PROTANOMALY
 
@@ -629,6 +653,7 @@ class ComposePreviewViewImplTest {
           parentDisposable = fixture.testRootDisposable,
           facet = projectRule.module.androidFacet!!,
         )
+      createdModel = modelToCreate
       val configuration = modelToCreate.configuration
 
       val modelToReuse =
@@ -644,6 +669,9 @@ class ComposePreviewViewImplTest {
           facet = projectRule.module.androidFacet!!,
         )
       assertEquals(modelToReuse, modelToCreate)
+      assertEquals(configuration, modelConfigurationDuringReuse)
+      assertNotEquals(configuration, configurationDuringReuse)
+      assertEquals(configurationDuringReuse, modelToReuse.configuration)
       assertNotEquals(configuration, modelToReuse.configuration)
       assertNotNull(modelToReuse.configuration.imageTransformation)
     }

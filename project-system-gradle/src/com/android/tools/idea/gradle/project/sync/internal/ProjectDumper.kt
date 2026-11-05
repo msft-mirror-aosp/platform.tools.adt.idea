@@ -88,7 +88,7 @@ class ProjectDumper(
   private val gradleHashPattern = Regex("[0-9a-f]{${gradleHashStub.length - 3},${gradleHashStub.length}}")
   private val gradleLongHashPattern = Regex("[0-9a-f]{${gradleLongHashStub.length - 3},${gradleLongHashStub.length}}")
   private val gradleVersionPattern = Regex("gradle-[^/]*${SdkConstants.GRADLE_LATEST_VERSION}")
-  private val kotlinVersionPattern = Regex("\\d+\\.\\d+\\.[0-9a-zA-Z\\-]+") // Examples: 1.7.0, 1.3.1-eap-23, 1.7.20-Beta
+  private val kotlinVersionPattern = Regex("\\d+\\.\\d+\\.[0-9a-zA-Z\\-_]+") // Examples: 1.7.0, 1.3.1-eap-23, 1.7.20-Beta
   private val dotAndroidFolderPathPattern = Regex("/([_.\\-/0-9a-zA-Z])+\\.android")
   private val transformFolderPattern = Regex("/transforms-\\d/")
   private val gradleVersionWithoutPrefixPattern = Regex("/${SdkConstants.GRADLE_LATEST_VERSION}/")
@@ -281,11 +281,12 @@ class ProjectDumper(
     } ?: this
   }
 
-  private val javaVersionRegex = Regex("(jbr|corretto)-(25|21|17|11|1\\.8)")
+  private val javaVersionRegex = Regex("(ms|homebrew|jbr|corretto)-(25|21|17|11|1\\.8)")
 
   fun String.replaceJdkName(): String = replaceJavaVersionLikeMatch(javaVersionRegex, 2, "JDK_NAME")
 
-  private val jdkVersionRegex = Regex("(JetBrains Runtime|Amazon Corretto)( version)? (1\\.8|1[17]|21|25)\\.0\\.[0-9]+")
+  private val jdkVersionRegex =
+    Regex("(Microsoft OpenJDK|Homebrew OpenJDK|JetBrains Runtime|Amazon Corretto)( version)? (1\\.8|1[17]|21|25)\\.0\\.[0-9]+( - aarch64)?")
 
   fun String.replaceJdkVersion(): String {
     return replaceJavaVersionLikeMatch(jdkVersionRegex, 3, "JDK_VERSION").replace(KotlinCompilerVersion.VERSION, "<KOTLIN_SDK_VERSION>")

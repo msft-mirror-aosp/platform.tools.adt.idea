@@ -39,7 +39,13 @@ private const val BATTERY_ACTION_ID = "android.emulator.battery"
 private const val CAMERA_ACTION_ID = "android.emulator.camera"
 private const val PHONE_ACTION_ID = "android.emulator.phone"
 private const val DEVICE_POSE_ACTION_ID = "android.emulator.device.pose"
+private const val SENSORS_ACTION_ID = "android.emulator.sensors"
 private const val FINGERPRINT_ACTION_ID = "android.emulator.fingerprint"
+private const val MICROPHONE_ACTION_ID = "android.emulator.microphone"
+private const val CAR_DATA_ACTION_ID = "android.emulator.car.data"
+private const val SENSOR_REPLAY_ACTION_ID = "android.emulator.sensor.replay"
+private const val CAR_ROTARY_ACTION_ID = "android.emulator.car.rotary"
+private const val GOOGLE_ASSISTANT_ACTION_ID = "android.emulator.google.assistant"
 
 /** Adds the Settings -> Keymap > Running Devices section. */
 internal class StreamingKeymapExtension : KeymapExtension {
@@ -63,7 +69,13 @@ internal class StreamingKeymapExtension : KeymapExtension {
           id == CAMERA_ACTION_ID ||
           id == PHONE_ACTION_ID ||
           id == DEVICE_POSE_ACTION_ID ||
-          id == FINGERPRINT_ACTION_ID
+          id == SENSORS_ACTION_ID ||
+          id == FINGERPRINT_ACTION_ID ||
+          id == MICROPHONE_ACTION_ID ||
+          id == CAR_DATA_ACTION_ID ||
+          id == SENSOR_REPLAY_ACTION_ID ||
+          id == CAR_ROTARY_ACTION_ID ||
+          id == GOOGLE_ASSISTANT_ACTION_ID
       ) {
         continue
       }

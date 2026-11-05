@@ -230,7 +230,7 @@ internal abstract class AbstractExtendedControlsDialog(
         project = project,
         parent = parent,
         modality = IdeModalityType.MODELESS,
-        createActions = { listOf(CloseDialogAction(dialogPanel, isDefault = true)) },
+        createActions = { listOf(CloseDialogAction(dialogPanel)) },
       )
       .apply {
         isModal = false
@@ -249,7 +249,7 @@ internal abstract class AbstractExtendedControlsDialog(
         Disposer.register(disposable) {
           openDialogs.remove(emulator, this@AbstractExtendedControlsDialog)
           dialogWrapper = null
-          for (callback in disposeCallbacks) {
+          for (callback in disposeCallbacks.asReversed()) {
             callback()
           }
           val dimensionService = DimensionService.getInstance()

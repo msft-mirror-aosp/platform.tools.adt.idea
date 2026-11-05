@@ -29,6 +29,7 @@ import com.android.tools.idea.gradle.dsl.parser.elements.GradleDslElement;
 import com.android.tools.idea.gradle.dsl.parser.elements.GradleNameElement;
 import com.android.tools.idea.gradle.dsl.parser.semantics.ExternalToModelMap;
 import com.android.tools.idea.gradle.dsl.parser.semantics.PropertiesElementDescription;
+import com.android.tools.idea.gradle.dsl.parser.semantics.VersionConstraint;
 import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 
@@ -45,19 +46,15 @@ public class DependenciesInfoDslElement extends GradleDslBlockElement {
 
   public static final ExternalToModelMap groovyToModelMap = Stream.of(new Object[][] {
     {"includeInApk", property, INCLUDE_IN_APK, VAR},
-    {"includeInApk", exactly(1), INCLUDE_IN_APK, SET},
+    {"includeInApk", exactly(1), INCLUDE_IN_APK, SET, VersionConstraint.gradleBefore("10.0")},
     {"includeInBundle", property, INCLUDE_IN_BUNDLE, VAR},
-    {"includeInBundle", exactly(1), INCLUDE_IN_BUNDLE, SET}
+    {"includeInBundle", exactly(1), INCLUDE_IN_BUNDLE, SET, VersionConstraint.gradleBefore("10.0")}
   }).collect(toModelMap());
 
-  public static final ExternalToModelMap declarativeToModelMap = Stream.of(new Object[][]{
-    {"includeInApk", property, INCLUDE_IN_APK, VAR},
-    {"includeInBundle", property, INCLUDE_IN_BUNDLE, VAR}
-  }).collect(toModelMap());
 
   @Override
   public @NotNull ExternalToModelMap getExternalToModelMap(@NotNull GradleDslNameConverter converter) {
-    return getExternalToModelMap(converter, groovyToModelMap, ktsToModelMap, declarativeToModelMap);
+    return getExternalToModelMap(converter, groovyToModelMap, ktsToModelMap);
   }
 
   DependenciesInfoDslElement(@NotNull GradleDslElement parent, @NotNull GradleNameElement name) {

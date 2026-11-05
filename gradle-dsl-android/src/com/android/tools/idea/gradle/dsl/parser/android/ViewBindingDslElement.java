@@ -28,6 +28,7 @@ import com.android.tools.idea.gradle.dsl.parser.elements.GradleDslElement;
 import com.android.tools.idea.gradle.dsl.parser.elements.GradleNameElement;
 import com.android.tools.idea.gradle.dsl.parser.semantics.ExternalToModelMap;
 import com.android.tools.idea.gradle.dsl.parser.semantics.PropertiesElementDescription;
+import com.android.tools.idea.gradle.dsl.parser.semantics.VersionConstraint;
 import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 
@@ -38,12 +39,9 @@ public class ViewBindingDslElement extends GradleDslBlockElement {
 
   public static final ExternalToModelMap groovyToModelNameMap = Stream.of(new Object[][]{
     {"enabled", property, ENABLED, VAR},
-    {"enabled", exactly(1), ENABLED, SET}
+    {"enabled", exactly(1), ENABLED, SET, VersionConstraint.gradleBefore("10.0")}
   }).collect(toModelMap());
 
-  public static final ExternalToModelMap declarativeToModelNameMap = Stream.of(new Object[][]{
-    {"enabled", property, ENABLED, VAR},
-  }).collect(toModelMap());
 
   public static final PropertiesElementDescription<ViewBindingDslElement> VIEW_BINDING =
     new PropertiesElementDescription<>("viewBinding",
@@ -52,7 +50,7 @@ public class ViewBindingDslElement extends GradleDslBlockElement {
 
   @Override
   public @NotNull ExternalToModelMap getExternalToModelMap(@NotNull GradleDslNameConverter converter) {
-    return getExternalToModelMap(converter, groovyToModelNameMap, ktsToModelNameMap, declarativeToModelNameMap);
+    return getExternalToModelMap(converter, groovyToModelNameMap, ktsToModelNameMap);
   }
 
   public ViewBindingDslElement(@NotNull GradleDslElement parent, @NotNull GradleNameElement name) {

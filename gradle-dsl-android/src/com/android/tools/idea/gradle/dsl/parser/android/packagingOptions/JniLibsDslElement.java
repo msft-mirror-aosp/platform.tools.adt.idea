@@ -32,6 +32,7 @@ import com.android.tools.idea.gradle.dsl.parser.elements.GradleDslElement;
 import com.android.tools.idea.gradle.dsl.parser.elements.GradleNameElement;
 import com.android.tools.idea.gradle.dsl.parser.semantics.ExternalToModelMap;
 import com.android.tools.idea.gradle.dsl.parser.semantics.PropertiesElementDescription;
+import com.android.tools.idea.gradle.dsl.parser.semantics.VersionConstraint;
 import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 
@@ -55,18 +56,12 @@ public class JniLibsDslElement extends GradleDslBlockElement {
     {"pickFirsts", property, PICK_FIRSTS, VAL},
     {"keepDebugSymbols", property, KEEP_DEBUG_SYMBOLS, VAL},
     {"useLegacyPackaging", property, USE_LEGACY_PACKAGING, VAR},
-    {"useLegacyPackaging", exactly(1), USE_LEGACY_PACKAGING, SET}
+    {"useLegacyPackaging", exactly(1), USE_LEGACY_PACKAGING, SET, VersionConstraint.gradleBefore("10.0")}
   }).collect(toModelMap());
 
-  public static final ExternalToModelMap declarativeToModelNameMap = Stream.of(new Object[][]{
-    {"excludes", property, EXCLUDES, VAL},
-    {"pickFirsts", property, PICK_FIRSTS, VAL},
-    {"keepDebugSymbols", property, KEEP_DEBUG_SYMBOLS, VAL},
-    {"useLegacyPackaging", property, USE_LEGACY_PACKAGING, VAR},
-  }).collect(toModelMap());
 
   @Override
   public @NotNull ExternalToModelMap getExternalToModelMap(@NotNull GradleDslNameConverter converter) {
-    return getExternalToModelMap(converter, groovyToModelNameMap, ktsToModelNameMap, declarativeToModelNameMap);
+    return getExternalToModelMap(converter, groovyToModelNameMap, ktsToModelNameMap);
   }
 }

@@ -731,6 +731,14 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Car Data",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Car Rotary",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Cellular",
       "path": "ActionManager"
     },
@@ -1039,6 +1047,10 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Google Assistant",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Google Login V2",
       "path": "ActionManager"
     },
@@ -1171,6 +1183,10 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Location",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Logcat",
       "path": "ActionManager"
     },
@@ -1184,6 +1200,10 @@
     },
     {
       "hit": "Manual Live Edit",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Microphone",
       "path": "ActionManager"
     },
     {
@@ -1295,6 +1315,10 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Open Google Assistant controls",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Open Project Actions",
       "path": "ActionManager"
     },
@@ -1319,6 +1343,14 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Open car data controls",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Open car rotary controls",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Open cellular settings",
       "path": "ActionManager"
     },
@@ -1331,6 +1363,14 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Open location controls",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Open microphone controls",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Open phone controls",
       "path": "ActionManager"
     },
@@ -1339,11 +1379,19 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Open sensor replay controls",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Open the Device Pairing dialog which allows connecting devices over Wi-Fi",
       "path": "ActionManager"
     },
     {
       "hit": "Open the Resource Manager",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Open virtual sensors controls",
       "path": "ActionManager"
     },
     {
@@ -1636,6 +1684,14 @@
     },
     {
       "hit": "Select mode of interaction with running apps",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Sensor Replay",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Sensors",
       "path": "ActionManager"
     },
     {
@@ -2006,15 +2062,6 @@
     },
     {
       "hit": "Warn message"
-    }
-  ]
-}
-{
-  "id": "studioLabs",
-  "name": "Studio Labs",
-  "entries": [
-    {
-      "hit": "Studio Labs"
     }
   ]
 }

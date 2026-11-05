@@ -432,6 +432,11 @@ public final class StudioFlags {
     PROFILER, "perfetto.ai.trace.analysis", "Analyze Perfetto traces",
     "Uses AI to analyze Perfetto traces");
 
+  public static final Flag<Boolean> PROFILER_PERFETTO_AGENT_TOOLS = new BooleanFlag(
+    PROFILER, "perfetto.agent.tools", "Perfetto trace viewer agent tools",
+    "Lets AI agents query system traces and navigate the trace viewer. " +
+    "Requires profiler.system.trace.in.editor to be on to take effect");
+
   public static final Flag<Boolean> PROFILER_DEOBFUSCATION_FOR_NATIVE_ALLOCATIONS = new BooleanFlag(
     PROFILER, "deobfuscation.for.native.allocations", "Symbolization/Deobfuscation for Native Allocations",
     "Enable symbolization and deobfuscation for native allocations captures");
@@ -1341,9 +1346,6 @@ public final class StudioFlags {
   public static final Flag<Boolean> RUNNING_DEVICES_CONTEXT_MENU = new BooleanFlag(
     EMBEDDED_EMULATOR, "context.menu", "Enable Context Menu",
     "Enables context menu in the Running Devices tool window");
-  public static final Flag<Boolean> RUNNING_DEVICES_VERTICAL_FLOATING_TOOLBARS = new BooleanFlag(
-    EMBEDDED_EMULATOR, "vertical.floating.toolbars", "Vertical Floating Toolbars",
-    "Makes floating toolbars in the Running Devices tool window vertical.");
   //endregion
 
   //region Device Mirroring
@@ -1457,6 +1459,13 @@ public final class StudioFlags {
     EDITOR, "enable.change.review.walkthrough",
     "Enable the Change Review guided walkthrough.",
     "If enabled, the change review guided walkthrough is available."
+  );
+
+  public static final Flag<Boolean> EDITOR_ENABLE_CHANGE_REVIEW_DIFF_NARRATION = new BooleanFlag(
+    EDITOR, "enable.change.review.diff.narration",
+    "Enable step-by-step diff narration in Change Review.",
+    "If enabled, change review diffs are labeled with a description of the edits (moves, renames, ...) and can be played back step " +
+    "by step, and code moved or duplicated across files is linked."
   );
 
   //endregion
@@ -1601,12 +1610,6 @@ public final class StudioFlags {
     COMPOSE, "preview.debug.bounds",
     "Enable the debug bounds switch controls",
     "If enabled, the user can enable/disable the painting of debug bounds"
-  );
-
-  public static final Flag<Boolean> COMPOSE_PREVIEW_RESIZING = new BooleanFlag(
-    COMPOSE, "preview.resizing",
-    "Enable resizing for Compose Preview",
-    "If enabled, the user can resize the Compose Preview"
   );
 
   public static final Flag<Integer> COMPOSE_INTERACTIVE_FPS_LIMIT = new IntFlag(
@@ -2008,6 +2011,14 @@ public final class StudioFlags {
       "direct.access.cloud.branding",
       "Update Device Streaming branding",
       "Update the Device Streaming branding from Firebase to Google Cloud"
+    );
+
+  public static final Flag<Boolean> DIRECT_ACCESS_LIST_GCP_PROJECTS =
+    new BooleanFlag(
+      FIREBASE_TEST_LAB,
+      "direct.access.list.gcp.projects",
+      "Device Streaming list GCP projects",
+      "List Google Cloud projects instead of Firebase projects in Direct Access."
     );
 
   // endregion Firebase Test Lab
@@ -2460,11 +2471,6 @@ public final class StudioFlags {
                     "Enable the replace text tool",
                     "When enabled, adds the replace text tool to a set of default tools");
 
-  public static final Flag<Boolean> STUDIOBOT_INTERACTIVE_SHELL_TOOL_ENABLED =
-    new BooleanFlag(STUDIOBOT, "interactive.shell.tool.enabled",
-                    "Enable the interactive shell tool",
-                    "When enabled, replaces the standard RunShellCommandTool with InteractiveRunShellCommandTool and InteractShellTool");
-
   public static final Flag<Boolean> STUDIOBOT_ASK_USER_TOOL_ENABLED =
     new BooleanFlag(STUDIOBOT, "ask.user.tool.enabled",
                     "Enable the AskUserTool",
@@ -2567,6 +2573,11 @@ public final class StudioFlags {
                     "Use Smart Gradle Build Tool in Agent",
                     "When enabled, 'gradle_build' tool is replaced with a smarter version that can calculate required tasks from provided context.");
 
+  public static final Flag<Boolean> STUDIOBOT_GRADLE_BUILD_TOOL_OUTPUTS_V2 =
+    new BooleanFlag(STUDIOBOT, "gradle.build.tool.outputs.v2",
+                    "Use reworked Gradle build outputs based on session storage files.",
+                    "When enabled, 'gradle_build' tool response changes format to simple markdown summary with all heavy details and full gradle output available in files.");
+
 
   public static final Flag<Boolean> STUDIOBOT_GRADLE_PROJECT_INFO_TOOL =
     new BooleanFlag(STUDIOBOT, "include.gradle.project.info.tool",
@@ -2614,11 +2625,6 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "layout.to.compose.migration.enabled",
                     "Enable Layout XML to Compose migration",
                     "Enables the AI-powered migration flow from Layout XML to Jetpack Compose.");
-
-  public static final Flag<Boolean> STUDIOBOT_LAYOUT_TO_COMPOSE_MIGRATION_ENABLE_SCREENSHOT_VERIFICATION =
-    new BooleanFlag(STUDIOBOT, "layout.to.compose.migration.enable.screenshot.verification",
-                    "Enable screenshot verification in Layout XML to Compose migration",
-                    "When enabled, baseline screenshot generation and screenshot verification steps are performed during layout migration.");
 
   public static final Flag<Boolean> IS_GEMINI_ONBOARDING_V2_ENABLED =
     new BooleanFlag(STUDIOBOT, "gemini.onboarding.v2.enabled",
@@ -2799,6 +2805,12 @@ public final class StudioFlags {
                     "Enable Task Progress UI in general chat",
                     "When enabled, the Task Progress UI tool will be added for the general chat. Requires studiobot.task.progressui.enabled.");
 
+  public static final Flag<Boolean> STUDIOBOT_TEXT_SHIMMER_ENABLED =
+    new BooleanFlag(STUDIOBOT, "text.shimmer.enabled",
+                    "Shimmer the text of active agent timeline lines",
+                    "When enabled, a subtle highlight periodically sweeps across the \"Thinking...\" row of a thought in " +
+                    "progress and the \"model is generating\" footer in the agent timeline.");
+
   public static final Flag<Boolean> STUDIOBOT_ASK_USER_IN_QUERY_BOX =
     new BooleanFlag(STUDIOBOT, "ask.user.in.query.box",
                     "Replace the query box with the pending ask user tool call.",
@@ -2818,6 +2830,18 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "openui.enabled",
                     "Enable OpenUI 1.0 rendering and catalog",
                     "When enabled, renders openui-lang blocks as interactive Compose surfaces and provides the OpenUI prompt and skill.");
+
+  public static final Flag<Boolean> STUDIOBOT_MERMAID_RENDERING_ENABLED =
+    new BooleanFlag(STUDIOBOT, "mermaid.rendering.enabled",
+                    "Render Mermaid diagrams in place",
+                    "When enabled, fenced mermaid code blocks in the agent timeline, artifact editor and change review are rendered as " +
+                    "diagrams (using the bundled Pele renderer) with a View Source toggle, instead of only linking to mermaid.live.");
+
+  public static final Flag<Boolean> STUDIOBOT_STICKY_USER_QUERY_ENABLED =
+    new BooleanFlag(STUDIOBOT, "sticky.user.query.enabled",
+                    "Pin the most recent user query at the top of the agent timeline",
+                    "When enabled, scrolling a user query off the top of the agent timeline pins a short summary of it to the top; " +
+                    "clicking the summary scrolls back to (and expands) the query.");
 
   // endregion STUDIO_BOT
 
@@ -3125,6 +3149,17 @@ public final class StudioFlags {
     );
 
   // endregion Android CLI
+
+  // region Automated Updates Flow
+  private static final FlagGroup AUTOMATED_UPDATES = new FlagGroup(FLAGS, "automated.updates", "Automated Updates");
+  public static final Flag<Boolean> AUTOMATED_UPDATES_FLOW =
+    new BooleanFlag(
+      AUTOMATED_UPDATES,
+      "use.automated.updates.flow",
+      "Use Automated Updates Flow",
+      "Modifies IntelliJ's IDE update flow to enable automated updates and encourage more frequent updates"
+    );
+  // endregion Automated Updates Flow
 
   private StudioFlags() { }
 

@@ -33,6 +33,7 @@ import com.android.tools.idea.gradle.dsl.parser.elements.GradleDslNamedDomainEle
 import com.android.tools.idea.gradle.dsl.parser.elements.GradleNameElement;
 import com.android.tools.idea.gradle.dsl.parser.semantics.ExternalToModelMap;
 import com.android.tools.idea.gradle.dsl.parser.semantics.PropertiesElementDescription;
+import com.android.tools.idea.gradle.dsl.parser.semantics.VersionConstraint;
 import com.google.common.collect.ImmutableMap;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -67,12 +68,9 @@ public class SourceSetDslElement extends GradleDslBlockElement implements Gradle
   public static final ExternalToModelMap groovyToModelNameMap = Stream.of(new Object[][]{
     {"root", property, ROOT, VWO},
     {"setRoot", exactly(1), ROOT, SET},
-    {"root", exactly(1), ROOT, SET}
+    {"root", exactly(1), ROOT, SET, VersionConstraint.gradleBefore("10.0")}
   }).collect(toModelMap());
 
-  public static final ExternalToModelMap declarativeToModelNameMap = Stream.of(new Object[][]{
-    {"root", property, ROOT, VAR},
-  }).collect(toModelMap());
 
   @Override
   @NotNull
@@ -84,7 +82,7 @@ public class SourceSetDslElement extends GradleDslBlockElement implements Gradle
 
   @Override
   public @NotNull ExternalToModelMap getExternalToModelMap(@NotNull GradleDslNameConverter converter) {
-    return getExternalToModelMap(converter, groovyToModelNameMap, ktsToModelNameMap, declarativeToModelNameMap);
+    return getExternalToModelMap(converter, groovyToModelNameMap, ktsToModelNameMap);
   }
 
   public SourceSetDslElement(@NotNull GradleDslElement parent, @NotNull GradleNameElement name) {

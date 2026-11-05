@@ -17,7 +17,6 @@ package com.android.tools.profilers.memory;
 
 import static com.android.tools.adtui.common.AdtUiUtils.DEFAULT_BORDER_COLOR;
 import static com.android.tools.adtui.common.AdtUiUtils.DEFAULT_TOP_BORDER;
-import static com.android.tools.profilers.ProfilerLayout.ROW_HEIGHT_PADDING;
 import static com.android.tools.profilers.ProfilerLayout.TABLE_ROW_BORDER;
 import static com.android.tools.profilers.memory.SimpleColumnRenderer.makeIntColumn;
 import static com.android.tools.profilers.memory.SimpleColumnRenderer.makeSizeColumn;
@@ -59,7 +58,6 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
-import java.awt.event.ItemEvent;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -151,13 +149,7 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
 
     myInstanceViewers.add(new BitmapViewer());
 
-    myGCRootCheckBox.addItemListener(e -> {
-      instanceChanged();
-      myTabsPanel.setSelectedComponent(myRefPanel);
-      if (e.getStateChange() == ItemEvent.SELECTED) {
-        repeatedlyExpandFirstReference();
-      }
-    });
+    myGCRootCheckBox.addItemListener(ignored -> rebuildReferenceColumnTree());
 
     LongFunction<String> timeFormatter = t ->
       TimeFormatter.getSemiSimplifiedClockString(timeline.convertToRelativeTimeUs(t));
@@ -332,6 +324,24 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
     getComponent().setVisible(hasContent);
   }
 
+  /**
+   * Rebuilds only the References tree, since rebuilding every tab also rebuilds the Fields tree, which can run out of memory for
+   * large arrays.
+   */
+  private void rebuildReferenceColumnTree() {
+    CaptureObject capture = mySelection.getSelectedCapture();
+    InstanceObject instance = mySelection.getSelectedInstanceObject();
+    if (capture == null || instance == null || myReferenceColumnTree == null) {
+      return;
+    }
+    myRefPanel.remove(myReferenceColumnTree);
+    myReferenceColumnTree = buildReferenceColumnTree(capture, instance);
+    assert myReferenceColumnTree != null;
+    myRefPanel.add(myReferenceColumnTree, BorderLayout.CENTER);
+    myRefPanel.revalidate();
+    myRefPanel.repaint();
+  }
+
   private void fieldChanged() {
     List<FieldObject> fieldPath = mySelection.getSelectedFieldObjectPath();
     if (!fieldPath.isEmpty()) {
@@ -450,8 +460,7 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
         return super.getToolTipText(e);
       }
     };
-    int defaultFontHeight = tree.getFontMetrics(tree.getFont()).getHeight();
-    tree.setRowHeight(defaultFontHeight + ROW_HEIGHT_PADDING);
+    // Keep the look and feel's row height, which follows the IDE font size. A fixed height would clip larger text.
     tree.setBorder(TABLE_ROW_BORDER);
     tree.setRootVisible(false);
     tree.setShowsRootHandles(true);
@@ -547,9 +556,9 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
 
         HeapSet heapSet = mySelection.getSelectedCapture().getHeapSet(selectedObject.getHeapId());
         assert heapSet != null;
+        mySelection.selectHeapSet(heapSet);
         ClassifierSet classifierSet = heapSet.findContainingClassifierSet(selectedObject);
         assert classifierSet instanceof ClassSet;
-        mySelection.selectHeapSet(heapSet);
         mySelection.selectClassSet((ClassSet)classifierSet);
         mySelection.selectInstanceObject(selectedObject);
         mySelection.selectFieldObjectPath(Collections.emptyList());
@@ -591,7 +600,12 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
     builder.setShowVerticalLines(true);
     builder.setTableIntercellSpacing(new Dimension());
     builder.setShowHeaderTooltips(true);
-    return builder.build();
+    JComponent columnTree = builder.build();
+    // Expand after build(), as its initial sort clears the tree selection.
+    if (myGCRootCheckBox.isSelected()) {
+      repeatedlyExpandFirstReference();
+    }
+    return columnTree;
   }
 
   @VisibleForTesting
@@ -631,8 +645,7 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
         return super.getToolTipText(e);
       }
     };
-    int defaultFontHeight = tree.getFontMetrics(tree.getFont()).getHeight();
-    tree.setRowHeight(defaultFontHeight + ROW_HEIGHT_PADDING);
+    // Keep the look and feel's row height, which follows the IDE font size. A fixed height would clip larger text.
     tree.setBorder(TABLE_ROW_BORDER);
     tree.setRootVisible(true);
     tree.setShowsRootHandles(true);

@@ -20,14 +20,22 @@ import com.android.annotations.concurrency.UiThread
 import com.android.emulation.control.incubating.ActiveCalls
 import com.android.emulation.control.incubating.AnimationState
 import com.android.emulation.control.incubating.Call
+import com.android.emulation.control.incubating.CarEvent
+import com.android.emulation.control.incubating.CarServiceGrpc
 import com.android.emulation.control.incubating.CellInfo
+import com.android.emulation.control.incubating.EmulatorMessage
 import com.android.emulation.control.incubating.ModemGrpc
+import com.android.emulation.control.incubating.MsgType
 import com.android.emulation.control.incubating.PhoneEvent
 import com.android.emulation.control.incubating.Poster
 import com.android.emulation.control.incubating.PosterList
 import com.android.emulation.control.incubating.ReloadEnvironmentRequest
 import com.android.emulation.control.incubating.ReloadEnvironmentResponse
 import com.android.emulation.control.incubating.SmsMessage as ModemSmsMessage
+import com.android.emulation.control.incubating.Status as VhalStatus
+import com.android.emulation.control.incubating.VehiclePropConfig
+import com.android.emulation.control.incubating.VehiclePropStatus
+import com.android.emulation.control.incubating.VehiclePropValue
 import com.android.emulation.control.incubating.VirtualSceneServiceGrpc
 import com.android.emulator.control.BatteryState
 import com.android.emulator.control.CameraList
@@ -151,6 +159,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.Semaphore
@@ -200,6 +209,15 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   @Volatile private var clipboardStreamObserver: StreamObserver<ClipData>? = null
   @Volatile private var notificationStreamObserver: StreamObserver<Notification>? = null
   @Volatile private var phoneEventStreamObserver: StreamObserver<PhoneEvent>? = null
+  @Volatile private var carEventStreamObserver: StreamObserver<CarEvent>? = null
+  @Volatile var carEventStreamEnabled: Boolean = true
+  private val vehicleProperties =
+    ConcurrentHashMap<Pair<Int, Int>, VehiclePropValue>().apply {
+      if (config.deviceType == DeviceType.AUTOMOTIVE) {
+        putAll(createDefaultVehicleProperties())
+      }
+    }
+  private val overriddenSensors = ConcurrentHashMap<SensorType, List<Float>>()
   @Volatile
   var displays =
     listOf(DisplayConfiguration.newBuilder().setWidth(config.displayWidth).setHeight(config.displayHeight).setDpi(config.density).build())
@@ -221,6 +239,13 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   @Volatile var animationState: AnimationState = AnimationState.newBuilder().setTvOn(true).build()
   @Volatile var deviceRotation: List<Float> = listOf(0f, 0f, 0f)
   @Volatile var devicePosition: List<Float> = listOf(0f, 0f, 0f)
+  @Volatile var ambientTemperature: Float = 0f
+  @Volatile var magneticField: List<Float> = listOf(0f, 5.9f, -48.4f)
+  @Volatile var proximity: Float = 1f
+  @Volatile var light: Float = 0f
+  @Volatile var pressure: Float = 0f
+  @Volatile var humidity: Float = 0f
+  @Volatile var heartRate: Float = 0f
   @Volatile
   var hingeAngles: List<Float> =
     listOf(config.postures.lastOrNull { it.valueType == PostureDescriptor.ValueType.HINGE_ANGLE }?.maxValue?.toFloat() ?: 180f)
@@ -249,7 +274,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
 
   @Volatile
   var microphoneState: MicrophoneState = MicrophoneState.newBuilder().build()
-    private set(value) {
+    set(value) {
       if (value != field) {
         field = value
         executor.execute { notificationStreamObserver?.sendStreamingResponse(Notification.newBuilder().setMicrophoneState(value).build()) }
@@ -469,6 +494,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     clipboardStreamObserver = null
     notificationStreamObserver = null
     phoneEventStreamObserver = null
+    carEventStreamObserver = null
   }
 
   /** Adds, removes, updates secondary displays. */
@@ -535,6 +561,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       .addService(ServerInterceptors.intercept(UiControllerService(executor), LoggingInterceptor()))
       .addService(ServerInterceptors.intercept(ModemService(executor), LoggingInterceptor()))
       .addService(ServerInterceptors.intercept(VirtualSceneService(executor), LoggingInterceptor()))
+      .addService(ServerInterceptors.intercept(CarService(executor), LoggingInterceptor()))
       .build()
       .start()
   }
@@ -768,6 +795,41 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
               findPosture(PostureDescriptor.ValueType.ROLL_PERCENTAGE, pct)?.let { devicePosture = it }
             }
           }
+          PhysicalType.TEMPERATURE -> {
+            if (value.dataCount >= 1) {
+              ambientTemperature = value.getData(0)
+            }
+          }
+          PhysicalType.MAGNETIC_FIELD -> {
+            if (value.dataCount >= 3) {
+              magneticField = listOf(value.getData(0), value.getData(1), value.getData(2))
+            }
+          }
+          PhysicalType.PROXIMITY -> {
+            if (value.dataCount >= 1) {
+              proximity = value.getData(0)
+            }
+          }
+          PhysicalType.LIGHT -> {
+            if (value.dataCount >= 1) {
+              light = value.getData(0)
+            }
+          }
+          PhysicalType.PRESSURE -> {
+            if (value.dataCount >= 1) {
+              pressure = value.getData(0)
+            }
+          }
+          PhysicalType.HUMIDITY -> {
+            if (value.dataCount >= 1) {
+              humidity = value.getData(0)
+            }
+          }
+          PhysicalType.HEART_RATE -> {
+            if (value.dataCount >= 1) {
+              heartRate = value.getData(0)
+            }
+          }
           else -> {}
         }
         sendEmptyResponse(responseObserver)
@@ -809,9 +871,55 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
                 .setValue(ParameterValue.newBuilder().addData(rollablePercentages.getOrElse(0) { 0f }))
                 .build()
             }
+            PhysicalType.TEMPERATURE -> {
+              PhysicalModelValue.newBuilder()
+                .setTarget(PhysicalType.TEMPERATURE)
+                .setValue(ParameterValue.newBuilder().addData(ambientTemperature))
+                .build()
+            }
+            PhysicalType.MAGNETIC_FIELD -> {
+              PhysicalModelValue.newBuilder()
+                .setTarget(PhysicalType.MAGNETIC_FIELD)
+                .setValue(ParameterValue.newBuilder().addAllData(magneticField))
+                .build()
+            }
+            PhysicalType.PROXIMITY -> {
+              PhysicalModelValue.newBuilder()
+                .setTarget(PhysicalType.PROXIMITY)
+                .setValue(ParameterValue.newBuilder().addData(proximity))
+                .build()
+            }
+            PhysicalType.LIGHT -> {
+              PhysicalModelValue.newBuilder().setTarget(PhysicalType.LIGHT).setValue(ParameterValue.newBuilder().addData(light)).build()
+            }
+            PhysicalType.PRESSURE -> {
+              PhysicalModelValue.newBuilder()
+                .setTarget(PhysicalType.PRESSURE)
+                .setValue(ParameterValue.newBuilder().addData(pressure))
+                .build()
+            }
+            PhysicalType.HUMIDITY -> {
+              PhysicalModelValue.newBuilder()
+                .setTarget(PhysicalType.HUMIDITY)
+                .setValue(ParameterValue.newBuilder().addData(humidity))
+                .build()
+            }
+            PhysicalType.HEART_RATE -> {
+              PhysicalModelValue.newBuilder()
+                .setTarget(PhysicalType.HEART_RATE)
+                .setValue(ParameterValue.newBuilder().addData(heartRate))
+                .build()
+            }
             else -> PhysicalModelValue.getDefaultInstance()
           }
         sendResponse(responseObserver, result)
+      }
+    }
+
+    override fun setSensor(request: SensorValue, responseObserver: StreamObserver<Empty>) {
+      executor.execute {
+        overriddenSensors[request.target] = request.value.dataList
+        sendEmptyResponse(responseObserver)
       }
     }
 
@@ -819,13 +927,20 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       executor.execute {
         val rot = deviceRotation
         val values =
-          when (request.target) {
-            SensorType.ACCELERATION -> rotateByConjugate(rot, 0f, 9.81f, 0f)
-            SensorType.GYROSCOPE -> listOf(0f, 0f, 0f)
-            SensorType.MAGNETIC_FIELD -> rotateByConjugate(rot, 0f, 5.9f, -48.4f)
-            SensorType.ORIENTATION -> listOf(rot.getOrElse(0) { 0f }, rot.getOrElse(1) { 0f }, rot.getOrElse(2) { 0f })
-            else -> emptyList()
-          }
+          overriddenSensors[request.target]
+            ?: when (request.target) {
+              SensorType.ACCELERATION -> rotateByConjugate(rot, 0f, 9.81f, 0f)
+              SensorType.GYROSCOPE -> listOf(0f, 0f, 0f)
+              SensorType.MAGNETIC_FIELD ->
+                rotateByConjugate(
+                  rot,
+                  magneticField.getOrElse(0) { 0f },
+                  magneticField.getOrElse(1) { 5.9f },
+                  magneticField.getOrElse(2) { -48.4f },
+                )
+              SensorType.ORIENTATION -> listOf(rot.getOrElse(0) { 0f }, rot.getOrElse(1) { 0f }, rot.getOrElse(2) { 0f })
+              else -> emptyList()
+            }
         val result = SensorValue.newBuilder().setTarget(request.target).setValue(ParameterValue.newBuilder().addAllData(values)).build()
         sendResponse(responseObserver, result)
       }
@@ -1382,6 +1497,115 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     override fun reloadEnvironment(request: ReloadEnvironmentRequest, responseObserver: StreamObserver<ReloadEnvironmentResponse>) {
       executor.execute {
         sendResponse(responseObserver, ReloadEnvironmentResponse.getDefaultInstance())
+      }
+    }
+  }
+
+  /** Returns the current overridden sensor data for [sensorType], or null if not overridden via `setSensor`. */
+  fun getSensorOverride(sensorType: SensorType): List<Float>? = overriddenSensors[sensorType]
+
+  /** Returns the current stored [VehiclePropValue] for `(propId, areaId)`, or null if unavailable. */
+  fun getVehicleProperty(propId: Int, areaId: Int = 0): VehiclePropValue? = vehicleProperties[propId to areaId]
+
+  /** Simulates a VHAL property update originating on the guest device and notifies active stream listeners. */
+  fun setVehiclePropertyOnDevice(propValue: VehiclePropValue) {
+    executor
+      .submit {
+        val stored = if (propValue.hasStatus()) propValue else propValue.toBuilder().setStatus(VehiclePropStatus.AVAILABLE).build()
+        vehicleProperties[stored.prop to stored.areaId] = stored
+        sendCarEventMessage(
+          EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_ASYNC).setStatus(VhalStatus.RESULT_OK).addValue(stored).build()
+        )
+      }
+      .get()
+  }
+
+  private fun sendCarEventMessage(emulatorMessage: EmulatorMessage) {
+    if (carEventStreamEnabled) {
+      carEventStreamObserver?.sendStreamingResponse(CarEvent.newBuilder().setData(emulatorMessage.toByteString()).build())
+    }
+  }
+
+  private inner class CarService(private val executor: ExecutorService) : CarServiceGrpc.CarServiceImplBase() {
+
+    override fun receiveCarEvents(request: Empty, responseObserver: StreamObserver<CarEvent>) {
+      executor.execute {
+        carEventStreamObserver = responseObserver
+      }
+    }
+
+    override fun sendCarEvent(request: CarEvent, responseObserver: StreamObserver<Empty>) {
+      executor.execute {
+        val emulatorMsg = EmulatorMessage.parseFrom(request.data)
+        sendEmptyResponse(responseObserver)
+        handleEmulatorMessage(emulatorMsg)
+      }
+    }
+
+    private fun handleEmulatorMessage(emulatorMsg: EmulatorMessage) {
+      when (emulatorMsg.msgType) {
+        MsgType.GET_CONFIG_ALL_CMD -> {
+          val configs =
+            vehicleProperties.keys
+              .map { (propId, _) -> propId }
+              .distinct()
+              .map { propId ->
+                VehiclePropConfig.newBuilder()
+                  .setProp(propId)
+                  .setAccess(3) // READ_WRITE
+                  .setValueType(propId and 0x00ff0000)
+                  .build()
+              }
+          sendCarEventMessage(
+            EmulatorMessage.newBuilder()
+              .setMsgType(MsgType.GET_CONFIG_ALL_RESP)
+              .setStatus(VhalStatus.RESULT_OK)
+              .addAllConfig(configs)
+              .build()
+          )
+        }
+        MsgType.GET_PROPERTY_ALL_CMD -> {
+          sendCarEventMessage(
+            EmulatorMessage.newBuilder()
+              .setMsgType(MsgType.GET_PROPERTY_ALL_RESP)
+              .setStatus(VhalStatus.RESULT_OK)
+              .addAllValue(vehicleProperties.values)
+              .build()
+          )
+        }
+        MsgType.GET_PROPERTY_CMD -> {
+          val values =
+            emulatorMsg.propList.map { getReq ->
+              vehicleProperties[getReq.prop to getReq.areaId]
+                ?: VehiclePropValue.newBuilder()
+                  .setProp(getReq.prop)
+                  .setAreaId(getReq.areaId)
+                  .setStatus(VehiclePropStatus.UNAVAILABLE)
+                  .build()
+            }
+          sendCarEventMessage(
+            EmulatorMessage.newBuilder().setMsgType(MsgType.GET_PROPERTY_RESP).setStatus(VhalStatus.RESULT_OK).addAllValue(values).build()
+          )
+        }
+        MsgType.SET_PROPERTY_CMD -> {
+          val updatedValues = mutableListOf<VehiclePropValue>()
+          for (propValue in emulatorMsg.valueList) {
+            val stored = if (propValue.hasStatus()) propValue else propValue.toBuilder().setStatus(VehiclePropStatus.AVAILABLE).build()
+            vehicleProperties[stored.prop to stored.areaId] = stored
+            updatedValues.add(stored)
+          }
+          sendCarEventMessage(EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.RESULT_OK).build())
+          if (updatedValues.isNotEmpty()) {
+            sendCarEventMessage(
+              EmulatorMessage.newBuilder()
+                .setMsgType(MsgType.SET_PROPERTY_ASYNC)
+                .setStatus(VhalStatus.RESULT_OK)
+                .addAllValue(updatedValues)
+                .build()
+            )
+          }
+        }
+        else -> {}
       }
     }
   }
@@ -3064,6 +3288,72 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
         "android.emulation.control.EmulatorController/getEnvironment",
       )
     val IGNORE_SCREENSHOT_CALL_FILTER = DEFAULT_CALL_FILTER.or("android.emulation.control.EmulatorController/streamScreenshot")
+
+    private fun createDefaultVehicleProperties(): Map<Pair<Int, Int>, VehiclePropValue> {
+      fun int32Prop(propId: Int, vararg values: Int, areaId: Int = 0): Pair<Pair<Int, Int>, VehiclePropValue> {
+        val prop =
+          VehiclePropValue.newBuilder()
+            .setProp(propId)
+            .setAreaId(areaId)
+            .setStatus(VehiclePropStatus.AVAILABLE)
+            .apply { values.forEach(::addInt32Values) }
+            .build()
+        return (propId to areaId) to prop
+      }
+
+      fun int64Prop(propId: Int, vararg values: Long, areaId: Int = 0): Pair<Pair<Int, Int>, VehiclePropValue> {
+        val prop =
+          VehiclePropValue.newBuilder()
+            .setProp(propId)
+            .setAreaId(areaId)
+            .setStatus(VehiclePropStatus.AVAILABLE)
+            .apply { values.forEach(::addInt64Values) }
+            .build()
+        return (propId to areaId) to prop
+      }
+
+      fun floatProp(propId: Int, vararg values: Float, areaId: Int = 0): Pair<Pair<Int, Int>, VehiclePropValue> {
+        val prop =
+          VehiclePropValue.newBuilder()
+            .setProp(propId)
+            .setAreaId(areaId)
+            .setStatus(VehiclePropStatus.AVAILABLE)
+            .apply { values.forEach(::addFloatValues) }
+            .build()
+        return (propId to areaId) to prop
+      }
+
+      fun stringProp(propId: Int, value: String, areaId: Int = 0): Pair<Pair<Int, Int>, VehiclePropValue> {
+        val prop =
+          VehiclePropValue.newBuilder()
+            .setProp(propId)
+            .setAreaId(areaId)
+            .setStatus(VehiclePropStatus.AVAILABLE)
+            .setStringValue(value)
+            .build()
+        return (propId to areaId) to prop
+      }
+
+      return mapOf(
+        floatProp(291504647, 0f), // PERF_VEHICLE_SPEED
+        floatProp(291504648, 0f), // PERF_VEHICLE_SPEED_DISPLAY
+        int32Prop(289408000, 4), // GEAR_SELECTION = GEAR_PARK
+        int32Prop(289408009, 1), // IGNITION_STATE = LOCK
+        int32Prop(287310850, 1), // PARKING_BRAKE_ON = true
+        int32Prop(287310855, 0), // NIGHT_MODE = false
+        int32Prop(287310853, 0), // FUEL_LEVEL_LOW = false
+        stringProp(286261505, "Android"), // INFO_MAKE
+        int32Prop(289407235, 2026), // INFO_MODEL_YEAR
+        int32Prop(289472773, 1, 10), // INFO_FUEL_TYPE = [UNLEADED, ELECTRIC]
+        int32Prop(289407747, 2), // ENGINE_OIL_LEVEL = NORMAL
+        floatProp(291505923, 21.5f), // ENV_OUTSIDE_TEMPERATURE
+        int64Prop(290459443, 1000L), // VHAL_HEARTBEAT
+        floatProp(358614275, 20.0f, areaId = 0x1), // HVAC_TEMPERATURE_SET (Row 1 L)
+        floatProp(358614275, 22.0f, areaId = 0x4), // HVAC_TEMPERATURE_SET (Row 1 R)
+        int32Prop(371198722, 1, areaId = 0x1), // DOOR_LOCK (Row 1 L) = true
+        int64Prop(290521862, 1L, 100L, 100L, 100L, 100L), // WHEEL_TICK
+      )
+    }
   }
 }
 

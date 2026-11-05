@@ -29,6 +29,10 @@ object StagingIcons {
 
   @JvmField val CAMERA: Icon = load("icons/camera.svg", 781850088, 2)
 
+  @JvmField val CAR_DATA: Icon = load("icons/car-data.svg", -2007900323, 2)
+
+  @JvmField val CAR_ROTARY: Icon = load("icons/car-rotary.svg", 2057395957, 2)
+
   @JvmField val CELLULAR: Icon = load("icons/cellular.svg", 206072347, 2)
 
   @JvmField val DEVICE_POSE: Icon = load("icons/device-pose.svg", 1721416520, 2)
@@ -37,7 +41,13 @@ object StagingIcons {
 
   @JvmField val FINGERPRINT: Icon = load("icons/fingerprint.svg", -1916253604, 2)
 
+  @JvmField val GOOGLE_ASSISTANT: Icon = load("icons/google-assistant.svg", -333299809, 2)
+
   @JvmField val LANDSCAPE: Icon = load("icons/landscape.svg", 417612118, 2)
+
+  @JvmField val LOCATION: Icon = load("icons/location.svg", -2013611464, 2)
+
+  @JvmField val MICROPHONE: Icon = load("icons/microphone.svg", 779419070, 2)
 
   @JvmField val PHONE: Icon = load("icons/phone.svg", 1626354908, 2)
 
@@ -46,4 +56,8 @@ object StagingIcons {
   @JvmField val REVERSE_LANDSCAPE: Icon = load("icons/reverse-landscape.svg", -239768764, 2)
 
   @JvmField val REVERSE_PORTRAIT: Icon = load("icons/reverse-portrait.svg", -1640749502, 2)
+
+  @JvmField val SENSOR_REPLAY: Icon = load("icons/sensor-replay.svg", 2084088727, 2)
+
+  @JvmField val SENSORS: Icon = load("icons/sensors.svg", -1353430992, 2)
 }

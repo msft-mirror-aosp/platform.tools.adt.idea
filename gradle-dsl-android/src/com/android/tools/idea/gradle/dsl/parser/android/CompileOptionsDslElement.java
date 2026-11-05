@@ -29,6 +29,7 @@ import com.android.tools.idea.gradle.dsl.parser.elements.GradleDslElement;
 import com.android.tools.idea.gradle.dsl.parser.elements.GradleNameElement;
 import com.android.tools.idea.gradle.dsl.parser.semantics.ExternalToModelMap;
 import com.android.tools.idea.gradle.dsl.parser.semantics.PropertiesElementDescription;
+import com.android.tools.idea.gradle.dsl.parser.semantics.VersionConstraint;
 import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 
@@ -45,19 +46,15 @@ public class CompileOptionsDslElement extends BaseCompileOptionsDslElement {
 
   public static final ExternalToModelMap groovyToModelNameMap = Stream.of(new Object[][]{
     {"encoding", property, ENCODING, VAR},
-    {"encoding", exactly(1), ENCODING, SET},
+    {"encoding", exactly(1), ENCODING, SET, VersionConstraint.gradleBefore("10.0")},
     {"incremental", property, INCREMENTAL, VAR},
-    {"incremental", exactly(1), INCREMENTAL, SET},
+    {"incremental", exactly(1), INCREMENTAL, SET, VersionConstraint.gradleBefore("10.0")},
   }).collect(toModelMap(BaseCompileOptionsDslElement.groovyToModelNameMap));
 
-  public static final ExternalToModelMap declarativeToModelNameMap = Stream.of(new Object[][]{
-    {"encoding", property, ENCODING, VAR},
-    {"incremental", property, INCREMENTAL, VAR}
-  }).collect(toModelMap(BaseCompileOptionsDslElement.declarativeToModelNameMap));
 
   @Override
   public @NotNull ExternalToModelMap getExternalToModelMap(@NotNull GradleDslNameConverter converter) {
-    return getExternalToModelMap(converter, groovyToModelNameMap, ktsToModelNameMap, declarativeToModelNameMap);
+    return getExternalToModelMap(converter, groovyToModelNameMap, ktsToModelNameMap);
   }
 
   public CompileOptionsDslElement(@NotNull GradleDslElement parent, @NotNull GradleNameElement name) {

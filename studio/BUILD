@@ -170,6 +170,7 @@ studio_plugin(
     license_files = [
         "//prebuilts/r8:license",
         "//prebuilts/tools/common/m2:ffmpeg-licenses",
+        "//prebuilts/tools/common/ots:ots-license",
         "//tools/adt/idea/android/lib:licenses",
     ],
     modules = {
@@ -337,6 +338,7 @@ studio_plugin(
             "//tools/adt/idea/app-publishing:intellij.android.app-publishing",
             "//tools/vendor/google/play-client/metadata:intellij.android.play-client.metadata",
             "//tools/adt/idea/play-publishing:intellij.android.play-publishing",
+            "//tools/adt/idea/automated-updates:intellij.android.automated-updates",
             "//tools/adt/idea/cli-server/server:cli-server.server",
             "//tools/adt/idea/cli-server/command-handler:cli-server.command-handler",
         ],
@@ -466,6 +468,7 @@ studio_plugin(
             "//tools/base/tracer:trace_agent.jar",  # TODO(b/149320690): remove in 4.1 final release.
             "//tools/base/transport:transport-bundle",
             "//prebuilts/tools:simpleperf-bundle",
+            "//prebuilts/tools/common/ots:ots-bundle",
             "//prebuilts/tools/common/perfetto:perfetto-bundle",
             "//prebuilts/tools/common/app-inspection/androidx/sqlite:sqlite-inspection-bundle",
             "//tools/base/deploy/installer:android-installer-bundle",
@@ -474,6 +477,7 @@ studio_plugin(
             "//prebuilts/tools/common/traceconv:traceconv-bundle",
             "//prebuilts/tools/sherlock:trace-processor-wrapper-bundle",
             "//tools/adt/idea/android-lint:bundled-policy-checks",
+            "//tools/adt/idea/android-npw:android-project-templates-bundle",
         ],
     },
     visibility = ["//visibility:public"],
@@ -914,7 +918,6 @@ studio_plugin(
             "//tools/vendor/google/ml/aiplugin/rag/indexer:aiplugin.rag.indexer",
             "//tools/vendor/google/ml/aiplugin/rag/kb:aiplugin.rag.kb",
             "//tools/vendor/google/ml/aiplugin/rag/lucene:aiplugin.rag.lucene",
-            "//tools/vendor/google/ml:aiplugin.login.sdkcompat",
             "//tools/vendor/google/ml/gemini-coder",
         ] + AIPLUGIN_CORE_MODULES,
     },

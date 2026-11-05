@@ -64,10 +64,23 @@ object KotlinGradleProjectSystemUtil {
 fun AgpVersion.getKotlinVersion(): String? {
   return when {
     major < 9 -> null
-    major == 9 && minor <= 1 -> "2.2.10"
+    major == 9 && minor <= 5 -> "2.2.10"
     else -> AGP_BUILT_IN_KOTLIN_VERSION
   }
 }
 
-/** The Kotlin Gradle plugin version that AGP @ HEAD depends on. */
+/** The minimum Kotlin Gradle plugin version that AGP @ HEAD supports. */
+const val AGP_MINIMUM_BUILT_IN_KOTLIN_VERSION = "2.2.10"
+
+/** The default Kotlin Gradle plugin version that AGP @ HEAD recommends using. */
 const val AGP_BUILT_IN_KOTLIN_VERSION = "2.2.10"
+
+/**
+ * Returns true if [kotlinVersion] is Kotlin Gradle plugin 2.2.0 or higher (including 2.2.0
+ * pre-release versions such as Beta, RC, or dev), where `android.kotlinOptions.jvmTarget` is
+ * deprecated in favor of `kotlin.compilerOptions.jvmTarget`.
+ */
+fun shouldUseKotlinCompilerOptionsDsl(kotlinVersion: String?): Boolean {
+  val parsed = kotlinVersion?.trim()?.let { KotlinGradlePluginVersion.parse(it) } ?: return false
+  return parsed.major > 2 || (parsed.major == 2 && parsed.minor >= 2)
+}

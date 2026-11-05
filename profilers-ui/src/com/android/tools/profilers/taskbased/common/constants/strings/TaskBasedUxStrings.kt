@@ -73,6 +73,9 @@ object TaskBasedUxStrings {
   const val STARTUP_STARTING_POINT_DROPDOWN_OPTION_SECONDARY_TEXT_RESTART = "restarts process"
   const val NOW_STARTING_POINT_DROPDOWN_OPTION_PRIMARY_TEXT = "Now"
   const val NOW_STARTING_POINT_DROPDOWN_OPTION_SECONDARY_TEXT = "attaches to selected process"
+  const val STARTING_POINT_SELECTION_INSTRUCTION_TOOLTIP =
+    "You can select a task starting point by clicking '${NOW_STARTING_POINT_DROPDOWN_OPTION_PRIMARY_TEXT}' or " +
+      "'${STARTUP_STARTING_POINT_DROPDOWN_OPTION_PRIMARY_TEXT}' in the '${STARTING_POINT_DROPDOWN_TITLE}' dropdown."
 
   // Task recording type dropdown strings (only available for the ART-based task)
   const val RECORDING_TYPE_DROPDOWN_TITLE = "Recording type"
@@ -236,11 +239,12 @@ object TaskBasedUxStrings {
   const val PROFILEABLE_REBUILD_INSTRUCTION_TOOLTIP =
     "You can restart the process as 'profileable' by clicking " +
       "'${PROFILE_WITH_LOW_OVERHEAD_ACTION_NAME}' in the main toolbar's more " +
-      "actions menu. This will trigger a rebuild."
+      "actions menu (⋮). This will trigger a rebuild."
   const val DEBUGGABLE_REBUILD_INSTRUCTION_TOOLTIP =
     "You can restart the process as 'debuggable' by clicking " +
       "'${PROFILE_WITH_COMPLETE_DATA_ACTION_NAME}' in the main toolbar's more " +
-      "actions menu. This will trigger a rebuild."
+      "actions menu (⋮). This will trigger a rebuild."
+  const val DEBUGGABLE_PROCESS_SELECTION_INSTRUCTION_TOOLTIP = "You can select a 'debuggable' process to run this task."
 
   fun getTaskTitle(taskType: ProfilerTaskType) =
     when (taskType) {
@@ -252,19 +256,6 @@ object TaskBasedUxStrings {
       ProfilerTaskType.JAVA_KOTLIN_METHOD_RECORDING -> "Find CPU Hotspots"
       ProfilerTaskType.CALLSTACK_SAMPLE -> "Find CPU Hotspots"
       ProfilerTaskType.NATIVE_ALLOCATIONS -> "Track Memory Consumption"
-      ProfilerTaskType.UNSPECIFIED -> ""
-    }
-
-  fun getTaskShortName(taskType: ProfilerTaskType, isProfilerHomeTabV2Enabled: Boolean) =
-    when (taskType) {
-      ProfilerTaskType.HEAP_DUMP,
-      ProfilerTaskType.SYSTEM_TRACE,
-      ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS,
-      ProfilerTaskType.NATIVE_ALLOCATIONS -> taskType.description
-      ProfilerTaskType.LIVE_VIEW -> if (isProfilerHomeTabV2Enabled) "Live Telemetry" else ""
-      ProfilerTaskType.LEAKCANARY -> if (isProfilerHomeTabV2Enabled) "LeakCanary" else ""
-      ProfilerTaskType.JAVA_KOTLIN_METHOD_RECORDING -> if (isProfilerHomeTabV2Enabled) "Method Trace" else taskType.description
-      ProfilerTaskType.CALLSTACK_SAMPLE -> if (isProfilerHomeTabV2Enabled) "Stack Sampling" else "Callstack Sample"
       ProfilerTaskType.UNSPECIFIED -> ""
     }
 
@@ -324,6 +315,21 @@ object TaskBasedUxStrings {
 
     return "$errorMessage. ${taskStartError.actionableInfo}."
   }
+
+  /**
+   * Returns the secondary text of the tooltip for [taskStartError], or null if there is none.
+   *
+   * Only the current project's app can be restarted as 'debuggable' from Android Studio, so when the task requires a debuggable process,
+   * the instruction to do so is shown only if [isPreferredProcessSelected]. Other processes, e.g. system processes, get a hint to select a
+   * debuggable process instead.
+   */
+  fun getStartTaskErrorTooltipSubText(taskStartError: StartTaskSelectionError, isPreferredProcessSelected: Boolean): String? =
+    when (taskStartError.startTaskSelectionErrorCode) {
+      StartTaskSelectionErrorCode.TASK_REQUIRES_DEBUGGABLE_PROCESS ->
+        if (isPreferredProcessSelected) DEBUGGABLE_REBUILD_INSTRUCTION_TOOLTIP else DEBUGGABLE_PROCESS_SELECTION_INSTRUCTION_TOOLTIP
+      StartTaskSelectionErrorCode.NO_STARTING_POINT_SELECTED -> STARTING_POINT_SELECTION_INSTRUCTION_TOOLTIP
+      else -> taskStartError.actionableInfo
+    }
 
   fun getLeakStatusText(leakingStatus: LeakingStatus): String {
     return when (leakingStatus) {

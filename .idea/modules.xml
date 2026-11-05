@@ -67,6 +67,7 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/core/terminal/aiplugin.core.terminal.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/core/terminal/aiplugin.core.terminal.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/change-review/aiplugin.editor.change-review.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/change-review/aiplugin.editor.change-review.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/change-review/aiplugin.editor.change-review-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/change-review/aiplugin.editor.change-review-tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/change-review/aiplugin.editor.change-review-evals.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/change-review/aiplugin.editor.change-review-evals.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/prediction/aiplugin.editor.prediction.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/prediction/aiplugin.editor.prediction.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/prediction-services/aiplugin.editor.prediction-services.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/prediction-services/aiplugin.editor.prediction-services.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/prediction-services/aiplugin.editor.prediction-services-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/prediction-services/aiplugin.editor.prediction-services-tests.iml" />
@@ -83,12 +84,13 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/lang/kotlin/aiplugin.lang.kotlin.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/lang/kotlin/aiplugin.lang.kotlin.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/lang/kotlin/aiplugin.lang.kotlin-test-utils.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/lang/kotlin/aiplugin.lang.kotlin-test-utils.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/lang/kotlin/aiplugin.lang.kotlin-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/lang/kotlin/aiplugin.lang.kotlin-tests.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/login-compat/aiplugin.login.sdkcompat.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/login-compat/aiplugin.login.sdkcompat.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/mcp/client-tests/aiplugin.mcp.client-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/mcp/client-tests/aiplugin.mcp.client-tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/mcp/client/aiplugin.mcp.client.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/mcp/client/aiplugin.mcp.client.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/mcp/test-utils/aiplugin.mcp.test-utils.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/mcp/test-utils/aiplugin.mcp.test-utils.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/model/api/aiplugin.model.api.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/model/api/aiplugin.model.api.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/model/api-tests/aiplugin.model.api-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/model/api-tests/aiplugin.model.api-tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/profiler/aiplugin.profiler.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/profiler/aiplugin.profiler.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/profiler/aiplugin.profiler.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/profiler/aiplugin.profiler.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/evaluation/aiplugin.rag.evaluation.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/evaluation/aiplugin.rag.evaluation.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/evaluation/aiplugin.rag.evaluation.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/evaluation/aiplugin.rag.evaluation.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/indexer/aiplugin.rag.indexer.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/indexer/aiplugin.rag.indexer.iml" />
@@ -96,6 +98,14 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/kb/aiplugin.rag.kb.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/kb/aiplugin.rag.kb.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/lucene/aiplugin.rag.lucene.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/lucene/aiplugin.rag.lucene.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/ios-lang/ios-lang.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/ios-lang/ios-lang.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/mermaid/aiplugin.ui.mermaid.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/mermaid/aiplugin.ui.mermaid.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/mermaid-tests/aiplugin.ui.mermaid-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/mermaid-tests/aiplugin.ui.mermaid-tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-catalog/aiplugin.ui.openui-catalog.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-catalog/aiplugin.ui.openui-catalog.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-catalog-tests/aiplugin.ui.openui-catalog-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-catalog-tests/aiplugin.ui.openui-catalog-tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-lang/aiplugin.ui.openui-lang.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-lang/aiplugin.ui.openui-lang.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-lang-tests/aiplugin.ui.openui-lang-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-lang-tests/aiplugin.ui.openui-lang-tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-runtime/aiplugin.ui.openui-runtime.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-runtime/aiplugin.ui.openui-runtime.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-runtime-tests/aiplugin.ui.openui-runtime-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-runtime-tests/aiplugin.ui.openui-runtime-tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/ui-core/aiplugin.ui.ui-core.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/ui-core/aiplugin.ui.ui-core.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/ui-core-tests/aiplugin.ui.ui-core-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/ui-core-tests/aiplugin.ui.ui-core-tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/v2/agent-controller/aiplugin.v2.agent-controller.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/v2/agent-controller/aiplugin.v2.agent-controller.iml" />
@@ -677,8 +687,6 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lldb-integration-tests/lldb-integration-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/lldb-integration-tests/lldb-integration-tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/login/onboarding/login.onboarding.iml" filepath="$PROJECT_DIR$/../../vendor/google/login/onboarding/login.onboarding.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/login/onboarding/login.onboarding.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/login/onboarding/login.onboarding.tests.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../vendor/redhat-developer/lsp4ij/lsp4ij.iml" filepath="$PROJECT_DIR$/../../vendor/redhat-developer/lsp4ij/lsp4ij.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../vendor/redhat-developer/lsp4ij/lsp4ij.tests.iml" filepath="$PROJECT_DIR$/../../vendor/redhat-developer/lsp4ij/lsp4ij.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/marketing/marketing.iml" filepath="$PROJECT_DIR$/../../vendor/google/marketing/marketing.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/marketing/marketing.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/marketing/marketing.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/modelcontextprotocol/kotlin-sdk/mcp.kotlin-sdk.iml" filepath="$PROJECT_DIR$/../../vendor/modelcontextprotocol/kotlin-sdk/mcp.kotlin-sdk.iml" />
@@ -698,6 +706,7 @@
       <module fileurl="file://$PROJECT_DIR$/samples-browser/samples-browser.iml" filepath="$PROJECT_DIR$/samples-browser/samples-browser.iml" />
       <module fileurl="file://$PROJECT_DIR$/samples-browser/samples-browser.tests.iml" filepath="$PROJECT_DIR$/samples-browser/samples-browser.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../profiler/common/sherlock.common.iml" filepath="$PROJECT_DIR$/../../profiler/common/sherlock.common.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../profiler/common/sdkcompat/sherlock.common.sdkcompat.iml" filepath="$PROJECT_DIR$/../../profiler/common/sdkcompat/sherlock.common.sdkcompat.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../profiler/common/sherlock.common.tests.iml" filepath="$PROJECT_DIR$/../../profiler/common/sherlock.common.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../profiler/integration/sherlock.integration.iml" filepath="$PROJECT_DIR$/../../profiler/integration/sherlock.integration.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/soong/parser-prereqs/soong-parser-prereqs.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/soong/parser-prereqs/soong-parser-prereqs.iml" />
@@ -720,6 +729,7 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/app-link-assistant-ai/app-link-assistant-ai.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/app-link-assistant-ai/app-link-assistant-ai.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/usb-devices/usb-devices.iml" filepath="$PROJECT_DIR$/../../base/usb-devices/usb-devices.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/usb-devices/usb-devices.tests.iml" filepath="$PROJECT_DIR$/../../base/usb-devices/usb-devices.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/automated-updates/intellij.android.automated-updates.iml" filepath="$PROJECT_DIR$/automated-updates/intellij.android.automated-updates.iml" />
       <module fileurl="file://$PROJECT_DIR$/utp/utp.iml" filepath="$PROJECT_DIR$/utp/utp.iml" />
       <module fileurl="file://$PROJECT_DIR$/utp/utp.tests.iml" filepath="$PROJECT_DIR$/utp/utp.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/whats-new-assistant/whats-new-assistant.iml" filepath="$PROJECT_DIR$/whats-new-assistant/whats-new-assistant.iml" />
@@ -790,6 +800,9 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/cpp/altlang.cpp.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/cpp/altlang.cpp.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/cpp/altlang.cpp.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/cpp/altlang.cpp.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/targets/altlang.dap.targets.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/targets/altlang.dap.targets.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/tab-kit/altlang.dap.tab-kit.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/tab-kit/altlang.dap.tab-kit.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/trace/altlang.dap.trace.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/trace/altlang.dap.trace.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/trace/altlang.dap.trace.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/trace/altlang.dap.trace.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/languages/optional-file-type/altlang.languages.optional-file-type.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/languages/optional-file-type/altlang.languages.optional-file-type.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/test/emulator/altlang.test.emulator.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/test/emulator/altlang.test.emulator.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/cmaked/altlang.cmaked.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/cmaked/altlang.cmaked.iml" />

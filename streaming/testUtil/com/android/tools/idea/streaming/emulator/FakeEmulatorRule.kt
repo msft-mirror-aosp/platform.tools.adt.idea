@@ -15,7 +15,6 @@
  */
 package com.android.tools.idea.streaming.emulator
 
-import com.android.ddmlib.IDevice
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.sdklib.internal.avd.BootMode
 import com.android.sdklib.repository.AndroidSdkHandler
@@ -26,10 +25,13 @@ import com.android.tools.idea.io.grpc.inprocess.InProcessChannelBuilder
 import com.android.tools.idea.sdk.AndroidSdks
 import com.android.tools.idea.sdk.AndroidSdksImpl
 import com.android.tools.idea.sdk.IdeAvdManagers
+import com.android.tools.idea.testing.AnalyticsPathsRule
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.ApplicationRule
+import com.intellij.testFramework.RuleChain
 import com.intellij.testFramework.TemporaryDirectory
 import com.intellij.testFramework.registerOrReplaceServiceInstance
 import java.nio.file.Files
@@ -40,7 +42,6 @@ import org.junit.rules.ExternalResource
 import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
-import org.mockito.kotlin.mock
 
 /** Allows tests to use [FakeEmulator] instead of the real one. */
 class FakeEmulatorRule : TestRule {
@@ -99,7 +100,14 @@ class FakeEmulatorRule : TestRule {
     }
 
   override fun apply(base: Statement, description: Description): Statement {
-    return tempDirectory.apply(emulatorResource.apply(ProcessHandleProviderRule().apply(base, description), description), description)
+    return RuleChain(
+        AnalyticsPathsRule(),
+        ApplicationRule(),
+        tempDirectory,
+        emulatorResource,
+        ProcessHandleProviderRule(),
+      )
+      .apply(base, description)
   }
 
   fun newPath(): Path = tempDirectory.newPath()
@@ -132,11 +140,10 @@ class FakeEmulatorRule : TestRule {
       return super.findAvdWithFolder(avdFolder)
     }
 
-    override suspend fun startAvd(project: Project?, avd: AvdInfo, forceLaunchInToolWindow: Boolean, bootMode: BootMode): IDevice {
+    override suspend fun startAvd(project: Project?, avd: AvdInfo, forceLaunchInToolWindow: Boolean, bootMode: BootMode) {
       val emulator =
         emulators.firstOrNull { it.avdFolder == avd.dataFolderPath } ?: throw IllegalArgumentException("Unknown AVD: ${avd.id}")
       emulator.start(standalone = !forceLaunchInToolWindow)
-      return mock<IDevice>()
     }
   }
 }

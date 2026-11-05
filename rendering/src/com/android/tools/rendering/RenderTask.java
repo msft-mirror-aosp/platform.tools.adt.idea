@@ -169,17 +169,23 @@ public class RenderTask {
    *  using this render task. It can be updated while setting up the render task using
    *  {@link RenderTask#setQuality(float)}
    */
-  private float myTargetQuality = 1f;
+  private volatile float myTargetQuality = 1f;
   /**
    *  Indicates the quality value used in the last {@link RenderTask#render()},
    *  or in the current one when a render is being executed.
    */
-  private float myCurrentQuality = 1f;
+  private volatile float myCurrentQuality = 1f;
+  /**
+   *  Linear scale multiplier (>= 1f) to render above 1x Android layout pixels when zoomed in or on
+   *  HiDPI displays, bounded by {@link ConstrainedRenderSizeProvider#MAX_UPSCALED_IMAGE_SIZE}.
+   */
+  private volatile float myTargetScale = 1f;
+  private volatile float myCurrentScale = 1f;
   @Nullable private IncludeReference myIncludedWithin;
   @NotNull private RenderingMode myRenderingMode = RenderingMode.NORMAL;
   private boolean mySetTransparentBackground = false;
   private boolean myShowDecorations = true;
-  private boolean myEnableLayoutScanner = false;
+  private volatile boolean myEnableLayoutScanner = false;
   private boolean myShowWithToolsVisibilityAndPosition = true;
   private boolean myForceMonochromeIcon = false;
   private Function<Object, List<ViewInfo>> myCustomContentHierarchyParser = null;
@@ -287,7 +293,11 @@ public class RenderTask {
         myLayoutlibCallback.loadAndParseRClass();
       }
       myLocale = renderContext.getConfiguration().getLocale();
-      mySizeProvider = new ConstrainedRenderSizeProvider(MAX_IMAGE_SIZE, () -> myTargetQuality);
+      mySizeProvider = new ConstrainedRenderSizeProvider(
+        MAX_IMAGE_SIZE,
+        () -> myTargetQuality,
+        this::getTargetScale
+      );
       setQuality(quality);
 
       stackTraceCaptureElement.bind(this);
@@ -305,6 +315,21 @@ public class RenderTask {
     if (myEnableLayoutScanner) quality = 1f;
     quality = Math.max(0f, Math.min(quality, 1f));
     myTargetQuality = quality;
+  }
+
+  /**
+   * Sets the linear target scale (>= 1f) to upscale rendering when on-screen resolution exceeds 1x Android layout pixels.
+   * Ignored while layout validation is enabled.
+   */
+  public void setTargetScale(float targetScale) {
+    myTargetScale = Math.max(1f, targetScale);
+  }
+
+  /**
+   * Returns the linear target scale (>= 1f) that the next render will use, which is 1f while layout validation is enabled.
+   */
+  public float getTargetScale() {
+    return myEnableLayoutScanner ? 1f : myTargetScale;
   }
 
   public void setXmlFile(@NotNull RenderXmlFile file) {
@@ -852,13 +877,10 @@ public class RenderTask {
       // Attempt to read from PSI.
       RenderXmlFile fromXmlFile = myIncludedWithin.getFromXmlFile(myContext.getModule().getProject());
       if (fromXmlFile != null) {
-        LayoutRenderPullParser parser = LayoutRenderPullParser.create(fromXmlFile, myLogger,
-                                                                      myContext.getModule().getResourceRepositoryManager());
-        topParser = parser;
+        topParser = LayoutRenderPullParser.create(fromXmlFile, myLogger);
       }
       else {
-        // TODO(namespaces, b/74003372): figure out where to get the namespace from.
-        topParser = LayoutFilePullParser.create(new PathString(myIncludedWithin.getFromPath()), ResourceNamespace.TODO(), myContext.getModule().getResourceIdManager());
+        topParser = LayoutFilePullParser.create(new PathString(myIncludedWithin.getFromPath()), ResourceNamespace.RES_AUTO, myContext.getModule().getResourceIdManager());
         if (topParser == null) {
           myLogger.error(null, String.format("Could not read layout file %1$s", myIncludedWithin.getFromPath()), null, null, null);
         }
@@ -1241,10 +1263,11 @@ public class RenderTask {
    */
   @NotNull
   public CompletableFuture<RenderResult> render() {
-    // If a re-render is happening after changing the quality up, then we need to re-measure
-    // to avoid the rendered image to show things out of place. Also if size has changed, we need to re-measure.
-    boolean forceMeasure = myTargetQuality > myCurrentQuality || isSizeChanged.getAndSet(false);
+    // If a re-render is happening after changing the quality or target scale up, then we need to
+    // re-measure to avoid the rendered image to show things out of place. Also if size has changed, we need to re-measure.
+    boolean forceMeasure = myTargetQuality > myCurrentQuality || getTargetScale() > myCurrentScale || isSizeChanged.getAndSet(false);
     myCurrentQuality = myTargetQuality;
+    myCurrentScale = getTargetScale();
     return renderInner(forceMeasure);
   }
 
@@ -1345,7 +1368,7 @@ public class RenderTask {
     if (actionBarHandler != null) {
       ResourceReference menuResource =
         new ResourceReference(
-          myContext.getModule().getResourceRepositoryManager().getNamespace(),
+          ResourceNamespace.RES_AUTO,
           ResourceType.MENU,
           SdkUtils.fileNameToResourceName(resourceName));
       actionBarHandler.setMenuIds(Collections.singletonList(menuResource));
@@ -1381,10 +1404,7 @@ public class RenderTask {
    */
   @NotNull
   public CompletableFuture<Map<RenderXmlTag, ViewInfo>> measureChildren(@NotNull RenderXmlTag parent, @Nullable AttributeFilter filter) {
-    ILayoutPullParser modelParser = LayoutRenderPullParser.create(filter,
-                                                                  parent,
-                                                                  myLogger,
-                                                                  myContext.getModule().getResourceRepositoryManager());
+    ILayoutPullParser modelParser = LayoutRenderPullParser.create(filter, parent, myLogger);
     Map<RenderXmlTag, ViewInfo> map = new HashMap<>();
     return runAsyncRenderAction(() -> measure(modelParser))
       .thenComposeAsync(session -> {
