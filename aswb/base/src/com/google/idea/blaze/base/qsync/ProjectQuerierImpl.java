@@ -44,7 +44,7 @@ public class ProjectQuerierImpl implements ProjectQuerier {
    * possible. The project view is not reloaded.
    *
    * <p>When every package is requested and every one needs a query, e.g. with no query data to
-   * reuse, it runs a full query of the project's directories instead. {@link QuerySyncProject}
+   * reuse, it runs a full query of the project's directories instead. {@link QuerySyncManager}
    * picks the query data to reuse.
    */
   @Override

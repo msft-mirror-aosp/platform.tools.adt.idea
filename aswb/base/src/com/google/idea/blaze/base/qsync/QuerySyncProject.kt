@@ -156,29 +156,13 @@ class QuerySyncProject(
     }
   }
 
+  /** Refreshes [queryDataToReuse], the query data that the caller picked to reuse, for [requestedPackages]. */
   fun runQueryAndComputePostQuerySyncData(
     context: BlazeContext,
-    lastQuery: PostQuerySyncData?,
-    vcsState: VcsState?,
-    bazelVersion: String?,
+    queryDataToReuse: PostQuerySyncData,
     projectStructureData: ProjectStructureData,
     requestedPackages: Set<Path>?,
   ): PostQuerySyncData {
-    val queryDataToReuse =
-      when {
-        lastQuery == null -> PostQuerySyncData.EMPTY
-        // Query data written by an older IDE may not merge with a new query.
-        !lastQuery.querySummary().isCompatibleWithCurrentPluginVersion -> {
-          context.output(PrintOutput.output("IDE has updated since last sync: querying the requested packages from scratch"))
-          PostQuerySyncData.EMPTY
-        }
-        !hasUpstreamRevisionOrBazelVersionChanged(context, vcsState, bazelVersion) -> lastQuery
-        // The packages that aren't requested keep their data until they are.
-        else -> {
-          context.output(PrintOutput.output("Querying the requested packages from scratch, and the others when they're requested"))
-          lastQuery.withAllPackagesStale()
-        }
-      }
     val refreshParameters =
       RefreshParameters(
         queryDataToReuse,
@@ -231,43 +215,6 @@ class QuerySyncProject(
 
   /** Returns the path that `bazel info` gives for [key], or null if it gives none. */
   private fun BlazeInfo.pathOf(key: String): Path? = get(key)?.takeIf { it.isNotEmpty() }?.let { Path.of(it) }
-
-  /**
-   * Returns whether the upstream revision or the Bazel version changed since the last sync. Query data from before such a change is out of
-   * date.
-   */
-  private fun hasUpstreamRevisionOrBazelVersionChanged(
-    context: Context<*>,
-    latestVcsState: VcsState?,
-    latestBazelVersion: String?,
-  ): Boolean {
-    val currentSnapshot = snapshotHolder.current.getOrNull()
-    val snapshotVcsState = currentSnapshot?.vcsState
-    val snapshotBazelVersion = currentSnapshot?.bazelVersion
-
-    if (snapshotVcsState != null && latestVcsState != null && snapshotVcsState.upstreamRevision != latestVcsState.upstreamRevision) {
-      context.output(
-        PrintOutput.output(
-          "Upstream revision has changed %s -> %s",
-          snapshotVcsState.upstreamRevision,
-          latestVcsState.upstreamRevision,
-        )
-      )
-      return true
-    }
-    // As with the VCS state, an unknown version, e.g. when `bazel info` failed, isn't a change.
-    if (snapshotBazelVersion != null && latestBazelVersion != null && snapshotBazelVersion != latestBazelVersion) {
-      context.output(
-        PrintOutput.output(
-          "Bazel version has changed %s -> %s",
-          snapshotBazelVersion,
-          latestBazelVersion,
-        )
-      )
-      return true
-    }
-    return false
-  }
 
   fun computeProjectStructureData(context: BlazeContext, lastProjectStructureData: ProjectStructureData?): ProjectStructureData {
     return lastProjectStructureData ?: readProjectStructureFromDirectory(context)

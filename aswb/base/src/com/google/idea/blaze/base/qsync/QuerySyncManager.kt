@@ -205,7 +205,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
         // they're needed.
         runQueryAndReadProjectStructureAndApply(
           context,
-          lastQuery = result?.existingPostQuerySyncData,
+          lastSync = result,
           lastProjectStructureData = null,
           pathsToQuery = { emptyList() },
         )
@@ -222,6 +222,33 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
     ) : ReloadProjectResult()
 
     object SnapshotUnavailable : ReloadProjectResult()
+  }
+
+  /**
+   * Returns whether the upstream revision or the Bazel version changed since [ReloadProjectResult.SnapshotRetained.existingVcsState] and
+   * [ReloadProjectResult.SnapshotRetained.existingBazelVersion], the ones that
+   * [ReloadProjectResult.SnapshotRetained.existingPostQuerySyncData] was queried at. Query data from before such a change is out of date.
+   *
+   * They come with that query data rather than from the snapshot holder: at startup, the query data is read from disk before the holder has
+   * the snapshot that it comes from.
+   */
+  private fun ReloadProjectResult.SnapshotRetained.hasUpstreamRevisionOrBazelVersionChanged(
+    context: BlazeContext,
+    vcsState: VcsState?,
+    bazelVersion: String?,
+  ): Boolean {
+    if (existingVcsState != null && vcsState != null && existingVcsState.upstreamRevision != vcsState.upstreamRevision) {
+      context.output(
+        PrintOutput.output("Upstream revision has changed %s -> %s", existingVcsState.upstreamRevision, vcsState.upstreamRevision)
+      )
+      return true
+    }
+    // As with the VCS state, an unknown version, e.g. when `bazel info` failed, isn't a change.
+    if (existingBazelVersion != null && bazelVersion != null && existingBazelVersion != bazelVersion) {
+      context.output(PrintOutput.output("Bazel version has changed %s -> %s", existingBazelVersion, bazelVersion))
+      return true
+    }
+    return false
   }
 
   @Throws(BuildException::class)
@@ -287,7 +314,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
         syncStatsScope(context) { context ->
           runQueryAndReadProjectStructureAndApply(
             context,
-            lastQuery = result?.existingPostQuerySyncData,
+            lastSync = result,
             lastProjectStructureData = lastProjectStructureData,
             pathsToQuery = { if (buildWholeProject) null else emptyList() },
             onQueryDuration = ::setStartupBazelQueryTime,
@@ -309,7 +336,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
           syncStatsScope(context) { context ->
             runQueryAndReadProjectStructureAndApply(
               context,
-              lastQuery = result.existingPostQuerySyncData,
+              lastSync = result,
               lastProjectStructureData = lastProjectStructureData,
               pathsToQuery = { null },
               onQueryDuration = ::setStartupBazelQueryTime,
@@ -408,7 +435,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       val result = reloadProjectIfDefinitionHasChanged(context)
       syncStatsScope(context) { context ->
         // With no earlier query data, and every package requested, this is a full query of the project's directories.
-        runQueryAndReadProjectStructureAndApply(context, lastQuery = null, lastProjectStructureData = null, pathsToQuery = { null })
+        runQueryAndReadProjectStructureAndApply(context, lastSync = null, lastProjectStructureData = null, pathsToQuery = { null })
       }
       // A full sync re-imports the project: apply the project structure and update the artifact store even if the query result
       // is unchanged, so that missing build artifacts are found.
@@ -444,7 +471,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       syncStatsScope(context) { context ->
         runQueryAndReadProjectStructureAndApply(
           context,
-          lastQuery = result?.existingPostQuerySyncData,
+          lastSync = result,
           lastProjectStructureData = null,
           // With enable_code_analysis_on_sync, the whole project is built next, so every package is refreshed. Otherwise a directory
           // requests every package under it, as Build Dependencies does.
@@ -490,7 +517,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       val result = reloadProjectIfDefinitionHasChanged(context) as? ReloadProjectResult.SnapshotRetained
       runQueryAndReadProjectStructureAndApply(
         context,
-        lastQuery = result?.existingPostQuerySyncData,
+        lastSync = result,
         lastProjectStructureData = null,
         pathsToQuery = workspaceRelativePathsToQuery,
       )
@@ -630,10 +657,12 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
   /**
    * Runs the query and applies the resulting structure to the project.
    *
+   * @param lastSync The snapshot that the operation read: the query data to reuse, with the VCS state and Bazel version that it was queried
+   *   at, which tell whether it's out of date. Null to reuse nothing.
    * @param pathsToQuery Returns the paths to query, given the project structure that the query uses (a new directory scan unless
    *   [lastProjectStructureData] is given).
    *     - If `null`: Evaluates all packages known across the workspace. Return `null` for workspace-wide full/delta syncs so the Querier
-   *       can evaluate all changes. When every package needs a query, e.g. with no [lastQuery] to reuse, this runs a full query of the
+   *       can evaluate all changes. When every package needs a query, e.g. with no [lastSync] to reuse, this runs a full query of the
    *       project's directories.
    *     - If `emptyList()`: Requests no package, so no Bazel query runs, but packages that are no longer in the project are still dropped.
    *       Return `emptyList()` when you want to avoid running queries (e.g., during IDE startup).
@@ -641,7 +670,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
    */
   private fun runQueryAndReadProjectStructureAndApply(
     context: BlazeContext,
-    lastQuery: PostQuerySyncData?,
+    lastSync: ReloadProjectResult.SnapshotRetained?,
     lastProjectStructureData: ProjectStructureData?,
     pathsToQuery: ProjectStructureData.() -> Collection<Path>?,
     onQueryDuration: (BlazeContext, Duration) -> Unit = { _, _ -> },
@@ -658,7 +687,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       val postQuerySyncData =
         runQueryAndComputePostQuerySyncData(
           context,
-          lastQuery,
+          lastSync,
           vcsState,
           bazelVersion,
           projectStructureDataToUse,
@@ -683,7 +712,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
 
   private fun runQueryAndComputePostQuerySyncData(
     context: BlazeContext,
-    lastQuery: PostQuerySyncData?,
+    lastSync: ReloadProjectResult.SnapshotRetained?,
     vcsState: VcsState?,
     bazelVersion: String?,
     projectStructureData: ProjectStructureData,
@@ -691,8 +720,22 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
   ): PostQuerySyncData {
     SaveUtil.saveAllFiles()
     lastQueryInstant = Clock.System.now()
-    return assertProjectLoaded()
-      .runQueryAndComputePostQuerySyncData(context, lastQuery, vcsState, bazelVersion, projectStructureData, requestedPackages)
+    val queryDataToReuse =
+      when {
+        lastSync == null -> PostQuerySyncData.EMPTY
+        // Query data written by an older IDE may not merge with a new query.
+        !lastSync.existingPostQuerySyncData.querySummary().isCompatibleWithCurrentPluginVersion -> {
+          context.output(PrintOutput.output("IDE has updated since last sync: querying the requested packages from scratch"))
+          PostQuerySyncData.EMPTY
+        }
+        !lastSync.hasUpstreamRevisionOrBazelVersionChanged(context, vcsState, bazelVersion) -> lastSync.existingPostQuerySyncData
+        // The packages that aren't requested keep their data until they are.
+        else -> {
+          context.output(PrintOutput.output("Querying the requested packages from scratch, and the others when they're requested"))
+          lastSync.existingPostQuerySyncData.withAllPackagesStale()
+        }
+      }
+    return assertProjectLoaded().runQueryAndComputePostQuerySyncData(context, queryDataToReuse, projectStructureData, requestedPackages)
   }
 
   /** Returns whether any dependencies have been built. Checks the tracker directly, as the snapshot may not have been updated yet. */
@@ -906,7 +949,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       syncStatsScope(context) { context ->
         runQueryAndReadProjectStructureAndApply(
           context,
-          lastQuery = result?.existingPostQuerySyncData,
+          lastSync = result,
           lastProjectStructureData = null,
           pathsToQuery = { null },
         )
@@ -969,7 +1012,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       syncStatsScope(context) { context ->
         runQueryAndReadProjectStructureAndApply(
           context,
-          lastQuery = null,
+          lastSync = null,
           lastProjectStructureData = null,
           pathsToQuery = { if (buildWholeProject) null else emptyList() },
         )
