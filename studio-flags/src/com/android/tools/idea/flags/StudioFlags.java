@@ -2290,21 +2290,6 @@ public final class StudioFlags {
                     "Allow build files in 'Ask Gemini' context",
                     "Flag to guard whether to include build configuration files in context of Ask Gemini queries");
 
-  public static final Flag<Boolean> STUDIOBOT_PROMPT_LIBRARY_ENABLED =
-    new BooleanFlag(STUDIOBOT, "prompt.library",
-                    "Enable Prompt Library",
-                    "When enabled, add prompt library settings screen.");
-
-  public static final Flag<Boolean> STUDIOBOT_MCP_HOST_ENABLED =
-    new BooleanFlag(STUDIOBOT, "mcp.host.enabled",
-                    "Enable Model Context Protocol (MCP) support",
-                    "Allows the agent to use custom tools provided by Model Context Protocol (MCP) servers");
-
-  public static final Flag<Boolean> STUDIOBOT_MCP_SETTINGS_ENABLED =
-    new BooleanFlag(STUDIOBOT, "mcp.settings.enabled",
-                    "Enable Model Context Protocol (MCP) Settings Page",
-                    "Enables a settings page that lets users enable mcp, enter mcp.json, and manage servers.");
-
   public static final Flag<Boolean> STUDIOBOT_MCP_UI_SERVERS_ENABLED =
     new BooleanFlag(STUDIOBOT, "mcp.ui.servers.enabled",
                     "Enable Model Context Protocol (MCP) Servers List UI",
@@ -2472,21 +2457,6 @@ public final class StudioFlags {
                     "Enable using device tools",
                     "Enables a set of tools allowing the agent to list and activate devices.");
 
-  public static final Flag<Boolean> STUDIOBOT_LOGCAT_TOOL =
-    new BooleanFlag(STUDIOBOT, "include.logcat.tool",
-                    "Enable the Logcat tool",
-                    "Enables a tool allowing the agent to read from Logcat.");
-
-  public static final Flag<Boolean> STUDIOBOT_SCREENSHOT_TOOL =
-    new BooleanFlag(STUDIOBOT, "include.screenshot.tool",
-                    "Enable the Screenshot tool",
-                    "Enables a tool allowing the agent to take a screenshot.");
-
-  public static final Flag<Boolean> STUDIOBOT_UI_STATE_TOOLS =
-    new BooleanFlag(STUDIOBOT, "include.ui.state.tools",
-                    "Enable the UI State and UI Input tool",
-                    "Enables a tool providing the agent a description of the UI and allowing it to provide input.");
-
   public static final Flag<Boolean> STUDIOBOT_WAIT_TOOL =
     new BooleanFlag(STUDIOBOT, "include.wait.tool",
                     "Enable the Wait Tool",
@@ -2549,11 +2519,6 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "image.ref.enabled",
                     "Enable image_ref in function responses",
                     "When enabled, function response messages in Gemini API requests include image_ref entries mapping to inline image attachments. This is a workaround for b/519079379 until it is fixed server side.");
-
-  public static final Flag<Boolean> GEMINI_VERIFY_USER_TIER_IN_ALL_AIDA_RPCS =
-    new BooleanFlag(STUDIOBOT, "verify.user.tier.in.aida.rpcs",
-                    "Verify user tier in all API requests to the AIDA endpoint",
-                    "Verify user tier in all API requests to the AIDA endpoint");
 
   public static final Flag<Boolean> STUDIOBOT_AGENT_EXPERIMENTAL_BUILD_PROMPT =
     new BooleanFlag(STUDIOBOT, "agent.experimental.build.prompt",

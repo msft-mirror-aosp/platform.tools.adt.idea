@@ -126,7 +126,7 @@ class StudioLabsSettingsConfigurable : SearchableConfigurable, Promo, Configurab
       // Add a pane for every feature that should be in labs.
       // e.g.,
       //    StudioLabsFeaturePanelUi(
-      //      flag = StudioFlags.STUDIOBOT_PROMPT_LIBRARY_ENABLED,
+      //      flag = StudioFlags.STUDIO_LABS_SETTINGS_FAKE_FEATURE_ENABLED,
       //      heading = "Prompt Library",
       //      description =
       //      "Allows to store frequently used prompts for quick access." +
@@ -141,7 +141,7 @@ class StudioLabsSettingsConfigurable : SearchableConfigurable, Promo, Configurab
         // where there are no real features available under Labs.
         add(
           FakeStudioLabsFeaturePanelUi(
-            flag = StudioFlags.STUDIOBOT_PROMPT_LIBRARY_ENABLED,
+            flag = StudioFlags.STUDIO_LABS_SETTINGS_FAKE_FEATURE_ENABLED,
             heading = "(Test only) Prompt Library",
             description =
               "Allows to store frequently used prompts for quick access." +

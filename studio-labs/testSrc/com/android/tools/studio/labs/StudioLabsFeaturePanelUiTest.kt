@@ -23,6 +23,7 @@ import com.android.tools.idea.flags.StudioFlags
 import com.google.common.truth.Truth.assertThat
 import com.intellij.testFramework.ApplicationRule
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -30,12 +31,17 @@ import org.junit.Test
 class StudioLabsFeaturePanelUiTest {
   @get:Rule val composeTestRule = createStudioComposeTestRule()
   @get:Rule val applicationRule = ApplicationRule()
-  private val testFlag = StudioFlags.STUDIOBOT_PROMPT_LIBRARY_ENABLED
+  private val testFlag = StudioFlags.STUDIO_LABS_SETTINGS_FAKE_FEATURE_ENABLED
 
   @Before
   fun setUp() {
     // initial value of the flag set to true
     testFlag.override(true)
+  }
+
+  @After
+  fun tearDown() {
+    testFlag.clearOverride()
   }
 
   @Test
