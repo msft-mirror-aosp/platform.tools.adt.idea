@@ -2181,11 +2181,6 @@ public final class StudioFlags {
                     "Enable Agent Nested Editor",
                     "Enables opening files in a nested editor inside the Agent Tab.");
 
-  public static final Flag<Boolean> STUDIOBOT_NPA_ONBOARDING_ENABLED =
-    new BooleanFlag(STUDIOBOT, "npa.onboarding.enabled",
-                    "Enable NPA Onboarding",
-                    "Enables the onboarding flow within the New Project Agent Wizard");
-
   // a debug flag for the timeline to show *all* steps. This is NOT to be enabled in feature_flags.txt
   // This is to be manually enabled only.
   public static final Flag<Boolean> STUDIOBOT_TIMELINE_DEBUG_MODE =
@@ -2255,16 +2250,6 @@ public final class StudioFlags {
                     "Enable inline context management.",
                     "When enabled, inline references in the query box will be used for context management.");
 
-  public static final Flag<Boolean> STUDIOBOT_KNOWLEDGE_BASE_RAG =
-    new BooleanFlag(STUDIOBOT, "knowledge.base.rag",
-                    "Enable the Knowledge Base (KB) indexer and search tools",
-                    "KB consists of Android developer docs including libraries.");
-
-  public static final Flag<Boolean> STUDIOBOT_IS_G1_INTEGRATION_ENABLED =
-    new BooleanFlag(STUDIOBOT, "g1.integration.enabled",
-                    "Enable the integration with Google one.",
-                    "When enabled, the studio-bot will show UI and upgrade paths corresponding to the Google one subscription held by the user.");
-
   public static final Flag<Boolean> STUDIOBOT_IS_SKILLS_V2_ENABLED =
     new BooleanFlag(STUDIOBOT, "skills.v2.enabled",
                     "Enable Studio Bot Skills V2.",
@@ -2294,11 +2279,6 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "mcp.ui.servers.enabled",
                     "Enable Model Context Protocol (MCP) Servers List UI",
                     "Displays the connection status and tools of configured servers in the settings panel");
-
-  public static final Flag<Boolean> STUDIOBOT_MCP_REGISTRY_ENABLED =
-    new BooleanFlag(STUDIOBOT, "mcp.registry",
-                    "Enable support for the MCP registry",
-                    "When enabled, adds a Registry tab into the MCP settings");
 
   public static final Flag<Boolean> STUDIOBOT_ACP_CLIENT_ENABLED =
     new BooleanFlag(STUDIOBOT, "acp.client.enabled",
@@ -2335,16 +2315,6 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "ask.for.more.detail.enabled",
                     "Enable the 'ask for more detail' feature",
                     "When enabled, users can ask for more detail in planning mode markdown artifacts.");
-
-  public static final Flag<Boolean> VCS_MERGE_CONFLICTS_ACTION =
-    new BooleanFlag(STUDIOBOT, "vcs.merge.conflicts.agent",
-    "Enable the Merge Conflicts action.",
-    "If enabled, the merge conflicts action is available.");
-
-  public static final Flag<Boolean> STUDIOBOT_REPLACE_TEXT_TOOL_ENABLED =
-    new BooleanFlag(STUDIOBOT, "replace.text.tool.enabled",
-                    "Enable the replace text tool",
-                    "When enabled, adds the replace text tool to a set of default tools");
 
   public static final Flag<Boolean> STUDIOBOT_TOOL_TIMEOUT_MONITOR_ENABLED =
     new BooleanFlag(STUDIOBOT, "tool.timeout.monitor.enabled",
@@ -2411,11 +2381,6 @@ public final class StudioFlags {
                 "Maximum number of LLM calls an agent can make in a single run.",
                 500);
 
-  public static final Flag<Boolean> STUDIOBOT_AGENTIC_TEST_GENERATION =
-      new BooleanFlag(STUDIOBOT, "agentic.test.generation",
-                      "Enable agentic automated unit test generation",
-                      "When enabled, generate unit tests using studio bot agent.");
-
   public static Flag<Boolean> LOCAL_GEMMA_ENABLED =
     new BooleanFlag(STUDIOBOT, "local.gemma.enabled",
                     "Enable local Gemma model.",
@@ -2472,11 +2437,6 @@ public final class StudioFlags {
                     "Enable Wear Tile to Widget migration",
                     "Enables the AI-powered migration flow from Wear OS Tiles to Wear OS Widgets.");
 
-  public static final Flag<Boolean> GEMINI_VERSION_UPGRADE_AGENT =
-    new BooleanFlag(STUDIOBOT, "version.upgrade.agent",
-                    "Enable Gemini Version Upgrade Agent.",
-                    "Enables the agent that helps with upgrading dependencies to newer versions.");
-
   public static final Flag<Boolean> GEMINI_NEW_PROJECT_AGENT =
     new BooleanFlag(STUDIOBOT, "new.project.agent",
                     "Enable New Project Agent",
@@ -2491,11 +2451,6 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "new.project.agent.acp",
                     "Enable New Project Agent on ACP agents",
                     "Lets the 'New Project Agent' run on ACP agents (such as Claude or Antigravity) instead of only the built-in agent.");
-
-  public static final Flag<Boolean> STUDIOBOT_AGENT_V2_TELEMETRY_ENABLED =
-    new BooleanFlag(STUDIOBOT, "agent.v2.telemetry.enabled",
-                    "Enable agent V2 telemetry",
-                    "When enabled, telemetry for agent V2 events will be reported.");
 
   public static final Flag<Boolean> STUDIOBOT_THINKING_LEVEL_PICKER_ENABLED =
     new BooleanFlag(STUDIOBOT, "thinking.level.picker.enabled",
@@ -2525,11 +2480,6 @@ public final class StudioFlags {
                     "Enable build-related instructions in the prompt",
                     "Enable build-related instructions in the prompt");
 
-  public static final Flag<Boolean> GEMINI_STATE_INSPECTION_AGENT =
-    new BooleanFlag(STUDIOBOT, "layout.inspector.state.inspection.agent",
-                    "Enable Gemini State Inspection Agent for the Layout Inspector.",
-                    "Enables the agent that helps with explaining state read exception traces.");
-
   public static final Flag<Boolean> STUDIOBOT_AGENT_PERMISSION_MODES_ENABLED =
     new BooleanFlag(STUDIOBOT, "agent.permission.modes",
                     "Enable agent permission modes",
@@ -2546,20 +2496,10 @@ public final class StudioFlags {
                     "Open Studio Bot tool window on first launch",
                     "Automatically open Studio Bot tool window on first Studio launch");
 
-  public static final Flag<Boolean> STUDIOBOT_NEW_SUB_AGENT_MODE_ENABLED =
-    new BooleanFlag(STUDIOBOT, "new.subagent.mode",
-                    "Enable new Sub-Agent mode",
-                    "This enable the new sub-agent infrastructure,bringing in the task and run_skill tool");
-
   public static final Flag<Boolean> STUDIOBOT_AGY_HARNESS =
     new BooleanFlag(STUDIOBOT, "agy.harness",
                     "Enable support for Antigravity Harness",
                     "Enables the integration to connect and use Antigravity Harness");
-
-  public static final Flag<Boolean> STUDIOBOT_SYMBOL_LINKIFICATION_ENABLED =
-    new BooleanFlag(STUDIOBOT, "symbol.linkification",
-                    "Enable project-wide symbol linkification and navigation",
-                    "Enables one-click navigation to code symbols mentioned in Studio Bot responses");
 
   public static final Flag<Boolean> STUDIOBOT_TASK_PROGRESS_UI_ENABLED =
     new BooleanFlag(STUDIOBOT, "task.progressui.enabled",
@@ -2945,14 +2885,6 @@ public final class StudioFlags {
       "enable.integration.server",
       "Enable Android CLI integration server",
       "Enable Android CLI integration server"
-    );
-
-  public static final Flag<Boolean> ENABLE_BUNDLED_ANDROID_CLI_IN_AGENT =
-    new BooleanFlag(
-      ANDROID_CLI,
-      "enable.bundled.cli.in.agent",
-      "Enable the bundled Android CLI binary in the agent",
-      "Enable the bundled Android CLI binary in the agent"
     );
 
   // endregion Android CLI
