@@ -22,6 +22,7 @@ import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.runInEdtAndWait
@@ -89,5 +90,17 @@ class UpdateAndroidStudioActionTest {
     }
 
     assertThat(dialogOpenedCount).isEqualTo(1)
+  }
+
+  @Test
+  fun updateDialog_initializesTitle() {
+    runInEdtAndWait {
+      val dialog = UpdateDialog(projectRule.project)
+      try {
+        assertThat(dialog.title).isEqualTo("Android Studio Update")
+      } finally {
+        Disposer.dispose(dialog.disposable)
+      }
+    }
   }
 }
