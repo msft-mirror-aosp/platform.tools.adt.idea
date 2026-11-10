@@ -876,14 +876,24 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       ) {}
     }
 
+  /**
+   * Refreshes every package, then builds the dependencies of the whole project. [confirmBuild] is called before the build, with the
+   * refreshed snapshot, whose graph has every package of the project. If it returns false, the refreshed query data is kept, and the
+   * operation is cancelled without building anything.
+   */
   @CanIgnoreReturnValue
-  fun enableAnalysisForWholeProject(querySyncActionStats: QuerySyncActionStatsScope, taskOrigin: TaskOrigin): ListenableFuture<Boolean> {
+  @JvmOverloads
+  fun enableAnalysisForWholeProject(
+    querySyncActionStats: QuerySyncActionStatsScope,
+    taskOrigin: TaskOrigin,
+    confirmBuild: (QuerySyncProjectSnapshot) -> Boolean = { true },
+  ): ListenableFuture<Boolean> {
     return coroutineScope
-      .async { runOperationWithToolWindow(this, querySyncActionStats, taskOrigin, enableAnalysisForWholeProjectOperation()) }
+      .async { runOperationWithToolWindow(this, querySyncActionStats, taskOrigin, enableAnalysisForWholeProjectOperation(confirmBuild)) }
       .asListenableFuture()
   }
 
-  private fun enableAnalysisForWholeProjectOperation(): QuerySyncOperation =
+  private fun enableAnalysisForWholeProjectOperation(confirmBuild: (QuerySyncProjectSnapshot) -> Boolean): QuerySyncOperation =
     operation(
       title = "Enabling analysis for all project targets",
       subTitle = "Building dependencies",
@@ -900,6 +910,11 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
           lastProjectStructureData = null,
           pathsToQuery = { null },
         )
+      }
+      if (!confirmBuild(currentSnapshot.orElse(QuerySyncProjectSnapshot.EMPTY))) {
+        // Keep the query result, as a finished operation does, then cancel the build.
+        updateProjectStructureAndSnapshot(context)
+        throw CancellationException("The build of the whole project wasn't confirmed")
       }
       context.output(PrintOutput.output("Building project dependencies..."))
       assertProjectLoaded().buildDependencies(context, DependencyTracker.DependencyBuildRequest.wholeProject())
