@@ -186,10 +186,20 @@ class QuerySyncProject(
         projectStructureData,
         requestedPackages = requestedPackages,
         mtimeReader = createMtimeReader(context),
+        canPassQueryInFile = canPassQueryInFile(),
       )
     val postQuerySyncData = projectQuerier.update(refreshParameters, context)
     return postQuerySyncData
   }
+
+  /**
+   * Returns whether the query can be passed in a file (`--query_file`), as [BazelQueryRunner] then does, so that its length doesn't matter.
+   */
+  private fun canPassQueryInFile(): Boolean =
+    buildSystem
+      .getBuildInvoker(ideProject, emptySet())
+      .map { BuildSystem.BuildInvoker.Capability.SUPPORT_QUERY_FILE in it.capabilities }
+      .orElse(true)
 
   /**
    * Returns the reader of the files that packages load, for one sync. Blaze projects only load files from the main repository. Bazel

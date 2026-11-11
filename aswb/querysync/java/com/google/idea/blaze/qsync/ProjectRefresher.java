@@ -56,9 +56,13 @@ public class ProjectRefresher {
 
   public RefreshOperation startPartialRefresh(RefreshParameters params, Context<?> context) {
     AffectedPackages affected = params.calculateAffectedPackages(context);
-    // A refresh that queries every package of the project queries its directories, rather than
-    // listing every package.
+    // A refresh that queries every package of the project, or most of a large project, queries its
+    // directories, rather than listing the packages.
     if (params.queriesWholeProject(affected)) {
+      context.output(
+          PrintOutput.output(
+              "%d of the project's %d packages need a query: querying the whole project",
+              affected.getModifiedPackages().size(), params.getProjectPackageCount()));
       return startFullUpdate(
           context, params.projectDefinition, params.projectStructureData, params.mtimeReader);
     }

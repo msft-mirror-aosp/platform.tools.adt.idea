@@ -29,10 +29,14 @@ import com.google.idea.blaze.qsync.query.QuerySpec
 import com.google.idea.blaze.qsync.query.QuerySummary
 import com.google.idea.blaze.qsync.query.QuerySummaryImpl
 import com.google.idea.blaze.qsync.query.QuerySummaryTestUtil
+import com.google.idea.common.experiments.ExperimentService
+import com.google.idea.common.experiments.MockExperimentService
+import com.google.idea.testing.IntellijRule
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.util.Optional
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -42,6 +46,15 @@ import org.junit.runners.JUnit4
 @RunWith(JUnit4::class)
 class ProjectRefresherTest {
   @get:Rule val tempDir = TemporaryFolder()
+  @get:Rule val intellij: IntellijRule = IntellijRule()
+
+  /** Sets the experiments that RefreshParameters reads, e.g. the thresholds for querying the whole project. */
+  private val experiments = MockExperimentService()
+
+  @Before
+  fun setUp() {
+    intellij.registerApplicationService(ExperimentService::class.java, experiments)
+  }
 
   /** The mtime of the .bzl file in the subinclude tests, long before the tests run, in whole seconds. */
   private val defsBzlMtimeMs = 1_700_000_000_000L
@@ -80,6 +93,7 @@ class ProjectRefresherTest {
             projectStructureData = ProjectStructureData.EMPTY,
             requestedPackages = null,
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+            canPassQueryInFile = true,
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
@@ -88,12 +102,13 @@ class ProjectRefresherTest {
 
   /**
    * Starts a refresh of [requestedPackages] in a project whose packages have the stamps in [packageStamps]: by default only package/path,
-   * with stamp 2.
+   * with stamp 2. The thresholds for querying the whole project are the experiments' values: their defaults are never reached here.
    */
   private fun startRefreshOfPackagePath(
     lastQuery: PostQuerySyncData,
     requestedPackages: Set<Path>?,
     packageStamps: Map<String, Long> = mapOf("package/path" to 2L),
+    canPassQueryInFile: Boolean = true,
   ): RefreshOperation {
     val projectStructureData =
       ProjectStructureData.create(
@@ -113,6 +128,7 @@ class ProjectRefresherTest {
           projectStructureData = projectStructureData,
           requestedPackages = requestedPackages,
           mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+          canPassQueryInFile = canPassQueryInFile,
         ),
         QuerySyncTestUtils.LOGGING_CONTEXT,
       )
@@ -152,6 +168,95 @@ class ProjectRefresherTest {
 
     // Every package needs a query, so the refresh of the whole project queries the project's directories rather than listing them.
     Truth.assertThat(update).isInstanceOf(FullProjectUpdate::class.java)
+  }
+
+  /** The stamps of a project with three packages, none of which was queried in the tests below. */
+  private val threePackages = mapOf("package/a" to 1L, "package/b" to 1L, "package/c" to 1L)
+
+  @Test
+  fun testStartPartialRefresh_enoughPackagesNeedAQuery_returnsFullUpdate() {
+    experiments.setExperimentInt(fullQueryMinPackages, 2)
+    experiments.setExperimentInt(fullQueryPercent, 50)
+    val update =
+      startRefreshOfPackagePath(
+        PostQuerySyncData.EMPTY,
+        requestedPackages = setOf(Path.of("package/a"), Path.of("package/b")),
+        packageStamps = threePackages,
+      )
+
+    // Two of the three packages need a query: at least two packages, and at least half of the project's. So the whole project is queried,
+    // even though not every package was requested.
+    Truth.assertThat(update).isInstanceOf(FullProjectUpdate::class.java)
+  }
+
+  @Test
+  fun testStartPartialRefresh_tooSmallAShareOfPackagesNeedsAQuery_queriesThem() {
+    experiments.setExperimentInt(fullQueryMinPackages, 1)
+    experiments.setExperimentInt(fullQueryPercent, 50)
+    val update =
+      startRefreshOfPackagePath(PostQuerySyncData.EMPTY, requestedPackages = setOf(Path.of("package/a")), packageStamps = threePackages)
+
+    // One of the three packages is less than half of the project's.
+    Truth.assertThat(update).isInstanceOf(PartialProjectRefresh::class.java)
+    Truth.assertThat((update as PartialProjectRefresh).modifiedPackages).containsExactly(Path.of("package/a"))
+  }
+
+  @Test
+  fun testStartPartialRefresh_fewerPackagesThanTheMinimumNeedAQuery_queriesThem() {
+    experiments.setExperimentInt(fullQueryMinPackages, 3)
+    experiments.setExperimentInt(fullQueryPercent, 50)
+    val update =
+      startRefreshOfPackagePath(
+        PostQuerySyncData.EMPTY,
+        requestedPackages = setOf(Path.of("package/a"), Path.of("package/b")),
+        packageStamps = threePackages,
+      )
+
+    // Two packages are fewer than the minimum of three, so a small project is still only queried as needed.
+    Truth.assertThat(update).isInstanceOf(PartialProjectRefresh::class.java)
+    Truth.assertThat((update as PartialProjectRefresh).modifiedPackages).containsExactly(Path.of("package/a"), Path.of("package/b"))
+  }
+
+  @Test
+  fun testStartPartialRefresh_listOfPackagesTooLong_returnsFullUpdate() {
+    experiments.setExperimentInt(fullQueryMaxExpressionLength, 15)
+    val update =
+      startRefreshOfPackagePath(
+        PostQuerySyncData.EMPTY,
+        requestedPackages = setOf(Path.of("package/a")),
+        packageStamps = threePackages,
+        canPassQueryInFile = false,
+      )
+
+    // Listing package/a takes about 16 characters ("//package/a:* + "), more than the 15 that the expression can have, e.g. on a command
+    // line. So the whole project is queried instead, whose expression only lists the project's directories.
+    Truth.assertThat(update).isInstanceOf(FullProjectUpdate::class.java)
+  }
+
+  @Test
+  fun testStartPartialRefresh_listOfPackagesShortEnough_queriesThem() {
+    experiments.setExperimentInt(fullQueryMaxExpressionLength, 16)
+    val update =
+      startRefreshOfPackagePath(
+        PostQuerySyncData.EMPTY,
+        requestedPackages = setOf(Path.of("package/a")),
+        packageStamps = threePackages,
+        canPassQueryInFile = false,
+      )
+
+    Truth.assertThat(update).isInstanceOf(PartialProjectRefresh::class.java)
+    Truth.assertThat((update as PartialProjectRefresh).modifiedPackages).containsExactly(Path.of("package/a"))
+  }
+
+  @Test
+  fun testStartPartialRefresh_longListOfPackagesInAFile_queriesThem() {
+    experiments.setExperimentInt(fullQueryMaxExpressionLength, 15)
+    val update =
+      startRefreshOfPackagePath(PostQuerySyncData.EMPTY, requestedPackages = setOf(Path.of("package/a")), packageStamps = threePackages)
+
+    // The query is passed in a file, so the length of its expression doesn't matter.
+    Truth.assertThat(update).isInstanceOf(PartialProjectRefresh::class.java)
+    Truth.assertThat((update as PartialProjectRefresh).modifiedPackages).containsExactly(Path.of("package/a"))
   }
 
   @Test
@@ -203,6 +308,7 @@ class ProjectRefresherTest {
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/parent/child")),
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+            canPassQueryInFile = true,
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
@@ -245,6 +351,7 @@ class ProjectRefresherTest {
             projectStructureData = ProjectStructureData.EMPTY,
             requestedPackages = emptySet(),
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+            canPassQueryInFile = true,
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
@@ -265,6 +372,7 @@ class ProjectRefresherTest {
             projectStructureData = ProjectStructureData.EMPTY,
             requestedPackages = emptySet(),
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+            canPassQueryInFile = true,
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
@@ -305,6 +413,7 @@ class ProjectRefresherTest {
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/path")),
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+            canPassQueryInFile = true,
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
@@ -354,6 +463,7 @@ class ProjectRefresherTest {
           projectStructureData = projectStructureData,
           requestedPackages = setOf(Path.of("package/path")),
           mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(tempDir.root.toPath())),
+          canPassQueryInFile = true,
         ),
         QuerySyncTestUtils.LOGGING_CONTEXT,
       )
@@ -405,6 +515,7 @@ class ProjectRefresherTest {
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/newpkg")),
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+            canPassQueryInFile = true,
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
@@ -449,6 +560,7 @@ class ProjectRefresherTest {
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/parent/child")),
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+            canPassQueryInFile = true,
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
@@ -490,6 +602,7 @@ class ProjectRefresherTest {
             projectStructureData = projectStructureData,
             requestedPackages = emptySet(),
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+            canPassQueryInFile = true,
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
@@ -534,6 +647,7 @@ class ProjectRefresherTest {
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/mod")),
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+            canPassQueryInFile = true,
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
@@ -575,6 +689,7 @@ class ProjectRefresherTest {
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("other/package")),
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+            canPassQueryInFile = true,
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
@@ -613,6 +728,7 @@ class ProjectRefresherTest {
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/path")),
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+            canPassQueryInFile = true,
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
@@ -635,6 +751,7 @@ class ProjectRefresherTest {
             projectStructureData = projectStructureData,
             requestedPackages = setOf(Path.of("package/nonexistent")),
             mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+            canPassQueryInFile = true,
           ),
           QuerySyncTestUtils.LOGGING_CONTEXT,
         )
@@ -667,6 +784,7 @@ class ProjectRefresherTest {
         projectStructureData = projectStructureData,
         requestedPackages = setOf(Path.of("package/path")),
         mtimeReader = CachingFileMtimeReader(BlazeSubincludeFileResolver(Path.of("/"))),
+        canPassQueryInFile = true,
       ),
       QuerySyncTestUtils.LOGGING_CONTEXT,
     )
