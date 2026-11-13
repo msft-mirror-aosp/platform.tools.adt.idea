@@ -21,10 +21,15 @@ import com.android.builder.model.v2.models.ndk.NativeModelBuilderParameter
 import com.android.ide.gradle.model.AdditionalClassifierArtifactsModelParameter
 import com.android.ide.gradle.model.ArtifactIdentifier
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginPropertiesModelParameters
+import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
+import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailureResult
+import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailureState
 import java.io.File
 import org.gradle.api.Action
 import org.gradle.tooling.BuildAction
 import org.gradle.tooling.BuildController
+import org.gradle.tooling.Failure
+import org.gradle.tooling.FetchModelResult
 import org.gradle.tooling.model.Model
 import org.gradle.tooling.model.ProjectModel
 import org.jetbrains.plugins.gradle.tooling.ModelBuilderService
@@ -93,6 +98,46 @@ private class CachingBuildController(private val delegate: BuildController, val 
       delegate.findModel(target, modelType, parameterType, parameterInitializer)
     }
 
+  @Suppress("UnstableApiUsage")
+  override fun <M : Any> fetch(target: Model?, modelType: Class<M>): FetchModelResult<M> =
+    getOrFetch(target.cacheKey(modelType)) { delegate.fetch(target, modelType) }
+
+  @Suppress("UnstableApiUsage")
+  override fun <M : Any, P : Any> fetch(
+    target: Model?,
+    modelType: Class<M>,
+    parameterType: Class<P>?,
+    parameterInitializer: Action<in P>?,
+  ): FetchModelResult<M> {
+    if (parameterType == null && parameterInitializer != null) {
+      return delegate.fetch(target, modelType, null, parameterInitializer)
+    }
+    val key =
+      if (parameterType != null) {
+        target.cacheKey(modelType, parameterType, parameterInitializer ?: Action {})
+      } else {
+        target.cacheKey(modelType)
+      }
+    return getOrFetch(key) { delegate.fetch(target, modelType, parameterType, parameterInitializer) }
+  }
+
+  override fun send(value: Any) {
+    check(isResilientModelFetchApiUsed()) { "BuildController.send is only expected during resilient model fetch" }
+    check(value is GradleModelFetchFailureState) { "Unexpected streamed value: ${value::class.java.name}" }
+    // Only send each unique failure per target once across all sync phases.
+    val targetPath = value.failureResult.targetPath
+    val newFailures =
+      value.failureResult.failures.filter { failure ->
+        cachedData.reportedFailures.add(ReportedModelFetchFailureKey(targetPath, failure))
+      }
+    if (newFailures.isEmpty()) return
+    if (newFailures.size == value.failureResult.failures.size) {
+      delegate.send(value)
+    } else {
+      delegate.send(GradleModelFetchFailureState(GradleModelFetchFailureResult(targetPath, newFailures)))
+    }
+  }
+
   /** Nested build actions receive their own [BuildController], which needs to be wrapped as well to share the same cache. */
   @Suppress("UnstableApiUsage")
   override fun <T : Any?> run(actions: Collection<out BuildAction<out T>>?): List<T> {
@@ -107,9 +152,17 @@ private class CachingBuildController(private val delegate: BuildController, val 
   @Suppress("UNCHECKED_CAST")
   private fun <T> getOrCompute(key: ModelCacheKey?, allowNull: Boolean, compute: () -> T): T {
     if (key == null) return compute()
-    val cached = cachedData.modelCache[key]
-    if (cached === NULL_MODEL && allowNull) return null as T
-    if (cached != null && cached !== NULL_MODEL) return cached as T
+    when (val cached = cachedData.modelCache[key]) {
+      null -> Unit
+      NULL_MODEL -> if (allowNull) return null as T
+      is CachedFetchEntry -> {
+        if (cached.model != null && cached.failures.isEmpty()) return cached.model as T
+        // In resilient mode: fetch() reports an unregistered optional model as a null model with an UnknownModelException
+        // failure; return null for findModel (allowNull = true) while still re-delegating real failures.
+        if (allowNull && cached.failures.all { it.isUnknownModelFailure() }) return cached.model as T
+      }
+      else -> return cached as T
+    }
     return try {
       compute().also { cachedData.modelCache.putIfAbsent(key, it ?: NULL_MODEL) }
     } catch (t: Throwable) {
@@ -118,9 +171,46 @@ private class CachingBuildController(private val delegate: BuildController, val 
       throw t
     }
   }
+
+  @Suppress("UNCHECKED_CAST", "UnstableApiUsage")
+  private fun <M : Any> getOrFetch(key: ModelCacheKey?, compute: () -> FetchModelResult<M>): FetchModelResult<M> {
+    if (key == null) return compute()
+    when (val cached = cachedData.modelCache[key]) {
+      null,
+      // A prior findModel(null) didn't record Failure objects, so delegate fetch once to get them.
+      NULL_MODEL -> Unit
+      is CachedFetchEntry -> return CachedFetchModelResult(cached.model as M?, cached.failures)
+      else -> return CachedFetchModelResult(cached as M, emptyList())
+    }
+    return compute().also { res ->
+      val entry =
+        if (res.model != null && res.failures.isEmpty()) {
+          res.model!!
+        } else {
+          CachedFetchEntry(res.model, res.failures.toList())
+        }
+      if (!cachedData.modelCache.replace(key, NULL_MODEL, entry)) {
+        cachedData.modelCache.putIfAbsent(key, entry)
+      }
+    }
+  }
 }
 
 private val NULL_MODEL = Any()
+
+// Holds a fetch() result that had a null model or non-empty failures so later fetch() hits keep
+// the same failure semantics without re-running Gradle.
+private class CachedFetchEntry(val model: Any?, val failures: List<Failure>)
+
+@Suppress("UnstableApiUsage")
+private class CachedFetchModelResult<M : Any>(
+  private val model: M?,
+  private val failures: Collection<Failure>,
+) : FetchModelResult<M> {
+  override fun getModel(): M? = model
+
+  override fun getFailures(): Collection<Failure> = failures
+}
 
 private fun Model?.cacheKey(modelType: Class<*>, parameters: Any? = null): ModelCacheKey? {
   if (this !is ProjectModel || modelType == ProjectSyncIssues::class.java) return null

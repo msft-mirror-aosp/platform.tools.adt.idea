@@ -40,6 +40,7 @@ import org.gradle.tooling.model.BuildIdentifier
 import org.gradle.tooling.model.BuildModel
 import org.gradle.tooling.model.DomainObjectSet
 import org.gradle.tooling.model.ProjectIdentifier
+import org.gradle.tooling.model.build.BuildEnvironment
 import org.gradle.tooling.model.gradle.BasicGradleProject
 import org.gradle.tooling.model.gradle.GradleBuild
 import org.jetbrains.kotlin.idea.gradleTooling.model.kapt.KaptGradleModel
@@ -331,14 +332,31 @@ class PhasedSyncKaptPatchTest {
           @Suppress("UNCHECKED_CAST") val actions = args[0] as Collection<BuildAction<Any?>>
           actions.map { it.execute(proxy as BuildController) }
         }
-        "findModel" -> {
+        "findModel",
+        "getModel" -> {
           if (args.size == 4) {
             val paramType = args[2] as Class<*>
             @Suppress("UNCHECKED_CAST") val action = args[3] as Action<Any>
             action.execute(Mockito.mock(paramType))
           }
-          null
+          val modelType = if (args.size == 1) args[0] as Class<*> else args[1] as Class<*>
+          if (modelType == BuildEnvironment::class.java) Mockito.mock(BuildEnvironment::class.java) else null
         }
+        "fetch" -> {
+          if (args.size == 4 && args[2] != null && args[3] != null) {
+            val paramType = args[2] as Class<*>
+            @Suppress("UNCHECKED_CAST") val action = args[3] as Action<Any>
+            action.execute(Mockito.mock(paramType))
+          }
+          val modelType = if (args.size == 1) args[0] as Class<*> else args[1] as Class<*>
+          object : org.gradle.tooling.FetchModelResult<Any> {
+            override fun getModel(): Any? =
+              if (modelType == BuildEnvironment::class.java) Mockito.mock(BuildEnvironment::class.java) else null
+
+            override fun getFailures(): Collection<org.gradle.tooling.Failure> = emptyList()
+          }
+        }
+        "send" -> null
         else -> throw UnsupportedOperationException("Unexpected BuildController call: ${method.name}")
       }
     } as BuildController

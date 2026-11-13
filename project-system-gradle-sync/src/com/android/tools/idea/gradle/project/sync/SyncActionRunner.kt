@@ -35,6 +35,7 @@ import com.android.ide.gradle.model.builder.IncludedBuildSubstitutions
 import com.android.ide.gradle.model.builder.ProjectMavenCoordinates
 import com.android.ide.gradle.model.dependencies.DeclaredDependencies
 import com.android.tools.idea.projectsystem.gradle.sync.Counter
+import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import org.gradle.api.Action
 import org.gradle.tooling.BuildAction
 import org.gradle.tooling.BuildController
@@ -179,7 +180,11 @@ data class ActionToRun<T>(
       @Suppress("UnstableApiUsage")
       override fun getCanQueryProjectModelInParallel(p0: Class<*>?): Boolean = error("Not intended to be used")
 
-      override fun send(p0: Any): Unit = error("Not intended to be used")
+      // Forward streamed failure states to the IDE during Resilient Sync.
+      override fun send(p0: Any) {
+        check(isResilientModelFetchApiUsed()) { "BuildController.send is only expected during resilient model fetch" }
+        delegate.send(p0)
+      }
 
       override fun <M : Any> fetch(modelType: Class<M>): FetchModelResult<M>? {
         validateModelType(modelType)
@@ -374,7 +379,11 @@ private fun BuildController.toMeasuringController(syncCounters: SyncCounters): B
 
     @Suppress("UnstableApiUsage") override fun getCanQueryProjectModelInParallel(p0: Class<*>?): Boolean = error("Not intended to be used")
 
-    override fun send(p0: Any): Unit = error("Not intended to be used")
+    // Forward streamed failure states to the IDE during Resilient Sync.
+    override fun send(p0: Any) {
+      check(isResilientModelFetchApiUsed()) { "BuildController.send is only expected during resilient model fetch" }
+      delegate.send(p0)
+    }
   }
 }
 

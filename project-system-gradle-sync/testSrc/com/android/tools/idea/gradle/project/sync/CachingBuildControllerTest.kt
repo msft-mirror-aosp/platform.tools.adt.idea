@@ -30,10 +30,15 @@ import com.android.ide.gradle.model.LegacyV1AgpVersionModel
 import com.android.ide.gradle.model.artifacts.AdditionalClassifierArtifactsModel
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.google.common.truth.Truth.assertThat
+import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY
+import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailureState
 import java.io.File
 import kotlin.test.assertFailsWith
 import org.gradle.tooling.BuildAction
 import org.gradle.tooling.BuildController
+import org.gradle.tooling.Failure
+import org.gradle.tooling.FetchModelResult
+import org.gradle.tooling.UnknownModelException
 import org.gradle.tooling.model.BuildIdentifier
 import org.gradle.tooling.model.BuildModel
 import org.gradle.tooling.model.DomainObjectSet
@@ -45,6 +50,7 @@ import org.jetbrains.kotlin.idea.gradleTooling.KotlinGradleModel
 import org.jetbrains.kotlin.idea.gradleTooling.model.kapt.KaptGradleModel
 import org.jetbrains.plugins.gradle.model.ProjectImportModelProvider.GradleModelConsumer
 import org.jetbrains.plugins.gradle.tooling.ModelBuilderService
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -56,6 +62,11 @@ class CachingBuildControllerTest {
   private val cachedModels = ModelProviderCachedData()
   private val gradle = FakeGradle()
   private val app = gradleProject(buildRootDir = File("/root"), projectPath = ":app")
+
+  @After
+  fun tearDown() {
+    System.clearProperty(USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY)
+  }
 
   @Test
   fun `models without parameters are served from the cache to all model providers`() {
@@ -401,6 +412,104 @@ class CachingBuildControllerTest {
     assertThat(gradle.requests).isNotEmpty()
   }
 
+  @Test
+  fun `fetch results are cached and shared with findModel and getModel`() {
+    System.setProperty(USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY, "true")
+    val controller = gradle.controller().toCachingController(cachedModels)
+
+    val first = controller.fetchRequiredModel(app, BasicAndroidProject::class.java)
+    val second = controller.fetchOptionalModel(app, BasicAndroidProject::class.java)
+    val third = controller.findModel(app, BasicAndroidProject::class.java)
+    val fourth = controller.getModel(app, BasicAndroidProject::class.java)
+
+    assertThat(first).isNotNull()
+    assertThat(second).isSameAs(first)
+    assertThat(third).isSameAs(first)
+    assertThat(fourth).isSameAs(first)
+    assertThat(gradle.requests).hasSize(1)
+    assertThat(gradle.sentValues).isEmpty()
+  }
+
+  @Test
+  fun `fetchOptionalModel suppresses UnknownModelException while fetchRequiredModel streams it once`() {
+    System.setProperty(USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY, "true")
+    gradle.nullModels += Versions::class.java
+    gradle.projectFailures[app to Versions::class.java] =
+      listOf(failure("Missing model", "${UnknownModelException::class.java.name}: No model of type Versions"))
+    val controller = gradle.controller().toCachingController(cachedModels)
+
+    assertThat(controller.fetchOptionalModel(app, Versions::class.java)).isNull()
+    assertThat(gradle.sentValues).isEmpty()
+
+    // A later required fetch for the same cached key still reports UnknownModelException, and only once.
+    assertThat(controller.fetchRequiredModel(app, Versions::class.java)).isNull()
+    assertThat(controller.fetchRequiredModel(app, Versions::class.java)).isNull()
+    assertThat(gradle.requests).hasSize(1)
+    assertThat(gradle.sentValues).hasSize(1)
+  }
+
+  @Test
+  fun `fetchRequiredModel reports explicit failure when builder returns null without Gradle failure`() {
+    System.setProperty(USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY, "true")
+    gradle.nullModels += BasicAndroidProject::class.java
+    val controller = gradle.controller().toCachingController(cachedModels)
+
+    assertThat(controller.fetchRequiredModel(app, BasicAndroidProject::class.java)).isNull()
+    assertThat(controller.fetchRequiredModel(app, BasicAndroidProject::class.java)).isNull()
+
+    assertThat(gradle.requests).hasSize(1)
+    assertThat(gradle.sentValues).hasSize(1)
+    val state = gradle.sentValues.single() as GradleModelFetchFailureState
+    assertThat(state.failureResult.failures.single().message)
+      .contains("Missing required Gradle sync model '${BasicAndroidProject::class.java.name}' for project ':app'")
+  }
+
+  @Test
+  fun `duplicate failures across different models on the same project are only streamed once`() {
+    System.setProperty(USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY, "true")
+    val configFailure = failure("Script error", "org.gradle.api.ProjectConfigurationException: Broken script")
+    gradle.nullModels += listOf(Versions::class.java, KotlinGradleModel::class.java)
+    gradle.projectFailures[app to Versions::class.java] = listOf(configFailure)
+    gradle.projectFailures[app to KotlinGradleModel::class.java] = listOf(configFailure)
+    val controller = gradle.controller().toCachingController(cachedModels)
+
+    assertThat(controller.fetchOptionalModel(app, Versions::class.java)).isNull()
+    assertThat(controller.fetchOptionalModel(app, KotlinGradleModel::class.java)).isNull()
+
+    assertThat(gradle.requests).hasSize(2)
+    assertThat(gradle.sentValues).hasSize(1)
+  }
+
+  @Test
+  fun `SyncActionRunner forwards send calls to underlying controller`() {
+    System.setProperty(USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY, "true")
+    gradle.nullModels += BasicAndroidProject::class.java
+    val controller = gradle.controller().toCachingController(cachedModels)
+    val runner = SyncActionRunner.create(controller, SyncCounters(), parallelActionsSupported = true)
+
+    val result =
+      runner.runActions(
+        listOf(
+          ActionToRun(
+            { innerController -> innerController.fetchRequiredModel(app, BasicAndroidProject::class.java) },
+            fetchesV2Models = true,
+          )
+        )
+      )
+
+    assertThat(result).containsExactly(null)
+    assertThat(gradle.sentValues).hasSize(1)
+  }
+
+  @Test
+  fun `fetchRequiredModel uses findModel and throws when resilient sync is disabled`() {
+    gradle.nullModels += BasicAndroidProject::class.java
+    val controller = gradle.controller().toCachingController(cachedModels)
+
+    assertFailsWith<IllegalStateException> { controller.fetchRequiredModel(app, BasicAndroidProject::class.java) }
+    assertThat(gradle.sentValues).isEmpty()
+  }
+
   interface UnknownParameter {
     var value: String
   }
@@ -411,6 +520,8 @@ class CachingBuildControllerTest {
     val nullModels = mutableSetOf<Class<*>>()
     val nullProjectModels = mutableSetOf<Pair<Any?, Class<*>>>()
     val failingModels = mutableSetOf<Class<*>>()
+    val projectFailures = mutableMapOf<Pair<Any?, Class<*>>, List<Failure>>()
+    val sentValues = mutableListOf<Any>()
 
     fun controller(): BuildController =
       Mockito.mock(BuildController::class.java) { invocation ->
@@ -423,11 +534,40 @@ class CachingBuildControllerTest {
             if (modelType in failingModels) throw RuntimeException("Failed to fetch ${modelType.simpleName}")
             if (modelType in nullModels || (target to modelType) in nullProjectModels) null else Mockito.mock(modelType)
           }
+          "fetch" -> {
+            val target = invocation.arguments[0]
+            val modelType = invocation.arguments[1] as Class<*>
+            requests += modelType
+            val model = if (modelType in nullModels || (target to modelType) in nullProjectModels) null else Mockito.mock(modelType)
+            val failures = projectFailures[target to modelType].orEmpty()
+            object : FetchModelResult<Any> {
+              override fun getModel(): Any? = model
+
+              override fun getFailures(): Collection<Failure> = failures
+            }
+          }
+          "send" -> {
+            sentValues += invocation.arguments[0]
+            null
+          }
           "run" -> (invocation.arguments[0] as Collection<*>).map { (it as BuildAction<*>).execute(controller()) }
           else -> null
         }
       }
   }
+
+  private fun failure(message: String, description: String, causes: List<Failure> = emptyList()): Failure =
+    object : Failure {
+      override fun getMessage(): String = message
+
+      override fun getDescription(): String = description
+
+      override fun getOwnDescription(): String = description
+
+      override fun getCauses(): List<Failure> = causes
+
+      override fun getProblems() = emptyList<org.gradle.tooling.events.problems.Problem>()
+    }
 
   private fun gradleProject(buildRootDir: File, projectPath: String): BasicGradleProject {
     val buildIdentifier = Mockito.mock(BuildIdentifier::class.java)

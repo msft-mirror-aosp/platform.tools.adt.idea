@@ -20,6 +20,8 @@ import com.android.tools.idea.gradle.model.IdeAndroidProject
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
+import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailure
+import java.io.File
 import java.io.Serializable
 import java.util.concurrent.ConcurrentHashMap
 import org.gradle.tooling.model.gradle.BasicGradleProject
@@ -39,6 +41,10 @@ class ModelProviderCachedData : Serializable {
 
   /** Models requested through [toCachingController], shared by all model providers of a sync. See [CachingBuildController]. */
   internal val modelCache = ConcurrentHashMap<ModelCacheKey, Any>()
+
+  // Tracks failures already streamed to the IDE so querying multiple models on the same broken
+  // project across sync phases doesn't report duplicate Build Issues.
+  internal val reportedFailures: MutableSet<ReportedModelFetchFailureKey> = ConcurrentHashMap.newKeySet()
 
   private var hasSyncError: Boolean = false
 
@@ -89,8 +95,14 @@ class ModelProviderCachedData : Serializable {
     kaptGradleModel.clear()
     exceptionsAndSyncIssues.clear()
     modelCache.clear()
+    reportedFailures.clear()
   }
 }
+
+internal data class ReportedModelFetchFailureKey(
+  val targetPath: File?,
+  val failure: GradleModelFetchFailure,
+) : Serializable
 
 internal data class CachedAndroidProjectData(
   val modelVersions: ModelVersions,
