@@ -121,13 +121,14 @@ private class AndroidExtraModelProviderImpl(private val syncOptions: SyncActionO
   }
 
   fun populateProjectModels(controller: BuildController, projectModels: Set<BasicGradleProject>, modelConsumer: GradleModelConsumer) {
+    // Studio tooling models are registered for all Gradle projects by AndroidStudioToolingPlugin.
     val modelsToFetch = listOf(GradlePluginModel::class.java, DeclaredDependencies::class.java)
     controller
       .run(
         projectModels.map { projectModel ->
-          BuildAction {
+          BuildAction { innerController ->
             modelsToFetch.mapNotNull { fetchedClass ->
-              controller.findModel(projectModel, fetchedClass)?.let { fetchedModel ->
+              innerController.fetchRequiredModel(projectModel, fetchedClass)?.let { fetchedModel ->
                 // We have to consume models in a single threaded context (i.e. outside the build action), so need to juggle this data
                 // around.
                 Triple(projectModel, fetchedModel, fetchedClass)
@@ -216,7 +217,8 @@ internal fun buildCompositeBuildMap(
 }
 
 private fun checkGradleVersionIsAtLeast(controller: BuildController, buildModel: GradleBuild, version: GradleVersion): Boolean {
-  val buildEnvironment = controller.findModel(buildModel, BuildEnvironment::class.java) ?: error("Cannot get BuildEnvironment model")
+  // BuildEnvironment is a built-in Gradle model that is always available for a build.
+  val buildEnvironment = controller.fetchRequiredModel(buildModel, BuildEnvironment::class.java) ?: return false
   val parsedGradleVersion = GradleVersion.version(buildEnvironment.gradle.gradleVersion)
   return parsedGradleVersion >= version
 }

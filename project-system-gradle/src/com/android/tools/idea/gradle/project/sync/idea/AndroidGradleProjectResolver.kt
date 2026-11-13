@@ -693,9 +693,9 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
    */
   private fun removeExternalSourceSetsAndReportWarnings(project: Project, mainGradleBuild: IdeaProject) {
     // We also need to process composite builds
-    val compositeProjects: Collection<IdeaProject?> =
-      resolverCtx.nestedBuilds.map { build -> resolverCtx.getBuildModel(build, IdeaProject::class.java) }
-    val gradleProjects = compositeProjects.flatMap { gradleBuild: IdeaProject? -> gradleBuild!!.modules } + mainGradleBuild.modules
+    val compositeProjects: Collection<IdeaProject> =
+      resolverCtx.nestedBuilds.mapNotNull { build -> resolverCtx.getBuildModel(build, IdeaProject::class.java) }
+    val gradleProjects = compositeProjects.flatMap { gradleBuild: IdeaProject -> gradleBuild.modules } + mainGradleBuild.modules
 
     gradleProjects.forEach { gradleProject: IdeaModule -> removeExternalSourceSetsAndReportWarnings(project, gradleProject) }
   }

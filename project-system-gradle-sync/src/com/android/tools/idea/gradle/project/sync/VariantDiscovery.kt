@@ -26,6 +26,7 @@ import com.android.tools.idea.gradle.model.allArtifacts
 import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.ignoreExceptionsAndGet
 import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.mapCatching
 import com.android.utils.associateWithNotNull
+import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import java.util.Collections
 import org.gradle.tooling.BuildController
 import org.gradle.tooling.model.gradle.BasicGradleProject
@@ -312,7 +313,13 @@ internal class VariantDiscovery(
           ?: ModelResult.create {
               val ideVariant: IdeVariantWithPostProcessor =
                 module.variantFetcher(controller, androidProjectPathResolver, module, this@toFetchVariantDependenciesAction).recordAndGet()
-                  ?: error("Resolved variant '${variant}' does not exist.")
+                  ?: if (isResilientModelFetchApiUsed()) {
+                    // VariantDependencies failure was already streamed as a Build Issue; return a failure result so sibling modules keep
+                    // syncing.
+                    return@create SyncVariantResultFailure(this@toFetchVariantDependenciesAction, module)
+                  } else {
+                    error("Resolved variant '${variant}' does not exist.")
+                  }
 
               val variantName = ideVariant.name
               val abiToRequest: String? = chooseAbiToRequest(module, variantName, abi)
@@ -414,13 +421,14 @@ internal class VariantDiscovery(
     ActionToRun(
       { controller ->
         val parentModule = androidModulesById[id]!!
+        // Only called when shouldUseProjectGraph is true, so ProjectGraph is required on this module.
         val projectGraph =
-          controller.findModel(parentModule.gradleProject, ProjectGraph::class.java, ModelBuilderParameter::class.java) {
+          controller.fetchRequiredModel(parentModule.gradleProject, ProjectGraph::class.java, ModelBuilderParameter::class.java) {
             it.variantName = variant
             // The below is ignored for this model, but we need to set them regardless to avoid issues
             // Ideally we should have a separate set of parameters for each model, but that's currently not the case
             it.buildAllRuntimeClasspaths(addAdditionalArtifactsInModel = true)
-          }!!
+          } ?: return@ActionToRun emptyList()
 
         @Suppress("DEPRECATION") // Have to be backwards compatible here
         val modulesIdsByVariantName =
@@ -430,11 +438,21 @@ internal class VariantDiscovery(
               val projectPath = ideProjectInfo.projectPath
               val buildId =
                 parentModule.buildPathMap[ideProjectInfo.buildTreePath]
-                  ?: error("Expected android module not found in build map! Build id: ${ideProjectInfo.buildId} Path: $projectPath")
+                  ?: if (isResilientModelFetchApiUsed()) {
+                    // In resilient sync, an included build whose root failed configuration won't be in buildPathMap.
+                    return@mapNotNull null
+                  } else {
+                    error("Expected android module not found in build map! Build id: ${ideProjectInfo.buildId} Path: $projectPath")
+                  }
 
               val discoveredModule =
                 androidProjectPathResolver.resolve(buildId, projectPath)
-                  ?: error("Expected android module not found! Build id: ${buildId.asString} Path: $projectPath")
+                  ?: if (isResilientModelFetchApiUsed()) {
+                    // In resilient sync, a dependency module may have failed to configure and won't be in androidProjectPathResolver.
+                    return@mapNotNull null
+                  } else {
+                    error("Expected android module not found! Build id: ${buildId.asString} Path: $projectPath")
+                  }
               Modules.createUniqueModuleId(discoveredModule.gradleProject) to variantName
             }
           } else {
@@ -456,7 +474,10 @@ internal class VariantDiscovery(
           }
 
         modulesIdsByVariantName.mapNotNull { (moduleId, variantName) ->
-          check(androidModulesById.contains(moduleId)) { "Expected android module not found! $moduleId" }
+          if (!androidModulesById.contains(moduleId)) {
+            if (isResilientModelFetchApiUsed()) return@mapNotNull null
+            error("Expected android module not found! $moduleId")
+          }
           ModuleConfiguration(
               moduleId,
               variantName,

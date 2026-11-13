@@ -20,9 +20,9 @@ import com.android.ide.common.repository.AgpVersion
 import com.android.ide.gradle.model.LegacyV1AgpVersionModel
 import com.android.tools.idea.gradle.model.IdeCompositeBuildMap
 import com.android.tools.idea.gradle.model.impl.BuildFolderPaths
+import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import java.io.File
 import org.gradle.tooling.BuildController
-import org.gradle.tooling.model.build.BuildEnvironment
 import org.gradle.tooling.model.gradle.BasicGradleProject
 import org.gradle.tooling.model.gradle.GradleBuild
 import org.gradle.util.GradleVersion
@@ -41,7 +41,8 @@ internal class BuildInfo(
   val rootBuild: GradleBuild = buildModels.first()
   val projects: Sequence<BasicGradleProject> = buildModels.asSequence().flatMap { it.projects.asSequence() }
   val buildRootDirectory: File
-    get() = buildFolderPaths.buildRootDirectory!!
+    // Fall back to rootBuild's directory if IdeaProject failed in resilient mode.
+    get() = buildFolderPaths.buildRootDirectory ?: rootBuild.buildIdentifier.rootDir
 }
 
 /**
@@ -76,14 +77,19 @@ internal class AndroidExtraModelProviderWorker(
             }
             verifyIncompatibleAgpVersionsAreNotUsedOrFailSync(modules)
 
-            val gradleVersion = safeActionRunner.runAction { it.getModel(BuildEnvironment::class.java).gradle.gradleVersion }
+            // BuildEnvironment is a built-in Gradle model that is always available for a build.
+            // In resilient sync, try all builds in the composite and fall back to defaults if all return null.
+            val gradleVersion = safeActionRunner.runAction { it.fetchGradleVersion(buildInfo.buildModels) }
+            val parsedGradleVersion = gradleVersion?.let(GradleVersion::version)
 
             val v2ModelBuildersSupportParallelSync =
-              GradleVersion.version(gradleVersion) >= GradleVersion.version("7.4.2") &&
+              parsedGradleVersion != null &&
+                parsedGradleVersion >= GradleVersion.version("7.4.2") &&
                 v2AndroidGradleModules.all { it.modelVersions[ModelFeature.SUPPORTS_PARALLEL_SYNC] }
 
             val shouldUseProjectGraph =
-              GradleVersion.version(gradleVersion) >= GradleVersion.version("8.10-rc-1") &&
+              parsedGradleVersion != null &&
+                parsedGradleVersion >= GradleVersion.version("8.10-rc-1") &&
                 v2AndroidGradleModules.all { it.modelVersions[ModelFeature.HAS_PROJECT_GRAPH_MODEL] }
 
             val configuredSyncActionRunner =
@@ -126,18 +132,26 @@ internal class AndroidExtraModelProviderWorker(
   private fun getBasicIncompleteGradleModules(): List<BasicIncompleteGradleModule> {
     return safeActionRunner.runActions(
       buildInfo.projects
-        .map { gradleProject ->
+        .mapNotNull { gradleProject ->
           // Both buildInfo.buildIdMap (populated from GradleBuild.buildIdentifier.rootDir via buildBuildPathMap)
           // and gradleProject.projectIdentifier.buildIdentifier.rootDir come directly from Gradle's BuildIdentifier.
           val buildId = BuildId(gradleProject.projectIdentifier.buildIdentifier.rootDir)
           val buildPath =
-            buildInfo.buildIdMap[buildId] ?: error("Build not found: $buildId \n" + "available builds ${buildInfo.buildIdMap}")
+            buildInfo.buildIdMap[buildId]
+              ?: if (isResilientModelFetchApiUsed()) {
+                // In resilient sync, an included build whose root failed configuration won't have a BuildMap;
+                // its failure was already streamed, so skip its projects without breaking healthy builds.
+                return@mapNotNull null
+              } else {
+                error("Build not found: $buildId \n" + "available builds ${buildInfo.buildIdMap}")
+              }
           ActionToRun(
             fun(controller: BuildController): BasicIncompleteGradleModule {
               // Request V2 models if flag is enabled.
               if (syncOptions.flags.studioFlagUseV2BuilderModels) {
                 // First request the Versions model to make sure we can fetch V2 models.
-                val versions = controller.findNonParameterizedV2Model(gradleProject, Versions::class.java)?.convert()
+                // Versions is an optional probe: non-Android subprojects won't have it.
+                val versions = controller.fetchOptionalModel(gradleProject, Versions::class.java)?.convert()
                 if (versions?.get(ModelFeature.HAS_V2_MODELS) == true) {
                   // This means we can request V2.
                   return BasicV2AndroidModuleGradleProject(gradleProject, buildPath, versions, syncOptions)
@@ -145,7 +159,8 @@ internal class AndroidExtraModelProviderWorker(
               }
               // We cannot request V2 models.
               // Check if we have android projects that cannot be requested using V2, but can be requested using V1.
-              val legacyV1AgpVersionModel = controller.findModel(gradleProject, LegacyV1AgpVersionModel::class.java)
+              // Optional probe to detect ancient pre-7.2 AGP projects and report an incompatibility error.
+              val legacyV1AgpVersionModel = controller.fetchOptionalModel(gradleProject, LegacyV1AgpVersionModel::class.java)
               // LegacyV1AgpVersionModel is always available if `com.android.base` plugin is applied.
               if (legacyV1AgpVersionModel != null)
                 return BasicV1AndroidModuleGradleProject(gradleProject, buildPath, legacyV1AgpVersionModel.convert())

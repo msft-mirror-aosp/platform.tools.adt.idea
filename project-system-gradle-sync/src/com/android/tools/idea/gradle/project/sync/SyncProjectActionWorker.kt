@@ -95,10 +95,11 @@ internal class SyncProjectActionWorker(
 
     // Requesting ProjectSyncIssues must be performed "last" since all other model requests may produces additional issues.
     // Note that "last" here means last among Android models since many non-Android models are requested after this point.
-    actionRunner.runActions(androidModules.mapNotNull { it.getFetchSyncIssuesAction() })
+    actionRunner.runActions(modules.mapNotNull { it.getFetchSyncIssuesAction() })
     internedModels.prepare()
     val indexedModels = indexModels(modules)
-    return modules.map { it.prepare(indexedModels) } + GradleProject(rootBuildModel, internedModels.createLibraryTable())
+    val preparedModules = actionRunner.runAction { controller -> modules.map { it.prepare(indexedModels, controller) } }
+    return preparedModules + GradleProject(rootBuildModel, internedModels.createLibraryTable())
   }
 
   private fun indexModels(modules: List<GradleModule>): IndexedModels {

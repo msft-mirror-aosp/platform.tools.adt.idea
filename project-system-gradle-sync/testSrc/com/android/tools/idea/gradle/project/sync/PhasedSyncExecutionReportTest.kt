@@ -91,7 +91,8 @@ class PhasedSyncExecutionReportTest {
           @Suppress("UNCHECKED_CAST") val actions = args[0] as Collection<BuildAction<Any?>>
           actions.map { it.execute(proxy as BuildController) }
         }
-        "findModel" -> {
+        "findModel",
+        "getModel" -> {
           val target = args[0] as Model
           val modelType = args[1] as Class<*>
           if (args.size == 4) {
@@ -101,6 +102,22 @@ class PhasedSyncExecutionReportTest {
           }
           models[target to modelType]
         }
+        "fetch" -> {
+          val target = args[0] as Model
+          val modelType = args[1] as Class<*>
+          if (args.size == 4) {
+            val paramType = args[2] as Class<*>
+            @Suppress("UNCHECKED_CAST") val action = args[3] as Action<Any>
+            action.execute(Mockito.mock(paramType))
+          }
+          val model = models[target to modelType]
+          object : org.gradle.tooling.FetchModelResult<Any> {
+            override fun getModel(): Any? = model
+
+            override fun getFailures(): Collection<org.gradle.tooling.Failure> = emptyList()
+          }
+        }
+        "send" -> null
         else -> throw UnsupportedOperationException("Unexpected BuildController call: ${method.name}")
       }
     } as BuildController

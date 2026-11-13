@@ -15,6 +15,8 @@
  */
 package com.android.tools.idea.gradle.project.sync;
 
+import static com.android.tools.idea.gradle.project.sync.ResilientModelFetchers.fetchRequiredModel;
+
 import com.android.tools.idea.gradle.model.impl.BuildFolderPaths;
 import java.io.File;
 import java.util.ArrayList;
@@ -34,31 +36,33 @@ public class ModelConverter {
    */
   @NotNull
   public static BuildFolderPaths populateModuleBuildDirs(@NotNull BuildController controller) {
-    IdeaProject rootIdeaProject = controller.findModel(IdeaProject.class);
-    if (rootIdeaProject == null) {
-      return new BuildFolderPaths();
-    }
+    GradleBuild rootBuild = controller.getBuildModel();
+    // IdeaProject is a built-in Gradle model that should exist for every build.
+    IdeaProject rootIdeaProject = fetchRequiredModel(controller, rootBuild, IdeaProject.class);
     BuildFolderPaths buildFolderPaths = new BuildFolderPaths();
-    // Set root build id.
-    for (IdeaModule ideaModule : rootIdeaProject.getChildren()) {
-      GradleProject gradleProject = ideaModule.getGradleProject();
-      if (gradleProject != null) {
-        File buildRootDirectory = gradleProject.getProjectIdentifier().getBuildIdentifier().getRootDir();
-        String rootBuildId = buildRootDirectory.getPath();
-        buildFolderPaths.setRootBuildId(rootBuildId);
-        buildFolderPaths.setBuildRootDirectory(buildRootDirectory);
-        break;
+    List<IdeaProject> ideaProjects = new ArrayList<>();
+    if (rootIdeaProject != null) {
+      // Set root build id.
+      for (IdeaModule ideaModule : rootIdeaProject.getChildren()) {
+        GradleProject gradleProject = ideaModule.getGradleProject();
+        if (gradleProject != null) {
+          File buildRootDirectory = gradleProject.getProjectIdentifier().getBuildIdentifier().getRootDir();
+          String rootBuildId = buildRootDirectory.getPath();
+          buildFolderPaths.setRootBuildId(rootBuildId);
+          buildFolderPaths.setBuildRootDirectory(buildRootDirectory);
+          break;
+        }
       }
+      ideaProjects.add(rootIdeaProject);
     }
 
     // Set build folder for root and included projects.
-    List<IdeaProject> ideaProjects = new ArrayList<>();
-    ideaProjects.add(rootIdeaProject);
-    DomainObjectSet<? extends GradleBuild> includedBuilds = controller.getBuildModel().getIncludedBuilds();
+    DomainObjectSet<? extends GradleBuild> includedBuilds = rootBuild.getIncludedBuilds();
     for (GradleBuild includedBuild : includedBuilds) {
-      IdeaProject ideaProject = controller.getModel(includedBuild, IdeaProject.class);
-      assert ideaProject != null;
-      ideaProjects.add(ideaProject);
+      IdeaProject ideaProject = fetchRequiredModel(controller, includedBuild, IdeaProject.class);
+      if (ideaProject != null) {
+        ideaProjects.add(ideaProject);
+      }
     }
 
     for (IdeaProject ideaProject : ideaProjects) {

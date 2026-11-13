@@ -42,11 +42,6 @@ import org.jetbrains.kotlin.idea.gradleTooling.KotlinGradleModel
 import org.jetbrains.kotlin.idea.gradleTooling.model.kapt.KaptGradleModel
 import org.jetbrains.plugins.gradle.tooling.ModelBuilderService
 
-/** Gets the [V2AndroidProject] or [ModelVersions] (based on [modelType]) for the given [BasicGradleProject]. */
-internal fun <T> BuildController.findNonParameterizedV2Model(project: BasicGradleProject, modelType: Class<T>): T? {
-  return findModel(project, modelType)
-}
-
 /**
  * Fetches the Gradle version from [BuildEnvironment] across [buildModels].
  *

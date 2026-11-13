@@ -24,6 +24,7 @@ import com.android.tools.idea.gradle.model.IdeUnresolvedKmpAndroidModuleLibraryI
 import com.android.tools.idea.gradle.model.IdeUnresolvedLibrary
 import com.android.tools.idea.gradle.model.IdeUnresolvedModuleLibraryImpl
 import com.android.tools.idea.gradle.model.impl.IdeModuleWellKnownSourceSet
+import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import java.io.File
 import org.gradle.api.attributes.java.TargetJvmEnvironment
 
@@ -83,7 +84,15 @@ class IdeModelFactoryV2(private val modelVersions: ModelVersions) {
     val projectInfo = library.projectInfo!!
     val projectPath = projectInfo.projectPath
     val libraryLintJar = library.lintJar
-    val buildId = buildPathMap.buildPathToBuildId(projectInfo)
+    val buildId =
+      buildPathMap.buildPathToBuildId(projectInfo)
+        ?: if (isResilientModelFetchApiUsed()) {
+          // In resilient sync, an included build whose root failed configuration won't be in buildPathMap;
+          // return null so lenientModuleResolution skips only this dependency edge.
+          return null
+        } else {
+          error("Unknown build name: '${projectInfo.displayName}'. Known names $buildPathMap")
+        }
     // TODO(b/203750717): Model this explicitly in the tooling model.
     val artifact: ArtifactRef =
       if (projectInfo.isKmpAndroidComponent()) {
@@ -128,17 +137,15 @@ class IdeModelFactoryV2(private val modelVersions: ModelVersions) {
 
   // --------
 
-  private fun Map<String, BuildId>.buildPathToBuildId(projectInfo: CachedAgpModels.ProjectInfo): BuildId {
+  private fun Map<String, BuildId>.buildPathToBuildId(projectInfo: CachedAgpModels.ProjectInfo): BuildId? {
     val buildTreePath = projectInfo.buildTreePath
-    val buildId =
-      if (modelVersions[ModelFeature.USES_ABSOLUTE_GRADLE_BUILD_PATHS_IN_DEPENDENCY_MODEL]) {
-        this[buildTreePath]
-      } else {
-        // If there is no full support for Gradle build paths, we are looking only to match the last segment.
-        // E.g. ":nested" matches ":includedBuild:nested".
-        entries.firstOrNull { it.key.endsWith(buildTreePath) }?.value
-      }
-    return buildId ?: error("Unknown build name: '${projectInfo.displayName}'. Known names $this")
+    return if (modelVersions[ModelFeature.USES_ABSOLUTE_GRADLE_BUILD_PATHS_IN_DEPENDENCY_MODEL]) {
+      this[buildTreePath]
+    } else {
+      // If there is no full support for Gradle build paths, we are looking only to match the last segment.
+      // E.g. ":nested" matches ":includedBuild:nested".
+      entries.firstOrNull { it.key.endsWith(buildTreePath) }?.value
+    }
   }
 
   internal fun ResolvedAndroidProjectPath.resolveVariantName(projectInfo: CachedAgpModels.ProjectInfo, buildId: BuildId): String {
