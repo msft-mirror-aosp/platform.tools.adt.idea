@@ -76,7 +76,8 @@ class SyncFailureUsageReporter {
 
   fun collectFailure(rootProjectPath: @SystemIndependent String, failure: GradleSyncFailure) {
     synchronized(collectedFailureTypesByProjectPath) {
-      collectedFailureTypesByProjectPath.merge(rootProjectPath, listOf(failure)) { existing, new -> existing + new }
+      // Deduplicate failure types because resilient model fetch can invoke issue checkers once per model provider.
+      collectedFailureTypesByProjectPath.merge(rootProjectPath, listOf(failure)) { existing, new -> (existing + new).distinct() }
     }
   }
 

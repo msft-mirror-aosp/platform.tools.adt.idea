@@ -29,8 +29,11 @@ import com.android.tools.idea.gradle.project.sync.snapshots.TestProjectDefinitio
 import com.android.tools.idea.gradle.structure.model.PsProjectImpl
 import com.android.tools.idea.gradle.structure.model.meta.DslText
 import com.android.tools.idea.gradle.structure.model.meta.ParsedValue
+import com.android.tools.idea.projectsystem.ProjectSystemSyncManager
+import com.android.tools.idea.projectsystem.getProjectSystem
 import com.android.tools.idea.projectsystem.gradle.getAndroidTestModule
 import com.android.tools.idea.projectsystem.gradle.getMainModule
+import com.android.tools.idea.startup.GradleSpecificInitializer
 import com.android.tools.idea.testing.AndroidGradleTests
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.IntegrationTestEnvironmentRule
@@ -42,6 +45,9 @@ import com.android.tools.idea.testing.requestSyncAndWait
 import com.android.tools.idea.testing.saveAndDump
 import com.google.common.truth.Expect
 import com.google.common.truth.Truth.assertThat
+import com.intellij.build.events.BuildEvent
+import com.intellij.build.events.MessageEvent
+import com.intellij.build.events.impl.FinishBuildEventImpl
 import com.intellij.notification.Notification
 import com.intellij.notification.Notifications
 import com.intellij.openapi.application.ApplicationManager
@@ -57,6 +63,9 @@ import com.intellij.openapi.roots.libraries.LibraryTablesRegistrar
 import com.intellij.platform.backend.workspace.WorkspaceModel
 import com.intellij.platform.workspace.storage.impl.url.toVirtualFileUrl
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.util.containers.ContainerUtil
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.fail
 import org.junit.Rule
 import org.junit.Test
@@ -365,6 +374,75 @@ class SyncScenariosIntegrationTest {
         project.requestSyncAndWait(syncRequest = testRequest(SyncTestMode.TEST_EXCEPTION_WITH_UNRESOLVED_MODULE))
       }
       expect.that(result.exceptionOrNull()?.message).contains("**internal error for tests**")
+    }
+  }
+
+  @Test
+  fun `resilient model fetch imports healthy sibling modules when one module fails model building`() {
+    try {
+      StudioFlags.PHASED_SYNC_ENABLED.override(true)
+      StudioFlags.RESILIENT_MODEL_FETCH_ENABLED.override(true)
+      GradleSpecificInitializer.initializePhasedSync()
+      val preparedProject = projectRule.prepareTestProject(AndroidCoreTestProject.DEPENDENT_MODULES)
+      preparedProject.root.resolve("settings.gradle").appendText("\ninclude ':broken'\n")
+      val brokenDir = preparedProject.root.resolve("broken")
+      preparedProject.root.resolve("app").copyRecursively(brokenDir, overwrite = true)
+      brokenDir
+        .resolve("build.gradle")
+        .appendText(
+          """
+
+          android {
+            sourceSets.main.java.srcDir({ throw new RuntimeException("Broken model builder in :broken") })
+          }
+          """
+            .trimIndent()
+        )
+
+      val buildEvents = ContainerUtil.createConcurrentList<BuildEvent>()
+      val allBuildEventsProcessedLatch = CountDownLatch(1)
+      preparedProject.open(
+        updateOptions = {
+          it.copy(
+            verifyOpened = { project ->
+              expect
+                .that(project.getProjectSystem().getSyncManager().getLastSyncResult())
+                .isEqualTo(ProjectSystemSyncManager.SyncResult.FAILURE)
+            },
+            syncExceptionHandler = {},
+            syncViewEventHandler = { buildEvent ->
+              buildEvents.add(buildEvent)
+              if (buildEvent is FinishBuildEventImpl) {
+                allBuildEventsProcessedLatch.countDown()
+              }
+            },
+          )
+        }
+      ) { project ->
+        assertThat(allBuildEventsProcessedLatch.await(10, TimeUnit.SECONDS)).isTrue()
+        val appModule = project.gradleModule(":app")
+        val libModule = project.gradleModule(":lib")
+        expect.that(appModule).isNotNull()
+        expect.that(libModule).isNotNull()
+        expect.that(appModule?.getMainModule()).isNotNull()
+        expect.that(libModule?.getMainModule()).isNotNull()
+        expect.that(appModule?.let { GradleAndroidModel.get(it) }).isNotNull()
+        expect.that(libModule?.let { GradleAndroidModel.get(it) }).isNotNull()
+        val brokenModule = project.gradleModule(":broken")
+        expect.that(brokenModule).isNotNull()
+        expect.that(brokenModule?.let { GradleAndroidModel.get(it) }).isNull()
+        val brokenErrors =
+          buildEvents.filterIsInstance<MessageEvent>().filter {
+            it.kind == MessageEvent.Kind.ERROR &&
+              (it.description?.contains("Broken model builder in :broken") == true ||
+                it.message.contains("Broken model builder in :broken"))
+          }
+        expect.that(brokenErrors).isNotEmpty()
+      }
+    } finally {
+      StudioFlags.RESILIENT_MODEL_FETCH_ENABLED.clearOverride()
+      StudioFlags.PHASED_SYNC_ENABLED.clearOverride()
+      GradleSpecificInitializer.initializePhasedSync()
     }
   }
 

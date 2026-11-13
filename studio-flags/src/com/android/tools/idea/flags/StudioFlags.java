@@ -1195,6 +1195,14 @@ public final class StudioFlags {
     "However we've done extensive feasibility work to make sure we don't actually need this replacement behaviour, meaning we can disable " +
     "this behaviour completely. This flag is a fail-safe to make sure we can switch this behaviour back to platform's default, if needed."
   );
+
+  public static final Flag<Boolean> RESILIENT_MODEL_FETCH_ENABLED = new BooleanFlag(
+    PHASED_SYNC,
+    "resilient.model.fetch.enabled",
+    "Enables resilient Gradle model fetching",
+    "Enables Gradle's resilient model fetch API during phased sync so failures in one module do not abort model fetching for healthy " +
+    "modules. Requires phased sync to be enabled."
+  );
   //endregion
 
   //region Apk Project System

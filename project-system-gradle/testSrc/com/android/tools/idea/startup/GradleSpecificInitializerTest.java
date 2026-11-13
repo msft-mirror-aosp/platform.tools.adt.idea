@@ -17,12 +17,15 @@ package com.android.tools.idea.startup;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import com.android.tools.idea.flags.StudioFlags;
 import com.android.tools.idea.gradle.actions.AndroidTemplateProjectStructureAction;
+import com.android.tools.idea.gradle.project.sync.idea.AndroidExtraModelProviderConfiguratorKt;
 import com.android.tools.idea.testing.AndroidGradleProjectRule;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnAction;
-import com.intellij.openapi.actionSystem.EmptyAction;
 import com.intellij.openapi.util.registry.Registry;
+import com.intellij.openapi.util.registry.RegistryManager;
+import org.gradle.util.GradleVersion;
 import org.jetbrains.plugins.gradle.service.project.CommonGradleProjectResolverExtension;
 import org.junit.Rule;
 import org.junit.Test;
@@ -67,5 +70,59 @@ public class GradleSpecificInitializerTest {
   @Test
   public void testJetBrainsVersionCatalogActivation() {
     assertThat(Registry.get(CommonGradleProjectResolverExtension.GRADLE_VERSION_CATALOGS_DYNAMIC_SUPPORT).asBoolean()).isTrue();
+  }
+
+  @Test
+  public void testResilientModelFetchRequiresPhasedSync() {
+    RegistryManager registryManager = RegistryManager.getInstance();
+    try {
+      StudioFlags.PHASED_SYNC_ENABLED.override(false);
+      StudioFlags.RESILIENT_MODEL_FETCH_ENABLED.override(true);
+      GradleSpecificInitializer.initializePhasedSync();
+      assertThat(registryManager.get("gradle.phased.sync.enabled").asBoolean()).isFalse();
+      assertThat(registryManager.get("gradle.use.resilient.model.fetch").asBoolean()).isFalse();
+      assertThat(AndroidExtraModelProviderConfiguratorKt.isResilientSyncEnabled(GradleVersion.version("9.7"))).isFalse();
+
+      // Even if the resilient Registry key is flipped directly, resilient sync stays off without gradle.phased.sync.enabled
+      // because IntelliJ's GradleModelFetchActionRunner does not attach StreamedValueListener when streaming is disabled.
+      registryManager.get("gradle.use.resilient.model.fetch").setValue(true);
+      assertThat(AndroidExtraModelProviderConfiguratorKt.isResilientSyncEnabled(GradleVersion.version("9.7"))).isFalse();
+
+      StudioFlags.PHASED_SYNC_ENABLED.override(true);
+      registryManager.get("gradle.use.resilient.model.fetch.unstable").setValue(true);
+      GradleSpecificInitializer.initializePhasedSync();
+      assertThat(registryManager.get("gradle.phased.sync.enabled").asBoolean()).isTrue();
+      assertThat(registryManager.get("gradle.use.resilient.model.fetch").asBoolean()).isTrue();
+      assertThat(registryManager.get("gradle.use.resilient.model.fetch.unstable").asBoolean()).isFalse();
+      assertThat(AndroidExtraModelProviderConfiguratorKt.isResilientSyncEnabled((GradleVersion) null)).isFalse();
+      assertThat(AndroidExtraModelProviderConfiguratorKt.isResilientSyncEnabled(GradleVersion.version("9.7"))).isTrue();
+      assertThat(AndroidExtraModelProviderConfiguratorKt.isResilientSyncEnabled(GradleVersion.version("9.6"))).isFalse();
+
+      // Registry is the single source of truth once populated: toggling Registry directly takes effect immediately.
+      registryManager.get("gradle.use.resilient.model.fetch").setValue(false);
+      assertThat(AndroidExtraModelProviderConfiguratorKt.isResilientSyncEnabled(GradleVersion.version("9.7"))).isFalse();
+
+      StudioFlags.RESILIENT_MODEL_FETCH_ENABLED.override(false);
+      registryManager.get("gradle.use.resilient.model.fetch.unstable").setValue(true);
+      GradleSpecificInitializer.initializePhasedSync();
+      assertThat(registryManager.get("gradle.phased.sync.enabled").asBoolean()).isTrue();
+      assertThat(registryManager.get("gradle.use.resilient.model.fetch").asBoolean()).isFalse();
+      assertThat(registryManager.get("gradle.use.resilient.model.fetch.unstable").asBoolean()).isFalse();
+      assertThat(AndroidExtraModelProviderConfiguratorKt.isResilientSyncEnabled(GradleVersion.version("9.7"))).isFalse();
+
+      // Enabling via Registry directly (e.g., manual toggle or IntelliJ IDEA without StudioFlags) still enables resilient sync,
+      // including when both stable (9.7+) and unstable (9.3+) Registry keys are enabled simultaneously.
+      registryManager.get("gradle.use.resilient.model.fetch.unstable").setValue(true);
+      assertThat(AndroidExtraModelProviderConfiguratorKt.isResilientSyncEnabled(GradleVersion.version("9.3"))).isTrue();
+      assertThat(AndroidExtraModelProviderConfiguratorKt.isResilientSyncEnabled(GradleVersion.version("9.2"))).isFalse();
+      registryManager.get("gradle.use.resilient.model.fetch").setValue(true);
+      assertThat(AndroidExtraModelProviderConfiguratorKt.isResilientSyncEnabled(GradleVersion.version("9.3"))).isTrue();
+    }
+    finally {
+      registryManager.get("gradle.use.resilient.model.fetch.unstable").resetToDefault();
+      StudioFlags.RESILIENT_MODEL_FETCH_ENABLED.clearOverride();
+      StudioFlags.PHASED_SYNC_ENABLED.clearOverride();
+      GradleSpecificInitializer.initializePhasedSync();
+    }
   }
 }
