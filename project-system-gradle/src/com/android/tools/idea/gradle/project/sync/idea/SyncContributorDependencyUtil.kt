@@ -284,6 +284,8 @@ private fun SyncContributorAndroidProjectDependenciesContext.populateDependencie
 
   classpathsToProcess.forEach { (name, classpath, scope) -> classpath.populateDependenciesForModule(updatedEntities, scope, name) }
   val resolvedVariant = IdeVariantImpl(ideVariant, ideLibraryModelResolver)
+  // Every context in allAndroidContexts already passed SyncContributorAndroidProjectContext.isValidContext during source-set setup,
+  // which verified that the holder ModuleEntity exists in storage.
   val holderModuleEntity =
     checkNotNull(moduleNameToEntityMap[androidProjectContext.resolveHolderModuleName()]) {
       "Can't find module ${androidProjectContext.resolveHolderModuleName()}"

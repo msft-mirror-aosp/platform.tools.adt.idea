@@ -175,7 +175,8 @@ fun getLegacyAndroidGradlePluginProperties(
       modelVersions[ModelFeature.HAS_SOURCE_PROVIDERS_CONFIGURATION_NAMES]
   )
     return null // Only fetch the model if it is needed.
-  return controller.findModel(
+  // Only registered on classic Android plugins when older AGP features are missing, so treat as optional.
+  return controller.fetchOptionalModel(
     gradleProject,
     LegacyAndroidGradlePluginProperties::class.java,
     LegacyAndroidGradlePluginPropertiesModelParameters::class.java,
@@ -196,7 +197,7 @@ internal fun getLegacyKmpAndroidGradlePluginProperties(
   controller: BuildController,
   gradleProject: BasicGradleProject,
 ): LegacyAndroidGradlePluginProperties? {
-  return controller.findModel(
+  return controller.fetchOptionalModel(
     gradleProject,
     LegacyAndroidGradlePluginProperties::class.java,
     LegacyAndroidGradlePluginPropertiesModelParameters::class.java,

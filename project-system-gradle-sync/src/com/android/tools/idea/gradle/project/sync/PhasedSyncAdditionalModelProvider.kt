@@ -18,10 +18,10 @@ package com.android.tools.idea.gradle.project.sync
 import com.android.builder.model.v2.models.ProjectSyncIssues
 import com.android.ide.gradle.model.artifacts.AdditionalClassifierArtifactsModel
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
+import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import com.intellij.gradle.toolingExtension.modelAction.GradleModelFetchPhase
 import org.gradle.tooling.BuildAction
 import org.gradle.tooling.BuildController
-import org.gradle.tooling.model.build.BuildEnvironment
 import org.gradle.tooling.model.gradle.BasicGradleProject
 import org.gradle.tooling.model.gradle.GradleBuild
 import org.gradle.util.GradleVersion
@@ -38,7 +38,7 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
     buildModels: Collection<GradleBuild>,
     modelConsumer: ProjectImportModelProvider.GradleModelConsumer,
   ) {
-    if (cachedModels.shouldRunLegacyModelProviders || cachedModels.hasSyncError()) {
+    if (cachedModels.shouldRunLegacyModelProviders || cachedModels.hasSyncError() || buildModels.isEmpty()) {
       return
     }
     // Cache the requested models so that the model providers running after this one don't need to request them again.
@@ -46,7 +46,7 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
     val actions = buildModels.flatMap { buildModel ->
       buildModel.projects.mapNotNull { gradleProject ->
         val data = cachedModels.data[gradleProject] ?: return@mapNotNull null
-        BuildAction { controller ->
+        BuildAction { innerController ->
           val selectedVariant =
             when (syncOptions) {
               is SingleVariantSyncActionOptions ->
@@ -55,9 +55,9 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
               // Without a selected variant, the Kotlin model is requested for all variants.
               is AllVariantsSyncActionOptions -> null
             }
-          val kotlinModel = controller.fetchKotlinGradleModel(gradleProject, selectedVariant)
+          val kotlinModel = innerController.fetchKotlinGradleModel(gradleProject, selectedVariant)
           val additionalArtifactsResult =
-            controller.fetchAdditionalClassifierArtifactsModelForPhasedSync(gradleProject, syncOptions, cachedModels)
+            innerController.fetchAdditionalClassifierArtifactsModelForPhasedSync(gradleProject, syncOptions, cachedModels)
           Triple(gradleProject, kotlinModel, additionalArtifactsResult)
         }
       }
@@ -84,7 +84,7 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
       }
     }
 
-    val gradleVersion = controller.findModel(buildModels.first(), BuildEnvironment::class.java)?.gradle?.gradleVersion
+    val gradleVersion = controller.fetchGradleVersion(buildModels)
     val isParallelModelFetchSupported = gradleVersion != null && GradleVersion.version(gradleVersion) >= GradleVersion.version("7.4.2")
     val hasAndroidModules = buildModels.any { it.projects.any { p -> cachedModels.versions[p] != null } }
     modelConsumer.consumeBuildModel(
@@ -102,9 +102,10 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
         buildModels.flatMap { buildModel ->
           buildModel.projects.mapNotNull { gradleProject ->
             if (cachedModels.versions[gradleProject] == null) {
-              BuildAction { controller ->
-                val kotlinModel = controller.findModel(gradleProject, KotlinGradleModel::class.java)
-                val kaptModel = controller.findModel(gradleProject, KaptGradleModel::class.java)
+              BuildAction { innerController ->
+                // Kotlin and Kapt models are optional on non-Android modules.
+                val kotlinModel = innerController.fetchOptionalModel(gradleProject, KotlinGradleModel::class.java)
+                val kaptModel = innerController.fetchOptionalModel(gradleProject, KaptGradleModel::class.java)
                 gradleProject to
                   listOf(
                     kotlinModel to KotlinGradleModel::class.java,
@@ -129,9 +130,11 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
           buildModel.projects
             .filter { gradleProject -> cachedModels.versions[gradleProject] != null }
             .map { gradleProject ->
-              BuildAction {
+              BuildAction { innerController ->
+                // ProjectSyncIssues is an optional diagnostic model.
                 val syncIssues =
-                  controller.findModel(gradleProject, ProjectSyncIssues::class.java)?.syncIssues?.toV2SyncIssueData() ?: listOf()
+                  innerController.fetchOptionalModel(gradleProject, ProjectSyncIssues::class.java)?.syncIssues?.toV2SyncIssueData()
+                    ?: listOf()
                 val cachedIssues = cachedModels.exceptionsAndSyncIssues[gradleProject]
                 val result =
                   IdeAndroidSyncIssuesAndExceptions(
@@ -167,18 +170,30 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
   }
 }
 
-private fun createIdeAndroidModels(cachedModels: ModelProviderCachedData, gradleProject: BasicGradleProject) =
-  cachedModels.data[gradleProject]?.let { data ->
-    val fetchedVariants =
-      checkNotNull(cachedModels.fetchedVariants[gradleProject]) {
-        "No fetched variants found for ${gradleProject.path}"
+private fun createIdeAndroidModels(cachedModels: ModelProviderCachedData, gradleProject: BasicGradleProject): IdeAndroidModels? {
+  val data = cachedModels.data[gradleProject] ?: return null
+  // Variant selection already ran (and failed sync if missing) in PhasedSyncProjectModelProvider.
+  // `fetchedVariants` holds `VariantDependencies` results from PhasedSyncDependencyModelProvider: when resilient sync is off it must exist,
+  // whereas in resilient sync dependency resolution may have streamed a failure (as part of fetchRequiredModel), so we skip
+  // creating IdeAndroidModels here.
+  val fetchedVariants =
+    cachedModels.fetchedVariants[gradleProject]
+      ?: if (isResilientModelFetchApiUsed()) {
+        return null
+      } else {
+        error("No fetched variants found for ${gradleProject.path}")
       }
-    IdeAndroidModels(
-      data.ideAndroidProject as IdeAndroidProjectImpl,
-      fetchedVariants,
-      data.selectedVariantName,
-      selectedAbiName = null,
-      v2NativeModule = null,
-      kaptGradleModel = cachedModels.kaptGradleModel[gradleProject],
-    )
+  // In AllVariantsSyncActionOptions resilient mode, another variant may succeed while selectedVariantName fails;
+  // omit IdeAndroidModels rather than letting GradleAndroidModelData.selectedVariantCore throw NoSuchElementException.
+  if (isResilientModelFetchApiUsed() && fetchedVariants.none { it.name == data.selectedVariantName }) {
+    return null
   }
+  return IdeAndroidModels(
+    data.ideAndroidProject as IdeAndroidProjectImpl,
+    fetchedVariants,
+    data.selectedVariantName,
+    selectedAbiName = null,
+    v2NativeModule = null,
+    kaptGradleModel = cachedModels.kaptGradleModel[gradleProject],
+  )
+}

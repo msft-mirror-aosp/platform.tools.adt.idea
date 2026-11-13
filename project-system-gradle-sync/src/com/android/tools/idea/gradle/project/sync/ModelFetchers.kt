@@ -35,7 +35,9 @@ import com.android.utils.appendCapitalized
 import org.gradle.tooling.BuildController
 import org.gradle.tooling.UnsupportedVersionException
 import org.gradle.tooling.model.Model
+import org.gradle.tooling.model.build.BuildEnvironment
 import org.gradle.tooling.model.gradle.BasicGradleProject
+import org.gradle.tooling.model.gradle.GradleBuild
 import org.jetbrains.kotlin.idea.gradleTooling.KotlinGradleModel
 import org.jetbrains.kotlin.idea.gradleTooling.model.kapt.KaptGradleModel
 import org.jetbrains.plugins.gradle.tooling.ModelBuilderService
@@ -43,6 +45,16 @@ import org.jetbrains.plugins.gradle.tooling.ModelBuilderService
 /** Gets the [V2AndroidProject] or [ModelVersions] (based on [modelType]) for the given [BasicGradleProject]. */
 internal fun <T> BuildController.findNonParameterizedV2Model(project: BasicGradleProject, modelType: Class<T>): T? {
   return findModel(project, modelType)
+}
+
+/**
+ * Fetches the Gradle version from [BuildEnvironment] across [buildModels].
+ *
+ * Under resilient sync, fetching `BuildEnvironment` on a build that failed configuration returns `null`, so try all builds in the composite
+ * before giving up.
+ */
+internal fun BuildController.fetchGradleVersion(buildModels: Collection<GradleBuild>): String? = buildModels.firstNotNullOfOrNull {
+  fetchRequiredModel(it, BuildEnvironment::class.java)?.gradle?.gradleVersion
 }
 
 internal fun parameterMutatorForProject(
@@ -70,18 +82,24 @@ internal fun BuildController.findVariantDependenciesV2Model(
   variantName: String,
   parameterMutator: (com.android.builder.model.v2.models.ModelBuilderParameter) -> Unit,
 ): VariantDependenciesCompat? {
-  fun <T> findModel(clazz: Class<T>, parameterMutator: (com.android.builder.model.v2.models.ModelBuilderParameter) -> Unit) =
-    findModel(project, clazz, com.android.builder.model.v2.models.ModelBuilderParameter::class.java) {
+  // Only called on confirmed AGP V2 modules, so VariantDependencies is required.
+  fun <T : Any> fetchVariantDependencies(
+    clazz: Class<T>,
+    parameterMutator: (com.android.builder.model.v2.models.ModelBuilderParameter) -> Unit,
+  ) =
+    fetchRequiredModel(project, clazz, com.android.builder.model.v2.models.ModelBuilderParameter::class.java) {
       it.variantName = variantName
       parameterMutator(it)
     }
 
   return if (modelVersions[ModelFeature.HAS_ADJACENCY_LIST_DEPENDENCY_GRAPH]) {
-    findModel(VariantDependenciesAdjacencyList::class.java, parameterMutator)?.let {
+    fetchVariantDependencies(VariantDependenciesAdjacencyList::class.java, parameterMutator)?.let {
       VariantDependenciesCompat.AdjacencyList(it, modelVersions)
     }
   } else {
-    findModel(VariantDependencies::class.java, parameterMutator)?.let { VariantDependenciesCompat.GraphItemList(it, modelVersions) }
+    fetchVariantDependencies(VariantDependencies::class.java, parameterMutator)?.let {
+      VariantDependenciesCompat.GraphItemList(it, modelVersions)
+    }
   }
 }
 
@@ -94,8 +112,9 @@ internal fun BuildController.findNativeVariantAbiModel(
     // V2 model is available, trigger the sync with V2 API
     // NOTE: Even though we drop the value returned the side effects of this code are important. Native sync creates file on the disk
     // which are later used.
+    // Preserve NativeVariantAbiResult.None fallback when null is returned while still streaming real errors in resilient mode.
     val model =
-      findModel(module.findModelRoot, NativeModule::class.java, NativeModelBuilderParameter::class.java) { parameter ->
+      fetchOptionalModel(module.findModelRoot, NativeModule::class.java, NativeModelBuilderParameter::class.java) { parameter ->
         parameter.variantsToGenerateBuildInformation = listOf(variantName)
         parameter.abisToGenerateBuildInformation = listOf(abiToRequest)
       }
@@ -107,16 +126,17 @@ internal fun BuildController.findNativeVariantAbiModel(
 
 internal fun BuildController.findNativeModuleModel(project: BasicGradleProject, syncAllVariantsAndAbis: Boolean): NativeModule? {
   return try {
+    // NativeModule's builder returns null for Android projects without C++/NDK, so treat it as optional here.
     if (!syncAllVariantsAndAbis) {
       // With single variant mode, we first only collect basic project information. The more complex information will be collected later
       // for the selected variant and ABI.
-      getModel(project, NativeModule::class.java, NativeModelBuilderParameter::class.java) {
+      fetchOptionalModel(project, NativeModule::class.java, NativeModelBuilderParameter::class.java) {
         it.variantsToGenerateBuildInformation = emptyList()
         it.abisToGenerateBuildInformation = emptyList()
       }
     } else {
       // If single variant is not enabled, we sync all variant and ABIs at once.
-      getModel(project, NativeModule::class.java, NativeModelBuilderParameter::class.java) {
+      fetchOptionalModel(project, NativeModule::class.java, NativeModelBuilderParameter::class.java) {
         it.variantsToGenerateBuildInformation = null
         it.abisToGenerateBuildInformation = null
       }
@@ -155,19 +175,21 @@ internal fun computeKaptModelParameter(variantName: String): String =
   androidArtifactSuffixes.joinToString(separator = ",") { artifactSuffix -> variantName.appendCapitalized(artifactSuffix) }
 
 internal fun BuildController.fetchKotlinGradleModel(root: Model, selectedVariant: IdeVariantCore?): KotlinGradleModel? =
+  // Kotlin models are optional and only present when the Kotlin plugin is applied.
   if (selectedVariant != null) {
     val parameterValue = computeKotlinModelParameter(selectedVariant)
-    findModel(root, KotlinGradleModel::class.java, ModelBuilderService.Parameter::class.java) { it.value = parameterValue }
+    fetchOptionalModel(root, KotlinGradleModel::class.java, ModelBuilderService.Parameter::class.java) { it.value = parameterValue }
   } else {
-    findModel(root, KotlinGradleModel::class.java)
+    fetchOptionalModel(root, KotlinGradleModel::class.java)
   }
 
 internal fun BuildController.fetchKaptGradleModel(root: Model, selectedVariantName: String?): KaptGradleModel? =
+  // Kapt models are optional and only present when the Kapt plugin is applied.
   if (selectedVariantName != null) {
     val parameterValue = computeKaptModelParameter(selectedVariantName)
-    findModel(root, KaptGradleModel::class.java, ModelBuilderService.Parameter::class.java) { it.value = parameterValue }
+    fetchOptionalModel(root, KaptGradleModel::class.java, ModelBuilderService.Parameter::class.java) { it.value = parameterValue }
   } else {
-    findModel(root, KaptGradleModel::class.java)
+    fetchOptionalModel(root, KaptGradleModel::class.java)
   }
 
 /** Kotlin related models that are fetched when importing Android projects. */

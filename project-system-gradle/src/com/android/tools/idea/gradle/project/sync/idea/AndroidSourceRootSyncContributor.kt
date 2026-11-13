@@ -29,6 +29,7 @@ import com.android.tools.idea.gradle.model.IdeArtifactName
 import com.android.tools.idea.gradle.model.IdeArtifactName.Companion.toSourceSet
 import com.android.tools.idea.gradle.model.IdeBasicVariantName
 import com.android.tools.idea.gradle.model.IdeTestSuiteArtifactName
+import com.android.tools.idea.gradle.model.IdeVariantCore
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.android.tools.idea.gradle.model.impl.IdeBasicVariantNameImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
@@ -150,13 +151,25 @@ internal open class SyncContributorProjectContext(
   val project: Project,
   val buildModel: GradleLightBuild,
   val projectModel: GradleLightProject,
+  val externalProject: ExternalProject,
 ) {
   // For each project in the build, create an entity source representing the project, as the build entity source as the parent.
   fun createProjectEntitySource(phase: GradleSyncPhase) = AndroidGradleProjectEntitySource(context.projectPath, phase)
 
-  val externalProject = context.getProjectModel(projectModel, ExternalProject::class.java)!!
-
   fun File.toVirtualFileUrl() = context.virtualFileUrl(this)
+
+  companion object {
+    internal fun create(
+      context: ProjectResolverContext,
+      project: Project,
+      buildModel: GradleLightBuild,
+      projectModel: GradleLightProject,
+    ): SyncContributorProjectContext? {
+      // Non-resilient sync already fails earlier if ExternalProject is missing; in resilient sync, skip broken subprojects.
+      val externalProject = context.getProjectModel(projectModel, ExternalProject::class.java) ?: return null
+      return SyncContributorProjectContext(context, project, buildModel, projectModel, externalProject)
+    }
+  }
 }
 
 internal class SyncContributorAndroidProjectContext(
@@ -165,14 +178,17 @@ internal class SyncContributorAndroidProjectContext(
   storage: EntityStorage,
   buildModel: GradleLightBuild,
   projectModel: GradleLightProject,
+  externalProject: ExternalProject,
   val syncOptions: SyncActionOptions,
   val versions: ModelVersions,
-) : SyncContributorProjectContext(context, project, buildModel, projectModel) {
+  val gradleProject: GradleProject,
+) : SyncContributorProjectContext(context, project, buildModel, projectModel, externalProject) {
+  // PhasedSyncProjectModelProvider only consumes Versions once all of these required models succeed, so they are
+  // guaranteed to be non-null whenever Versions is present (even in resilient sync).
   val basicAndroidProject = context.getProjectModel(projectModel, BasicAndroidProject::class.java)!!
   val androidProject = context.getProjectModel(projectModel, AndroidProject::class.java)!!
   val androidDsl = context.getProjectModel(projectModel, AndroidDsl::class.java)!!
   val gradlePluginModel = context.getProjectModel(projectModel, GradlePluginModel::class.java)!!
-  val gradleProject = context.getProjectModel(projectModel, GradleProject::class.java)!!
   val gradleTaskModel = context.getProjectModel(projectModel, GradleTaskModel::class.java)!!
   val kaptGradleModel = context.getProjectModel(projectModel, KaptGradleModel::class.java)
 
@@ -251,15 +267,23 @@ internal class SyncContributorAndroidProjectContext(
       buildModel: GradleLightBuild,
       projectModel: GradleLightProject,
     ): SyncContributorAndroidProjectContext? {
+      val versions =
+        context.getProjectModel(projectModel, Versions::class.java)?.convert()
+          ?: return null.also { LOG.debug("No Versions model found for ${projectModel.path}. Not an Android project!") }
+      // ExternalProject and GradleProject are resolved separately from Versions, so they can be absent when a project partially fails.
+      val externalProject = context.getProjectModel(projectModel, ExternalProject::class.java) ?: return null
+      val gradleProject = context.getProjectModel(projectModel, GradleProject::class.java) ?: return null
+
       return SyncContributorAndroidProjectContext(
-          context,
-          project,
-          storage,
-          buildModel,
-          projectModel,
-          syncOptions,
-          context.getProjectModel(projectModel, Versions::class.java)?.convert()
-            ?: return null.also { LOG.debug("No Versions model found for ${projectModel.path}. Not an Android project!") },
+          context = context,
+          project = project,
+          storage = storage,
+          buildModel = buildModel,
+          projectModel = projectModel,
+          externalProject = externalProject,
+          syncOptions = syncOptions,
+          versions = versions,
+          gradleProject = gradleProject,
         )
         .takeIf { it.isValidContext }
     }
@@ -285,6 +309,19 @@ internal class AndroidSourceRootSyncExtension : GradleSyncExtension {
       with(it) {
         val moduleName = resolveHolderModuleName()
         val syncEntity = syncStorage.resolve(ModuleId(moduleName)) ?: return@forEach
+        // In resilient sync, once DEPENDENCY_MODEL_PHASE has run (when phased dependency resolution is enabled), do not carry forward
+        // a stale resolvedVariant from the prior sync if dependency resolution failed to produce IdeVariantCore.
+        // Note: For healthy resyncs we intentionally keep carrying forward projectEntity.resolvedVariant during DEPENDENCY_MODEL_PHASE
+        // (matching non-resilient behavior) because InternedModels assigns LibraryReference.libraryIndex in parallel, which would
+        // otherwise cause spurious GradleAndroidModelEntity WSM replacements on multi-module resyncs (to be addressed in a follow-up).
+        if (
+          context.isResilientSyncEnabled() &&
+            StudioFlags.PHASED_SYNC_DEPENDENCY_RESOLUTION_ENABLED.get() &&
+            phase >= GradleSyncPhase.DEPENDENCY_MODEL_PHASE &&
+            context.getProjectModel(projectModel, IdeVariantCore::class.java) == null
+        ) {
+          return@forEach
+        }
         val projectEntity = projectStorage.resolve(GradleAndroidModelEntityId(ModuleId(moduleName))) ?: return@forEach
         if (syncEntity.gradleAndroidModel?.gradleAndroidModel?.selectedVariantName != projectEntity.gradleAndroidModel.selectedVariantName)
           return@forEach

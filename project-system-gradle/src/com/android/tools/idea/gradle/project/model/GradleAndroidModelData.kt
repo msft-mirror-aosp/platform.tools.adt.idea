@@ -30,6 +30,7 @@ import com.android.tools.idea.gradle.model.impl.IdeDeclaredDependenciesImpl
 import com.android.tools.idea.gradle.model.impl.IdeLibraryModelResolverImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantImpl
+import com.android.tools.idea.gradle.model.impl.ThrowingIdeDependencies
 import com.android.tools.idea.gradle.model.impl.toImpl
 import com.android.tools.idea.gradle.model.sourceSetNames
 import com.android.tools.idea.gradle.project.sync.idea.data.service.AndroidProjectKeys
@@ -89,6 +90,15 @@ data class GradleAndroidModelData(
 
   val mainArtifactCore: IdeAndroidArtifactCoreImpl
     get() = selectedVariantCore.mainArtifact
+
+  /**
+   * Returns `true` when the selected variant's dependencies were resolved (i.e. `VariantDependencies` succeeded).
+   *
+   * `PhasedSyncProjectModelProvider` builds core variants with [ThrowingIdeDependencies] placeholders. In resilient sync, when dependency
+   * resolution fails for a module, the resolver still builds a core-only [GradleAndroidModelData] from the fetched core Android models so
+   * source-set modules, content roots, facets, and SDK/language levels are preserved while dependency setup is skipped.
+   */
+  fun hasResolvedDependencies(): Boolean = mainArtifactCore.compileClasspathCore !is ThrowingIdeDependencies
 
   /** Returns the source set names of the AGP test suites enabled on [variant]. */
   fun getTestSuiteSourceSetNames(variant: IdeVariantCore = selectedVariantCore): Set<String> =

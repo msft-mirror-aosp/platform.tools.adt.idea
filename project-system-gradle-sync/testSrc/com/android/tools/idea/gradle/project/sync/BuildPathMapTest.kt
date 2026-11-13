@@ -16,6 +16,7 @@
 package com.android.tools.idea.gradle.project.sync
 
 import com.android.builder.model.v2.models.Versions
+import com.android.ide.gradle.model.GradlePluginModel
 import com.android.ide.gradle.model.composites.BuildMap
 import com.android.ide.gradle.model.composites.BuildMapImpl
 import com.android.tools.idea.gradle.model.impl.BuildFolderPaths
@@ -343,7 +344,9 @@ class BuildPathMapTest {
             @Suppress("UNCHECKED_CAST") val action = args[3] as Action<Any>
             action.execute(Mockito.mock(paramType))
           }
+          // AndroidStudioToolingPlugin registers GradlePluginModel on every Gradle project.
           models[target to modelType]
+            ?: if (modelType == GradlePluginModel::class.java) Mockito.mock(GradlePluginModel::class.java) else null
         }
         else -> throw UnsupportedOperationException("Unexpected BuildController call: ${method.name}")
       }

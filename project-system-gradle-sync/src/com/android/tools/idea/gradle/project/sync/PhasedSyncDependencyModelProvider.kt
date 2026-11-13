@@ -27,6 +27,7 @@ import com.android.tools.idea.gradle.model.impl.IdeSyncIssueImpl
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.ignoreExceptionsAndGet
+import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import com.intellij.gradle.toolingExtension.modelAction.GradleModelFetchPhase
 import java.io.File
 import java.util.Collections
@@ -81,10 +82,10 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
                 is AllVariantsSyncActionOptions -> ideAndroidProject.coreVariants
               }
             variantsToFetch.map { variantToFetch ->
-              BuildAction {
+              BuildAction { innerController ->
                 runCatching {
                   val variantDependencies =
-                    controller.findVariantDependenciesV2Model(
+                    innerController.findVariantDependenciesV2Model(
                       project = gradleProject,
                       modelVersions = data.modelVersions,
                       variantName = variantToFetch.name,
@@ -151,11 +152,15 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
       // GradleModelConsumer.consumeProjectModel stores at most one model per (project, Class), and IdeVariantCore is read exclusively by
       // SyncContributorAndroidProjectDependenciesContext to populate WorkspaceModel dependencies for the IDE's single active variant.
       // All fetched variants are stored in cachedData.fetchedVariants above and consumed together via IdeAndroidModels.
-      val selectedVariant =
-        checkNotNull(ideVariants.firstOrNull { it.name == data.selectedVariantName }) {
+      // In all-variant resilient sync, the active variant's VariantDependencies might have failed while another variant succeeded.
+      val selectedVariant = ideVariants.firstOrNull { it.name == data.selectedVariantName }
+      if (selectedVariant != null) {
+        modelConsumer.consumeProjectModel(gradleProject, selectedVariant, IdeVariantCore::class.java)
+      } else if (!isResilientModelFetchApiUsed()) {
+        error(
           "Selected variant '${data.selectedVariantName}' not found in fetched variants for ${gradleProject.path}: ${ideVariants.map { it.name }}"
-        }
-      modelConsumer.consumeProjectModel(gradleProject, selectedVariant, IdeVariantCore::class.java)
+        )
+      }
       // Fetch unresolved dependencies across the fetched variants.
       unresolvedDependenciesPerProject[gradleProject] =
         ideVariants
@@ -256,14 +261,19 @@ private fun buildAndroidProjectPathResolver(
  * `rootProject.projectDir` (or when a build is symlinked, since `projectDir` is canonicalized while `rootDir` may not be).
  */
 internal fun buildBuildPathMap(controller: BuildController, allBuilds: Collection<GradleBuild>): Map<String, BuildId> =
-  allBuilds
-    .flatMap { buildModel ->
-      val buildId = BuildId(buildModel.buildIdentifier.rootDir)
-      controller.findModel(buildModel.rootProject, BuildMap::class.java)?.buildIdMap?.keys.orEmpty().map { buildPath ->
-        buildPath to buildId
+  // Always seed the root build path (matching AndroidExtraModelProvider) so healthy subprojects keep resolving
+  // project dependencies even if root build configuration failed and BuildMap returned null.
+  allBuilds.firstOrNull()?.let { mapOf(":" to BuildId(it.buildIdentifier.rootDir)) }.orEmpty() +
+    allBuilds
+      .flatMap { buildModel ->
+        val rootProject = buildModel.rootProject ?: return@flatMap emptyList()
+        val buildId = BuildId(buildModel.buildIdentifier.rootDir)
+        // BuildMap is always registered on the root project by AndroidStudioToolingPlugin.
+        controller.fetchRequiredModel(rootProject, BuildMap::class.java)?.buildIdMap?.keys.orEmpty().map { buildPath ->
+          buildPath to buildId
+        }
       }
-    }
-    .toMap()
+      .toMap()
 
 /** Used to refer to Android projects and resolve variant names for them. */
 private data class ResolvedAndroidProjectPathImpl(

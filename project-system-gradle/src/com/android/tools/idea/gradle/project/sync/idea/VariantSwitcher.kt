@@ -295,6 +295,9 @@ private fun VariantProjectDataNodes.findVariantProjectData(updatedModule: Module
  * modules.
  */
 private fun AndroidModules.validateVariants(moduleId: GradleProjectPath, selectedVariant: (GradleProjectPath) -> String?): Boolean {
+  if (modulesByGradleProjectPath.values.any { !it.androidModel.hasResolvedDependencies() }) {
+    return false
+  }
   val libraryResolver = createLibraryResolverFor(projectData)
 
   class WorkItem(val module: AndroidModule, val expectedVariant: String?)

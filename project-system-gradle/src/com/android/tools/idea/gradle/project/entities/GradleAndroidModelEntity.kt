@@ -49,14 +49,14 @@ interface GradleAndroidModelEntity : WorkspaceEntityWithSymbolicId {
   val resolvedVariant: IdeVariantImpl?
 }
 
-internal fun setGradleAndroidModelFromDataNode(
+fun setGradleAndroidModelFromDataNode(
   storage: MutableEntityStorage,
   module: Module,
   coreModel: GradleAndroidModelImpl,
-  resolver: IdeLibraryModelResolverImpl,
+  resolver: IdeLibraryModelResolverImpl?,
 ) {
   val moduleEntity = checkNotNull(storage.resolve(ModuleId(module.name))) { "Can't find module entity for ${module.name}" }
-  val variant = coreModel.variants.find { it.name == coreModel.selectedVariantName }?.let { IdeVariantImpl(it, resolver) }
+  val variant = resolver?.let { r -> coreModel.variants.find { it.name == coreModel.selectedVariantName }?.let { IdeVariantImpl(it, r) } }
 
   modifyExistingEntity(storage, moduleEntity, coreModel, variant)
     // We might still need to create a new entity when the module itself is not supported by sync contributors

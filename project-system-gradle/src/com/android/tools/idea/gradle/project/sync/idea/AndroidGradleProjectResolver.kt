@@ -29,12 +29,15 @@ import com.android.tools.idea.gradle.model.IdeAndroidProject
 import com.android.tools.idea.gradle.model.IdeArtifactLibrary
 import com.android.tools.idea.gradle.model.IdeArtifactName
 import com.android.tools.idea.gradle.model.IdeBaseArtifactCore
+import com.android.tools.idea.gradle.model.IdeBasicVariantName
 import com.android.tools.idea.gradle.model.IdeDebugInfo
 import com.android.tools.idea.gradle.model.IdeSourceProvider
 import com.android.tools.idea.gradle.model.IdeSyncIssue
 import com.android.tools.idea.gradle.model.IdeTestSuiteArtifactName
 import com.android.tools.idea.gradle.model.IdeVariantCore
 import com.android.tools.idea.gradle.model.allArtifacts
+import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
+import com.android.tools.idea.gradle.model.impl.IdeBasicVariantNameImpl
 import com.android.tools.idea.gradle.model.impl.IdeDeclaredDependenciesImpl
 import com.android.tools.idea.gradle.model.impl.IdeDeclaredDependenciesImpl.IdeCoordinatesImpl
 import com.android.tools.idea.gradle.model.impl.IdeLibraryModelResolverImpl.Companion.fromLibraryTables
@@ -42,6 +45,7 @@ import com.android.tools.idea.gradle.model.impl.IdeResolvedLibraryTableImpl
 import com.android.tools.idea.gradle.model.impl.IdeSyncIssueImpl
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTable
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
+import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelData
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelData.Companion.create
 import com.android.tools.idea.gradle.project.model.GradleModuleModel
@@ -73,6 +77,7 @@ import com.android.tools.idea.gradle.project.sync.idea.data.service.AndroidProje
 import com.android.tools.idea.gradle.project.sync.issues.SyncFailureUsageReporter
 import com.android.tools.idea.gradle.project.sync.issues.SyncIssuesReporter
 import com.android.tools.idea.gradle.project.sync.jdk.GradleJdkConfigurationUtils
+import com.android.tools.idea.gradle.project.sync.patchForKapt
 import com.android.tools.idea.gradle.project.sync.stackTraceAsMultiLineMessage
 import com.android.tools.idea.gradle.project.sync.toException
 import com.android.tools.idea.gradle.project.upgrade.AssistantInvoker
@@ -220,9 +225,9 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
     }
     val androidModels = resolverCtx.getExtraProject(gradleModule, IdeAndroidModels::class.java)
     val moduleDataNode = nextResolver.createModule(gradleModule, projectDataNode) ?: return null
-    createAndAttachModelsToDataNode(moduleDataNode, gradleModule, androidModels)
+    val androidModel = createAndAttachModelsToDataNode(moduleDataNode, gradleModule, androidModels)
     ideAndroidSyncIssuesAndExceptions?.process(moduleDataNode)
-    patchLanguageLevels(moduleDataNode, gradleModule, androidModels?.androidProject)
+    patchLanguageLevels(moduleDataNode, gradleModule, androidModel?.androidProject)
     registerModuleData(gradleModule, moduleDataNode)
     return moduleDataNode
   }
@@ -335,7 +340,7 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
     moduleNode: DataNode<ModuleData>,
     gradleModule: IdeaModule,
     androidModels: IdeAndroidModels?,
-  ) {
+  ): GradleAndroidModelData? {
     val moduleName = moduleNode.data.internalName
     val rootModulePath = FilePaths.stringToFile(moduleNode.data.linkedExternalProjectPath)
     val externalProject = resolverCtx.getExtraProject(gradleModule, ExternalProject::class.java)
@@ -352,6 +357,20 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
       androidModel = createGradleAndroidModel(moduleName, rootModulePath, androidModels, mppModel, declaredDependenciesModel)
       val ndkModuleName = moduleName + "." + getModuleName(androidModel.mainArtifactCore.name)
       ndkModuleModel = maybeCreateNdkModuleModel(ndkModuleName, rootModulePath!!, androidModels)
+    } else if (resolverCtx.isResilientSyncEnabled()) {
+      // In resilient sync, PhasedSyncProjectModelProvider may succeed while VariantDependencies resolution fails,
+      // causing PhasedSyncAdditionalModelProvider to omit IdeAndroidModels. Reconstruct a core-only GradleAndroidModelData
+      // from the fetched core models so source-set modules, content roots, Gradle/Android facets, and SDK/language levels are
+      // preserved during DataNode import (with dependency setup skipped because hasResolvedDependencies() is false).
+      androidModel =
+        createCoreOnlyGradleAndroidModel(
+          moduleName,
+          rootModulePath,
+          gradleModule,
+          kaptGradleModel,
+          mppModel,
+          declaredDependenciesModel,
+        )
     }
     val gradleSettingsFile = findGradleSettingsFile(rootModulePath!!)
     val hasArtifactsOrNoRootSettingsFile = hasArtifacts(externalProject) || !gradleSettingsFile.isFile
@@ -361,7 +380,7 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
           moduleName,
           gradleModule,
           externalProject,
-          androidModels?.androidProject?.agpVersion,
+          androidModel?.androidProject?.agpVersion,
           buildScriptClasspathModel,
           gradlePluginModel,
         )
@@ -415,6 +434,32 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
 
     // Populate extra things
     populateAdditionalClassifierArtifactsModel(gradleModule)
+    return androidModel
+  }
+
+  private fun createCoreOnlyGradleAndroidModel(
+    moduleName: String,
+    rootModulePath: File?,
+    gradleModule: IdeaModule,
+    kaptGradleModel: KaptGradleModel?,
+    mppModel: KotlinMPPGradleModel?,
+    declaredDependenciesModel: DeclaredDependencies?,
+  ): GradleAndroidModelData? {
+    val rootDirPath = rootModulePath ?: return null
+    val androidProject = resolverCtx.getExtraProject(gradleModule, IdeAndroidProject::class.java) as? IdeAndroidProjectImpl ?: return null
+    val selectedVariantName =
+      (resolverCtx.getExtraProject(gradleModule, IdeBasicVariantName::class.java) as? IdeBasicVariantNameImpl)?.name ?: return null
+    val patchedProject = androidProject.patchForKapt(kaptGradleModel)
+    val selectedVariant = patchedProject.coreVariants.singleOrNull { it.name == selectedVariantName } as? IdeVariantCoreImpl ?: return null
+    val patchedVariant = if (mppModel != null) selectedVariant.patchFromMppModel(patchedProject, mppModel) else selectedVariant
+    return create(
+      moduleName,
+      rootDirPath,
+      patchedProject,
+      declaredDependenciesModel.toIdeDeclaredDependencies(),
+      listOf(patchedVariant),
+      selectedVariantName,
+    )
   }
 
   @Suppress("NewApi")
@@ -530,8 +575,8 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
 
   override fun populateModuleDependencies(gradleModule: IdeaModule, ideModule: DataNode<ModuleData>, ideProject: DataNode<ProjectData>) {
     val androidModelNode = ExternalSystemApiUtil.find(ideModule, AndroidProjectKeys.ANDROID_MODEL)
-    // Don't process non-android modules here.
-    if (androidModelNode == null) {
+    // Don't process non-android modules or core-only Android modules whose dependencies were not resolved here.
+    if (androidModelNode == null || !androidModelNode.data.hasResolvedDependencies()) {
       super.populateModuleDependencies(gradleModule, ideModule, ideProject)
       return
     }
@@ -607,6 +652,8 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
             ?.get(it.path)
             ?.get(KotlinMultiplatformAndroidSourceSetType.MAIN)
         },
+        // In resilient sync, a degraded dependency module may lack GradleSourceSetData nodes; avoid logger.error() on those edges.
+        ignoreKmpFailures = resolverCtx.isResilientSyncEnabled(),
       )
       .buildResolvedLibraryTable(ideLibraryTable)
   }
@@ -630,7 +677,12 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
   }
 
   // Indicates it is an "Android" project if at least one module has an AndroidProject.
-  private val isAndroidGradleProject: Boolean by lazy { resolverCtx.hasModulesWithModel(IdeAndroidModels::class.java) }
+  private val isAndroidGradleProject: Boolean by lazy {
+    resolverCtx.hasModulesWithModel(IdeAndroidModels::class.java) ||
+      (resolverCtx.isResilientSyncEnabled() &&
+        resolverCtx.hasModulesWithModel(IdeAndroidProject::class.java) &&
+        resolverCtx.hasModulesWithModel(IdeBasicVariantName::class.java))
+  }
 
   /**
    * Find IdeaModule representations of every Gradle project included in the main build and calls
@@ -657,10 +709,17 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
    *
    * @param gradleProject the module to process
    */
-  private fun removeExternalSourceSetsAndReportWarnings(project: Project, gradleProject: IdeaModule) {
-    resolverCtx.getProjectModel(gradleProject, IdeAndroidModels::class.java)
-      ?: // Not an android module
+  @VisibleForTesting
+  fun removeExternalSourceSetsAndReportWarnings(project: Project, gradleProject: IdeaModule) {
+    val hasAndroidModels =
+      resolverCtx.getProjectModel(gradleProject, IdeAndroidModels::class.java) != null ||
+        (resolverCtx.isResilientSyncEnabled() &&
+          resolverCtx.getProjectModel(gradleProject, IdeAndroidProject::class.java) != null &&
+          resolverCtx.getProjectModel(gradleProject, IdeBasicVariantName::class.java) != null)
+    if (!hasAndroidModels) {
+      // Not an android module
       return
+    }
 
     // if kmp project then return (it may contain other source sets such as jvmMain, jvmTest)
     resolverCtx.getProjectModel(gradleProject, KotlinMPPGradleModel::class.java)?.let {

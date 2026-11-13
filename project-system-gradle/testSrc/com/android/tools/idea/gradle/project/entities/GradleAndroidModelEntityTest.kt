@@ -334,4 +334,25 @@ class GradleAndroidModelEntityTest {
     assertThat(storage.getGradleAndroidModel(kmpHolder)).isSameAs(model)
     assertThat(storage.getGradleAndroidModel(kmpMain)).isSameAs(model)
   }
+
+  @Test
+  fun testSetGradleAndroidModelFromDataNodeWithNullResolverClearsResolvedVariant() {
+    val holderModule = projectRule.module
+    val initialModel = createMockModel(holderModule.name)
+    val updatedModel = createMockModel(holderModule.name)
+    val staleResolvedVariant = mock(IdeVariantImpl::class.java)
+    `when`(staleResolvedVariant.name).thenReturn("debug")
+    attachAndroidModelEntity(holderModule, initialModel, resolvedVariant = staleResolvedVariant)
+
+    runWriteAction {
+      WorkspaceModel.getInstance(project).updateProjectModel("Clear resolved variant") { storage ->
+        setGradleAndroidModelFromDataNode(storage, holderModule, updatedModel, resolver = null)
+      }
+    }
+
+    val entity = WorkspaceModel.getInstance(project).currentSnapshot.resolve(GradleAndroidModelEntityId(ModuleId(holderModule.name)))
+    assertThat(entity).isNotNull()
+    assertThat(entity!!.gradleAndroidModel).isSameAs(updatedModel)
+    assertThat(entity.resolvedVariant).isNull()
+  }
 }

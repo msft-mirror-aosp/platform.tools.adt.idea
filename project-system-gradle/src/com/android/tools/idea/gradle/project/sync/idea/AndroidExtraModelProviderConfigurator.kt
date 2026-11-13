@@ -31,9 +31,12 @@ import com.android.tools.idea.gradle.project.sync.SyncTestMode
 import com.android.tools.idea.gradle.project.sync.getProjectSyncRequest
 import com.android.tools.idea.gradle.project.sync.idea.ProjectResolutionMode.FetchAllVariantsMode
 import com.android.tools.idea.gradle.project.sync.idea.ProjectResolutionMode.SingleVariantSyncProjectMode
+import com.intellij.gradle.toolingExtension.util.GradleVersionUtil
 import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.registry.Registry
+import org.gradle.util.GradleVersion
 import org.jetbrains.plugins.gradle.service.project.ProjectResolverContext
 import org.jetbrains.plugins.gradle.settings.GradleExecutionSettings
 
@@ -114,3 +117,23 @@ private fun GradleExecutionSettings?.getRequestedSyncMode(): ProjectResolutionMo
   val projectResolutionMode = this?.getUserData(AndroidGradleProjectResolverKeys.REQUESTED_PROJECT_RESOLUTION_MODE_KEY)
   return projectResolutionMode ?: SingleVariantSyncProjectMode
 }
+
+/**
+ * Unified IDE-side check for whether resilient Gradle model fetching is enabled.
+ *
+ * Requires the IntelliJ Registry keys (`gradle.phased.sync.enabled` plus `gradle.use.resilient.model.fetch` or `.unstable`) and a non-null
+ * compatible Gradle version matching `GradleProjectResolver`.
+ */
+@JvmOverloads
+fun isResilientSyncEnabled(gradleVersion: GradleVersion?, isPhasedSyncContextEnabled: Boolean = true): Boolean {
+  if (gradleVersion == null) return false
+  if (!isPhasedSyncContextEnabled || !Registry.`is`("gradle.phased.sync.enabled", false)) return false
+  return when {
+    Registry.`is`("gradle.use.resilient.model.fetch.unstable", false) -> GradleVersionUtil.isGradleAtLeast(gradleVersion, "9.3")
+    Registry.`is`("gradle.use.resilient.model.fetch", false) -> GradleVersionUtil.isGradleAtLeast(gradleVersion, "9.7")
+    else -> false
+  }
+}
+
+fun ProjectResolverContext.isResilientSyncEnabled(): Boolean =
+  isResilientSyncEnabled(gradleVersion = gradleVersion, isPhasedSyncContextEnabled = isPhasedSyncEnabled)

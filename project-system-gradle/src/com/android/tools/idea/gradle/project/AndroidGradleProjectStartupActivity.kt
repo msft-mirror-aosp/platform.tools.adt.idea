@@ -490,6 +490,12 @@ private suspend fun attachCachedModelsOrTriggerSyncBody(project: Project, gradle
     }
     // In some cases when phased sync aborts early, the data nodes will have the final say on what should be on the model, so setting the
     // workspace model entities below for compatibility with data services on startup.
+    if (data.module.isHolderModule()) {
+      val cachedAndroidModel = getModelFromDataNode(data.dataNode, ANDROID_MODEL)
+      if (cachedAndroidModel != null && !cachedAndroidModel.hasResolvedDependencies()) {
+        requestSync("Cached Android model for ${data.module.name} has unresolved dependencies")
+      }
+    }
     listOfNotNull(
       prepare(
         ANDROID_MODEL,
@@ -498,7 +504,12 @@ private suspend fun attachCachedModelsOrTriggerSyncBody(project: Project, gradle
         { model, storage ->
           if (module.isHolderModule()) {
             val coreModel = data.gradleAndroidModelFactory(model)
-            setGradleAndroidModelFromDataNode(storage, module, coreModel, data.libraryResolver)
+            setGradleAndroidModelFromDataNode(
+              storage,
+              module,
+              coreModel,
+              if (model.hasResolvedDependencies()) data.libraryResolver else null,
+            )
           }
         },
         validate = GradleAndroidModelData::validate,

@@ -58,6 +58,7 @@ import com.intellij.openapi.externalSystem.model.project.ProjectData;
 import com.intellij.openapi.externalSystem.model.project.dependencies.ProjectDependencies;
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId;
 import com.intellij.openapi.externalSystem.service.execution.ProgressExecutionMode;
+import com.intellij.openapi.externalSystem.service.internal.ExternalSystemPartialResolutionException;
 import com.intellij.openapi.externalSystem.settings.ExternalProjectSettings;
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil;
 import com.intellij.openapi.project.Project;
@@ -190,7 +191,14 @@ public class GradleSyncExecutor {
     settings.putUserData(REQUESTED_PROJECT_RESOLUTION_MODE_KEY,
                          ProjectResolutionMode.FetchAllVariantsMode.INSTANCE);
     GradleProjectResolver projectResolver = new GradleProjectResolver();
-    projectDataNode = projectResolver.resolveProjectInfo(id, projectPath, false, settings, NULL_OBJECT);
+    try {
+      projectDataNode = projectResolver.resolveProjectInfo(id, projectPath, false, settings, NULL_OBJECT);
+    }
+    catch (ExternalSystemPartialResolutionException e) {
+      // Under resilient sync, resolveProjectInfo throws ExternalSystemPartialResolutionException when any
+      // module fails while still returning partial DataNodes for healthy sibling modules.
+      projectDataNode = e.getPartialProjectData();
+    }
     ImmutableList.Builder<GradleModuleModels> builder = ImmutableList.builder();
     @Nullable IdeResolvedLibraryTableImpl libraryTable = null;
     @Nullable KotlinMultiplatformIdeLibraryTable kmpLibraryTable = null;
@@ -213,6 +221,12 @@ public class GradleSyncExecutor {
           continue;
         }
 
+        DataNode<GradleAndroidModelData> androidModelNode = find(moduleNode, ANDROID_MODEL);
+        if (androidModelNode != null && !androidModelNode.getData().hasResolvedDependencies()) {
+          // Skip core-only Android modules (resilient sync) so PSD does not fall back to Java models and duplicate them.
+          continue;
+        }
+
         PsdModuleModels moduleModules = new PsdModuleModels(moduleNode.getData().getExternalName());
         moduleModules.addModel(GradleModuleModel.class, gradleModelNode.getData());
 
@@ -221,7 +235,6 @@ public class GradleSyncExecutor {
           moduleModules.addModel(SyncIssues.class, new SyncIssues(ContainerUtil.map(syncIssueNodes, DataNode::getData)));
         }
 
-        DataNode<GradleAndroidModelData> androidModelNode = find(moduleNode, ANDROID_MODEL);
         if (androidModelNode != null) {
           moduleModules.addModel(GradleAndroidModelData.class, androidModelNode.getData());
 

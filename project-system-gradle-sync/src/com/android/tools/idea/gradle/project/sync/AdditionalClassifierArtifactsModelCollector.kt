@@ -129,7 +129,7 @@ internal fun fetchAdditionalClassifierArtifactsModel(
   uncachedIdentifiers: Collection<ArtifactIdentifier>,
 ): AdditionalClassifierArtifactsModel? {
   if (uncachedIdentifiers.isEmpty()) return null
-  return controller.findModel(
+  return controller.fetchOptionalModel(
     findModelRoot,
     AdditionalClassifierArtifactsModel::class.java,
     AdditionalClassifierArtifactsModelParameter::class.java,
