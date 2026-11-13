@@ -40,6 +40,7 @@ import com.intellij.openapi.project.guessProjectDir
 import java.io.IOException
 import java.nio.charset.Charset
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -106,15 +107,13 @@ class GoldenFileValidator(template: Template, goldenDirName: String, private val
 
   /** Build the project to ensure it compiles and that there are no warnings */
   private fun performBuild() {
-    var failed: MessageEvent? = null
+    val failed = AtomicReference<MessageEvent?>(null)
     injectBuildOutputDumpingBuildViewManager(gradleProjectRule.project, gradleProjectRule.project) { buildEvent ->
       if (buildEvent is MessageEvent && buildEvent.kind == MessageEvent.Kind.WARNING) {
         if (isValidWarning(buildEvent.message)) {
           println("Build Warning: $buildEvent")
-          if (failed == null) {
-            // Only throw the first warning, but print all of them to test log
-            failed = buildEvent
-          }
+          // Only throw the first warning, but print all of them to test log
+          failed.compareAndSet(null, buildEvent)
         } else {
           println("(Ignored) Build Warning: $buildEvent")
         }
@@ -123,7 +122,7 @@ class GoldenFileValidator(template: Template, goldenDirName: String, private val
     gradleProjectRule.invokeTasks("compileDebugSources").apply { // "assembleDebug" is too slow
       buildError?.printStackTrace()
       assertTrue("Project didn't compile correctly", isBuildSuccessful)
-      assertNull("Project has warnings. Earliest warning: " + failed?.message, failed)
+      assertNull("Project has warnings. Earliest warning: " + failed.get()?.message, failed.get())
     }
   }
 

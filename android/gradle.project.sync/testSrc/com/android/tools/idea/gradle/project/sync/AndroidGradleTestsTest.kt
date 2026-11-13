@@ -26,6 +26,7 @@ import com.android.tools.idea.testing.injectBuildOutputDumpingBuildViewManager
 import com.google.common.truth.Truth.assertThat
 import com.intellij.testFramework.RunsInEdt
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
@@ -210,8 +211,8 @@ class AndroidGradleTestsTest {
   @Test
   @RunsInEdt
   fun testOutputHandling() {
-    var syncMessageFound = false
-    var buildMessageFound = false
+    val syncMessageFound = AtomicBoolean(false)
+    val buildMessageFound = AtomicBoolean(false)
     val preparedProject =
       projectRule.prepareTestProject(
         AndroidCoreTestProject.SIMPLE_APPLICATION.withAdditionalPatch { root ->
@@ -227,12 +228,12 @@ class AndroidGradleTestsTest {
         }
       )
     preparedProject.open(
-      updateOptions = { it.copy(outputHandler = { if (it.contains("This is a simple application!")) syncMessageFound = true }) }
+      updateOptions = { it.copy(outputHandler = { if (it.contains("This is a simple application!")) syncMessageFound.set(true) }) }
     ) { project ->
-      injectBuildOutputDumpingBuildViewManager(project, project) { if (it.message.contains("BUILD SUCCESSFUL")) buildMessageFound = true }
+      injectBuildOutputDumpingBuildViewManager(project, project) { if (it.message.contains("BUILD SUCCESSFUL")) buildMessageFound.set(true) }
       GradleBuildInvoker.getInstance(project).assemble(arrayOf(project.gradleModule(":app")!!)).get(120, TimeUnit.SECONDS)
     }
-    assertThat(syncMessageFound).named("'This is a simple application!' found").isTrue()
-    assertThat(buildMessageFound).named("'BUILD SUCCESSFUL' found").isTrue()
+    assertThat(syncMessageFound.get()).named("'This is a simple application!' found").isTrue()
+    assertThat(buildMessageFound.get()).named("'BUILD SUCCESSFUL' found").isTrue()
   }
 }

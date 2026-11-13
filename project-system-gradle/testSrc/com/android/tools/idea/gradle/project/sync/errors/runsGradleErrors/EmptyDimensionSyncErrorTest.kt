@@ -34,6 +34,7 @@ import com.intellij.build.events.BuildEvent
 import com.intellij.build.events.impl.FinishBuildEventImpl
 import com.intellij.openapi.application.runWriteActionAndWait
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.util.containers.ContainerUtil
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.After
@@ -103,7 +104,7 @@ class EmptyDimensionSyncErrorTest {
     )
 
     var capturedException: Exception? = null
-    val buildEvents = mutableListOf<BuildEvent>()
+    val buildEvents = ContainerUtil.createConcurrentList<BuildEvent>()
     val allBuildEventsProcessedLatch = CountDownLatch(1)
 
     preparedProject.open(
