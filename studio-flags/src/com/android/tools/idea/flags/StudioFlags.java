@@ -2486,6 +2486,11 @@ public final class StudioFlags {
                     "Enable Layout XML to Compose migration",
                     "Enables the AI-powered migration flow from Layout XML to Jetpack Compose.");
 
+  public static final Flag<Boolean> STUDIOBOT_TILE_TO_WIDGET_MIGRATION_ENABLED =
+    new BooleanFlag(STUDIOBOT, "tile.to.widget.migration.enabled",
+                    "Enable Wear Tile to Widget migration",
+                    "Enables the AI-powered migration flow from Wear OS Tiles to Wear OS Widgets.");
+
   public static final Flag<Boolean> IS_GEMINI_ONBOARDING_V2_ENABLED =
     new BooleanFlag(STUDIOBOT, "gemini.onboarding.v2.enabled",
                     "Enable the Gemini onboarding V2 support.",

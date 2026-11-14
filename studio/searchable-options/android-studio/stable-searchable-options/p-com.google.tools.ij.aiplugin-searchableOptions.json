@@ -479,7 +479,15 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Migrate Wear OS TileService to a Wear OS Widget using AI.",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Migrate to Compose",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Migrate to Wear Widget",
       "path": "ActionManager"
     },
     {
