@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.compose.preview.resize
 
+import com.android.resources.NightMode
 import com.android.resources.UiMode
 import com.android.sdklib.devices.Device
 import com.android.sdklib.devices.State
@@ -41,8 +42,11 @@ import com.android.tools.idea.preview.Colors
 import com.android.tools.idea.uibuilder.scene.LayoutlibSceneManager
 import com.android.tools.preview.MAX_DIMENSION_DP
 import com.android.tools.preview.MIN_DIMENSION_DP
+import com.android.tools.preview.UNSET_UI_MODE_VALUE
 import com.android.tools.preview.config.DimUnit
+import com.android.tools.preview.getDefaultNightMode
 import com.android.tools.preview.getUiModeForDevice
+import com.android.tools.preview.hasNightBits
 import com.android.tools.res.FrameworkOverlay
 import com.google.wireless.android.sdk.stats.ResizeComposePreviewEvent
 import com.intellij.icons.AllIcons
@@ -111,6 +115,7 @@ class ResizePanel(parentDisposable: Disposable) : JBPanel<ResizePanel>(), Dispos
     val cutoutOverlay: FrameworkOverlay = FrameworkOverlay.CUTOUT_NONE,
     val deviceOverlay: FrameworkOverlay? = null,
     val uiMode: UiMode = UiMode.NORMAL,
+    val nightMode: NightMode? = null,
     val theme: String? = null,
   )
 
@@ -260,6 +265,7 @@ class ResizePanel(parentDisposable: Disposable) : JBPanel<ResizePanel>(), Dispos
       config.setEffectiveDevice(baseline?.device, baseline?.deviceState)
       config.deviceOverlay = baseline?.deviceOverlay
       config.uiMode = baseline?.uiMode ?: UiMode.NORMAL
+      baseline?.nightMode?.let { config.nightMode = it }
       config.setTheme(baseline?.theme)
       config.updated(ConfigurationListener.CFG_DEVICE)
       config.finishBulkEditing()
@@ -328,13 +334,15 @@ class ResizePanel(parentDisposable: Disposable) : JBPanel<ResizePanel>(), Dispos
       val oldDevice = configuration.cachedDevice
       val oldSize = configuration.deviceSizeDp()
       val oldUiMode = configuration.uiMode
+      val oldNightMode = configuration.nightMode
       val oldTheme = configuration.theme
-      applyToConfiguration(configuration)
+      applyToConfiguration(configuration, element)
       if (
         hasBeenResized &&
           (oldDevice != configuration.cachedDevice ||
             oldSize != configuration.deviceSizeDp() ||
             oldUiMode != configuration.uiMode ||
+            oldNightMode != configuration.nightMode ||
             oldTheme != configuration.theme)
       ) {
         sceneManager.sceneRenderConfiguration.needsInflation.set(true)
@@ -376,6 +384,7 @@ class ResizePanel(parentDisposable: Disposable) : JBPanel<ResizePanel>(), Dispos
         cutoutOverlay = baselineConfig.cutoutOverlay ?: FrameworkOverlay.CUTOUT_NONE,
         deviceOverlay = baselineConfig.deviceOverlay,
         uiMode = baselineConfig.uiMode ?: UiMode.NORMAL,
+        nightMode = baselineConfig.nightMode,
         theme = baselineConfig.theme,
       )
   }
@@ -387,11 +396,19 @@ class ResizePanel(parentDisposable: Disposable) : JBPanel<ResizePanel>(), Dispos
   }
 
   /**
-   * Applies the current resize overrides (effective device, dimensions, UI mode, overlays, and theme) to [targetConfiguration] if the
-   * preview has been resized.
+   * Applies the current resize overrides (effective device, dimensions, UI mode, night mode, overlays, and theme) to [targetConfiguration]
+   * if the preview has been resized.
    */
   @VisibleForTesting
   fun applyToConfiguration(targetConfiguration: Configuration) {
+    applyToConfiguration(targetConfiguration, currentFocusedPreviewElement)
+  }
+
+  /**
+   * Applies the current resize overrides to [targetConfiguration], the configuration of [previewElement]. The night mode is computed for
+   * [previewElement] rather than copied, since its `uiMode` may have been edited since the preview was resized.
+   */
+  private fun applyToConfiguration(targetConfiguration: Configuration, previewElement: PsiComposePreviewElementInstance?) {
     if (!hasBeenResized) return
     val config = currentConfiguration ?: return
     if (targetConfiguration === config) return
@@ -403,6 +420,7 @@ class ResizePanel(parentDisposable: Disposable) : JBPanel<ResizePanel>(), Dispos
     targetConfiguration.setEffectiveDevice(device, deviceState)
     targetConfiguration.deviceOverlay = config.deviceOverlay
     targetConfiguration.uiMode = config.uiMode
+    resizedNightMode(config.uiMode, previewElement)?.let { targetConfiguration.nightMode = it }
     targetConfiguration.setTheme(config.theme)
     targetConfiguration.finishBulkEditing()
   }
@@ -421,6 +439,7 @@ class ResizePanel(parentDisposable: Disposable) : JBPanel<ResizePanel>(), Dispos
       config.cutoutOverlay = FrameworkOverlay.CUTOUT_NONE
       config.setEffectiveDevice(selectedItem, selectedItem.defaultState)
       config.uiMode = getUiModeForDevice(selectedItem)
+      resizedNightMode(config.uiMode)?.let { config.nightMode = it }
       config.setTheme(null)
       config.updated(ConfigurationListener.CFG_DEVICE)
       config.finishBulkEditing()
@@ -486,6 +505,7 @@ class ResizePanel(parentDisposable: Disposable) : JBPanel<ResizePanel>(), Dispos
             cutoutOverlay = newConfiguration.cutoutOverlay ?: FrameworkOverlay.CUTOUT_NONE,
             deviceOverlay = newConfiguration.deviceOverlay,
             uiMode = newConfiguration.uiMode ?: UiMode.NORMAL,
+            nightMode = newConfiguration.nightMode,
             theme = newConfiguration.theme,
           )
       }
@@ -541,6 +561,26 @@ class ResizePanel(parentDisposable: Disposable) : JBPanel<ResizePanel>(), Dispos
       dimensionInputsAction.updateTextFieldsFromConfiguration()
     }
     super.setVisible(isVisible)
+  }
+
+  /**
+   * Returns the night mode of [previewElement] resized to a device with the UI mode type [uiModeType], or null to keep the current one.
+   *
+   * Like `PreviewConfiguration.applyTo`, a preview whose `uiMode` sets no night bits is rendered at night on a TV (see
+   * [getDefaultNightMode]), and with the night mode of the original preview on other devices. If the original preview is only at night
+   * because it is on a TV, other devices are rendered with the light theme.
+   */
+  private fun resizedNightMode(
+    uiModeType: UiMode,
+    previewElement: PsiComposePreviewElementInstance? = currentFocusedPreviewElement,
+  ): NightMode? {
+    val previewUiMode = previewElement?.configuration?.uiMode ?: UNSET_UI_MODE_VALUE
+    if (hasNightBits(previewUiMode)) return null
+    getDefaultNightMode(uiModeType, previewUiMode)?.let {
+      return it
+    }
+    val baseline = baselineSnapshot ?: return null
+    return if (getDefaultNightMode(baseline.uiMode, previewUiMode) != null) NightMode.NOTNIGHT else baseline.nightMode
   }
 
   @TestOnly

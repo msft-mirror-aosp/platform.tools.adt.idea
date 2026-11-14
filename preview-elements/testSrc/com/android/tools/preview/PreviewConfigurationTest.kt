@@ -224,6 +224,51 @@ class PreviewConfigurationTest {
   }
 
   @Test
+  fun testTvDevicesUseNightModeByDefault() {
+    val deviceTv = createDevice(tagId = "android-tv")
+    val devicePhone = createDevice(tagId = null)
+    fun applied(uiMode: Int, device: Device): Configuration =
+      Configuration.create(TestConfigurationSettingsImpl(), FolderConfiguration.createDefault()).also { configuration ->
+        PreviewConfiguration.cleanAndGet(uiMode = uiMode, device = device.id)
+          .applyConfigurationForTest(configuration, { null }, { listOf(device) }, { device })
+      }
+
+    applied(UNSET_UI_MODE_VALUE, deviceTv).let {
+      assertThat(it.uiMode).isEqualTo(UiMode.TELEVISION)
+      assertThat(it.nightMode).isEqualTo(NightMode.NIGHT)
+      assertThat(it.uiModeFlagValue).isEqualTo(UiModeState.UI_MODE_TYPE_TELEVISION or UiModeState.UI_MODE_NIGHT_YES)
+    }
+    // The TELEVISION type without night bits gets the TV default, also on a device that isn't a TV.
+    assertThat(applied(UiModeState.UI_MODE_TYPE_TELEVISION, deviceTv).nightMode).isEqualTo(NightMode.NIGHT)
+    assertThat(applied(UiModeState.UI_MODE_TYPE_TELEVISION, devicePhone).nightMode).isEqualTo(NightMode.NIGHT)
+    // Explicit night bits win.
+    applied(UiModeState.UI_MODE_NIGHT_NO, deviceTv).let {
+      assertThat(it.uiMode).isEqualTo(UiMode.TELEVISION)
+      assertThat(it.nightMode).isEqualTo(NightMode.NOTNIGHT)
+      assertThat(it.uiModeFlagValue).isEqualTo(UiModeState.UI_MODE_TYPE_TELEVISION or UiModeState.UI_MODE_NIGHT_NO)
+    }
+    applied(UiModeState.UI_MODE_TYPE_TELEVISION or UiModeState.UI_MODE_NIGHT_NO, devicePhone).let {
+      assertThat(it.uiMode).isEqualTo(UiMode.TELEVISION)
+      assertThat(it.nightMode).isEqualTo(NightMode.NOTNIGHT)
+    }
+    // Other UI mode types are unchanged, also on a TV device.
+    assertThat(applied(UiModeState.UI_MODE_TYPE_NORMAL, deviceTv).nightMode).isEqualTo(NightMode.NOTNIGHT)
+    assertThat(applied(UNSET_UI_MODE_VALUE, devicePhone).nightMode).isEqualTo(NightMode.NOTNIGHT)
+  }
+
+  @Test
+  fun testDefaultNightMode() {
+    assertThat(getDefaultNightMode(UiMode.TELEVISION, UNSET_UI_MODE_VALUE)).isEqualTo(NightMode.NIGHT)
+    assertThat(getDefaultNightMode(UiMode.TELEVISION, UiModeState.UI_MODE_TYPE_TELEVISION)).isEqualTo(NightMode.NIGHT)
+    assertThat(getDefaultNightMode(UiMode.TELEVISION, UiModeState.UI_MODE_NIGHT_NO)).isNull()
+    assertThat(getDefaultNightMode(UiMode.TELEVISION, UiModeState.UI_MODE_NIGHT_YES)).isNull()
+    assertThat(getDefaultNightMode(UiMode.NORMAL, UNSET_UI_MODE_VALUE)).isNull()
+    assertThat(getDefaultNightMode(null, UNSET_UI_MODE_VALUE)).isNull()
+    assertThat(hasNightBits(UiModeState.UI_MODE_NIGHT_YES or UiModeState.UI_MODE_TYPE_TELEVISION)).isTrue()
+    assertThat(hasNightBits(UiModeState.UI_MODE_TYPE_TELEVISION)).isFalse()
+  }
+
+  @Test
   // Regression test for b/338656388
   fun testWatchUiModeOverridesDeviceTagId() {
     val devicePhone = createDevice(tagId = null)
