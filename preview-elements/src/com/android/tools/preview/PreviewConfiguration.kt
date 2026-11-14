@@ -217,7 +217,9 @@ private fun PreviewConfiguration.applyTo(
 
   if (uiMode != UNSET_UI_MODE_VALUE || device == null) {
     renderConfiguration.uiModeFlagValue = uiMode
-  } else {
+  }
+  if (device != null && (uiMode and Configuration.UI_MODE_TYPE_MASK) == 0) {
+    // A uiMode without type bits (unset, or night only like UI_MODE_NIGHT_YES) keeps the UI mode type of the device.
     renderConfiguration.uiMode = getUiModeForDevice(device)
   }
 
