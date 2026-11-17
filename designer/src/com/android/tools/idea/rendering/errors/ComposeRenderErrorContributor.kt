@@ -175,6 +175,16 @@ object ComposeRenderErrorContributor {
               .addExceptionMessage(linkManager, throwable)
           },
         )
+      ComposeRenderErrorType.UNSUPPORTED_SYSTEM_SERVICE ->
+        IssuePresentation(
+          severity = HighlightSeverity.ERROR,
+          htmlContent = { linkManager, throwable ->
+            HtmlBuilder()
+              .add(ComposeRenderErrors.UNSUPPORTED_SERVICE_HINT.trimIndent().replace('\n', ' '))
+              .newlineIfNecessary()
+              .addExceptionMessage(linkManager, throwable)
+          },
+        )
       ComposeRenderErrorType.VIEW_MODEL_INSTANTIATION ->
         IssuePresentation(
           severity = HighlightSeverity.ERROR,

@@ -471,6 +471,22 @@ class ComposeRenderErrorContributorTest {
   }
 
   @Test
+  fun `unsupported system service is reported with a hint`() {
+    val throwable = AssertionError("Unsupported Service: location")
+    // Previews are invoked with reflection, so the error usually comes wrapped in an InvocationTargetException.
+    val wrapped = InvocationTargetException(throwable)
+    val logger = RenderLogger(androidProjectRule.project).apply { error(ILayoutLog.TAG_INFLATE, "Error", wrapped, null, null) }
+
+    assertTrue(isHandledByComposeContributor(throwable))
+    assertTrue(isHandledByComposeContributor(wrapped))
+    val issues = reportComposeErrors(logger, linkManager, nopLinkHandler)
+    assertEquals(1, issues.size)
+    assertEquals(HighlightSeverity.ERROR, issues[0].severity)
+    assertEquals("System service 'location' is not available in Preview", issues[0].summary)
+    assertTrue(issues[0].htmlContent, issues[0].htmlContent.contains("LocalInspectionMode.current"))
+  }
+
+  @Test
   fun `compose preview timeout exception`() {
     val throwable =
       createExceptionFromDesc(

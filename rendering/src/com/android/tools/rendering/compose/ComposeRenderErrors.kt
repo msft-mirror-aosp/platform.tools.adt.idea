@@ -66,6 +66,18 @@ object ComposeRenderErrors {
       """
 
   /**
+   * Prefix of the message of the [AssertionError] thrown by layoutlib's `BridgeContext.getSystemService` for services it doesn't provide.
+   */
+  const val UNSUPPORTED_SERVICE_PREFIX = "Unsupported Service: "
+
+  const val UNSUPPORTED_SERVICE_HINT =
+    """
+      Previews are rendered by layoutlib, which doesn't provide this system service. Avoid calling it
+      while previewing, e.g. by checking LocalInspectionMode.current, or pass the data it provides
+      (or a fake of the service) to the Composable as a parameter.
+      """
+
+  /**
    * Unwraps [InvocationTargetException] recursively to get the original root cause of a reflection-based failure. This is necessary because
    * Compose Previews are invoked via reflection, and if they fail, the underlying reason for the failure is wrapped in an
    * [InvocationTargetException].
@@ -210,6 +222,15 @@ enum class ComposeRenderErrorType(
     },
     summary = { "Failed to instantiate Composition Local" },
     hint = ComposeRenderErrors.COMPOSITION_LOCAL_NOT_FOUND_HINT,
+  ),
+  /** The [AssertionError] layoutlib's `BridgeContext.getSystemService` throws for a system service it doesn't provide. */
+  UNSUPPORTED_SYSTEM_SERVICE(
+    predicate = { t -> t is AssertionError && t.message?.startsWith(ComposeRenderErrors.UNSUPPORTED_SERVICE_PREFIX) == true },
+    summary = { t ->
+      val service = t.message!!.removePrefix(ComposeRenderErrors.UNSUPPORTED_SERVICE_PREFIX)
+      "System service '$service' is not available in Preview"
+    },
+    hint = ComposeRenderErrors.UNSUPPORTED_SERVICE_HINT,
   ),
   /**
    * A failure when instantiating a ViewModel. This is used to detect when a @Preview fails to render because a ViewModel is being used.

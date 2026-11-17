@@ -163,4 +163,16 @@ class ComposeRenderErrorsTest {
     assertThat(ComposeRenderErrors.match(unknown)).isNull()
     assertThat(ComposeRenderErrors.isHandled(unknown)).isFalse()
   }
+
+  @Test
+  fun testUnsupportedSystemService() {
+    val unsupported = AssertionError("Unsupported Service: location")
+
+    val match = ComposeRenderErrors.match(InvocationTargetException(unsupported))
+
+    assertThat(match?.type).isEqualTo(ComposeRenderErrorType.UNSUPPORTED_SYSTEM_SERVICE)
+    assertThat(match?.summary).isEqualTo("System service 'location' is not available in Preview")
+    assertThat(match?.hint).isEqualTo(ComposeRenderErrors.UNSUPPORTED_SERVICE_HINT)
+    assertThat(ComposeRenderErrors.match(AssertionError("Something else"))).isNull()
+  }
 }
