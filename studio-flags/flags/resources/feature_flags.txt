@@ -43,7 +43,6 @@ device.manager.ai.glasses.pairing.details.enabled=COMPLETE:2026
 device.manager.ai.glasses.pairing.reconciliation.enabled=COMPLETE:2026
 device.manager.ai.glasses.phone.emulator.pairing.wizard.enabled=COMPLETE:2026
 device.manager.desktop.preview.avd.enabled=PREVIEW
-device.manager.emulator.aehd.to.whpx.conversion=COMPLETE:2026
 device.manager.emulator.preview.enabled=PREVIEW
 device.manager.emulator.preview.required=PREVIEW
 device.manager.xr.device.support.enabled=COMPLETE:2025

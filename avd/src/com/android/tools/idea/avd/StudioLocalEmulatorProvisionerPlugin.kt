@@ -64,7 +64,6 @@ import com.android.tools.idea.avdmanager.AccelerationErrorSolution
 import com.android.tools.idea.avdmanager.AvdManagerConnection
 import com.android.tools.idea.avdmanager.RunningAvdTracker
 import com.android.tools.idea.avdmanager.checkAcceleration
-import com.android.tools.idea.avdmanager.logHypervisorMigrationEvent
 import com.android.tools.idea.deviceprovisioner.ActivatableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.DeletableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.DuplicatableDeviceHandle
@@ -78,7 +77,6 @@ import com.android.tools.idea.sdk.AndroidSdks
 import com.android.tools.idea.sdk.SdkDownloadState
 import com.android.tools.idea.sdk.SdkDownloadTracker
 import com.android.tools.idea.sdk.wizard.SdkQuickfixUtils
-import com.google.wireless.android.sdk.stats.EmulatorWindowsHypervisorMigrationEvent
 import com.google.wireless.android.sdk.stats.GlassesPairingEvent
 import com.intellij.icons.AllIcons
 import com.intellij.ide.actions.RevealFileAction
@@ -119,10 +117,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -171,8 +169,8 @@ class StudioLocalEmulatorProvisionerPlugin(
   }
 
   private val notificationBanners: StateFlow<List<EditorNotificationPanel>> =
-    combine(devices, accelerationError, dismissedErrors) { deviceList, accelError, dismissed ->
-        if (deviceList.isEmpty() || accelError == AccelerationErrorCode.ALREADY_INSTALLED || dismissed.contains(accelError)) emptyList()
+    combine(devices.map { it.isNotEmpty() }.distinctUntilChanged(), accelerationError) { hasDevices, accelError ->
+        if (!hasDevices || accelError == AccelerationErrorCode.ALREADY_INSTALLED) emptyList()
         else listOf(EmulatorCheckResultBanner(accelError))
       }
       .stateIn(scope, SharingStarted.Eagerly, emptyList())
@@ -197,28 +195,14 @@ class StudioLocalEmulatorProvisionerPlugin(
     scope.launch(Dispatchers.Default) { accelerationError.value = checkAcceleration(AndroidSdks.getInstance().tryToChooseSdkHandler()) }
   }
 
-  private inner class EmulatorCheckResultBanner(accelError: AccelerationErrorCode) :
-    EditorNotificationPanel(if (accelError.isInfo()) Status.Info else Status.Error) {
+  private inner class EmulatorCheckResultBanner(accelError: AccelerationErrorCode) : EditorNotificationPanel(Status.Error) {
     init {
       text = "<html>" + accelError.problem + "</html>"
-      icon(if (accelError.isInfo()) StudioIcons.Common.INFO else StudioIcons.Common.ERROR)
+      icon(StudioIcons.Common.ERROR)
       createActionLabel(accelError.solution.description) {
         AccelerationErrorSolution.getActionForFix(accelError, project, { refreshAccelerationCheck() }, null).run()
       }
-      if (accelError == AccelerationErrorCode.WHPX_RECOMMENDED) {
-        logHypervisorMigrationEvent(EmulatorWindowsHypervisorMigrationEvent.Action.BANNER_SHOW)
-      }
-      if (accelError.isInfo()) {
-        setCloseAction {
-          isVisible = false
-          dismissedErrors.update { it + accelError }
-        }
-      }
     }
-  }
-
-  companion object {
-    private val dismissedErrors = MutableStateFlow<Set<AccelerationErrorCode>>(emptySet())
   }
 }
 

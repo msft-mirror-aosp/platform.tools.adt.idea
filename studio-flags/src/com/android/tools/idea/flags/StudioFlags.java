@@ -1791,13 +1791,6 @@ public final class StudioFlags {
     DEVICE_MANAGER, "desktop.preview.avd.enabled", "Enable Desktop (Preview) device profile",
     "Enables using the 'Desktop (Preview)' device profile in AVD creation");
 
-  public static final Flag<Boolean> EMULATOR_AEHD_TO_WHPX_CONVERSION = new BooleanFlag(
-    DEVICE_MANAGER,
-    "emulator.aehd.to.whpx.conversion",
-    "Emulator AEHD to WHPX Conversion",
-    "Migreate emulator AEHD users to use WHPX instead."
-  );
-
   public static final Flag<Boolean> AI_GLASSES_NESTED_DEVICE_VIEW_ENABLED = new BooleanFlag(
     DEVICE_MANAGER,
     "ai.glasses.nested.device.view.enabled",

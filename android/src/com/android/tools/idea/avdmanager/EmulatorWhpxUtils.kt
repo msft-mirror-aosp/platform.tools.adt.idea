@@ -19,11 +19,8 @@ package com.android.tools.idea.avdmanager
 
 import com.android.sdklib.internal.avd.getEmulatorPackage
 import com.android.sdklib.repository.AndroidSdkHandler
-import com.android.tools.analytics.UsageTracker
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.progress.StudioLoggerProgressIndicator
-import com.google.wireless.android.sdk.stats.AndroidStudioEvent
-import com.google.wireless.android.sdk.stats.EmulatorWindowsHypervisorMigrationEvent
 import com.intellij.execution.ExecutionException
 import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.execution.process.CapturingAnsiEscapesAwareProcessHandler
@@ -34,8 +31,6 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.util.io.FileUtilRt
-
-const val WHPX_ENABLE_PENDING_RESTART = "whpx_enable_pending_restart"
 
 /** Represents the result of a Windows Hypervisor Platform (WHPX) configuration operation. */
 sealed class WhpxResult(val description: String) {
@@ -112,20 +107,11 @@ fun balloonNotifyReboot(prompt: String, project: Project? = null) {
   notification.notify(project)
 }
 
-fun showWhpxUpdateDialog(project: Project?, fromAehd: Boolean): Boolean {
-  val dialog = WhpxUpdateDialog(project, fromAehd)
-  if (fromAehd) logHypervisorMigrationEvent(EmulatorWindowsHypervisorMigrationEvent.Action.WHPX_UPDATE_DIALOG_SHOW)
+fun showWhpxUpdateDialog(project: Project?): Boolean {
+  val dialog = WhpxUpdateDialog(project)
   dialog.show()
 
   return dialog.isOperationSuccessful
-}
-
-fun logHypervisorMigrationEvent(action: EmulatorWindowsHypervisorMigrationEvent.Action) {
-  UsageTracker.log(
-    AndroidStudioEvent.newBuilder()
-      .setKind(AndroidStudioEvent.EventKind.EMULATOR_WINDOWS_HYPERVISOR_MIGRATION_EVENT)
-      .setEmulatorWindowsHypervisorMigrationEvent(EmulatorWindowsHypervisorMigrationEvent.newBuilder().setAction(action))
-  )
 }
 
 private object EmulatorWhpxUtil

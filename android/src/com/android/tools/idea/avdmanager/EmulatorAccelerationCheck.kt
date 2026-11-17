@@ -25,15 +25,20 @@ import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.memorysettings.MemorySettingsUtil
 import com.android.tools.idea.progress.StudioLoggerProgressIndicator
+import com.android.utils.OperatingSystem
 import com.intellij.execution.ExecutionException
 import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.execution.process.CapturingAnsiEscapesAwareProcessHandler
-import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.diagnostic.logger
-import com.intellij.openapi.util.SystemInfo
 
 /** Run "emulator -accel-check" to check the status for emulator acceleration on this machine. Return a [AccelerationErrorCode]. */
-fun checkAcceleration(sdk: AndroidSdkHandler): AccelerationErrorCode {
+fun checkAcceleration(sdk: AndroidSdkHandler): AccelerationErrorCode =
+  checkAcceleration(sdk) { CapturingAnsiEscapesAwareProcessHandler(it).runProcess().exitCode }
+
+internal fun checkAcceleration(
+  sdk: AndroidSdkHandler,
+  runCommand: (GeneralCommandLine) -> Int,
+): AccelerationErrorCode {
   val emulator = sdk.getEmulatorPackage(progressIndicator, StudioFlags.EMULATOR_PREVIEW_ENABLED.get())
   val emulatorBinary = emulator?.emulatorBinary ?: return AccelerationErrorCode.NO_EMULATOR_INSTALLED
   if (emulator.version < MINIMUM_EMULATOR_VERSION) return AccelerationErrorCode.EMULATOR_UPDATE_REQUIRED
@@ -54,7 +59,7 @@ fun checkAcceleration(sdk: AndroidSdkHandler): AccelerationErrorCode {
     commandLine.addParameter("-accel-check")
   }
   try {
-    val exitCode = CapturingAnsiEscapesAwareProcessHandler(commandLine).runProcess().exitCode
+    val exitCode = runCommand(commandLine)
     if (exitCode != 0) {
       return AccelerationErrorCode.fromExitCode(exitCode)
     }
@@ -62,39 +67,39 @@ fun checkAcceleration(sdk: AndroidSdkHandler): AccelerationErrorCode {
     logger<EmulatorAccelerationChecks>().warn(e)
     return AccelerationErrorCode.UNKNOWN_ERROR
   }
-  if (!sdk.hasPlatformToolsForQemu2Installed()) {
-    return AccelerationErrorCode.PLATFORM_TOOLS_UPDATE_ADVISED
-  }
-  if (!sdk.hasSystemImagesForQemu2Installed()) {
-    return AccelerationErrorCode.SYSTEM_IMAGE_UPDATE_ADVISED
-  }
 
-  // Run emulator-check with hyper-V parameter for the purpose of WHPX enabling
-  if (StudioFlags.EMULATOR_AEHD_TO_WHPX_CONVERSION.get() && SystemInfo.isWindows) {
+  // Run emulator-check with hyper-v parameter to verify WHPX is active on Windows (e.g. when an
+  // older emulator still reports exit code 0 for AEHD). Run before advisory update checks so
+  // non-blocking update advisories cannot bypass mandatory WHPX enforcement.
+  if (OperatingSystem.isWindows()) {
     val commandLineHv = GeneralCommandLine()
     if (checkBinary == null) return AccelerationErrorCode.EMULATOR_UPDATE_REQUIRED
     commandLineHv.exePath = checkBinary.toString()
     commandLineHv.addParameter("hyper-v")
 
     try {
-      val exitCode = CapturingAnsiEscapesAwareProcessHandler(commandLineHv).runProcess().exitCode
+      val exitCode = runCommand(commandLineHv)
       logger<EmulatorAccelerationChecks>().info("Command \"emulator-check hyper-v\" returned " + exitCode)
-      val pendingRestart = PropertiesComponent.getInstance().getBoolean(WHPX_ENABLE_PENDING_RESTART, false)
-      logger<EmulatorAccelerationChecks>().info("Property Read: " + WHPX_ENABLE_PENDING_RESTART + " is " + pendingRestart)
       /*
-       * "emulator-check.exe hyper-v" returns 2 when hyper-V is up and running.
-       * Combining the result from "emulator-check.exe accel", this means WHPX is installed and usable.
-       * Otherwise, it means AEHD is up and running.
+       * "emulator-check.exe hyper-v" returns 2 when Hyper-V is up and running.
+       * Combined with exit code 0 from "emulator-check.exe accel", exit code 2 means WHPX is
+       * installed and usable; otherwise a deprecated hypervisor (such as AEHD) is running instead
+       * of WHPX.
        */
-      if (exitCode != 2 && !pendingRestart) {
-        return AccelerationErrorCode.WHPX_RECOMMENDED
-      } else if (exitCode == 2) {
-        PropertiesComponent.getInstance().setValue(WHPX_ENABLE_PENDING_RESTART, false)
+      if (exitCode != 2) {
+        return AccelerationErrorCode.ACCELERATION_NOT_INSTALLED_WIN
       }
     } catch (e: ExecutionException) {
       logger<EmulatorAccelerationChecks>().warn(e)
       return AccelerationErrorCode.UNKNOWN_ERROR
     }
+  }
+
+  if (!sdk.hasPlatformToolsForQemu2Installed()) {
+    return AccelerationErrorCode.PLATFORM_TOOLS_UPDATE_ADVISED
+  }
+  if (!sdk.hasSystemImagesForQemu2Installed()) {
+    return AccelerationErrorCode.SYSTEM_IMAGE_UPDATE_ADVISED
   }
 
   return AccelerationErrorCode.ALREADY_INSTALLED

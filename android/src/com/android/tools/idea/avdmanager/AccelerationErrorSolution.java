@@ -92,8 +92,7 @@ public class AccelerationErrorSolution {
     UPDATE_SYSTEM_IMAGES("Update System Images"),
     INSTALL_KVM("Install KVM"),
     TURNOFF_HYPER_V("Turn off Hyper-V"),
-    ENABLE_WHPX("Enable"),
-    UPDATE_WHPX("Update");
+    ENABLE_WHPX("Enable");
 
     private final String myDescription;
 
@@ -239,10 +238,9 @@ public class AccelerationErrorSolution {
           }
         };
       case ENABLE_WHPX:
-      case UPDATE_WHPX:
         return () -> {
           try {
-            myChangesMade = showWhpxUpdateDialog(myProject, myError.getSolution() == SolutionCode.UPDATE_WHPX);
+            myChangesMade = showWhpxUpdateDialog(myProject);
           }
           finally {
             reportBack();

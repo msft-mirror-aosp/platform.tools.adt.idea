@@ -28,7 +28,6 @@ import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.Soluti
 import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.UPDATE_EMULATOR;
 import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.UPDATE_PLATFORM_TOOLS;
 import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.UPDATE_SYSTEM_IMAGES;
-import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.UPDATE_WHPX;
 import static com.android.tools.idea.avdmanager.EmulatorAccelerationCheck.MINIMUM_EMULATOR_VERSION;
 
 import com.android.SdkConstants;
@@ -63,7 +62,6 @@ public enum AccelerationErrorCode {
   DEV_OBSOLETE_LINUX(14, "KVM module is too old.", NONE, "Upgrade your kernel."),
   DEV_OBSOLETE_WIN(14, "Virtual machine acceleration driver is deprecated. Windows Hypervisor Platform is not enabled.", ENABLE_WHPX, "Enable Windows Hypervisor Platform."),
   HYPER_V_ENABLED(15, "Android Emulator is incompatible with Hyper-V.", TURNOFF_HYPER_V, SOLUTION_TURN_OFF_HYPER_V),
-  WHPX_RECOMMENDED(16, "Update to Windows Hypervisor Platform by Jan 1, 2027 to continue using the emulator", UPDATE_WHPX, "Enable Windows Hypervisor Platform."),
   EMULATOR_ERROR(138, "Accelerator Detection Problem.", NONE, "Please file a bug against Android Studio."),
   UNKNOWN_ERROR(-1, "Unknown Error", NONE, "Please file a bug against Android Studio."),
   NO_EMULATOR_INSTALLED(-2, "No emulator installed", DOWNLOAD_EMULATOR, "Please download the emulator."),
@@ -106,10 +104,6 @@ public enum AccelerationErrorCode {
 
   public String getSolutionMessage() {
     return mySolutionMessage;
-  }
-
-  public boolean isInfo() {
-    return this == WHPX_RECOMMENDED;
   }
 
   public static AccelerationErrorCode fromExitCode(int code) {
