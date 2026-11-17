@@ -379,9 +379,14 @@ constructor(
       throw DeviceActionException("${code.problem}\n\n${code.solutionMessage}\n")
     }
 
-    val result = showAccelerationErrorDialog(code, project)
-    if (result == Messages.CANCEL) {
-      throw DeviceActionCanceledException("Could not start AVD")
+    if (code.solution != SolutionCode.ENABLE_WHPX) {
+      // WhpxUpdateDialog already presents the full WHPX enablement prompt, Help link, and Cancel
+      // option; skip the generic OK/Cancel warning dialog to avoid showing two confirmation
+      // dialogs back-to-back.
+      val result = showAccelerationErrorDialog(code, project)
+      if (result == Messages.CANCEL) {
+        throw DeviceActionCanceledException("Could not start AVD")
+      }
     }
 
     tryFixingAccelerationError(project, code)
@@ -414,6 +419,11 @@ constructor(
     }
     if (!changeWasMade.await()) {
       throw DeviceActionCanceledException("Retry after fixing problem by hand")
+    }
+    if (code.solution == SolutionCode.ENABLE_WHPX) {
+      // Enabling WHPX requires a Windows restart before checkAcceleration() can succeed; cancel
+      // launch here so checkAvdPreLaunch's retry loop does not immediately reopen the dialog.
+      throw DeviceActionCanceledException("System restart required to complete enabling Windows Hypervisor Platform")
     }
   }
 

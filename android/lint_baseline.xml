@@ -312,28 +312,6 @@
     <issue
         id="WrongThread"
         message="Call must be from `@{Slow,WorkerThread}`, but the work passed to `invokeLater` is expected to run from `@UiThread`"
-        errorLine1="          promptAndReboot(prompt);"
-        errorLine2="          ~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/com/android/tools/idea/avdmanager/AccelerationErrorSolution.java"
-            line="328"
-            column="11"/>
-    </issue>
-
-    <issue
-        id="WrongThread"
-        message="Call must be from `@{Slow,WorkerThread}`, but context is allowing `@UiThread`"
-        errorLine1="    return wizard.showAndGet()"
-        errorLine2="                  ~~~~~~~~~~~~">
-        <location
-            file="src/com/android/tools/idea/sdk/wizard/AehdWizardService.kt"
-            line="38"
-            column="19"/>
-    </issue>
-
-    <issue
-        id="WrongThread"
-        message="Call must be from `@{Slow,WorkerThread}`, but the work passed to `invokeLater` is expected to run from `@UiThread`"
         errorLine1="            AndroidFindStyleApplicationsAction.doRefactoringForTag("
         errorLine2="                                               ^">
         <location

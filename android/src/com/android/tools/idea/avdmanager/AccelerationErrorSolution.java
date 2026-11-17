@@ -26,9 +26,7 @@ import com.android.sdklib.repository.targets.SystemImage;
 import com.android.tools.idea.flags.StudioFlags;
 import com.android.tools.idea.progress.StudioLoggerProgressIndicator;
 import com.android.tools.idea.sdk.AndroidSdks;
-import com.android.tools.idea.sdk.wizard.AehdWizardService;
 import com.android.tools.idea.sdk.wizard.SdkQuickfixUtils;
-import com.android.tools.idea.welcome.install.AehdSdkComponentTreeNode;
 import com.android.tools.idea.wizard.model.ModelWizardDialog;
 import com.google.common.collect.ImmutableList;
 import com.intellij.execution.ExecutionException;
@@ -37,7 +35,6 @@ import com.intellij.execution.process.CapturingAnsiEscapesAwareProcessHandler;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
@@ -45,7 +42,6 @@ import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.io.FileUtilRt;
 import java.util.Collection;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -84,8 +80,6 @@ public class AccelerationErrorSolution {
     "Hyper-V was successfully turned off. However a system restart is required for this to take effect.\n\n" +
     "Do you want to reboot now?\n";
 
-  private static final AtomicBoolean ourRebootRequestedAsync = new AtomicBoolean(false);
-
   /**
    * Solution to problems that we can fix from Android Studio.
    */
@@ -98,8 +92,6 @@ public class AccelerationErrorSolution {
     UPDATE_SYSTEM_IMAGES("Update System Images"),
     INSTALL_KVM("Install KVM"),
     TURNOFF_HYPER_V("Turn off Hyper-V"),
-    INSTALL_AEHD("Install AEHD"),
-    REINSTALL_AEHD("Reinstall AEHD"),
     ENABLE_WHPX("Enable"),
     UPDATE_WHPX("Update");
 
@@ -226,16 +218,6 @@ public class AccelerationErrorSolution {
             reportBack();
           }
         };
-      case INSTALL_AEHD:
-      case REINSTALL_AEHD:
-        return () -> {
-          try {
-            myChangesMade = AehdWizardService.getInstance().showAndGet(AehdSdkComponentTreeNode.InstallationIntention.INSTALL_WITH_UPDATES);
-          }
-          finally {
-            reportBack();
-          }
-        };
       case TURNOFF_HYPER_V:
         return () -> {
           try {
@@ -305,34 +287,6 @@ public class AccelerationErrorSolution {
       reboot.addParameters("/g", "/t", "10");  // shutdown & restart after a 10 sec delay
       reboot.setWorkDirectory(FileUtilRt.getTempDirectory());
       execute(reboot);
-    }
-  }
-
-  /**
-   * Async version of {@link #promptAndReboot(String)}, which uses {@link ModalityState} to determine when to prompt for the reboot.
-   * This is required when a reboot may be requested from multiple places during one wizard execution, and:
-   * - we don't want the prompt to appear before the wizard finishes
-   * - we don't want the prompt to appear several times
-   *
-   * If one reboot request is already queued, subsequent calls will be a no-op even when called with a different
-   * {@link ModalityState} or reboot message. Once a prompt is released to the user and the choice has been made,
-   * another call to this method will queue another reboot request.
-   *
-   * @param prompt the message to display to the user
-   * @param modality ModalityState which determines when the reboot prompt will actually appear
-   */
-  public static void promptAndRebootAsync(@NotNull String prompt, @NotNull ModalityState modality) {
-    if (ourRebootRequestedAsync.compareAndSet(false, true)) {
-      ApplicationManager.getApplication().invokeLater(() -> {
-        try {
-          promptAndReboot(prompt);
-        }
-        catch (ExecutionException e) {
-          LOG.warn("Automatic reboot attempt failed due to an exception", e);
-          Messages.showErrorDialog("Reboot attempt failed. Please reboot manually", "Automatic Reboot");
-        }
-        ourRebootRequestedAsync.set(false);
-      }, modality);
     }
   }
 

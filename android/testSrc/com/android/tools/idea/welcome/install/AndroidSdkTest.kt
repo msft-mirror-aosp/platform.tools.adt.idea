@@ -21,11 +21,9 @@ import com.android.prefs.AndroidLocationsSingleton
 import com.android.sdklib.internal.avd.EmulatorPackage
 import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.testutils.TestUtils
-import com.android.tools.idea.avdmanager.AccelerationErrorCode
 import com.android.tools.idea.flags.StudioFlags
 import com.android.utils.Environment
 import com.google.common.truth.Truth.assertThat
-import com.intellij.openapi.util.SystemInfo
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -80,15 +78,6 @@ class AndroidSdkTest {
     assertThat(sdk.requiredSdkPackages).contains(SdkConstants.FD_EMULATOR)
     assertThat(sdk.requiredSdkPackages).doesNotContain(EmulatorPackage.QEMU_NEXT_PACKAGE_PATH)
     assertThat(sdk.optionalSdkPackages).isEmpty()
-  }
-
-  @Test
-  fun `AEHD is only compatible with Windows`() {
-    if (SystemInfo.isWindows) {
-      assertThat(AehdSdkComponentTreeNode.InstallerInfo.checkInstallation()).isNotEqualTo(AccelerationErrorCode.AEHD_REQUIRES_WINDOWS)
-    } else {
-      assertThat(AehdSdkComponentTreeNode.InstallerInfo.checkInstallation()).isEqualTo(AccelerationErrorCode.AEHD_REQUIRES_WINDOWS)
-    }
   }
 
   private fun fakeEnvironment(osName: String, osArch: String) =

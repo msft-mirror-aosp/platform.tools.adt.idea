@@ -20,7 +20,6 @@ import com.android.repository.api.RemotePackage
 import com.android.repository.api.RepoManager
 import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.tools.idea.avdmanager.HardwareAccelerationCheck.isChromeOSAndIsNotHWAccelerated
-import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.observable.ObservableValue
 import com.android.tools.idea.observable.core.ObjectValueProperty
 import com.android.tools.idea.progress.StudioLoggerProgressIndicator
@@ -29,7 +28,6 @@ import com.android.tools.idea.sdk.StudioDownloader
 import com.android.tools.idea.sdk.StudioSettingsController
 import com.android.tools.idea.sdk.wizard.SdkQuickfixUtils
 import com.android.tools.idea.welcome.config.FirstRunWizardMode
-import com.android.tools.idea.welcome.install.AehdSdkComponentTreeNode
 import com.android.tools.idea.welcome.install.AndroidPlatformSdkComponentTreeNode
 import com.android.tools.idea.welcome.install.AndroidSdkComponentTreeNode
 import com.android.tools.idea.welcome.install.AndroidVirtualDeviceSdkComponentTreeNode
@@ -117,14 +115,6 @@ class FirstRunWizardModel(
 
     components.add(AndroidPlatformSdkComponentTreeNode.createSubtree(installUpdates))
 
-    if (!StudioFlags.EMULATOR_AEHD_TO_WHPX_CONVERSION.get()) {
-      val installationIntention =
-        if (installUpdates) AehdSdkComponentTreeNode.InstallationIntention.INSTALL_WITH_UPDATES
-        else AehdSdkComponentTreeNode.InstallationIntention.INSTALL_WITHOUT_UPDATES
-      if (mode === FirstRunWizardMode.NEW_INSTALL && AehdSdkComponentTreeNode.canRun()) {
-        components.add(AehdSdkComponentTreeNode(installationIntention))
-      }
-    }
     if (createAvd) {
       val avdSdkComponent = AndroidVirtualDeviceSdkComponentTreeNode(installUpdates)
       if (avdSdkComponent.isAvdCreationNeeded(localHandler)) {
