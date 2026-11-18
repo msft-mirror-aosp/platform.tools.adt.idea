@@ -56,6 +56,7 @@ public abstract class IdeInstallation<T extends Ide> implements AutoCloseable{
   private final String platformId;
 
   protected final LogFile ideaLog;
+  protected long ideaLogLaunchOffset = 0;
   protected final Path logsDir;
   protected final Path workDir;
   protected final Path studioDir;
@@ -321,11 +322,16 @@ public abstract class IdeInstallation<T extends Ide> implements AutoCloseable{
     getStderr().reset();
     pb.redirectOutput(getStdout().getPath().toFile());
     pb.redirectError(getStderr().getPath().toFile());
+    ideaLogLaunchOffset = Files.exists(ideaLog.getPath()) ? Files.size(ideaLog.getPath()) : 0;
     // We execute it and let the process instance go, as it reflects
     // the shell process, not the idea one.
     pb.start();
     // Now we attach to the real one from the logs
     return createAndAttach();
+  }
+
+  public long getIdeaLogLaunchOffset() {
+    return ideaLogLaunchOffset;
   }
 
   /**

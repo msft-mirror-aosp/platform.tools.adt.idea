@@ -58,4 +58,19 @@ public class StudioEvents {
           return new Pair<>(builder.build(), f.getName());
         }).sorted(Comparator.comparing(f -> f.getSecond())).map(e -> e.getFirst());
   }
+
+  /**
+   * Deletes all existing studio_stats event files so that subsequent queries only return events
+   * emitted after this call.
+   */
+  public void clear() throws IOException {
+    if (!Files.exists(studioEventsDir)) {
+      return;
+    }
+    try (Stream<Path> files = Files.list(studioEventsDir)) {
+      for (Path file : files.filter(Files::isRegularFile).toList()) {
+        Files.deleteIfExists(file);
+      }
+    }
+  }
 }

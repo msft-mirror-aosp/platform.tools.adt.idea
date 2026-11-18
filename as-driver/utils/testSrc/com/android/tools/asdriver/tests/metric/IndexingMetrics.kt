@@ -54,6 +54,17 @@ import kotlin.io.path.name
  * </ul>
  */
 class IndexingMetrics(private val indexingDiagnosticsDir: Path) {
+  /**
+   * Deletes all existing indexing diagnostic files so that subsequent metric collection only includes diagnostics generated after this
+   * call.
+   */
+  fun clear() {
+    if (!Files.exists(indexingDiagnosticsDir)) return
+    Files.walk(indexingDiagnosticsDir).use { stream ->
+      stream.filter { Files.isRegularFile(it) }.forEach { Files.deleteIfExists(it) }
+    }
+  }
+
   fun get(project: AndroidProject): List<IndexingMetric> {
     val indexDiagnosticDirectoryChildren = Files.list(indexingDiagnosticsDir).filter { it.toFile().isDirectory }.use { it.toList() }
 
