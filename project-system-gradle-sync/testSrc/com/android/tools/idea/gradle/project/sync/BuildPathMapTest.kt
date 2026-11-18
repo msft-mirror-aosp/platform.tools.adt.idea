@@ -119,7 +119,7 @@ class BuildPathMapTest {
         )
       )
 
-    val compositeBuildMap = buildCompositeBuildMap(controller, rootBuild, linkedSetOf(rootBuild, includedBuild))
+    val compositeBuildMap = buildCompositeBuildMap(controller, linkedSetOf(rootBuild, includedBuild))
 
     assertThat(compositeBuildMap.builds)
       .containsExactly(IdeBuildImpl(":", rootBuildDir), IdeBuildImpl(":included", includedBuildDir))
@@ -150,7 +150,7 @@ class BuildPathMapTest {
         )
       )
 
-    val compositeBuildMap = buildCompositeBuildMap(controller, rootBuild, linkedSetOf(rootBuild, includedBuild))
+    val compositeBuildMap = buildCompositeBuildMap(controller, linkedSetOf(rootBuild, includedBuild))
 
     assertThat(compositeBuildMap.builds)
       .containsExactly(IdeBuildImpl(":", symlinkRootDir), IdeBuildImpl(":included", symlinkIncludedDir))
@@ -245,7 +245,7 @@ class BuildPathMapTest {
         )
       )
 
-    val compositeBuildMap = buildCompositeBuildMap(controller, rootBuild, linkedSetOf(rootBuild, includedBuild))
+    val compositeBuildMap = buildCompositeBuildMap(controller, linkedSetOf(rootBuild, includedBuild))
     val syncErrors = mutableListOf<IdeAndroidSyncError>()
     AndroidExtraModelProviderWorker(
         controller = controller,
@@ -285,7 +285,7 @@ class BuildPathMapTest {
         )
       )
 
-    val compositeBuildMap = buildCompositeBuildMap(controller, rootBuild, linkedSetOf(rootBuild, includedBuild))
+    val compositeBuildMap = buildCompositeBuildMap(controller, linkedSetOf(rootBuild, includedBuild))
     val syncErrors = mutableListOf<IdeAndroidSyncError>()
     AndroidExtraModelProviderWorker(
         controller = controller,

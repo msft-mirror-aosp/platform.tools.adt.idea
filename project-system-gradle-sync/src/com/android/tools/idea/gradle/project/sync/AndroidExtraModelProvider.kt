@@ -26,7 +26,6 @@ import java.net.URLClassLoader
 import java.time.Instant
 import org.gradle.tooling.BuildAction
 import org.gradle.tooling.BuildController
-import org.gradle.tooling.model.build.BuildEnvironment
 import org.gradle.tooling.model.gradle.BasicGradleProject
 import org.gradle.tooling.model.gradle.GradleBuild
 import org.gradle.util.GradleVersion
@@ -51,20 +50,21 @@ class AndroidExtraModelProvider(private val syncOptions: SyncActionOptions, priv
     get() = _impl ?: AndroidExtraModelProviderImpl(syncOptions).also { _impl = it }
 
   override fun populateModels(controller: BuildController, buildModels: Collection<GradleBuild>, modelConsumer: GradleModelConsumer) {
-    if (!cachedModels.shouldRunLegacyModelProviders || cachedModels.hasSyncError()) {
+    if (!cachedModels.shouldRunLegacyModelProviders || cachedModels.hasSyncError() || buildModels.isEmpty()) {
       return
     }
     // Serve the models already fetched by the phased sync model providers from the cache instead of requesting them again.
     @Suppress("NAME_SHADOWING") val controller = controller.toCachingController(cachedModels)
     for (buildModel in buildModels) {
       impl.populateProjectModels(controller, buildModel.projects, modelConsumer)
-      impl.populateBuildModels(controller, buildModel, modelConsumer)
     }
+    // `buildModels` already contains the exact builds for this sync pass (on Gradle < 8.0, `buildSrc` is synced in a separate
+    // GradleBuildSrcProjectsResolver invocation). Pass them together directly rather than re-discovering nested builds from the root build,
+    // which misses `buildSrc` in resilient sync when the root build fails configuration and BuildEnvironment returns null.
+    impl.populateBuildModels(controller, buildModels, modelConsumer)
     cachedModels.clear()
   }
 }
-
-private class BuildModelsAndMap(val models: Set<GradleBuild>, val map: IdeCompositeBuildMapImpl)
 
 /**
  * The actual implementation of [AndroidExtraModelProvider], which does not require its properties to be [Transient] and allows initializers
@@ -72,51 +72,31 @@ private class BuildModelsAndMap(val models: Set<GradleBuild>, val map: IdeCompos
  */
 private class AndroidExtraModelProviderImpl(private val syncOptions: SyncActionOptions) {
 
-  private var buildModelsAndMap: BuildModelsAndMap? = null
-  private val seenBuildModels: MutableSet<GradleBuild> = mutableSetOf()
-
   private val syncCounters = SyncCounters()
 
-  fun populateBuildModels(controller: BuildController, buildModel: GradleBuild, consumer: GradleModelConsumer) {
+  fun populateBuildModels(controller: BuildController, buildModels: Collection<GradleBuild>, consumer: GradleModelConsumer) {
     if (!syncOptions.flags.studioFlagPhasedSyncEnabled) {
       recordCheckpointData(MeasurementCheckpoint.ANDROID_STARTED, syncOptions)
     }
-    // Flatten the platform's handling of included builds. We need all models together to resolve cross `includeBuild` dependencies
-    // correctly. This, unfortunately, makes assumptions about the order in which these methods are invoked. If broken it will be caught
-    // by any test attempting to sync a composite build.
-    val buildModelsAndMap =
-      this.buildModelsAndMap
-        ?: syncCounters.buildInfoPhase { buildModelsAndMap(buildModel, controller) }.also { this.buildModelsAndMap = it }
-
-    if (!seenBuildModels.add(buildModel)) {
-      error("Included build ${buildModel.buildIdentifier.rootDir} appears for the second time")
-    }
-    if (!buildModelsAndMap.models.contains(buildModel)) {
-      error("Unknown included build ${buildModel.buildIdentifier.rootDir} encountered")
-    }
-    if (buildModelsAndMap.models.size == seenBuildModels.size) {
-      AndroidExtraModelProviderWorker(
-          controller,
-          syncCounters,
-          syncOptions,
-          BuildInfo(
-            buildModelsAndMap.models.toList(),
-            // Consumers for different build models are all equal except they aggregate statistics to different targets. We cannot request
-            // all
-            // models we need until we have enough information to do it. In the case of a composite builds all model fetching time will be
-            // reported against the last included build.
-            buildModelsAndMap.map,
-            ModelConverter.populateModuleBuildDirs(controller),
-          ),
-          consumer,
-        )
-        .populateBuildModels()
-      // When legacy model providers run, this provider runs last (after all phased sync model providers), so ANDROID_FINISHED is recorded
-      // here instead of in PhasedSyncAdditionalModelProvider.
-      recordCheckpointData(MeasurementCheckpoint.ANDROID_FINISHED, syncOptions, syncCounters)
-      if (syncOptions.flags.studioDebugMode) {
-        populateDebugInfo(buildModel, consumer, this.javaClass)
-      }
+    // Resolve all builds together so cross `includeBuild` dependencies can be wired across the composite build.
+    val buildMap = syncCounters.buildInfoPhase { buildCompositeBuildMap(controller, buildModels) }
+    AndroidExtraModelProviderWorker(
+        controller,
+        syncCounters,
+        syncOptions,
+        BuildInfo(
+          buildModels.toList(),
+          buildMap,
+          ModelConverter.populateModuleBuildDirs(controller),
+        ),
+        consumer,
+      )
+      .populateBuildModels()
+    // When legacy model providers run, this provider runs last (after all phased sync model providers), so ANDROID_FINISHED is recorded
+    // here instead of in PhasedSyncAdditionalModelProvider.
+    recordCheckpointData(MeasurementCheckpoint.ANDROID_FINISHED, syncOptions, syncCounters)
+    if (syncOptions.flags.studioDebugMode) {
+      populateDebugInfo(buildModels.first(), consumer, this.javaClass)
     }
   }
 
@@ -174,68 +154,29 @@ fun populateDebugInfo(buildModel: GradleBuild, consumer: GradleModelConsumer, ja
   }
 }
 
-private fun buildModelsAndMap(buildModel: GradleBuild, controller: BuildController): BuildModelsAndMap {
-  val gradleSupportsBuildSrcAsCompositeMember = checkGradleVersionIsAtLeast(controller, buildModel, GradleVersion.version("8.0"))
-  val buildModels =
-    flattenDag(
-        root = buildModel,
-        getId = { it.buildIdentifier.rootDir },
-        getChildren = {
-          runCatching {
-              if (gradleSupportsBuildSrcAsCompositeMember) {
-                val builds = it.editableBuilds.all
-                if (builds.isEmpty()) {
-                  it.includedBuilds.all
-                } else {
-                  builds
-                }
-              } else {
-                it.includedBuilds.all
-              }
-            }
-            .getOrDefault(/* old Gradle? */ emptyList())
-        },
-      )
-      .toSet()
-  val buildMap = buildCompositeBuildMap(controller, buildModel, buildModels)
-  return BuildModelsAndMap(buildModels, buildMap)
-}
-
 internal fun buildCompositeBuildMap(
   controller: BuildController,
-  buildModel: GradleBuild,
-  buildModels: Set<GradleBuild>,
+  buildModels: Collection<GradleBuild>,
 ): IdeCompositeBuildMapImpl {
-  val gradleSupportsDirectTaskInvocationInComposites = checkGradleVersionIsAtLeast(controller, buildModel, GradleVersion.version("6.8"))
+  val rootBuild = buildModels.first()
+  val gradleSupportsDirectTaskInvocationInComposites = checkGradleVersionIsAtLeast(controller, buildModels, GradleVersion.version("6.8"))
   return IdeCompositeBuildMapImpl(
     builds =
-      (listOf(IdeBuildImpl(":", buildModel.buildIdentifier.rootDir)) +
+      (listOf(IdeBuildImpl(":", rootBuild.buildIdentifier.rootDir)) +
           buildBuildPathMap(controller, buildModels).entries.map { (buildPath, buildId) -> IdeBuildImpl(buildPath, buildId.asFile) })
         .distinct(),
     gradleSupportsDirectTaskInvocation = gradleSupportsDirectTaskInvocationInComposites,
   )
 }
 
-private fun checkGradleVersionIsAtLeast(controller: BuildController, buildModel: GradleBuild, version: GradleVersion): Boolean {
-  // BuildEnvironment is a built-in Gradle model that is always available for a build.
-  val buildEnvironment = controller.fetchRequiredModel(buildModel, BuildEnvironment::class.java) ?: return false
-  val parsedGradleVersion = GradleVersion.version(buildEnvironment.gradle.gradleVersion)
-  return parsedGradleVersion >= version
+private fun checkGradleVersionIsAtLeast(
+  controller: BuildController,
+  buildModels: Collection<GradleBuild>,
+  version: GradleVersion,
+): Boolean {
+  val gradleVersion = controller.fetchGradleVersion(buildModels) ?: return false
+  return GradleVersion.version(gradleVersion) >= version
 }
-
-private fun <T : Any> flattenDag(root: T, getId: (T) -> Any = { it }, getChildren: (T) -> List<T>): List<T> = sequence {
-  val seen = HashSet<Any>()
-  val queue = ArrayDeque(listOf(root))
-
-  while (queue.isNotEmpty()) {
-    val item = queue.removeFirst()
-    if (seen.add(getId(item))) {
-      queue.addAll(getChildren(item))
-      yield(item)
-    }
-  }
-}
-  .toList()
 
 private fun writeStatsToFile(directory: String, syncCounters: SyncCounters) {
   File(directory).resolve("${Instant.now().toEpochMilli()}_sync_stats").writeText(syncCounters.toString())
