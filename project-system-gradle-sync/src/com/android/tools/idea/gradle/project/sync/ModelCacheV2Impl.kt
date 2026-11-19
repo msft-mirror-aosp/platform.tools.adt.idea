@@ -151,6 +151,7 @@ fun modelCacheV2Impl(
   lenientModuleResolution: Boolean = false,
 ): ModelCache.V2 {
   val modelFactory = IdeModelFactoryV2(modelVersions)
+  val hasSourcesAndJavadoc = modelVersions[ModelFeature.HAS_SOURCES_LIST_AND_JAVADOC_IN_VARIANT_DEPENDENCIES]
   fun String.deduplicate() = internedModels.intern(this)
   fun List<String>.deduplicateStrings(): List<String> = this.map { it.deduplicate() }
   fun Map<String, String>.deduplicateStrings(): Map<String, String> = map { (k, v) -> k.deduplicate() to v.deduplicate() }.toMap()
@@ -688,25 +689,27 @@ fun modelCacheV2Impl(
 
     // The key can be either a v2 library key or a file path in case the library comes from the boot classpath
     val keyToIdentityMap = mutableMapOf<String, LibraryIdentity>()
-    data class LibraryWithDependencies(val library: Library, val dependencies: List<String>)
+    data class LibraryWithDependencies(val library: CachedAgpModels.Library, val dependencies: List<String>)
 
     fun populateProjectDependencies(
       libraries: List<LibraryWithDependencies>,
       seenDependencies: MutableMap<LibraryIdentity, List<String>>,
     ) {
       libraries.forEach { (library, dependencies) ->
-        val ideModel = modelFactory.moduleLibraryFrom(library, androidProjectPathResolver, buildPathMap)
-        if (ideModel == null)
+        val identity =
+          internedModels.internModuleLibraryV2(library) {
+            modelFactory.moduleLibraryFrom(library, androidProjectPathResolver, buildPathMap)
+          }
+        if (identity == null) {
           if (lenientModuleResolution) {
             return@forEach
           } else {
             error("Cannot find project dependency: ${library.projectInfo?.displayName}")
           }
-        val identity = LibraryIdentity.fromIdeModel(ideModel)
+        }
         keyToIdentityMap[library.key] = identity
         if (!seenDependencies.contains(identity)) {
           seenDependencies[identity] = dependencies
-          internedModels.internModuleLibrary(identity) { ideModel }
         }
       }
     }
@@ -788,7 +791,12 @@ fun modelCacheV2Impl(
           queue.addAll(item.dependencies.asReversed().asSequence().filter { !seenGraphItemLibraryKeys.contains(it.key) })
           val library = libraries[item.key]
           if (library != null) {
-            result.add(LibraryWithDependencies(library, item.dependencies.map { it.key }))
+            result.add(
+              LibraryWithDependencies(
+                internedModels.getOrCreateLibraryData(library, hasSourcesAndJavadoc),
+                item.dependencies.map { it.key },
+              )
+            )
           }
         }
       }
@@ -797,18 +805,21 @@ fun modelCacheV2Impl(
 
     fun List<Edge>.toFlatLibraryList(): List<LibraryWithDependencies> {
       val result = LinkedHashMap<String, MutableList<String>>()
-      forEach {
+      forEach { edge ->
+        val (from, to) = internedModels.getOrCreateEdge(edge)
         result
-          .computeIfAbsent(it.from) { mutableListOf() }
+          .computeIfAbsent(from) { mutableListOf() }
           .apply {
             // Self-dependencies are used to denote just the existence of a node.
-            if (it.from != it.to) {
-              add(it.to)
+            if (from != to) {
+              add(to)
             }
           }
       }
 
-      return result.map { LibraryWithDependencies(libraries[it.key]!!, it.value) }
+      return result.map {
+        LibraryWithDependencies(internedModels.getOrCreateLibraryData(libraries[it.key]!!, hasSourcesAndJavadoc), it.value)
+      }
     }
 
     fun populateAndroidLibraries(
@@ -820,7 +831,9 @@ fun modelCacheV2Impl(
         keyToIdentityMap[library.key] = identity
         if (!seenDependencies.contains(identity)) {
           seenDependencies[identity] = dependencies
-          internedModels.internAndroidLibraryV2(library) { modelFactory.androidLibraryFrom(library) { internedModels.intern(this) } }
+          internedModels.internAndroidLibraryV2(library) {
+            modelFactory.androidLibraryFrom(library) { internedModels.intern(this) }
+          }
         }
       }
     }
@@ -894,7 +907,10 @@ fun modelCacheV2Impl(
           is DependencyGraphCompat.GraphItemList -> dependencies.graphItems.toFlatLibraryList()
           is DependencyGraphCompat.FlatList ->
             dependencies.libraryKeys.map {
-              LibraryWithDependencies(libraries[it]!!, emptyList()) // There are no nested dependencies in the flat list model
+              LibraryWithDependencies(
+                internedModels.getOrCreateLibraryData(libraries[it]!!, hasSourcesAndJavadoc),
+                emptyList(),
+              ) // There are no nested dependencies in the flat list model
             }
           null -> emptyList()
         }

@@ -15,8 +15,6 @@
  */
 package com.android.tools.idea.gradle.project.sync
 
-import com.android.builder.model.v2.ide.Library
-import com.android.builder.model.v2.ide.ProjectInfo
 import com.android.ide.common.gradle.Component
 import com.android.ide.common.gradle.Version
 import com.android.tools.idea.gradle.model.IdeAndroidLibraryImpl
@@ -31,55 +29,54 @@ import org.gradle.api.attributes.java.TargetJvmEnvironment
 
 class IdeModelFactoryV2(private val modelVersions: ModelVersions) {
 
-  fun androidLibraryFrom(androidLibrary: Library, deduplicate: String.() -> String): IdeAndroidLibraryImpl {
+  internal fun androidLibraryFrom(androidLibrary: CachedAgpModels.Library, deduplicate: String.() -> String): IdeAndroidLibraryImpl {
     fun File.deduplicateFile(): File = File(path.deduplicate())
 
     val libraryInfo = androidLibrary.libraryInfo ?: error("libraryInfo missing for ${androidLibrary.key}")
-
     val androidLibraryData = androidLibrary.androidLibraryData ?: error("androidLibraryData missing for ${androidLibrary.key}")
 
     val artifactAddress = "${libraryInfo.group}:${libraryInfo.name}:${libraryInfo.version}@aar"
     return IdeAndroidLibraryImpl.create(
       artifactAddress = artifactAddress,
-      component = androidLibrary.getComponent(),
+      component = libraryInfo.toComponent(),
       name = "",
       folder = androidLibraryData.resFolder.parentFile.deduplicateFile(),
       artifact = androidLibrary.artifact ?: File(""),
       lintJar = androidLibrary.lintJar?.path,
-      srcJars = getSrcJars(androidLibrary).map { it.path },
-      docJar = getDocJar(androidLibrary)?.path,
-      manifest = androidLibraryData.manifest.path ?: "",
-      compileJarFiles = androidLibraryData.compileJarFiles.map { it.path },
-      runtimeJarFiles = androidLibraryData.runtimeJarFiles.map { it.path },
+      srcJars = androidLibrary.srcJars.map { it.path },
+      docJar = androidLibrary.docJar?.path,
+      manifest = androidLibraryData.manifest,
+      compileJarFiles = androidLibraryData.compileJarFiles,
+      runtimeJarFiles = androidLibraryData.runtimeJarFiles,
       resFolder = androidLibraryData.resFolder.path ?: "",
       resStaticLibrary = androidLibraryData.resStaticLibrary,
-      assetsFolder = androidLibraryData.assetsFolder.path ?: "",
-      jniFolder = androidLibraryData.jniFolder.path ?: "",
-      aidlFolder = androidLibraryData.aidlFolder.path ?: "",
-      renderscriptFolder = androidLibraryData.renderscriptFolder.path ?: "",
-      proguardRules = androidLibraryData.proguardRules.path ?: "",
-      externalAnnotations = androidLibraryData.externalAnnotations.path ?: "",
-      publicResources = androidLibraryData.publicResources.path ?: "",
-      symbolFile = androidLibraryData.symbolFile.path,
+      assetsFolder = androidLibraryData.assetsFolder,
+      jniFolder = androidLibraryData.jniFolder,
+      aidlFolder = androidLibraryData.aidlFolder,
+      renderscriptFolder = androidLibraryData.renderscriptFolder,
+      proguardRules = androidLibraryData.proguardRules,
+      externalAnnotations = androidLibraryData.externalAnnotations,
+      publicResources = androidLibraryData.publicResources,
+      symbolFile = androidLibraryData.symbolFile,
       deduplicate = deduplicate,
     )
   }
 
-  fun javaLibraryFrom(javaLibrary: Library): IdeJavaLibraryImpl {
+  internal fun javaLibraryFrom(javaLibrary: CachedAgpModels.Library): IdeJavaLibraryImpl {
     val libraryInfo = javaLibrary.libraryInfo ?: error("libraryInfo missing for ${javaLibrary.key}")
     val artifactAddress = "${libraryInfo.group}:${libraryInfo.name}:${libraryInfo.version}@jar"
     return IdeJavaLibraryImpl(
       artifactAddress = artifactAddress,
-      component = javaLibrary.getComponent(),
+      component = libraryInfo.toComponent(),
       name = "",
       artifact = javaLibrary.artifact!!,
-      srcJars = getSrcJars(javaLibrary),
-      docJar = getDocJar(javaLibrary),
+      srcJars = javaLibrary.srcJars,
+      docJar = javaLibrary.docJar,
     )
   }
 
-  fun moduleLibraryFrom(
-    library: Library,
+  internal fun moduleLibraryFrom(
+    library: CachedAgpModels.Library,
     androidProjectPathResolver: AndroidProjectPathResolver,
     buildPathMap: Map<String, BuildId>,
   ): IdeUnresolvedLibrary? {
@@ -92,8 +89,7 @@ class IdeModelFactoryV2(private val modelVersions: ModelVersions) {
       if (projectInfo.isKmpAndroidComponent()) {
         KmpAndroidArtifactRef
       } else if (projectInfo.isAndroidComponent()) {
-        val resolvedProjectPath: ResolvedAndroidProjectPath =
-          androidProjectPathResolver.resolve(buildId, projectInfo.projectPath) ?: return null
+        val resolvedProjectPath: ResolvedAndroidProjectPath = androidProjectPathResolver.resolve(buildId, projectPath) ?: return null
         val variantName = resolvedProjectPath.resolveVariantName(projectInfo, buildId)
         AndroidArtifactRef(variantName, projectInfo.isTestFixtures, resolvedProjectPath.lintJar)
       } else {
@@ -132,23 +128,11 @@ class IdeModelFactoryV2(private val modelVersions: ModelVersions) {
 
   // --------
 
-  private fun getSrcJars(library: Library): List<File> {
-    return if (modelVersions[ModelFeature.HAS_SOURCES_LIST_AND_JAVADOC_IN_VARIANT_DEPENDENCIES]) {
-      library.srcJars
-    } else {
-      listOf()
-    }
-  }
-
-  private fun getDocJar(library: Library): File? {
-    return library.takeIf { modelVersions[ModelFeature.HAS_SOURCES_LIST_AND_JAVADOC_IN_VARIANT_DEPENDENCIES] }?.docJar
-  }
-
-  private fun Map<String, BuildId>.buildPathToBuildId(projectInfo: ProjectInfo): BuildId {
+  private fun Map<String, BuildId>.buildPathToBuildId(projectInfo: CachedAgpModels.ProjectInfo): BuildId {
     val buildTreePath = projectInfo.buildTreePath
     val buildId =
       if (modelVersions[ModelFeature.USES_ABSOLUTE_GRADLE_BUILD_PATHS_IN_DEPENDENCY_MODEL]) {
-        this[projectInfo.buildTreePath]
+        this[buildTreePath]
       } else {
         // If there is no full support for Gradle build paths, we are looking only to match the last segment.
         // E.g. ":nested" matches ":includedBuild:nested".
@@ -157,7 +141,7 @@ class IdeModelFactoryV2(private val modelVersions: ModelVersions) {
     return buildId ?: error("Unknown build name: '${projectInfo.displayName}'. Known names $this")
   }
 
-  fun ResolvedAndroidProjectPath.resolveVariantName(projectInfo: ProjectInfo, buildId: BuildId): String {
+  internal fun ResolvedAndroidProjectPath.resolveVariantName(projectInfo: CachedAgpModels.ProjectInfo, buildId: BuildId): String {
     return this.androidVariantResolver.resolveVariant(
       buildType = projectInfo.buildType,
       productFlavors = { dimension ->
@@ -206,9 +190,9 @@ private data class NonAndroidAndroidArtifactRef(val artifactFile: File) : Artifa
  *
  * Temporarily, detect Android components by presence of a build type or a product flavor.
  */
-private fun ProjectInfo.isAndroidComponent(): Boolean = buildType != null || productFlavors.isNotEmpty()
+private fun CachedAgpModels.ProjectInfo.isAndroidComponent(): Boolean = buildType != null || productFlavors.isNotEmpty()
 
-private fun ProjectInfo.isKmpAndroidComponent(): Boolean {
+private fun CachedAgpModels.ProjectInfo.isKmpAndroidComponent(): Boolean {
   // return false if pure android library or kmp library using com.android.library plugin
   if (isAndroidComponent()) return false
   val platformType = attributes["org.jetbrains.kotlin.platform.type"]
@@ -216,12 +200,11 @@ private fun ProjectInfo.isKmpAndroidComponent(): Boolean {
     attributes[TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE.name] == TargetJvmEnvironment.ANDROID
 }
 
-private fun Library.getComponent() = libraryInfo?.let {
-  when (it.group) {
+private fun CachedAgpModels.LibraryInfo.toComponent() =
+  when (group) {
     "__local_aars__",
     "__wrapped_aars__",
     "__local_asars__",
     "artifacts" -> null
-    else -> Component(it.group, it.name, Version.parse(it.version))
+    else -> Component(group, name, Version.parse(version))
   }
-}

@@ -16,11 +16,13 @@
 package com.android.tools.idea.gradle.project.sync
 
 import com.android.builder.model.v2.ide.AndroidLibraryData
+import com.android.builder.model.v2.ide.Edge
 import com.android.builder.model.v2.ide.Library
 import com.android.builder.model.v2.ide.LibraryInfo
 import com.android.builder.model.v2.ide.LibraryType
 import com.android.builder.model.v2.ide.ProjectInfo
 import com.android.ide.common.gradle.Component
+import com.android.ide.common.repository.AgpVersion
 import com.android.tools.idea.gradle.model.IdeAndroidLibraryImpl
 import com.android.tools.idea.gradle.model.IdeArtifactLibrary
 import com.android.tools.idea.gradle.model.IdeJavaLibraryImpl
@@ -31,7 +33,19 @@ import com.android.tools.idea.gradle.model.impl.IdeModuleWellKnownSourceSet
 import com.android.tools.idea.gradle.model.impl.toImpl
 import com.google.common.truth.Truth.assertThat
 import java.io.File
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Method
+import java.lang.reflect.Proxy
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.gradle.tooling.internal.adapter.ProtocolToModelAdapter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -347,69 +361,406 @@ class InternedModelsTest {
       deduplicate = internedModels::intern,
     )
 
+  @Test
+  fun `caches IDE models by proxy identity and avoids repeated proxy invocations`() {
+    val edgeCalls = AtomicInteger()
+    val projectInfoCalls = AtomicInteger()
+    val libraryCalls = AtomicInteger()
+    val factoryCalls = AtomicInteger()
+
+    val graph = ProtocolToModelAdapter().newGraph()
+    val edge =
+      graph.adapt(
+        Edge::class.java,
+        object {
+          val from: String
+            get() = "libA".also { edgeCalls.incrementAndGet() }
+
+          val to: String
+            get() = "libB".also { edgeCalls.incrementAndGet() }
+        },
+      )!!
+    val projectInfo =
+      graph.adapt(
+        ProjectInfo::class.java,
+        object {
+          val projectPath: String
+            get() = ":lib".also { projectInfoCalls.incrementAndGet() }
+
+          val buildId: String
+            get() = ":".also { projectInfoCalls.incrementAndGet() }
+
+          val buildType: String?
+            get() = "debug".also { projectInfoCalls.incrementAndGet() }
+
+          val productFlavors: Map<String, String>
+            get() = emptyMap<String, String>().also { projectInfoCalls.incrementAndGet() }
+
+          val attributes: Map<String, String>
+            get() = emptyMap<String, String>().also { projectInfoCalls.incrementAndGet() }
+
+          val capabilities: List<String>
+            get() = emptyList()
+
+          val isTestFixtures: Boolean
+            get() = false.also { projectInfoCalls.incrementAndGet() }
+        },
+      )!!
+    val javaLibrary =
+      graph.adapt(
+        Library::class.java,
+        object {
+          val key: String
+            get() = "com.example:lib:1.0".also { libraryCalls.incrementAndGet() }
+
+          val type: LibraryType
+            get() = LibraryType.JAVA_LIBRARY.also { libraryCalls.incrementAndGet() }
+
+          val artifact: File?
+            get() = File("/tmp/libs/lib.jar").also { libraryCalls.incrementAndGet() }
+
+          val projectInfo: Any?
+            get() = null
+
+          val libraryInfo: Any
+            get() =
+              object {
+                val group = "com.example"
+                val name = "lib"
+                val version = "1.0"
+                val attributes = emptyMap<String, String>()
+                val capabilities = emptyList<String>()
+              }
+        },
+      )!!
+
+    val ideEdge1 = internedModels.getOrCreateEdge(edge)
+    val ideEdge2 = internedModels.getOrCreateEdge(edge)
+    assertEquals(CachedAgpModels.Edge("libA", "libB"), ideEdge1)
+    assertSame(ideEdge1, ideEdge2)
+    assertEquals(2, edgeCalls.get())
+
+    val ideProject1 = internedModels.getOrCreateProjectInfo(projectInfo)
+    val callsAfterFirstProjectInfo = projectInfoCalls.get()
+    val ideProject2 = internedModels.getOrCreateProjectInfo(projectInfo)
+    assertEquals(":lib", ideProject1.projectPath)
+    assertEquals(":", ideProject1.buildTreePath)
+    assertSame(ideProject1, ideProject2)
+    assertEquals(callsAfterFirstProjectInfo, projectInfoCalls.get())
+
+    val modelVersions = ModelVersions(AgpVersion.parse("9.0.0"), ModelVersion(24, 0), minimumModelConsumer = null)
+    val modelFactory = IdeModelFactoryV2(modelVersions)
+    val cachedLib1 = internedModels.getOrCreateLibraryData(javaLibrary, hasSourcesAndJavadoc = false)
+    val callsAfterFirstCreate = libraryCalls.get()
+    val cachedLib2 = internedModels.getOrCreateLibraryData(javaLibrary, hasSourcesAndJavadoc = false)
+    val factory = {
+      factoryCalls.incrementAndGet()
+      modelFactory.javaLibraryFrom(cachedLib1)
+    }
+    val ideModel1 = internedModels.internJavaLibraryV2(cachedLib1, factory)
+    val ideModel2 = internedModels.internJavaLibraryV2(cachedLib2, factory)
+
+    assertSame(cachedLib1, cachedLib2)
+    assertSame(ideModel1, ideModel2)
+    assertEquals(LibraryType.JAVA_LIBRARY, cachedLib2.type)
+    assertEquals(1, factoryCalls.get())
+    assertEquals(callsAfterFirstCreate, libraryCalls.get())
+  }
+
+  @Test
+  fun `concurrent reads of a view with an unsynchronized cache race directly but are serialized by Guava loading cache`() {
+    val rawView = UnsafeCachingEdgeView()
+    val firstRawRead = FutureTask { rawView.edge.from }
+    Thread(firstRawRead).start()
+    assertTrue(rawView.firstComputationStarted.await(TIMEOUT_SECONDS, TimeUnit.SECONDS))
+
+    // Without Guava's loading cache, a second concurrent read observes the null placeholder (b/371925845).
+    val secondRawReadResult: String? = rawView.edge.from
+    rawView.finishComputation.countDown()
+    assertNull(secondRawReadResult)
+    assertEquals("fromNode", firstRawRead.get(TIMEOUT_SECONDS, TimeUnit.SECONDS))
+
+    // Through InternedModels's Guava LoadingCache, concurrent reads for the same IdentityKey wait on the single loading entry.
+    val syncedView = UnsafeCachingEdgeView()
+    val firstRead = FutureTask { internedModels.getOrCreateEdge(syncedView.edge) }
+    Thread(firstRead).start()
+    assertTrue(syncedView.firstComputationStarted.await(TIMEOUT_SECONDS, TimeUnit.SECONDS))
+
+    val secondRead = FutureTask { internedModels.getOrCreateEdge(syncedView.edge) }
+    val secondThread = Thread(secondRead).apply { start() }
+    waitFor("the second read to park on Guava's LoadingValueReference") {
+      secondThread.state == Thread.State.WAITING || secondThread.state == Thread.State.BLOCKED
+    }
+    syncedView.finishComputation.countDown()
+
+    val result1 = firstRead.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    val result2 = secondRead.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    assertEquals(CachedAgpModels.Edge("fromNode", "toNode"), result1)
+    assertSame(result1, result2)
+    assertEquals(1, syncedView.fromComputations.get())
+  }
+
+  @Test
+  fun `concurrent reads of distinct Library proxies sharing nested LibraryInfo and AndroidLibraryData proxies are serialized`() {
+    val modelVersions = ModelVersions(AgpVersion.parse("9.0.0"), ModelVersion(24, 0), minimumModelConsumer = null)
+    val modelFactory = IdeModelFactoryV2(modelVersions)
+
+    val sharedLibraryInfo =
+      racilyCachingProxy(
+        LibraryInfo::class.java,
+        mapOf(
+          "getGroup" to { "com.example" },
+          "getName" to { "shared-aar" },
+          "getVersion" to { "1.0.0" },
+          "getAttributes" to { mapOf("attr" to "val") },
+          "getCapabilities" to { listOf("cap") },
+        ),
+      )
+    val resFolder = File("/tmp/extracted/aar/res")
+    val sharedAndroidData =
+      racilyCachingProxy(
+        AndroidLibraryData::class.java,
+        mapOf(
+          "getResFolder" to { resFolder },
+          "getManifest" to { File("/tmp/extracted/aar/AndroidManifest.xml") },
+          "getCompileJarFiles" to { listOf(File("/tmp/extracted/aar/classes.jar")) },
+          "getRuntimeJarFiles" to { listOf(File("/tmp/extracted/aar/classes.jar")) },
+          "getResStaticLibrary" to { File("/tmp/extracted/aar/res.apk") },
+          "getAssetsFolder" to { File("/tmp/extracted/aar/assets") },
+          "getJniFolder" to { File("/tmp/extracted/aar/jni") },
+          "getAidlFolder" to { File("/tmp/extracted/aar/aidl") },
+          "getRenderscriptFolder" to { File("/tmp/extracted/aar/rs") },
+          "getProguardRules" to { File("/tmp/extracted/aar/proguard.txt") },
+          "getExternalAnnotations" to { File("/tmp/extracted/aar/annotations.zip") },
+          "getPublicResources" to { File("/tmp/extracted/aar/public.txt") },
+          "getSymbolFile" to { File("/tmp/extracted/aar/R.txt") },
+        ),
+      )
+
+    val threads = 8
+    val distinctLibraries =
+      (1..threads).map { idx ->
+        racilyCachingProxy(
+          Library::class.java,
+          mapOf(
+            "getKey" to { "lib-$idx" },
+            "getType" to { LibraryType.ANDROID_LIBRARY },
+            "getLibraryInfo" to { sharedLibraryInfo },
+            "getAndroidLibraryData" to { sharedAndroidData },
+            "getArtifact" to { File("/tmp/extracted/aar/artifact.aar") },
+            "getLintJar" to { File("/tmp/extracted/aar/lint.jar") },
+            "getSrcJars" to { listOf(File("/tmp/extracted/aar/src.jar")) },
+            "getDocJar" to { File("/tmp/extracted/aar/doc.jar") },
+          ),
+        )
+      }
+
+    val startLatch = CountDownLatch(1)
+    val executor = Executors.newFixedThreadPool(threads)
+    try {
+      val futures = distinctLibraries.map { library ->
+        executor.submit(
+          Callable {
+            startLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val cachedLib = internedModels.getOrCreateLibraryData(library, hasSourcesAndJavadoc = true)
+            internedModels.internAndroidLibraryV2(cachedLib) {
+              modelFactory.androidLibraryFrom(cachedLib, internedModels::intern)
+            }
+          }
+        )
+      }
+      startLatch.countDown()
+      val results = futures.map { it.get(TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+      assertThat(results.distinct()).hasSize(1)
+      val table = internedModels.createLibraryTable()
+      assertThat(table.libraries).hasSize(1)
+      val ideLib = table.libraries.single() as IdeAndroidLibraryImpl
+      assertEquals("com.example:shared-aar:1.0.0@aar", ideLib.artifactAddress)
+    } finally {
+      executor.shutdownNow()
+    }
+  }
+
+  @Test
+  fun `concurrent threads sharing Library, Edge, and ProjectInfo proxies compute IDE models safely and once`() {
+    val modelVersions = ModelVersions(AgpVersion.parse("9.0.0"), ModelVersion(24, 0), minimumModelConsumer = null)
+    val modelFactory = IdeModelFactoryV2(modelVersions)
+
+    val sharedJavaLibInfo =
+      racilyCachingProxy(
+        LibraryInfo::class.java,
+        mapOf(
+          "getGroup" to { "com.example" },
+          "getName" to { "core" },
+          "getVersion" to { "2.0" },
+          "getAttributes" to { emptyMap<String, String>() },
+          "getCapabilities" to { emptyList<String>() },
+        ),
+      )
+    val sharedJavaLib =
+      racilyCachingProxy(
+        Library::class.java,
+        mapOf(
+          "getKey" to { "java-lib" },
+          "getType" to { LibraryType.JAVA_LIBRARY },
+          "getLibraryInfo" to { sharedJavaLibInfo },
+          "getArtifact" to { File("/tmp/core-2.0.jar") },
+          "getSrcJars" to { emptyList<File>() },
+          "getDocJar" to { null },
+        ),
+      )
+    val sharedProjectInfo =
+      racilyCachingProxy(
+        ProjectInfo::class.java,
+        mapOf(
+          "getProjectPath" to { ":sub" },
+          "getBuildId" to { ":" },
+          "getBuildType" to { null },
+          "getProductFlavors" to { emptyMap<String, String>() },
+          "getAttributes" to { emptyMap<String, String>() },
+          "isTestFixtures" to { false },
+        ),
+      )
+    val sharedModuleLib =
+      racilyCachingProxy(
+        Library::class.java,
+        mapOf(
+          "getKey" to { "module-lib" },
+          "getType" to { LibraryType.PROJECT },
+          "getProjectInfo" to { sharedProjectInfo },
+          "getArtifact" to { File("/tmp/sub.jar") },
+          "getLintJar" to { null },
+        ),
+      )
+    val sharedEdge =
+      racilyCachingProxy(
+        Edge::class.java,
+        mapOf(
+          "getFrom" to { "module-lib" },
+          "getTo" to { "java-lib" },
+        ),
+      )
+
+    val buildPathMap = mapOf(":" to BuildId(File("/tmp/root")))
+    val pathResolver = AndroidProjectPathResolver { _, _ -> null }
+
+    val threads = 8
+    val startLatch = CountDownLatch(1)
+    val executor = Executors.newFixedThreadPool(threads)
+    try {
+      val futures =
+        (1..threads).map {
+          executor.submit(
+            Callable {
+              startLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+              val cachedEdge = internedModels.getOrCreateEdge(sharedEdge)
+              val cachedJavaLib = internedModels.getOrCreateLibraryData(sharedJavaLib, hasSourcesAndJavadoc = true)
+              val javaLibRef = internedModels.internJavaLibraryV2(cachedJavaLib) { modelFactory.javaLibraryFrom(cachedJavaLib) }
+              val cachedModuleLib = internedModels.getOrCreateLibraryData(sharedModuleLib, hasSourcesAndJavadoc = true)
+              val moduleLibIdentity =
+                internedModels.internModuleLibraryV2(cachedModuleLib) {
+                  modelFactory.moduleLibraryFrom(cachedModuleLib, pathResolver, buildPathMap)
+                }!!
+              val ideProjectInfo = internedModels.getOrCreateProjectInfo(sharedProjectInfo)
+              listOf(cachedEdge, cachedJavaLib, javaLibRef, cachedModuleLib, moduleLibIdentity, ideProjectInfo)
+            }
+          )
+        }
+      startLatch.countDown()
+      val results = futures.map { it.get(TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+      val first = results.first()
+      results.forEach { result ->
+        for (i in first.indices) {
+          assertSame(first[i], result[i])
+        }
+      }
+      assertEquals(CachedAgpModels.Edge("module-lib", "java-lib"), first[0])
+      assertEquals(":sub", (first[5] as CachedAgpModels.ProjectInfo).projectPath)
+    } finally {
+      executor.shutdownNow()
+    }
+  }
+
+  private class UnsafeCachingEdgeView : InvocationHandler {
+    val firstComputationStarted = CountDownLatch(1)
+    val finishComputation = CountDownLatch(1)
+    val fromComputations = AtomicInteger()
+    private val cache = HashMap<String, Any?>()
+
+    val edge: Edge = Proxy.newProxyInstance(Edge::class.java.classLoader, arrayOf(Edge::class.java), this) as Edge
+
+    override fun invoke(proxy: Any, method: Method, args: Array<out Any?>?): Any? {
+      when (method.name) {
+        "equals" -> return proxy === args!![0]
+        "hashCode" -> return System.identityHashCode(proxy)
+        "toString" -> return "UnsafeCachingEdgeView"
+      }
+      if (cache.containsKey(method.name)) return cache[method.name]
+      cache[method.name] = null
+      if (method.name == "getFrom") {
+        fromComputations.incrementAndGet()
+        firstComputationStarted.countDown()
+        finishComputation.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        return "fromNode".also { cache[method.name] = it }
+      }
+      return "toNode".also { cache[method.name] = it }
+    }
+  }
+
+  private fun <T> racilyCachingProxy(iface: Class<T>, getters: Map<String, () -> Any?>): T {
+    val cache = HashMap<String, Any?>()
+    val handler = InvocationHandler { proxy, method, args ->
+      when (method.name) {
+        "equals" -> return@InvocationHandler proxy === args!![0]
+        "hashCode" -> return@InvocationHandler System.identityHashCode(proxy)
+        "toString" -> return@InvocationHandler "RacilyCachingProxy(${iface.simpleName})"
+      }
+      if (cache.containsKey(method.name)) return@InvocationHandler cache[method.name]
+      // Store null placeholder before computing value without synchronization, reproducing PropertyCachingMethodInvoker's race.
+      cache[method.name] = null
+      Thread.yield()
+      val supplier = getters[method.name] ?: error("Unexpected method ${method.name} on ${iface.simpleName}")
+      supplier().also { cache[method.name] = it }
+    }
+    @Suppress("UNCHECKED_CAST")
+    return Proxy.newProxyInstance(iface.classLoader, arrayOf(iface), handler) as T
+  }
+
   class FakeLibrary(
     override val artifact: File? = null,
     override val androidLibraryData: AndroidLibraryData? = null,
     override val libraryInfo: LibraryInfo? = null,
   ) : Library {
-    override val key: String
-      get() = error("unused")
+    override val key: String = ""
 
     override val type: LibraryType = if (androidLibraryData != null) LibraryType.ANDROID_LIBRARY else LibraryType.JAVA_LIBRARY
-    override val projectInfo: ProjectInfo
-      get() = error("unused")
+    override val projectInfo: ProjectInfo? = null
 
-    override val lintJar: File
-      get() = error("unused")
+    override val lintJar: File? = null
 
     override val srcJar: File
       get() = error("unused")
 
-    override val srcJars: List<File>
-      get() = error("unused")
+    override val srcJars: List<File> = emptyList()
 
-    override val docJar: File
-      get() = error("unused")
+    override val docJar: File? = null
 
     override val samplesJar
       get() = error("unused")
 
     class FakeAndroidLibraryData(override val resFolder: File) : AndroidLibraryData {
-      override val manifest: File
-        get() = error("unused")
-
-      override val compileJarFiles: List<File>
-        get() = error("unused")
-
-      override val runtimeJarFiles: List<File>
-        get() = error("unused")
-
-      override val resStaticLibrary: File
-        get() = error("unused")
-
-      override val assetsFolder: File
-        get() = error("unused")
-
-      override val jniFolder: File
-        get() = error("unused")
-
-      override val aidlFolder: File
-        get() = error("unused")
-
-      override val renderscriptFolder: File
-        get() = error("unused")
-
-      override val proguardRules: File
-        get() = error("unused")
-
-      override val externalAnnotations: File
-        get() = error("unused")
-
-      override val publicResources: File
-        get() = error("unused")
-
-      override val symbolFile: File
-        get() = error("unused")
+      override val manifest: File = File("")
+      override val compileJarFiles: List<File> = emptyList()
+      override val runtimeJarFiles: List<File> = emptyList()
+      override val resStaticLibrary: File = File("")
+      override val assetsFolder: File = File("")
+      override val jniFolder: File = File("")
+      override val aidlFolder: File = File("")
+      override val renderscriptFolder: File = File("")
+      override val proguardRules: File = File("")
+      override val externalAnnotations: File = File("")
+      override val publicResources: File = File("")
+      override val symbolFile: File = File("")
     }
 
     class FakeLibraryInfo(
@@ -428,5 +779,15 @@ class InternedModelsTest {
       override val isTestFixtures: Boolean
         get() = error("unused")
     }
+  }
+}
+
+private const val TIMEOUT_SECONDS = 30L
+
+private fun waitFor(description: String, condition: () -> Boolean) {
+  val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS)
+  while (!condition()) {
+    if (System.nanoTime() > deadline) throw AssertionError("Timed out waiting for $description")
+    Thread.sleep(1)
   }
 }

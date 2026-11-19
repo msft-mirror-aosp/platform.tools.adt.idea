@@ -16,8 +16,12 @@
 package com.android.tools.idea.gradle.project.sync
 
 import com.android.annotations.concurrency.GuardedBy
+import com.android.builder.model.v2.ide.AndroidLibraryData
+import com.android.builder.model.v2.ide.Edge
 import com.android.builder.model.v2.ide.Library
+import com.android.builder.model.v2.ide.LibraryInfo
 import com.android.builder.model.v2.ide.LibraryType
+import com.android.builder.model.v2.ide.ProjectInfo
 import com.android.tools.idea.gradle.model.ClasspathType
 import com.android.tools.idea.gradle.model.IdeAndroidLibrary
 import com.android.tools.idea.gradle.model.IdeAndroidLibraryImpl
@@ -30,7 +34,12 @@ import com.android.tools.idea.gradle.model.LibraryReference
 import com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreDirect
 import com.android.tools.idea.gradle.model.impl.IdeModuleSourceSet
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
+import com.google.common.cache.Cache
+import com.google.common.cache.CacheBuilder
+import com.google.common.cache.CacheLoader
+import com.google.common.cache.LoadingCache
 import java.io.File
+import java.util.Optional
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.math.min
@@ -44,6 +53,20 @@ internal data class ClasspathIdentifier(
   val classpathType: ClasspathType,
 )
 
+/**
+ * Wraps a Tooling API model proxy so it can be used as a cache key using reference identity (`===`) and [System.identityHashCode], avoiding
+ * reflective proxy `equals`/`hashCode` invocations and synchronizing per proxy instance in Guava's [LoadingCache].
+ */
+internal class IdentityKey<out T : Any>(val value: T) {
+  override fun equals(other: Any?): Boolean = other is IdentityKey<*> && value === other.value
+
+  override fun hashCode(): Int = System.identityHashCode(value)
+}
+
+private fun <K : Any, V : Any> LoadingCache<IdentityKey<K>, V>.getByIdentity(proxy: K): V = get(IdentityKey(proxy))
+
+private fun <K : Any, V : Any> Cache<IdentityKey<K>, V>.getByIdentity(proxy: K, loader: () -> V): V = get(IdentityKey(proxy), loader)
+
 data class LibraryIdentity private constructor(val key: Any) {
   companion object {
     @VisibleForTesting
@@ -54,6 +77,13 @@ data class LibraryIdentity private constructor(val key: Any) {
             ?: library.projectInfo?.let { it.displayName }
             ?: error("Use IDE model as key for project dependencies")
         }
+      )
+
+    internal fun fromLibrary(library: CachedAgpModels.Library): LibraryIdentity =
+      LibraryIdentity(
+        library.libraryInfo?.let { "${it.group}:${it.name}:${it.version}${library.artifact?.absolutePath ?: ""}" }
+          ?: library.projectInfo?.displayName
+          ?: error("Use IDE model as key for project dependencies")
       )
 
     internal fun fromFile(file: File) = LibraryIdentity(file.path.toString())
@@ -67,11 +97,15 @@ data class LibraryIdentity private constructor(val key: Any) {
    * pre-defined order.
    */
   class LibraryIdentityProvider {
-    private val identityToLibrary = mutableMapOf<LibraryIdentity, Library>()
+    private val identityToLibrary = mutableMapOf<LibraryIdentity, CachedAgpModels.Library>()
 
     private val comparator =
-      compareBy<LibraryIdentity, List<String>>(sortedListComparator) { identityToLibrary[it]?.libraryInfo?.capabilities.orEmpty().sorted() }
-        .thenBy(sortedMapEntries) { identityToLibrary[it]?.libraryInfo?.attributes?.entries.orEmpty().sortedBy { it.key } }
+      compareBy<LibraryIdentity, List<String>>(sortedListComparator) {
+          identityToLibrary[it]?.libraryInfo?.sortedCapabilities.orEmpty()
+        }
+        .thenBy(sortedMapEntries) {
+          identityToLibrary[it]?.libraryInfo?.sortedAttributes.orEmpty()
+        }
 
     /**
      * For Android libraries, when the build script classpath is different for each project/build, we might end up running the same
@@ -80,19 +114,19 @@ data class LibraryIdentity private constructor(val key: Any) {
      *
      * Function returns identity alongside whether the library is updated to make sure the resulting IDE model can be updated too.
      */
-    internal fun associate(library: Library): Pair<LibraryIdentity, Boolean> =
+    internal fun associate(identity: LibraryIdentity, library: CachedAgpModels.Library): Boolean =
       if (library.type == LibraryType.ANDROID_LIBRARY) {
-        associateWithV2AndroidLibrary(library)
+        associateWithV2AndroidLibrary(identity, library)
       } else {
-        fromLibrary(library).also { identityToLibrary[it] = library } to false // no need to update non-android libraries
+        identityToLibrary[identity] = library
+        false // no need to update non-android libraries
       }
 
-    private fun associateWithV2AndroidLibrary(library: Library): Pair<LibraryIdentity, Boolean> {
+    private fun associateWithV2AndroidLibrary(identity: LibraryIdentity, library: CachedAgpModels.Library): Boolean {
       var updated = false
-      val identity = fromLibrary(library)
       identityToLibrary.computeIfPresent(identity) { _, oldLibrary ->
-        val oldFolder = oldLibrary.toExtractedFolder()
-        val newFolder = library.toExtractedFolder()
+        val oldFolder = oldLibrary.androidLibraryData?.extractedFolder
+        val newFolder = library.androidLibraryData?.extractedFolder
         if (oldFolder != null && newFolder != null && newFolder < oldFolder) {
           updated = true
           library
@@ -100,10 +134,8 @@ data class LibraryIdentity private constructor(val key: Any) {
           oldLibrary
         }
       } ?: identityToLibrary.put(identity, library)
-      return identity to updated
+      return updated
     }
-
-    private fun Library.toExtractedFolder() = androidLibraryData?.resFolder?.parentFile?.path?.toString()
 
     /**
      * In some cases, artifacts with different set of gradle attributes can end up matching the same artifact, so they end up having the
@@ -146,6 +178,23 @@ class InternedModels(private val buildRootDirectory: File?) {
   // Map from a [LibraryIdentity] to an indexed reference in the library table.
   @GuardedBy("lock") private val keyToLibraryReference = mutableMapOf<LibraryIdentity, LibraryReference>()
 
+  private val edgesByProxy: LoadingCache<IdentityKey<Edge>, CachedAgpModels.Edge> =
+    CacheBuilder.newBuilder().build(CacheLoader.from { key -> CachedAgpModels.Edge.createFromProxy(key.value) })
+
+  private val projectInfosByProxy: LoadingCache<IdentityKey<ProjectInfo>, CachedAgpModels.ProjectInfo> =
+    CacheBuilder.newBuilder().build(CacheLoader.from { key -> CachedAgpModels.ProjectInfo.createFromProxy(key.value) })
+
+  private val libraryInfosByProxy: LoadingCache<IdentityKey<LibraryInfo>, CachedAgpModels.LibraryInfo> =
+    CacheBuilder.newBuilder().build(CacheLoader.from { key -> CachedAgpModels.LibraryInfo.createFromProxy(key.value) })
+
+  private val androidLibraryDataByProxy: LoadingCache<IdentityKey<AndroidLibraryData>, CachedAgpModels.AndroidLibraryData> =
+    CacheBuilder.newBuilder().build(CacheLoader.from { key -> CachedAgpModels.AndroidLibraryData.createFromProxy(key.value) })
+
+  private val libraryDataByProxy: Cache<IdentityKey<Library>, CachedAgpModels.Library> = CacheBuilder.newBuilder().build()
+  private val libraryReferencesByLibrary: Cache<IdentityKey<CachedAgpModels.Library>, LibraryReference> = CacheBuilder.newBuilder().build()
+  private val moduleLibraryIdentitiesByLibrary: Cache<IdentityKey<CachedAgpModels.Library>, Optional<LibraryIdentity>> =
+    CacheBuilder.newBuilder().build()
+
   var artifactToLibraryReferenceMap: Map<File, LibraryReference>? = null
     private set
 
@@ -160,31 +209,84 @@ class InternedModels(private val buildRootDirectory: File?) {
   fun internAndroidLibrary(key: IdeUnresolvedLibrary, factory: () -> IdeAndroidLibraryImpl) =
     createOrGetLibrary(LibraryIdentity.fromIdeModel(key), factory)
 
-  fun internAndroidLibraryV2(v2Library: Library, factory: () -> IdeAndroidLibraryImpl): LibraryReference =
-    lock.withLock {
-      val (identity, isLibraryHigherPriority) = libraryIdentityProvider.associate(v2Library)
-      return keyToLibraryReference.computeIfPresent(identity) { _, existingReference ->
-        if (isLibraryHigherPriority) {
-          libraries[existingReference.libraryIndex] = factory()
-        }
-        existingReference
-      } ?: createOrGetLibrary(identity, factory)
+  internal fun internAndroidLibraryV2(v2Library: CachedAgpModels.Library, factory: () -> IdeAndroidLibraryImpl): LibraryReference =
+    libraryReferencesByLibrary.getByIdentity(v2Library) {
+      val identity = LibraryIdentity.fromLibrary(v2Library)
+      lock.withLock {
+        val isLibraryHigherPriority = libraryIdentityProvider.associate(identity, v2Library)
+        keyToLibraryReference.computeIfPresent(identity) { _, existingReference ->
+          if (isLibraryHigherPriority) {
+            libraries[existingReference.libraryIndex] = factory()
+          }
+          existingReference
+        } ?: createOrGetLibrary(identity, factory)
+      }
     }
+
+  @VisibleForTesting
+  fun internAndroidLibraryV2(v2Library: Library, factory: () -> IdeAndroidLibraryImpl): LibraryReference =
+    internAndroidLibraryV2(getOrCreateLibraryData(v2Library, hasSourcesAndJavadoc = false), factory)
 
   fun internJavaLibrary(key: LibraryIdentity, factory: () -> IdeJavaLibraryImpl) = createOrGetLibrary(key, factory)
 
-  fun internJavaLibraryV2(library: Library, factory: () -> IdeJavaLibraryImpl) =
-    lock.withLock {
-      val (identity, _) = libraryIdentityProvider.associate(library)
-      createOrGetLibrary(identity, factory)
+  internal fun internJavaLibraryV2(library: CachedAgpModels.Library, factory: () -> IdeJavaLibraryImpl): LibraryReference =
+    libraryReferencesByLibrary.getByIdentity(library) {
+      val identity = LibraryIdentity.fromLibrary(library)
+      lock.withLock {
+        libraryIdentityProvider.associate(identity, library)
+        createOrGetLibrary(identity, factory)
+      }
     }
+
+  @VisibleForTesting
+  fun internJavaLibraryV2(library: Library, factory: () -> IdeJavaLibraryImpl): LibraryReference =
+    internJavaLibraryV2(getOrCreateLibraryData(library, hasSourcesAndJavadoc = false), factory)
 
   fun internModuleLibrary(key: LibraryIdentity, factory: () -> IdeUnresolvedLibrary) = createOrGetLibrary(key, factory)
 
-  fun internUnknownLibraryV2(library: Library, factory: () -> IdeUnresolvedUnknownLibrary) =
-    lock.withLock {
-      val (identity, _) = libraryIdentityProvider.associate(library)
-      createOrGetLibrary(identity, factory)
+  internal fun internModuleLibraryV2(library: CachedAgpModels.Library, factory: () -> IdeUnresolvedLibrary?): LibraryIdentity? =
+    moduleLibraryIdentitiesByLibrary
+      .getByIdentity(library) {
+        val ideModel = factory() ?: return@getByIdentity Optional.empty()
+        val identity = LibraryIdentity.fromIdeModel(ideModel)
+        internModuleLibrary(identity) { ideModel }
+        Optional.of(identity)
+      }
+      .orElse(null)
+
+  internal fun internUnknownLibraryV2(library: CachedAgpModels.Library, factory: () -> IdeUnresolvedUnknownLibrary): LibraryReference =
+    libraryReferencesByLibrary.getByIdentity(library) {
+      val identity = LibraryIdentity.fromLibrary(library)
+      lock.withLock {
+        libraryIdentityProvider.associate(identity, library)
+        createOrGetLibrary(identity, factory)
+      }
+    }
+
+  @VisibleForTesting
+  fun internUnknownLibraryV2(library: Library, factory: () -> IdeUnresolvedUnknownLibrary): LibraryReference =
+    internUnknownLibraryV2(getOrCreateLibraryData(library, hasSourcesAndJavadoc = false), factory)
+
+  internal fun getOrCreateEdge(edge: Edge): CachedAgpModels.Edge = edgesByProxy.getByIdentity(edge)
+
+  internal fun getOrCreateProjectInfo(projectInfo: ProjectInfo): CachedAgpModels.ProjectInfo =
+    projectInfosByProxy.getByIdentity(projectInfo)
+
+  internal fun getOrCreateLibraryInfo(libraryInfo: LibraryInfo): CachedAgpModels.LibraryInfo =
+    libraryInfosByProxy.getByIdentity(libraryInfo)
+
+  internal fun getOrCreateAndroidLibraryData(data: AndroidLibraryData): CachedAgpModels.AndroidLibraryData =
+    androidLibraryDataByProxy.getByIdentity(data)
+
+  internal fun getOrCreateLibraryData(library: Library, hasSourcesAndJavadoc: Boolean): CachedAgpModels.Library =
+    libraryDataByProxy.getByIdentity(library) {
+      CachedAgpModels.Library.createFromProxy(
+        proxy = library,
+        hasSourcesAndJavadoc = hasSourcesAndJavadoc,
+        getLibraryInfo = ::getOrCreateLibraryInfo,
+        getProjectInfo = ::getOrCreateProjectInfo,
+        getAndroidLibraryData = ::getOrCreateAndroidLibraryData,
+      )
     }
 
   /**
@@ -261,8 +363,9 @@ class InternedModels(private val buildRootDirectory: File?) {
     lock.withLock { projectReferenceToArtifactClasspathMap.putIfAbsent(id, pair) }
   }
 
-  internal fun getProjectReferenceToArtifactClasspath(classpathId: ClasspathIdentifier) =
-    lock.withLock { projectReferenceToArtifactClasspathMap[classpathId] }
+  internal fun getProjectReferenceToArtifactClasspath(classpathId: ClasspathIdentifier) = lock.withLock {
+    projectReferenceToArtifactClasspathMap[classpathId]
+  }
 
   @VisibleForTesting fun getLibraryByKey(libraryIdentity: LibraryIdentity) = lock.withLock { keyToLibraryReference[libraryIdentity] }
 }
