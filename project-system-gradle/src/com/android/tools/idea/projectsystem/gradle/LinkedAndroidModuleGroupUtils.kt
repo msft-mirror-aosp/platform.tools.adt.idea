@@ -15,9 +15,17 @@
  */
 package com.android.tools.idea.projectsystem.gradle
 
+import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.idea.gradle.model.IdeBaseArtifact
+import com.android.tools.idea.gradle.model.IdeBaseArtifactCore
+import com.android.tools.idea.gradle.model.IdeVariant
+import com.android.tools.idea.gradle.model.IdeVariantCore
+import com.android.tools.idea.gradle.model.findTestSuite
+import com.android.tools.idea.gradle.model.findTestSuiteArtifact
 import com.android.tools.idea.gradle.model.impl.IdeModuleSourceSet
 import com.android.tools.idea.gradle.model.impl.IdeModuleSourceSetImpl
 import com.android.tools.idea.gradle.model.impl.IdeModuleWellKnownSourceSet
+import com.android.tools.idea.gradle.model.sourceSetNames
 import com.android.tools.idea.gradle.project.entities.GradleProjectPathSymbolicId
 import com.android.tools.idea.gradle.project.entities.gradleAndroidModel
 import com.android.tools.idea.gradle.project.entities.gradleProjectPath
@@ -157,7 +165,13 @@ private fun GradleHolderProjectPath.resolveAndroidModuleGroup(
     testFixtures = resolveSourceSetModule(storage, IdeModuleWellKnownSourceSet.TEST_FIXTURES),
     screenshotTest = resolveSourceSetModule(storage, IdeModuleWellKnownSourceSet.SCREENSHOT_TEST),
     testSuites =
-      androidModel.selectedVariant.testSuiteArtifacts.mapNotNull { resolveSourceSetModule(storage, it.suiteName) },
+      if (StudioFlags.AGP_TEST_SUITES_ENABLED.get()) {
+        androidModel.selectedVariant.testSuiteComponents
+          .flatMapTo(linkedSetOf()) { androidModel.androidProject.findTestSuite(it)?.sourceSetNames.orEmpty() }
+          .mapNotNull { resolveSourceSetModule(storage, it) }
+      } else {
+        emptyList()
+      },
   )
 
 private fun Module.currentStorage(): EntityStorage = WorkspaceModel.getInstance(project).currentSnapshot
@@ -167,8 +181,7 @@ internal fun Module.isHolderModule(storage: EntityStorage): Boolean =
 
 fun Module.isHolderModule(): Boolean = isHolderModule(currentStorage())
 
-internal fun Module.getHolderModule(storage: EntityStorage): Module =
-  resolveAndroidModuleGroup(storage)?.holder.resolve() ?: this
+internal fun Module.getHolderModule(storage: EntityStorage): Module = resolveAndroidModuleGroup(storage)?.holder.resolve() ?: this
 
 fun Module.getHolderModule(): Module = getHolderModule(currentStorage())
 
@@ -187,22 +200,19 @@ fun Module.isUnitTestModule(): Boolean = getUnitTestModule() == this
 
 fun Module.getUnitTestModule(): Module? = getUnitTestModule(currentStorage())
 
-internal fun Module.getAndroidTestModule(storage: EntityStorage): Module? =
-  resolveAndroidModuleGroup(storage)?.androidTest.resolve()
+internal fun Module.getAndroidTestModule(storage: EntityStorage): Module? = resolveAndroidModuleGroup(storage)?.androidTest.resolve()
 
 fun Module.isAndroidTestModule(): Boolean = getAndroidTestModule() == this
 
 fun Module.getAndroidTestModule(): Module? = getAndroidTestModule(currentStorage())
 
-internal fun Module.getScreenshotTestModule(storage: EntityStorage): Module? =
-  resolveAndroidModuleGroup(storage)?.screenshotTest.resolve()
+internal fun Module.getScreenshotTestModule(storage: EntityStorage): Module? = resolveAndroidModuleGroup(storage)?.screenshotTest.resolve()
 
 fun Module.isScreenshotTestModule(): Boolean = getScreenshotTestModule() == this
 
 fun Module.getScreenshotTestModule(): Module? = getScreenshotTestModule(currentStorage())
 
-internal fun Module.getTestFixturesModule(storage: EntityStorage): Module? =
-  resolveAndroidModuleGroup(storage)?.testFixtures.resolve()
+internal fun Module.getTestFixturesModule(storage: EntityStorage): Module? = resolveAndroidModuleGroup(storage)?.testFixtures.resolve()
 
 fun Module.isTestFixturesModule(): Boolean = getTestFixturesModule() == this
 
@@ -214,6 +224,24 @@ internal fun Module.getTestSuiteModules(storage: EntityStorage): List<Module> =
 fun Module.getTestSuiteModules(): List<Module> = getTestSuiteModules(currentStorage())
 
 fun Module.isTestSuiteModule(): Boolean = getTestSuiteModules().contains(this)
+
+/** The source set name of this test suite module, e.g. `mixedTest`, or null if this module is not a test suite module. */
+fun Module.getTestSuiteSourceSetName(): String? =
+  if (isTestSuiteModule()) (getGradleProjectPath() as? GradleSourceSetProjectPath)?.sourceSet?.sourceSetName else null
+
+/**
+ * Returns the artifact of [variant] built from the source set of this test suite module, or null if this module is not a test suite module
+ * or its source set has no artifact (an assets source).
+ */
+fun Module.findTestSuiteArtifact(variant: IdeVariantCore): IdeBaseArtifactCore? =
+  getTestSuiteSourceSetName()?.let { variant.findTestSuiteArtifact(it) }
+
+/**
+ * Returns the artifact, with its dependencies, of [variant] built from the source set of this test suite module, or null if this module is
+ * not a test suite module or its source set has no artifact (an assets source).
+ */
+fun Module.findTestSuiteArtifact(variant: IdeVariant): IdeBaseArtifact? =
+  getTestSuiteSourceSetName()?.let { variant.findTestSuiteArtifact(it) }
 
 /**
  * Utility method to find out if a module is derived from an Android Gradle project. This will return true if the given module is the module

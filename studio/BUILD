@@ -18,7 +18,7 @@ load(":version.bzl", "STUDIO_CODENAME", "STUDIO_CONFIG", "STUDIO_MICRO_PATCH", "
 
 package(
     default_package_metadata = [
-        "//build/bazel/licenses:Android-Apache-2.0",
+        "@build_conf//licenses:Android-Apache-2.0",
     ],
 )
 
@@ -85,7 +85,7 @@ studio_plugin(
         "//prebuilts/tools/common/archive-patcher:explainer",
         "//prebuilts/tools/common/archive-patcher:generator",
         "//prebuilts/tools/common/archive-patcher:shared",
-        "//prebuilts/tools/common/m2:brotli-dec-0.1.2",
+        "//prebuilts/tools/common/m2:brotli4j",
         "//prebuilts/tools/common/m2:eclipse-layout-kernel",
         "//prebuilts/tools/common/m2:juniversalchardet",
         "//prebuilts/tools/common/m2:javapoet",
@@ -443,6 +443,7 @@ studio_plugin(
     },
     resources = {
         "lib": [
+            "//prebuilts/tools/common/m2:brotli4j-platform-bundle",
             "//prebuilts/tools/common/m2:ffmpeg-platform-bundle",
         ],
         "resources": [
@@ -1049,7 +1050,6 @@ studio_plugin(
     modules = {
         "aiplugin.jar": [
             "//tools/vendor/google/ml/aiplugin/android:aiplugin.android",
-            "//tools/vendor/google/ml/aiplugin/android/login:aiplugin.android.login",
             "//tools/vendor/google/ml/aiplugin/android/gradle:aiplugin.android.gradle",
             "//tools/vendor/google/ml/aiplugin/android/enterprise:aiplugin.android.enterprise",
             "//tools/vendor/google/ml/aiplugin/android/onboarding-common:aiplugin.android.onboarding-common",
@@ -1099,6 +1099,22 @@ studio_plugin(
         "@intellij//:org.intellij.groovy",
         "@intellij//:org.jetbrains.kotlin",
     ] + AIPLUGIN_STUDIO_DEPS,
+)
+
+studio_plugin(
+    name = "com.google.tools.ij.gemini",
+    directory = "gemini-google",
+    modules = {
+        "gemini-plugin.jar": [
+            "//tools/vendor/google/ml/aiplugin/gemini-plugin",
+            "//tools/vendor/google/ml/aiplugin/android/login:aiplugin.android.login",
+        ],
+    },
+    visibility = ["//visibility:public"],
+    deps = [
+        ":com.google.tools.ij.aiplugin",
+        ":org.jetbrains.android",
+    ],
 )
 
 studio_plugin(
@@ -1160,6 +1176,7 @@ STUDIO_CORE_PLUGINS = [
     "//tools/adt/idea/studio:com.google.services.git4insights",
     "//tools/adt/idea/studio:com.google.services.firebase",
     "//tools/adt/idea/studio:com.google.tools.ij.aiplugin",
+    "//tools/adt/idea/studio:com.google.tools.ij.gemini",
     "//tools/adt/idea/studio:com.google.gct.directaccess",
     "//tools/adt/idea/studio:com.android.gmdcodecompletion",
     "//tools/adt/idea/studio:com.android.tools.idea.smali",
@@ -1453,6 +1470,7 @@ iml_module(
         "//tools/vendor/google/targetsdkversion-upgrade-assistant",
         "//tools/adt/idea/gmd-code-completion:intellij.android.gmd-code-completion",
         "//tools/vendor/google/ml/aiplugin/android-plugin:aiplugin.android-plugin",
+        "//tools/vendor/google/ml/aiplugin/gemini-plugin",
         "//tools/vendor/google/ml/aiplugin/experimental:aiplugin.experimental",
         "//tools/adt/idea/studio:studio-sdk-all-plugins",
         "//tools/adt/idea/gradle-dsl-plugin:intellij.android.gradle.dsl.plugin",
@@ -1509,7 +1527,6 @@ iml_module(
     # do not sort: must match IML order
     test_deps = [
         "//tools/adt/idea/.idea/libraries:junit4",
-        "//prebuilts/tools/common/m2:junit-4.12",
         "//tools/adt/idea/as-driver:as-driver.utils",
         "//tools/base/common:studio.android.sdktools.common",
         "//tools/base/testutils:studio.android.sdktools.testutils",

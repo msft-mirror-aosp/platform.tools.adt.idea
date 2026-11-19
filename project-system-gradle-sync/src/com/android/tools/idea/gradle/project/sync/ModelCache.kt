@@ -22,7 +22,6 @@ import com.android.builder.model.v2.ide.BasicVariant
 import com.android.builder.model.v2.ide.Variant
 import com.android.builder.model.v2.models.AndroidDsl
 import com.android.builder.model.v2.models.BasicAndroidProject
-import com.android.builder.model.v2.models.BasicTestSuite
 import com.android.builder.model.v2.models.VariantDependencies
 import com.android.builder.model.v2.models.ndk.NativeModule
 import com.android.ide.gradle.model.GradlePropertiesModel
@@ -36,6 +35,7 @@ import com.android.tools.idea.gradle.model.IdeArtifactName
 import com.android.tools.idea.gradle.model.impl.IdeAndroidArtifactCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.android.tools.idea.gradle.model.impl.IdeJavaArtifactCoreImpl
+import com.android.tools.idea.gradle.model.impl.IdeTestSuiteComponentCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeModuleImpl
 import com.android.tools.idea.gradle.project.sync.ModelCache.Companion.LOCAL_AARS
@@ -59,7 +59,6 @@ interface ModelCache {
       basicVariant: BasicVariant,
       variant: com.android.builder.model.v2.ide.Variant,
       legacyAndroidGradlePluginProperties: LegacyAndroidGradlePluginProperties?,
-      testSuites: Collection<BasicTestSuite>,
       androidDsl: AndroidDsl,
       basicProject: BasicAndroidProject,
     ): ModelResult<IdeVariantCoreImpl>
@@ -125,6 +124,8 @@ val IdeVariantWithPostProcessor.deviceTestArtifacts: List<IdeAndroidArtifactCore
   get() = variant.deviceTestArtifacts
 val IdeVariantWithPostProcessor.testFixturesArtifact: IdeAndroidArtifactCoreImpl?
   get() = variant.testFixturesArtifact
+val IdeVariantWithPostProcessor.testSuiteComponents: List<IdeTestSuiteComponentCoreImpl>
+  get() = variant.testSuiteComponents
 
 @VisibleForTesting
 /** For older AGP versions pick a variant name based on a heuristic */

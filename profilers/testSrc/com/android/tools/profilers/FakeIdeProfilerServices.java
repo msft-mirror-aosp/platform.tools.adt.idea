@@ -198,6 +198,12 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
     myDeobfuscationForNativeAllocationsEnabled = enabled;
   }
 
+  private boolean myRecordPerfettoHeapDumpEnabled = false;
+
+  public void setRecordPerfettoHeapDumpEnabled(boolean enabled) {
+    myRecordPerfettoHeapDumpEnabled = enabled;
+  }
+
   private String myLastLeakRawTrace;
   private Leak myLastLeak;
 
@@ -380,6 +386,11 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
       @Override
       public boolean isProfilerHomeTabV2Enabled() {
         return myProfilerHomeTabV2Enabled;
+      }
+
+      @Override
+      public boolean isRecordPerfettoHeapDumpEnabled() {
+        return myRecordPerfettoHeapDumpEnabled;
       }
 
       @Override
@@ -617,6 +628,28 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
   @Override
   public boolean isPccApp(@NotNull String packageName) {
     return myIsPccApp;
+  }
+
+  private boolean myHasStudioLeakCanaryBuildFile = false;
+  private int myOpenStudioLeakCanaryDeclarationCount = 0;
+
+  public void setHasStudioLeakCanaryBuildFile(boolean hasBuildFile) {
+    myHasStudioLeakCanaryBuildFile = hasBuildFile;
+  }
+
+  @Override
+  public boolean hasStudioLeakCanaryBuildFile() {
+    return myHasStudioLeakCanaryBuildFile;
+  }
+
+  @Override
+  public void openStudioLeakCanaryDeclaration() {
+    myOpenStudioLeakCanaryDeclarationCount++;
+  }
+
+  /** How many times the studio-leakcanary declaration was opened. */
+  public int getOpenStudioLeakCanaryDeclarationCount() {
+    return myOpenStudioLeakCanaryDeclarationCount;
   }
 
   @Override

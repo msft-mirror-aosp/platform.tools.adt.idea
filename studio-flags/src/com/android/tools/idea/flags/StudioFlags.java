@@ -439,6 +439,10 @@ public final class StudioFlags {
   public static final Flag<Boolean> PROFILER_DEOBFUSCATION_FOR_NATIVE_ALLOCATIONS = new BooleanFlag(
     PROFILER, "deobfuscation.for.native.allocations", "Symbolization/Deobfuscation for Native Allocations",
     "Enable symbolization and deobfuscation for native allocations captures");
+
+  public static final Flag<Boolean> PROFILER_PERFETTO_HEAP_DUMP = new BooleanFlag(
+    PROFILER, "perfetto.heap.dump", "Perfetto heap dumps",
+    "Records the Heap Dump task of a profileable app with Perfetto, on Android 11 and higher");
   //endregion
 
   //region Design Tools
@@ -2520,6 +2524,11 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "new.project.agent.with.planner.ui",
                     "Enable New Project Agent's Planner UI",
                     "Enables the 'New Project Agent' Planner UI.");
+
+  public static final Flag<Boolean> GEMINI_NEW_PROJECT_AGENT_ACP =
+    new BooleanFlag(STUDIOBOT, "new.project.agent.acp",
+                    "Enable New Project Agent on ACP agents",
+                    "Lets the 'New Project Agent' run on ACP agents (such as Claude or Antigravity) instead of only the built-in agent.");
 
   public static final Flag<Boolean> STUDIOBOT_AGENT_V2_TELEMETRY_ENABLED =
     new BooleanFlag(STUDIOBOT, "agent.v2.telemetry.enabled",

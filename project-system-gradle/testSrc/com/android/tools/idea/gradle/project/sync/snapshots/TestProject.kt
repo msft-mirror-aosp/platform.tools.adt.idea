@@ -18,6 +18,7 @@ package com.android.tools.idea.gradle.project.sync.snapshots
 import com.android.builder.model.v2.ide.SyncIssue
 import com.android.ide.common.repository.AgpVersion
 import com.android.testutils.AssumeUtil.assumeNotWindows
+import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.gradle.project.GradleExperimentalSettings
 import com.android.tools.idea.gradle.project.sync.GradleSyncState
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProjectDefinition.Companion.prepareTestProject
@@ -85,7 +86,14 @@ enum class TestProject(
   ANDROID_KOTLIN_MULTIPLATFORM(
     TestProjectToSnapshotPaths.ANDROID_KOTLIN_MULTIPLATFORM,
     isCompatibleWith = { it == AGP_CURRENT },
-    patch = { projectRoot -> patchAndroidKotlinMultiplatformJdk(projectRoot) },
+    patch = { projectRoot ->
+      patchAndroidKotlinMultiplatformJdk(projectRoot)
+      // Work around an IntelliJ VFS bug (PersistentFSImpl.executeCreateChild) where creating the
+      // Gradle wrapper in included builds marks the parent directory as CHILDREN_CACHED without
+      // settings.gradle; loading children forces the subsequent VfsUtil.markDirtyAndRefresh to
+      // run a full directory refresh (same workaround as COMPOSITE_BUILD, b/493857612).
+      projectRoot.toVirtualFile()?.let { VfsUtilCore.processFilesRecursively(it) { true } }
+    },
   ),
   ANDROID_KOTLIN_MULTIPLATFORM_VARIANT_API_RES(
     TestProjectToSnapshotPaths.ANDROID_KOTLIN_MULTIPLATFORM,
@@ -510,7 +518,16 @@ enum class TestProject(
   ),
   MIGRATE_TO_NON_TRANSITIVE_R_CLASSES(TestProjectToSnapshotPaths.MIGRATE_TO_NON_TRANSITIVE_R_CLASSES),
   PURE_JAVA_PROJECT(TestProjectToSnapshotPaths.PURE_JAVA_PROJECT),
-  BUILDSRC_WITH_COMPOSITE(TestProjectToSnapshotPaths.BUILDSRC_WITH_COMPOSITE),
+  BUILDSRC_WITH_COMPOSITE(
+    TestProjectToSnapshotPaths.BUILDSRC_WITH_COMPOSITE,
+    patch = { projectRoot ->
+      // Work around an IntelliJ VFS bug (PersistentFSImpl.executeCreateChild) where creating the
+      // Gradle wrapper in included builds marks the parent directory as CHILDREN_CACHED without
+      // settings.gradle; loading children forces the subsequent VfsUtil.markDirtyAndRefresh to
+      // run a full directory refresh (same workaround as COMPOSITE_BUILD, b/493857612).
+      projectRoot.toVirtualFile()?.let { VfsUtilCore.processFilesRecursively(it) { true } }
+    },
+  ),
   APP_WITH_BUILD_FEATURES_ENABLED(
     TestProjectToSnapshotPaths.APP_WITH_BUILD_FEATURES_ENABLED,
     isCompatibleWith = { it >= AgpVersionSoftwareEnvironmentDescriptor.AGP_CURRENT },
@@ -589,7 +606,18 @@ enum class TestProject(
     },
     switchVariant = TemplateBasedTestProject.VariantSelection(":app", "release"),
   ),
-  TEST_SUITES(TestProjectToSnapshotPaths.TEST_SUITES, isCompatibleWith = { it >= AgpVersionSoftwareEnvironmentDescriptor.AGP_CURRENT });
+  TEST_SUITES(
+    TestProjectToSnapshotPaths.TEST_SUITES,
+    setup =
+      fun(): () -> Unit {
+        StudioFlags.AGP_TEST_SUITES_ENABLED.override(true)
+
+        return fun() {
+          StudioFlags.AGP_TEST_SUITES_ENABLED.clearOverride()
+        }
+      },
+    isCompatibleWith = { it >= AgpVersionSoftwareEnvironmentDescriptor.AGP_CURRENT },
+  );
 
   override fun getTestDataDirectoryWorkspaceRelativePath(): String = "tools/adt/idea/android/testData/snapshots"
 

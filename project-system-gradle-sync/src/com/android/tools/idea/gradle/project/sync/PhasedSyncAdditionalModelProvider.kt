@@ -16,7 +16,7 @@
 package com.android.tools.idea.gradle.project.sync
 
 import com.android.builder.model.v2.models.ProjectSyncIssues
-import com.android.builder.model.v2.models.Versions
+import com.android.ide.gradle.model.artifacts.AdditionalClassifierArtifactsModel
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.intellij.gradle.toolingExtension.modelAction.GradleModelFetchPhase
 import org.gradle.tooling.BuildAction
@@ -38,7 +38,7 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
     buildModels: Collection<GradleBuild>,
     modelConsumer: ProjectImportModelProvider.GradleModelConsumer,
   ) {
-    if (cachedModels.hasSyncError) {
+    if (cachedModels.shouldRunLegacyModelProviders || cachedModels.hasSyncError()) {
       return
     }
     // Cache the requested models so that the model providers running after this one don't need to request them again.
@@ -47,13 +47,38 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
       buildModel.projects.mapNotNull { gradleProject ->
         val data = cachedModels.data[gradleProject] ?: return@mapNotNull null
         BuildAction { controller ->
-          gradleProject to controller.fetchModel<KotlinGradleModel>(gradleProject, syncOptions, data.selectedVariantName)
+          val selectedVariant =
+            when (syncOptions) {
+              is SingleVariantSyncActionOptions ->
+                cachedModels.fetchedVariants[gradleProject]?.find { it.name == data.selectedVariantName }
+                  ?: data.ideAndroidProject.coreVariants.find { it.name == data.selectedVariantName }
+              // Without a selected variant, the Kotlin model is requested for all variants.
+              is AllVariantsSyncActionOptions -> null
+            }
+          val kotlinModel = controller.fetchKotlinGradleModel(gradleProject, selectedVariant)
+          val additionalArtifactsResult =
+            controller.fetchAdditionalClassifierArtifactsModelForPhasedSync(gradleProject, syncOptions, cachedModels)
+          Triple(gradleProject, kotlinModel, additionalArtifactsResult)
         }
       }
     }
 
-    controller.run(actions).filterNotNull().forEach { (gradleProject, kotlinModel) ->
+    controller.run(actions).filterNotNull().forEach { (gradleProject, kotlinModel, additionalArtifactsResult) ->
       kotlinModel?.let { modelConsumer.consumeProjectModel(gradleProject, it, KotlinGradleModel::class.java) }
+      additionalArtifactsResult
+        ?.onSuccess { additionalArtifacts ->
+          additionalArtifacts?.let {
+            modelConsumer.consumeProjectModel(gradleProject, it, AdditionalClassifierArtifactsModel::class.java)
+          }
+        }
+        ?.onFailure { exception ->
+          val current = cachedModels.exceptionsAndSyncIssues[gradleProject]
+          cachedModels.exceptionsAndSyncIssues[gradleProject] =
+            IdeAndroidSyncIssuesAndExceptions(
+              syncIssues = current?.syncIssues.orEmpty(),
+              exceptions = current?.exceptions.orEmpty() + exception,
+            )
+        }
       createIdeAndroidModels(cachedModels, gradleProject)?.let {
         modelConsumer.consumeProjectModel(gradleProject, it, IdeAndroidModels::class.java)
       }
@@ -76,7 +101,7 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
       .run(
         buildModels.flatMap { buildModel ->
           buildModel.projects.mapNotNull { gradleProject ->
-            if (cachedModels.versions[gradleProject] == null && controller.findModel(gradleProject, Versions::class.java) == null) {
+            if (cachedModels.versions[gradleProject] == null) {
               BuildAction { controller ->
                 val kotlinModel = controller.findModel(gradleProject, KotlinGradleModel::class.java)
                 val kaptModel = controller.findModel(gradleProject, KaptGradleModel::class.java)
@@ -125,15 +150,13 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
         }
       }
 
-    if (!cachedModels.shouldRunLegacyModelProviders) {
-      recordCheckpointData(MeasurementCheckpoint.ANDROID_FINISHED, syncOptions)
-      buildModels.forEach { model ->
-        if (syncOptions.flags.studioDebugMode) {
-          populateDebugInfo(model, modelConsumer, this.javaClass)
-        }
+    recordCheckpointData(MeasurementCheckpoint.ANDROID_FINISHED, syncOptions)
+    buildModels.forEach { model ->
+      if (syncOptions.flags.studioDebugMode) {
+        populateDebugInfo(model, modelConsumer, this.javaClass)
       }
-      cachedModels.clear()
     }
+    cachedModels.clear()
   }
 }
 

@@ -31,7 +31,9 @@ import com.android.tools.idea.gradle.model.IdeBaseArtifactCore
 import com.android.tools.idea.gradle.model.IdeDebugInfo
 import com.android.tools.idea.gradle.model.IdeSourceProvider
 import com.android.tools.idea.gradle.model.IdeSyncIssue
+import com.android.tools.idea.gradle.model.IdeTestSuiteArtifactName
 import com.android.tools.idea.gradle.model.IdeVariantCore
+import com.android.tools.idea.gradle.model.allArtifacts
 import com.android.tools.idea.gradle.model.impl.IdeDeclaredDependenciesImpl
 import com.android.tools.idea.gradle.model.impl.IdeDeclaredDependenciesImpl.IdeCoordinatesImpl
 import com.android.tools.idea.gradle.model.impl.IdeLibraryModelResolverImpl.Companion.fromLibraryTables
@@ -398,8 +400,8 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
       }
 
       if (StudioFlags.AGP_TEST_SUITES_ENABLED.get()) {
-        variant.testSuiteArtifacts.forEach { testSuite ->
-          createAndSetupGradleSourceSetDataNode(moduleNode, gradleModule, testSuite.suiteName, prodModule, isTestSuite = true)
+        androidModel.getTestSuiteSourceSetNames(variant).forEach { sourceSetName ->
+          createAndSetupGradleSourceSetDataNode(moduleNode, gradleModule, IdeTestSuiteArtifactName(sourceSetName), prodModule)
         }
       }
 
@@ -430,6 +432,28 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
     val taskNamePrefix = if (gradlePath == ":") gradlePath else "$gradlePath:"
     val testData = TestData(GradleConstants.SYSTEM_ID, testTaskName, taskNamePrefix + testTaskName, sourceFolders)
     moduleDataNode.createChild(ProjectKeys.TEST, testData)
+
+    if (StudioFlags.AGP_TEST_SUITES_ENABLED.get()) {
+      for (testSuite in gradleAndroidModel.selectedVariantCore.testSuiteComponents) {
+        val suiteSourceFolders: MutableSet<String> = HashSet()
+        for (sourceProvider in gradleAndroidModel.getTestSuiteSourceProviders(testSuite.suiteName)) {
+          for (sourceFolder in getAllSourceFolders(sourceProvider)) {
+            suiteSourceFolders.add(sourceFolder.path)
+          }
+        }
+        if (suiteSourceFolders.isNotEmpty()) {
+          // AGP defines testTaskName per IdeTestSuiteTarget rather than on the suite itself, while IntelliJ's TestData binds a single
+          // Gradle task name to test source folders. IntelliJ's Gradle test configuration producers read these TestData nodes when
+          // running or debugging individual classes, methods, or packages, running the task directly when there is one target or showing
+          // IntelliJ's task chooser popup when there are multiple targets.
+          for (target in testSuite.targets) {
+            val suiteTestData =
+              TestData(GradleConstants.SYSTEM_ID, target.testTaskName, taskNamePrefix + target.testTaskName, suiteSourceFolders)
+            moduleDataNode.createChild(ProjectKeys.TEST, suiteTestData)
+          }
+        }
+      }
+    }
   }
 
   private fun addGeneratedClassesToLibraryDependencies(variant: IdeVariantCore, moduleNode: DataNode<ModuleData>) {
@@ -453,6 +477,11 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
     processGeneratedClasspath({ variant.deviceTestArtifacts.find { it.name == IdeArtifactName.ANDROID_TEST } }, isTest = true)
     processGeneratedClasspath({ variant.testFixturesArtifact }, isTest = true)
     processGeneratedClasspath({ variant.hostTestArtifacts.find { it.name == IdeArtifactName.SCREENSHOT_TEST } }, isTest = true)
+    if (StudioFlags.AGP_TEST_SUITES_ENABLED.get()) {
+      variant.testSuiteComponents.forEach { testSuite ->
+        testSuite.allArtifacts.forEach { artifact -> processGeneratedClasspath({ artifact }, isTest = true) }
+      }
+    }
   }
 
   private fun createAndSetupGradleSourceSetDataNode(
@@ -460,15 +489,8 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
     gradleModule: IdeaModule,
     artifactName: IdeArtifactName,
     productionModule: GradleSourceSetData?,
-  ) = createAndSetupGradleSourceSetDataNode(parentDataNode, gradleModule, getModuleName(artifactName), productionModule)
-
-  private fun createAndSetupGradleSourceSetDataNode(
-    parentDataNode: DataNode<ModuleData>,
-    gradleModule: IdeaModule,
-    readableArtifactName: String,
-    productionModule: GradleSourceSetData?,
-    isTestSuite: Boolean = false,
   ): DataNode<GradleSourceSetData> {
+    val readableArtifactName = getModuleName(artifactName)
     val moduleId = computeModuleIdForArtifact(resolverCtx, gradleModule, readableArtifactName)
     val moduleExternalName = gradleModule.name + ":" + readableArtifactName
     val moduleInternalName = parentDataNode.data.internalName + "." + readableArtifactName
@@ -483,7 +505,6 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
     if (productionModule != null) {
       sourceSetData.productionModuleId = productionModule.internalName
     }
-    sourceSetData.setProperty("TestSuite", isTestSuite.toString())
     return parentDataNode.createChild(GradleSourceSetData.KEY, sourceSetData)
   }
 
@@ -532,12 +553,13 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
     val project = project
     val libraryFilePaths = project?.let(LibraryFilePaths::getInstance)
     val artifactLookup = Function { library: IdeArtifactLibrary ->
-      // Attempt to find the source/doc/samples jars within the library if we haven't injected the additional artifacts model builder
-      if (additionalArtifacts == null) {
+      // Attempt to find the source/doc jars embedded within the library first (populated by VariantDependencies on AGP 8.10+).
+      if (library.srcJars.isNotEmpty() || library.docJar != null) {
         return@Function AdditionalArtifactsPaths(library.srcJars, library.docJar)
       }
 
-      // Otherwise fall back to using the model from the injected model builder.
+      // Otherwise fall back to the injected AdditionalClassifierArtifactsModel builder and the LibraryFilePaths cache (additionalArtifacts
+      // may be null on resync when all artifact identifiers were already cached in LibraryFilePaths).
       val artifactId = library.component?.toIdentifier() ?: library.name
       // First check to see if we just obtained any paths from Gradle. Since we don't request all the paths this can be null
       // or contain an incomplete set of entries. In order to complete this set we need to obtain the reminder from LibraryFilePaths cache.
@@ -674,15 +696,12 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
   override fun getModelProviders(): List<ProjectImportModelProvider> {
     val project = checkNotNull(project) { "Project is null!" }
     val syncOptions = resolverCtx.getSyncOptions(project)
-    val dependencyResolutionEnabled = StudioFlags.PHASED_SYNC_DEPENDENCY_RESOLUTION_ENABLED.get()
-    val disableLegacyModelProvidersForSupportedProjects =
-      StudioFlags.PHASED_SYNC_DISABLE_LEGACY_MODEL_PROVIDERS_FOR_SUPPORTED_PROJECTS.get()
-    val cachedModels = ModelProviderCachedData(disableLegacyModelProvidersForSupportedProjects)
+    val cachedModels = ModelProviderCachedData()
     return if (resolverCtx.isPhasedSyncEnabled) {
       listOfNotNull(
         PhasedSyncProjectModelProvider(syncOptions, cachedModels),
-        PhasedSyncDependencyModelProvider(syncOptions, cachedModels).takeIf { dependencyResolutionEnabled },
-        PhasedSyncAdditionalModelProvider(syncOptions, cachedModels).takeIf { dependencyResolutionEnabled },
+        PhasedSyncDependencyModelProvider(syncOptions, cachedModels),
+        PhasedSyncAdditionalModelProvider(syncOptions, cachedModels),
       )
     } else {
       emptyList()

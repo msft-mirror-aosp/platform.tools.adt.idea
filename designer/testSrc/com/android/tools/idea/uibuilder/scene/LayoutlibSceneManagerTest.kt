@@ -24,6 +24,7 @@ import com.android.SdkConstants.LINEAR_LAYOUT
 import com.android.SdkConstants.PreferenceTags.PREFERENCE_SCREEN
 import com.android.SdkConstants.TAG_MENU
 import com.android.SdkConstants.VIEW
+import com.android.ide.common.rendering.api.SessionParams.RenderingMode
 import com.android.tools.idea.common.fixtures.ModelBuilder
 import com.android.tools.idea.common.type.DesignerTypeRegistrar
 import com.android.tools.idea.uibuilder.surface.NlDesignSurface
@@ -36,6 +37,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.utils.editor.saveToDisk
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertNotEquals
 import org.mockito.kotlin.whenever
@@ -213,7 +215,7 @@ class LayoutlibSceneManagerTest : SceneTest() {
 
     try {
       val sceneManager = shrinkModel.surface.getSceneManager(shrinkModel) as LayoutlibSceneManager
-      sceneManager.sceneRenderConfiguration.useShrinkRendering = true
+      sceneManager.sceneRenderConfiguration.renderingMode = RenderingMode.SHRINK
       sceneManager.requestRenderAndWait()
 
       val initialResult = sceneManager.renderResult!!
@@ -369,6 +371,32 @@ class LayoutlibSceneManagerTest : SceneTest() {
       assertTrue(firstButton.isFocused)
     } finally {
       Disposer.dispose(focusModel)
+    }
+  }
+
+  fun testIsRenderSessionUnavailable() {
+    val testModel =
+      model(
+          FD_RES_LAYOUT,
+          "render_session_unavailable.xml",
+          component(LINEAR_LAYOUT).withBounds(0, 0, 100, 100).matchParentWidth().matchParentHeight(),
+        )
+        .build()
+    val sceneManager = LayoutlibSceneManager(testModel, myLayoutlibSceneManager.designSurface)
+    try {
+      // Before rendering, renderTask is null so the render session is unavailable.
+      assertTrue(sceneManager.isRenderSessionUnavailable())
+
+      // After rendering, the live RenderTask makes the render session available.
+      runBlocking(Dispatchers.Default) { sceneManager.requestRenderAndWait() }
+      assertFalse(sceneManager.isRenderSessionUnavailable())
+
+      // Once the scene manager is disposed, the render session is unavailable again.
+      Disposer.dispose(sceneManager)
+      assertTrue(sceneManager.isRenderSessionUnavailable())
+    } finally {
+      Disposer.dispose(sceneManager)
+      Disposer.dispose(testModel)
     }
   }
 }

@@ -22,6 +22,7 @@ import com.android.tools.idea.gradle.model.IdeArtifactName
 import com.android.tools.idea.gradle.model.IdeSyncIssue
 import com.android.tools.idea.gradle.model.IdeUnresolvedDependency
 import com.android.tools.idea.gradle.model.IdeVariantCore
+import com.android.tools.idea.gradle.model.allArtifacts
 import com.android.tools.idea.gradle.model.impl.IdeSyncIssueImpl
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
@@ -29,8 +30,6 @@ import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.ignoreEx
 import com.intellij.gradle.toolingExtension.modelAction.GradleModelFetchPhase
 import java.io.File
 import java.util.Collections
-import kotlin.collections.component1
-import kotlin.collections.component2
 import kotlin.collections.forEach
 import kotlin.collections.orEmpty
 import kotlin.to
@@ -49,7 +48,8 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
     buildModels: MutableCollection<out GradleBuild>,
     modelConsumer: ProjectImportModelProvider.GradleModelConsumer,
   ) {
-    if (cachedData.hasSyncError) {
+    // This model handles Android dependencies, so for JVM projects (data.isEmpty)  we don't need to run it.
+    if (cachedData.shouldRunLegacyModelProviders || cachedData.hasSyncError() || cachedData.data.isEmpty()) {
       return
     }
     // Cache the requested models so that the model providers running after this one don't need to request them again.
@@ -132,9 +132,15 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
         }
       )
 
+    if (syncOptions.syncTestMode == SyncTestMode.TEST_EXCEPTION_WITH_UNRESOLVED_MODULE) {
+      error("**internal error for tests**")
+    }
+
+    val libraryTable = internedModels.apply { prepare() }.createLibraryTable()
+    cachedData.libraryTable = libraryTable
     modelConsumer.consumeBuildModel(
       buildModels.first(),
-      internedModels.apply { prepare() }.createLibraryTable(),
+      libraryTable,
       IdeUnresolvedLibraryTableImpl::class.java,
     )
 
@@ -163,6 +169,7 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
               variant.deviceTestArtifacts.find { it.name == IdeArtifactName.ANDROID_TEST }?.let { addAll(it.unresolvedDependencies) }
               variant.testFixturesArtifact?.let { addAll(it.unresolvedDependencies) }
               variant.hostTestArtifacts.forEach { addAll(it.unresolvedDependencies) }
+              variant.testSuiteComponents.forEach { component -> component.allArtifacts.forEach { addAll(it.unresolvedDependencies) } }
             }
           }
           .distinct()
@@ -245,12 +252,22 @@ private fun buildAndroidProjectPathResolver(
   return AndroidProjectPathResolver { buildId, projectPath -> projectIdentifierToResolvedProjectPathMap[buildId to projectPath] }
 }
 
-/** Map from the Gradle path (composite aware, supports nested builds) to the Gradle build root directory. */
-private fun buildBuildPathMap(controller: BuildController, allBuilds: Collection<GradleBuild>): Map<String, BuildId> =
+/**
+ * Map from the Gradle path (composite aware, supports nested builds) to the Gradle build root directory.
+ *
+ * Uses [GradleBuild.getBuildIdentifier]'s root directory rather than [BuildMap]'s value (`rootProject.projectDir`), because starting with
+ * Gradle 7.4 `buildIdentifier.rootDir` is `settingsDir` and can differ from `rootProject.projectDir` when `settings.gradle` customizes
+ * `rootProject.projectDir` (or when a build is symlinked, since `projectDir` is canonicalized while `rootDir` may not be).
+ */
+internal fun buildBuildPathMap(controller: BuildController, allBuilds: Collection<GradleBuild>): Map<String, BuildId> =
   allBuilds
-    .mapNotNull { buildModel -> controller.findModel(buildModel.rootProject, BuildMap::class.java) }
-    .flatMap { it.buildIdMap.entries }
-    .associate { it.key to BuildId(it.value) }
+    .flatMap { buildModel ->
+      val buildId = BuildId(buildModel.buildIdentifier.rootDir)
+      controller.findModel(buildModel.rootProject, BuildMap::class.java)?.buildIdMap?.keys.orEmpty().map { buildPath ->
+        buildPath to buildId
+      }
+    }
+    .toMap()
 
 /** Used to refer to Android projects and resolve variant names for them. */
 private data class ResolvedAndroidProjectPathImpl(

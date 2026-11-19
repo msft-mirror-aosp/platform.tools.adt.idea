@@ -51,7 +51,7 @@ import org.mockito.Mockito.`when` as whenever
 
 class CachingBuildControllerTest {
   @get:Rule val tempFolder = TemporaryFolder()
-  private val cachedModels = ModelProviderCachedData(disableLegacyModelProvidersForSupportedProjects = false)
+  private val cachedModels = ModelProviderCachedData()
   private val gradle = FakeGradle()
   private val app = gradleProject(buildRootDir = File("/root"), projectPath = ":app")
 
@@ -75,6 +75,21 @@ class CachingBuildControllerTest {
 
     assertThat(controller.getModel(app, NativeModule::class.java)).isNull()
     assertThat(gradle.requests).hasSize(2)
+  }
+
+  @Test
+  fun `failed findModel requests cache null so subsequent findModel does not retry`() {
+    gradle.failingModels += AdditionalClassifierArtifactsModel::class.java
+    val controller = gradle.controller().toCachingController(cachedModels)
+    val guava = ArtifactIdentifierImpl("com.google.guava", "guava", "33.0")
+    fun findAdditionalClassifierArtifacts() =
+      controller.findModel(app, AdditionalClassifierArtifactsModel::class.java, AdditionalClassifierArtifactsModelParameter::class.java) {
+        it.artifactIdentifiers = listOf(guava)
+      }
+
+    assertFailsWith<RuntimeException> { findAdditionalClassifierArtifacts() }
+    assertThat(findAdditionalClassifierArtifacts()).isNull()
+    assertThat(gradle.requests).hasSize(1)
   }
 
   @Test
@@ -142,6 +157,75 @@ class CachingBuildControllerTest {
   }
 
   @Test
+  fun `models with AdditionalClassifierArtifactsModelParameter are cached by identifier set`() {
+    val controller = gradle.controller().toCachingController(cachedModels)
+    val guava = ArtifactIdentifierImpl("com.google.guava", "guava", "33.0")
+    val junit = ArtifactIdentifierImpl("junit", "junit", "4.13.2")
+    fun findAdditionalClassifierArtifacts(vararg ids: ArtifactIdentifierImpl) =
+      controller.findModel(app, AdditionalClassifierArtifactsModel::class.java, AdditionalClassifierArtifactsModelParameter::class.java) {
+        it.artifactIdentifiers = ids.toList()
+      }
+
+    val first = findAdditionalClassifierArtifacts(guava, junit)
+
+    assertThat(findAdditionalClassifierArtifacts(junit, guava)).isSameAs(first)
+    assertThat(findAdditionalClassifierArtifacts(guava)).isNotSameAs(first)
+    assertThat(gradle.requests).hasSize(2)
+  }
+
+  @Test
+  fun `fetchAdditionalClassifierArtifactsModel skips Gradle request when all artifacts are cached or local`() {
+    val recordedParameters = mutableListOf<List<String>>()
+    val controller =
+      Mockito.mock(BuildController::class.java) { invocation ->
+        when (invocation.method.name) {
+          "findModel" -> {
+            val action = invocation.arguments[3] as org.gradle.api.Action<AdditionalClassifierArtifactsModelParameter>
+            val recorded =
+              object : AdditionalClassifierArtifactsModelParameter {
+                private var ids: Collection<com.android.ide.gradle.model.ArtifactIdentifier> = emptyList()
+
+                override fun getArtifactIdentifiers() = ids
+
+                override fun setArtifactIdentifiers(ids: Collection<com.android.ide.gradle.model.ArtifactIdentifier>) {
+                  this.ids = ids
+                }
+              }
+            action.execute(recorded)
+            recordedParameters += recorded.artifactIdentifiers.map(::idToString)
+            Mockito.mock(AdditionalClassifierArtifactsModel::class.java)
+          }
+          else -> null
+        }
+      }
+    val guava = ArtifactIdentifierImpl("com.google.guava", "guava", "33.0")
+    val localJar = ArtifactIdentifierImpl("__local_jars__", "foo.jar", "unspecified")
+
+    // Resync with everything cached (plus a local jar): must return null without calling controller.findModel.
+    val cachedResult =
+      fetchAdditionalClassifierArtifactsModel(
+        controller = controller,
+        findModelRoot = app,
+        identifiers = listOf(guava, localJar),
+        cachedLibraries = setOf("com.google.guava:guava:33.0"),
+      )
+    assertThat(cachedResult).isNull()
+    assertThat(recordedParameters).isEmpty()
+
+    // Initial sync (or partially cached): calls controller.findModel with only uncached non-local identifiers.
+    val junit = ArtifactIdentifierImpl("junit", "junit", "4.13.2")
+    val freshResult =
+      fetchAdditionalClassifierArtifactsModel(
+        controller = controller,
+        findModelRoot = app,
+        identifiers = listOf(guava, localJar, junit),
+        cachedLibraries = setOf("com.google.guava:guava:33.0"),
+      )
+    assertThat(freshResult).isNotNull()
+    assertThat(recordedParameters).containsExactly(listOf("junit:junit:4.13.2"))
+  }
+
+  @Test
   fun `models requested only once per sync are always delegated`() {
     val controller = gradle.controller().toCachingController(cachedModels)
     fun findNativeModule() =
@@ -149,14 +233,9 @@ class CachingBuildControllerTest {
         it.variantsToGenerateBuildInformation = emptyList()
         it.abisToGenerateBuildInformation = emptyList()
       }
-    fun findAdditionalClassifierArtifacts() =
-      controller.findModel(app, AdditionalClassifierArtifactsModel::class.java, AdditionalClassifierArtifactsModelParameter::class.java) {
-        it.artifactIdentifiers = listOf(ArtifactIdentifierImpl("com.google.guava", "guava", "33.0"))
-      }
 
     assertThat(findNativeModule()).isNotSameAs(findNativeModule())
-    assertThat(findAdditionalClassifierArtifacts()).isNotSameAs(findAdditionalClassifierArtifacts())
-    assertThat(gradle.requests).hasSize(4)
+    assertThat(gradle.requests).hasSize(2)
     assertThat(cachedModels.modelCache).isEmpty()
   }
 
@@ -210,7 +289,7 @@ class CachingBuildControllerTest {
   }
 
   @Test
-  fun `PhasedSyncAdditionalModelProvider populates cache for legacy providers without recording ANDROID_FINISHED`() {
+  fun `PhasedSyncAdditionalModelProvider does not record ANDROID_FINISHED when legacy providers need to run`() {
     val statsDir = tempFolder.newFolder("stats")
     val javaLib = gradleProject(buildRootDir = File("/root"), projectPath = ":javaLib")
     val unsupportedAndroidApp = gradleProject(buildRootDir = File("/root"), projectPath = ":unsupportedAndroidApp")
@@ -242,19 +321,53 @@ class CachingBuildControllerTest {
     assertThat(cachedModels.modelCache.keys.map { it.projectPath to it.modelType })
       .doesNotContain(":unsupportedAndroidApp" to KaptGradleModel::class.java)
 
-    val requestsAfterPhasedSync = gradle.requests.size
+    // Assert that additional providers didn't run because shouldRunLegacyModelProviders is true, making request size empty.
+    assertThat(gradle.requests).isEmpty()
     val cachingController = gradle.controller().toCachingController(cachedModels)
-    assertThat(cachingController.fetchModel<KotlinGradleModel>(app, options, "debug")).isNotNull()
+    assertThat(cachingController.fetchKotlinGradleModel(app, selectedVariant = null)).isNotNull()
     assertThat(cachingController.findModel(javaLib, KotlinGradleModel::class.java)).isNotNull()
     assertThat(cachingController.findModel(javaLib, KaptGradleModel::class.java)).isNotNull()
-    assertThat(gradle.requests).hasSize(requestsAfterPhasedSync)
+    assertThat(gradle.requests).hasSize(3)
+  }
+
+  @Test
+  fun `PhasedSyncAdditionalModelProvider only requests unparameterized Kotlin and Kapt models for non-Android modules`() {
+    val statsDir = tempFolder.newFolder("stats_phased_java_and_android")
+    val options = syncOptions(statsDir = statsDir.absolutePath)
+    val javaLib = gradleProject(buildRootDir = File("/root"), projectPath = ":javaLib")
+    val consumedModels = mutableListOf<Pair<String, Class<*>>>()
+    val consumer =
+      object : GradleModelConsumer {
+        override fun consumeBuildModel(buildModel: BuildModel, `object`: Any, clazz: Class<*>) = Unit
+
+        override fun consumeProjectModel(projectModel: BasicGradleProject, `object`: Any, clazz: Class<*>) {
+          consumedModels += projectModel.projectIdentifier.projectPath to clazz
+        }
+      }
+    val phasedOnlyCache =
+      ModelProviderCachedData().apply {
+        markAllProjectsSupportedByPhasedSync()
+        versions[app] = Mockito.mock(Versions::class.java)
+      }
+    gradle.nullProjectModels += (javaLib to Versions::class.java)
+    val gradleBuild = gradleBuild(buildRootDir = File("/root"), projects = listOf(app, javaLib))
+
+    PhasedSyncAdditionalModelProvider(options, phasedOnlyCache).populateModels(gradle.controller(), listOf(gradleBuild), consumer)
+
+    // Non-Android :javaLib gets unparameterized KotlinGradleModel and KaptGradleModel in the fallback block, whereas Android :app
+    // (which has versions[app] != null) is never queried by the Java fallback block.
+    assertThat(consumedModels)
+      .containsExactly(
+        ":javaLib" to KotlinGradleModel::class.java,
+        ":javaLib" to KaptGradleModel::class.java,
+      )
   }
 
   @Test
   fun `PhasedSyncAdditionalModelProvider records ANDROID_FINISHED and clears cache when legacy providers are disabled`() {
     val statsDir = tempFolder.newFolder("stats_phased_only")
     val phasedOnlyCache =
-      ModelProviderCachedData(disableLegacyModelProvidersForSupportedProjects = true).apply {
+      ModelProviderCachedData().apply {
         markAllProjectsSupportedByPhasedSync()
         versions[app] = Mockito.mock(Versions::class.java)
       }
@@ -268,6 +381,23 @@ class CachingBuildControllerTest {
     assertThat(phasedOnlyCache.modelCache).isEmpty()
   }
 
+  @Test
+  fun `composite single-variant sync is skipped by phased sync model providers`() {
+    val options = syncOptions(statsDir = "")
+    val builds =
+      mutableListOf(
+        gradleBuild(buildRootDir = File("/root"), projects = listOf(app)),
+        gradleBuild(buildRootDir = File("/included"), projects = listOf(gradleProject(File("/included"), ":lib"))),
+      )
+
+    PhasedSyncProjectModelProvider(options, cachedModels).populateModels(gradle.controller(), builds, NoOpConsumer)
+    PhasedSyncDependencyModelProvider(options, cachedModels).populateModels(gradle.controller(), builds, NoOpConsumer)
+    PhasedSyncAdditionalModelProvider(options, cachedModels).populateModels(gradle.controller(), builds, NoOpConsumer)
+
+    assertThat(cachedModels.shouldRunLegacyModelProviders).isTrue()
+    assertThat(gradle.requests).isEmpty()
+  }
+
   interface UnknownParameter {
     var value: String
   }
@@ -277,6 +407,7 @@ class CachingBuildControllerTest {
     val requests = mutableListOf<Class<*>>()
     val nullModels = mutableSetOf<Class<*>>()
     val nullProjectModels = mutableSetOf<Pair<Any?, Class<*>>>()
+    val failingModels = mutableSetOf<Class<*>>()
 
     fun controller(): BuildController =
       Mockito.mock(BuildController::class.java) { invocation ->
@@ -286,6 +417,7 @@ class CachingBuildControllerTest {
             val target = invocation.arguments[0]
             val modelType = invocation.arguments[1] as Class<*>
             requests += modelType
+            if (modelType in failingModels) throw RuntimeException("Failed to fetch ${modelType.simpleName}")
             if (modelType in nullModels || (target to modelType) in nullProjectModels) null else Mockito.mock(modelType)
           }
           "run" -> (invocation.arguments[0] as Collection<*>).map { (it as BuildAction<*>).execute(controller()) }
