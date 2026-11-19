@@ -40,6 +40,8 @@ service AndroidStudio {
   rpc InvokeComponentByXpath(InvokeComponentByXpathRequest) returns (InvokeComponentByXpathResponse) {}
 
   rpc WaitForComponentByXpath(WaitForComponentByXpathRequest) returns (InvokeComponentByXpathResponse) {}
+
+  rpc CloseAllPopups(CloseAllPopupsRequest) returns (CloseAllPopupsResponse) {}
 }
 
 message GetVersionRequest {}
@@ -315,3 +317,7 @@ message WaitForComponentByXpathRequest {
   string xpath = 1;
   bool is_enabled = 2;
 }
+
+message CloseAllPopupsRequest {}
+
+message CloseAllPopupsResponse {}
