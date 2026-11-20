@@ -28,6 +28,7 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.google.common.truth.Truth.assertThat
 import com.google.wireless.android.sdk.stats.BuildErrorMessage
 import com.google.wireless.android.sdk.stats.BuildErrorMessage.ErrorType.AAPT
+import com.google.wireless.android.sdk.stats.BuildErrorMessage.ErrorType.CLANG
 import com.google.wireless.android.sdk.stats.BuildErrorMessage.ErrorType.UNKNOWN_ERROR_TYPE
 import com.google.wireless.android.sdk.stats.BuildErrorMessage.ErrorType.XML_PARSER
 import com.google.wireless.android.sdk.stats.BuildErrorMessage.FileType.PROJECT_FILE
@@ -63,6 +64,7 @@ import com.intellij.testFramework.registerExtension
 import com.intellij.testFramework.runInEdtAndGet
 import com.intellij.util.ui.tree.TreeUtil
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.function.Predicate
@@ -155,11 +157,22 @@ class BuildOutputParsersIntegrationTest {
     UsageTracker.cleanAfterTesting()
   }
 
-  private fun replayGradleOutput(myTaskId: ExternalSystemTaskId, output: String, exception: Exception?) {
+  /**
+   * A chunk of Gradle stdout delivered via a single `buildListener.onTaskOutput(..., STDOUT)` call.
+   *
+   * When [waitCondition] is non-null, [replayGradleOutput] waits until [waitCondition] returns `true` for the [BuildEvent]s delivered to
+   * [BuildViewManager] so far before sending the next chunk. This is needed when testing interleaved output that repeats a `> Task :`
+   * header for the same task: `GradleOutputMessageDispatcher` spawns a separate `Dispatchers.IO` reader coroutine for each `> Task :`
+   * header, so sending both chunks in one burst would allow the second chunk's coroutine to run ahead of the first chunk's coroutine.
+   */
+  private class OutputChunk(val output: String, val waitCondition: ((List<BuildEvent>) -> Boolean)? = null)
+
+  private fun replayGradleOutput(myTaskId: ExternalSystemTaskId, outputChunks: List<OutputChunk>, exception: Exception?) {
     val myRequest = GradleBuildInvoker.Request.builder(projectRule.project, File(basePath)).setTaskId(myTaskId).build()
     val buildListener =
       GradleBuildInvokerImpl.Companion.createBuildTaskListenerForTests(projectRule.project, myFileDocumentManager, myRequest, "")
     val finishBuildEventDelivered = CountDownLatch(1)
+    val deliveredEvents = CopyOnWriteArrayList<BuildEvent>()
     val listenerDisposable = Disposer.newDisposable(projectRule.testRootDisposable)
     try {
       buildListener.onStart(basePath, myTaskId)
@@ -169,35 +182,56 @@ class BuildOutputParsersIntegrationTest {
         .getService(BuildViewManager::class.java)
         .addListener(
           BuildProgressListener { buildId, event ->
-            if (buildId == myTaskId && event is FinishBuildEvent) {
-              finishBuildEventDelivered.countDown()
+            if (buildId == myTaskId) {
+              deliveredEvents.add(event)
+              if (event is FinishBuildEvent) {
+                finishBuildEventDelivered.countDown()
+              }
             }
           },
           listenerDisposable,
         )
-      output.lines().forEach { line ->
-        if (line.startsWith("> Task :")) {
-          // Send out task start and task finish events. GradleOutputMessageDispatcher creates sub-readers for each task,
-          // which work in parallel, and it is important to mimic this process fully.
-          val taskName = line.removePrefix("> Task ").substringBefore(' ')
-          val eventId = "[root build id] > [Task $taskName]"
-          // See org.jetbrains.plugins.gradle.service.execution.GradleProgressEventConverter.convertTaskProgressEventResult for real
-          // conversion
-          val result =
-            when {
-              line.endsWith(" FAILED") -> FailureResultImpl(null, null)
-              line.endsWith(" UP-TO-DATE") -> SuccessResultImpl(/* isUpToDate= */ true)
-              else -> SuccessResultImpl(/* isUpToDate= */ false)
-            }
-          buildListener.onStatusChange(
-            ExternalSystemBuildEvent(myTaskId, StartEventImpl(eventId, myTaskId, System.currentTimeMillis(), taskName))
-          )
-          buildListener.onStatusChange(
-            ExternalSystemBuildEvent(myTaskId, FinishEventImpl(eventId, myTaskId, System.currentTimeMillis(), taskName, result))
-          )
+      // StartEvent and FinishEvent per task are still required even though GradleOutputMessageDispatcher creates
+      // task readers directly from `> Task :` stdout lines:
+      // 1. GradleOutputMessageDispatcher defers TaskNameId-parented events in `deferredTaskEvents` until a matching
+      //    StartEvent arrives to map TaskNameId -> taskEventId.
+      // 2. BuildTreeConsoleView uses StartEvent/FinishEvent to create the task nodes and their pass/fail status in
+      //    expectedTreeStructure.
+      // Real Gradle Tooling API emits one StartEvent and one FinishEvent (with the final status) per task execution,
+      // even when interleaved console output repeats `> Task :sameTask` headers across chunks.
+      val taskLinesByTaskName = LinkedHashMap<String, String>()
+      outputChunks
+        .asSequence()
+        .flatMap { it.output.lineSequence() }
+        .forEach { line ->
+          if (line.startsWith("> Task :")) {
+            val taskName = line.removePrefix("> Task ").substringBefore(' ')
+            taskLinesByTaskName[taskName] = line
+          }
+        }
+      taskLinesByTaskName.forEach { (taskName, lastLine) ->
+        val eventId = "[root build id] > [Task $taskName]"
+        // See org.jetbrains.plugins.gradle.service.execution.GradleProgressEventConverter.convertTaskProgressEventResult for real
+        // conversion
+        val result =
+          when {
+            lastLine.endsWith(" FAILED") -> FailureResultImpl(null, null)
+            lastLine.endsWith(" UP-TO-DATE") -> SuccessResultImpl(/* isUpToDate= */ true)
+            else -> SuccessResultImpl(/* isUpToDate= */ false)
+          }
+        buildListener.onStatusChange(
+          ExternalSystemBuildEvent(myTaskId, StartEventImpl(eventId, myTaskId, System.currentTimeMillis(), taskName))
+        )
+        buildListener.onStatusChange(
+          ExternalSystemBuildEvent(myTaskId, FinishEventImpl(eventId, myTaskId, System.currentTimeMillis(), taskName, result))
+        )
+      }
+      outputChunks.forEach { chunk ->
+        buildListener.onTaskOutput(myTaskId, chunk.output, ProcessOutputType.STDOUT)
+        chunk.waitCondition?.let { condition ->
+          waitForCondition(10, TimeUnit.SECONDS) { condition(deliveredEvents) }
         }
       }
-      buildListener.onTaskOutput(myTaskId, output, ProcessOutputType.STDOUT)
       if (exception != null) {
         buildListener.onFailure(basePath, myTaskId, exception)
       } else {
@@ -381,7 +415,11 @@ class BuildOutputParsersIntegrationTest {
         testDir.readTestFile("expectedConsoleContent.txt", listOf("\$stylesXmlPath" to absolutePath))
       }
 
-    replayGradleOutput(myTaskId = myTaskId, output = gradleOutput, exception = RuntimeException("fake exception for test"))
+    replayGradleOutput(
+      myTaskId = myTaskId,
+      outputChunks = listOf(OutputChunk(gradleOutput)),
+      exception = RuntimeException("fake exception for test"),
+    )
 
     runChecks(
       expectedTreeStructure = expectedTreeStructure,
@@ -410,7 +448,11 @@ class BuildOutputParsersIntegrationTest {
         testDir.readTestFile("expectedConsoleContent.txt", listOf("\$basePath" to basePath))
       }
 
-    replayGradleOutput(myTaskId = myTaskId, output = gradleOutput, exception = RuntimeException("fake exception for test"))
+    replayGradleOutput(
+      myTaskId = myTaskId,
+      outputChunks = listOf(OutputChunk(gradleOutput)),
+      exception = RuntimeException("fake exception for test"),
+    )
 
     runChecks(
       expectedTreeStructure = expectedTreeStructure,
@@ -432,12 +474,105 @@ class BuildOutputParsersIntegrationTest {
         testDir.readTestFile("expectedConsoleContent.txt", listOf("\$basePath" to basePath))
       }
 
-    replayGradleOutput(myTaskId = myTaskId, output = gradleOutput, exception = null)
+    replayGradleOutput(myTaskId = myTaskId, outputChunks = listOf(OutputChunk(gradleOutput)), exception = null)
 
     runChecks(
       expectedTreeStructure = expectedTreeStructure,
       consoleContentCheckers = listOf(Predicate<String> { it.startsWith("cvc-complex-type.2.4.") } to expectedConsoleContent),
       buildErrorMessageAssertions = null, // We don't report anything if it is not a failure
+    )
+  }
+
+  @Test
+  fun testInterleavedClangAndNonNativeTaskOutput() {
+    val cppPath = File(basePath, "native-lib.cpp").absolutePath
+    val cxxAbiDir = File(basePath, ".cxx/Debug/4c2h4t3a/arm64-v8a").absolutePath
+
+    val chunk1 =
+      """
+      Executing tasks: [:app:assembleDebug]
+      > Task :app:preBuild UP-TO-DATE
+      > Task :app:buildCMakeDebug[arm64-v8a]
+      C/C++: ninja: Entering directory `$cxxAbiDir'
+      C/C++: $cppPath:5:9: warning: unused variable 'unusedVar' [-Wunused-variable]
+      C/C++: 1 warning generated.
+      > Task :app:compileDebugJavaWithJavac
+      warning: [options] bootstrap class path not set in conjunction with -source 8
+      """
+        .trimIndent() + "\n"
+
+    val chunk2 =
+      """
+      > Task :app:buildCMakeDebug[arm64-v8a] FAILED
+      C/C++: $cppPath:10:5: error: use of undeclared identifier 'undeclaredVar'
+
+      FAILURE: Build failed with an exception.
+
+      * What went wrong:
+      Execution failed for task ':app:buildCMakeDebug[arm64-v8a]'.
+      > Compilation failed; see the compiler error output for details.
+
+      * Try:
+      > Run with --stacktrace option to get the stack trace.
+
+      BUILD FAILED in 2s
+      """
+        .trimIndent() + "\n"
+
+    replayGradleOutput(
+      myTaskId = myTaskId,
+      outputChunks =
+        listOf(
+          OutputChunk(
+            chunk1,
+            waitCondition = { events ->
+              val messages = events.filterIsInstance<MessageEvent>().map { it.message }
+              messages.any { it.startsWith("unused variable 'unusedVar'") } &&
+                messages.any { it.startsWith("[options] bootstrap class path") }
+            },
+          ),
+          OutputChunk(chunk2),
+        ),
+      exception = RuntimeException("fake exception for test"),
+    )
+
+    val expectedTreeStructure =
+      """
+      -
+       -failed
+        :app:preBuild
+        -:app:buildCMakeDebug[arm64-v8a]
+         -native-lib.cpp
+          unused variable 'unusedVar' [-Wunused-variable] [arm64-v8a]
+          use of undeclared identifier 'undeclaredVar' [arm64-v8a]
+        -:app:compileDebugJavaWithJavac
+         [options] bootstrap class path not set in conjunction with -source 8
+        fake exception for test
+      """
+        .trimIndent()
+
+    val quickFixSuffix = if (additionalQuickfixProviderAvailable == true) "\nAdditional quickfix link\n" else ""
+    val expectedClangErrorConsole =
+      "Path: > failed > :app:buildCMakeDebug[arm64-v8a] > native-lib.cpp > use of undeclared identifier 'undeclaredVar' [arm64-v8a]\n" +
+        "ERROR\n" +
+        "$cppPath:10:5: error: use of undeclared identifier 'undeclaredVar'" +
+        quickFixSuffix +
+        "\n---"
+    val expectedJavaWarningConsole =
+      "Path: > failed > :app:compileDebugJavaWithJavac > [options] bootstrap class path not set in conjunction with -source 8\n" +
+        "WARNING\n" +
+        "[options] bootstrap class path not set in conjunction with -source 8" +
+        (if (additionalQuickfixProviderAvailable == true) "\nAdditional quickfix link\n" else "\n") +
+        "\n---"
+
+    runChecks(
+      expectedTreeStructure = expectedTreeStructure,
+      consoleContentCheckers =
+        listOf(
+          Predicate<String> { it.startsWith("use of undeclared identifier") } to expectedClangErrorConsole,
+          Predicate<String> { it.startsWith("[options] bootstrap class path") } to expectedJavaWarningConsole,
+        ),
+      buildErrorMessageAssertions = listOf({ it.checkBuildErrorMessage(CLANG, PROJECT_FILE, fileIncluded = true, lineIncluded = true) }),
     )
   }
 }
