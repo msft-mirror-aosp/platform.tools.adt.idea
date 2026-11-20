@@ -376,6 +376,14 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Create Module with AI\u2026",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Create a new module or Android component using Gemini.",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Cycle Through Active Chats",
       "path": "ActionManager"
     },
