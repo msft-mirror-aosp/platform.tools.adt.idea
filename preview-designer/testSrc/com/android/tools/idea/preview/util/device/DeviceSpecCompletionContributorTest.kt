@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.preview.util.device
 
+import com.android.tools.idea.kotlin.getFullyQualifiedNameOnWriteActionForK2
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.Sdks
 import com.android.tools.idea.testing.caret
@@ -22,12 +23,20 @@ import com.android.tools.preview.config.REFERENCE_DESKTOP_SPEC
 import com.android.tools.preview.config.REFERENCE_FOLDABLE_SPEC
 import com.android.tools.preview.config.REFERENCE_PHONE_SPEC
 import com.android.tools.preview.config.REFERENCE_TABLET_SPEC
+import com.google.common.truth.Truth.assertThat
 import com.intellij.codeInsight.completion.CompletionContributor
 import com.intellij.codeInsight.completion.CompletionContributorEP
 import com.intellij.codeInsight.lookup.Lookup
+import com.intellij.lang.injection.general.LanguageInjectionContributor
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.util.Disposer
+import com.intellij.psi.PsiElement
+import com.intellij.psi.util.parentOfType
 import com.intellij.testFramework.fixtures.CodeInsightTestFixture
 import com.intellij.testFramework.runInEdtAndWait
+import org.jetbrains.kotlin.idea.KotlinFileType
+import org.jetbrains.kotlin.idea.KotlinLanguage
+import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -470,6 +479,122 @@ internal class DeviceSpecCompletionContributorTest {
 
     fixture.completeDeviceSpec("spec:scrollTo=$caret")
     assertEquals(emptyList<String>(), fixture.lookupElementStrings)
+  }
+
+  @Test
+  fun completionInConcatenatedKotlinDeviceSpec() {
+    fixture.addFileToProject(
+      "test/Preview.kt",
+      // language=kotlin
+      """
+      package test
+
+      annotation class Preview(val device: String = "")
+      """
+        .trimIndent(),
+    )
+    val contributor =
+      object : DeviceSpecInjectionContributor() {
+        override fun isInPreviewAnnotation(psiElement: PsiElement): Boolean =
+          psiElement.language is KotlinLanguage &&
+            psiElement.parentOfType<KtAnnotationEntry>()?.getFullyQualifiedNameOnWriteActionForK2() == "test.Preview"
+      }
+    LanguageInjectionContributor.INJECTOR_EXTENSION.addExplicitExtension(KotlinLanguage.INSTANCE, contributor)
+    Disposer.register(fixture.testRootDisposable) {
+      LanguageInjectionContributor.INJECTOR_EXTENSION.removeExplicitExtension(KotlinLanguage.INSTANCE, contributor)
+    }
+
+    fixture.configureByText(
+      KotlinFileType.INSTANCE,
+      // language=kotlin
+      """
+      import test.Preview
+
+      @Preview(
+        device =
+          "spec:width=1080px,height=2340px,dpi=440,cutout=corner,windowPosture=book," +
+            "pointerPrecision=$caret"
+      )
+      fun preview1() {}
+      """
+        .trimIndent(),
+    )
+    fixture.completeBasic()
+    assertThat(fixture.lookupElementStrings).containsExactly("blunt", "coarse", "fine", "none").inOrder()
+
+    fixture.configureByText(
+      KotlinFileType.INSTANCE,
+      // language=kotlin
+      """
+      import test.Preview
+
+      const val postureSpec = "windowPosture=book,"
+
+      @Preview(
+        device =
+          "spec:width=1080px,height=2340px,dpi=440,cutout=corner," +
+            postureSpec +
+            "$caret"
+      )
+      fun preview2() {}
+      """
+        .trimIndent(),
+    )
+    fixture.completeBasic()
+    assertThat(fixture.lookupElementStrings).doesNotContain("windowPosture")
+    assertThat(fixture.lookupElementStrings).contains("pointerPrecision")
+    fixture.selectLookupItem("pointerPrecision")
+    fixture.checkResult(
+      // language=kotlin
+      """
+      import test.Preview
+
+      const val postureSpec = "windowPosture=book,"
+
+      @Preview(
+        device =
+          "spec:width=1080px,height=2340px,dpi=440,cutout=corner," +
+            postureSpec +
+            "pointerPrecision=coarse"
+      )
+      fun preview2() {}
+      """
+        .trimIndent()
+    )
+
+    fixture.configureByText(
+      KotlinFileType.INSTANCE,
+      // language=kotlin
+      """
+      import test.Preview
+
+      const val postureSpec = "windowPosture=book,"
+
+      @Preview(
+        device = "spec:width=1080px,height=2340px,dpi=440,cutout=corner,${'$'}{postureSpec}$caret"
+      )
+      fun preview3() {}
+      """
+        .trimIndent(),
+    )
+    fixture.completeBasic()
+    assertThat(fixture.lookupElementStrings).doesNotContain("windowPosture")
+    assertThat(fixture.lookupElementStrings).contains("pointerPrecision")
+    fixture.selectLookupItem("pointerPrecision")
+    fixture.checkResult(
+      // language=kotlin
+      """
+      import test.Preview
+
+      const val postureSpec = "windowPosture=book,"
+
+      @Preview(
+        device = "spec:width=1080px,height=2340px,dpi=440,cutout=corner,${'$'}{postureSpec}pointerPrecision=coarse"
+      )
+      fun preview3() {}
+      """
+        .trimIndent()
+    )
   }
 }
 
