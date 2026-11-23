@@ -55,6 +55,8 @@ import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.registerOrReplaceServiceInstance
 import com.intellij.testFramework.replaceService
+import java.awt.BorderLayout
+import javax.swing.UIManager
 import kotlin.time.Duration.Companion.seconds
 import org.junit.Rule
 import org.junit.Test
@@ -103,11 +105,12 @@ class FindingsDetailsPanelTest {
 
     panel.updateFinding(sampleFinding)
 
+    assertThat(panel.header.text).isEqualTo(sampleFinding.displayName)
+    assertThat(panel.header.toolTipText).isEqualTo(sampleFinding.displayName)
+    assertThat(panel.header.icon).isEqualTo(sampleFinding.severity.icon)
     composeTestRule.onNodeWithTag("finding_summary_section", useUnmergedTree = true).assertIsDisplayed()
     composeTestRule.onNodeWithTag("finding_occurrences_section", useUnmergedTree = true).assertDoesNotExist()
-    composeTestRule.onNodeWithTag("finding_title", useUnmergedTree = true).assertTextEquals(sampleFinding.displayName)
     composeTestRule.onNodeWithTag("finding_affected_scopes", useUnmergedTree = true).assertTextEquals("Affected version code: 101")
-    composeTestRule.onNodeWithContentDescription(sampleFinding.severity.name, useUnmergedTree = true).assertIsDisplayed()
     composeTestRule.onNodeWithTag("ask_ai_button", useUnmergedTree = true).assertIsDisplayed()
     composeTestRule.onNodeWithText("Ask AI", useUnmergedTree = true).assertIsDisplayed()
     composeTestRule.onNodeWithTag("finding_description", useUnmergedTree = true).assertTextEquals(sampleFinding.description)
@@ -128,7 +131,7 @@ class FindingsDetailsPanelTest {
   }
 
   @Test
-  fun testAffectedScopes_hidesWhenEmptyAndDisplaysUnderTitle() {
+  fun testAffectedScopes_hidesWhenEmptyAndDisplaysAboveDescription() {
     val panel = FindingsDetailsPanel(parentDisposable = disposableRule.disposable, project = projectRule.project)
     composeTestRule.setContent { Box(Modifier.size(600.dp, 250.dp)) { panel.FindingsDetailsContent() } }
 
@@ -142,10 +145,8 @@ class FindingsDetailsPanelTest {
       .onNodeWithTag("finding_affected_scopes", useUnmergedTree = true)
       .assertTextEquals("Affected release: 1.2.0 • Affected version code: 101")
 
-    val titleBounds = composeTestRule.onNodeWithTag("finding_title", useUnmergedTree = true).getUnclippedBoundsInRoot()
     val scopesBounds = composeTestRule.onNodeWithTag("finding_affected_scopes", useUnmergedTree = true).getUnclippedBoundsInRoot()
     val descriptionBounds = composeTestRule.onNodeWithTag("finding_description", useUnmergedTree = true).getUnclippedBoundsInRoot()
-    assertThat(scopesBounds.top).isAtLeast(titleBounds.bottom)
     assertThat(descriptionBounds.top).isAtLeast(scopesBounds.bottom)
   }
 
@@ -163,10 +164,8 @@ class FindingsDetailsPanelTest {
     panel.updateFinding(sampleFinding)
     composeTestRule.waitForIdle()
 
-    val titleBounds = composeTestRule.onNodeWithTag("finding_title", useUnmergedTree = true).getUnclippedBoundsInRoot()
     val descriptionBounds = composeTestRule.onNodeWithTag("finding_description", useUnmergedTree = true).getUnclippedBoundsInRoot()
     val askAiBounds = composeTestRule.onNodeWithTag("ask_ai_button").getUnclippedBoundsInRoot()
-    assertThat(askAiBounds.top).isAtLeast(titleBounds.bottom)
     assertThat(askAiBounds.top).isEqualTo(descriptionBounds.top)
     assertThat(askAiBounds.left).isAtLeast(descriptionBounds.right)
 
@@ -177,16 +176,49 @@ class FindingsDetailsPanelTest {
 
   @Test
   fun testUpdateFindingWithNullClearsDetails() {
-    val panel = FindingsDetailsPanel(parentDisposable = disposableRule.disposable, project = projectRule.project)
-    composeTestRule.setContent { panel.FindingsDetailsContent() }
+    val panel =
+      FindingsDetailsPanel(
+        parentDisposable = disposableRule.disposable,
+        project = projectRule.project,
+        headerHeightProvider = { 28 },
+      )
+    composeTestRule.setContent { Box(Modifier.size(500.dp, 200.dp)) { panel.FindingsDetailsContent() } }
 
     panel.updateFinding(sampleFinding)
-    composeTestRule.onNodeWithTag("finding_title", useUnmergedTree = true).assertIsDisplayed()
+    assertThat(panel.header.text).isEqualTo(sampleFinding.displayName)
+    assertThat(panel.header.icon).isEqualTo(sampleFinding.severity.icon)
+    composeTestRule.onNodeWithTag("finding_summary_section", useUnmergedTree = true).assertIsDisplayed()
 
     panel.updateFinding(null)
+    composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("finding_title", useUnmergedTree = true).assertDoesNotExist()
+    assertThat(panel.header.preferredSize.height).isEqualTo(28)
+    assertThat(panel.header.text).isNull()
+    assertThat(panel.header.toolTipText).isNull()
+    assertThat(panel.header.icon).isNull()
     composeTestRule.onNodeWithTag("empty_details_text", useUnmergedTree = true).assertTextEquals("Select a finding to view details.")
+  }
+
+  @Test
+  fun testHeader_pinnedInNorthAndUsesHeightProvider() {
+    var dynamicHeight = 25
+    val panel =
+      FindingsDetailsPanel(
+        parentDisposable = disposableRule.disposable,
+        project = projectRule.project,
+        headerHeightProvider = { dynamicHeight },
+      )
+
+    val layout = panel.component.layout as BorderLayout
+    assertThat(layout.getLayoutComponent(BorderLayout.NORTH)).isSameAs(panel.header)
+    assertThat(panel.header.preferredSize.height).isEqualTo(25)
+    assertThat(panel.header.minimumSize.width).isEqualTo(0)
+    assertThat(panel.header.isOpaque).isTrue()
+    assertThat(panel.header.background).isEqualTo(UIManager.getColor("Panel.background"))
+    assertThat(panel.header.getClientProperty("html.disable")).isEqualTo(true)
+
+    dynamicHeight = 32
+    assertThat(panel.header.preferredSize.height).isEqualTo(32)
   }
 
   @Test
@@ -204,13 +236,17 @@ class FindingsDetailsPanelTest {
       )
 
     panel.updateFinding(longFinding)
-    composeTestRule.onNodeWithTag("finding_title", useUnmergedTree = true).assertIsDisplayed()
+    assertThat(panel.header.text).isEqualTo(longFinding.displayName)
+    composeTestRule.onNodeWithTag("ask_ai_button").assertIsDisplayed()
 
     composeTestRule.onNodeWithTag("finding_summary_section", useUnmergedTree = true).performTouchInput { swipeUp() }
-    composeTestRule.onNodeWithTag("finding_title", useUnmergedTree = true).assertIsNotDisplayed()
+    // Header stays pinned in BorderLayout.NORTH while scrollable summary content scrolls up off-screen.
+    assertThat(panel.header.text).isEqualTo(longFinding.displayName)
+    composeTestRule.onNodeWithTag("ask_ai_button").assertIsNotDisplayed()
 
     panel.updateFinding(sampleFinding)
-    composeTestRule.onNodeWithTag("finding_title", useUnmergedTree = true).assertIsDisplayed()
+    assertThat(panel.header.text).isEqualTo(sampleFinding.displayName)
+    composeTestRule.onNodeWithTag("ask_ai_button").assertIsDisplayed()
   }
 
   @Test
@@ -405,12 +441,12 @@ class FindingsDetailsPanelTest {
     assertThat(panel.stackTraceConsoleView.editor!!.document.text.trim()).isEqualTo(sampleStackTrace)
 
     // In a viewport tall enough for summary + occurrence chrome + MIN_STACK_TRACE_HEIGHT, there is no phantom outer scroll overflow.
-    val titleTopBeforeSwipe = composeTestRule.onNodeWithTag("finding_title", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+    val summaryTopBeforeSwipe =
+      composeTestRule.onNodeWithTag("finding_summary_section", useUnmergedTree = true).getUnclippedBoundsInRoot().top
     composeTestRule.onNodeWithTag("finding_summary_section", useUnmergedTree = true).performTouchInput { swipeUp() }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("finding_title", useUnmergedTree = true).assertIsDisplayed()
-    assertThat(composeTestRule.onNodeWithTag("finding_title", useUnmergedTree = true).getUnclippedBoundsInRoot().top)
-      .isEqualTo(titleTopBeforeSwipe)
+    assertThat(composeTestRule.onNodeWithTag("finding_summary_section", useUnmergedTree = true).getUnclippedBoundsInRoot().top)
+      .isEqualTo(summaryTopBeforeSwipe)
   }
 
   @Test

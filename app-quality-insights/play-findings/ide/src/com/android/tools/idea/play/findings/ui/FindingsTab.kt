@@ -99,14 +99,16 @@ class FindingsTab(
 ) : JPanel(BorderLayout()), Disposable {
   private val scope = createCoroutineScope(mainContext)
 
+  private val table = FindingsTableView(onSelectionChanged = ::updateSelection)
+
   @VisibleForTesting
   internal val detailsPanel =
     FindingsDetailsPanel(
       parentDisposable = this,
       project = project,
       onAskAiClick = ::askAi,
+      headerHeightProvider = { table.tableHeader.preferredSize.height },
     )
-  private val table = FindingsTableView(onSelectionChanged = ::updateSelection)
 
   @VisibleForTesting internal val categoryFilter = FindingsFilter.MultiSelect(onFilterUpdated = ::onFilterUpdated) { category }
   @VisibleForTesting

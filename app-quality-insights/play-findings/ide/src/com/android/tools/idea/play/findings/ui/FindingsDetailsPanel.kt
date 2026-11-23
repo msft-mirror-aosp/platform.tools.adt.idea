@@ -61,8 +61,18 @@ import com.android.tools.idea.insights.ui.DETAIL_PANEL_HORIZONTAL_SPACING
 import com.android.tools.idea.insights.ui.StackTraceConsoleView
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
+import com.intellij.ui.JBColor
+import com.intellij.ui.SideBorder
+import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBFont
+import com.intellij.util.ui.JBUI
 import icons.StudioIconsCompose
+import java.awt.BorderLayout
+import java.awt.Dimension
 import javax.swing.JComponent
+import javax.swing.JPanel
+import javax.swing.UIManager
+import javax.swing.border.CompoundBorder
 import org.jetbrains.annotations.VisibleForTesting
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.Orientation
@@ -79,7 +89,8 @@ import org.jetbrains.jewel.ui.theme.defaultTabStyle
 
 @VisibleForTesting internal const val EMPTY_DETAILS_TEXT = "Select a finding to view details."
 
-private val CONTENT_PADDING = 12.dp
+private const val CONTENT_PADDING_DP = 12
+private val CONTENT_PADDING = CONTENT_PADDING_DP.dp
 private val SECTION_SPACING = 10.dp
 private val SUB_TAB_SECTION_SPACING = 8.dp
 private val MIN_STACK_TRACE_HEIGHT = 220.dp
@@ -102,9 +113,9 @@ internal sealed interface FindingDetailSubTab {
 }
 
 /**
- * Displays the details of a selected [AppFinding] using two vertical sections:
- * 1. [FindingSummarySection]: Always-shown finding-level summary (severity, title, "Ask AI" action, and description) shared by all
- *    findings.
+ * Displays the details of a selected [AppFinding] with a pinned top Swing [header] (severity icon + title) above a scrollable Compose body
+ * containing:
+ * 1. [FindingSummarySection]: Always-shown finding-level summary (affected versions/releases, description, and "Ask AI" action).
  * 2. [FindingOccurrencesSection]: Optional event/occurrence details panel shown when [AppFinding.context] has one or more
  *    [FindingOccurrence]s, rendering the occurrence switcher (`1 of N`), device and API level metadata, and per-occurrence evidence
  *    sub-tabs (`Stack trace`, `Screenshots`).
@@ -113,7 +124,33 @@ class FindingsDetailsPanel(
   parentDisposable: Disposable,
   private val project: Project,
   private val onAskAiClick: (AppFinding) -> Unit = {},
+  headerHeightProvider: (() -> Int)? = null,
 ) {
+
+  /**
+   * Pinned top Swing header bar displaying the selected finding's severity icon and bold single-line title, with a bottom border aligned to
+   * the adjacent table header via [headerHeightProvider].
+   */
+  @get:VisibleForTesting
+  internal val header: JBLabel =
+    object : JBLabel() {
+        override fun getPreferredSize(): Dimension {
+          val preferred = super.getPreferredSize()
+          return Dimension(preferred.width, headerHeightProvider?.invoke() ?: preferred.height)
+        }
+
+        override fun getMinimumSize(): Dimension = Dimension(0, preferredSize.height)
+
+        override fun updateUI() {
+          super.updateUI()
+          isOpaque = true
+          background = UIManager.getColor("Panel.background")
+          border = CompoundBorder(SideBorder(JBColor.border(), SideBorder.BOTTOM), JBUI.Borders.empty(0, CONTENT_PADDING_DP))
+          iconTextGap = JBUI.scale(6)
+          font = JBFont.label().asBold()
+        }
+      }
+      .apply { putClientProperty("html.disable", true) }
 
   @get:VisibleForTesting
   internal var currentFinding by mutableStateOf<AppFinding?>(null)
@@ -122,16 +159,23 @@ class FindingsDetailsPanel(
   @get:VisibleForTesting
   internal val stackTraceConsoleView = createFindingStackTraceConsoleView(project = project, parentDisposable = parentDisposable)
 
-  val component: JComponent = StudioComposePanel {
-    FindingsDetailsContent()
-  }
-    .apply {
+  private val composePanel: JComponent = StudioComposePanel { FindingsDetailsContent() }.apply { background = primaryContentBackground }
+
+  val component: JComponent =
+    JPanel(BorderLayout()).apply {
       background = primaryContentBackground
+      add(header, BorderLayout.NORTH)
+      add(composePanel, BorderLayout.CENTER)
     }
 
   /** Updates the panel to display the details of [finding], or resets to the empty state when [finding] is `null`. */
   fun updateFinding(finding: AppFinding?) {
     currentFinding = finding
+    header.apply {
+      icon = finding?.severity?.icon
+      text = finding?.displayName
+      toolTipText = finding?.displayName
+    }
   }
 
   /** Renders the empty state when no finding is selected, or the scrollable summary and occurrence sections for [currentFinding]. */
@@ -165,8 +209,8 @@ class FindingsDetailsPanel(
           modifier = Modifier.weight(1f).verticalScroll(scrollState).padding(CONTENT_PADDING),
           verticalArrangement = Arrangement.spacedBy(SECTION_SPACING),
         ) {
-          // Summary section (top): Finding-level overview (severity, title, "Ask AI" action, and
-          // description) always shown for every finding.
+          // Summary section (top): Finding-level overview (affected versions, description, and
+          // "Ask AI" action) always shown for every finding.
           FindingSummarySection(
             finding = finding,
             onAskAiClick = onAskAiClick,
@@ -202,7 +246,7 @@ class FindingsDetailsPanel(
   }
 }
 
-/** Renders the finding-level summary (severity icon, title, affected scopes, description, and right-aligned "Ask AI" action). */
+/** Renders the finding-level summary body (affected versions/releases, description, and right-aligned "Ask AI" action). */
 @Composable
 private fun FindingSummarySection(
   finding: AppFinding,
@@ -213,24 +257,6 @@ private fun FindingSummarySection(
     modifier = modifier,
     verticalArrangement = Arrangement.spacedBy(SECTION_SPACING),
   ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().testTag("finding_title_row"),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      Icon(
-        key = finding.severity.iconKey,
-        contentDescription = finding.severity.name,
-        modifier = Modifier.testTag("finding_severity_icon"),
-      )
-      Text(
-        text = finding.displayName,
-        fontWeight = FontWeight.Bold,
-        fontSize = JewelTheme.defaultTextStyle.fontSize * 1.15f,
-        modifier = Modifier.weight(1f).testTag("finding_title"),
-      )
-    }
-
     FindingAffectedScopesRow(affectedScopes = finding.affectedScopes)
 
     Row(

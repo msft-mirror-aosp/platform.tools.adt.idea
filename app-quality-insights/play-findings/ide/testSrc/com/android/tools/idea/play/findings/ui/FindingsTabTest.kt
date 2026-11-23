@@ -110,6 +110,7 @@ class FindingsTabTest {
     assertThat(controller.state.value.selectedFinding).isEqualTo(findingEdgeToEdge)
     assertThat(table.getColumnName(0)).isEqualTo("Finding")
     assertThat(table.getColumnName(1)).isEqualTo("Category")
+    assertThat(tab.detailsPanel.header.preferredSize.height).isEqualTo(table.tableHeader.preferredSize.height)
     assertThat(table.getValueAt(0, 0)).isEqualTo(findingEdgeToEdge)
     assertThat(table.getValueAt(0, 1)).isEqualTo(FindingCategory.USER_EXPERIENCE.displayName)
     assertThat(table.prepareRenderer(table.getCellRenderer(0, 0), 0, 0)).isNotNull()
