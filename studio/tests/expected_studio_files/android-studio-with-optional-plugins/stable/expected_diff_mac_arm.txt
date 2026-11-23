@@ -1299,6 +1299,69 @@
 +++Android Studio.app/Contents/plugins/Kotlin/lib/modules/kotlin.jvm.shared.jar
 +++Android Studio.app/Contents/plugins/Kotlin/lib/modules/kotlin.scripting.jar
 +++Android Studio.app/Contents/plugins/Kotlin/lib/vavr.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/acp-jvm-0.30.1.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/acp-model-jvm-0.30.1.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/aicode_grpc.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/aida_grpc.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/aida_proto.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/aida_protobuf.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/aiplugin.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/aiplugin.so.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/android_studio_model_service_proto.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/annotation-jvm-1.7.1.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/anthropic-java-client-okhttp-2.26.0.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/anthropic-java-core-2.26.0.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/baicode_grpc.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/fontbox-2.0.31.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/gemini-coder_proto_shaded.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/gemini_plugin_proto.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/google-api-services-cloudresourcemanager-v1beta1-rev20240128-2.0.0.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/jackson-datatype-jdk8-2.18.2.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/jackson-datatype-jsr310-2.18.2.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/libagent_log_proto.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/libfeedback_java_proto.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/libgoogle_auth_intellij_lib.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/libserviceusage_v1_java_lib.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/libv1internal_java_rest.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/logging-interceptor-4.12.0.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/lucene-aiplugin-shaded.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/mcp-sdk-libraries.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/okhttp-4.12.0.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/openai-java-client-okhttp-4.32.0.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/openai-java-core-4.32.0.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/pdfbox-2.0.31.jar
++++Android Studio.app/Contents/plugins/aiplugin/lib/pele-kotlin-1.12.0.1.jar
++++Android Studio.app/Contents/plugins/aiplugin/resources/kb_zip/dac.zip
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/LICENSE
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-base.0.15.1.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-base.0.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-base.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-blas.0.15.1.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-blas.0.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-blas.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-cpu.0.15.1.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-cpu.0.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-cpu.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-metal.0.15.1.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-metal.0.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-metal.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-rpc.0.15.1.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-rpc.0.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-rpc.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml.0.15.1.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml.0.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libggml.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libllama-common.0.0.9660.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libllama-common.0.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libllama-common.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libllama-server-impl.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libllama.0.0.9660.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libllama.0.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libllama.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libmtmd.0.0.9660.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libmtmd.0.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/libmtmd.dylib
++++Android Studio.app/Contents/plugins/aiplugin/resources/llamacpp/llama-server
 +++Android Studio.app/Contents/plugins/android-apk/lib/android-apk.jar
 +++Android Studio.app/Contents/plugins/android-apk/lib/org.eclipse.cdt.core_6.8.1.201907021957.jar
 +++Android Studio.app/Contents/plugins/android-apk/lib/org.eclipse.equinox.common_3.10.500.v20190815-1535.jar
@@ -3236,69 +3299,6 @@
 +++Android Studio.app/Contents/plugins/firebase/lib/grpc-google-common-protos-2.51.0.jar
 +++Android Studio.app/Contents/plugins/firebase/lib/protobuf-java-util-3.25.5.jar
 +++Android Studio.app/Contents/plugins/gemini-google/lib/gemini-plugin.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/acp-jvm-0.30.1.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/acp-model-jvm-0.30.1.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/aicode_grpc.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/aida_grpc.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/aida_proto.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/aida_protobuf.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/aiplugin.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/android_studio_model_service_proto.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/annotation-jvm-1.7.1.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/anthropic-java-client-okhttp-2.26.0.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/anthropic-java-core-2.26.0.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/baicode_grpc.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/fontbox-2.0.31.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/gemini-coder_proto_shaded.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/gemini.so.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/gemini_plugin_proto.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/google-api-services-cloudresourcemanager-v1beta1-rev20240128-2.0.0.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/jackson-datatype-jdk8-2.18.2.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/jackson-datatype-jsr310-2.18.2.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/libagent_log_proto.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/libfeedback_java_proto.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/libgoogle_auth_intellij_lib.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/libserviceusage_v1_java_lib.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/libv1internal_java_rest.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/logging-interceptor-4.12.0.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/lucene-aiplugin-shaded.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/mcp-sdk-libraries.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/okhttp-4.12.0.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/openai-java-client-okhttp-4.32.0.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/openai-java-core-4.32.0.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/pdfbox-2.0.31.jar
-+++Android Studio.app/Contents/plugins/gemini/lib/pele-kotlin-1.12.0.1.jar
-+++Android Studio.app/Contents/plugins/gemini/resources/kb_zip/dac.zip
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/LICENSE
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-base.0.15.1.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-base.0.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-base.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-blas.0.15.1.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-blas.0.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-blas.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-cpu.0.15.1.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-cpu.0.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-cpu.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-metal.0.15.1.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-metal.0.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-metal.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-rpc.0.15.1.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-rpc.0.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml-rpc.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml.0.15.1.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml.0.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libggml.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libllama-common.0.0.9660.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libllama-common.0.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libllama-common.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libllama-server-impl.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libllama.0.0.9660.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libllama.0.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libllama.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libmtmd.0.0.9660.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libmtmd.0.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/libmtmd.dylib
-+++Android Studio.app/Contents/plugins/gemini/resources/llamacpp/llama-server
 +++Android Studio.app/Contents/plugins/git4insights/lib/git4insights.jar
 +++Android Studio.app/Contents/plugins/gmd-code-completion/lib/gmd-code-completion.jar
 +++Android Studio.app/Contents/plugins/gmd-code-completion/lib/google-api-services-storage-v1-rev20230301-2.0.0.jar
@@ -5382,6 +5382,69 @@
 ---Android Studio Preview.app/Contents/plugins/Kotlin/lib/modules/kotlin.jvm.shared.jar
 ---Android Studio Preview.app/Contents/plugins/Kotlin/lib/modules/kotlin.scripting.jar
 ---Android Studio Preview.app/Contents/plugins/Kotlin/lib/vavr.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/acp-jvm-0.30.1.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/acp-model-jvm-0.30.1.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/aicode_grpc.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/aida_grpc.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/aida_proto.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/aida_protobuf.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/aiplugin.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/aiplugin.so.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/android_studio_model_service_proto.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/annotation-jvm-1.7.1.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/anthropic-java-client-okhttp-2.26.0.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/anthropic-java-core-2.26.0.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/baicode_grpc.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/fontbox-2.0.31.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/gemini-coder_proto_shaded.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/gemini_plugin_proto.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/google-api-services-cloudresourcemanager-v1beta1-rev20240128-2.0.0.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/jackson-datatype-jdk8-2.18.2.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/jackson-datatype-jsr310-2.18.2.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/libagent_log_proto.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/libfeedback_java_proto.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/libgoogle_auth_intellij_lib.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/libserviceusage_v1_java_lib.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/libv1internal_java_rest.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/logging-interceptor-4.12.0.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/lucene-aiplugin-shaded.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/mcp-sdk-libraries.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/okhttp-4.12.0.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/openai-java-client-okhttp-4.32.0.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/openai-java-core-4.32.0.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/pdfbox-2.0.31.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/lib/pele-kotlin-1.12.0.1.jar
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/kb_zip/dac.zip
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/LICENSE
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-base.0.15.1.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-base.0.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-base.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-blas.0.15.1.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-blas.0.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-blas.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-cpu.0.15.1.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-cpu.0.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-cpu.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-metal.0.15.1.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-metal.0.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-metal.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-rpc.0.15.1.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-rpc.0.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-rpc.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml.0.15.1.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml.0.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libllama-common.0.0.9660.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libllama-common.0.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libllama-common.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libllama-server-impl.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libllama.0.0.9660.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libllama.0.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libllama.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libmtmd.0.0.9660.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libmtmd.0.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libmtmd.dylib
+---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/llama-server
 ---Android Studio Preview.app/Contents/plugins/android-apk/lib/android-apk.jar
 ---Android Studio Preview.app/Contents/plugins/android-apk/lib/org.eclipse.cdt.core_6.8.1.201907021957.jar
 ---Android Studio Preview.app/Contents/plugins/android-apk/lib/org.eclipse.equinox.common_3.10.500.v20190815-1535.jar
@@ -7319,69 +7382,6 @@
 ---Android Studio Preview.app/Contents/plugins/firebase/lib/grpc-google-common-protos-2.51.0.jar
 ---Android Studio Preview.app/Contents/plugins/firebase/lib/protobuf-java-util-3.25.5.jar
 ---Android Studio Preview.app/Contents/plugins/gemini-google/lib/gemini-plugin.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/acp-jvm-0.30.1.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/acp-model-jvm-0.30.1.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/aicode_grpc.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/aida_grpc.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/aida_proto.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/aida_protobuf.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/aiplugin.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/android_studio_model_service_proto.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/annotation-jvm-1.7.1.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/anthropic-java-client-okhttp-2.26.0.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/anthropic-java-core-2.26.0.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/baicode_grpc.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/fontbox-2.0.31.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/gemini-coder_proto_shaded.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/gemini.so.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/gemini_plugin_proto.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/google-api-services-cloudresourcemanager-v1beta1-rev20240128-2.0.0.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/jackson-datatype-jdk8-2.18.2.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/jackson-datatype-jsr310-2.18.2.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/libagent_log_proto.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/libfeedback_java_proto.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/libgoogle_auth_intellij_lib.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/libserviceusage_v1_java_lib.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/libv1internal_java_rest.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/logging-interceptor-4.12.0.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/lucene-aiplugin-shaded.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/mcp-sdk-libraries.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/okhttp-4.12.0.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/openai-java-client-okhttp-4.32.0.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/openai-java-core-4.32.0.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/pdfbox-2.0.31.jar
----Android Studio Preview.app/Contents/plugins/gemini/lib/pele-kotlin-1.12.0.1.jar
----Android Studio Preview.app/Contents/plugins/gemini/resources/kb_zip/dac.zip
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/LICENSE
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-base.0.15.1.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-base.0.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-base.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-blas.0.15.1.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-blas.0.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-blas.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-cpu.0.15.1.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-cpu.0.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-cpu.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-metal.0.15.1.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-metal.0.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-metal.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-rpc.0.15.1.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-rpc.0.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml-rpc.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml.0.15.1.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml.0.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libggml.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libllama-common.0.0.9660.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libllama-common.0.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libllama-common.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libllama-server-impl.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libllama.0.0.9660.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libllama.0.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libllama.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libmtmd.0.0.9660.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libmtmd.0.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/libmtmd.dylib
----Android Studio Preview.app/Contents/plugins/gemini/resources/llamacpp/llama-server
 ---Android Studio Preview.app/Contents/plugins/git4insights/lib/git4insights.jar
 ---Android Studio Preview.app/Contents/plugins/gmd-code-completion/lib/gmd-code-completion.jar
 ---Android Studio Preview.app/Contents/plugins/gmd-code-completion/lib/google-api-services-storage-v1-rev20230301-2.0.0.jar

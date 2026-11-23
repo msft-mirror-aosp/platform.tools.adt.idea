@@ -1041,7 +1041,7 @@ studio_plugin(
 
 studio_plugin(
     name = "com.google.tools.ij.aiplugin",
-    directory = "gemini",
+    directory = "aiplugin",
     libs = AIPLUGIN_CORE_LIBS + [
         "//tools/vendor/google/ml/aiplugin/android:agent_log_proto",
         "//tools/vendor/google/ml/aiplugin/rag/lucene:lucene-aiplugin",
