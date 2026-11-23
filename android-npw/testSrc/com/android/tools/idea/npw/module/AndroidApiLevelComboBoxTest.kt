@@ -17,18 +17,32 @@ package com.android.tools.idea.npw.module
 
 import com.android.sdklib.SdkVersionInfo.HIGHEST_KNOWN_API
 import com.android.sdklib.SdkVersionInfo.LOWEST_ACTIVE_API
-import com.android.sdklib.SdkVersionInfo.RECOMMENDED_MIN_SDK_VERSION
 import com.android.tools.adtui.device.FormFactor
 import com.android.tools.idea.npw.platform.AndroidVersionsInfo.VersionItem
 import com.google.common.collect.Lists
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.EDT
+import com.intellij.testFramework.ApplicationRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 
 class AndroidApiLevelComboBoxTest {
+  @get:Rule val applicationRule = ApplicationRule()
+
+  @Before
+  fun setUp() {
+    PropertiesComponent.getInstance().unsetValue(getPropertiesComponentMinSdkKey(FormFactor.MOBILE))
+  }
+
+  @After
+  fun tearDown() {
+    PropertiesComponent.getInstance().unsetValue(getPropertiesComponentMinSdkKey(FormFactor.MOBILE))
+  }
 
   @Test
   fun testDefaultSelectedItem() =
@@ -69,6 +83,6 @@ class AndroidApiLevelComboBoxTest {
       }
       val comboBox = AndroidApiLevelComboBox()
       comboBox.init(formFactor, apiLevelItems)
-      assertEquals(RECOMMENDED_MIN_SDK_VERSION - LOWEST_ACTIVE_API, comboBox.selectedIndex)
+      assertEquals(DEFAULT_RECOMMENDED_MIN_SDK - LOWEST_ACTIVE_API, comboBox.selectedIndex)
     }
 }

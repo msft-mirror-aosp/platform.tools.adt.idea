@@ -15,7 +15,6 @@
  */
 package com.android.tools.idea.npw.module
 
-import com.android.sdklib.SdkVersionInfo
 import com.android.tools.adtui.device.FormFactor
 import com.android.tools.idea.npw.platform.AndroidVersionsInfo.VersionItem
 import com.intellij.ide.util.PropertiesComponent
@@ -23,6 +22,8 @@ import com.intellij.openapi.application.ApplicationManager
 import java.awt.event.ItemEvent
 import java.awt.event.ItemListener
 import javax.swing.JComboBox
+
+const val DEFAULT_RECOMMENDED_MIN_SDK = 28
 
 /** A labeled combo box of available SDK Android API Levels for a given FormFactor. */
 class AndroidApiLevelComboBox : JComboBox<VersionItem?>() {
@@ -78,9 +79,8 @@ fun getPropertiesComponentMinSdkKey(formFactor: FormFactor): String = formFactor
  */
 fun ensureDefaultApiLevelAtLeastRecommended() {
   val key = getPropertiesComponentMinSdkKey(FormFactor.MOBILE)
-  val recommended = SdkVersionInfo.RECOMMENDED_MIN_SDK_VERSION
-  val savedApiLevel = PropertiesComponent.getInstance().getValue(key, recommended.toString()).toIntOrNull() ?: return
-  if (savedApiLevel < recommended) {
-    PropertiesComponent.getInstance().setValue(key, recommended.toString())
+  val savedApiLevel = PropertiesComponent.getInstance().getValue(key)?.toIntOrNull()
+  if (savedApiLevel == null || savedApiLevel < DEFAULT_RECOMMENDED_MIN_SDK) {
+    PropertiesComponent.getInstance().setValue(key, DEFAULT_RECOMMENDED_MIN_SDK.toString())
   }
 }

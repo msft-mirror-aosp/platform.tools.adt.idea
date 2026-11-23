@@ -15,17 +15,28 @@
  */
 package com.android.tools.idea.npw.project
 
+import com.android.tools.adtui.device.FormFactor
 import com.android.tools.idea.npw.model.NewProjectModel
 import com.android.tools.idea.npw.model.NewProjectModuleModel
+import com.android.tools.idea.npw.module.AndroidApiLevelComboBox
+import com.android.tools.idea.npw.module.DEFAULT_RECOMMENDED_MIN_SDK
+import com.android.tools.idea.npw.module.getPropertiesComponentMinSdkKey
+import com.android.tools.idea.npw.platform.AndroidVersionsInfo
 import com.android.tools.idea.observable.BatchInvoker
 import com.android.tools.idea.observable.TestInvokeStrategy
 import com.android.tools.idea.wizard.model.ModelWizard
 import com.android.tools.idea.wizard.template.Template
 import com.google.common.truth.Truth.assertThat
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.ApplicationRule
+import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.UIUtil
+import java.awt.GridBagLayout
+import org.jetbrains.android.util.AndroidBundle.message
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -36,17 +47,20 @@ import org.mockito.Mockito
 class ConfigureAndroidProjectStepTest {
   @get:Rule val applicationRule = ApplicationRule()
   @get:Rule val edtRule = EdtRule()
+  @get:Rule val disposableRule = DisposableRule()
 
   private val invokeStrategy = TestInvokeStrategy()
 
   @Before
   fun setUp() {
     BatchInvoker.setOverrideStrategy(invokeStrategy)
+    PropertiesComponent.getInstance().unsetValue(getPropertiesComponentMinSdkKey(FormFactor.MOBILE))
   }
 
   @After
   fun tearDown() {
     BatchInvoker.clearOverrideStrategy()
+    PropertiesComponent.getInstance().unsetValue(getPropertiesComponentMinSdkKey(FormFactor.MOBILE))
   }
 
   @Test
@@ -56,6 +70,7 @@ class ConfigureAndroidProjectStepTest {
     moduleModel.newRenderTemplate.setValue(Template.NoActivity)
 
     val step = ConfigureAndroidProjectStep(moduleModel, projectModel)
+    Disposer.register(disposableRule.disposable, step)
     val facade = Mockito.mock(ModelWizard.Facade::class.java)
 
     step.onWizardStarting(facade)
@@ -69,7 +84,6 @@ class ConfigureAndroidProjectStepTest {
     invokeStrategy.updateAllSteps()
 
     assertThat(projectModel.packageName.get()).isEqualTo("$basePackage.awesomeapp")
-    Disposer.dispose(step)
   }
 
   @Test
@@ -81,6 +95,7 @@ class ConfigureAndroidProjectStepTest {
     moduleModel.newRenderTemplate.setValue(Template.NoActivity)
 
     val step = ConfigureAndroidProjectStep(moduleModel, projectModel)
+    Disposer.register(disposableRule.disposable, step)
     val facade = Mockito.mock(ModelWizard.Facade::class.java)
 
     step.onWizardStarting(facade)
@@ -94,7 +109,6 @@ class ConfigureAndroidProjectStepTest {
     invokeStrategy.updateAllSteps()
 
     assertThat(projectModel.packageName.get()).isEqualTo("com.custom.preset")
-    Disposer.dispose(step)
   }
 
   @Test
@@ -104,6 +118,7 @@ class ConfigureAndroidProjectStepTest {
     moduleModel.newRenderTemplate.setValue(Template.NoActivity)
 
     val step = ConfigureAndroidProjectStep(moduleModel, projectModel)
+    Disposer.register(disposableRule.disposable, step)
     val facade = Mockito.mock(ModelWizard.Facade::class.java)
 
     // Initial wizard starting with default package
@@ -125,7 +140,6 @@ class ConfigureAndroidProjectStepTest {
     invokeStrategy.updateAllSteps()
 
     assertThat(projectModel.packageName.get()).isEqualTo("com.imported.app")
-    Disposer.dispose(step)
   }
 
   @Test
@@ -135,6 +149,7 @@ class ConfigureAndroidProjectStepTest {
     moduleModel.newRenderTemplate.setValue(Template.NoActivity)
 
     val step = ConfigureAndroidProjectStep(moduleModel, projectModel)
+    Disposer.register(disposableRule.disposable, step)
     val facade = Mockito.mock(ModelWizard.Facade::class.java)
 
     step.onWizardStarting(facade)
@@ -155,8 +170,6 @@ class ConfigureAndroidProjectStepTest {
     projectModel.applicationName.set("Edit Three")
     invokeStrategy.updateAllSteps()
     assertThat(projectModel.packageName.get()).isEqualTo("$basePackage.editthree")
-
-    Disposer.dispose(step)
   }
 
   @Test
@@ -168,6 +181,7 @@ class ConfigureAndroidProjectStepTest {
     moduleModel.newRenderTemplate.setValue(Template.NoActivity)
 
     val step = ConfigureAndroidProjectStep(moduleModel, projectModel)
+    Disposer.register(disposableRule.disposable, step)
     val facade = Mockito.mock(ModelWizard.Facade::class.java)
 
     step.onWizardStarting(facade)
@@ -187,7 +201,59 @@ class ConfigureAndroidProjectStepTest {
     projectModel.applicationName.set("Subsequent App")
     invokeStrategy.updateAllSteps()
     assertThat(projectModel.packageName.get()).isEqualTo("$basePackage.subsequentapp")
+  }
 
-    Disposer.dispose(step)
+  @Test
+  fun testLowApiLevelWarningVisibilityAndRowCollapse() {
+    val projectModel = NewProjectModel()
+    val moduleModel = NewProjectModuleModel(projectModel)
+    moduleModel.newRenderTemplate.setValue(Template.NoActivity)
+
+    val step = ConfigureAndroidProjectStep(moduleModel, projectModel)
+    Disposer.register(disposableRule.disposable, step)
+    val facade = Mockito.mock(ModelWizard.Facade::class.java)
+
+    step.onWizardStarting(facade)
+    step.onEntering()
+    invokeStrategy.updateAllSteps()
+
+    val minSdkCombo = UIUtil.findComponentOfType(step.component, AndroidApiLevelComboBox::class.java)!!
+    val expectedWarningText =
+      "<html>" + message("android.wizard.project.help.api.recommended.level", DEFAULT_RECOMMENDED_MIN_SDK) + "</html>"
+    val warningLabel = UIUtil.findComponentsOfType(step.component, JBLabel::class.java).first { it.text == expectedWarningText }
+    val controlsRoot = warningLabel.parent.parent
+    val formPanel = controlsRoot.parent
+    val formLayout = formPanel.layout as GridBagLayout
+    val controlsRow = formLayout.getConstraints(controlsRoot).gridy
+    val emptyLabel =
+      formPanel.components.first { component ->
+        val constraints = formLayout.getConstraints(component)
+        constraints.gridx == 0 && constraints.gridy == controlsRow
+      }
+
+    // Initial state after onEntering(): defaults to DEFAULT_RECOMMENDED_MIN_SDK with warning hidden and row collapsed
+    assertThat(minSdkCombo.selectedItem).isEqualTo(AndroidVersionsInfo.VersionItem.fromStableVersion(DEFAULT_RECOMMENDED_MIN_SDK))
+    assertThat(warningLabel.isVisible).isFalse()
+    assertThat(controlsRoot.isVisible).isFalse()
+    assertThat(emptyLabel.isVisible).isFalse()
+    assertThat(minSdkCombo.getClientProperty("JComponent.outline")).isNull()
+
+    // Selecting an API level below DEFAULT_RECOMMENDED_MIN_SDK shows the warning and expands the row
+    minSdkCombo.selectedItem = AndroidVersionsInfo.VersionItem.fromStableVersion(DEFAULT_RECOMMENDED_MIN_SDK - 1)
+    invokeStrategy.updateAllSteps()
+
+    assertThat(warningLabel.isVisible).isTrue()
+    assertThat(controlsRoot.isVisible).isTrue()
+    assertThat(emptyLabel.isVisible).isTrue()
+    assertThat(minSdkCombo.getClientProperty("JComponent.outline")).isEqualTo("warning")
+
+    // Raising the API level back to DEFAULT_RECOMMENDED_MIN_SDK hides the warning and collapses the row again
+    minSdkCombo.selectedItem = AndroidVersionsInfo.VersionItem.fromStableVersion(DEFAULT_RECOMMENDED_MIN_SDK)
+    invokeStrategy.updateAllSteps()
+
+    assertThat(warningLabel.isVisible).isFalse()
+    assertThat(controlsRoot.isVisible).isFalse()
+    assertThat(emptyLabel.isVisible).isFalse()
+    assertThat(minSdkCombo.getClientProperty("JComponent.outline")).isNull()
   }
 }
