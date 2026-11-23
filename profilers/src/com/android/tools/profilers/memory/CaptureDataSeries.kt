@@ -137,7 +137,7 @@ object CaptureDataSeries {
           stage.studioProfilers.ideServices,
           // Polls like Native Allocations, which uses the same daemon path; see the TODO in getTraceFile.
           { getTraceFile(client, session.streamId, it.fromTimestamp.toString(), retry = true) },
-          defaultFileExtension = ProfilerFormat.Hprof.PERFETTO_HEAP_GRAPH_EXTENSION,
+          defaultFileExtension = ProfilerFormat.PerfettoHeapDump.DEFAULT_EXTENSION,
           appName = it.configuration.appName,
         )
       },

@@ -24,24 +24,26 @@ sealed interface ProfilerFormat {
 
   fun matches(extension: String?, traceTypeProvider: Lazy<TraceType?>): Boolean
 
+  /** An ART heap dump in the HPROF format. */
   object Hprof : ProfilerFormat {
     /** Extension of an ART heap dump, and the format assumed when a capture's own format is unknown. */
     const val DEFAULT_EXTENSION = "hprof"
 
-    /** Extension of a Perfetto heap graph. */
-    const val PERFETTO_HEAP_GRAPH_EXTENSION = "perfetto-java-heap-dump"
-
-    override val extensions = listOf(DEFAULT_EXTENSION, "prof", PERFETTO_HEAP_GRAPH_EXTENSION)
+    override val extensions = listOf(DEFAULT_EXTENSION, "prof")
     override val taskType = ProfilerTaskType.HEAP_DUMP
 
     override fun matches(extension: String?, traceTypeProvider: Lazy<TraceType?>) = extension?.lowercase() in extensions
+  }
 
-    /**
-     * Returns [extension] when it names a heap dump format, and [DEFAULT_EXTENSION] otherwise. For callers that have to recover the format
-     * from a string that is not guaranteed to be one, such as the name of an imported recording.
-     */
-    @JvmStatic
-    fun extensionOrDefault(extension: String?) = extensions.firstOrNull { it.equals(extension, ignoreCase = true) } ?: DEFAULT_EXTENSION
+  /** A Java heap dump in a Perfetto trace, which opens in the Heap Dump task. */
+  object PerfettoHeapDump : ProfilerFormat {
+    /** Extension a Perfetto heap dump is saved with. */
+    const val DEFAULT_EXTENSION = "perfetto-java-heap-dump"
+
+    override val extensions = listOf(DEFAULT_EXTENSION)
+    override val taskType = ProfilerTaskType.HEAP_DUMP
+
+    override fun matches(extension: String?, traceTypeProvider: Lazy<TraceType?>) = extension?.lowercase() in extensions
   }
 
   object NativeAllocations : ProfilerFormat {
@@ -88,14 +90,33 @@ sealed interface ProfilerFormat {
   }
 
   companion object {
-    private val ALL_FORMATS = listOf(Hprof, NativeAllocations, JavaKotlinLegacyAllocations, ArtTrace, SimplePerfTrace, PerfettoTrace)
+    private val ALL_FORMATS =
+      listOf(Hprof, PerfettoHeapDump, NativeAllocations, JavaKotlinLegacyAllocations, ArtTrace, SimplePerfTrace, PerfettoTrace)
 
     fun find(extension: String?, traceTypeProvider: Lazy<TraceType?>): ProfilerFormat? {
       return ALL_FORMATS.firstOrNull { it.matches(extension, traceTypeProvider) }
     }
 
-    fun isMemoryFormat(format: ProfilerFormat?): Boolean {
-      return format == Hprof || format == NativeAllocations || format == JavaKotlinLegacyAllocations
-    }
+    fun isMemoryFormat(format: ProfilerFormat?): Boolean =
+      when (format) {
+        Hprof,
+        PerfettoHeapDump,
+        NativeAllocations,
+        JavaKotlinLegacyAllocations -> true
+        ArtTrace,
+        SimplePerfTrace,
+        PerfettoTrace,
+        null -> false
+      }
+
+    /**
+     * Returns the heap dump extension that [extension] names, in lower case, or [default] if it names none. For callers that recover the
+     * format from a string that may not name one, such as the name of an imported recording or the extension of a live capture's file,
+     * which is a generic `.tmp`.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun heapDumpExtensionOrDefault(extension: String?, default: String = Hprof.DEFAULT_EXTENSION): String =
+      (Hprof.extensions + PerfettoHeapDump.extensions).firstOrNull { it.equals(extension, ignoreCase = true) } ?: default
   }
 }

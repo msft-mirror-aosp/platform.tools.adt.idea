@@ -87,7 +87,7 @@ constructor(
    * arrives from the transport byte cache as a generic `.tmp`.
    *
    * [getExportableExtension] is consulted before loading to name the file handed to the editor, so a Perfetto heap graph must declare
-   * [ProfilerFormat.Hprof.PERFETTO_HEAP_GRAPH_EXTENSION] here or it is reopened as an HPROF.
+   * [ProfilerFormat.PerfettoHeapDump.DEFAULT_EXTENSION] here or it is reopened as an HPROF.
    */
   private val defaultFileExtension: String = ProfilerFormat.Hprof.DEFAULT_EXTENSION,
   /**
@@ -158,14 +158,15 @@ constructor(
     internal set
 
   val isARTHeapDump: Boolean
-    get() = fileExtension.equals("hprof", ignoreCase = true) || fileExtension.equals("prof", ignoreCase = true)
+    get() = ProfilerFormat.Hprof.extensions.any { it.equals(fileExtension, ignoreCase = true) }
 
   /**
-   * True when this capture is a Perfetto heap graph, not an ART HPROF. Uses [getExportableExtension], as [fileExtension] can be `.tmp`.
-   * Before [load], it is true only for a capture created with its format, such as a live one.
+   * True when this capture is a Perfetto heap graph, not an ART HPROF, whatever Perfetto extension its file has. Uses
+   * [getExportableExtension], as [fileExtension] can be `.tmp`. Before [load], it is true only for a capture created with its format, such
+   * as a live one.
    */
   val isPerfettoHeapGraph: Boolean
-    get() = getExportableExtension().equals(ProfilerFormat.Hprof.PERFETTO_HEAP_GRAPH_EXTENSION, ignoreCase = true)
+    get() = ProfilerFormat.PerfettoHeapDump.extensions.any { it.equals(getExportableExtension(), ignoreCase = true) }
 
   private lateinit var activityFragmentLeakFilter: ActivityFragmentLeakInstanceFilter
   private val bitmapDuplicationAnalyzer = BitmapDuplicationAnalyzer()
@@ -222,8 +223,7 @@ constructor(
   override fun isExportable() = true
 
   // Trust [fileExtension] only when it names a heap dump format; a live capture arrives from the byte cache as `.tmp`.
-  override fun getExportableExtension() =
-    fileExtension?.takeIf { ext -> ProfilerFormat.Hprof.extensions.any { it.equals(ext, ignoreCase = true) } } ?: defaultFileExtension
+  override fun getExportableExtension() = ProfilerFormat.heapDumpExtensionOrDefault(fileExtension, defaultFileExtension)
 
   override fun saveToFile(outputStream: OutputStream) = saveHeapDumpToFile(client, _session, heapDumpInfo, outputStream, featureTracker)
 

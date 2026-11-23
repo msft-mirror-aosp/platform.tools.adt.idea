@@ -133,6 +133,7 @@ class UnifiedProfilerEditorProvider : FileEditorProvider, DumbAware {
       }
       if (StudioFlags.PROFILER_HEAP_DUMP_TRACE_IN_EDITOR.get()) {
         formats.add(ProfilerFormat.Hprof)
+        formats.add(ProfilerFormat.PerfettoHeapDump)
       }
       if (StudioFlags.PROFILER_NATIVE_ALLOCATIONS_TRACE_IN_EDITOR.get()) {
         formats.add(ProfilerFormat.NativeAllocations)
