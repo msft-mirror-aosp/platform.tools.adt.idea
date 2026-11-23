@@ -45,7 +45,6 @@ import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType;
 import com.android.tools.profilers.cpu.config.SimpleperfConfiguration;
 import com.android.tools.profilers.sessions.SessionsManager;
 import com.android.tools.profilers.tasks.analytics.TaskTracker;
-import com.android.tools.profilers.utils.ProfilerHashUtils;
 import com.intellij.openapi.util.io.FileUtil;
 import java.io.File;
 import java.io.IOException;
@@ -89,15 +88,15 @@ public final class CpuProfilerStageTest extends AspectObserver {
     ProfilersTestData.populateThreadData(myTransportService, ProfilersTestData.SESSION_DATA.getStreamId());
   }
 
-  /** Deletes the recording that the test opened in the editor, and its metadata file, from the shared temp directory. */
+  /** Deletes the recording that the test opened in the editor and its metadata file, which are saved in a folder of their own. */
   @After
   public void deleteOpenedFile() {
     File openedFile = myServices.getOpenedFile();
     if (openedFile != null) {
-      String metadataFileName =
-        FileUtil.getNameWithoutExtension(openedFile) + "-" + ProfilerHashUtils.hashTracePath(openedFile) + ".metadata";
-      FileUtil.delete(openedFile);
-      FileUtil.delete(new File(FileUtil.getTempDirectory(), metadataFileName));
+      File folder = openedFile.getAbsoluteFile().getParentFile();
+      // Make sure it's the recording's own folder, not a shared one such as the temp directory.
+      assertThat(folder.getName()).startsWith("capture_");
+      FileUtil.delete(folder);
     }
   }
 
