@@ -15,28 +15,39 @@
  */
 package com.android.tools.idea.profilers.capture.unified
 
+import com.android.tools.profilers.ProfilerFileInfo
 import com.android.tools.profilers.cpu.CpuCaptureParserUtil
 import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType
+import com.android.tools.profilers.perfetto.PerfettoHeapDumpDetector
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.vfs.VirtualFile
+import java.io.File
 
 private val TRACE_TYPE_KEY = Key.create<TraceType>("profilers.unified.trace.type")
 
-fun getLazyTraceType(file: VirtualFile): Lazy<TraceType?> = lazy {
+/**
+ * Returns what a [com.android.tools.profilers.ProfilerFormat] may need to know about [file] beyond its extension. The file is read only
+ * when a format asks for it.
+ */
+fun getLazyFileInfo(file: VirtualFile): ProfilerFileInfo =
+  ProfilerFileInfo({ getTraceType(file) }, { toLocalFile(file)?.let(PerfettoHeapDumpDetector::isSingleHeapDumpTrace) ?: false })
+
+private fun getTraceType(file: VirtualFile): TraceType {
   file.getUserData(TRACE_TYPE_KEY)?.let {
-    return@lazy it
+    return it
   }
 
-  val traceType =
-    try {
-      val ioFile = file.toNioPath().toFile()
-      CpuCaptureParserUtil.getFileTraceType(ioFile, TraceType.UNSPECIFIED) ?: TraceType.UNSPECIFIED
-    } catch (e: Exception) {
-      // VirtualFile might not be on local disk (e.g. inside a JAR),
-      // in which case we can't use the legacy parser.
-      TraceType.UNSPECIFIED
-    }
+  val traceType = toLocalFile(file)?.let { CpuCaptureParserUtil.getFileTraceType(it, TraceType.UNSPECIFIED) } ?: TraceType.UNSPECIFIED
 
   file.putUserData(TRACE_TYPE_KEY, traceType)
-  traceType
+  return traceType
 }
+
+private fun toLocalFile(file: VirtualFile): File? =
+  try {
+    file.toNioPath().toFile()
+  } catch (e: Exception) {
+    // VirtualFile might not be on local disk (e.g. inside a JAR), in which case neither the legacy parser nor the heap dump detector can
+    // read it.
+    null
+  }

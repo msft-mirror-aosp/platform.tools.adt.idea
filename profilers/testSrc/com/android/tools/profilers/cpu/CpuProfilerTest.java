@@ -18,6 +18,7 @@ package com.android.tools.profilers.cpu;
 import static com.android.tools.profilers.cpu.CpuProfilerTestUtils.importSessionFromFile;
 import static com.google.common.truth.Truth.assertThat;
 
+import com.android.testutils.TestUtils;
 import com.android.tools.adtui.model.FakeTimer;
 import com.android.tools.idea.protobuf.ByteString;
 import com.android.tools.idea.transport.TransportService;
@@ -49,10 +50,15 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.ExpectedException;
+import org.junit.rules.TemporaryFolder;
 
 public final class CpuProfilerTest {
   private static final int FAKE_PID = 1234;
   private static final Common.Session FAKE_SESSION = Common.Session.newBuilder().setSessionId(4321).setPid(FAKE_PID).build();
+
+  /** A Java heap dump of ProfilerTester recorded by Perfetto. */
+  private static final String HEAP_DUMP_TRACE =
+    "tools/base/profiler/native/trace_processor_daemon/testdata/profilertester.perfetto-java-heap-dump";
 
   private final FakeTimer myTimer = new FakeTimer();
   private final FakeTransportService myTransportService = new FakeTransportService(myTimer);
@@ -64,6 +70,7 @@ public final class CpuProfilerTest {
 
   @Rule public final ExpectedException myExpectedException = ExpectedException.none();
   @Rule public final ApplicationRule myApplicationRule = new ApplicationRule();
+  @Rule public final TemporaryFolder myTemporaryFolder = new TemporaryFolder();
 
   private CpuProfiler myCpuProfiler;
 
@@ -170,6 +177,38 @@ public final class CpuProfilerTest {
     // UNSPECIFIED, it will throw an IllegalStateException. The error is caught and handled by returning false from importSessionFromFile
     // indicating failure to import the session.
     assertThat(sessionsManager.importSessionFromFile(trace)).isFalse();
+  }
+
+  @Test
+  public void testImportPerfettoHeapDump() throws IOException {
+    // A Perfetto trace that records only a Java heap dump, saved with an extension that also names System Traces.
+    File trace = copyToPerfettoFile(TestUtils.resolveWorkspacePath(HEAP_DUMP_TRACE).toFile());
+    SessionsManager sessionsManager = myProfilers.getSessionsManager();
+
+    assertThat(sessionsManager.importSessionFromFile(trace)).isTrue();
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    List<SessionArtifact> sessionArtifacts = sessionsManager.getSessionArtifacts();
+    assertThat(sessionArtifacts).hasSize(1);
+    assertThat(sessionArtifacts.get(0).getSessionMetaData().getType()).isEqualTo(Common.SessionMetaData.SessionType.MEMORY_CAPTURE);
+  }
+
+  @Test
+  public void testImportPerfettoSystemTrace() throws IOException {
+    File trace = copyToPerfettoFile(CpuProfilerTestUtils.getTraceFile("perfetto.trace"));
+    SessionsManager sessionsManager = myProfilers.getSessionsManager();
+
+    assertThat(sessionsManager.importSessionFromFile(trace)).isTrue();
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    List<SessionArtifact> sessionArtifacts = sessionsManager.getSessionArtifacts();
+    assertThat(sessionArtifacts).hasSize(1);
+    assertThat(sessionArtifacts.get(0).getSessionMetaData().getType()).isEqualTo(Common.SessionMetaData.SessionType.CPU_CAPTURE);
+  }
+
+  /** Copies {@code source} to a {@code .perfetto} file, which only its content tells to import as a heap dump or a System Trace. */
+  private File copyToPerfettoFile(File source) throws IOException {
+    File trace = new File(myTemporaryFolder.getRoot(), "trace.perfetto");
+    Files.copy(source.toPath(), trace.toPath());
+    return trace;
   }
 
   @Test

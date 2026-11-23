@@ -55,18 +55,18 @@ class UnifiedProfilerEditorProvider : FileEditorProvider, DumbAware {
   override fun accept(project: Project, file: VirtualFile): Boolean {
     if (!TrustedProjects.isProjectTrusted(project)) return false
 
+    if (!file.isValid || (!file.isInLocalFileSystem && file !is ProfilerVirtualFile)) {
+      return false
+    }
+
     // Fail fast if extension is not supported
     val isProfilerCaptureFile =
       (file is ProfilerVirtualFile ||
         file.fileType is CpuCaptureFileType ||
-        PerfettoCaptureFileType.EXTENSIONS.contains(file.extension) ||
-        ProfilerFormat.isMemoryFormat(ProfilerFormat.find(file.extension, getLazyTraceType(file))))
+        PerfettoCaptureFileType.EXTENSIONS.contains(file.extension?.lowercase()) ||
+        ProfilerFormat.isMemoryFormat(ProfilerFormat.find(file.extension, getLazyFileInfo(file))))
 
     if (!isProfilerCaptureFile) return false
-
-    if (!file.isValid || (!file.isInLocalFileSystem && file !is ProfilerVirtualFile)) {
-      return false
-    }
 
     return canViewInUnifiedEditor(file)
   }
@@ -103,10 +103,10 @@ class UnifiedProfilerEditorProvider : FileEditorProvider, DumbAware {
         return false
       }
 
-      val lazyTraceType = getLazyTraceType(file)
+      val info = getLazyFileInfo(file)
 
       try {
-        return formats.any { it.matches(file.extension, lazyTraceType) }
+        return formats.any { it.matches(file.extension, info) }
       } catch (e: Exception) {
         // Fallback to false if file cannot be read (e.g. FileNotFoundException)
         log.warn("Error checking file support: ${file.path}", e)
@@ -146,10 +146,10 @@ class UnifiedProfilerEditorProvider : FileEditorProvider, DumbAware {
         return false
       }
 
-      val lazyTraceType = getLazyTraceType(file)
+      val info = getLazyFileInfo(file)
 
       return try {
-        formats.any { it.matches(file.extension, lazyTraceType) }
+        formats.any { it.matches(file.extension, info) }
       } catch (e: Exception) {
         // Fallback to false if file cannot be read (e.g. FileNotFoundException)
         log.warn("Error checking file support: ${file.path}", e)

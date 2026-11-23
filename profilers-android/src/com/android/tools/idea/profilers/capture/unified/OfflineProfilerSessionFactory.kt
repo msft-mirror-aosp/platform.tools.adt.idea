@@ -119,6 +119,8 @@ object OfflineProfilerSessionFactory {
 
       val localFileExists = localFile.exists()
       val localFileEmpty = if (localFileExists) localFile.length() == 0L else true
+      // Telling some formats apart reads the file, so it's done here rather than on the EDT.
+      val format = if (localFileEmpty) null else ProfilerFormat.find(file.extension, getLazyFileInfo(file))
 
       ideServices.mainExecutor.execute {
         if (Disposer.isDisposed(parentDisposable)) return@execute
@@ -147,8 +149,8 @@ object OfflineProfilerSessionFactory {
         } else {
           val traceId = System.nanoTime()
           val stage =
-            if (ProfilerFormat.isMemoryFormat(ProfilerFormat.find(file.extension, getLazyTraceType(file)))) {
-              createMemoryCaptureStage(profilers, context, ideServices, file, traceId)
+            if (format != null && ProfilerFormat.isMemoryFormat(format)) {
+              createMemoryCaptureStage(profilers, context, ideServices, file, format, traceId)
             } else {
               CpuCaptureStage(profilers, context, configuration, localFile, traceId, null, 0)
             }
@@ -190,28 +192,28 @@ object OfflineProfilerSessionFactory {
     context: ProfilerContext,
     ideServices: IntellijProfilerServices,
     file: VirtualFile,
+    format: ProfilerFormat,
     traceId: Long,
   ): MemoryCaptureStage {
     val loader = CaptureObjectLoader()
-    val extension = file.extension?.lowercase()
     val localFile = File(file.path)
 
     val captureObject =
-      when (extension) {
-        "hprof",
-        "prof",
-        "perfetto-java-heap-dump" -> {
+      when (format) {
+        ProfilerFormat.Hprof,
+        ProfilerFormat.PerfettoHeapDump -> {
           val info = HeapDumpInfo.newBuilder().setStartTime(traceId).setEndTime(Long.MAX_VALUE).build()
           HeapDumpCaptureObject(profilers.client, profilers.session, info, null, ideServices.featureTracker, ideServices, { localFile })
         }
-        "heapprofd" -> {
+        ProfilerFormat.NativeAllocations -> {
           val info = TraceInfo.newBuilder().setFromTimestamp(traceId).setToTimestamp(Long.MAX_VALUE).build()
           NativeAllocationSampleCaptureObject(profilers.client, profilers.session, info, ideServices, "") { localFile }
         }
-        else -> {
+        ProfilerFormat.JavaKotlinLegacyAllocations -> {
           val info = AllocationsInfo.newBuilder().setStartTime(traceId).setEndTime(Long.MAX_VALUE).setSuccess(true).build()
           LegacyAllocationCaptureObject(profilers.client, profilers.session, info, ideServices.featureTracker) { localFile }
         }
+        else -> error("Unexpected memory format: $format")
       }
 
     val placeholderEntry = CaptureEntry<CaptureObject>(Any()) { captureObject }

@@ -69,9 +69,9 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
   init {
     if (!this.profilers.isOffline) {
       this.profilers.addDependency(myAspectObserver).onChange(ProfilerAspect.AGENT, ::agentStatusChanged)
-      sessionsManager.registerImportHandler("hprof", Consumer(::importHprof))
-      sessionsManager.registerImportHandler("prof", Consumer(::importHprof))
-      sessionsManager.registerImportHandler("perfetto-java-heap-dump", Consumer(::importHprof))
+      sessionsManager.registerImportHandler("hprof") { importHeapDump(profilers, it) }
+      sessionsManager.registerImportHandler("prof") { importHeapDump(profilers, it) }
+      sessionsManager.registerImportHandler("perfetto-java-heap-dump") { importHeapDump(profilers, it) }
       sessionsManager.registerImportHandler("alloc", Consumer(::importLegacyAllocations))
       sessionsManager.registerImportHandler("heapprofd", Consumer(::importHeapprofd))
       sessionsManager.registerImportHandler("asdb") { file -> ImportedSessionUtils.importAsdbTask(profilers, file) }
@@ -130,16 +130,6 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
     }
   }
 
-  private fun importHprof(file: File) {
-    fun makeInfo(start: Long, end: Long) = HeapDumpInfo.newBuilder().setStartTime(start).setEndTime(end).build()
-    importFileWithArtifactEvent(sessionsManager, file, Common.SessionData.SessionStarted.SessionType.MEMORY_CAPTURE) { start, end ->
-      makeEndedEvent(start, start, Common.Event.Kind.MEMORY_HEAP_DUMP) {
-        setMemoryHeapdump(Memory.MemoryHeapDumpData.newBuilder().setInfo(makeInfo(start, end)))
-      }
-    }
-    featureTracker.trackCreateSession(Common.SessionMetaData.SessionType.MEMORY_CAPTURE, SessionsManager.SessionCreationSource.MANUAL)
-  }
-
   private fun importHeapprofd(file: File) {
     importFileWithArtifactEvent(sessionsManager, file, Common.SessionData.SessionStarted.SessionType.MEMORY_CAPTURE) { start, end ->
       makeEndedEvent(start, start, Common.Event.Kind.MEMORY_TRACE) {
@@ -165,6 +155,23 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
   companion object {
     private val logger: Logger
       get() = Logger.getInstance(MemoryProfiler::class.java)
+
+    /** Imports [file], in any format the Heap Dump task opens, as a recording that holds a heap dump. */
+    @JvmStatic
+    fun importHeapDump(profilers: StudioProfilers, file: File) {
+      fun makeInfo(start: Long, end: Long) = HeapDumpInfo.newBuilder().setStartTime(start).setEndTime(end).build()
+      importFileWithArtifactEvent(profilers.sessionsManager, file, Common.SessionData.SessionStarted.SessionType.MEMORY_CAPTURE) {
+        start,
+        end ->
+        makeEndedEvent(start, start, Common.Event.Kind.MEMORY_HEAP_DUMP) {
+          setMemoryHeapdump(Memory.MemoryHeapDumpData.newBuilder().setInfo(makeInfo(start, end)))
+        }
+      }
+      profilers.ideServices.featureTracker.trackCreateSession(
+        Common.SessionMetaData.SessionType.MEMORY_CAPTURE,
+        SessionsManager.SessionCreationSource.MANUAL,
+      )
+    }
 
     @JvmStatic
     fun importAllocations(profilers: StudioProfilers, file: File) {

@@ -83,6 +83,9 @@ class HprofSessionArtifactTest {
     assertThat(artifactOfSessionNamed("capture.prof").exportExtension).isEqualTo("prof")
     assertThat(artifactOfSessionNamed("memory-20260918T070840.perfetto-java-heap-dump").exportExtension)
       .isEqualTo("perfetto-java-heap-dump")
+    // A Perfetto trace imported as a heap dump keeps its extension too.
+    assertThat(artifactOfSessionNamed("heap.perfetto").exportExtension).isEqualTo("perfetto")
+    assertThat(artifactOfSessionNamed("heap.pftrace").exportExtension).isEqualTo("pftrace")
     // Case is not significant, the format is.
     assertThat(artifactOfSessionNamed("capture.HPROF").exportExtension).isEqualTo("hprof")
   }

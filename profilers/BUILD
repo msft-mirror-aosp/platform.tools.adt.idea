@@ -63,6 +63,7 @@ iml_module(
     test_data = [
         ":test_data",
         "//prebuilts/tools:simpleperf",
+        "//tools/base/profiler/native/trace_processor_daemon:testdata/profilertester.perfetto-java-heap-dump",
     ],
     # do not sort: must match IML order
     test_deps = [

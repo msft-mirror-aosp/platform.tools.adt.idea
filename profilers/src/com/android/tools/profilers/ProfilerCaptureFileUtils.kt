@@ -20,7 +20,6 @@ import com.android.tools.profiler.proto.Common
 import com.android.tools.profiler.proto.ProfilerTaskMetadataProto
 import com.android.tools.profiler.proto.Trace
 import com.android.tools.profiler.proto.Transport
-import com.android.tools.profilers.cpu.CpuCaptureParserUtil
 import com.android.tools.profilers.cpu.TraceMerger
 import com.android.tools.profilers.cpu.TracePreProcessor
 import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType
@@ -279,10 +278,27 @@ object ProfilerCaptureFileUtils {
     }
   }
 
-  /** Returns the corresponding [ProfilerTaskType] for a given trace [File], based on its extension. */
+  /** Returns the corresponding [ProfilerTaskType] for a given trace [File], based on its extension and, when that's not enough, content. */
   @JvmStatic
   fun getFileTaskType(file: File): ProfilerTaskType? {
-    val lazyTraceType = lazy { CpuCaptureParserUtil.getFileTraceType(file, TraceType.UNSPECIFIED) }
-    return ProfilerFormat.find(file.extension, lazyTraceType)?.taskType
+    return ProfilerFormat.find(file.extension, ProfilerFileInfo.of(file))?.taskType
+  }
+
+  /**
+   * Returns true if [file] is a Java heap dump in a Perfetto trace, which opens in the Heap Dump task, see
+   * [ProfilerFormat.PerfettoHeapDump].
+   */
+  @JvmStatic
+  fun isPerfettoHeapDump(file: File): Boolean {
+    return ProfilerFormat.PerfettoHeapDump.matches(file.extension, ProfilerFileInfo.of(file))
+  }
+
+  /**
+   * Returns true if [file] has a generic Perfetto extension, not `.perfetto-java-heap-dump`, so that only its content tells whether it is a
+   * heap dump. Doesn't read the file.
+   */
+  @JvmStatic
+  fun hasGenericPerfettoExtension(file: File): Boolean {
+    return file.extension.lowercase() in PERFETTO_EXTENSIONS
   }
 }

@@ -28,11 +28,13 @@ import com.android.tools.profiler.proto.Trace.TraceInfo;
 import com.android.tools.profiler.proto.Transport;
 import com.android.tools.profilers.ProfilerCaptureFileUtils;
 import com.android.tools.profilers.ProfilerClient;
+import com.android.tools.profilers.ProfilerFormatKt;
 import com.android.tools.profilers.StudioProfiler;
 import com.android.tools.profilers.StudioProfilers;
 import com.android.tools.profilers.TraceConfigOptionsUtils;
 import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType;
 import com.android.tools.profilers.cpu.systemtrace.AtraceExporter;
+import com.android.tools.profilers.memory.MemoryProfiler;
 import com.android.tools.profilers.sessions.SessionsManager;
 import com.android.tools.profilers.transporteventutils.TransportUtils;
 import com.intellij.openapi.diagnostic.Logger;
@@ -71,15 +73,17 @@ public class CpuProfiler implements StudioProfiler {
   }
 
   /**
-   * Registers a handler for importing *.trace files. It will create a {@link Common.SessionMetaData.SessionType#CPU_CAPTURE}
-   * {@link Common.Session} and select it.
+   * Registers handlers for importing *.trace files and Perfetto traces. Each creates a
+   * {@link Common.SessionMetaData.SessionType#CPU_CAPTURE} {@link Common.Session} and selects it, except that a Perfetto trace that records
+   * only Java heap dumps and holds exactly one is imported as a heap dump. A Perfetto trace is imported once it has been checked off the UI
+   * thread.
    */
   private void registerTraceImportHandler() {
     SessionsManager sessionsManager = profilers.getSessionsManager();
     sessionsManager.registerImportHandler("trace", this::loadCapture);
-    sessionsManager.registerImportHandler("pftrace", this::loadCapture);
-    sessionsManager.registerImportHandler("perfetto-trace", this::loadCapture);
-    sessionsManager.registerImportHandler("perfetto", this::loadCapture);
+    for (String extension : ProfilerFormatKt.PERFETTO_EXTENSIONS) {
+      sessionsManager.registerImportHandler(extension, this::loadCapture);
+    }
   }
 
   private void loadCapture(File file) throws IllegalStateException {
@@ -88,6 +92,30 @@ public class CpuProfiler implements StudioProfiler {
       throw new IllegalStateException("Cannot import trace with type:\n" + traceType);
     }
 
+    if (ProfilerCaptureFileUtils.hasGenericPerfettoExtension(file)) {
+      // Counting the heap dumps of a Perfetto trace can read the whole file, so it is done off the UI thread.
+      profilers.getIdeServices().getPoolExecutor().execute(() -> {
+        boolean isHeapDump = ProfilerCaptureFileUtils.isPerfettoHeapDump(file);
+        profilers.getIdeServices().getMainExecutor().execute(() -> {
+          // The profilers may have stopped, e.g. as the project closed, while the file was checked.
+          if (profilers.isStopped()) {
+            return;
+          }
+          if (isHeapDump) {
+            MemoryProfiler.importHeapDump(profilers, file);
+          }
+          else {
+            importCpuCapture(file, traceType);
+          }
+        });
+      });
+      return;
+    }
+
+    importCpuCapture(file, traceType);
+  }
+
+  private void importCpuCapture(File file, TraceType traceType) {
     Function2<Long, Long, Common.Event> makeEvent = (start, end) -> {
       Trace.TraceInfo.Builder importedTraceInfo = Trace.TraceInfo.newBuilder()
         .setTraceId(start)
