@@ -17,7 +17,6 @@ package com.android.tools.idea.gradle.project.sync.runsIndexingWithGradlePhasedS
 
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.gradle.project.sync.runsIndexingWithGradlePhasedSync.AndroidConsistencyIssues.maybeFilterToPhasedSyncModules
-import com.android.tools.idea.gradle.project.sync.runsIndexingWithGradlePhasedSync.PhasedSyncSnapshotConsistencyTestDef.Companion.testsNotSupportingPhasedSyncIntermediateChecks
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProjectDefinition.Companion.prepareTestProject
 import com.android.tools.idea.testing.AndroidProjectRule
@@ -142,28 +141,26 @@ class PhasedSyncExtraSrcDirsTest : PhasedSyncSnapshotTestBase(checkObjectIdentit
       assertThat(fullStructure).contains("TestCompositeLib1</>lib</>src</>main</>extra-res")
 
       aggregateAndThrowIfAny {
-        if (!testsNotSupportingPhasedSyncIntermediateChecks.contains(testProject)) {
-          val intermediateStructure = secondIntermediateSync.filterOutKnownResyncIssues(testProject).projectStructure()
-          assertThat(intermediateStructure).contains("generated-src</>main")
-          assertThat(intermediateStructure).contains("app</>src</>main</>extra-res")
-          assertThat(intermediateStructure).contains("TestCompositeLib1</>generated-src</>main")
-          assertThat(intermediateStructure).contains("TestCompositeLib1</>lib</>src</>main</>extra-res")
+        val intermediateStructure = secondIntermediateSync.filterOutKnownResyncIssues(testProject).projectStructure()
+        assertThat(intermediateStructure).contains("generated-src</>main")
+        assertThat(intermediateStructure).contains("app</>src</>main</>extra-res")
+        assertThat(intermediateStructure).contains("TestCompositeLib1</>generated-src</>main")
+        assertThat(intermediateStructure).contains("TestCompositeLib1</>lib</>src</>main</>extra-res")
 
-          runCatchingAndRecord {
-            assertWithMessage("Comparing initial intermediate sync project structure to full state")
-              .that(
-                firstIntermediateSync
-                  .filterOutKnownConsistencyIssues(testProject)
-                  .maybeFilterToPhasedSyncModules(testProject)
-                  .projectStructure()
-              )
-              .isEqualTo(firstFullSync.filterOutKnownConsistencyIssues(testProject).filterToPhasedSyncModules().projectStructure())
-          }
-          runCatchingAndRecord {
-            assertWithMessage("Comparing resync intermediate sync project structure to full state")
-              .that(intermediateStructure)
-              .isEqualTo(fullStructure)
-          }
+        runCatchingAndRecord {
+          assertWithMessage("Comparing initial intermediate sync project structure to full state")
+            .that(
+              firstIntermediateSync
+                .filterOutKnownConsistencyIssues(testProject)
+                .maybeFilterToPhasedSyncModules(testProject)
+                .projectStructure()
+            )
+            .isEqualTo(firstFullSync.filterOutKnownConsistencyIssues(testProject).filterToPhasedSyncModules().projectStructure())
+        }
+        runCatchingAndRecord {
+          assertWithMessage("Comparing resync intermediate sync project structure to full state")
+            .that(intermediateStructure)
+            .isEqualTo(fullStructure)
         }
         runCatchingAndRecord {
           assertWithMessage("Comparing full project structures across resync")

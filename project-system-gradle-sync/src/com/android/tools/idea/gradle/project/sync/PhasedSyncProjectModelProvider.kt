@@ -23,6 +23,7 @@ import com.android.builder.model.v2.models.AndroidProject
 import com.android.builder.model.v2.models.BasicAndroidProject
 import com.android.builder.model.v2.models.ProjectSyncIssues
 import com.android.builder.model.v2.models.Versions
+import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDependencySelection
 import com.android.builder.model.v2.models.ndk.NativeModelBuilderParameter
 import com.android.builder.model.v2.models.ndk.NativeModule
 import com.android.ide.gradle.model.GradlePluginModel
@@ -37,6 +38,7 @@ import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.ignoreEx
 import com.intellij.gradle.toolingExtension.modelAction.GradleModelFetchPhase
 import com.intellij.openapi.diagnostic.logger
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.collections.all
 import kotlin.collections.component1
 import kotlin.collections.component2
@@ -77,6 +79,7 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
     // Apart from that, we use interned models only to intern strings.
     val buildRootDirectory = null
     val internedModels = InternedModels(buildRootDirectory)
+    val kmpNonAndroidProjects = ConcurrentHashMap.newKeySet<BasicGradleProject>()
     // Run a check for all subprojects in parallel to check if they are all supported.
     val allSubProjectsSupported =
       controller.all(
@@ -86,9 +89,14 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
               val versions = controller.findModel(gradleProject, Versions::class.java)
               val supported =
                 if (versions == null) {
-                  // Non-Android subprojects are imported by the platform (incl. rootProject), whereas V1 and KMP require legacy providers.
-                  controller.findModel(gradleProject, LegacyV1AgpVersionModel::class.java) == null &&
-                    !gradleProject.hasKotlinMultiplatformPlugin(controller)
+                  // Non-Android subprojects are imported by the platform (incl. rootProject) and new KMP libraries
+                  // (com.android.kotlin.multiplatform.library) are supported when the AGP model exposes
+                  // KotlinMultiplatformAndroidDependencySelection, whereas V1 requires legacy providers.
+                  val hasLegacyV1 = controller.findModel(gradleProject, LegacyV1AgpVersionModel::class.java) != null
+                  if (!hasLegacyV1 && gradleProject.hasKotlinMultiplatformPlugin(controller)) {
+                    kmpNonAndroidProjects += gradleProject
+                  }
+                  !hasLegacyV1
                 } else {
                   versions.hasV2Modules() &&
                     !gradleProject.hasKotlinMultiplatformPlugin(controller) &&
@@ -104,7 +112,12 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
         }
       )
 
-    if (allSubProjectsSupported) {
+    // KMP projects on AGPs without KotlinMultiplatformAndroidDependencySelection fall back to legacy providers.
+    val hasUnsupportedKmp =
+      kmpNonAndroidProjects.isNotEmpty() &&
+        cachedModels.versions.values.any { !it.convert()[ModelFeature.HAS_KMP_ANDROID_DEPENDENCY_SELECTION] }
+
+    if (allSubProjectsSupported && !hasUnsupportedKmp) {
       // Marking projects as fully supported by phased Sync means we don't need to run the legacy providers and when Phased Sync model
       // providers would have finished fetching, we would have all the information needed to finish importing the project.
       cachedModels.markAllProjectsSupportedByPhasedSync()
@@ -242,10 +255,39 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
       modelConsumer.consumeProjectModel(gradleProject, data.ideAndroidProject, IdeAndroidProject::class.java)
     }
 
+    val kmpProjectsData =
+      if (syncOptions is SingleVariantSyncActionOptions && updatedResults.isNotEmpty() && kmpNonAndroidProjects.isNotEmpty()) {
+        controller
+          .run(
+            buildModels.flatMap { buildModel ->
+              buildModel.projects
+                .filter { it in kmpNonAndroidProjects }
+                .map { gradleProject ->
+                  BuildAction {
+                    runCatching {
+                      controller.findModel(gradleProject, KotlinMultiplatformAndroidDependencySelection::class.java)?.let {
+                        kmpAndroidDependencySelection ->
+                        gradleProject to
+                          KmpAndroidProjectData(
+                            dependencySelection = kmpAndroidDependencySelection,
+                            declaredDependencies = controller.findModel(gradleProject, DeclaredDependencies::class.java),
+                            mavenCoordinates = controller.findModel(gradleProject, ProjectMavenCoordinates::class.java),
+                          )
+                      }
+                    }
+                      .onFailure { exceptionsPerProject += gradleProject to it }
+                      .getOrNull()
+                  }
+                }
+            }
+          )
+          .filterNotNull()
+      } else emptyList()
+
     // Store the list of issues from the variant resolution if any.
     val variantsResolutionIssues = mutableMapOf<BasicGradleProject, Throwable>()
     if (syncOptions is SingleVariantSyncActionOptions) {
-      setupProjectsVariantsAndConsume(updatedResults, syncOptions, modelConsumer, cachedModels, variantsResolutionIssues)
+      setupProjectsVariantsAndConsume(updatedResults, syncOptions, modelConsumer, cachedModels, variantsResolutionIssues, kmpProjectsData)
     } else {
       updatedResults.forEach { (gradleProject, data) ->
         cacheAndroidDataAndConsumeProjectVariant(

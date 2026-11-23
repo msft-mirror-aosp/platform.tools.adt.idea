@@ -85,6 +85,20 @@ class ModelVersionsTest {
   }
 
   @Test
+  fun checkHasKmpAndroidDependencySelection() {
+    fun hasFeature(major: Int) =
+      ModelVersions(
+        agp = AgpVersion.parse("9.0.0"),
+        modelVersion = ModelVersion(major, 0, ""),
+        minimumModelConsumer = null,
+      )[ModelFeature.HAS_KMP_ANDROID_DEPENDENCY_SELECTION]
+
+    assertThat(hasFeature(25)).isFalse()
+    assertThat(hasFeature(26)).isTrue()
+    assertThat(hasFeature(27)).isTrue()
+  }
+
+  @Test
   fun futureAgpIsAcceptedWhenStudioMeetsMinimumModelConsumerVersion() {
     val versions = modelVersions(agp = "99.0.0", minimumModelConsumer = STUDIO_MODEL_CONSUMER_VERSION)
 

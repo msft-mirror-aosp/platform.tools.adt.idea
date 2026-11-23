@@ -128,15 +128,15 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
         buildModels.flatMap { buildModel ->
           buildModel.projects
             .filter { gradleProject -> cachedModels.versions[gradleProject] != null }
-            .mapNotNull { gradleProject ->
+            .map { gradleProject ->
               BuildAction {
                 val syncIssues =
                   controller.findModel(gradleProject, ProjectSyncIssues::class.java)?.syncIssues?.toV2SyncIssueData() ?: listOf()
-
+                val cachedIssues = cachedModels.exceptionsAndSyncIssues[gradleProject]
                 val result =
                   IdeAndroidSyncIssuesAndExceptions(
-                    syncIssues = syncIssues + cachedModels.exceptionsAndSyncIssues[gradleProject]?.syncIssues.orEmpty(),
-                    exceptions = cachedModels.exceptionsAndSyncIssues[gradleProject]?.exceptions.orEmpty(),
+                    syncIssues = syncIssues + cachedIssues?.syncIssues.orEmpty(),
+                    exceptions = cachedIssues?.exceptions.orEmpty(),
                   )
                 gradleProject to result
               }
@@ -149,6 +149,13 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
           modelConsumer.consumeProjectModel(gradleProject, syncIssues, IdeAndroidSyncIssuesAndExceptions::class.java)
         }
       }
+
+    // We could have issues collected from KMP or root projects too.
+    cachedModels.exceptionsAndSyncIssues.forEach { (gradleProject, cachedIssues) ->
+      if (cachedModels.versions[gradleProject] == null && (cachedIssues.syncIssues.isNotEmpty() || cachedIssues.exceptions.isNotEmpty())) {
+        modelConsumer.consumeProjectModel(gradleProject, cachedIssues, IdeAndroidSyncIssuesAndExceptions::class.java)
+      }
+    }
 
     recordCheckpointData(MeasurementCheckpoint.ANDROID_FINISHED, syncOptions)
     buildModels.forEach { model ->

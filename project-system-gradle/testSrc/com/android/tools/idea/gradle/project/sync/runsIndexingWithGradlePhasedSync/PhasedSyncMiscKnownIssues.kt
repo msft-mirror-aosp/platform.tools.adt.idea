@@ -91,6 +91,7 @@ internal object GradleProjectPathConsistencyIssues {
       TestProject.KOTLIN_MULTIPLATFORM_JVM_KMPAPP, // some source sets not included
       TestProject.KOTLIN_MULTIPLATFORM, // some source sets not included
       TestProject.KOTLIN_MULTIPLATFORM_IOS,
+      TestProject.ANDROID_KOTLIN_MULTIPLATFORM, // kmp source-sets not supported
     )
 }
 

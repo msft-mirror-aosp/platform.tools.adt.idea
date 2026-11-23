@@ -57,7 +57,7 @@ internal class VariantDiscovery(
   private val buildInfo: BuildInfo,
   private val internedModels: InternedModels,
   private val androidProjectPathResolver: AndroidProjectPathResolver,
-  private val hasKotlinMultiPlatform: Boolean = androidModulesById.values.any { it.hasKotlinMultiPlatform },
+  private val javaModules: List<JavaModule> = emptyList(),
 ) {
 
   // In all variant sync we sync all the variants available,
@@ -65,15 +65,20 @@ internal class VariantDiscovery(
   private fun ModuleConfiguration.toMapKey() = FetchedVariant(id, variant.takeIf { syncOptions is AllVariantsSyncActionOptions })
 
   private val inputModules = androidModulesById.values
+  private val kmpAndroidModules = javaModules.filter { it.kmpAndroidDependencySelection != null }
   private val moduleFetchResults = Collections.synchronizedMap(HashMap<FetchedVariant, FetchedVariantResult>())
 
   private val hasInboundDependencyByModuleId: Set<String> by lazy {
-    val coordinatesToProjects = buildCoordinatesToProjectsMap(inputModules.map { it.gradleProject to it.mavenCoordinates })
-    inputModules
-      .flatMap { module ->
+    val coordinatesToProjects =
+      buildCoordinatesToProjectsMap(
+        inputModules.map { it.gradleProject to it.mavenCoordinates } + kmpAndroidModules.map { it.gradleProject to it.mavenCoordinates }
+      )
+    (inputModules.map { it.gradleProject to it.declaredDependencies } +
+        kmpAndroidModules.map { it.gradleProject to it.declaredDependencies })
+      .flatMap { (gradleProject, declaredDependencies) ->
         processAllOutgoingProjectDependencies(
-            consumerBuildRootDir = module.gradleProject.projectIdentifier.buildIdentifier.rootDir,
-            declaredDependencies = module.declaredDependencies,
+            consumerBuildRootDir = gradleProject.projectIdentifier.buildIdentifier.rootDir,
+            declaredDependencies = declaredDependencies,
             coordinatesToProjects = coordinatesToProjects,
           )
           .keys
@@ -140,13 +145,18 @@ internal class VariantDiscovery(
   fun discoverVariantsAndSync(shouldUseProjectGraph: Boolean) {
     if (inputModules.isEmpty()) return
 
-    // Run the new resolution for V2 projects (including composite builds via ProjectMavenCoordinates).
-    // KMP must be checked across all modules in the build (including non-Android JavaModules for new KMP for ex) to avoid missed
-    // transitive dependencies to Android libraries.
+    // Run the new resolution for V2 projects (including composite builds via ProjectMavenCoordinates and new KMP libraries via
+    // KotlinMultiplatformAndroidDependencySelection). Old KMP (com.android.library + org.jetbrains.kotlin.multiplatform) and older AGPs
+    // that predate KotlinMultiplatformAndroidDependencySelection fall back to legacy traversal.
+    val hasKmpWithoutAndroidProjectModel = javaModules.any { it.hasKotlinMultiPlatform }
+    val supportsKmpDependencySelection =
+      !hasKmpWithoutAndroidProjectModel ||
+        inputModules.all { it.modelVersions[ModelFeature.HAS_KMP_ANDROID_DEPENDENCY_SELECTION] }
+
     val useNewResolution =
       syncOptions.flags.studioFlagUsedPhasedSyncVariantResolution &&
         syncOptions.flags.studioFlagPhasedSyncDependencyResolutionEnabled &&
-        !hasKotlinMultiPlatform &&
+        supportsKmpDependencySelection &&
         inputModules.all {
           it is AndroidModule.V2 && it.nativeModelVersion == AndroidModule.NativeModelVersion.None && !it.hasKotlinMultiPlatform
         }
@@ -158,12 +168,18 @@ internal class VariantDiscovery(
     } else if (useNewResolution) {
       val androidModulesData = inputModules.associateWithNotNull { userSelectedOrDefaultModuleConfiguration(it) }
       val variantsResolutionIssues = mutableMapOf<BasicGradleProject, Throwable>()
+      val kmpProjectsData =
+        kmpAndroidModules.mapNotNull { module ->
+          val dependencySelection = module.kmpAndroidDependencySelection ?: return@mapNotNull null
+          module.gradleProject to KmpAndroidProjectData(dependencySelection, module.declaredDependencies, module.mavenCoordinates)
+        }
 
       val selectedVariantsPerBatch =
         resolveVariantsForRegularSync(
           androidModulesData.map { it.key.gradleProject to Pair(it.key, it.value.variant) },
           syncOptions,
           variantsResolutionIssues,
+          kmpProjectsData,
         )
       val modulesByGradleProject = androidModulesData.keys.associateBy { it.gradleProject }
       variantsResolutionIssues.forEach { (gradleProject, issue) ->

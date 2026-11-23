@@ -564,6 +564,117 @@ class BuildVariantsIntegrationTest {
   }
 
   @Test
+  fun testSwitchVariantsWithNewKmpLibrary() {
+    val preparedProject = projectRule.prepareTestProject(TestProject.ANDROID_KOTLIN_MULTIPLATFORM)
+    preparedProject.open { project ->
+      expect.consistentConfigurationOf(project)
+      expect.thatModuleVariantIs(project, ":app", "debug")
+      expect.thatModuleVariantIs(project, ":androidLib", "typeoneModetwoDebug")
+
+      // Switching :app to release propagates through :kmpFirstLib (com.android.kotlin.multiplatform.library) to :androidLib.
+      switchVariant(project, ":app", "release")
+      expect.consistentConfigurationOf(project)
+      expect.thatModuleVariantIs(project, ":app", "release")
+      expect.thatModuleVariantIs(project, ":androidLib", "typeoneModetwoRelease")
+
+      switchVariant(project, ":app", "debug")
+      expect.consistentConfigurationOf(project)
+      expect.thatModuleVariantIs(project, ":app", "debug")
+      expect.thatModuleVariantIs(project, ":androidLib", "typeoneModetwoDebug")
+    }
+  }
+
+  @Test
+  fun testStandaloneNewKmpLibraryResolvesAndroidLibFromLocalDependencySelection() {
+    val preparedProject = projectRule.prepareTestProject(TestProject.ANDROID_KOTLIN_MULTIPLATFORM)
+    val root = preparedProject.root
+    val settingsFile = root.resolve("settings.gradle")
+    settingsFile.writeText(settingsFile.readText().replace("include ':app'", ""))
+    VfsUtil.markDirtyAndRefresh(false, true, true, root)
+
+    // Without :app, :kmpFirstLib's localDependencySelection (selectBuildTypeFrom = ["release", "debug"], type = ["typeone"],
+    // mode = ["modetwo"]) drives :androidLib to typeoneModetwoRelease instead of :androidLib's standalone default typeoneModeoneDebug.
+    preparedProject.open { project ->
+      expect.consistentConfigurationOf(project)
+      expect.thatModuleVariantIs(project, ":androidLib", "typeoneModetwoRelease")
+    }
+  }
+
+  @Test
+  fun testStandaloneNewKmpLibraryPropagatesLocalDependencySelectionAcrossMultiHopAndroidLibs() {
+    val preparedProject = projectRule.prepareTestProject(TestProject.ANDROID_KOTLIN_MULTIPLATFORM)
+    val root = preparedProject.root
+    val settingsFile = root.resolve("settings.gradle")
+    settingsFile.writeText(settingsFile.readText().replace("include ':app'", "include ':androidLib2'"))
+
+    val kmpFirstLibBuildFile = root.resolve("kmpFirstLib/build.gradle.kts")
+    val kmpFirstLibText = kmpFirstLibBuildFile.readText()
+    val updatedKmpFirstLibText =
+      kmpFirstLibText.replace(
+        """selectBuildTypeFrom.add("debug")""",
+        """
+        selectBuildTypeFrom.set(listOf("staging", "release"))
+              productFlavorDimension("tier") {
+                selectFrom.set(listOf("nonexistent"))
+              }
+        """
+          .trimIndent(),
+      )
+    check(updatedKmpFirstLibText != kmpFirstLibText) { "Expected selectBuildTypeFrom.add(\"debug\") in kmpFirstLib/build.gradle.kts" }
+    kmpFirstLibBuildFile.writeText(updatedKmpFirstLibText)
+
+    val androidLibBuildFile = root.resolve("androidLib/build.gradle.kts")
+    androidLibBuildFile.appendText(
+      "\n" +
+        """
+        dependencies {
+          api(project(":androidLib2"))
+        }
+        """
+          .trimIndent()
+    )
+
+    val androidLib2Dir = root.resolve("androidLib2").apply { mkdirs() }
+    androidLib2Dir
+      .resolve("build.gradle.kts")
+      .writeText(
+        """
+        plugins {
+          id("com.android.library")
+        }
+        android {
+          namespace = "com.example.androidlib2"
+          compileSdk = 33
+          defaultConfig {
+            minSdk = 21
+          }
+          buildTypes {
+            create("staging") {}
+          }
+          flavorDimensions += "tier"
+          productFlavors {
+            create("onlytier") {
+              dimension = "tier"
+            }
+          }
+        }
+        """
+          .trimIndent()
+      )
+    VfsUtil.markDirtyAndRefresh(false, true, true, root)
+
+    // Without :app, :kmpFirstLib -> :androidLib -> :androidLib2:
+    // - :androidLib lacks "staging", so it falls back to "release" -> typeoneModetwoRelease.
+    // - :androidLib2 still resolves from :kmpFirstLib's localDependencySelection (picking "staging" over :androidLib's "release",
+    //   and matching its single flavor "onlytier" despite tier = ["nonexistent"]) -> onlytierStaging.
+    preparedProject.open { project ->
+      expect.consistentConfigurationOf(project)
+      expect.thatModuleVariantIs(project, ":androidLib", "typeoneModetwoRelease")
+      expect.thatModuleVariantIs(project, ":androidLib2", "onlytierStaging")
+    }
+  }
+
+  @Test
   fun `sync after switching variants`() {
     val preparedProject = projectRule.prepareTestProject(TestProject.SIMPLE_APPLICATION)
     preparedProject.open { project ->

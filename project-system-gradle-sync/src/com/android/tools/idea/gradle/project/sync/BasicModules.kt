@@ -18,6 +18,7 @@ package com.android.tools.idea.gradle.project.sync
 import com.android.builder.model.v2.ide.AndroidGradlePluginProjectFlags
 import com.android.builder.model.v2.models.AndroidDsl
 import com.android.builder.model.v2.models.BasicAndroidProject
+import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDependencySelection
 import com.android.builder.model.v2.models.ndk.NativeModule
 import com.android.ide.common.repository.AgpVersion
 import com.android.ide.gradle.model.GradlePluginModel
@@ -110,7 +111,8 @@ enum class ModelFeature(
   HAS_SOURCE_PROVIDERS_CONFIGURATION_NAMES(ModelVersion(24, 0)),
   // Model version 25.0 moves test suite targets to BasicVariant.testSuiteVariantTargets and adds the test suite host and device
   // artifacts to Variant.
-  HAS_TEST_SUITES(ModelVersion(25, 0));
+  HAS_TEST_SUITES(ModelVersion(25, 0)),
+  HAS_KMP_ANDROID_DEPENDENCY_SELECTION(ModelVersion(26, 0));
 
   init {
     check(!enabledForModelVersions.isEmpty) { "All features should be enabled for some model versions" }
@@ -317,7 +319,27 @@ internal class BasicNonAndroidIncompleteGradleModule(gradleProject: BasicGradleP
         val kotlinGradleModel = controller.findModel(gradleProject, KotlinGradleModel::class.java)
         val kaptGradleModel = controller.findModel(gradleProject, KaptGradleModel::class.java)
         val hasKotlinMultiPlatform = controller.findModel(gradleProject, GradlePluginModel::class.java)?.hasKotlinMultiPlatform() == true
-        return JavaModule(gradleProject, kotlinGradleModel, kaptGradleModel, hasKotlinMultiPlatform)
+        val kmpAndroidDependencySelection =
+          if (hasKotlinMultiPlatform) {
+            controller.findModel(gradleProject, KotlinMultiplatformAndroidDependencySelection::class.java)
+          } else null
+        val declaredDependencies =
+          if (kmpAndroidDependencySelection != null) {
+            controller.findModel(gradleProject, DeclaredDependencies::class.java)
+          } else null
+        val mavenCoordinates =
+          if (kmpAndroidDependencySelection != null) {
+            controller.findModel(gradleProject, ProjectMavenCoordinates::class.java)
+          } else null
+        return JavaModule(
+          gradleProject = gradleProject,
+          kotlinGradleModel = kotlinGradleModel,
+          kaptGradleModel = kaptGradleModel,
+          hasKotlinMultiPlatform = hasKotlinMultiPlatform,
+          kmpAndroidDependencySelection = kmpAndroidDependencySelection,
+          declaredDependencies = declaredDependencies,
+          mavenCoordinates = mavenCoordinates,
+        )
       },
       fetchesV1Models = false,
       fetchesKotlinModels = true,

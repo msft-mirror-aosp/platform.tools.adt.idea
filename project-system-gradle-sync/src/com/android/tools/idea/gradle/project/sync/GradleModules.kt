@@ -19,6 +19,7 @@ import com.android.builder.model.v2.models.AndroidDsl
 import com.android.builder.model.v2.models.AndroidProject as AndroidProjectV2
 import com.android.builder.model.v2.models.BasicAndroidProject
 import com.android.builder.model.v2.models.ProjectSyncIssues as ProjectSyncIssuesV2
+import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDependencySelection
 import com.android.ide.gradle.model.ArtifactIdentifier
 import com.android.ide.gradle.model.ArtifactIdentifierImpl
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginProperties
@@ -96,6 +97,9 @@ class JavaModule(
   private val kotlinGradleModel: KotlinGradleModel?,
   private val kaptGradleModel: KaptGradleModel?,
   hasKotlinMultiPlatform: Boolean = false,
+  val kmpAndroidDependencySelection: KotlinMultiplatformAndroidDependencySelection? = null,
+  val declaredDependencies: DeclaredDependencies? = null,
+  val mavenCoordinates: ProjectMavenCoordinates? = null,
 ) : GradleModule(gradleProject, hasKotlinMultiPlatform) {
   override fun getFetchSyncIssuesAction(): ActionToRun<Unit>? = null
 

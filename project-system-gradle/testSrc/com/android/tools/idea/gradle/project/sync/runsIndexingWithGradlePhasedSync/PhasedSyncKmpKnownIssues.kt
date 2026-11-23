@@ -19,17 +19,11 @@ import com.android.tools.idea.gradle.project.sync.snapshots.TestProject
 import com.android.tools.idea.testing.TestProjectToSnapshotPaths
 
 internal object KmpConsistencyIssues {
-  val filteredProjects =
-    setOf(
-      // TODO(b/384022658): New KMP not supported, we could list out the individual project issues instead
-      // of filtering the entire test, but there are too many inconsistencies as of right now, so it's not very practical/useful
-      TestProject.ANDROID_KOTLIN_MULTIPLATFORM
-    )
-
   internal fun projectStructure(testProject: TestProject): Set<String> =
     when (testProject.template) {
       TestProjectToSnapshotPaths.KOTLIN_MULTIPLATFORM,
-      TestProjectToSnapshotPaths.NON_STANDARD_SOURCE_SET_DEPENDENCIES ->
+      TestProjectToSnapshotPaths.NON_STANDARD_SOURCE_SET_DEPENDENCIES,
+      TestProjectToSnapshotPaths.ANDROID_KOTLIN_MULTIPLATFORM ->
         setOf(
           // TODO(b/384022658): Linked android module group is still set for KMP holder modules by full sync, but not phased sync
           "LINKED_ANDROID_MODULE_GROUP",
@@ -41,6 +35,7 @@ internal object KmpConsistencyIssues {
           "/ORDER_ENTRY (kotlinMultiPlatform.module2", // Close paranthesis left out deliberately to include all sub-modules
           "/ORDER_ENTRY (NonStandardSourceSetDependencies.common", // Close paranthesis left out deliberately to include all sub-modules
           "/ORDER_ENTRY (NonStandardSourceSetDependencies.feature-b",
+          "/ORDER_ENTRY (Kotlin_Multiplatform.kmpFirstLib",
           "/FACET (Android)", // These are still present in the KMP holder modules
         )
       else -> emptySet()
@@ -49,13 +44,17 @@ internal object KmpConsistencyIssues {
   internal fun ideModels(testProject: TestProject): Set<String> =
     when (testProject.template) {
       TestProjectToSnapshotPaths.KOTLIN_MULTIPLATFORM,
-      TestProjectToSnapshotPaths.NON_STANDARD_SOURCE_SET_DEPENDENCIES ->
+      TestProjectToSnapshotPaths.NON_STANDARD_SOURCE_SET_DEPENDENCIES,
+      TestProjectToSnapshotPaths.ANDROID_KOTLIN_MULTIPLATFORM ->
         setOf(
           // TODO(b/384022658): Dependencies to kotlin multiplatform modules can't be set up as module set up is not supported by phased
           // sync
           "Classpath/module (<PROJECT>-:module2",
           "Classpath/module (<PROJECT>-:feature-b",
           "Classpath/module (<PROJECT>-:common-commonMain)",
+          "Classpath/module (<PROJECT>-:kmpFirstLib",
+          "Classpath/module (<PROJECT>-:kmpSecondLib",
+          "Classpath/module (<PROJECT>-:kmpJvmOnly",
         )
 
       else -> emptySet()

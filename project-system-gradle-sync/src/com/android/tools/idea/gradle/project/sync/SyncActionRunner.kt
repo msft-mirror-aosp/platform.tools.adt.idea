@@ -24,6 +24,7 @@ import com.android.builder.model.v2.models.VariantDependencies
 import com.android.builder.model.v2.models.VariantDependenciesAdjacencyList
 import com.android.builder.model.v2.models.VariantDependenciesFlatList
 import com.android.builder.model.v2.models.Versions
+import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDependencySelection
 import com.android.builder.model.v2.models.ndk.NativeModule
 import com.android.ide.gradle.model.GradlePluginModel
 import com.android.ide.gradle.model.GradlePropertiesModel
@@ -101,6 +102,7 @@ data class ActionToRun<T>(
         GradlePropertiesModel::class.java -> true
         DeclaredDependencies::class.java -> true
         ProjectMavenCoordinates::class.java -> true
+        KotlinMultiplatformAndroidDependencySelection::class.java -> true
         else -> error("Unexpected model type: $modelType. ActionToRun.validateModelType needs to be updated.")
       }
     if (!isDeclared) {
@@ -396,6 +398,7 @@ private fun <T> SyncCounters.measure(modelType: Class<*>, block: () -> T): T {
       GradlePropertiesModel::class.java -> otherModel
       DeclaredDependencies::class.java -> otherModel
       ProjectMavenCoordinates::class.java -> otherModel
+      KotlinMultiplatformAndroidDependencySelection::class.java -> otherModel
       else -> error("Unexpected model type: $modelType. ActionToRun.SyncCounters.measure needs to be updated.")
     }
   return counter(block)

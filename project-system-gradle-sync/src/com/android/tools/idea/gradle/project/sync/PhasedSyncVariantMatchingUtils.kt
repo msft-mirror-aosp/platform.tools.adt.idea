@@ -25,6 +25,7 @@ import com.android.builder.model.v2.models.AndroidDsl
 import com.android.builder.model.v2.models.AndroidProject
 import com.android.builder.model.v2.models.BasicAndroidProject
 import com.android.builder.model.v2.models.Versions
+import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDependencySelection
 import com.android.ide.common.gradle.Module as ExternalModule
 import com.android.ide.gradle.model.GradlePluginModel
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginProperties
@@ -54,6 +55,20 @@ private const val PRIORITY_APP_MODULE = 1
 private const val PRIORITY_DEFAULT = 2
 
 /**
+ * Base node for projects participating in dependency-aware variant resolution (both classic Android modules and single-variant
+ * `com.android.kotlin.multiplatform.library` modules).
+ */
+sealed class ProjectDataMappingNode(
+  val declaredDependencies: DeclaredDependencies?,
+  val moduleId: String,
+  val mavenCoordinates: ProjectMavenCoordinates? = null,
+  var isSeen: Boolean = false,
+) {
+  /** All the outgoing project dependencies (`producerModuleId -> configurations`), populated across same-build and cross-build edges. */
+  internal lateinit var allOutgoingProjectDependencies: Map<String, Set<String>>
+}
+
+/**
  * A util Data Adapter class to bridge different project Sync models (phased-sync and legacy-sync) inputs to the variant resolution engine.
  */
 class AndroidProjectDataMappingNode(
@@ -61,16 +76,13 @@ class AndroidProjectDataMappingNode(
   val basicAndroidProject: BasicAndroidProject,
   val androidProject: AndroidProject?,
   val androidDsl: AndroidDsl,
-  val declaredDependencies: DeclaredDependencies?,
+  declaredDependencies: DeclaredDependencies?,
   var selectedVariantName: String?,
   val legacyAndroidGradlePluginProperties: LegacyAndroidGradlePluginProperties?,
-  val moduleId: String,
-  val mavenCoordinates: ProjectMavenCoordinates? = null,
-  var isSeen: Boolean = false,
-) {
-  /** All the outgoing project dependencies (`producerModuleId -> configurations`), populated across same-build and cross-build edges. */
-  internal lateinit var allOutgoingProjectDependencies: Map<String, Set<String>>
-
+  moduleId: String,
+  mavenCoordinates: ProjectMavenCoordinates? = null,
+  isSeen: Boolean = false,
+) : ProjectDataMappingNode(declaredDependencies, moduleId, mavenCoordinates, isSeen) {
   // Only instantiate these if we need to use attributes resolution disambiguation logic.
   val productFlavorsByDimensionAndName: Map<Pair<String, String>, ProductFlavor> by
     lazy(LazyThreadSafetyMode.PUBLICATION) { androidDsl.productFlavors.associateBy { (it.dimension ?: "") to it.name } }
@@ -80,6 +92,25 @@ class AndroidProjectDataMappingNode(
 
   val buildTypesByName: Map<String, BuildType> by lazy(LazyThreadSafetyMode.PUBLICATION) { androidDsl.buildTypes.associateBy { it.name } }
 }
+
+/**
+ * Graph node for a `com.android.kotlin.multiplatform.library` module. These modules are single-variant (no build types or product flavors),
+ * so they do not select a variant themselves; instead they tunnel upstream consumer requirements and/or apply their
+ * [KotlinMultiplatformAndroidDependencySelection] (`localDependencySelection`) to outgoing Android library dependencies.
+ */
+class KmpAndroidProjectDataMappingNode(
+  val dependencySelection: KotlinMultiplatformAndroidDependencySelection,
+  declaredDependencies: DeclaredDependencies?,
+  moduleId: String,
+  mavenCoordinates: ProjectMavenCoordinates? = null,
+  isSeen: Boolean = false,
+) : ProjectDataMappingNode(declaredDependencies, moduleId, mavenCoordinates, isSeen)
+
+data class KmpAndroidProjectData(
+  val dependencySelection: KotlinMultiplatformAndroidDependencySelection,
+  val declaredDependencies: DeclaredDependencies?,
+  val mavenCoordinates: ProjectMavenCoordinates? = null,
+)
 
 data class AndroidProjectData(
   val versions: Versions,
@@ -168,10 +199,10 @@ internal fun processAllOutgoingProjectDependencies(
 }
 
 /**
- * Computes and stores [AndroidProjectDataMappingNode.allOutgoingProjectDependencies] for every node in [projectsNodes] so the resolved
- * dependency edges can be reused across sorting, variant propagation and caching.
+ * Computes and stores [ProjectDataMappingNode.allOutgoingProjectDependencies] for every node in [projectsNodes] so the resolved dependency
+ * edges can be reused across sorting, variant propagation and caching.
  */
-private fun populateAllOutgoingProjectDependencies(projectsNodes: List<Pair<BasicGradleProject, AndroidProjectDataMappingNode>>) {
+private fun populateAllOutgoingProjectDependencies(projectsNodes: List<Pair<BasicGradleProject, ProjectDataMappingNode>>) {
   val coordinatesToProjects =
     buildCoordinatesToProjectsMap(projectsNodes.map { (gradleProject, node) -> gradleProject to node.mavenCoordinates })
   projectsNodes.forEach { (gradleProject, node) ->
@@ -195,8 +226,8 @@ class VariantResolutionContext {
 
 /** The group of requirements defining a project's variant resolution. */
 data class VariantRequirement(
-  /** The expected variant */
-  val variant: BasicVariant,
+  /** The expected variant, or null when the requirement originates from a variant-less KMP Android library's `localDependencySelection`. */
+  val variant: BasicVariant?,
   /** The expected buildType details including the fallbacks. */
   val buildTypeRequirement: VariantAttributeAndFallbacks? = null,
   /** The expected productFlavors requirements and their fallbacks. */
@@ -228,21 +259,32 @@ fun setupProjectsVariantsAndConsume(
   modelConsumer: ProjectImportModelProvider.GradleModelConsumer?,
   cachedModels: ModelProviderCachedData?,
   variantsResolutionIssues: MutableMap<BasicGradleProject, Throwable>,
+  kmpProjectsData: List<Pair<BasicGradleProject, KmpAndroidProjectData>> = emptyList(),
 ) {
-  val projectNodesRegistry = projectsData.map { (gradleProject, androidData) ->
-    gradleProject to
-      AndroidProjectDataMappingNode(
-        modelVersions = androidData.modelVersions,
-        basicAndroidProject = androidData.basicAndroidProject,
-        androidProject = androidData.androidProject,
-        androidDsl = androidData.androidDsl,
-        declaredDependencies = androidData.declaredDependencies,
-        selectedVariantName = androidData.selectedVariantName,
-        legacyAndroidGradlePluginProperties = androidData.legacyAndroidGradlePluginProperties,
-        moduleId = gradleProject.moduleId(),
-        mavenCoordinates = androidData.mavenCoordinates,
-      )
-  }
+  val projectNodesRegistry: List<Pair<BasicGradleProject, ProjectDataMappingNode>> =
+    projectsData.map { (gradleProject, androidData) ->
+      gradleProject to
+        AndroidProjectDataMappingNode(
+          modelVersions = androidData.modelVersions,
+          basicAndroidProject = androidData.basicAndroidProject,
+          androidProject = androidData.androidProject,
+          androidDsl = androidData.androidDsl,
+          declaredDependencies = androidData.declaredDependencies,
+          selectedVariantName = androidData.selectedVariantName,
+          legacyAndroidGradlePluginProperties = androidData.legacyAndroidGradlePluginProperties,
+          moduleId = gradleProject.moduleId(),
+          mavenCoordinates = androidData.mavenCoordinates,
+        )
+    } +
+      kmpProjectsData.map { (gradleProject, kmpData) ->
+        gradleProject to
+          KmpAndroidProjectDataMappingNode(
+            dependencySelection = kmpData.dependencySelection,
+            declaredDependencies = kmpData.declaredDependencies,
+            moduleId = gradleProject.moduleId(),
+            mavenCoordinates = kmpData.mavenCoordinates,
+          )
+      }
 
   // Now sort the projects based on their priority criteria (projectType + number of incoming dependencies).
   val projectsWithPriority = sortProjectsByPriority(projectNodesRegistry, syncOptions)
@@ -264,6 +306,14 @@ fun setupProjectsVariantsAndConsume(
       androidProjectContext.shouldSkipRuntimeClassPathForLibraries,
       nodesByProject[gradleProject]?.allOutgoingProjectDependencies?.keys?.toList().orEmpty(),
     )
+  }
+  if (cachedModels != null) {
+    kmpProjectsData.forEach { (gradleProject, _) ->
+      val outgoing = nodesByProject[gradleProject]?.allOutgoingProjectDependencies?.keys?.toList().orEmpty()
+      if (outgoing.isNotEmpty()) {
+        cachedModels.kmpOutgoingProjectDependencies[gradleProject] = outgoing
+      }
+    }
   }
 }
 
@@ -298,41 +348,54 @@ fun resolveVariantsForRegularSync(
   projectsData: List<Pair<BasicGradleProject, Pair<AndroidModule, String?>>>,
   syncOptions: SyncActionOptions,
   syncIssues: MutableMap<BasicGradleProject, Throwable>,
+  kmpProjectsData: List<Pair<BasicGradleProject, KmpAndroidProjectData>> = emptyList(),
 ): Map<Int, List<Pair<AndroidModule, String>>> {
   val gradleProjectToModule = projectsData.associate { it.first to it.second.first }
 
-  val projectNodesRegistry = projectsData.map { (gradleProject, data) ->
-    val (module, variant) = data
-    gradleProject to
-      AndroidProjectDataMappingNode(
-        modelVersions = module.modelVersions,
-        basicAndroidProject = checkNotNull(module.basicAndroidProject),
-        androidProject = module.androidProjectV2,
-        androidDsl = checkNotNull(module.androidDsl),
-        declaredDependencies = module.declaredDependencies,
-        selectedVariantName = variant,
-        legacyAndroidGradlePluginProperties = module.legacyAndroidGradlePluginProperties,
-        moduleId = gradleProject.moduleId(),
-        mavenCoordinates = module.mavenCoordinates,
-      )
-  }
+  val projectNodesRegistry: List<Pair<BasicGradleProject, ProjectDataMappingNode>> =
+    projectsData.map { (gradleProject, data) ->
+      val (module, variant) = data
+      gradleProject to
+        AndroidProjectDataMappingNode(
+          modelVersions = module.modelVersions,
+          basicAndroidProject = checkNotNull(module.basicAndroidProject),
+          androidProject = module.androidProjectV2,
+          androidDsl = checkNotNull(module.androidDsl),
+          declaredDependencies = module.declaredDependencies,
+          selectedVariantName = variant,
+          legacyAndroidGradlePluginProperties = module.legacyAndroidGradlePluginProperties,
+          moduleId = gradleProject.moduleId(),
+          mavenCoordinates = module.mavenCoordinates,
+        )
+    } +
+      kmpProjectsData.map { (gradleProject, kmpData) ->
+        gradleProject to
+          KmpAndroidProjectDataMappingNode(
+            dependencySelection = kmpData.dependencySelection,
+            declaredDependencies = kmpData.declaredDependencies,
+            moduleId = gradleProject.moduleId(),
+            mavenCoordinates = kmpData.mavenCoordinates,
+          )
+      }
 
   val projectsWithPriority = sortProjectsByPriority(projectNodesRegistry, syncOptions)
 
   val resultsForVariants = resolveVariantsCore(projectsWithPriority, syncIssues)
 
-  return projectsWithPriority.mapValues { (_, batch) ->
-    batch.mapNotNull { (gradleProject, _) ->
-      val resolvedVariant = resultsForVariants[gradleProject] ?: return@mapNotNull null
-      val module = gradleProjectToModule[gradleProject] ?: return@mapNotNull null
-      module to resolvedVariant
+  return projectsWithPriority
+    .mapValues { (_, batch) ->
+      batch.mapNotNull { (gradleProject, _) ->
+        val resolvedVariant = resultsForVariants[gradleProject] ?: return@mapNotNull null
+        val module = gradleProjectToModule[gradleProject] ?: return@mapNotNull null
+        module to resolvedVariant
+      }
     }
-  }
+    .filterValues { it.isNotEmpty() }
 }
 
 /** Generic variant resolution entry point that can be used by both Phased Sync and Standard Sync. */
 private fun resolveVariantsCore(
-  projectsWithPriority: Map<Int, List<Pair<BasicGradleProject, AndroidProjectDataMappingNode>>>,
+  projectsWithPriority: Map<Int, List<Pair<BasicGradleProject, ProjectDataMappingNode>>>,
   variantsResolutionIssues: MutableMap<BasicGradleProject, Throwable>,
 ): Map<BasicGradleProject, String?> {
   val projectsAndVariant = mutableMapOf<BasicGradleProject, String?>()
@@ -340,18 +403,26 @@ private fun resolveVariantsCore(
 
   // Resolve the variants at this stage handling each level of priority at a time, and considering the declared project dependencies.
   projectsWithPriority.forEach { (priority, nextBatch) ->
-    nextBatch.forEach { (gradleProject, androidProjectContext) ->
-      if (androidProjectContext.isSeen) return@forEach
+    nextBatch.forEach { (gradleProject, projectNode) ->
+      if (projectNode.isSeen) return@forEach
 
-      var selectedVariantName = androidProjectContext.selectedVariantName
-      try {
-        androidProjectContext.isSeen = true
-        if (selectedVariantName == null) throw IllegalStateException("No variants found for ${gradleProject.path}.")
-        selectedVariantName = getSelectedVariantName(gradleProject, androidProjectContext, variantResolutionContext, priority)
-      } catch (e: Exception) {
-        variantsResolutionIssues[gradleProject] = e
-      } finally {
-        projectsAndVariant[gradleProject] = selectedVariantName
+      when (projectNode) {
+        is AndroidProjectDataMappingNode -> {
+          var selectedVariantName = projectNode.selectedVariantName
+          try {
+            projectNode.isSeen = true
+            if (selectedVariantName == null) throw IllegalStateException("No variants found for ${gradleProject.path}.")
+            selectedVariantName = getSelectedVariantName(gradleProject, projectNode, variantResolutionContext, priority)
+          } catch (e: Exception) {
+            variantsResolutionIssues[gradleProject] = e
+          } finally {
+            projectsAndVariant[gradleProject] = selectedVariantName
+          }
+        }
+        is KmpAndroidProjectDataMappingNode -> {
+          projectNode.isSeen = true
+          propagateVariantRequirementForKmpProject(gradleProject, projectNode, variantResolutionContext, priority)
+        }
       }
     }
   }
@@ -395,9 +466,9 @@ fun getPriorityValue(moduleId: String, syncOptions: SyncActionOptions, projectTy
  * (strategies and fallbacks) to the global maps.
  */
 fun sortProjectsByPriority(
-  projectsNodes: List<Pair<BasicGradleProject, AndroidProjectDataMappingNode>>,
+  projectsNodes: List<Pair<BasicGradleProject, ProjectDataMappingNode>>,
   syncOptions: SyncActionOptions,
-): Map<Int, List<Pair<BasicGradleProject, AndroidProjectDataMappingNode>>> {
+): Map<Int, List<Pair<BasicGradleProject, ProjectDataMappingNode>>> {
   populateAllOutgoingProjectDependencies(projectsNodes)
   val projectNodesByGradlePaths = projectsNodes.associateBy { it.second.moduleId }
 
@@ -410,10 +481,11 @@ fun sortProjectsByPriority(
   val dependenciesByModuleIds = mutableMapOf<String, MutableList<String>>()
   projectsNodes.forEach { (_, node) ->
     node.allOutgoingProjectDependencies.keys.forEach { producerModuleId ->
-      val dependencyNode = projectNodesByGradlePaths[producerModuleId]?.second ?: return@forEach
+      val producerNode = projectNodesByGradlePaths[producerModuleId]?.second ?: return@forEach
       // Only ignore edges targeting an APP module to prevent Graph Inversion.
       // This preserves dependencies on libraries (e.g. Test -> SharedLib) while ensuring Apps resolve first.
-      val isTargetingApp = dependencyNode.basicAndroidProject.projectType == ProjectType.APPLICATION
+      val isTargetingApp =
+        producerNode is AndroidProjectDataMappingNode && producerNode.basicAndroidProject.projectType == ProjectType.APPLICATION
 
       if (!isTargetingApp) {
         dependenciesByModuleIds.getOrPut(node.moduleId) { mutableListOf() }.add(producerModuleId)
@@ -422,7 +494,12 @@ fun sortProjectsByPriority(
     }
 
     // 1.1 Seed initial entry points (Priorities 0 and 1) and handle libraries without consumers.
-    val priority = getPriorityValue(node.moduleId, syncOptions, node.basicAndroidProject.projectType)
+    val priority =
+      when (node) {
+        is AndroidProjectDataMappingNode -> getPriorityValue(node.moduleId, syncOptions, node.basicAndroidProject.projectType)
+        // KMP projects are svs Android libraries, and get default priority like other libraries.
+        is KmpAndroidProjectDataMappingNode -> PRIORITY_DEFAULT
+      }
     when {
       priority == PRIORITY_USER_REQUEST -> {
         headProjectsToBatch[node.moduleId] = 0
@@ -594,12 +671,12 @@ private fun resolveDynamicFeatureStrictVariantMatching(
 ): VariantAndPriority {
   val basicAndroidProject = androidProjectContext.basicAndroidProject
   if (variantRequirement != null) {
-    val variant = basicAndroidProject.variants.firstOrNull { it.name == variantRequirement.variant.name }
+    val variant = variantRequirement.variant?.let { expected -> basicAndroidProject.variants.firstOrNull { it.name == expected.name } }
     if (variant != null && verifyAllVariantAttributesMatch(variantRequirement, variant, androidProjectContext.androidDsl)) {
       return VariantAndPriority(variant, variantRequirement.priority)
     } else {
       throw IllegalStateException(
-        "Variant conflict: Unable to find variant \"${variantRequirement.variant.name}\" to Sync for project: ${gradleProject.path}."
+        "Variant conflict: Unable to find variant \"${variantRequirement.variant?.name}\" to Sync for project: ${gradleProject.path}."
       )
     }
   } else {
@@ -622,14 +699,14 @@ private fun resolveApplicationVariantMatching(
 ): VariantAndPriority {
   val basicAndroidProject = androidProjectContext.basicAndroidProject
   if (variantRequirement != null) {
-    val variant = basicAndroidProject.variants.firstOrNull { it.name == variantRequirement.variant.name }
+    val variant = variantRequirement.variant?.let { expected -> basicAndroidProject.variants.firstOrNull { it.name == expected.name } }
     return if (variant != null) {
       // Verify the matching is not by name, but also by the attributes.
       if (verifyAllVariantAttributesMatch(variantRequirement, variant, androidProjectContext.androidDsl))
         VariantAndPriority(variant, variantRequirement.priority)
       else
         throw IllegalStateException(
-          "Variant conflict: Unable to find variant \"${variantRequirement.variant.name}\" to Sync for project: ${gradleProject.path}."
+          "Variant conflict: Unable to find variant \"${variantRequirement.variant?.name}\" to Sync for project: ${gradleProject.path}."
         )
     } else {
       // we couldn't find a direct match so use the attribute matching like a library.
@@ -654,7 +731,7 @@ private fun resolveLibraryVariant(
   val basicAndroidProject = androidProjectContext.basicAndroidProject
   val androidDsl = androidProjectContext.androidDsl
 
-  val variantObject = basicAndroidProject.variants.firstOrNull { it.name == variantRequirement.variant.name }
+  val variantObject = variantRequirement.variant?.let { expected -> basicAndroidProject.variants.firstOrNull { it.name == expected.name } }
   val variant =
     if (variantObject != null && verifyAllVariantAttributesMatch(variantRequirement, variantObject, androidDsl)) {
       variantObject
@@ -672,6 +749,10 @@ private fun resolveVariantAttributes(
 ): BasicVariant {
   val basicAndroidProject = androidProjectContext.basicAndroidProject
   val androidDsl = androidProjectContext.androidDsl
+  // A null consumer variant means this requirement was seeded from a standalone KMP library's localDependencySelection.
+  // Unlike Android consumers, KMP does not request a specific buildType/flavor attribute — it only configures fallback rules
+  // that Gradle invokes when there are multiple candidates, so a single buildType or single flavor in a dimension matches automatically.
+  val isFromKmpSelection = variantRequirement.variant == null
 
   val dimensionsToFlavors = mutableMapOf<String, ProductFlavor>()
 
@@ -689,7 +770,7 @@ private fun resolveVariantAttributes(
           // not need to resolve any ambiguity and can pick the single product flavor
           ?: androidProjectContext.androidDsl.productFlavors.singleOrNull { it.dimension == dimension }
           ?: throw IllegalStateException(
-            "Variant Conflict: Unresolved variant \"${variantRequirement.variant.name}\".\nCause: Could not resolve ProductFlavors ambiguity for project: ${gradleProject.path}."
+            "Variant Conflict: Unresolved variant \"${variantRequirement.variant?.name}\".\nCause: Could not resolve ProductFlavors ambiguity for project: ${gradleProject.path}."
           )
     }
     // 2. In this case we have a mismatch between dimensions and in this case we need to use missingDimensionStrategy to find what to use
@@ -702,8 +783,9 @@ private fun resolveVariantAttributes(
           androidProjectContext.productFlavorsByDimensionAndName[dimension to requestedFlavor]
           // And if we don't find any matching PF, we warn about it.
         }
+          ?: androidProjectContext.androidDsl.productFlavors.singleOrNull { it.dimension == dimension }.takeIf { isFromKmpSelection }
           ?: throw IllegalStateException(
-            "Variant Conflict: Unresolved variant \"${variantRequirement.variant.name}\".\nCause: Could not resolve ProductFlavors ambiguity for project: ${gradleProject.path}"
+            "Variant Conflict: Unresolved variant \"${variantRequirement.variant?.name}\".\nCause: Could not resolve ProductFlavors ambiguity for project: ${gradleProject.path}"
           )
     }
     // We have dimension matching between dependencies, so here we use:
@@ -712,26 +794,28 @@ private fun resolveVariantAttributes(
       dimensionsToFlavors[dimension] = androidDsl.productFlavors.single { it.dimension == dimension }
     else {
       throw IllegalStateException(
-        "Variant Conflict: Unresolved variant \"${variantRequirement.variant.name}\".\nCause: Could not resolve ProductFlavors ambiguity for project: ${gradleProject.path}."
+        "Variant Conflict: Unresolved variant \"${variantRequirement.variant?.name}\".\nCause: Could not resolve ProductFlavors ambiguity for project: ${gradleProject.path}."
       )
     }
   }
 
   // Determine the BuildType for this project's variant.
-  if (variantRequirement.buildTypeRequirement == null && androidDsl.buildTypes.isNotEmpty())
+  if (!isFromKmpSelection && variantRequirement.buildTypeRequirement == null && androidDsl.buildTypes.isNotEmpty())
     throw IllegalStateException(
-      "Variant Conflict: Unresolved variant \"${variantRequirement.variant.name}\".\nCause: Could not resolve BuildTypes ambiguity for project: ${gradleProject.path}."
+      "Variant Conflict: Unresolved variant \"${variantRequirement.variant?.name}\".\nCause: Could not resolve BuildTypes ambiguity for project: ${gradleProject.path}."
     )
 
   val buildTypeOrFallback =
     if (androidDsl.buildTypes.isNotEmpty()) {
-      androidProjectContext.buildTypesByName[variantRequirement.variant.buildType]
+      variantRequirement.variant?.buildType?.let { androidProjectContext.buildTypesByName[it] }
         ?: variantRequirement.buildTypeRequirement?.let { expectedBuildType ->
-          // This case means there isn't a buildType direct match , and need to check the fallbacks.
-          expectedBuildType.matchingFallbacks.firstNotNullOfOrNull { fallback -> androidProjectContext.buildTypesByName[fallback] }
+          // Either direct attribute match (e.g. first entry of KMP selectBuildTypeFrom) or first matching fallback.
+          androidProjectContext.buildTypesByName[expectedBuildType.attributeName]
+            ?: expectedBuildType.matchingFallbacks.firstNotNullOfOrNull { fallback -> androidProjectContext.buildTypesByName[fallback] }
         }
+        ?: androidDsl.buildTypes.singleOrNull().takeIf { isFromKmpSelection }
         ?: throw IllegalStateException(
-          "Variant Conflict: Unresolved variant \"${variantRequirement.variant.name}\".\nCause: Could not resolve BuildTypes ambiguity for project: ${gradleProject.path}."
+          "Variant Conflict: Unresolved variant \"${variantRequirement.variant?.name}\".\nCause: Could not resolve BuildTypes ambiguity for project: ${gradleProject.path}."
         )
     } else null
 
@@ -748,9 +832,10 @@ private fun verifyAllVariantAttributesMatch(
   currentVariant: BasicVariant,
   androidDsl: AndroidDsl,
 ): Boolean {
-  if (currentVariant.productFlavors.size != expectedVariantRequirement.variant.productFlavors.size) return false
-  if (currentVariant.buildType != expectedVariantRequirement.variant.buildType) return false
-  val flavorsMatch = currentVariant.productFlavors.toSet() == expectedVariantRequirement.variant.productFlavors.toSet()
+  val expectedVariant = expectedVariantRequirement.variant ?: return false
+  if (currentVariant.productFlavors.size != expectedVariant.productFlavors.size) return false
+  if (currentVariant.buildType != expectedVariant.buildType) return false
+  val flavorsMatch = currentVariant.productFlavors.toSet() == expectedVariant.productFlavors.toSet()
   val dimensionsMatch = androidDsl.flavorDimensions.toSet() == expectedVariantRequirement.flavorRequirements.keys.toSet()
 
   return dimensionsMatch && flavorsMatch
@@ -773,6 +858,13 @@ private fun getVariantRequirementAttributesInformation(
   androidProjectContext: AndroidProjectDataMappingNode,
   priority: Int,
 ): VariantRequirement {
+  // If the incoming requirement originates from a variant-less standalone KMP library (variant == null), preserve it as-is
+  // across multi-hop library chains so downstream modules resolve against KMP's localDependencySelection rather than an
+  // intermediate Android library's resolved variant.
+  if (variantToPropagate != null && variantToPropagate.variant == null) {
+    return variantToPropagate.copy(priority = priority)
+  }
+
   val dsl = androidProjectContext.androidDsl
   val modelVersions = androidProjectContext.modelVersions
   val legacyProps = androidProjectContext.legacyAndroidGradlePluginProperties
@@ -872,6 +964,63 @@ private fun setUpExpectedVariantForDependantProjects(
       if (existingVariantRequirement == null || currentProjectPriority < existingVariantRequirement.priority) {
         variantResolutionContext.projectVariantRequirements[dependencyId] = currentRequirement
       }
+    }
+  }
+}
+
+/**
+ * Propagates variant requirements through a single-variant `com.android.kotlin.multiplatform.library` module.
+ * - If an upstream Android consumer (e.g. `:app`) already pushed a [VariantRequirement], tunnels that requirement downstream as-is without
+ *   merging KMP's `localDependencySelection` (neither `selectBuildTypeFrom` nor `productFlavorSelection`). This matches Gradle's attribute
+ *   resolution and intermediate classic Android libraries: when resolving `:app`'s classpath, only `:app`'s own attributes and strategies
+ *   apply, never an intermediate library's local selection rules.
+ * - Otherwise (standalone KMP library with no upstream Android consumer), seeds a [VariantRequirement] from KMP's
+ *   `localDependencySelection` (`selectBuildTypeFrom` and `productFlavorSelection`).
+ */
+private fun propagateVariantRequirementForKmpProject(
+  gradleProject: BasicGradleProject,
+  kmpNode: KmpAndroidProjectDataMappingNode,
+  variantResolutionContext: VariantResolutionContext,
+  priority: Int,
+) {
+  if (kmpNode.allOutgoingProjectDependencies.isEmpty()) return
+
+  val incomingRequirement = variantResolutionContext.projectVariantRequirements[kmpNode.moduleId]
+  val effectivePriority = incomingRequirement?.priority ?: priority
+
+  // Tunnel the upstream consumer's requirement unchanged when present; localDependencySelection only applies to standalone KMP resolution.
+  val requirementToPropagate =
+    incomingRequirement
+      ?: run {
+        val dependencySelection = kmpNode.dependencySelection
+        val selectBuildTypeFrom = dependencySelection.selectBuildTypeFrom
+        val buildTypeRequirement =
+          selectBuildTypeFrom.firstOrNull()?.let { preferredBuildType ->
+            VariantAttributeAndFallbacks(
+              attributeName = preferredBuildType,
+              variant = gradleProject.path,
+              matchingFallbacks = selectBuildTypeFrom.drop(1),
+              priority = effectivePriority,
+            )
+          }
+        val kmpStrategies =
+          dependencySelection.productFlavorSelection
+            .mapValues { (_, requestedFlavors) -> MissingDimensionStrategies(requestedFlavors, priority = effectivePriority) }
+            .toImmutableMap()
+        VariantRequirement(
+          variant = null,
+          buildTypeRequirement = buildTypeRequirement,
+          flavorRequirements = emptyMap(),
+          missingDimensionStrategies = kmpStrategies,
+          priority = effectivePriority,
+        )
+      }
+
+  // New KMP Android libraries are single-variant (no inactive variant configurations), so all outgoing dependencies propagate.
+  kmpNode.allOutgoingProjectDependencies.keys.forEach { dependencyId ->
+    val existingVariantRequirement = variantResolutionContext.projectVariantRequirements[dependencyId]
+    if (existingVariantRequirement == null || effectivePriority < existingVariantRequirement.priority) {
+      variantResolutionContext.projectVariantRequirements[dependencyId] = requirementToPropagate
     }
   }
 }

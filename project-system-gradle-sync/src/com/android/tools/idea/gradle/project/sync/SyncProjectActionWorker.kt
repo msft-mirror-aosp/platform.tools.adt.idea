@@ -64,7 +64,7 @@ internal class SyncProjectActionWorker(
           buildInfo,
           internedModels,
           ::resolveAndroidProjectPath,
-          hasKotlinMultiPlatform = modules.any { it.hasKotlinMultiPlatform },
+          javaModules = modules.filterIsInstance<JavaModule>(),
         )
       when (syncOptions) {
         is SingleVariantSyncActionOptions -> {

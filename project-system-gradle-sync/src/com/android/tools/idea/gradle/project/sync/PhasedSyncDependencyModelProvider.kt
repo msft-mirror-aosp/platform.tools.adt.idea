@@ -59,9 +59,12 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
     val unresolvedDependenciesPerProject = mutableMapOf<BasicGradleProject, List<IdeUnresolvedDependency>>()
     val buildPathMap = buildBuildPathMap(controller, buildModels)
     val internedModels = InternedModels(buildModels.first().buildIdentifier.rootDir)
-    // Build a set of module IDs across all builds that have inbound dependencies from any Android project.
+    // Build a set of module IDs across all builds that have inbound dependencies from any Android or KMP Android project.
     // This is used as an optimization when determining whether to skip library runtime classpaths.
-    val hasInboundDependencyByModuleId = cachedData.data.values.flatMapTo(mutableSetOf()) { it.allOutgoingProjectDependencies }
+    val hasInboundDependencyByModuleId =
+      (cachedData.data.values.asSequence().flatMap { it.allOutgoingProjectDependencies } +
+          cachedData.kmpOutgoingProjectDependencies.values.asSequence().flatten())
+        .toMutableSet()
     val allProjects = buildModels.flatMap { it.projects }
     val ideAndroidProjectMap = allProjects.mapNotNull { cachedData.data[it]?.let { data -> it to data.ideAndroidProject } }.toMap()
     val androidProjectPathResolver = buildAndroidProjectPathResolver(allProjects, ideAndroidProjectMap)

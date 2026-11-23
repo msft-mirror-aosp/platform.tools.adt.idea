@@ -29,6 +29,7 @@ import org.jetbrains.kotlin.idea.gradleTooling.model.kapt.KaptGradleModel
 class ModelProviderCachedData : Serializable {
   internal val versions = ConcurrentHashMap<BasicGradleProject, Versions>()
   internal val data = ConcurrentHashMap<BasicGradleProject, CachedAndroidProjectData>()
+  internal val kmpOutgoingProjectDependencies = ConcurrentHashMap<BasicGradleProject, List<String>>()
   internal val fetchedVariants = ConcurrentHashMap<BasicGradleProject, List<IdeVariantCoreImpl>>()
   internal var libraryTable: IdeUnresolvedLibraryTableImpl? = null
 
@@ -82,6 +83,7 @@ class ModelProviderCachedData : Serializable {
   fun clear() {
     versions.clear()
     data.clear()
+    kmpOutgoingProjectDependencies.clear()
     fetchedVariants.clear()
     libraryTable = null
     kaptGradleModel.clear()

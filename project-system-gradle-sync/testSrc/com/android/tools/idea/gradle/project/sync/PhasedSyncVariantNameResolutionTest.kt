@@ -31,6 +31,7 @@ import com.android.builder.model.v2.models.BasicAndroidProject
 import com.android.builder.model.v2.models.ProjectGraph
 import com.android.builder.model.v2.models.ProjectSyncIssues
 import com.android.builder.model.v2.models.Versions
+import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDependencySelection
 import com.android.ide.common.repository.AgpVersion
 import com.android.ide.gradle.model.GradlePluginModel
 import com.android.ide.gradle.model.builder.ProjectMavenCoordinates
@@ -1993,18 +1994,195 @@ class PhasedSyncVariantNameResolutionTest {
           buildInfo = buildInfo,
           internedModels = internedModels,
           androidProjectPathResolver = { bId, path -> byProjectPath[bId to path] },
-          hasKotlinMultiPlatform = allModules.any { it.hasKotlinMultiPlatform },
+          javaModules = allModules.filterIsInstance<JavaModule>(),
         )
         .discoverVariantsAndSync(shouldUseProjectGraph = true)
 
       return androidModulesById.values.associate { it.gradleProject.path to it.syncedVariant!!.name }
     }
 
-    // With a KMP non-Android module in the build, VariantDiscovery falls back to ProjectGraph traversal and selects typeoneModetwoDebug.
+    // With a KMP non-Android module in the build on an older AGP (modelVersion 24 < 26), VariantDiscovery falls back to ProjectGraph
+    // traversal and selects typeoneModetwoDebug.
     assertThat(runVariantDiscovery(nonAndroidModuleHasKmp = true)).containsExactly(":app", "debug", ":androidLib", "typeoneModetwoDebug")
 
     // Without KMP in the build, VariantDiscovery uses the new resolution path (where :androidLib has no Android consumers).
     assertThat(runVariantDiscovery(nonAndroidModuleHasKmp = false)).containsExactly(":app", "debug", ":androidLib", "typeoneModeoneDebug")
+  }
+
+  @Test
+  fun `standalone KMP Android library matches single buildType and single flavor without ambiguity`() {
+    val androidProjects =
+      listOf(
+        ProjectSetup(
+          moduleId = ":androidLib",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+          dependencies = emptyList(),
+          defaultVariant = "onlytypeCustom",
+          variants = listOf("onlytypeCustom"),
+          buildTypes = listOf(TestAndroidBuildType("custom")),
+          productFlavors = listOf(TestProductFlavor("onlytype", "type")),
+        )
+      )
+    val kmpProjects =
+      listOf(
+        KmpProjectSetup(
+          moduleId = ":kmpLib",
+          dependenciesToConfigurations = mapOf(":androidLib" to setOf("androidMainImplementation")),
+          selectBuildTypeFrom = listOf("release"),
+          productFlavorSelection = mapOf("type" to listOf("nonexistent")),
+        )
+      )
+
+    val selectedVariants = sortProjectsAndGetSelectedVariants(androidProjects, kmpProjects)
+    assertThat(selectedVariants).containsExactly(":androidLib", "onlytypeCustom")
+  }
+
+  @Test
+  fun `standalone KMP Android library propagates localDependencySelection across multi-hop Android libraries`() {
+    val androidProjects =
+      listOf(
+        ProjectSetup(
+          moduleId = ":androidLib1",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+          dependencies = listOf(":androidLib2"),
+          defaultVariant = "debug",
+          variants = listOf("debug", "release"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+        ),
+        ProjectSetup(
+          moduleId = ":androidLib2",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+          dependencies = emptyList(),
+          defaultVariant = "onlytypeRelease",
+          variants = listOf("onlytypeStaging", "onlytypeRelease"),
+          buildTypes = listOf(TestAndroidBuildType("staging"), TestAndroidBuildType("release")),
+          productFlavors = listOf(TestProductFlavor("onlytype", "type")),
+        ),
+      )
+    val kmpProjects =
+      listOf(
+        KmpProjectSetup(
+          moduleId = ":kmpLib",
+          dependenciesToConfigurations = mapOf(":androidLib1" to setOf("androidMainImplementation")),
+          selectBuildTypeFrom = listOf("staging", "release"),
+          productFlavorSelection = mapOf("type" to listOf("nonexistent")),
+        )
+      )
+
+    // :androidLib1 falls back to release, while :androidLib2 still resolves against :kmpLib's selectBuildTypeFrom (staging)
+    // and keeps KMP single-flavor matching (onlytype) instead of inheriting :androidLib1's release variant.
+    val selectedVariants = sortProjectsAndGetSelectedVariants(androidProjects, kmpProjects)
+    assertThat(selectedVariants).containsExactly(":androidLib1", "release", ":androidLib2", "onlytypeStaging")
+  }
+
+  @Test
+  fun `intermediate KMP Android library does not leak localDependencySelection when upstream app is consumer`() {
+    val androidProjects =
+      listOf(
+        ProjectSetup(
+          moduleId = ":app",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_APP,
+          dependencies = listOf(":kmpLib"),
+          defaultVariant = "debug",
+          variants = listOf("debug", "release"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+          // :app specifies "type" -> "typeone" but does not specify "mode".
+          missingDimensionStrategy = mapOf("type" to listOf("typeone")),
+        ),
+        ProjectSetup(
+          moduleId = ":androidLib",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+          dependencies = emptyList(),
+          defaultVariant = "typetwoModeoneRelease",
+          variants =
+            listOf(
+              "typeoneModeoneDebug",
+              "typeoneModetwoDebug",
+              "typetwoModeoneDebug",
+              "typetwoModetwoDebug",
+              "typetwoModeoneRelease",
+            ),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+          productFlavors =
+            listOf(
+              TestProductFlavor("typeone", "type"),
+              TestProductFlavor("typetwo", "type"),
+              TestProductFlavor("modeone", "mode"),
+              TestProductFlavor("modetwo", "mode"),
+            ),
+        ),
+      )
+    val kmpProjects =
+      listOf(
+        KmpProjectSetup(
+          moduleId = ":kmpLib",
+          dependenciesToConfigurations = mapOf(":androidLib" to setOf("androidMainApi")),
+          selectBuildTypeFrom = listOf("release"),
+          // :kmpLib defines localDependencySelection for both "type" and "mode", but when :app is the upstream consumer,
+          // Gradle resolves :app's classpath using only :app's attributes/strategies (not :kmpLib's localDependencySelection).
+          productFlavorSelection = mapOf("type" to listOf("typetwo"), "mode" to listOf("modetwo")),
+        )
+      )
+
+    val exception = assertFailsWith<IllegalStateException> { sortProjectsAndGetSelectedVariants(androidProjects, kmpProjects) }
+    assertThat(exception)
+      .hasMessageThat()
+      .contains(
+        "Variant Conflict: Unresolved variant \"debug\".\nCause: Could not resolve ProductFlavors ambiguity for project: :androidLib."
+      )
+  }
+
+  @Test
+  fun `KMP Android library participates in cross-build composite variant propagation`() {
+    val rootDir = File("/root")
+    val includedKmpDir = File("/includedKmp")
+    val includedLibDir = File("/includedLib")
+
+    val androidProjects =
+      listOf(
+        ProjectSetup(
+          moduleId = ":app",
+          buildRootDir = rootDir,
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_APP,
+          dependencies = emptyList(),
+          externalDependencies = mapOf("implementation" to listOf(CoordinatesImpl("com.included", "kmp-lib", "1.0"))),
+          mavenCoordinates = ProjectMavenCoordinatesImpl("com.root", "app", "1.0"),
+          defaultVariant = "debug",
+          variants = listOf("debug", "release"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+        ),
+        ProjectSetup(
+          moduleId = ":androidLib",
+          buildRootDir = includedLibDir,
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+          dependencies = emptyList(),
+          mavenCoordinates = ProjectMavenCoordinatesImpl("com.included.lib", "android-lib", "1.0"),
+          defaultVariant = "debug",
+          variants = listOf("debug", "release"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+        ),
+      )
+    val kmpProjects =
+      listOf(
+        KmpProjectSetup(
+          moduleId = ":kmpLib",
+          buildRootDir = includedKmpDir,
+          externalDependencies = mapOf("androidMainApi" to listOf(CoordinatesImpl("com.included.lib", "android-lib", "1.0"))),
+          mavenCoordinates = ProjectMavenCoordinatesImpl("com.included", "kmp-lib", "1.0"),
+          selectBuildTypeFrom = listOf("debug"),
+        )
+      )
+
+    setCompositeSwitchVariantRequest(rootDir, ":app", "release")
+    val (selectedVariants, _) = sortCompositeProjectsAndGetSelectedVariants(androidProjects, kmpProjects)
+
+    assertThat(selectedVariants)
+      .containsExactly(
+        Modules.createUniqueModuleId(rootDir, ":app"),
+        "release",
+        Modules.createUniqueModuleId(includedLibDir, ":androidLib"),
+        "release",
+      )
   }
 
   private fun setSwitchVariantRequest(moduleId: String, variantName: String) {
@@ -2018,7 +2196,8 @@ class PhasedSyncVariantNameResolutionTest {
   }
 
   private fun sortCompositeProjectsAndGetSelectedVariants(
-    projectsSetups: List<ProjectSetup>
+    projectsSetups: List<ProjectSetup>,
+    kmpProjectsSetups: List<KmpProjectSetup> = emptyList(),
   ): Pair<Map<String, String>, ModelProviderCachedData> {
     val projectDataList = projectsSetups.map { projectSetup ->
       val projectParamsMock = createMocksForProject(projectSetup)
@@ -2043,10 +2222,11 @@ class PhasedSyncVariantNameResolutionTest {
         )
       projectParamsMock.basicGradleProject to androidProjectData
     }
+    val kmpProjectDataList = kmpProjectsSetups.map { createMocksForKmpProject(it) }
 
     val cachedModels = ModelProviderCachedData()
     val variantsResolutionIssues = mutableMapOf<BasicGradleProject, Throwable>()
-    setupProjectsVariantsAndConsume(projectDataList, syncOptions, modelConsumer, cachedModels, variantsResolutionIssues)
+    setupProjectsVariantsAndConsume(projectDataList, syncOptions, modelConsumer, cachedModels, variantsResolutionIssues, kmpProjectDataList)
 
     variantsResolutionIssues.values.firstOrNull()?.let { throw it }
 
@@ -2175,7 +2355,10 @@ class PhasedSyncVariantNameResolutionTest {
     assertThat(libModule.projectSyncIssues[1].message).contains("Could not resolve ProductFlavors ambiguity for project: :lib.")
   }
 
-  private fun sortProjectsAndGetSelectedVariants(projectsSetups: List<ProjectSetup>): Map<String, String> {
+  private fun sortProjectsAndGetSelectedVariants(
+    projectsSetups: List<ProjectSetup>,
+    kmpProjectsSetups: List<KmpProjectSetup> = emptyList(),
+  ): Map<String, String> {
     val projectDataList = projectsSetups.map { projectSetup ->
       val projectParamsMock = createMocksForProject(projectSetup)
       val androidProjectData =
@@ -2198,16 +2381,37 @@ class PhasedSyncVariantNameResolutionTest {
         )
       projectParamsMock.basicGradleProject to androidProjectData
     }
+    val kmpProjectDataList = kmpProjectsSetups.map { createMocksForKmpProject(it) }
 
     val cachedModels = ModelProviderCachedData()
 
     val variantsResolutionIssues = mutableMapOf<BasicGradleProject, Throwable>()
-    setupProjectsVariantsAndConsume(projectDataList, syncOptions, modelConsumer, cachedModels, variantsResolutionIssues)
+    setupProjectsVariantsAndConsume(projectDataList, syncOptions, modelConsumer, cachedModels, variantsResolutionIssues, kmpProjectDataList)
 
     // Re-throw any captured issues so that assertFailsWith works correctly.
     variantsResolutionIssues.values.firstOrNull()?.let { throw it }
 
     return projectDataList.associate { it.first.path to it.second.selectedVariantName }
+  }
+
+  private fun createMocksForKmpProject(project: KmpProjectSetup): Pair<BasicGradleProject, KmpAndroidProjectData> {
+    val gradleProject = Mockito.mock(BasicGradleProject::class.java)
+    val projectIdentifier = Mockito.mock(ProjectIdentifier::class.java)
+    val buildIdentifier = Mockito.mock(BuildIdentifier::class.java)
+    val declaredDependencies = Mockito.mock(DeclaredDependencies::class.java)
+    val dependencySelection = Mockito.mock(KotlinMultiplatformAndroidDependencySelection::class.java)
+
+    whenever(gradleProject.path).thenReturn(project.moduleId)
+    whenever(gradleProject.projectIdentifier).thenReturn(projectIdentifier)
+    whenever(projectIdentifier.buildIdentifier).thenReturn(buildIdentifier)
+    whenever(projectIdentifier.projectPath).thenReturn(project.moduleId)
+    whenever(buildIdentifier.rootDir).thenReturn(project.buildRootDir)
+    whenever(declaredDependencies.allOutgoingProjectsDependenciesToConfigurations).thenReturn(project.dependenciesToConfigurations)
+    whenever(declaredDependencies.allOutgoingExternalModuleDependencies).thenReturn(project.externalDependencies)
+    whenever(dependencySelection.selectBuildTypeFrom).thenReturn(project.selectBuildTypeFrom)
+    whenever(dependencySelection.productFlavorSelection).thenReturn(project.productFlavorSelection)
+
+    return gradleProject to KmpAndroidProjectData(dependencySelection, declaredDependencies, project.mavenCoordinates)
   }
 
   private fun createMocksForProject(project: ProjectSetup): Parameters {
@@ -2418,6 +2622,16 @@ class PhasedSyncVariantNameResolutionTest {
     val dimension: String?,
     val matchingFallbacks: List<String> = emptyList(),
     val missingDimensionStrategy: Map<String, List<String>> = emptyMap(),
+  )
+
+  private data class KmpProjectSetup(
+    val moduleId: String,
+    val buildRootDir: File = File(""),
+    val dependenciesToConfigurations: Map<String, Set<String>> = emptyMap(),
+    val externalDependencies: Map<String, List<Coordinates>> = emptyMap(),
+    val mavenCoordinates: ProjectMavenCoordinates? = null,
+    val selectBuildTypeFrom: List<String> = listOf("release"),
+    val productFlavorSelection: Map<String, List<String>> = emptyMap(),
   )
 
   private data class Parameters(
