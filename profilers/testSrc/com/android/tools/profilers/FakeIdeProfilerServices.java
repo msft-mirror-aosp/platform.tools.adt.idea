@@ -198,7 +198,7 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
     myDeobfuscationForHeapDumpsEnabled = enabled;
   }
 
-  private boolean myRecordPerfettoHeapDumpEnabled = false;
+  private boolean myRecordPerfettoHeapDumpEnabled = true;
 
   public void setRecordPerfettoHeapDumpEnabled(boolean enabled) {
     myRecordPerfettoHeapDumpEnabled = enabled;

@@ -294,8 +294,8 @@ class TaskHomeTabTest {
     // Make sure preferred process selection was registered in data model (preferred process should have been auto-selected)
     assertThat(taskHomeTabModel.selectedProcess.name).isEqualTo("com.foo.bar")
 
-    // Select a task that is NOT startup-capable, like heap dump
-    verifyTaskExistsAndSelect(ProfilerTaskType.HEAP_DUMP)
+    // Select a task that is NOT startup-capable and debuggable-only, like Java/Kotlin Allocations
+    verifyTaskExistsAndSelect(ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS)
 
     // Set starting point to 'NOW' to enable the start task button.
     verifyAndSelectNow()
@@ -342,11 +342,11 @@ class TaskHomeTabTest {
     // Make sure process selection was registered in data model.
     assertThat(taskHomeTabModel.selectedProcess.name).isEqualTo("FakeProcess")
 
-    // Make heap dump task selection (a debuggable-only task).
-    verifyTaskExistsAndSelect(ProfilerTaskType.HEAP_DUMP)
+    // Make Java/Kotlin Allocations task selection (a debuggable-only task).
+    verifyTaskExistsAndSelect(ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS)
 
     // Make sure task selection was registered in data model.
-    assertThat(taskHomeTabModel.selectedTaskType).isEqualTo(ProfilerTaskType.HEAP_DUMP)
+    assertThat(taskHomeTabModel.selectedTaskType).isEqualTo(ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS)
 
     // Set starting point to 'NOW' to enable the start task button.
     verifyAndSelectNow()
@@ -393,11 +393,11 @@ class TaskHomeTabTest {
     // Make sure process selection was registered in data model.
     assertThat(taskHomeTabModel.selectedProcess.name).isEqualTo("FakeProcess")
 
-    // Make heap dump task selection (a debuggable-only task).
-    verifyTaskExistsAndSelect(ProfilerTaskType.HEAP_DUMP)
+    // Make Java/Kotlin Allocations task selection (a debuggable-only task).
+    verifyTaskExistsAndSelect(ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS)
 
     // Make sure task selection was registered in data model.
-    assertThat(taskHomeTabModel.selectedTaskType).isEqualTo(ProfilerTaskType.HEAP_DUMP)
+    assertThat(taskHomeTabModel.selectedTaskType).isEqualTo(ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS)
 
     // Set starting point to 'NOW' to enable the start task button.
     verifyAndSelectNow()

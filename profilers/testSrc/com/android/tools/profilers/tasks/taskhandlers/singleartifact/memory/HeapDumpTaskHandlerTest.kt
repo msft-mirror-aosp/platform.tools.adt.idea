@@ -227,6 +227,7 @@ class HeapDumpTaskHandlerTest {
 
   @Test
   fun testCheckSupportForDeviceAndProcess() {
+    ideProfilerServices.setRecordPerfettoHeapDumpEnabled(false)
     // Heap Dump task only checks the process support, so device used does not matter in call to supportsDeviceAndProcess.
     val device = TaskHandlerTestUtils.createDevice(1)
 

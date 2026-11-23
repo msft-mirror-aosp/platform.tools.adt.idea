@@ -37,7 +37,7 @@ import com.android.tools.profilers.tasks.taskhandlers.TaskModelTestUtils.createD
 import com.android.tools.profilers.tasks.taskhandlers.TaskModelTestUtils.createProcess
 import com.android.tools.profilers.tasks.taskhandlers.TaskModelTestUtils.createProfilerDeviceSelection
 import com.android.tools.profilers.tasks.taskhandlers.singleartifact.cpu.CallstackSampleTaskHandler
-import com.android.tools.profilers.tasks.taskhandlers.singleartifact.memory.HeapDumpTaskHandler
+import com.android.tools.profilers.tasks.taskhandlers.singleartifact.memory.JavaKotlinAllocationsTaskHandler
 import com.google.common.truth.Truth.assertThat
 import com.intellij.testFramework.ProjectRule
 import kotlin.time.Duration.Companion.seconds
@@ -168,17 +168,17 @@ class TaskHomeTabModelTest {
 
   @Test
   fun `test canTaskStartFromNow with profileable process and debuggable task`() {
-    // Create and set device that can support heap dump
+    // Create and set device that can support Java/Kotlin Allocations
     val selectedDevice = createProfilerDeviceSelection(AndroidVersion.VersionCodes.O, true)
     // Create an alive process
     val selectedProcess =
       Common.Process.newBuilder().setExposureLevel(Common.Process.ExposureLevel.PROFILEABLE).setState(Common.Process.State.ALIVE).build()
     // Set a valid task type and add its corresponding task handler so the task handler can be used to check if the selected device and
     // process are supported
-    val selectedTaskType = ProfilerTaskType.HEAP_DUMP
-    myProfilers.addTaskHandler(ProfilerTaskType.HEAP_DUMP, HeapDumpTaskHandler(myManager))
+    val selectedTaskType = ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS
+    myProfilers.addTaskHandler(ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS, JavaKotlinAllocationsTaskHandler(myManager))
 
-    // Ensure the method returns false as the process is profileable, but the heap dump task only can use a debuggable process
+    // Ensure the method returns false as the process is profileable, but Java/Kotlin Allocations only can use a debuggable process
     assertFalse(canTaskStartFromNow(selectedTaskType, selectedDevice, selectedProcess, myProfilers.taskHandlers))
   }
 
