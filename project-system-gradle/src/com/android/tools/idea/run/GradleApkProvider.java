@@ -38,6 +38,7 @@ import com.android.tools.idea.gradle.model.IdeAndroidArtifactCore;
 import com.android.tools.idea.gradle.model.IdeAndroidProjectType;
 import com.android.tools.idea.gradle.model.IdeArtifactName;
 import com.android.tools.idea.gradle.model.IdeBasicVariant;
+import com.android.tools.idea.gradle.model.IdeSigningConfig;
 import com.android.tools.idea.gradle.model.IdeTestedTargetVariant;
 import com.android.tools.idea.gradle.model.IdeVariantCore;
 import com.android.tools.idea.gradle.project.model.GradleAndroidModel;
@@ -508,15 +509,57 @@ public final class GradleApkProvider implements ApkProvider {
     // Note: Instant apps and app bundles outputs are assumed to be signed
     AndroidVersion targetDevicesMinVersion = null; // NOTE: ApkProvider.validate() runs in a device-less context.
     Module module = androidFacet.getModule();
+    IdeAndroidProjectType projectType = gradleAndroidModel.getAndroidProject().getProjectType();
     //noinspection ConstantConditions
-    if (gradleAndroidModel.getAndroidProject().getProjectType() == IdeAndroidProjectType.PROJECT_TYPE_INSTANTAPP ||
+    if (projectType == IdeAndroidProjectType.PROJECT_TYPE_INSTANTAPP ||
         GradleApkProvider.getOutputKind(module,
                                         alwaysDeployApkFromBundle,
                                         isTest,
                                         targetDevicesMinVersion
-        ) == OutputKind.AppBundleOutputModel ||
-        GradleApkProvider.isArtifactSigned(gradleAndroidModel, isTest)) {
+        ) == OutputKind.AppBundleOutputModel) {
       return result.build();
+    }
+
+    ValidationError signingError = validateArtifactSigning(
+      isTest ? gradleAndroidModel.getArtifactCoreForAndroidTest() : gradleAndroidModel.getSelectedVariant().getMainArtifact(),
+      gradleAndroidModel,
+      module,
+      quickFixCallback
+    );
+    if (signingError == null && isTest && projectType == IdeAndroidProjectType.PROJECT_TYPE_APP) {
+      signingError = validateArtifactSigning(
+        gradleAndroidModel.getSelectedVariant().getMainArtifact(),
+        gradleAndroidModel,
+        module,
+        quickFixCallback
+      );
+    }
+    if (signingError != null) {
+      result.add(signingError);
+    }
+    return result.build();
+  }
+
+  @Nullable
+  private static ValidationError validateArtifactSigning(@Nullable IdeAndroidArtifactCore artifact,
+                                                         @NotNull GradleAndroidModel gradleAndroidModel,
+                                                         @NotNull Module module,
+                                                         @Nullable Runnable quickFixCallback) {
+    if (artifact != null && artifact.isSigned()) {
+      String signingConfigName = artifact.getSigningConfigName();
+      if (signingConfigName != null) {
+        IdeSigningConfig signingConfig = gradleAndroidModel.getAndroidProject().getSigningConfigs().stream()
+          .filter(config -> config.getName().equals(signingConfigName))
+          .findFirst()
+          .orElse(null);
+        if (signingConfig != null && !signingConfig.isSigningReady()) {
+          String message = AndroidBundle.message("run.error.apk.signing.config.incomplete",
+                                                 signingConfigName,
+                                                 gradleAndroidModel.getSelectedVariant().getDisplayName());
+          return ValidationError.fatal(message);
+        }
+      }
+      return null;
     }
 
     final String message =
@@ -524,8 +567,7 @@ public final class GradleApkProvider implements ApkProvider {
     UnsignedApkQuickFix quickfix = UnsignedApkQuickFix.create(module,
                                                               gradleAndroidModel.getSelectedVariant().getBuildType(),
                                                               quickFixCallback);
-    result.add(ValidationError.fatal(message, quickfix));
-    return result.build();
+    return ValidationError.fatal(message, quickfix);
   }
 
   /**
@@ -573,11 +615,6 @@ public final class GradleApkProvider implements ApkProvider {
     }
 
     return fileName.substring(0, separatorIndex);
-  }
-
-  private static boolean isArtifactSigned(GradleAndroidModel gradleAndroidModel, boolean isTest) {
-    IdeAndroidArtifactCore artifact = isTest ? gradleAndroidModel.getArtifactCoreForAndroidTest() : gradleAndroidModel.getSelectedVariant().getMainArtifact();
-    return artifact != null && artifact.isSigned();
   }
 
   @NotNull
