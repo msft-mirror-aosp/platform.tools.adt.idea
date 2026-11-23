@@ -14,6 +14,12 @@
   ~ limitations under the License.
   -->
 <idea-plugin>
+  <extensionPoints>
+    <extensionPoint
+        qualifiedName="com.android.screenshottest.screenshotReferenceDirectoryProvider"
+        interface="com.android.screenshottest.util.ScreenshotReferenceDirectoryProvider"
+        dynamic="true"/>
+  </extensionPoints>
   <extensions defaultExtensionNs="com.intellij">
     <runLineMarkerContributor language="kotlin" implementationClass="com.android.screenshottest.run.ScreenshotTestRunLineMarkerContributor"/>
   </extensions>

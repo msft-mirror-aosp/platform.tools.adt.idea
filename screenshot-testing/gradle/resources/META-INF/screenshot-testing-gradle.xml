@@ -53,4 +53,7 @@
   <extensions defaultExtensionNs="com.android.tools.idea.testartifacts.instrumented.testsuite">
     <AndroidTestSuiteActionProvider implementation="com.android.screenshottest.action.ScreenshotTestActionProvider"/>
   </extensions>
+  <extensions defaultExtensionNs="com.android.screenshottest">
+    <screenshotReferenceDirectoryProvider implementation="com.android.screenshottest.util.GradleScreenshotReferenceDirectoryProvider"/>
+  </extensions>
 </idea-plugin>
