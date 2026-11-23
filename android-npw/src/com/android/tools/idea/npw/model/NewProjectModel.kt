@@ -140,6 +140,8 @@ class NewProjectModel : WizardModel(), ProjectModelData {
   override val multiTemplateRenderer = MultiTemplateRenderer(::runRenderer)
   override val prompt = StringValueProperty("")
   override val modelId = StringValueProperty("")
+  /** The ACP agent the New Project agent runs on, or blank for the built-in agent with [modelId]. */
+  val agentId = StringValueProperty("")
   override val displayText = StringValueProperty("")
   override val imageAttachments: ObjectValueProperty<List<VirtualFile>> = ObjectValueProperty(listOf())
   val userSkillDirectories: ObjectValueProperty<List<File>> = ObjectValueProperty(listOf())
@@ -156,6 +158,18 @@ class NewProjectModel : WizardModel(), ProjectModelData {
     Map<TemplateRendererStrategy<TemplateRendererStrategy.AdditionalUserSettings>, TemplateRendererStrategy.AdditionalUserSettings> =
     TemplateRendererStrategy.EP_NAME.extensions.associateWith { it.createAdditionalUserSettings() }
       as Map<TemplateRendererStrategy<TemplateRendererStrategy.AdditionalUserSettings>, TemplateRendererStrategy.AdditionalUserSettings>
+
+  /** Launches the New Project agent on [project] with [prompt] and [imageAttachments], on the picked [agentId] or [modelId] if any. */
+  fun launchNewProjectAgent(project: Project) {
+    GeminiPluginApi.getInstance()
+      .launchNewProjectAgent(
+        project,
+        prompt.get(),
+        imageAttachments.get(),
+        modelId = modelId.get().takeIf { it.isNotBlank() },
+        agentId = agentId.get().takeIf { it.isNotBlank() },
+      )
+  }
 
   private fun runRenderer(renderer: (Project) -> Unit) {
     val customStrategy = templateRendererStrategy.valueOrNull
@@ -209,8 +223,7 @@ class NewProjectModel : WizardModel(), ProjectModelData {
                       modelId = modelId.get().takeIf { it.isNotBlank() },
                     )
                 } else {
-                  GeminiPluginApi.getInstance()
-                    .launchNewProjectAgent(newProject, prompt.get(), imageAttachments.get(), modelId.get().takeIf { it.isNotBlank() })
+                  launchNewProjectAgent(newProject)
                 }
               }
             }
@@ -278,8 +291,7 @@ class NewProjectModel : WizardModel(), ProjectModelData {
                       modelId = modelId.get().takeIf { it.isNotBlank() },
                     )
                 } else {
-                  GeminiPluginApi.getInstance()
-                    .launchNewProjectAgent(newProject, prompt.get(), imageAttachments.get(), modelId.get().takeIf { it.isNotBlank() })
+                  launchNewProjectAgent(newProject)
                 }
               }
             }

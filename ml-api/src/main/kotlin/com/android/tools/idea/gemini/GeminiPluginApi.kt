@@ -48,8 +48,17 @@ interface GeminiPluginApi {
    */
   fun isFileExcluded(project: Project, file: VirtualFile): Boolean = true
 
-  /** Launches the New Project agent with the given prompt in the given project, which should already contain at least a skeleton. */
-  fun launchNewProjectAgent(project: Project, prompt: String, imageAttachments: Collection<VirtualFile>, modelId: String? = null) {}
+  /**
+   * Launches the New Project agent with the given prompt in the given project, which should already contain at least a skeleton. It runs on
+   * the ACP agent [agentId] if set, otherwise on the built-in agent with [modelId].
+   */
+  fun launchNewProjectAgent(
+    project: Project,
+    prompt: String,
+    imageAttachments: Collection<VirtualFile>,
+    modelId: String? = null,
+    agentId: String? = null,
+  ) {}
 
   /** Launches the Import Project agent with the given prompt in the given project, which should already contain at least a skeleton. */
   fun launchImportProjectAgent(

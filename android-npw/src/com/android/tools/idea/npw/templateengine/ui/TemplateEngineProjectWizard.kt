@@ -36,7 +36,6 @@ import com.android.tools.adtui.compose.WizardAction
 import com.android.tools.adtui.compose.WizardPageScope
 import com.android.tools.adtui.device.FormFactor
 import com.android.tools.idea.flags.StudioFlags
-import com.android.tools.idea.gemini.GeminiPluginApi
 import com.android.tools.idea.npw.model.NewProjectModel
 import com.android.tools.idea.npw.model.NewProjectModuleModel
 import com.android.tools.idea.npw.project.ChooseAndroidProjectEntry
@@ -179,8 +178,6 @@ fun WizardPageScope.TemplateEngineConfigureProjectPage(
         entry.onProceeding(projectModuleModel, projectModel)
 
         val prompt = projectModel.prompt.get()
-        val attachments = projectModel.imageAttachments.get()
-        val modelId = projectModel.modelId.get().takeIf { it.isNotBlank() }
 
         val params =
           TemplateEngineProjectParameters(
@@ -195,7 +192,7 @@ fun WizardPageScope.TemplateEngineConfigureProjectPage(
         ProjectGenerationService.getInstance().generateProject(project, params, templateToGenerate, importer) { createdProject ->
           if (createdProject != null && StudioFlags.GEMINI_NEW_PROJECT_AGENT.get() && prompt.isNotBlank()) {
             ToolWindowManager.getInstance(createdProject).invokeLater {
-              GeminiPluginApi.getInstance().launchNewProjectAgent(createdProject, prompt, attachments, modelId)
+              projectModel.launchNewProjectAgent(createdProject)
             }
           }
         }

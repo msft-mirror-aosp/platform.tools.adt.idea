@@ -16,6 +16,7 @@
 package com.android.tools.idea.npw.model
 
 import com.android.tools.adtui.workbench.PropertiesComponentMock
+import com.android.tools.idea.gemini.GeminiPluginApi
 import com.android.tools.idea.npw.model.NewProjectModel.Companion.PROPERTIES_ANDROID_PACKAGE_KEY
 import com.android.tools.idea.npw.model.NewProjectModel.Companion.PROPERTIES_KOTLIN_SUPPORT_KEY
 import com.android.tools.idea.npw.model.NewProjectModel.Companion.PROPERTIES_NPW_ASKED_LANGUAGE_KEY
@@ -24,15 +25,24 @@ import com.android.tools.idea.npw.model.NewProjectModel.Companion.nameToJavaPack
 import com.android.tools.idea.wizard.template.Language
 import com.android.tools.idea.wizard.template.Language.Java
 import com.android.tools.idea.wizard.template.Language.Kotlin
+import com.intellij.openapi.project.Project
 import com.intellij.testFramework.ApplicationRule
+import com.intellij.testFramework.DisposableRule
+import com.intellij.testFramework.ExtensionTestUtil
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
 
 class NewProjectModelTest {
   @get:Rule val applicationRule = ApplicationRule()
+  @get:Rule val disposableRule = DisposableRule()
+
+  private val project = mock<Project>()
+  private val geminiPluginApi = mock<GeminiPluginApi>()
 
   @Test
   fun nameToPackageReturnsSanitizedPackageName() {
@@ -87,6 +97,37 @@ class NewProjectModelTest {
     props.setValue(PROPERTIES_NPW_LANGUAGE_KEY, Java.toString())
     language = NewProjectModel.calculateInitialLanguage(props)
     assertFalse(language.isPresent)
+  }
+
+  @Test
+  fun launchNewProjectAgent_passesPickedModelAndAgent() {
+    ExtensionTestUtil.maskExtensions(GeminiPluginApi.EP_NAME, listOf(geminiPluginApi), disposableRule.disposable)
+    val model =
+      NewProjectModel().apply {
+        prompt.set("Build a notes app")
+        modelId.set("gemini-model")
+        agentId.set("claude-acp")
+      }
+
+    model.launchNewProjectAgent(project)
+
+    verify(geminiPluginApi)
+      .launchNewProjectAgent(project, "Build a notes app", emptyList(), modelId = "gemini-model", agentId = "claude-acp")
+  }
+
+  @Test
+  fun launchNewProjectAgent_withBlankModelAndAgent_passesNull() {
+    ExtensionTestUtil.maskExtensions(GeminiPluginApi.EP_NAME, listOf(geminiPluginApi), disposableRule.disposable)
+    val model =
+      NewProjectModel().apply {
+        prompt.set("Build a notes app")
+        modelId.set(" ")
+        agentId.set("")
+      }
+
+    model.launchNewProjectAgent(project)
+
+    verify(geminiPluginApi).launchNewProjectAgent(project, "Build a notes app", emptyList(), modelId = null, agentId = null)
   }
 
   private fun testInitialLanguage(savedLang: Language?, oldKotlinFlag: Boolean, newUser: Boolean, expectRes: Language) {
