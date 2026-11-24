@@ -30,11 +30,13 @@ import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readLines
+import kotlin.jvm.optionals.getOrNull
 import org.jetbrains.annotations.TestOnly
 
 class DeployedApplicationTargetStoreImpl(
   private val applicationIdsDirectory: Path,
-  private val knownTargetsSupplier: () -> Set<Label>?,
+  /** Returns which targets may still exist, or null if nothing is known yet. The mappings of the other targets are dropped. */
+  private val mayTargetExistSupplier: () -> ((Label) -> Boolean)?,
   private val modificationTracker: ModificationTracker,
 ) : DeployedApplicationTargetStore {
 
@@ -43,7 +45,7 @@ class DeployedApplicationTargetStoreImpl(
     project: Project
   ) : this(
     Path.of(requireNotNull(project.basePath)).resolve(ArtifactDirectories.APPLICATION_IDS.relativePath),
-    knownTargetsSupplier = { getKnownTargets(project) },
+    mayTargetExistSupplier = { getMayTargetExist(project) },
     modificationTracker = QuerySyncManager.getInstance(project).projectModificationTracker,
   )
 
@@ -106,11 +108,11 @@ class DeployedApplicationTargetStoreImpl(
   private fun cleanUpStaleTargetsIfNeeded() {
     val currentModCount = modificationTracker.modificationCount
     if (currentModCount != lastModificationCount) {
-      val knownTargets = knownTargetsSupplier()
-      if (knownTargets != null) {
-        var changed = targets.keys.retainAll(knownTargets)
+      val mayTargetExist = mayTargetExistSupplier()
+      if (mayTargetExist != null) {
+        var changed = targets.keys.retainAll(mayTargetExist)
         for (entry in targets.values) {
-          if (entry.deployedWith.retainAll(knownTargets)) {
+          if (entry.deployedWith.retainAll(mayTargetExist)) {
             changed = true
           }
         }
@@ -210,17 +212,23 @@ class DeployedApplicationTargetStoreImpl(
     private val WHITESPACE_REGEX = "\\s+".toRegex()
     private val logger = Logger.getInstance(DeployedApplicationTargetStoreImpl::class.java)
 
-    private fun getKnownTargets(project: Project): Set<Label>? {
-      val graph = QuerySyncManager.getInstance(project).currentBuildGraphdata ?: return null
-      return graph.allLoadedTargets().map { it.label() }.toSet()
+    /**
+     * Packages are queried when they're needed, so a target in a package that wasn't queried yet may still exist and keeps its mapping.
+     * With no project structure yet, nothing is known.
+     */
+    private fun getMayTargetExist(project: Project): ((Label) -> Boolean)? {
+      val snapshot = QuerySyncManager.getInstance(project).currentSnapshot.getOrNull() ?: return null
+      if (snapshot.projectStructureData.roots.isEmpty()) return null
+      return snapshot::mayTargetExist
     }
 
+    /** The store drops the mappings of targets that aren't in the set that [knownTargetsSupplier] returns, unless it returns null. */
     @TestOnly
     fun createForTest(
       applicationIdsDirectory: Path,
       knownTargetsSupplier: () -> Set<Label>? = { null },
       modificationTracker: ModificationTracker = SimpleModificationTracker(),
     ): DeployedApplicationTargetStoreImpl =
-      DeployedApplicationTargetStoreImpl(applicationIdsDirectory, knownTargetsSupplier, modificationTracker)
+      DeployedApplicationTargetStoreImpl(applicationIdsDirectory, { knownTargetsSupplier()?.let { it::contains } }, modificationTracker)
   }
 }

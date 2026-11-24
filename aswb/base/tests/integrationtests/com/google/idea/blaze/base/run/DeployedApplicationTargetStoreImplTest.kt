@@ -133,11 +133,11 @@ class DeployedApplicationTargetStoreImplTest {
   @Test
   fun cleanupOnAccess_removesStaleTargetsWhenModificationTrackerChanges() {
     val modTracker = SimpleModificationTracker()
-    var knownTargets: Set<Label>? = null
+    var mayTargetExist: ((Label) -> Boolean)? = null
     val store =
       DeployedApplicationTargetStoreImpl(
         applicationIdsDirectory,
-        knownTargetsSupplier = { knownTargets },
+        mayTargetExistSupplier = { mayTargetExist },
         modificationTracker = modTracker,
       )
 
@@ -149,8 +149,8 @@ class DeployedApplicationTargetStoreImplTest {
     store.trackTargetForApplication("com.example.app2", target2, emptySet())
     store.trackTargetForApplication("com.example.app3", target3, emptySet())
 
-    // Modification count increments after sync
-    knownTargets = setOf(target1, target3)
+    // Modification count increments after sync, which finds that target2 is gone
+    mayTargetExist = { it != target2 }
     modTracker.incModificationCount()
 
     // Access triggers cleanup
@@ -307,11 +307,11 @@ class DeployedApplicationTargetStoreImplTest {
   @Test
   fun `cleanupOnAccess prunes stale companion targets from co-deployed sets and disk`() {
     val modTracker = SimpleModificationTracker()
-    var knownTargets: Set<Label>? = null
+    var mayTargetExist: ((Label) -> Boolean)? = null
     val store =
       DeployedApplicationTargetStoreImpl(
         applicationIdsDirectory,
-        knownTargetsSupplier = { knownTargets },
+        mayTargetExistSupplier = { mayTargetExist },
         modificationTracker = modTracker,
       )
 
@@ -322,7 +322,7 @@ class DeployedApplicationTargetStoreImplTest {
     store.trackTargetForApplication("com.example.app", appTarget, setOf(staleTestTarget))
     assertThat(store.getTargetsForApplication("com.example.app")?.deployedWith).containsExactly(staleTestTarget)
 
-    knownTargets = setOf(appTarget)
+    mayTargetExist = { it != staleTestTarget }
     modTracker.incModificationCount()
 
     assertThat(store.getTargetsForApplication("com.example.app")?.deployedWith).isEmpty()
