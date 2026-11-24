@@ -30,7 +30,9 @@ import com.android.tools.idea.devicemanagerv2.DeviceRowData
 import com.android.tools.idea.devicemanagerv2.PairingStatus
 import com.android.tools.idea.wearpairing.WearPairingManager
 import com.google.common.truth.Truth.assertThat
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.util.IconLoader
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.ui.popup.PopupFactoryImpl.ActionItem
@@ -491,6 +493,38 @@ class PairedDevicesPanelTest {
       assertThat(panel.removeButton.isEnabled).isFalse()
 
       testScope.cancel()
+    }
+  }
+
+  @Test
+  fun toolbarButtonsSetExplicitDisabledIcons() = runTest {
+    withContext(Dispatchers.EDT) {
+      val wasAlreadyActivated = IconLoader.getDisabledIcon(AllIcons.General.Add) !== AllIcons.General.Add
+      if (!wasAlreadyActivated) {
+        IconLoader.activate()
+      }
+      try {
+        val testScope = createChildScope()
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val mainHandle = FakeDeviceHandle(testScope, "1")
+        val panel = PairedDevicesPanel.create(listOf(WearPairingDelegate(null)), testScope, dispatcher, mainHandle, emptyFlow())
+        try {
+          // LookAndFeelThemeAdapter does not override LookAndFeel.getDisabledIcon, so CommonButton must
+          // have disabledIcon explicitly configured via IconLoader.getDisabledIcon (distinct from the enabled icon).
+          val expectedAddDisabled = IconLoader.getDisabledIcon(AllIcons.General.Add)
+          val expectedRemoveDisabled = IconLoader.getDisabledIcon(AllIcons.General.Remove)
+          assertThat(expectedAddDisabled).isNotSameAs(AllIcons.General.Add)
+          assertThat(expectedRemoveDisabled).isNotSameAs(AllIcons.General.Remove)
+          assertThat(panel.addButton.disabledIcon).isSameAs(expectedAddDisabled)
+          assertThat(panel.removeButton.disabledIcon).isSameAs(expectedRemoveDisabled)
+        } finally {
+          testScope.cancel()
+        }
+      } finally {
+        if (!wasAlreadyActivated) {
+          IconLoader.deactivate()
+        }
+      }
     }
   }
 

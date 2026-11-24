@@ -29,6 +29,7 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.util.IconLoader
 import com.intellij.ui.components.JBScrollPane
 import java.awt.BorderLayout
 import javax.swing.Box
@@ -70,6 +71,7 @@ private constructor(
 
   val addButton =
     CommonButton(AllIcons.General.Add).also { button ->
+      button.disabledIcon = IconLoader.getDisabledIcon(AllIcons.General.Add)
       button.toolTipText = "Add"
       button.addActionListener {
         val supportedDelegates = pairingDelegates.filter { it.isPairDeviceWizardSupported(handle) }
@@ -97,6 +99,7 @@ private constructor(
 
   val removeButton =
     CommonButton(AllIcons.General.Remove).also {
+      it.disabledIcon = IconLoader.getDisabledIcon(AllIcons.General.Remove)
       it.toolTipText = "Remove"
       it.isEnabled = false
       it.addActionListener { removeSelectedPairing() }
