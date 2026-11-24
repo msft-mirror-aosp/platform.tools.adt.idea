@@ -586,18 +586,7 @@ class BuildVariantsIntegrationTest {
 
   @Test
   fun testStandaloneNewKmpLibraryResolvesAndroidLibFromLocalDependencySelection() {
-    val preparedProject = projectRule.prepareTestProject(TestProject.ANDROID_KOTLIN_MULTIPLATFORM)
-    val root = preparedProject.root
-    val settingsFile = root.resolve("settings.gradle")
-    settingsFile.writeText(settingsFile.readText().replace("include ':app'", ""))
-    VfsUtil.markDirtyAndRefresh(false, true, true, root)
-
-    // Without :app, :kmpFirstLib's localDependencySelection (selectBuildTypeFrom = ["release", "debug"], type = ["typeone"],
-    // mode = ["modetwo"]) drives :androidLib to typeoneModetwoRelease instead of :androidLib's standalone default typeoneModeoneDebug.
-    preparedProject.open { project ->
-      expect.consistentConfigurationOf(project)
-      expect.thatModuleVariantIs(project, ":androidLib", "typeoneModetwoRelease")
-    }
+    verifyStandaloneNewKmpLibraryResolvesAndroidLibFromLocalDependencySelection(projectRule, expect)
   }
 
   @Test
@@ -1023,6 +1012,27 @@ class BuildVariantsIntegrationTest {
       expect.consistentConfigurationOf(project)
       expect.thatModuleVariantIs(project, ":app", "debug")
       expect.thatModuleVariantIs(project, ":app2", "debug")
+    }
+  }
+
+  companion object {
+    fun verifyStandaloneNewKmpLibraryResolvesAndroidLibFromLocalDependencySelection(
+      projectRule: IntegrationTestEnvironmentRule,
+      expect: Expect,
+      agpVersion: AgpVersionSoftwareEnvironmentDescriptor = AgpVersionSoftwareEnvironmentDescriptor.AGP_CURRENT,
+    ) {
+      val preparedProject = projectRule.prepareTestProject(TestProject.ANDROID_KOTLIN_MULTIPLATFORM, agpVersion = agpVersion)
+      val root = preparedProject.root
+      val settingsFile = root.resolve("settings.gradle")
+      settingsFile.writeText(settingsFile.readText().replace("include ':app'", ""))
+      VfsUtil.markDirtyAndRefresh(false, true, true, root)
+
+      // Without :app, :kmpFirstLib's localDependencySelection (selectBuildTypeFrom = ["release", "debug"], type = ["typeone"],
+      // mode = ["modetwo"]) drives :androidLib to typeoneModetwoRelease instead of :androidLib's standalone default typeoneModeoneDebug.
+      preparedProject.open { project ->
+        expect.consistentConfigurationOf(project)
+        expect.thatModuleVariantIs(project, ":androidLib", "typeoneModetwoRelease")
+      }
     }
   }
 }

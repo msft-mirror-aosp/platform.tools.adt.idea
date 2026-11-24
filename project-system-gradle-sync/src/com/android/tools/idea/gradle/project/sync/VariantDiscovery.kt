@@ -17,6 +17,7 @@ package com.android.tools.idea.gradle.project.sync
 
 import com.android.builder.model.v2.models.ModelBuilderParameter
 import com.android.builder.model.v2.models.ProjectGraph
+import com.android.ide.common.repository.AgpVersion
 import com.android.tools.idea.gradle.model.IdeAndroidProjectType
 import com.android.tools.idea.gradle.model.IdeArtifactName
 import com.android.tools.idea.gradle.model.IdeUnresolvedDependency
@@ -65,7 +66,9 @@ internal class VariantDiscovery(
   private fun ModuleConfiguration.toMapKey() = FetchedVariant(id, variant.takeIf { syncOptions is AllVariantsSyncActionOptions })
 
   private val inputModules = androidModulesById.values
-  private val kmpAndroidModules = javaModules.filter { it.kmpAndroidDependencySelection != null }
+  private val kmpAndroidModules = javaModules.filter {
+    it.kmpAndroidDependencySelection != null || it.legacyAndroidGradlePluginProperties != null
+  }
   private val moduleFetchResults = Collections.synchronizedMap(HashMap<FetchedVariant, FetchedVariantResult>())
 
   private val hasInboundDependencyByModuleId: Set<String> by lazy {
@@ -145,18 +148,15 @@ internal class VariantDiscovery(
   fun discoverVariantsAndSync(shouldUseProjectGraph: Boolean) {
     if (inputModules.isEmpty()) return
 
-    // Run the new resolution for V2 projects (including composite builds via ProjectMavenCoordinates and new KMP libraries via
-    // KotlinMultiplatformAndroidDependencySelection). Old KMP (com.android.library + org.jetbrains.kotlin.multiplatform) and older AGPs
-    // that predate KotlinMultiplatformAndroidDependencySelection fall back to legacy traversal.
-    val hasKmpWithoutAndroidProjectModel = javaModules.any { it.hasKotlinMultiPlatform }
-    val supportsKmpDependencySelection =
-      !hasKmpWithoutAndroidProjectModel ||
-        inputModules.all { it.modelVersions[ModelFeature.HAS_KMP_ANDROID_DEPENDENCY_SELECTION] }
+    // Run the new resolution for V2 projects (including composite builds via ProjectMavenCoordinates and new KMP libraries on AGP 9.0+
+    // via KotlinMultiplatformAndroidDependencySelection or LegacyAndroidGradlePluginProperties). Old KMP
+    // (com.android.library + org.jetbrains.kotlin.multiplatform) and pre-9.0 KMP projects fall back to legacy traversal.
+    val hasUnsupportedKmp = javaModules.any { it.hasKotlinMultiPlatform } && inputModules.any { it.modelVersions.agp < AgpVersion(9, 0) }
 
     val useNewResolution =
       syncOptions.flags.studioFlagUsedPhasedSyncVariantResolution &&
         syncOptions.flags.studioFlagPhasedSyncDependencyResolutionEnabled &&
-        supportsKmpDependencySelection &&
+        !hasUnsupportedKmp &&
         inputModules.all {
           it is AndroidModule.V2 && it.nativeModelVersion == AndroidModule.NativeModelVersion.None && !it.hasKotlinMultiPlatform
         }
@@ -168,11 +168,15 @@ internal class VariantDiscovery(
     } else if (useNewResolution) {
       val androidModulesData = inputModules.associateWithNotNull { userSelectedOrDefaultModuleConfiguration(it) }
       val variantsResolutionIssues = mutableMapOf<BasicGradleProject, Throwable>()
-      val kmpProjectsData =
-        kmpAndroidModules.mapNotNull { module ->
-          val dependencySelection = module.kmpAndroidDependencySelection ?: return@mapNotNull null
-          module.gradleProject to KmpAndroidProjectData(dependencySelection, module.declaredDependencies, module.mavenCoordinates)
-        }
+      val kmpProjectsData = kmpAndroidModules.map { module ->
+        module.gradleProject to
+          KmpAndroidProjectData(
+            module.kmpAndroidDependencySelection,
+            module.declaredDependencies,
+            module.mavenCoordinates,
+            module.legacyAndroidGradlePluginProperties,
+          )
+      }
 
       val selectedVariantsPerBatch =
         resolveVariantsForRegularSync(

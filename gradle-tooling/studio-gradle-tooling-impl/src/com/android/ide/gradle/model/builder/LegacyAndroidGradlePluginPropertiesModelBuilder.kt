@@ -32,10 +32,10 @@ import kotlin.collections.List
 import kotlin.collections.set
 import kotlin.getOrElse
 import kotlin.getOrThrow
-import kotlinx.html.emptyMap
 import org.gradle.api.DomainObjectSet
 import org.gradle.api.Project
 import org.gradle.api.file.FileCollection
+import org.gradle.api.plugins.ExtensionAware
 import org.gradle.api.provider.Provider
 import org.gradle.tooling.provider.model.ParameterizedToolingModelBuilder
 import org.gradle.tooling.provider.model.ToolingModelBuilderRegistry
@@ -76,6 +76,7 @@ class LegacyAndroidGradlePluginPropertiesModelBuilder(private val pluginType: Pl
     val productFlavorsMatchingFallbacks = fetchProductFlavorsMatchingFallbacks(parameters, project, problems)
     val missingDimensionStrategies = fetchMissingDimensionStrategies(parameters, project, problems)
     val sourceProvidersConfigurationNames = populateSourceProvidersConfigurationNames(parameters, project, problems)
+    val (kmpSelectBuildTypeFrom, kmpProductFlavorSelection) = fetchKmpAndroidDependencySelection(parameters, project, problems)
     return LegacyAndroidGradlePluginPropertiesImpl(
       applicationIdMap,
       namespace,
@@ -87,6 +88,8 @@ class LegacyAndroidGradlePluginPropertiesModelBuilder(private val pluginType: Pl
       productFlavorsMatchingFallbacks,
       missingDimensionStrategies,
       sourceProvidersConfigurationNames,
+      kmpSelectBuildTypeFrom,
+      kmpProductFlavorSelection,
     )
   }
 
@@ -350,6 +353,36 @@ class LegacyAndroidGradlePluginPropertiesModelBuilder(private val pluginType: Pl
     return sourceProvidersConfigurationNames
   }
 
+  private fun fetchKmpAndroidDependencySelection(
+    parameters: LegacyAndroidGradlePluginPropertiesModelParameters,
+    project: Project,
+    problems: MutableList<Exception>,
+  ): Pair<List<String>, Map<String, List<String>>> {
+    if (!parameters.kmpAndroidDependencySelection) return emptyList<String>() to mapOf()
+    val kotlinExtension = project.extensions.findByName("kotlin") as? ExtensionAware // Cast needed to be able to request extensions later.
+    if (kotlinExtension == null) {
+      problems += IllegalStateException("Failed to find Kotlin extension for KMP project ${project.path}")
+      return emptyList<String>() to mapOf()
+    }
+    // AGP 9.0+ registers the target extension under "android" and/or "androidLibrary". Quietly skip pre-9.0 preview DSLs.
+    val androidTarget =
+      kotlinExtension.extensions.findByName("android")
+        ?: kotlinExtension.extensions.findByName("androidLibrary")
+        ?: return emptyList<String>() to mapOf()
+    return try {
+      val localSelection = androidTarget.invokeMethodIfPresent<Any>("getLocalDependencySelection") ?: return emptyList<String>() to mapOf()
+      val selectBuildTypeFrom = localSelection.invokeMethod<Provider<List<String>>>("getSelectBuildTypeFrom").get()
+      val dimensions = localSelection.invokeMethod<Map<String, List<String>>>("getDimensions")
+      ArrayList(selectBuildTypeFrom) to
+        LinkedHashMap<String, List<String>>(dimensions.size).apply {
+          dimensions.forEach { (dimension, flavors) -> put(dimension, ArrayList(flavors)) }
+        }
+    } catch (e: Exception) {
+      problems += RuntimeException("Failed to fetch KMP Android dependency selection for ${project.path}", e)
+      emptyList<String>() to mapOf()
+    }
+  }
+
   // Modelled from AGP's logic in OptionParsers.kt
   private fun Any.toBoolean(): Boolean? =
     when (this) {
@@ -402,6 +435,8 @@ class LegacyAndroidGradlePluginPropertiesModelBuilder(private val pluginType: Pl
     TEST({ setOf(ApplicationVariant(it)) }),
     DYNAMIC_FEATURE({ setOf(DynamicFeature(it), AndroidTest(it)) }),
     INSTANT_APP_FEATURE({ setOf(InstantAppFeature(it, it.invokeMethod<Boolean?>("getBaseFeature") == true), AndroidTest(it)) }),
+    // New KMP Android projects don't have variants, so no VariantCollectionProviders.
+    KOTLIN_MULTIPLATFORM_ANDROID_LIBRARY({ emptySet() }),
   }
 
   companion object {
@@ -429,6 +464,11 @@ class LegacyAndroidGradlePluginPropertiesModelBuilder(private val pluginType: Pl
       project.pluginManager.withPlugin("com.android.dynamic-feature") { register(registry, PluginType.DYNAMIC_FEATURE) }
       project.pluginManager.withPlugin("com.android.feature") { register(registry, PluginType.INSTANT_APP_FEATURE) }
       project.pluginManager.withPlugin("com.android.test") { register(registry, PluginType.TEST) }
+      // com.android.kotlin.multiplatform.library does not apply any of the classic Android plugins above, so register explicitly to
+      // support reflecting localDependencySelection on AGP 9.0+ (< modelVersion 26.0) while returning null for pure JVM KMP projects.
+      project.pluginManager.withPlugin("com.android.kotlin.multiplatform.library") {
+        register(registry, PluginType.KOTLIN_MULTIPLATFORM_ANDROID_LIBRARY)
+      }
     }
 
     private fun register(registry: ToolingModelBuilderRegistry, pluginType: PluginType) {

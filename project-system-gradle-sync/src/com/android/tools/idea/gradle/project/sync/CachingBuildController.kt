@@ -206,6 +206,7 @@ private data class RecordedLegacyAndroidGradlePluginPropertiesModelParameters(
   override var matchingFallbacks: Boolean = false,
   override var missingDimensionStrategies: Boolean = false,
   override var sourceProvidersConfigurationNames: Boolean = false,
+  override var kmpAndroidDependencySelection: Boolean = false,
 ) : LegacyAndroidGradlePluginPropertiesModelParameters
 
 /**

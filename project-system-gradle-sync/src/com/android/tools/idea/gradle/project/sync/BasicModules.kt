@@ -144,7 +144,7 @@ enum class ModelFeature(
 }
 
 data class ModelVersions(
-  private val agp: AgpVersion,
+  val agp: AgpVersion,
   private val modelVersion: ModelVersion,
   private val minimumModelConsumer: ModelConsumerVersion?,
 ) {
@@ -187,6 +187,29 @@ fun getLegacyAndroidGradlePluginProperties(
     it.matchingFallbacks = !modelVersions[ModelFeature.HAS_MATCHING_FALLBACKS]
     it.missingDimensionStrategies = !modelVersions[ModelFeature.HAS_MISSING_DIMENSION_STRATEGY]
     it.sourceProvidersConfigurationNames = !modelVersions[ModelFeature.HAS_SOURCE_PROVIDERS_CONFIGURATION_NAMES]
+    // This will be set to true dynamically where needed as it only applies to KMP projects.
+    it.kmpAndroidDependencySelection = false
+  }
+}
+
+internal fun getLegacyKmpAndroidGradlePluginProperties(
+  controller: BuildController,
+  gradleProject: BasicGradleProject,
+): LegacyAndroidGradlePluginProperties? {
+  return controller.findModel(
+    gradleProject,
+    LegacyAndroidGradlePluginProperties::class.java,
+    LegacyAndroidGradlePluginPropertiesModelParameters::class.java,
+  ) {
+    it.componentToApplicationIdMap = false
+    it.namespace = false
+    it.dataBinding = false
+    it.mappingFile = false
+    it.matchingFallbacks = false
+    it.missingDimensionStrategies = false
+    it.sourceProvidersConfigurationNames = false
+    // Fetch the dependencySelection through reflection.
+    it.kmpAndroidDependencySelection = true
   }
 }
 
@@ -310,7 +333,7 @@ internal class BasicV2AndroidModuleGradleProject(
       )
 }
 
-/** The container class of non-Android modules. */
+/** The container class of non-Android modules (including `com.android.kotlin.multiplatform.library`, which has no `Versions` model). */
 internal class BasicNonAndroidIncompleteGradleModule(gradleProject: BasicGradleProject, buildPath: String) :
   BasicIncompleteGradleModule(gradleProject, buildPath) {
   override fun getGradleModuleAction(internedModels: InternedModels, buildInfo: BuildInfo): ActionToRun<GradleModule> {
@@ -319,24 +342,28 @@ internal class BasicNonAndroidIncompleteGradleModule(gradleProject: BasicGradleP
         val kotlinGradleModel = controller.findModel(gradleProject, KotlinGradleModel::class.java)
         val kaptGradleModel = controller.findModel(gradleProject, KaptGradleModel::class.java)
         val hasKotlinMultiPlatform = controller.findModel(gradleProject, GradlePluginModel::class.java)?.hasKotlinMultiPlatform() == true
+        // AndroidDependencySelection is only fetched for android KMP projects and will return null for JVM KMP.
         val kmpAndroidDependencySelection =
           if (hasKotlinMultiPlatform) {
             controller.findModel(gradleProject, KotlinMultiplatformAndroidDependencySelection::class.java)
           } else null
-        val declaredDependencies =
-          if (kmpAndroidDependencySelection != null) {
-            controller.findModel(gradleProject, DeclaredDependencies::class.java)
+        // Fall back to LegacyAndroidGradlePluginProperties on older AGPs (< modelVersion 26.0) only requesting the DependencySelection.
+        val legacyProperties =
+          if (hasKotlinMultiPlatform && kmpAndroidDependencySelection == null) {
+            getLegacyKmpAndroidGradlePluginProperties(controller, gradleProject)
           } else null
-        val mavenCoordinates =
-          if (kmpAndroidDependencySelection != null) {
-            controller.findModel(gradleProject, ProjectMavenCoordinates::class.java)
-          } else null
+        // If this is an Android KMP project, then we would have managed to get the AndroidDependencySelection or the
+        // LegacyAndroidGradlePluginProperties.
+        val isKmpAndroidModule = kmpAndroidDependencySelection != null || legacyProperties != null
+        val declaredDependencies = if (isKmpAndroidModule) controller.findModel(gradleProject, DeclaredDependencies::class.java) else null
+        val mavenCoordinates = if (isKmpAndroidModule) controller.findModel(gradleProject, ProjectMavenCoordinates::class.java) else null
         return JavaModule(
           gradleProject = gradleProject,
           kotlinGradleModel = kotlinGradleModel,
           kaptGradleModel = kaptGradleModel,
           hasKotlinMultiPlatform = hasKotlinMultiPlatform,
           kmpAndroidDependencySelection = kmpAndroidDependencySelection,
+          legacyAndroidGradlePluginProperties = legacyProperties,
           declaredDependencies = declaredDependencies,
           mavenCoordinates = mavenCoordinates,
         )

@@ -99,7 +99,8 @@ class AndroidProjectDataMappingNode(
  * [KotlinMultiplatformAndroidDependencySelection] (`localDependencySelection`) to outgoing Android library dependencies.
  */
 class KmpAndroidProjectDataMappingNode(
-  val dependencySelection: KotlinMultiplatformAndroidDependencySelection,
+  val dependencySelection: KotlinMultiplatformAndroidDependencySelection?,
+  val legacyAndroidGradlePluginProperties: LegacyAndroidGradlePluginProperties? = null,
   declaredDependencies: DeclaredDependencies?,
   moduleId: String,
   mavenCoordinates: ProjectMavenCoordinates? = null,
@@ -107,9 +108,10 @@ class KmpAndroidProjectDataMappingNode(
 ) : ProjectDataMappingNode(declaredDependencies, moduleId, mavenCoordinates, isSeen)
 
 data class KmpAndroidProjectData(
-  val dependencySelection: KotlinMultiplatformAndroidDependencySelection,
+  val dependencySelection: KotlinMultiplatformAndroidDependencySelection?,
   val declaredDependencies: DeclaredDependencies?,
   val mavenCoordinates: ProjectMavenCoordinates? = null,
+  val legacyAndroidGradlePluginProperties: LegacyAndroidGradlePluginProperties? = null,
 )
 
 data class AndroidProjectData(
@@ -280,6 +282,7 @@ fun setupProjectsVariantsAndConsume(
         gradleProject to
           KmpAndroidProjectDataMappingNode(
             dependencySelection = kmpData.dependencySelection,
+            legacyAndroidGradlePluginProperties = kmpData.legacyAndroidGradlePluginProperties,
             declaredDependencies = kmpData.declaredDependencies,
             moduleId = gradleProject.moduleId(),
             mavenCoordinates = kmpData.mavenCoordinates,
@@ -372,6 +375,7 @@ fun resolveVariantsForRegularSync(
         gradleProject to
           KmpAndroidProjectDataMappingNode(
             dependencySelection = kmpData.dependencySelection,
+            legacyAndroidGradlePluginProperties = kmpData.legacyAndroidGradlePluginProperties,
             declaredDependencies = kmpData.declaredDependencies,
             moduleId = gradleProject.moduleId(),
             mavenCoordinates = kmpData.mavenCoordinates,
@@ -992,8 +996,10 @@ private fun propagateVariantRequirementForKmpProject(
   val requirementToPropagate =
     incomingRequirement
       ?: run {
-        val dependencySelection = kmpNode.dependencySelection
-        val selectBuildTypeFrom = dependencySelection.selectBuildTypeFrom
+        val selectBuildTypeFrom =
+          kmpNode.dependencySelection?.selectBuildTypeFrom
+            ?: kmpNode.legacyAndroidGradlePluginProperties?.kmpSelectBuildTypeFrom
+            ?: emptyList()
         val buildTypeRequirement =
           selectBuildTypeFrom.firstOrNull()?.let { preferredBuildType ->
             VariantAttributeAndFallbacks(
@@ -1003,8 +1009,12 @@ private fun propagateVariantRequirementForKmpProject(
               priority = effectivePriority,
             )
           }
+        val productFlavorSelection =
+          kmpNode.dependencySelection?.productFlavorSelection
+            ?: kmpNode.legacyAndroidGradlePluginProperties?.kmpProductFlavorSelection
+            ?: emptyMap()
         val kmpStrategies =
-          dependencySelection.productFlavorSelection
+          productFlavorSelection
             .mapValues { (_, requestedFlavors) -> MissingDimensionStrategies(requestedFlavors, priority = effectivePriority) }
             .toImmutableMap()
         VariantRequirement(

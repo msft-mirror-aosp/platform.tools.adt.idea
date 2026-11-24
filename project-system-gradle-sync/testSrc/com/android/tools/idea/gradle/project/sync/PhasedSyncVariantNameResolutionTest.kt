@@ -1833,6 +1833,8 @@ class PhasedSyncVariantNameResolutionTest {
     fun runVariantDiscovery(nonAndroidModuleHasKmp: Boolean): Map<String, String> {
       val appParams = createMocksForProject(appSetup)
       val libParams = createMocksForProject(androidLibSetup)
+      val preAgp9ModelVersions =
+        ModelVersions(agp = AgpVersion.parse("8.13.0"), modelVersion = ModelVersion(17, 0), minimumModelConsumer = null)
       whenever(appParams.ideAndroidProject.projectType).thenReturn(IdeAndroidProjectType.PROJECT_TYPE_APP)
       whenever(libParams.ideAndroidProject.projectType).thenReturn(IdeAndroidProjectType.PROJECT_TYPE_LIBRARY)
       whenever(appParams.ideAndroidProject.multiVariantData).thenReturn(Mockito.mock(IdeMultiVariantDataImpl::class.java))
@@ -1858,7 +1860,7 @@ class PhasedSyncVariantNameResolutionTest {
 
       val appModule =
         AndroidModule.V2(
-          modelVersions = appParams.modelVersions,
+          modelVersions = preAgp9ModelVersions,
           buildPathMap = buildPathMap,
           gradleProject = appParams.basicGradleProject,
           androidProject = appParams.ideAndroidProject,
@@ -1876,7 +1878,7 @@ class PhasedSyncVariantNameResolutionTest {
         )
       val androidLibModule =
         AndroidModule.V2(
-          modelVersions = libParams.modelVersions,
+          modelVersions = preAgp9ModelVersions,
           buildPathMap = buildPathMap,
           gradleProject = libParams.basicGradleProject,
           androidProject = libParams.ideAndroidProject,
@@ -2001,8 +2003,7 @@ class PhasedSyncVariantNameResolutionTest {
       return androidModulesById.values.associate { it.gradleProject.path to it.syncedVariant!!.name }
     }
 
-    // With a KMP non-Android module in the build on an older AGP (modelVersion 24 < 26), VariantDiscovery falls back to ProjectGraph
-    // traversal and selects typeoneModetwoDebug.
+    // With a KMP non-Android module in the build on AGP < 9.0, VariantDiscovery falls back to ProjectGraph traversal.
     assertThat(runVariantDiscovery(nonAndroidModuleHasKmp = true)).containsExactly(":app", "debug", ":androidLib", "typeoneModetwoDebug")
 
     // Without KMP in the build, VariantDiscovery uses the new resolution path (where :androidLib has no Android consumers).

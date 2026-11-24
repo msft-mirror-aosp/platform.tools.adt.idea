@@ -94,7 +94,9 @@ data class ActionToRun<T>(
         KotlinGradleModel::class.java -> fetchesKotlinModels
         KaptGradleModel::class.java -> fetchesKotlinModels
         KotlinMPPGradleModel::class.java -> fetchesKotlinModels
-        LegacyAndroidGradlePluginProperties::class.java -> fetchesV1Models || fetchesV2Models
+        // Allow getting this model when fetchKotlinModels is true because we now fetch it for KMP projects in AGP 9.0+, meaning
+        // there is no V1 or V2.
+        LegacyAndroidGradlePluginProperties::class.java -> fetchesV1Models || fetchesV2Models || fetchesKotlinModels
         NativeModule::class.java -> fetchesV1Models || fetchesV2Models // We trust actions request it with Gradle models.
         AdditionalClassifierArtifactsModel::class.java -> true // No known incompatibilities.
         LegacyV1AgpVersionModel::class.java -> true

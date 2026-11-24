@@ -26,6 +26,7 @@ import com.android.builder.model.v2.models.Versions
 import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDependencySelection
 import com.android.builder.model.v2.models.ndk.NativeModelBuilderParameter
 import com.android.builder.model.v2.models.ndk.NativeModule
+import com.android.ide.common.repository.AgpVersion
 import com.android.ide.gradle.model.GradlePluginModel
 import com.android.ide.gradle.model.GradlePropertiesModel
 import com.android.ide.gradle.model.LegacyV1AgpVersionModel
@@ -90,8 +91,7 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
               val supported =
                 if (versions == null) {
                   // Non-Android subprojects are imported by the platform (incl. rootProject) and new KMP libraries
-                  // (com.android.kotlin.multiplatform.library) are supported when the AGP model exposes
-                  // KotlinMultiplatformAndroidDependencySelection, whereas V1 requires legacy providers.
+                  // (com.android.kotlin.multiplatform.library) are supported on AGP 9.0+, whereas V1 requires legacy providers.
                   val hasLegacyV1 = controller.findModel(gradleProject, LegacyV1AgpVersionModel::class.java) != null
                   if (!hasLegacyV1 && gradleProject.hasKotlinMultiplatformPlugin(controller)) {
                     kmpNonAndroidProjects += gradleProject
@@ -112,10 +112,8 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
         }
       )
 
-    // KMP projects on AGPs without KotlinMultiplatformAndroidDependencySelection fall back to legacy providers.
-    val hasUnsupportedKmp =
-      kmpNonAndroidProjects.isNotEmpty() &&
-        cachedModels.versions.values.any { !it.convert()[ModelFeature.HAS_KMP_ANDROID_DEPENDENCY_SELECTION] }
+    // Pre-9.0 KMP projects (where com.android.kotlin.multiplatform.library wasn't stable) fall back to legacy providers.
+    val hasUnsupportedKmp = kmpNonAndroidProjects.isNotEmpty() && cachedModels.versions.values.any { it.convert().agp < AgpVersion(9, 0) }
 
     if (allSubProjectsSupported && !hasUnsupportedKmp) {
       // Marking projects as fully supported by phased Sync means we don't need to run the legacy providers and when Phased Sync model
@@ -265,15 +263,21 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
                 .map { gradleProject ->
                   BuildAction {
                     runCatching {
-                      controller.findModel(gradleProject, KotlinMultiplatformAndroidDependencySelection::class.java)?.let {
-                        kmpAndroidDependencySelection ->
+                      val kmpAndroidDependencySelection =
+                        controller.findModel(gradleProject, KotlinMultiplatformAndroidDependencySelection::class.java)
+                      val legacyProperties =
+                        if (kmpAndroidDependencySelection == null) {
+                          getLegacyKmpAndroidGradlePluginProperties(controller, gradleProject)
+                        } else null
+                      if (kmpAndroidDependencySelection != null || legacyProperties != null) {
                         gradleProject to
                           KmpAndroidProjectData(
                             dependencySelection = kmpAndroidDependencySelection,
                             declaredDependencies = controller.findModel(gradleProject, DeclaredDependencies::class.java),
                             mavenCoordinates = controller.findModel(gradleProject, ProjectMavenCoordinates::class.java),
+                            legacyAndroidGradlePluginProperties = legacyProperties,
                           )
-                      }
+                      } else null
                     }
                       .onFailure { exceptionsPerProject += gradleProject to it }
                       .getOrNull()
@@ -332,9 +336,13 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
 
     populateGradleProjectModel(controller, buildModels, modelConsumer, exceptionsPerProject)
 
-    val legacyProblems = updatedResults.associate { (gradleProject, data) ->
-      gradleProject to data.legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues()
-    }
+    val legacyProblems =
+      updatedResults.associate { (gradleProject, data) ->
+        gradleProject to data.legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues()
+      } +
+        kmpProjectsData.associate { (gradleProject, data) ->
+          gradleProject to data.legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues()
+        }
     // Cache the exceptions and sync issues caught till this stage.
     val exceptionsPerProjectMap =
       exceptionsPerProject.groupBy({ it.first }) { it.second }.filter { (_, exceptions) -> exceptions.isNotEmpty() }

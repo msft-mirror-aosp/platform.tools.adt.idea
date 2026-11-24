@@ -98,13 +98,20 @@ class JavaModule(
   private val kaptGradleModel: KaptGradleModel?,
   hasKotlinMultiPlatform: Boolean = false,
   val kmpAndroidDependencySelection: KotlinMultiplatformAndroidDependencySelection? = null,
+  val legacyAndroidGradlePluginProperties: LegacyAndroidGradlePluginProperties? = null,
   val declaredDependencies: DeclaredDependencies? = null,
   val mavenCoordinates: ProjectMavenCoordinates? = null,
 ) : GradleModule(gradleProject, hasKotlinMultiPlatform) {
   override fun getFetchSyncIssuesAction(): ActionToRun<Unit>? = null
 
   override fun prepare(indexedModels: IndexedModels): DeliverableGradleModule {
-    return DeliverableJavaModule(gradleProject, projectSyncIssues, exceptions, kotlinGradleModel, kaptGradleModel)
+    return DeliverableJavaModule(
+      gradleProject,
+      projectSyncIssues + legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues(),
+      exceptions,
+      kotlinGradleModel,
+      kaptGradleModel,
+    )
   }
 }
 
