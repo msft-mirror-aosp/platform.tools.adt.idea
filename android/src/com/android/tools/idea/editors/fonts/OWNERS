@@ -2,3 +2,4 @@
 # Bug component: 540609
 # See go/studio-test-owners for more.
 include platform/tools/base:/owners/design_tools_OWNERS
+include platform/tools/base:/owners/android_studio_OWNERS

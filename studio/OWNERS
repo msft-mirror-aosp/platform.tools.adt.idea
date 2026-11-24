@@ -10,3 +10,4 @@ dunno@google.com # For Android Studio version changes
 rpaquay@google.com # For Android Studio version changes
 saurabhc@google.com # For Android Studio version changes
 ammanf@google.com # For Android Studio version changes
+include platform/tools/base:/owners/android_studio_OWNERS

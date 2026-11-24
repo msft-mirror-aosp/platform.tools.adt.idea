@@ -5,3 +5,4 @@ yakavets@google.com
 ralucas@google.com
 baskakov@google.com
 jlogs@google.com
+include platform/tools/base:/owners/android_studio_OWNERS
