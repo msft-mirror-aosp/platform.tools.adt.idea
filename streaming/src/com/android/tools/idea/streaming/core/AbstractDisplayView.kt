@@ -174,13 +174,21 @@ internal abstract class AbstractDisplayView(
     }
     when (event) {
       is InputEvent -> {
+        val rawModifiers =
+          if (event is MouseWheelEvent) {
+            // AWT sets SHIFT_DOWN_MASK to indicate horizontal scrolling even when Shift is not pressed,
+            // so preserve the physical Shift state from lastModifiers.
+            (event.modifiersEx and SHIFT_DOWN_MASK.inv()) or (lastModifiers and SHIFT_DOWN_MASK)
+          } else {
+            event.modifiersEx
+          }
         val eventWindow = (event.component ?: event.source as? Component)?.let { it as? Window ?: SwingUtilities.getWindowAncestor(it) }
         val myWindow = SwingUtilities.getWindowAncestor(this)
         val newModifiers =
           if (eventWindow != null && myWindow != null && eventWindow !== myWindow) {
-            lastModifiers and event.modifiersEx
+            lastModifiers and rawModifiers
           } else {
-            event.modifiersEx
+            rawModifiers
           }
         val prevModifiers = lastModifiers
         lastModifiers = newModifiers
@@ -261,7 +269,7 @@ internal abstract class AbstractDisplayView(
   protected open fun onFocusLost() {}
 
   protected fun drawMultiTouchFeedback(graphics: Graphics2D, displayRectangle: Rectangle, dragging: Boolean) {
-    val mouseLocation = MouseInfo.getPointerInfo().location
+    val mouseLocation = MouseInfo.getPointerInfo()?.location ?: return
     SwingUtilities.convertPointFromScreen(mouseLocation, this)
     val touchPoint = mouseLocation.scaled(screenScalingFactor)
 
@@ -269,43 +277,47 @@ internal abstract class AbstractDisplayView(
       return
     }
     val g = graphics.create() as Graphics2D
-    g.setRenderingHints(
-      RenderingHints(
-        mapOf(
-          RenderingHints.KEY_ANTIALIASING to RenderingHints.VALUE_ANTIALIAS_ON,
-          RenderingHints.KEY_RENDERING to RenderingHints.VALUE_RENDER_QUALITY,
+    try {
+      g.setRenderingHints(
+        RenderingHints(
+          mapOf(
+            RenderingHints.KEY_ANTIALIASING to RenderingHints.VALUE_ANTIALIAS_ON,
+            RenderingHints.KEY_RENDERING to RenderingHints.VALUE_RENDER_QUALITY,
+          )
         )
       )
-    )
-    g.clip = displayRectangle
+      g.clip = displayRectangle
 
-    val centerPoint = Point(displayRectangle.x + displayRectangle.width / 2, displayRectangle.y + displayRectangle.height / 2)
-    val mirrorPoint = Point(centerPoint.x * 2 - touchPoint.x, centerPoint.y * 2 - touchPoint.y)
-    val r1 = (max(displayRectangle.width, displayRectangle.height) * 0.015).roundToInt()
-    val r2 = r1 / 4
-    val touchCircle = createCircle(touchPoint, r1)
-    val mirrorCircle = createCircle(mirrorPoint, r1)
-    val centerCircle = createCircle(centerPoint, r2)
-    val clip =
-      Area(displayRectangle).apply {
-        subtract(Area(touchCircle))
-        subtract(Area(mirrorCircle))
-        subtract(Area(centerCircle))
-      }
-    g.clip = clip
-    val darkColor = Color(0, 154, 133, 157)
-    val lightColor = Color(255, 255, 255, 157)
-    g.color = darkColor
-    g.drawLine(touchPoint.x, touchPoint.y, mirrorPoint.x, mirrorPoint.y)
-    g.clip = displayRectangle
-    g.fillCircle(centerPoint, r2 * 3 / 4)
-    val backgroundIntensity = if (dragging) 0.8 else 0.3
-    paintTouchBackground(g, touchPoint, r1, darkColor, backgroundIntensity)
-    paintTouchBackground(g, mirrorPoint, r1, darkColor, backgroundIntensity)
-    g.color = lightColor
-    g.drawCircle(touchPoint, r1)
-    g.drawCircle(mirrorPoint, r1)
-    g.drawCircle(centerPoint, r2)
+      val centerPoint = Point(displayRectangle.x + displayRectangle.width / 2, displayRectangle.y + displayRectangle.height / 2)
+      val mirrorPoint = Point(centerPoint.x * 2 - touchPoint.x, centerPoint.y * 2 - touchPoint.y)
+      val r1 = (max(displayRectangle.width, displayRectangle.height) * 0.015).roundToInt()
+      val r2 = r1 / 4
+      val touchCircle = createCircle(touchPoint, r1)
+      val mirrorCircle = createCircle(mirrorPoint, r1)
+      val centerCircle = createCircle(centerPoint, r2)
+      val clip =
+        Area(displayRectangle).apply {
+          subtract(Area(touchCircle))
+          subtract(Area(mirrorCircle))
+          subtract(Area(centerCircle))
+        }
+      g.clip = clip
+      val darkColor = Color(0, 154, 133, 157)
+      val lightColor = Color(255, 255, 255, 157)
+      g.color = darkColor
+      g.drawLine(touchPoint.x, touchPoint.y, mirrorPoint.x, mirrorPoint.y)
+      g.clip = displayRectangle
+      g.fillCircle(centerPoint, r2 * 3 / 4)
+      val backgroundIntensity = if (dragging) 0.8 else 0.3
+      paintTouchBackground(g, touchPoint, r1, darkColor, backgroundIntensity)
+      paintTouchBackground(g, mirrorPoint, r1, darkColor, backgroundIntensity)
+      g.color = lightColor
+      g.drawCircle(touchPoint, r1)
+      g.drawCircle(mirrorPoint, r1)
+      g.drawCircle(centerPoint, r2)
+    } finally {
+      g.dispose()
+    }
   }
 
   private fun paintTouchBackground(g: Graphics2D, center: Point, radius: Int, color: Color, intensity: Double) {

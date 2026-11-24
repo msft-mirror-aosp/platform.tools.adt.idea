@@ -59,6 +59,9 @@ import com.google.common.truth.Truth.assertThat
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.DataContext.EMPTY_CONTEXT
 import com.intellij.openapi.actionSystem.IdeActions.ACTION_COPY
 import com.intellij.openapi.actionSystem.IdeActions.ACTION_CUT
 import com.intellij.openapi.actionSystem.IdeActions.ACTION_EDITOR_MOVE_CARET_DOWN_WITH_SELECTION
@@ -92,6 +95,7 @@ import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RuleChain
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.testFramework.assertInstanceOf
 import com.intellij.testFramework.replaceService
 import com.intellij.ui.EditorNotificationPanel
 import java.awt.AWTEvent
@@ -145,11 +149,13 @@ import java.awt.event.KeyEvent.VK_TAB
 import java.awt.event.KeyEvent.VK_UP
 import java.awt.event.KeyEvent.VK_W
 import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
 import java.awt.event.WindowEvent
 import java.awt.geom.Rectangle2D
 import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit.MILLISECONDS
+import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.TimeoutException
 import javax.swing.JButton
 import javax.swing.JViewport
@@ -996,6 +1002,221 @@ class EmulatorViewTest {
     fakeUi.keyboard.release(VK_CONTROL)
     view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_MOVED, now, 0, viewPoint.x, viewPoint.y, 0, false))
     assertThat(shortDebugString(call.getNextRequest(1.seconds))).startsWith("mouse_event {")
+  }
+
+  @Test
+  fun testMultiTouchDisplayChangesAndModifierPreservation() {
+    hiDpiRule.setRetinaMode()
+    fakeUi = FakeUi(createEmulatorDisplayPanel(), testRootDisposable)
+    val inputEvents = LinkedBlockingDeque<AndroidInputEvent>()
+    val inputListener =
+      object : DeviceInputListener {
+        override fun eventSent(event: AndroidInputEvent) {
+          inputEvents.add(event)
+        }
+      }
+    val inputListenerManager = project.getService(DeviceInputListenerManager::class.java)
+    inputListenerManager.addDeviceInputListener(fakeEmulator.serialNumber, inputListener)
+    try {
+      fakeUi.root.size = Dimension(200, 300)
+      fakeUi.layoutAndDispatchEvents()
+      getStreamScreenshotCallAndWaitForFrame()
+
+      val mousePosition = Point(150, 75)
+      var pointerInfo: PointerInfo? = mock<PointerInfo>().also { whenever(it.location).thenAnswer { Point(mousePosition) } }
+      mouseInfo.whenever<Any?> { MouseInfo.getPointerInfo() }.thenAnswer { pointerInfo }
+
+      val cleanScaled = ImageUtils.scale(fakeUi.render(), 0.5)
+      fakeUi.keyboard.setFocus(view)
+      fakeUi.mouse.moveTo(mousePosition)
+      val call = fakeEmulator.getNextGrpcCall(2.seconds)
+      assertThat(shortDebugString(call.getNextRequest(1.seconds))).isEqualTo("mouse_event { x: 1274 y: 744 }")
+
+      // 1. Null PointerInfo while rendering multi-touch feedback, programmatic hardwareInputStateChanged (null inputEvent),
+      // and horizontal MouseWheelEvent synthetic SHIFT_DOWN_MASK handling.
+      fakeUi.keyboard.press(VK_CONTROL)
+      fakeUi.layoutAndDispatchEvents()
+      val multiTouchOverlay = ImageUtils.scale(fakeUi.render(), 0.5)
+      val savedPointerInfo = pointerInfo
+      pointerInfo = null
+      ImageDiffUtil.assertImageSimilar("EmulatorNullPointerInfoSkipsOverlay", cleanScaled, ImageUtils.scale(fakeUi.render(), 0.5), 0.0)
+      pointerInfo = savedPointerInfo
+      val actionEventWithoutInput = AnActionEvent.createEvent(EMPTY_CONTEXT, null, ActionPlaces.UNKNOWN, ActionUiKind.NONE, null)
+      view.hardwareInputStateChanged(actionEventWithoutInput, true)
+      view.hardwareInputStateChanged(actionEventWithoutInput, false)
+      val otherComponent = JButton()
+      val wheelWithSyntheticShift =
+        MouseWheelEvent(
+          otherComponent,
+          MouseEvent.MOUSE_WHEEL,
+          System.currentTimeMillis(),
+          CTRL_DOWN_MASK or SHIFT_DOWN_MASK,
+          0,
+          0,
+          0,
+          false,
+          MouseWheelEvent.WHEEL_UNIT_SCROLL,
+          1,
+          1,
+        )
+      Toolkit.getDefaultToolkit().getAWTEventListeners(AWTEvent.MOUSE_WHEEL_EVENT_MASK).forEach {
+        it.eventDispatched(wheelWithSyntheticShift)
+      }
+      ImageDiffUtil.assertImageSimilar(
+        "EmulatorModifiersPreservedAfterWheelAndHardwareInput",
+        multiTouchOverlay,
+        ImageUtils.scale(fakeUi.render(), 0.5),
+        0.0,
+      )
+      fakeUi.keyboard.release(VK_CONTROL)
+
+      // 2. Display rotation terminates active multi-touch drag immediately.
+      emulatorViewRule.executeAction("android.device.rotate.left", view)
+      assertThat(getNextGrpcCallIgnoringStreamScreenshot().methodName)
+        .isEqualTo("android.emulation.control.EmulatorController/setPhysicalModel")
+      getStreamScreenshotCallAndWaitForFrame()
+      fakeUi.layoutAndDispatchEvents()
+      assertThat(view.displayOrientationQuadrants).isEqualTo(1)
+
+      mousePosition.setLocation(110, 160)
+      fakeUi.mouse.moveTo(mousePosition)
+      val landscapeTouch = checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)))
+      assertThat(shortDebugString(call.getNextRequest(1.seconds)))
+        .isEqualTo("mouse_event { x: ${landscapeTouch.x} y: ${landscapeTouch.y} }")
+      fakeUi.keyboard.press(VK_CONTROL)
+      fakeUi.mouse.press(mousePosition)
+      assertThat(shortDebugString(call.getNextRequest(1.seconds)))
+        .isEqualTo(
+          "touch_event { touches { x: ${landscapeTouch.x} y: ${landscapeTouch.y} pressure: 1024 expiration: NEVER_EXPIRE }" +
+            " touches { x: ${1439 - landscapeTouch.x} y: ${2959 - landscapeTouch.y} identifier: 1 pressure: 1024 expiration: NEVER_EXPIRE } }"
+        )
+      assertInstanceOf<AndroidInputEvent.TouchEvent>(inputEvents.poll(2, SECONDS)).apply {
+        assertThat(touches)
+          .containsExactly(
+            AndroidInputEvent.TouchEvent.Touch(landscapeTouch.x, landscapeTouch.y, 0),
+            AndroidInputEvent.TouchEvent.Touch(1439 - landscapeTouch.x, 2959 - landscapeTouch.y, 1),
+          )
+      }
+
+      emulatorViewRule.executeAction("android.device.rotate.right", view)
+      assertThat(getNextGrpcCallIgnoringStreamScreenshot().methodName)
+        .isEqualTo("android.emulation.control.EmulatorController/setPhysicalModel")
+      getStreamScreenshotCallAndWaitForFrame()
+      assertThat(shortDebugString(call.getNextRequest(1.seconds)))
+        .isEqualTo(
+          "touch_event { touches { x: ${landscapeTouch.x} y: ${landscapeTouch.y} expiration: NEVER_EXPIRE }" +
+            " touches { x: ${1439 - landscapeTouch.x} y: ${2959 - landscapeTouch.y} identifier: 1 expiration: NEVER_EXPIRE } }"
+        )
+      assertInstanceOf<AndroidInputEvent.TouchEvent>(inputEvents.poll(2, SECONDS)).apply { assertThat(touches).isEmpty() }
+      fakeUi.layoutAndDispatchEvents()
+      fakeUi.mouse.release()
+      fakeUi.keyboard.release(VK_CONTROL)
+
+      // 3. Drag started as single-touch mouse drag, then Ctrl pressed mid-drag, then display rotated:
+      // both active multi-touch and active mouse button are released so BUTTON1 is not stuck in the guest.
+      mousePosition.setLocation(100, 150)
+      fakeUi.mouse.moveTo(mousePosition)
+      val portraitDown = checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)))
+      assertThat(shortDebugString(call.getNextRequest(1.seconds))).isEqualTo("mouse_event { x: ${portraitDown.x} y: ${portraitDown.y} }")
+      fakeUi.mouse.press(mousePosition)
+      assertThat(shortDebugString(call.getNextRequest(1.seconds)))
+        .isEqualTo("mouse_event { x: ${portraitDown.x} y: ${portraitDown.y} buttons: 1 }")
+      assertInstanceOf<AndroidInputEvent.TouchEvent>(inputEvents.poll(2, SECONDS))
+      fakeUi.keyboard.press(VK_CONTROL)
+      mousePosition.setLocation(110, 160)
+      fakeUi.mouse.dragTo(mousePosition)
+      val midDragTouch = checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)))
+      assertThat(shortDebugString(call.getNextRequest(1.seconds)))
+        .isEqualTo(
+          "touch_event { touches { x: ${midDragTouch.x} y: ${midDragTouch.y} pressure: 1024 expiration: NEVER_EXPIRE }" +
+            " touches { x: ${1439 - midDragTouch.x} y: ${2959 - midDragTouch.y} identifier: 1 pressure: 1024 expiration: NEVER_EXPIRE } }"
+        )
+      assertInstanceOf<AndroidInputEvent.TouchEvent>(inputEvents.poll(2, SECONDS))
+
+      emulatorViewRule.executeAction("android.device.rotate.left", view)
+      assertThat(getNextGrpcCallIgnoringStreamScreenshot().methodName)
+        .isEqualTo("android.emulation.control.EmulatorController/setPhysicalModel")
+      getStreamScreenshotCallAndWaitForFrame()
+      assertThat(shortDebugString(call.getNextRequest(1.seconds)))
+        .isEqualTo(
+          "touch_event { touches { x: ${midDragTouch.x} y: ${midDragTouch.y} expiration: NEVER_EXPIRE }" +
+            " touches { x: ${1439 - midDragTouch.x} y: ${2959 - midDragTouch.y} identifier: 1 expiration: NEVER_EXPIRE } }"
+        )
+      assertInstanceOf<AndroidInputEvent.TouchEvent>(inputEvents.poll(2, SECONDS)).apply { assertThat(touches).isEmpty() }
+      assertThat(shortDebugString(call.getNextRequest(1.seconds))).isEqualTo("mouse_event { x: ${midDragTouch.x} y: ${midDragTouch.y} }")
+      fakeUi.mouse.release()
+      fakeUi.keyboard.release(VK_CONTROL)
+
+      // 4. Pure single-touch drag across display rotation is not terminated by multi-touch rotation handling.
+      fakeUi.layoutAndDispatchEvents()
+      mousePosition.setLocation(100, 150)
+      fakeUi.mouse.moveTo(mousePosition)
+      val singleLandDown = checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)))
+      assertThat(shortDebugString(call.getNextRequest(1.seconds)))
+        .isEqualTo("mouse_event { x: ${singleLandDown.x} y: ${singleLandDown.y} }")
+      fakeUi.mouse.press(mousePosition)
+      assertThat(shortDebugString(call.getNextRequest(1.seconds)))
+        .isEqualTo("mouse_event { x: ${singleLandDown.x} y: ${singleLandDown.y} buttons: 1 }")
+      assertInstanceOf<AndroidInputEvent.TouchEvent>(inputEvents.poll(2, SECONDS))
+      emulatorViewRule.executeAction("android.device.rotate.right", view)
+      assertThat(getNextGrpcCallIgnoringStreamScreenshot().methodName)
+        .isEqualTo("android.emulation.control.EmulatorController/setPhysicalModel")
+      getStreamScreenshotCallAndWaitForFrame()
+      fakeUi.layoutAndDispatchEvents()
+      val singlePortUp = checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)))
+      fakeUi.mouse.release()
+      assertThat(shortDebugString(call.getNextRequest(1.seconds))).isEqualTo("mouse_event { x: ${singlePortUp.x} y: ${singlePortUp.y} }")
+      assertInstanceOf<AndroidInputEvent.TouchEvent>(inputEvents.poll(2, SECONDS)).apply { assertThat(touches).isEmpty() }
+    } finally {
+      inputListenerManager.removeDeviceInputListener(fakeEmulator.serialNumber, inputListener)
+    }
+  }
+
+  @Test
+  fun testMultiTouchDisplayResizeClampsRelease() {
+    hiDpiRule.setRetinaMode()
+    val panel = createEmulatorDisplayPanel { path -> FakeEmulator.createFoldableAvd(path) }
+    fakeUi = FakeUi(panel, testRootDisposable)
+    fakeUi.root.size = Dimension(200, 200)
+    fakeUi.layoutAndDispatchEvents()
+    getStreamScreenshotCallAndWaitForFrame()
+
+    val mousePosition = Point(155, 100)
+    val pointerInfo = mock<PointerInfo>()
+    whenever(pointerInfo.location).thenAnswer { Point(mousePosition) }
+    mouseInfo.whenever<Any?> { MouseInfo.getPointerInfo() }.thenReturn(pointerInfo)
+
+    fakeUi.keyboard.setFocus(view)
+    fakeUi.mouse.moveTo(mousePosition)
+    val call = fakeEmulator.getNextGrpcCall(2.seconds)
+    val unfoldedTouch = checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)))
+    assertThat(shortDebugString(call.getNextRequest(1.seconds))).isEqualTo("mouse_event { x: ${unfoldedTouch.x} y: ${unfoldedTouch.y} }")
+
+    fakeUi.keyboard.press(VK_CONTROL)
+    val unfoldedMirrorX = 2207 - unfoldedTouch.x
+    val unfoldedMirrorY = 1839 - unfoldedTouch.y
+    assertThat(unfoldedTouch.x).isGreaterThan(1079)
+    assertThat(unfoldedMirrorX).isLessThan(1079)
+
+    fakeUi.mouse.press(mousePosition)
+    assertThat(shortDebugString(call.getNextRequest(1.seconds)))
+      .isEqualTo(
+        "touch_event { touches { x: ${unfoldedTouch.x} y: ${unfoldedTouch.y} pressure: 1024 expiration: NEVER_EXPIRE }" +
+          " touches { x: $unfoldedMirrorX y: $unfoldedMirrorY identifier: 1 pressure: 1024 expiration: NEVER_EXPIRE } }"
+      )
+
+    fakeEmulator.setPosture(PostureValue.POSTURE_CLOSED)
+    waitForCondition(1.seconds) {
+      NotificationTracker.forEmulator(view.emulator).currentPosture.value?.posture == PostureValue.POSTURE_CLOSED
+    }
+    getStreamScreenshotCallAndWaitForFrame()
+    assertThat(shortDebugString(call.getNextRequest(1.seconds)))
+      .isEqualTo(
+        "touch_event { touches { x: 1079 y: ${unfoldedTouch.y.coerceIn(0, 2091)} expiration: NEVER_EXPIRE }" +
+          " touches { x: ${unfoldedMirrorX.coerceIn(0, 1079)} y: ${unfoldedMirrorY.coerceIn(0, 2091)} identifier: 1 expiration: NEVER_EXPIRE } }"
+      )
+    fakeUi.mouse.release()
+    fakeUi.keyboard.release(VK_CONTROL)
   }
 
   @Test

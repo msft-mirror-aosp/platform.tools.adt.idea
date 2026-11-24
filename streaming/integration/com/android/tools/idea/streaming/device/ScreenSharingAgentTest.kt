@@ -593,8 +593,8 @@ class ScreenSharingAgentTest {
     private val Point.mirroredCoordinates: String
       get() {
         val devicePoint = deviceView.toDeviceDisplayCoordinates(this)!!
-        val mirroredX = (deviceView.deviceDisplaySize.width - devicePoint.x).toDouble()
-        val mirroredY = (deviceView.deviceDisplaySize.height - devicePoint.y).toDouble()
+        val mirroredX = (deviceView.deviceDisplaySize.width - 1 - devicePoint.x).toDouble()
+        val mirroredY = (deviceView.deviceDisplaySize.height - 1 - devicePoint.y).toDouble()
         return Pattern.quote("($mirroredX,$mirroredY)")
       }
 

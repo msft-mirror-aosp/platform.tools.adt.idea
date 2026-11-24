@@ -68,6 +68,10 @@ import com.google.wireless.android.sdk.stats.AndroidStudioEvent.EventKind.DEVICE
 import com.intellij.ide.ClipboardSynchronizer
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.DataContext.EMPTY_CONTEXT
 import com.intellij.openapi.actionSystem.IdeActions.ACTION_COPY
 import com.intellij.openapi.actionSystem.IdeActions.ACTION_CUT
 import com.intellij.openapi.actionSystem.IdeActions.ACTION_EDITOR_MOVE_CARET_DOWN_WITH_SELECTION
@@ -539,7 +543,7 @@ internal class DeviceViewTest {
     assertThat(getNextControlMessageAndWaitForFrame())
       .isEqualTo(
         MotionEventMessage(
-          listOf(MotionEventMessage.Pointer(663, 707, 0), MotionEventMessage.Pointer(417, 1633, 1)),
+          listOf(MotionEventMessage.Pointer(663, 707, 0), MotionEventMessage.Pointer(416, 1632, 1)),
           MotionEventMessage.ACTION_DOWN,
           0,
           0,
@@ -555,7 +559,7 @@ internal class DeviceViewTest {
     assertThat(getNextControlMessageAndWaitForFrame())
       .isEqualTo(
         MotionEventMessage(
-          listOf(MotionEventMessage.Pointer(428, 941, 0), MotionEventMessage.Pointer(652, 1399, 1)),
+          listOf(MotionEventMessage.Pointer(428, 941, 0), MotionEventMessage.Pointer(651, 1398, 1)),
           MotionEventMessage.ACTION_MOVE,
           0,
           0,
@@ -569,7 +573,7 @@ internal class DeviceViewTest {
     assertThat(getNextControlMessageAndWaitForFrame())
       .isEqualTo(
         MotionEventMessage(
-          listOf(MotionEventMessage.Pointer(428, 941, 0), MotionEventMessage.Pointer(652, 1399, 1)),
+          listOf(MotionEventMessage.Pointer(428, 941, 0), MotionEventMessage.Pointer(651, 1398, 1)),
           MotionEventMessage.ACTION_UP,
           0,
           0,
@@ -972,6 +976,305 @@ internal class DeviceViewTest {
     view.panOverlay = overlay1
     assertThat(view.panOverlay).isNull()
     assertThat(overlay1.mouseListeners).isEmpty()
+  }
+
+  @Test
+  fun testMultiTouchMidDragTransitionsAndDisplayChanges() {
+    createDeviceView(50, 100, retinaMode = true)
+    waitForFrame()
+
+    val mousePosition = Point(20, 40)
+    var pointerInfo: PointerInfo? = mock<PointerInfo>().also { whenever(it.location).thenAnswer { Point(mousePosition) } }
+    val mouseInfoMock = mockStatic<MouseInfo>(testRootDisposable)
+    mouseInfoMock.whenever<Any?> { MouseInfo.getPointerInfo() }.thenAnswer { pointerInfo }
+
+    val cleanScaled = renderAndScaleDown()
+    fakeUi.keyboard.setFocus(view)
+
+    // 1. Pressing and releasing Ctrl mid single-touch drag sends ACTION_POINTER_DOWN(1) and ACTION_POINTER_UP(1).
+    fakeUi.mouse.moveTo(mousePosition)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_ENTER)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_MOVE)
+    fakeUi.mouse.press(mousePosition)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_EXIT)
+    assertThat(getNextControlMessageAndWaitForFrame())
+      .isEqualTo(MotionEventMessage(listOf(MotionEventMessage.Pointer(428, 941, 0)), MotionEventMessage.ACTION_DOWN, 0, 0, 0, false))
+    fakeUi.keyboard.press(VK_CONTROL)
+    assertThat(getNextControlMessageAndWaitForFrame())
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(MotionEventMessage.Pointer(428, 941, 0), MotionEventMessage.Pointer(651, 1398, 1)),
+          MotionEventMessage.ACTION_POINTER_DOWN or (1 shl MotionEventMessage.ACTION_POINTER_INDEX_SHIFT),
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+    fakeUi.keyboard.release(VK_CONTROL)
+    assertThat(getNextControlMessageAndWaitForFrame())
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(MotionEventMessage.Pointer(428, 941, 0), MotionEventMessage.Pointer(651, 1398, 1)),
+          MotionEventMessage.ACTION_POINTER_UP or (1 shl MotionEventMessage.ACTION_POINTER_INDEX_SHIFT),
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+    fakeUi.keyboard.press(VK_CONTROL)
+    assertThat(getNextControlMessageAndWaitForFrame())
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(MotionEventMessage.Pointer(428, 941, 0), MotionEventMessage.Pointer(651, 1398, 1)),
+          MotionEventMessage.ACTION_POINTER_DOWN or (1 shl MotionEventMessage.ACTION_POINTER_INDEX_SHIFT),
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+    fakeUi.mouse.release()
+    assertThat(getNextControlMessageAndWaitForFrame())
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(MotionEventMessage.Pointer(428, 941, 0), MotionEventMessage.Pointer(651, 1398, 1)),
+          MotionEventMessage.ACTION_UP,
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+
+    // 2. Null PointerInfo while rendering multi-touch feedback and programmatic hardwareInputStateChanged (null inputEvent) are safe.
+    val multiTouchOverlay = renderAndScaleDown()
+    val savedPointerInfo = pointerInfo
+    pointerInfo = null
+    ImageDiffUtil.assertImageSimilar("NullPointerInfoSkipsOverlay", cleanScaled, renderAndScaleDown(), 0.0)
+    pointerInfo = savedPointerInfo
+    val actionEventWithoutInput = AnActionEvent.createEvent(EMPTY_CONTEXT, null, ActionPlaces.UNKNOWN, ActionUiKind.NONE, null)
+    view.hardwareInputStateChanged(actionEventWithoutInput, true)
+    view.hardwareInputStateChanged(actionEventWithoutInput, false)
+    ImageDiffUtil.assertImageSimilar("HardwareInputNullEventPreservesModifiers", multiTouchOverlay, renderAndScaleDown(), 0.0)
+    fakeUi.keyboard.release(VK_CONTROL)
+
+    // 3. Display rotation while multi-touch dragging immediately terminates the drag strictly before a subsequent press's ACTION_DOWN.
+    mousePosition.setLocation(20, 50)
+    executeAction("android.device.rotate.left", view, project)
+    assertThat(getNextControlMessageAndWaitForFrame()).isEqualTo(SetDeviceOrientationMessage(1))
+    fakeUi.layoutAndDispatchEvents()
+    assertThat(view.displayOrientationQuadrants).isEqualTo(1)
+
+    fakeUi.mouse.moveTo(mousePosition)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_ENTER)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_MOVE)
+    fakeUi.keyboard.press(VK_CONTROL)
+    mousePosition.setLocation(30, 55)
+    fakeUi.mouse.moveTo(mousePosition)
+    val landscapeTouch = checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)))
+    fakeUi.mouse.press(mousePosition)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_EXIT)
+    assertThat(getNextControlMessageAndWaitForFrame())
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(
+            MotionEventMessage.Pointer(landscapeTouch.x, landscapeTouch.y, 0),
+            MotionEventMessage.Pointer(1079 - landscapeTouch.x, 2339 - landscapeTouch.y, 1),
+          ),
+          MotionEventMessage.ACTION_DOWN,
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+
+    executeAction("android.device.rotate.left", view, project)
+    assertThat(getNextControlMessageAndWaitForFrame()).isEqualTo(SetDeviceOrientationMessage(2))
+    fakeUi.mouse.release()
+    mousePosition.setLocation(20, 40)
+    fakeUi.mouse.moveTo(mousePosition)
+    val upsideDownTouch = checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)))
+    fakeUi.mouse.press(mousePosition)
+    assertThat(agent.getNextControlMessage(2.seconds))
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(
+            MotionEventMessage.Pointer(landscapeTouch.x, landscapeTouch.y, 0),
+            MotionEventMessage.Pointer(1079 - landscapeTouch.x, 2339 - landscapeTouch.y, 1),
+          ),
+          MotionEventMessage.ACTION_UP,
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+    assertThat(getNextControlMessageAndWaitForFrame())
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(
+            MotionEventMessage.Pointer(upsideDownTouch.x, upsideDownTouch.y, 0),
+            MotionEventMessage.Pointer(1079 - upsideDownTouch.x, 2339 - upsideDownTouch.y, 1),
+          ),
+          MotionEventMessage.ACTION_DOWN,
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+    fakeUi.mouse.release()
+    assertThat(getNextControlMessageAndWaitForFrame())
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(
+            MotionEventMessage.Pointer(upsideDownTouch.x, upsideDownTouch.y, 0),
+            MotionEventMessage.Pointer(1079 - upsideDownTouch.x, 2339 - upsideDownTouch.y, 1),
+          ),
+          MotionEventMessage.ACTION_UP,
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+
+    // 4. displayOrientationCorrectionQuadrants change terminates active multi-touch drag immediately.
+    runBlocking { agent.setDisplayOrientationCorrection(PRIMARY_DISPLAY_ID, 2) }
+    waitForFrame()
+    assertThat(view.displayOrientationCorrectionQuadrants).isEqualTo(2)
+    mousePosition.setLocation(20, 40)
+    fakeUi.mouse.moveTo(mousePosition)
+    val correctedTouch = checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)))
+    fakeUi.mouse.press(mousePosition)
+    assertThat(getNextControlMessageAndWaitForFrame())
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(
+            MotionEventMessage.Pointer(correctedTouch.x, correctedTouch.y, 0),
+            MotionEventMessage.Pointer(1079 - correctedTouch.x, 2339 - correctedTouch.y, 1),
+          ),
+          MotionEventMessage.ACTION_DOWN,
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+    runBlocking { agent.setDisplayOrientationCorrection(PRIMARY_DISPLAY_ID, 0) }
+    waitForFrame()
+    assertThat(agent.getNextControlMessage(2.seconds))
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(
+            MotionEventMessage.Pointer(correctedTouch.x, correctedTouch.y, 0),
+            MotionEventMessage.Pointer(1079 - correctedTouch.x, 2339 - correctedTouch.y, 1),
+          ),
+          MotionEventMessage.ACTION_UP,
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+    fakeUi.mouse.release()
+    fakeUi.keyboard.release(VK_CONTROL)
+
+    // 5. Pure single-touch drag across display rotation is unaffected by multi-touch display-change handling.
+    mousePosition.setLocation(25, 50)
+    fakeUi.mouse.moveTo(mousePosition)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_ENTER)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_MOVE)
+    val singleDown = checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)))
+    fakeUi.mouse.press(mousePosition)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_EXIT)
+    assertThat(getNextControlMessageAndWaitForFrame())
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(MotionEventMessage.Pointer(singleDown.x, singleDown.y, 0)),
+          MotionEventMessage.ACTION_DOWN,
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+    executeAction("android.device.rotate.right", view, project)
+    assertThat(getNextControlMessageAndWaitForFrame()).isEqualTo(SetDeviceOrientationMessage(1))
+    val singleUp = checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)))
+    fakeUi.mouse.release()
+    assertThat(getNextControlMessageAndWaitForFrame())
+      .isEqualTo(
+        MotionEventMessage(listOf(MotionEventMessage.Pointer(singleUp.x, singleUp.y, 0)), MotionEventMessage.ACTION_UP, 0, 0, 0, false)
+      )
+  }
+
+  @Test
+  fun testMultiTouchDisplayResizeClampsRelease() {
+    device = agentRule.connectDevice("Pixel Fold", 33, Dimension(2208, 1840), foldedSize = Dimension(1080, 2092))
+    createDeviceView(200, 200, retinaMode = true)
+    waitForFrame()
+    assertThat(view.deviceDisplaySize).isEqualTo(Dimension(2208, 1840))
+
+    val mousePosition = Point(155, 100)
+    val pointerInfo = mock<PointerInfo>()
+    whenever(pointerInfo.location).thenAnswer { Point(mousePosition) }
+    val mouseInfoMock = mockStatic<MouseInfo>(testRootDisposable)
+    mouseInfoMock.whenever<Any?> { MouseInfo.getPointerInfo() }.thenReturn(pointerInfo)
+
+    fakeUi.keyboard.setFocus(view)
+    fakeUi.mouse.moveTo(mousePosition)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_ENTER)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_MOVE)
+
+    fakeUi.keyboard.press(VK_CONTROL)
+    val unfoldedTouch = checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)))
+    val unfoldedMirrorX = 2207 - unfoldedTouch.x
+    val unfoldedMirrorY = 1839 - unfoldedTouch.y
+    assertThat(unfoldedTouch.x).isGreaterThan(1079)
+
+    fakeUi.mouse.press(mousePosition)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_EXIT)
+    assertThat(getNextControlMessageAndWaitForFrame())
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(
+            MotionEventMessage.Pointer(unfoldedTouch.x, unfoldedTouch.y, 0),
+            MotionEventMessage.Pointer(unfoldedMirrorX, unfoldedMirrorY, 1),
+          ),
+          MotionEventMessage.ACTION_DOWN,
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+
+    view.deviceController!!.sendControlMessage(RequestDeviceStateMessage(0))
+    assertThat(getNextControlMessageAndWaitForFrame()).isEqualTo(RequestDeviceStateMessage(0))
+    waitForCondition(2.seconds) {
+      fakeUi.render()
+      view.deviceDisplaySize == Dimension(1080, 2092)
+    }
+    assertThat(agent.getNextControlMessage(2.seconds))
+      .isEqualTo(
+        MotionEventMessage(
+          listOf(
+            MotionEventMessage.Pointer(1079, unfoldedTouch.y.coerceIn(0, 2091), 0),
+            MotionEventMessage.Pointer(unfoldedMirrorX.coerceIn(0, 1079), unfoldedMirrorY.coerceIn(0, 2091), 1),
+          ),
+          MotionEventMessage.ACTION_UP,
+          0,
+          0,
+          0,
+          false,
+        )
+      )
+    fakeUi.mouse.release()
+    fakeUi.keyboard.release(VK_CONTROL)
   }
 
   @Test
