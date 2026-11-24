@@ -17,15 +17,30 @@ package com.android.tools.idea.editors.strings.table;
 
 import com.android.ide.common.resources.Locale;
 import com.android.tools.idea.editors.strings.StringResourceData;
+import com.android.tools.idea.editors.strings.model.StringResourceKey;
 import com.android.tools.idea.editors.strings.table.filter.StringResourceTableColumnFilter;
 import com.android.tools.idea.editors.strings.table.filter.StringResourceTableRowFilter;
+import com.intellij.openapi.diagnostic.Logger;
+import com.intellij.openapi.ui.MessageType;
+import com.intellij.openapi.ui.popup.Balloon;
+import com.intellij.openapi.ui.popup.JBPopupFactory;
+import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.ui.awt.RelativePoint;
 import com.intellij.util.ui.JBUI;
+import java.awt.Point;
+import java.awt.Rectangle;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.Transferable;
+import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.event.KeyEvent;
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.stream.IntStream;
+import javax.swing.JTable;
 import javax.swing.KeyStroke;
 import javax.swing.RowSorter;
 import javax.swing.SortOrder;
@@ -34,10 +49,14 @@ import javax.swing.table.TableCellRenderer;
 import javax.swing.table.TableColumn;
 import javax.swing.table.TableModel;
 import javax.swing.table.TableRowSorter;
+import org.jetbrains.android.util.AndroidBundle;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 public class StringResourceTable extends FrozenColumnTable<StringResourceTableModel> {
+  /** How long the warning balloon of {@link #applyCellEdits} is shown. */
+  private static final long WARNING_FADEOUT_MILLIS = 10_000;
+
   private final TableCellRenderer myLocaleRenderer;
 
   @Nullable
@@ -175,8 +194,107 @@ public class StringResourceTable extends FrozenColumnTable<StringResourceTableMo
     return hasSelectedCell() && isColumnValidPasteTarget(getSelectedColumn());
   }
 
-  private static boolean isColumnValidPasteTarget(int column) {
-    return column != StringResourceTableModel.KEY_COLUMN && column != StringResourceTableModel.UNTRANSLATABLE_COLUMN;
+  @Override
+  void paste(@NotNull Transferable transferable) {
+    if (!isPastePossible() || !transferable.isDataFlavorSupported(DataFlavor.stringFlavor)) {
+      return;
+    }
+
+    StringResourceTableModel model = getModel();
+    List<BatchCellEdit.CellEdit> edits = new ArrayList<>();
+    int rowCount = getRowCount();
+    int columnCount = getColumnCount();
+    int row = getSelectedRow();
+    for (List<String> gridRow : GridPasteUtils.splitIntoGrid(getTransferDataAsString(transferable))) {
+      if (row >= rowCount) {
+        break;
+      }
+      int modelRow = convertRowIndexToModel(row);
+      int column = getSelectedColumn();
+      for (String gridCell : gridRow) {
+        if (column >= columnCount) {
+          break;
+        }
+        int modelColumn = convertColumnIndexToModel(column);
+        if (isCellPasteable(model, modelRow, modelColumn)) {
+          edits.add(new BatchCellEdit.CellEdit(modelRow, modelColumn, gridCell));
+        }
+        column++;
+      }
+      row++;
+    }
+
+    if (edits.isEmpty()) {
+      return;
+    }
+
+    try {
+      applyCellEdits(edits, AndroidBundle.message("translations.editor.paste.strings"));
+    }
+    finally {
+      fireSelectedCellChanged(/* force update even though the selected cell has not changed */ true);
+    }
+  }
+
+  /**
+   * Applies {@code edits} as one undo step named {@code commandName} (see {@link BatchCellEdit}). If nothing was applied because the files
+   * kept changing meanwhile, a balloon at the selected cell asks the user to try again.
+   */
+  public void applyCellEdits(@NotNull List<BatchCellEdit.CellEdit> edits, @NotNull String commandName) {
+    if (!BatchCellEdit.apply(getModel(), edits, commandName)) {
+      showWarningAtSelectedCell(AndroidBundle.message("translations.editor.batch.outdated", commandName));
+    }
+  }
+
+  private void showWarningAtSelectedCell(@NotNull String message) {
+    JTable table = getScrollableTable();
+    int row = getSelectedRow();
+    int column = getSelectedColumn();
+    if (row >= 0 && column >= 0 && column < getFrozenColumnCount()) {
+      table = getFrozenTable();
+    }
+    // At the selected cell if it is visible, or else at the top of the visible part of the table.
+    Rectangle visible = table.getVisibleRect();
+    Point point = new Point((int)visible.getCenterX(), visible.y);
+    if (row >= 0 && column >= 0) {
+      Rectangle cell = table.getCellRect(row, table == getFrozenTable() ? column : column - getFrozenColumnCount(), false);
+      Point cellPoint = new Point((int)cell.getCenterX(), cell.y);
+      if (visible.contains(cellPoint)) {
+        point = cellPoint;
+      }
+    }
+    MessageType type = MessageType.WARNING;
+    JBPopupFactory.getInstance()
+      .createHtmlTextBalloonBuilder(message, type.getDefaultIcon(), type.getTitleForeground(), type.getPopupBackground(), null)
+      .setFadeoutTime(WARNING_FADEOUT_MILLIS)
+      .createBalloon()
+      .show(new RelativePoint(table, point), Balloon.Position.above);
+  }
+
+  private boolean isColumnValidPasteTarget(int viewColumn) {
+    return viewColumn >= 0
+      && viewColumn < getColumnCount()
+      && StringResourceTableModel.isStringValueColumn(convertColumnIndexToModel(viewColumn));
+  }
+
+  private static boolean isCellPasteable(@NotNull StringResourceTableModel model, int modelRow, int modelColumn) {
+    StringResourceKey key = model.getKey(modelRow);
+    return StringResourceTableModel.isStringValueColumn(modelColumn) && key.getDirectory() != null && !key.isFromDoNotTranslateFile();
+  }
+
+  /**
+   * Returns the text of {@code transferable} with {@code \n} line separators, as documents don't allow others (e.g. Windows
+   * {@code \r\n}).
+   */
+  @NotNull
+  private static String getTransferDataAsString(@NotNull Transferable transferable) {
+    try {
+      return StringUtil.convertLineSeparators((String)transferable.getTransferData(DataFlavor.stringFlavor));
+    }
+    catch (UnsupportedFlavorException | IOException exception) {
+      Logger.getInstance(StringResourceTable.class).warn(exception);
+      return "";
+    }
   }
 
   private class ThreeStateTableRowSorter<M extends TableModel> extends TableRowSorter<M> {

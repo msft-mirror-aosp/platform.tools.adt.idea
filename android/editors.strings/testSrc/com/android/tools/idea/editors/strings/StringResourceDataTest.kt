@@ -403,6 +403,7 @@ class StringResourceDataTest {
     val reloadedFrXml = findXmlFile("values-fr/strings.xml")
     assertThat(reloadedFrXml.isValid).isTrue()
     assertThat(data.getDefaultLocaleXml(fr)).isEqualTo(reloadedFrXml)
+    assertThat(data.getStringResource(newStringResourceKey("key2")).getTargetXmlFile(fr)).isEqualTo(reloadedFrXml)
 
     // Adding the first zh translation makes values-zh/strings.xml the single file for zh:
     val key1 = newStringResourceKey("key1")
@@ -446,6 +447,27 @@ class StringResourceDataTest {
     // Deleting the translation through one of the resources leaves zh without any files:
     assertThat(putTranslation(data.getStringResource(key1Keys.single { !it.isFromDoNotTranslateFile }), zh, "")).isTrue()
     assertThat(data.getDefaultLocaleXml(zh)).isNull()
+  }
+
+  @Test
+  fun getTargetXmlFile_resolvesExistingAndFallbackFiles() {
+    val fr = Locale.create("fr")
+    val hi = Locale.create("hi")
+    val zh = Locale.create("zh")
+
+    val key1Resource = data.getStringResource(newStringResourceKey("key1"))
+    val key4Resource = data.getStringResource(newStringResourceKey("key4"))
+    val doNotTranslate1Resource = data.getStringResource(data.keys.single { it.name == "donottranslate_key1" })
+    val dynamicResource = data.getStringResource(StringResourceKey("dynamic_key1"))
+
+    assertThat(key1Resource.getTargetXmlFile(null)).isEqualTo(findXmlFile("values/strings.xml"))
+    assertThat(key4Resource.getTargetXmlFile(null)).isEqualTo(findXmlFile("values/strings.xml"))
+    assertThat(doNotTranslate1Resource.getTargetXmlFile(hi)).isEqualTo(findXmlFile("values-hi/donottranslate.xml"))
+    assertThat(key1Resource.getTargetXmlFile(fr)).isEqualTo(findXmlFile("values-fr/strings.xml"))
+    assertThat(key1Resource.getTargetXmlFile(hi)).isEqualTo(findXmlFile("values-hi/strings.xml"))
+    assertThat(key1Resource.getTargetXmlFile(zh)).isNull()
+    assertThat(dynamicResource.getTargetXmlFile(null)).isNull()
+    assertThat(dynamicResource.getTargetXmlFile(fr)).isNull()
   }
 
   private fun findXmlFile(relativePath: String): XmlFile {

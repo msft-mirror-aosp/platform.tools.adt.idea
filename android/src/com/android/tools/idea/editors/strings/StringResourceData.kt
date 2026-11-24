@@ -181,7 +181,20 @@ private constructor(
     if (isConstructed) ThreadingAssertions.assertEventDispatchThread()
   }
 
-  private fun findDefaultLocaleXml(files: Collection<VirtualFile>): XmlFile? = runReadAction {
+  /**
+   * Returns the number of items in each file of [locale]. For the planning of `BatchCellEdit`, which updates the copy. EDT only:
+   * [localeFileItems] is not thread-safe.
+   */
+  internal fun copyLocaleFileCounts(locale: Locale): MutableMap<VirtualFile, Int> {
+    ThreadingAssertions.assertEventDispatchThread()
+    return localeFileItems[locale]?.filterKeys { it.isValid }?.mapValuesTo(mutableMapOf()) { it.value.size } ?: mutableMapOf()
+  }
+
+  /**
+   * Returns the single valid file among [files], or null if there are none or several. For the planning of `BatchCellEdit`, which passes
+   * its simulated files from [copyLocaleFileCounts].
+   */
+  internal fun findDefaultLocaleXml(files: Collection<VirtualFile>): XmlFile? = runReadAction {
     if (project.isDisposed) return@runReadAction null
     val virtualFile = files.singleOrNull(VirtualFile::isValid) ?: return@runReadAction null
     PsiManager.getInstance(project).findFile(virtualFile) as? XmlFile

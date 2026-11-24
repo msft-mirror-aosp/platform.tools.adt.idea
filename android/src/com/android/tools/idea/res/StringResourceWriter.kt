@@ -26,7 +26,6 @@ import com.android.tools.idea.editors.strings.model.StringResourceKey
 import com.intellij.ide.util.DeleteHandler
 import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.application.runReadAction
-import com.intellij.openapi.command.CommandProcessor
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.diagnostic.thisLogger
@@ -34,6 +33,7 @@ import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiDocumentManager
+import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.XmlElementFactory
 import com.intellij.psi.xml.XmlFile
@@ -57,6 +57,14 @@ interface StringResourceWriter {
    * @return the string resource file for the default [Locale], or `null` if the directory or file could not be created
    */
   fun getStringResourceFile(project: Project, resourceDirectory: VirtualFile): XmlFile?
+
+  /**
+   * Returns the string resource file named [resourceFileName] for [locale]. If the values directory or the string resource file do not
+   * exist, this method will create those first.
+   *
+   * @return the string resource file, or `null` if the directory or file could not be created
+   */
+  fun getStringResourceFile(project: Project, resourceDirectory: VirtualFile, locale: Locale?, resourceFileName: String): XmlFile?
 
   /**
    * Adds a new resource string default with the given [value].
@@ -174,7 +182,12 @@ private object StringResourceWriterImpl : StringResourceWriter {
   override fun getStringResourceFile(project: Project, resourceDirectory: VirtualFile): XmlFile? =
     getStringResourceFile(project, resourceDirectory, locale = null, DEFAULT_STRING_RESOURCE_FILE_NAME)
 
-  private fun getStringResourceFile(project: Project, resourceDirectory: VirtualFile, locale: Locale?, resourceFileName: String): XmlFile? {
+  override fun getStringResourceFile(
+    project: Project,
+    resourceDirectory: VirtualFile,
+    locale: Locale?,
+    resourceFileName: String,
+  ): XmlFile? {
     val valuesDirectory = findOrCreateValuesDirectory(project, resourceDirectory, locale) ?: return null
     return findOrCreateStringResourceFile(project, valuesDirectory, resourceFileName)
   }
@@ -187,14 +200,14 @@ private object StringResourceWriterImpl : StringResourceWriter {
   private fun findOrCreateValuesDirectory(project: Project, resourceDirectory: VirtualFile, locale: Locale?): VirtualFile? {
     val config = FolderConfiguration()
     if (locale != null) config.localeQualifier = locale.qualifier
-    val psiManager = PsiManager.getInstance(project)
     val valuesDirectoryName = config.getFolderName(ResourceFolderType.VALUES)
+    val commandName = "Creating directory $valuesDirectoryName"
 
     return try {
       resourceDirectory.findChild(valuesDirectoryName)
-        ?: WriteCommandAction.writeCommandAction(project, psiManager.findFile(resourceDirectory))
-          .withName("Creating directory $valuesDirectoryName")
-          .compute<VirtualFile?, IOException> { resourceDirectory.createChildDirectory(this, valuesDirectoryName) }
+        ?: WriteCommandAction.writeCommandAction(project).withName(commandName).compute<VirtualFile?, IOException> {
+          resourceDirectory.createChildDirectory(this, valuesDirectoryName)
+        }
     } catch (e: IOException) {
       thisLogger().error("Could not create values directory", e)
       null
@@ -258,8 +271,8 @@ private object StringResourceWriterImpl : StringResourceWriter {
     insertBefore: StringResourceKey? = null,
   ): Boolean {
     var success = false
-    WriteCommandAction.writeCommandAction(project).withName("Add string resource ${key.name}").run<Nothing> {
-      val resources: XmlTag = xmlFile.rootTag ?: return@run
+    return runWriteCommandForFiles(project, listOf(xmlFile), "Add string resource ${key.name}") {
+      val resources: XmlTag = xmlFile.rootTag ?: return@runWriteCommandForFiles
       val resource: XmlTag =
         resources
           .createChildTag(SdkConstants.TAG_STRING, resources.namespace, escapeIfValid(value), /* enforceNamespacesDeep= */ false)
@@ -274,8 +287,7 @@ private object StringResourceWriterImpl : StringResourceWriter {
         resources.addBefore(resource, beforeTag)
       }
       success = true
-    }
-    return success
+    } && success
   }
 
   private fun add(
@@ -327,17 +339,21 @@ private object StringResourceWriterImpl : StringResourceWriter {
       val fileToTagMap = runReadAction { items.mapNotNull { getItemTag(project, it) }.groupBy { it.containingFile } }
       if (fileToTagMap.isEmpty()) return@compute true
 
-      WriteCommandAction.writeCommandAction(project, fileToTagMap.keys).withName("Deleting resources").withGlobalUndo().run<
-        IncorrectOperationException
-      > {
+      runWriteCommandForFiles(project, fileToTagMap.keys, "Deleting resources") {
+        val psiDocumentManager = PsiDocumentManager.getInstance(project)
         for ((psiFile, tagList) in fileToTagMap) {
-          val document = PsiDocumentManager.getInstance(project).getDocument(psiFile)
+          val document = psiDocumentManager.getDocument(psiFile)
           if (document == null) {
             // If the file is only in-memory (e.g. in tests) and has no associated Document,
             // fall back to standard PSI-based deletion and continue.
             tagList.forEach(XmlTag::delete)
             continue
           }
+
+          // Avoid "Document is locked by write PSI operations" errors if the caller made PSI
+          // edits earlier in the same write action, and ensure tag offsets are up to date
+          // before deleting directly from the Document.
+          psiDocumentManager.doPostponedOperationsAndUnblockDocument(document)
 
           // Deleting tags one-by-one using XmlTag.delete() triggers expensive formatting and
           // AST-rebuild operations on each call, leading to O(N^2) complexity and UI thread freezes.
@@ -350,10 +366,9 @@ private object StringResourceWriterImpl : StringResourceWriter {
           for (range in ranges) {
             document.deleteString(range.startOffset, range.endOffset)
           }
-          PsiDocumentManager.getInstance(project).commitDocument(document)
+          psiDocumentManager.commitDocument(document)
         }
       }
-      true
     }
 
   /**
@@ -368,12 +383,9 @@ private object StringResourceWriterImpl : StringResourceWriter {
       val fileToTagMap = runReadAction { mapNotNull { getItemTag(project, it) }.groupBy { it.containingFile } }
       if (fileToTagMap.isEmpty()) return@compute false
 
-      WriteCommandAction.writeCommandAction(project, fileToTagMap.keys).withName(operationName).run<IncorrectOperationException> {
-        CommandProcessor.getInstance().markCurrentCommandAsGlobal(project)
+      runWriteCommandForFiles(project, fileToTagMap.keys, operationName) {
         fileToTagMap.values.forEach { tagList -> tagList.forEach(modification) }
       }
-
-      true
     }
 
   override fun safeDelete(project: Project, items: Collection<ResourceItem>, successCallback: Runnable) {
@@ -428,14 +440,13 @@ private object StringResourceWriterImpl : StringResourceWriter {
       if (value.isEmpty()) return@compute delete(project, item)
       val (tag, containingFile, name) =
         runReadAction {
+          // Never an invalid tag, even after an earlier edit of the same file in a batch: PsiResourceItem.getTag() resolves a smart
+          // pointer, which is updated when the document is committed, and returns null if the tag is gone.
           val t = getItemTag(project, item) ?: return@runReadAction null
           Triple(t, t.containingFile, t.name)
         } ?: return@compute false
 
-      WriteCommandAction.writeCommandAction(project, containingFile).withName("Setting value of $name").run<IncorrectOperationException> {
-        // Makes the command global even if only one xml file is modified.
-        // That way, the Undo is always available from the translation editor.
-        CommandProcessor.getInstance().markCurrentCommandAsGlobal(project)
+      runWriteCommandForFiles(project, listOf(containingFile), "Setting value of $name") {
         // First remove the existing value of the tag (any text and possibly other XML nested
         // tags - like xliff:g).
         tag.value.children.forEach(XmlTagChild::delete)
@@ -449,8 +460,24 @@ private object StringResourceWriterImpl : StringResourceWriter {
         val text: XmlTag = XmlElementFactory.getInstance(project).createTagFromText("<string>$escapedXml</string>")
         text.value.children.forEach(tag::add)
       }
-      true
     }
+
+  private fun runWriteCommandForFiles(
+    project: Project,
+    files: Collection<PsiFile>,
+    commandName: String,
+    action: () -> Unit,
+  ): Boolean {
+    // Makes the command global even if only one XML file is modified so Undo is always
+    // available from the Translations Editor (which has no backing Document of its own).
+    return WriteCommandAction.writeCommandAction(project, files).withName(commandName).withGlobalUndo().compute<
+      Boolean,
+      IncorrectOperationException,
+    > {
+      action()
+      true
+    } ?: false
+  }
 
   /** Returns the escaped version of [xml] unless it is invalid XML, in which case just returns [xml] unmodified. */
   private fun escapeIfValid(xml: String) =

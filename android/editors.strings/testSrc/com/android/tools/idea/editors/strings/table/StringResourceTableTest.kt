@@ -16,10 +16,16 @@
 package com.android.tools.idea.editors.strings.table
 
 import com.android.ide.common.resources.Locale
+import com.android.ide.common.resources.ResourceItem
+import com.android.tools.idea.editors.strings.model.StringResourceKey
+import com.android.tools.idea.editors.strings.model.StringResourceRepository
 import com.android.tools.idea.editors.strings.table.filter.StringResourceTableColumnFilter
 import com.android.tools.idea.editors.strings.table.filter.StringResourceTableRowFilter
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.command.undo.UndoManager
+import com.intellij.testFramework.runInEdtAndWait
+import java.awt.datatransfer.StringSelection
 import kotlin.test.fail
 import org.junit.Before
 import org.junit.Rule
@@ -89,5 +95,33 @@ class StringResourceTableTest {
     // With no column filter, all columns should be included. Multiply by 2 to get past FIXED_COLUMN_COUNT
     // below which include _always_ returns true.
     (0 until StringResourceTableModel.FIXED_COLUMN_COUNT * 2).forEach { assertThat(stringResourceTable.includeColumn(it)).isTrue() }
+  }
+
+  @Test
+  fun paste_dynamicKeyWithoutDefaultItem_recordsNoUndoStep() {
+    val dynamicKey = StringResourceKey("dynamic_without_default")
+    val repository =
+      object : StringResourceRepository {
+        override fun getKeys(): List<StringResourceKey> = listOf(dynamicKey)
+
+        override fun getItems(key: StringResourceKey): List<ResourceItem> = emptyList()
+
+        override fun getDefaultValue(key: StringResourceKey): ResourceItem? = null
+
+        override fun getTranslation(key: StringResourceKey, locale: Locale): ResourceItem? = null
+
+        override fun invokeAfterPendingUpdatesFinish(key: StringResourceKey, callback: Runnable) = callback.run()
+
+        override fun getTranslatedLocales(): Set<Locale> = emptySet()
+
+        override suspend fun waitForUpdates(key: StringResourceKey) {}
+      }
+
+    runInEdtAndWait {
+      stringResourceTable.model = StringResourceTableModel(repository, projectRule.project)
+      stringResourceTable.selectCellAt(0, StringResourceTableModel.DEFAULT_VALUE_COLUMN)
+      stringResourceTable.paste(StringSelection("New default"))
+      assertThat(UndoManager.getInstance(projectRule.project).isUndoAvailable(null)).isFalse()
+    }
   }
 }

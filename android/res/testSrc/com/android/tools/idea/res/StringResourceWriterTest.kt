@@ -31,6 +31,8 @@ import com.android.tools.idea.testing.registerServiceInstance
 import com.google.common.truth.Truth.assertThat
 import com.intellij.BundleBase
 import com.intellij.ide.IdeBundle
+import com.intellij.openapi.command.undo.UndoManager
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
@@ -38,6 +40,7 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialog
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.WritingAccessProvider
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiManager
 import com.intellij.psi.xml.XmlFile
@@ -529,6 +532,46 @@ class StringResourceWriterTest {
     assertThat(stringResourceWriter.setItemText(project, getResourceItem(KEY2, FRENCH_LOCALE), "")).isTrue()
 
     assertThat(textExists(FRENCH_STRINGS_FILE, KEY2)).isFalse()
+  }
+
+  @Test
+  fun addTranslationToFile_recordsGlobalUndo() {
+    val undoManager = UndoManager.getInstance(project)
+    val virtualFile = resourceDirectory.findFileByRelativePath(FRENCH_STRINGS_FILE)!!
+    val xmlFile = PsiManager.getInstance(project).findFile(virtualFile) as XmlFile
+
+    assertThat(stringResourceWriter.addTranslationToFile(project, xmlFile, StringResourceKey(NEW_KEY, resourceDirectory), NEW_VALUE, null))
+      .isTrue()
+    assertThat(textExists(FRENCH_STRINGS_FILE, NEW_KEY)).isTrue()
+    assertThat(undoManager.isUndoAvailable(null)).isTrue()
+    assertThat(undoManager.getUndoActionNameAndDescription(null).first).contains("Add string resource $NEW_KEY")
+
+    undoManager.undo(null)
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    assertThat(textExists(FRENCH_STRINGS_FILE, NEW_KEY)).isFalse()
+  }
+
+  @Test
+  fun writeOperations_fileNotMadeWritable_returnFalseAndChangeNothing() {
+    val virtualFile = resourceDirectory.findFileByRelativePath(FRENCH_STRINGS_FILE)!!
+    WritingAccessProvider.EP.getPoint(project)
+      .registerExtension(
+        object : WritingAccessProvider() {
+          override fun requestWriting(files: Collection<VirtualFile>): Collection<VirtualFile> = files.filter { it == virtualFile }
+        },
+        projectRule.testRootDisposable,
+      )
+    val document = FileDocumentManager.getInstance().getDocument(virtualFile)!!
+    val textBefore = document.text
+    val item = getResourceItem(KEY2, FRENCH_LOCALE)
+    val xmlFile = PsiManager.getInstance(project).findFile(virtualFile) as XmlFile
+
+    assertThat(stringResourceWriter.setItemText(project, item, "Changed")).isFalse()
+    assertThat(stringResourceWriter.setAttribute(project, "my-attribute", "value", item)).isFalse()
+    assertThat(stringResourceWriter.delete(project, item)).isFalse()
+    assertThat(stringResourceWriter.addTranslationToFile(project, xmlFile, StringResourceKey(NEW_KEY, resourceDirectory), NEW_VALUE, null))
+      .isFalse()
+    assertThat(document.text).isEqualTo(textBefore)
   }
 
   private fun getResourceItem(name: String, locale: Locale): ResourceItem =

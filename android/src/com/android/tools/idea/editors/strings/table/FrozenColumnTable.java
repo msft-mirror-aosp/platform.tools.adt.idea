@@ -16,23 +16,19 @@
 package com.android.tools.idea.editors.strings.table;
 
 import com.google.common.annotations.VisibleForTesting;
-import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.ui.components.JBScrollPane;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Point;
 import java.awt.Rectangle;
-import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.Transferable;
-import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -263,7 +259,7 @@ public class FrozenColumnTable<M extends TableModel> {
     }
   }
 
-  private void fireSelectedCellChanged(boolean force) {
+  final void fireSelectedCellChanged(boolean force) {
     int selectedRow = getSelectedRow();
     int selectedColumn = getSelectedColumn();
 
@@ -687,48 +683,8 @@ public class FrozenColumnTable<M extends TableModel> {
     return false;
   }
 
-  final void paste(@NotNull Transferable transferable) {
-    if (!hasSelectedCell() || !transferable.isDataFlavorSupported(DataFlavor.stringFlavor)) {
-      return;
-    }
-
-    int row = getSelectedRow();
-    int rowCount = getRowCount();
-
-    int selectedColumn = getSelectedColumn();
-    int columnCount = getColumnCount();
-
-    List<List<String>> grid = GridPasteUtils.splitIntoGrid(getTransferDataAsString(transferable));
-
-    for (List<String> gridRow : grid) {
-      if (row >= rowCount) {
-        break;
-      }
-
-      int column = selectedColumn;
-
-      for (String gridCell : gridRow) {
-        if (column >= columnCount) {
-          break;
-        }
-
-        setValueAt(gridCell, row, column++);
-      }
-
-      row++;
-    }
-    fireSelectedCellChanged(/* force update even though the selected cell has not changed */ true);
-  }
-
-  @NotNull
-  private static String getTransferDataAsString(@NotNull Transferable transferable) {
-    try {
-      return (String)transferable.getTransferData(DataFlavor.stringFlavor);
-    }
-    catch (UnsupportedFlavorException | IOException exception) {
-      Logger.getInstance(FrozenColumnTable.class).warn(exception);
-      return "";
-    }
+  // Overridden together with isPastePossible() by subclasses that support pasting.
+  void paste(@NotNull Transferable transferable) {
   }
 
   final void createDefaultColumnsFromModel() {
@@ -832,17 +788,6 @@ public class FrozenColumnTable<M extends TableModel> {
     }
 
     return myScrollableTable.getValueAt(viewRowIndex, viewColumnIndex - count);
-  }
-
-  private void setValueAt(@NotNull Object value, int viewRowIndex, int viewColumnIndex) {
-    int count = myFrozenTable.getColumnCount();
-
-    if (viewColumnIndex < count) {
-      myFrozenTable.setValueAt(value, viewRowIndex, viewColumnIndex);
-      return;
-    }
-
-    myScrollableTable.setValueAt(value, viewRowIndex, viewColumnIndex - count);
   }
 
   public final boolean editCellAt(int viewRowIndex, int viewColumnIndex) {
