@@ -123,6 +123,7 @@ network.inspector.enable.network.interception=COMPLETE:2022
 network.inspector.grpc=COMPLETE:2023
 network.inspector.rule.variables=COMPLETE:2025
 network.inspector.static.timeline=COMPLETE:2023
+new.consent.dialog.enabled=PREVIEW
 npw.ai.glasses.template=COMPLETE:2026
 npw.emptycalapp.template=COMPLETE:2026
 npw.enable.version.catalog=COMPLETE:2023
