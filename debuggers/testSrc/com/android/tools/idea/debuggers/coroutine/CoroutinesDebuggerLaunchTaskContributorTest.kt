@@ -16,138 +16,206 @@
 package com.android.tools.idea.debuggers.coroutine
 
 import com.android.ddmlib.IDevice
+import com.android.flags.junit.FlagRule
 import com.android.sdklib.AndroidVersion
+import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.run.AndroidRunConfigurationBase
+import com.google.common.truth.Truth.assertThat
+import com.intellij.execution.Executor
 import com.intellij.execution.executors.DefaultDebugExecutor
 import com.intellij.execution.executors.DefaultRunExecutor
-import com.intellij.testFramework.LightPlatformTestCase
-import com.intellij.testFramework.registerServiceInstance
+import com.intellij.testFramework.DisposableRule
+import com.intellij.testFramework.ProjectRule
+import com.intellij.testFramework.RuleChain
+import com.intellij.testFramework.replaceService
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.JUnit4
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 
-class CoroutinesDebuggerLaunchTaskContributorTest : LightPlatformTestCase() {
+private const val EXPECTED_AM_START_OPTIONS = "--attach-agent /data/data/com.test.application/code_cache/coroutine_debugger_agent.so"
+private const val EXPECTED_AM_START_OPTIONS_WITH_CREATION_STACK_TRACES = "$EXPECTED_AM_START_OPTIONS=--enable-creation-stack-traces"
+
+@RunWith(JUnit4::class)
+class CoroutinesDebuggerLaunchTaskContributorTest {
+  private val projectRule = ProjectRule()
+  private val disposableRule = DisposableRule()
+  private val project
+    get() = projectRule.project
+
+  @get:Rule
+  val rule =
+    RuleChain(
+      projectRule,
+      disposableRule,
+      FlagRule(StudioFlags.COROUTINE_DEBUGGER_ENABLE, false),
+      FlagRule(StudioFlags.CREATION_STACK_TRACES_ENABLE, false),
+    )
 
   private val configuration = mock<AndroidRunConfigurationBase>()
+  private val contributor = CoroutineDebuggerLaunchTaskContributor()
+  private val device = mock<IDevice>()
 
-  override fun setUp() {
-    super.setUp()
+  @Before
+  fun setUp() {
     whenever(configuration.project).thenReturn(project)
+    whenever(device.version).thenReturn(AndroidVersion(AndroidVersion.VersionCodes.Q, 0))
   }
 
-  fun testNoAmOptionsIfFlagIsDisabled() {
-    val contributor = CoroutineDebuggerLaunchTaskContributor()
-    val device = mock<IDevice>()
-
-    runWithFlagState(false) {
-      val amStartOptions =
-        contributor.getAmStartOptions("com.test.application", configuration, device, DefaultRunExecutor.getRunExecutorInstance())
-      assertEmpty(amStartOptions)
-    }
-  }
-
-  fun testNoAmOptionsIfNotDebuggable() {
-    val contributor = CoroutineDebuggerLaunchTaskContributor()
-    val device = mock<IDevice>()
-
-    runWithFlagState(true) {
-      val amStartOptions =
-        contributor.getAmStartOptions("com.test.application", configuration, device, DefaultRunExecutor.getRunExecutorInstance())
-      assertEmpty(amStartOptions)
-    }
-  }
-
-  fun testNoAmOptionsIfSettingsNotEnabled() {
-    CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(false)
-    val contributor = CoroutineDebuggerLaunchTaskContributor()
-    val device = mock<IDevice>()
-
-    whenever(device.version).thenReturn(AndroidVersion(AndroidVersion.VersionCodes.Q))
-
-    runWithFlagState(true) {
-      val amStartOptions =
-        contributor.getAmStartOptions("com.test.application", configuration, device, DefaultDebugExecutor.getDebugExecutorInstance())
-      assertEquals("", amStartOptions)
-    }
-
+  @After
+  fun tearDown() {
     CoroutineDebuggerSettings.reset()
   }
 
+  @Test
+  fun testNoAmOptionsIfFlagsDisabled() {
+    CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(true)
+    CoroutineDebuggerSettings.setCreationStackTracesEnabled(true)
+
+    assertThat(getAmStartOptions()).isEmpty()
+  }
+
+  @Test
+  fun testNoAmOptionsWithDefaultSettings() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+
+    assertThat(getAmStartOptions()).isEmpty()
+  }
+
+  @Test
+  fun testNoAmOptionsIfNotDebuggable() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(true)
+
+    assertThat(getAmStartOptions(DefaultRunExecutor.getRunExecutorInstance())).isEmpty()
+  }
+
+  @Test
+  fun testNoAmOptionsIfNotDebuggable_creationStackTraces() {
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCreationStackTracesEnabled(true)
+
+    assertThat(getAmStartOptions(DefaultRunExecutor.getRunExecutorInstance())).isEmpty()
+  }
+
+  @Test
   fun testNoAmOptionsOnAPI28AndLower() {
-    val contributor = CoroutineDebuggerLaunchTaskContributor()
-    val device = mock<IDevice>()
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(true)
+    CoroutineDebuggerSettings.setCreationStackTracesEnabled(true)
 
-    whenever(device.version).thenReturn(AndroidVersion(AndroidVersion.VersionCodes.P))
+    for (api in
+      listOf(AndroidVersion.VersionCodes.P, AndroidVersion.VersionCodes.O, AndroidVersion.VersionCodes.N, AndroidVersion.VersionCodes.M)) {
+      whenever(device.version).thenReturn(AndroidVersion(api, 0))
 
-    runWithFlagState(true) {
-      val amStartOptions =
-        contributor.getAmStartOptions("com.test.application", configuration, device, DefaultDebugExecutor.getDebugExecutorInstance())
-      assertEquals("", amStartOptions)
-    }
-
-    whenever(device.version).thenReturn(AndroidVersion(AndroidVersion.VersionCodes.O))
-
-    runWithFlagState(true) {
-      val amStartOptions =
-        contributor.getAmStartOptions("com.test.application", configuration, device, DefaultDebugExecutor.getDebugExecutorInstance())
-      assertEquals("", amStartOptions)
-    }
-
-    whenever(device.version).thenReturn(AndroidVersion(AndroidVersion.VersionCodes.N))
-
-    runWithFlagState(true) {
-      val amStartOptions =
-        contributor.getAmStartOptions("com.test.application", configuration, device, DefaultDebugExecutor.getDebugExecutorInstance())
-      assertEquals("", amStartOptions)
-    }
-
-    whenever(device.version).thenReturn(AndroidVersion(AndroidVersion.VersionCodes.M))
-
-    runWithFlagState(true) {
-      val amStartOptions =
-        contributor.getAmStartOptions("com.test.application", configuration, device, DefaultDebugExecutor.getDebugExecutorInstance())
-      assertEquals("", amStartOptions)
+      assertThat(getAmStartOptions()).isEmpty()
     }
   }
 
-  fun testAmOptionsIsCorrect() {
-    val contributor = CoroutineDebuggerLaunchTaskContributor()
-    val device = mock<IDevice>()
+  @Test
+  fun testAmOptions_coroutineDebuggerEnabled() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
     CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(true)
 
-    whenever(device.version).thenReturn(AndroidVersion(AndroidVersion.VersionCodes.Q))
-
-    runWithFlagState(true) {
-      val amStartOptions =
-        contributor.getAmStartOptions("com.test.application", configuration, device, DefaultDebugExecutor.getDebugExecutorInstance())
-      assertEquals("--attach-agent /data/data/com.test.application/code_cache/coroutine_debugger_agent.so", amStartOptions)
-    }
+    assertThat(getAmStartOptions()).isEqualTo(EXPECTED_AM_START_OPTIONS)
   }
 
-  fun testLaunchEventIsTracked() {
+  @Test
+  fun testAmOptions_coroutineDebuggerEnabled_creationStackTracesFlagDisabled() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(true)
+    CoroutineDebuggerSettings.setCreationStackTracesEnabled(true)
+
+    assertThat(getAmStartOptions()).isEqualTo(EXPECTED_AM_START_OPTIONS)
+  }
+
+  @Test
+  fun testAmOptions_coroutineDebuggerEnabled_creationStackTracesDisabledInSettings() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(true)
+
+    assertThat(getAmStartOptions()).isEqualTo(EXPECTED_AM_START_OPTIONS)
+  }
+
+  @Test
+  fun testAmOptions_creationStackTracesEnabled() {
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCreationStackTracesEnabled(true)
+
+    assertThat(getAmStartOptions()).isEqualTo(EXPECTED_AM_START_OPTIONS_WITH_CREATION_STACK_TRACES)
+  }
+
+  @Test
+  fun testAmOptions_creationStackTracesEnabled_coroutineDebuggerDisabledInSettings() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCreationStackTracesEnabled(true)
+
+    assertThat(getAmStartOptions()).isEqualTo(EXPECTED_AM_START_OPTIONS_WITH_CREATION_STACK_TRACES)
+  }
+
+  @Test
+  fun testAmOptions_creationStackTracesEnabled_coroutineDebuggerFlagDisabled() {
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(true)
+    CoroutineDebuggerSettings.setCreationStackTracesEnabled(true)
+
+    assertThat(getAmStartOptions()).isEqualTo(EXPECTED_AM_START_OPTIONS_WITH_CREATION_STACK_TRACES)
+  }
+
+  @Test
+  fun testAmOptions_bothFeaturesEnabled() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(true)
+    CoroutineDebuggerSettings.setCreationStackTracesEnabled(true)
+
+    assertThat(getAmStartOptions()).isEqualTo(EXPECTED_AM_START_OPTIONS_WITH_CREATION_STACK_TRACES)
+  }
+
+  @Test
+  fun testLaunchEventIsTracked_defaultSettings() {
     val fakeTracker = FakeCoroutineDebuggerAnalyticsTracker()
-    project.registerServiceInstance(CoroutineDebuggerAnalyticsTracker::class.java, fakeTracker)
+    project.replaceService(CoroutineDebuggerAnalyticsTracker::class.java, fakeTracker, disposableRule.disposable)
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
 
-    val contributor = CoroutineDebuggerLaunchTaskContributor()
-    val device = mock<IDevice>()
+    assertThat(getAmStartOptions()).isEmpty()
 
-    whenever(device.version).thenReturn(AndroidVersion(AndroidVersion.VersionCodes.Q))
+    assertThat(fakeTracker.trackLaunchEventCalled).isTrue()
+    assertThat(fakeTracker.launchEventIsDisabledInSettings).isTrue()
+  }
 
+  @Test
+  fun testLaunchEventIsTracked_enabledInSettings() {
+    val fakeTracker = FakeCoroutineDebuggerAnalyticsTracker()
+    project.replaceService(CoroutineDebuggerAnalyticsTracker::class.java, fakeTracker, disposableRule.disposable)
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
     CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(true)
 
-    runWithFlagState(true) {
-      contributor.getAmStartOptions("com.test.application", configuration, device, DefaultDebugExecutor.getDebugExecutorInstance())
+    assertThat(getAmStartOptions()).isNotEmpty()
 
-      assertTrue(fakeTracker.trackLaunchEventCalled)
-      assertFalse(fakeTracker.launchEventIsDisabledInSettings)
-    }
-
-    fakeTracker.reset()
-    CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(false)
-    runWithFlagState(true) {
-      contributor.getAmStartOptions("com.test.application", configuration, device, DefaultDebugExecutor.getDebugExecutorInstance())
-
-      assertTrue(fakeTracker.trackLaunchEventCalled)
-      assertTrue(fakeTracker.launchEventIsDisabledInSettings)
-    }
+    assertThat(fakeTracker.trackLaunchEventCalled).isTrue()
+    assertThat(fakeTracker.launchEventIsDisabledInSettings).isFalse()
   }
+
+  @Test
+  fun testLaunchEventIsNotTracked_creationStackTracesOnly() {
+    val fakeTracker = FakeCoroutineDebuggerAnalyticsTracker()
+    project.replaceService(CoroutineDebuggerAnalyticsTracker::class.java, fakeTracker, disposableRule.disposable)
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCreationStackTracesEnabled(true)
+
+    assertThat(getAmStartOptions()).isNotEmpty()
+    assertThat(fakeTracker.trackLaunchEventCalled).isFalse()
+  }
+
+  private fun getAmStartOptions(executor: Executor = DefaultDebugExecutor.getDebugExecutorInstance()) =
+    contributor.getAmStartOptions("com.test.application", configuration, device, executor)
 }

@@ -19,6 +19,17 @@ iml_module(
                 "ci:perfgate-win",
             ],
         },
+        "Benchmark2000MemoryIsolatedProjects": {
+            "test_filter": "com.android.tools.idea.gradle.project.sync.memory.Benchmark2000IsolatedProjectsMemoryTest",
+            "exec_properties": LARGE_MACHINE,
+            "additional_jvm_args": ["-Xmx6g"],
+            "tags": [
+                "noci:studio-win",
+                "noci:studio-linux",
+                "ci:perfgate-linux",
+                "ci:perfgate-win",
+            ],
+        },
         # Named to match the --runs_per_test regex for Benchmark2000Cpu in perfgate_linux.sh / perfgate_win.cmd.
         "Benchmark2000CpuKotlinMultiplatform": {
             "test_filter": "com.android.tools.idea.gradle.project.sync.cpu.Benchmark2000KotlinMultiplatformCpuTest",
@@ -42,6 +53,16 @@ iml_module(
                 "ci:perfgate-linux",
                 "ci:perfgate-win",
                 "perfgate-release",
+            ],
+        },
+        "Benchmark2000CpuPhasedSyncOffLargeMachine": {
+            "test_filter": "com.android.tools.idea.gradle.project.sync.cpu.Benchmark2000CpuPhasedSyncOffLargeMachineTest",
+            "exec_properties": LARGE_MACHINE,
+            "additional_jvm_args": ["-Xmx6g"],
+            "tags": [
+                "noci:studio-win",
+                "noci:studio-linux",
+                "ci:perfgate-linux",
             ],
         },
         # Named to match the --runs_per_test regex for Benchmark2000Cpu in perfgate_linux.sh / perfgate_win.cmd.
@@ -184,6 +205,10 @@ iml_module(
             ],
         },
         # Presubmit tests
+        "MeasurementPluginHeapPeakTest": {
+            "test_filter": "com.android.tools.idea.gradle.project.sync.memory.MeasurementPluginHeapPeakTest",
+            "timeout": "short",
+        },
         "SyncBenchmarkVersionTest": {
             "test_filter": "com.android.tools.idea.gradle.project.sync.SyncBenchmarkVersionTest",
             "timeout": "long",

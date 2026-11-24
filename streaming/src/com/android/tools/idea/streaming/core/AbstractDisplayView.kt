@@ -15,12 +15,12 @@
  */
 package com.android.tools.idea.streaming.core
 
+import com.android.annotations.concurrency.UiThread
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.tools.adtui.common.primaryPanelBackground
 import com.android.tools.adtui.ui.NotificationHolderPanel
 import com.android.tools.adtui.util.rotatedByQuadrants
 import com.android.tools.adtui.util.scaled
-import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.streaming.actions.HardwareInputStateStorage
 import com.android.tools.idea.streaming.actions.StreamingHardwareInputAction
@@ -40,6 +40,7 @@ import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.JBPanel
 import com.intellij.util.containers.ContainerUtil
 import com.intellij.util.ui.JBUI
+import java.awt.AWTEvent
 import java.awt.Color
 import java.awt.Component
 import java.awt.Dimension
@@ -54,9 +55,13 @@ import java.awt.Point
 import java.awt.RadialGradientPaint
 import java.awt.Rectangle
 import java.awt.RenderingHints
+import java.awt.Toolkit
+import java.awt.Window
+import java.awt.event.AWTEventListener
 import java.awt.event.ActionEvent
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
+import java.awt.event.InputEvent
 import java.awt.event.InputEvent.ALT_DOWN_MASK
 import java.awt.event.InputEvent.ALT_GRAPH_DOWN_MASK
 import java.awt.event.InputEvent.BUTTON1_DOWN_MASK
@@ -79,6 +84,7 @@ import java.awt.event.KeyEvent.VK_TAB
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
+import java.awt.event.WindowEvent
 import java.awt.font.TextHitInfo
 import java.awt.geom.Area
 import java.awt.im.InputMethodRequests
@@ -94,7 +100,7 @@ import javax.swing.SwingUtilities
 import javax.swing.event.HyperlinkListener
 import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
+import org.jetbrains.annotations.MustBeInvokedByOverriders
 
 /**
  * Common base class for [com.android.tools.idea.streaming.emulator.EmulatorView] and [com.android.tools.idea.streaming.device.DeviceView].
@@ -116,7 +122,13 @@ internal abstract class AbstractDisplayView(
   /** ID of the device shown in the view. */
   abstract val deviceId: StreamingDeviceId
   override var projectionRectangle: Rectangle? = null
-    protected set
+    protected set(value) {
+      if (field != value) {
+        val oldValue = field
+        field = value
+        firePropertyChange(PROJECTION_RECTANGLE_PROPERTY, oldValue, value)
+      }
+    }
 
   /** The difference between [displayOrientationQuadrants] and the orientation according to the internal Android data structures. */
   override var displayOrientationCorrectionQuadrants: Int = 0
@@ -146,15 +158,67 @@ internal abstract class AbstractDisplayView(
 
   protected val deviceInputListenerManager = project.service<DeviceInputListenerManager>()
 
+  override val isPannable: Boolean
+    get() = deviceType != DeviceType.XR_HEADSET && super.isPannable
+
+  @Volatile
+  public final override var isDisposed: Boolean = false
+    private set
+
+  /** Last observed modifier state. */
+  protected var lastModifiers: Int = 0
+
+  private val awtEventListener = AWTEventListener { event ->
+    if (isDisposed) {
+      return@AWTEventListener
+    }
+    when (event) {
+      is InputEvent -> {
+        val eventWindow = (event.component ?: event.source as? Component)?.let { it as? Window ?: SwingUtilities.getWindowAncestor(it) }
+        val myWindow = SwingUtilities.getWindowAncestor(this)
+        val newModifiers =
+          if (eventWindow != null && myWindow != null && eventWindow !== myWindow) {
+            lastModifiers and event.modifiersEx
+          } else {
+            event.modifiersEx
+          }
+        val prevModifiers = lastModifiers
+        lastModifiers = newModifiers
+        if (event is MouseEvent && event !is MouseWheelEvent) {
+          endPanningIfButtonsReleased(newModifiers)
+        }
+        if (event.source !== this && ((prevModifiers xor newModifiers) and KEY_MODIFIERS_MASK) != 0) {
+          onExternalModifiersChanged()
+        }
+      }
+      is WindowEvent -> {
+        if (event.id == WindowEvent.WINDOW_DEACTIVATED && event.window === SwingUtilities.getWindowAncestor(this)) {
+          lastModifiers = 0
+          endPanning()
+          onExternalModifiersChanged()
+        }
+      }
+    }
+  }
+
   init {
     background = primaryPanelBackground
     addToCenter(disconnectedStatePanel)
     initializeFocusHandling()
+    Toolkit.getDefaultToolkit()
+      .addAWTEventListener(
+        awtEventListener,
+        AWTEvent.KEY_EVENT_MASK or
+          AWTEvent.MOUSE_EVENT_MASK or
+          AWTEvent.MOUSE_MOTION_EVENT_MASK or
+          AWTEvent.MOUSE_WHEEL_EVENT_MASK or
+          AWTEvent.WINDOW_EVENT_MASK,
+      )
     addInputMethodListener(MyInputMethodListener())
     addMouseListener(
       object : MouseAdapter() {
         override fun mouseClicked(event: MouseEvent) {
-          if (event.clickCount == 2 && event.button == MouseEvent.BUTTON1) {
+          if (event.clickCount == 2 && event.button == MouseEvent.BUTTON1 && !isPanning) {
             event.consume()
             handleDoubleClick(event)
           }
@@ -168,6 +232,16 @@ internal abstract class AbstractDisplayView(
 
   override fun getInputMethodRequests(): InputMethodRequests? = inputMethodRequests
 
+  @MustBeInvokedByOverriders
+  override fun dispose() {
+    isDisposed = true
+    isPanning = false
+    panOverlay = null
+    Toolkit.getDefaultToolkit().removeAWTEventListener(awtEventListener)
+  }
+
+  protected open fun onExternalModifiersChanged() {}
+
   private fun initializeFocusHandling() {
     isFocusable = true // Must be focusable to receive keyboard events.
     setFocusTraversalKeys(KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS, emptySet())
@@ -176,10 +250,15 @@ internal abstract class AbstractDisplayView(
       object : FocusAdapter() {
         override fun focusLost(event: FocusEvent) {
           hardwareInput.resetMetaKeys()
+          lastModifiers = 0
+          endPanning()
+          onFocusLost()
         }
       }
     )
   }
+
+  protected open fun onFocusLost() {}
 
   protected fun drawMultiTouchFeedback(graphics: Graphics2D, displayRectangle: Rectangle, dragging: Boolean) {
     val mouseLocation = MouseInfo.getPointerInfo().location
@@ -363,8 +442,10 @@ internal abstract class AbstractDisplayView(
     }
   }
 
+  override fun handlePanPopup(event: MouseEvent): Boolean = handlePopup(event, insideDisplay = false)
+
   protected fun handlePopup(event: MouseEvent, insideDisplay: Boolean): Boolean {
-    if (!event.isPopupTrigger || insideDisplay && (isHardwareInputEnabled() || rightClicksAreSentToDevice)) {
+    if (!event.isPopupTrigger || insideDisplay && !isPanning && (isHardwareInputEnabled() || rightClicksAreSentToDevice)) {
       return false
     }
     val handler = contextMenuHandler ?: return false
@@ -462,13 +543,14 @@ internal abstract class AbstractDisplayView(
   }
 
   /** Attempts to restore a lost device connection. */
-  protected inner class Reconnector(val reconnectLabel: String, private val progressMessage: String, val reconnect: suspend () -> Unit) {
+  protected inner class Reconnector(val reconnectLabel: String, private val progressMessage: String, val reconnect: () -> Unit) {
 
     /** Starts the reconnection attempt. */
+    @UiThread
     fun start() {
       hideDisconnectedStateMessage()
       showLongRunningOperationIndicator(progressMessage)
-      createCoroutineScope().launch { reconnect() }
+      reconnect()
     }
   }
 
@@ -643,3 +725,6 @@ internal fun buttonToMask(button: Int): Int {
 }
 
 internal const val BUTTON_MASK = BUTTON1_DOWN_MASK or BUTTON2_DOWN_MASK or BUTTON3_DOWN_MASK
+internal const val PROJECTION_RECTANGLE_PROPERTY = "projectionRectangle"
+
+private const val KEY_MODIFIERS_MASK = SHIFT_DOWN_MASK or CTRL_DOWN_MASK or META_DOWN_MASK or ALT_DOWN_MASK or ALT_GRAPH_DOWN_MASK

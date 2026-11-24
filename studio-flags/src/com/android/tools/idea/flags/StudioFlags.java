@@ -360,10 +360,6 @@ public final class StudioFlags {
     "When set to DELTA, shows the power rails in a delta view and battery counters in their raw view (cumulative counters).",
     PowerProfilerDisplayMode.DELTA);
 
-  public static final Flag<Boolean> PROFILER_TASK_BASED_UX = new BooleanFlag(
-    PROFILER, "task.based.ux", "Task-based UX",
-    "Enables a simpler profilers UX, with tabs for specific tasks which an app developer usually performs (e.g. Reduce jank)");
-
   public static final Flag<Boolean> PROFILER_LEAKCANARY = new BooleanFlag(
     PROFILER, "leakcanary", "LeakCanary",
     "Enables the integration of leakCanary and display of leaks");
@@ -439,6 +435,11 @@ public final class StudioFlags {
   public static final Flag<Boolean> PROFILER_DEOBFUSCATION_FOR_NATIVE_ALLOCATIONS = new BooleanFlag(
     PROFILER, "deobfuscation.for.native.allocations", "Symbolization/Deobfuscation for Native Allocations",
     "Enable symbolization and deobfuscation for native allocations captures");
+
+  public static final Flag<Boolean> PROFILER_DEOBFUSCATION_FOR_HEAP_DUMPS = new BooleanFlag(
+    PROFILER, "deobfuscation.for.heap.dumps", "Deobfuscation for Heap Dumps",
+    "Enable R8 deobfuscation for Perfetto heap dumps of apps deployed by Android Studio. " +
+    "Requires profiler.perfetto.heap.dump to be on to take effect");
 
   public static final Flag<Boolean> PROFILER_PERFETTO_HEAP_DUMP = new BooleanFlag(
     PROFILER, "perfetto.heap.dump", "Perfetto heap dumps",
@@ -714,6 +715,12 @@ public final class StudioFlags {
     "coroutine.debugger.enable",
     "Enable Coroutine Debugger",
     "Enables the Coroutine Debugger, that shows up as a panel in the debugger when debugging an app that uses coroutines");
+
+  public static final Flag<Boolean> CREATION_STACK_TRACES_ENABLE = new BooleanFlag(
+    RUNDEBUG,
+    "creation.stack.traces.enable",
+    "Enable Creation Stack Traces",
+    "Enables the coroutines creation stack traces");
 
   public static final Flag<Boolean> DDMLIB_ABB_EXEC_INSTALL_ENABLE = new BooleanFlag(
     RUNDEBUG,
@@ -1327,6 +1334,9 @@ public final class StudioFlags {
   public static final Flag<Boolean> EMBEDDED_EMULATOR_VIDEO_ENVIRONMENT = new BooleanFlag(
     EMBEDDED_EMULATOR, "video.environment", "Enable Video Environment",
     "Enables video (.mp4, .webm) support for AI Glasses environments");
+  public static final Flag<Boolean> EMBEDDED_EMULATOR_360_VIDEO_ENVIRONMENT = new BooleanFlag(
+    EMBEDDED_EMULATOR, "360.video.environment", "Enable 360 Video Environment",
+    "Enables 360 video (.mp4, .webm) support for AI Glasses environments");
   public static final Flag<Boolean> EMBEDDED_EMULATOR_DISPLAY_OFF_INDICATOR = new BooleanFlag(
     EMBEDDED_EMULATOR, "display.off.indicator", "Enable Display Off Indicator",
     "Enables displaying \"Display off\" indicator for AI Glasses when display is turned off");
@@ -2332,6 +2342,11 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "acp.client.enabled",
                     "Enable Agent Context Protocol (ACP) Support",
                     "Allows using ACP-compatible agent harnesses");
+
+  public static final Flag<Boolean> STUDIOBOT_ACP_AGENTS_EDITOR_TAB_ENABLED =
+    new BooleanFlag(STUDIOBOT, "acp.agents.editor.tab.enabled",
+                    "Manage ACP agents in an editor tab",
+                    "When enabled, ACP agents are browsed, installed and configured in an \"Agents\" editor tab instead of the Settings page.");
 
   public static final Flag<Boolean> STUDIOBOT_ACP_CODEX_OVERRIDE_DISABLED =
     new BooleanFlag(STUDIOBOT, "acp.codex.override.disabled",

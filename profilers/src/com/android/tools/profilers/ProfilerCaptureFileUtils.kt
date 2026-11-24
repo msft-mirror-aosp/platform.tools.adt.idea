@@ -18,6 +18,7 @@ package com.android.tools.profilers
 import com.android.tools.idea.protobuf.ByteString
 import com.android.tools.profiler.proto.Common
 import com.android.tools.profiler.proto.ProfilerTaskMetadataProto
+import com.android.tools.profiler.proto.Trace
 import com.android.tools.profiler.proto.Transport
 import com.android.tools.profilers.cpu.CpuCaptureParserUtil
 import com.android.tools.profilers.cpu.TraceMerger
@@ -26,59 +27,154 @@ import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType
 import com.android.tools.profilers.sessions.SessionsManager
 import com.android.tools.profilers.tasks.ProfilerTaskType
 import com.android.tools.profilers.utils.ProfilerHashUtils
+import com.google.common.annotations.VisibleForTesting
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.util.io.FileUtil
 import java.io.File
 import java.io.IOException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 object ProfilerCaptureFileUtils {
+  /** Extension of the files that CPU recordings (System Trace, Java/Kotlin Method Recording and Callstack Sample) are saved to. */
+  private const val CPU_RECORDING_EXTENSION = "trace"
+
+  /** Format of the times in recording file names, e.g. `20261116T141553`. */
+  private val FILE_NAME_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss", Locale.ROOT)
+
+  /** Longest time between the start of a session and a capture in it that is trusted when working out when the capture started. */
+  private val MAX_CAPTURE_OFFSET_MS = TimeUnit.DAYS.toMillis(1)
+
   /**
-   * Renames a temporary capture file to an identifiable file within the system's temporary directory.
-   *
-   * This is used when a capture is created and needs to be saved with a specific name so it can be easily identified and opened by the
-   * editor.
+   * Moves a temporary capture file to [targetFile], creating its folder if needed, so it can be easily identified and opened by the editor.
    *
    * @param captureFile the source temporary file
-   * @param targetFileName the desired name for the file
-   * @return the renamed [File] if successful, or null otherwise
+   * @param targetFile where to move it. If a non-empty file is already there, it's returned as is.
+   * @return the moved [File] if successful, or null otherwise
    */
   @JvmStatic
-  fun renameToTargetFile(captureFile: File, targetFileName: String): File? {
+  fun renameToTargetFile(captureFile: File, targetFile: File): File? {
     if (!captureFile.exists() || captureFile.length() == 0L) {
       return null
     }
 
-    // Use the system temp directory as the destination folder for the permanent file.
-    val outputDir = File(FileUtil.getTempDirectory())
-    val traceFile = File(outputDir, targetFileName)
-
-    if (captureFile.absolutePath == traceFile.absolutePath) {
-      return traceFile
+    if (captureFile.absolutePath == targetFile.absolutePath) {
+      return targetFile
     }
 
-    if (traceFile.exists() && traceFile.length() > 0L) {
-      return traceFile
+    if (targetFile.exists() && targetFile.length() > 0L) {
+      return targetFile
     }
 
-    if (traceFile.exists()) {
-      traceFile.delete()
+    if (targetFile.exists()) {
+      targetFile.delete()
     }
 
-    // Try to rename the capture file to the target file.
-    if (captureFile.renameTo(traceFile)) {
-      return traceFile
+    // Try to rename the capture file to the target file, and don't leave behind a folder created for it if that fails.
+    val folder = targetFile.parentFile
+    val createdFolder = folder?.mkdirs() == true
+    if (captureFile.renameTo(targetFile)) {
+      return targetFile
+    }
+    if (createdFolder) {
+      folder?.delete()
     }
     return null
   }
 
+  /**
+   * Returns the task part of recording file names: a short form of the task's name in the Home tab V2, e.g. `heap-dump` for a Heap Dump and
+   * `method-trace` for a Java/Kotlin Method Recording.
+   */
+  private fun getTaskFileNamePrefix(taskType: ProfilerTaskType): String =
+    when (taskType) {
+      ProfilerTaskType.SYSTEM_TRACE -> "system-trace"
+      ProfilerTaskType.LIVE_VIEW -> "live-telemetry"
+      ProfilerTaskType.JAVA_KOTLIN_METHOD_RECORDING -> "method-trace"
+      ProfilerTaskType.CALLSTACK_SAMPLE -> "stack-sampling"
+      ProfilerTaskType.HEAP_DUMP -> "heap-dump"
+      ProfilerTaskType.LEAKCANARY -> "leakcanary"
+      ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS -> "jk-allocations"
+      ProfilerTaskType.NATIVE_ALLOCATIONS -> "native-allocations"
+      ProfilerTaskType.UNSPECIFIED -> "recording"
+    }
+
+  /** Formats [epochMs] as a local time for file names, e.g. `20261116T141553`. */
+  private fun formatFileNameTime(epochMs: Long): String =
+    FILE_NAME_TIME_FORMATTER.format(Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()))
+
+  /**
+   * Returns the name of the file that a recording of [taskType], which started at [recordingStartEpochMs], is saved to so it can open in
+   * the editor. For example, `heap-dump-20261116T141553.hprof`.
+   */
+  @VisibleForTesting
+  internal fun getRecordingFileName(taskType: ProfilerTaskType, recordingStartEpochMs: Long, extension: String): String =
+    "${getTaskFileNamePrefix(taskType)}-${formatFileNameTime(recordingStartEpochMs)}.$extension"
+
+  /**
+   * Returns the file that a capture of [taskType] in [session] is saved to so it can open in the editor, e.g.
+   * `capture_123456789/heap-dump-20261116T141553.hprof` in the temp directory. Each capture gets its own folder, so captures of the same
+   * task that start in the same second don't share a file, and the file's name, which the editor tab and Past Recordings show, stays
+   * readable.
+   *
+   * @param captureStartNs when the capture started, in the device time of [session]
+   * @param captureId the ID of the capture's file in the transport pipeline, which names its folder: the trace ID of a CPU recording, or
+   *   the start time of a memory recording
+   */
   @JvmStatic
-  fun getTraceFile(traceId: Long): File {
-    return File(FileUtil.getTempDirectory(), "capture_$traceId.trace")
+  fun getRecordingFile(
+    session: Common.Session,
+    sessionMetaData: Common.SessionMetaData?,
+    taskType: ProfilerTaskType,
+    captureStartNs: Long,
+    extension: String,
+    captureId: Long,
+  ): File {
+    val fileName = getRecordingFileName(taskType, getRecordingStartEpochMs(session, sessionMetaData, captureStartNs), extension)
+    return File(File(FileUtil.getTempDirectory(), "capture_$captureId"), fileName)
   }
 
+  /**
+   * Returns the file that the CPU recording described by [traceInfo], a System Trace, Java/Kotlin Method Recording or Callstack Sample, is
+   * saved to so it can open in the editor, in a folder named after its trace ID. For example,
+   * `capture_123456789/system-trace-20261116T141553.trace`.
+   */
   @JvmStatic
-  fun getCaptureFile(traceFileName: String): File {
-    return File(FileUtil.getTempDirectory(), traceFileName)
+  fun getCpuRecordingFile(session: Common.Session, sessionMetaData: Common.SessionMetaData?, traceInfo: Trace.TraceInfo): File {
+    val taskType = TraceType.from(traceInfo.configuration).toTaskType()
+    return getRecordingFile(session, sessionMetaData, taskType, traceInfo.fromTimestamp, CPU_RECORDING_EXTENSION, traceInfo.traceId)
+  }
+
+  /**
+   * Returns the name, without the extension, that the export dialog suggests for a recording of [taskType]. For example,
+   * `heap-dump-20261116T144522`, where the time is when the recording is exported ([exportEpochMs]).
+   */
+  @JvmStatic
+  @JvmOverloads
+  fun getExportFileName(taskType: ProfilerTaskType, exportEpochMs: Long = System.currentTimeMillis()): String =
+    "${getTaskFileNamePrefix(taskType)}-${formatFileNameTime(exportEpochMs)}"
+
+  /**
+   * Returns when a capture that started at [captureStartNs], in the device time of [session], started in wall-clock time: when the session
+   * started ([Common.SessionMetaData.getStartTimestampEpochMs]), plus how far into the session the capture started.
+   *
+   * The offset is only trusted from zero to a day. A capture can start before its session, e.g. a startup recording, whose tracing begins
+   * before the session does, and an offset of more than a day most likely means the two timestamps come from different clocks; either way,
+   * the capture is dated by the start of the session. Sessions normally record when they started; if one didn't, the capture's device
+   * timestamp is converted to milliseconds and used instead, which gives a date in 1970. In every case the result is the same each time
+   * it's worked out for a capture, so its saved file can be found again by name.
+   */
+  @VisibleForTesting
+  internal fun getRecordingStartEpochMs(session: Common.Session, sessionMetaData: Common.SessionMetaData?, captureStartNs: Long): Long {
+    val sessionStartEpochMs = sessionMetaData?.startTimestampEpochMs ?: 0L
+    if (sessionStartEpochMs <= 0L) {
+      return TimeUnit.NANOSECONDS.toMillis(captureStartNs).coerceAtLeast(0L)
+    }
+    val offsetMs = TimeUnit.NANOSECONDS.toMillis(captureStartNs - session.startTimestamp)
+    return if (offsetMs in 0..MAX_CAPTURE_OFFSET_MS) sessionStartEpochMs + offsetMs else sessionStartEpochMs
   }
 
   @JvmStatic
@@ -107,10 +203,16 @@ object ProfilerCaptureFileUtils {
     return captureFile
   }
 
+  /**
+   * Fetches the file of the CPU recording described by [traceInfo], a System Trace, Java/Kotlin Method Recording or Callstack Sample, and
+   * moves it to the file from [getCpuRecordingFile], so it can open in the editor. If a non-empty file is already there, returns it as is.
+   * Returns null if the recording's file can't be fetched or moved.
+   */
   @JvmStatic
-  fun getAndRenameCapture(profilers: StudioProfilers, session: Common.Session, traceId: Long): File? {
-    val captureFile = getCaptureAsFile(profilers, traceId) ?: return null
-    val finalFile = renameToTargetFile(captureFile, getTraceFile(traceId).name) ?: return null
+  fun getAndRenameCapture(profilers: StudioProfilers, session: Common.Session, traceInfo: Trace.TraceInfo): File? {
+    val captureFile = getCaptureAsFile(profilers, traceInfo.traceId) ?: return null
+    val targetFile = getCpuRecordingFile(session, profilers.sessionsManager.getSessionMetaData(session.sessionId), traceInfo)
+    val finalFile = renameToTargetFile(captureFile, targetFile) ?: return null
     writeMetadataToFile(profilers, session, finalFile)
 
     // TRACING 2.0: Check if this was a Tracing 2.0 CPU session, and if so, wait for and Zip the Compose traces.
@@ -123,17 +225,20 @@ object ProfilerCaptureFileUtils {
   }
 
   /**
-   * Writes a sidecar file containing serialized task metadata alongside the trace file. This metadata is used by standalone editors to
-   * reconstruct telemetry dashboards accurately safely.
+   * Writes a sidecar file containing serialized task metadata alongside the trace file, in the same folder. This metadata is used by
+   * standalone editors to reconstruct telemetry dashboards accurately safely.
    */
   @JvmStatic
   fun writeMetadataToFile(profilers: StudioProfilers, session: Common.Session, file: File) {
+    // A recording that didn't arrive can't be opened, so there's nothing to describe, and its folder may not exist.
+    if (!file.isFile || file.length() == 0L) {
+      return
+    }
     val sessionsManager = profilers.sessionsManager
     val metadata = sessionsManager.getSessionMetaData(session.sessionId) ?: return
     try {
       val hash = ProfilerHashUtils.hashTracePath(file)
-      val tempDir = FileUtil.getTempDirectory()
-      val metadataFile = File(tempDir, "${file.nameWithoutExtension}-$hash.metadata")
+      val metadataFile = File(file.absoluteFile.parentFile, "${file.nameWithoutExtension}-$hash.metadata")
       if (!metadataFile.exists()) {
         val taskMetadata =
           ProfilerTaskMetadataProto.ProfilerTaskMetadata.newBuilder()

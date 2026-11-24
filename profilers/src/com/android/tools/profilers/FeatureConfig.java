@@ -25,7 +25,6 @@ public interface FeatureConfig {
   boolean isMemoryCSVExportEnabled();
   boolean isPerformanceMonitoringEnabled();
   boolean isTestingModeEnabled();
-  boolean isTaskBasedUxEnabled();
   boolean isTraceboxEnabled();
   boolean isLeakCanaryEnabled();
   boolean isLeakCanaryStudioBotEnabled();
@@ -42,6 +41,7 @@ public interface FeatureConfig {
   boolean isLeakCanaryInEditorEnabled();
   boolean isProfilerHomeTabV2Enabled();
   boolean isRecordPerfettoHeapDumpEnabled();
+  boolean isDeobfuscationForHeapDumpsEnabled();
   boolean isDeobfuscationForNativeAllocationsEnabled();
 
   PowerProfilerDisplayMode getSystemTracePowerProfilerDisplayMode();

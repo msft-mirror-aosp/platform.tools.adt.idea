@@ -20,11 +20,13 @@ import static com.android.tools.profilers.memory.MemoryProfiler.saveHeapDumpToFi
 import com.android.tools.adtui.model.Range;
 import com.android.tools.profiler.proto.Common;
 import com.android.tools.profiler.proto.Memory.HeapDumpInfo;
+import com.android.tools.profilers.ProfilerCaptureFileUtils;
 import com.android.tools.profilers.ProfilerFormat;
 import com.android.tools.profilers.StudioProfilers;
 import com.android.tools.profilers.memory.adapters.CaptureObject;
 import com.android.tools.profilers.sessions.SessionArtifact;
 import com.android.tools.profilers.sessions.SessionsManager;
+import com.android.tools.profilers.tasks.ProfilerTaskType;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.util.containers.ContainerUtil;
 import java.io.OutputStream;
@@ -80,7 +82,7 @@ public final class HprofSessionArtifact extends MemorySessionArtifact<HeapDumpIn
   @NotNull
   @Override
   public String getExportableName() {
-    return MemoryProfiler.generateCaptureFileName();
+    return ProfilerCaptureFileUtils.getExportFileName(ProfilerTaskType.HEAP_DUMP);
   }
 
   @NotNull
@@ -114,9 +116,8 @@ public final class HprofSessionArtifact extends MemorySessionArtifact<HeapDumpIn
   private static boolean shouldSkipArtifact(@NotNull StudioProfilers profilers,
                                             @NotNull Common.Session session,
                                             @NotNull Common.SessionMetaData sessionMetaData) {
-    boolean isTaskBasedUxEnabled = profilers.getIdeServices().getFeatureConfig().isTaskBasedUxEnabled();
     boolean isUnifiedEditorEnabled = profilers.getIdeServices().getFeatureConfig().isHeapDumpTraceInEditorEnabled();
-    return isTaskBasedUxEnabled && isUnifiedEditorEnabled &&
+    return isUnifiedEditorEnabled &&
            sessionMetaData.getType() == Common.SessionMetaData.SessionType.FULL &&
            !SessionsManager.isSessionImported(session);
   }

@@ -15,8 +15,6 @@
  */
 package com.android.tools.profilers.cpu;
 
-import static com.android.tools.idea.transport.faketransport.FakeTransportService.FAKE_DEVICE;
-import static com.android.tools.idea.transport.faketransport.FakeTransportService.FAKE_PROCESS;
 import static com.android.tools.profilers.cpu.CpuProfilerTestUtils.importSessionFromFile;
 import static com.google.common.truth.Truth.assertThat;
 
@@ -37,6 +35,9 @@ import com.android.tools.profilers.StudioProfilers;
 import com.android.tools.profilers.sessions.SessionArtifact;
 import com.android.tools.profilers.sessions.SessionItem;
 import com.android.tools.profilers.sessions.SessionsManager;
+import com.android.tools.profilers.taskbased.home.selections.recordings.RecordingListModel;
+import com.android.tools.profilers.tasks.ProfilerTaskType;
+import com.android.tools.profilers.tasks.taskhandlers.singleartifact.cpu.JavaKotlinMethodRecordingTaskHandler;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.testFramework.ApplicationRule;
 import com.intellij.testFramework.ServiceContainerUtil;
@@ -95,47 +96,9 @@ public final class CpuProfilerTest {
   }
 
   @Test
-  public void importedSessionListenerShouldBeRegistered() {
-    myIdeProfilerServices.enableTaskBasedUx(false);
-
-    myCpuProfiler = new CpuProfiler(myProfilers);
-    File trace = CpuProfilerTestUtils.getTraceFile("valid_trace.trace");
-    SessionsManager sessionsManager = myProfilers.getSessionsManager();
-
-    // Importing a session from a trace file should select a Common.SessionMetaData.SessionType.CPU_CAPTURE session
-    assertThat(sessionsManager.importSessionFromFile(trace)).isTrue();
-
-    // Verify that CpuProfilerStage is open in Import trace mode
-    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    assertThat(myProfilers.getStage()).isInstanceOf(CpuCaptureStage.class);
-  }
-
-  @Test
-  public void testImportCpuFileWithTaskBasedDisabled() {
-    ((FakeIdeProfilerServices)myProfilers.getIdeServices()).enableTaskBasedUx(false);
-
-    // valid_trace.trace is an ART-backed CPU trace file.
-    importSessionFromFile(myProfilers, myTimer, "valid_trace.trace");
-    // With Task-Based UX disabled, the CPU_CAPTURE session change handler is disabled, resulting in prevention of automatically entering
-    // the CpuCaptureStage post-import.
-    assertThat(myProfilers.getStage()).isInstanceOf(CpuCaptureStage.class);
-    List<SessionArtifact> sessionArtifacts = myProfilers.getSessionsManager().getSessionArtifacts();
-    assertThat(sessionArtifacts).hasSize(1);
-    SessionArtifact sessionArtifact = sessionArtifacts.get(0);
-    assertThat(sessionArtifact).isInstanceOf(SessionItem.class);
-    assertThat(((SessionItem)sessionArtifact).getChildArtifacts()).hasSize(1);
-    SessionArtifact childArtifact = ((SessionItem)sessionArtifact).getChildArtifacts().get(0);
-    assertThat(childArtifact).isInstanceOf(CpuCaptureSessionArtifact.class);
-  }
-
-  @Test
   public void testImportSimpleperfFileWithTaskBasedUxEnabled() {
-    // Enabling the Task-Based UX flag here will disable the CPU_CAPTURE session change listener, and will also insert a CPU_TRACE
-    // event at import-time now, unlike before.
-    ((FakeIdeProfilerServices)myProfilers.getIdeServices()).enableTaskBasedUx(true);
-
+    // Importing a trace inserts a CPU_TRACE event at import time without automatically entering CpuCaptureStage.
     importSessionFromFile(myProfilers, myTimer, "simpleperf.trace");
-    // Disable of session change listener should prevent entering the CpuCaptureStage which also triggers parsing.
     assertThat(myProfilers.getStage()).isNotInstanceOf(CpuCaptureStage.class);
     List<SessionArtifact> sessionArtifacts = myProfilers.getSessionsManager().getSessionArtifacts();
     assertThat(sessionArtifacts).hasSize(1);
@@ -150,12 +113,8 @@ public final class CpuProfilerTest {
 
   @Test
   public void testImportArtFileWithTaskBasedUxEnabled() {
-    // Enabling the Task-Based UX flag here will disable the CPU_CAPTURE session change listener, and will also insert a CPU_TRACE
-    // event at import-time now, unlike before.
-    ((FakeIdeProfilerServices)myProfilers.getIdeServices()).enableTaskBasedUx(true);
-
+    // Importing a trace inserts a CPU_TRACE event at import time without automatically entering CpuCaptureStage.
     importSessionFromFile(myProfilers, myTimer, "art_streaming.trace");
-    // Disable of import register listener should prevent entering the CpuCaptureStage which also triggers parsing.
     assertThat(myProfilers.getStage()).isNotInstanceOf(CpuCaptureStage.class);
     List<SessionArtifact> sessionArtifacts = myProfilers.getSessionsManager().getSessionArtifacts();
     assertThat(sessionArtifacts).hasSize(1);
@@ -170,12 +129,8 @@ public final class CpuProfilerTest {
 
   @Test
   public void testImportPerfettoFileWithTaskBasedUxEnabled() {
-    // Enabling the Task-Based UX flag here will disable the CPU_CAPTURE session change listener, and will also insert a CPU_TRACE
-    // event at import-time now, unlike before.
-    ((FakeIdeProfilerServices)myProfilers.getIdeServices()).enableTaskBasedUx(true);
-
+    // Importing a trace inserts a CPU_TRACE event at import time without automatically entering CpuCaptureStage.
     importSessionFromFile(myProfilers, myTimer, "perfetto.trace");
-    // Disable of import register listener should prevent entering the CpuCaptureStage which also triggers parsing.
     assertThat(myProfilers.getStage()).isNotInstanceOf(CpuCaptureStage.class);
     List<SessionArtifact> sessionArtifacts = myProfilers.getSessionsManager().getSessionArtifacts();
     assertThat(sessionArtifacts).hasSize(1);
@@ -190,12 +145,8 @@ public final class CpuProfilerTest {
 
   @Test
   public void testImportATraceFileWithTaskBasedUxEnabled() {
-    // Enabling the Task-Based UX flag here will disable the CPU_CAPTURE session change listener, and will also insert a CPU_TRACE
-    // event at import-time now, unlike before.
-    ((FakeIdeProfilerServices)myProfilers.getIdeServices()).enableTaskBasedUx(true);
-
+    // Importing a trace inserts a CPU_TRACE event at import time without automatically entering CpuCaptureStage.
     importSessionFromFile(myProfilers, myTimer, "atrace.trace");
-    // Disable of import register listener should prevent entering the CpuCaptureStage which also triggers parsing.
     assertThat(myProfilers.getStage()).isNotInstanceOf(CpuCaptureStage.class);
     List<SessionArtifact> sessionArtifacts = myProfilers.getSessionsManager().getSessionArtifacts();
     assertThat(sessionArtifacts).hasSize(1);
@@ -210,8 +161,6 @@ public final class CpuProfilerTest {
 
   @Test
   public void testImportEmptyFileWithTaskBasedUxEnabled() {
-    ((FakeIdeProfilerServices)myProfilers.getIdeServices()).enableTaskBasedUx(true);
-
     myCpuProfiler = new CpuProfiler(myProfilers);
     File trace = CpuProfilerTestUtils.getTraceFile("empty_trace.trace");
     SessionsManager sessionsManager = myProfilers.getSessionsManager();
@@ -225,19 +174,23 @@ public final class CpuProfilerTest {
 
   @Test
   public void referenceToTraceFilesAreSavedPerSession() throws IOException {
-    myIdeProfilerServices.enableTaskBasedUx(false);
-
     myCpuProfiler = new CpuProfiler(myProfilers);
     File trace1 = CpuProfilerTestUtils.getTraceFile("valid_trace.trace");
     SessionsManager sessionsManager = myProfilers.getSessionsManager();
-    sessionsManager.importSessionFromFile(trace1);
+    // Imported sessions are not auto-selected, so look them up from the session items.
+    assertThat(sessionsManager.importSessionFromFile(trace1)).isTrue();
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    Common.Session session1 = sessionsManager.getSelectedSession();
+    assertThat(sessionsManager.getSessionIdToSessionItems()).hasSize(1);
+    Common.Session session1 = sessionsManager.getSessionIdToSessionItems().values().iterator().next().getSession();
 
     File trace2 = CpuProfilerTestUtils.getTraceFile("art_non_streaming.trace");
-    sessionsManager.importSessionFromFile(trace2);
+    assertThat(sessionsManager.importSessionFromFile(trace2)).isTrue();
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    Common.Session session2 = sessionsManager.getSelectedSession();
+    assertThat(sessionsManager.getSessionIdToSessionItems()).hasSize(2);
+    Common.Session session2 = sessionsManager.getSessionIdToSessionItems().values().stream()
+      .map(SessionItem::getSession)
+      .filter(session -> session.getSessionId() != session1.getSessionId())
+      .findFirst().orElseThrow();
 
     // Session 1 references trace 1.
     String session1Path = myProfilers.getClient().getTransportClient().getFile(
@@ -334,26 +287,29 @@ public final class CpuProfilerTest {
   }
 
   @Test
-  public void reimportTraceShouldSelectSameSession() {
-    myIdeProfilerServices.enableTaskBasedUx(false);
-
+  public void reimportTraceReopensExistingSession() {
+    SessionsManager sessionsManager = myProfilers.getSessionsManager();
+    myProfilers.addTaskHandler(ProfilerTaskType.JAVA_KOTLIN_METHOD_RECORDING,
+                               new JavaKotlinMethodRecordingTaskHandler(sessionsManager));
     myCpuProfiler = new CpuProfiler(myProfilers);
     File trace = CpuProfilerTestUtils.getTraceFile("valid_trace.trace");
+    RecordingListModel recordingListModel = myProfilers.getPastRecordingsTabModel().getRecordingListModel();
 
-    SessionsManager sessionsManager = myProfilers.getSessionsManager();
-    // Imported session's start time should be equal to the imported trace file creation time
-    sessionsManager.importSessionFromFile(trace);
+    assertThat(sessionsManager.importSessionFromFile(trace)).isTrue();
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    Common.Session session = sessionsManager.getSelectedSession();
+    assertThat(sessionsManager.getSessionIdToSessionItems()).hasSize(1);
+    SessionItem importedItem = sessionsManager.getSessionIdToSessionItems().values().iterator().next();
+    assertThat(recordingListModel.getSelectedRecording().getValue()).isEqualTo(importedItem);
+    assertThat(myIdeProfilerServices.getOpenedFile()).isEqualTo(trace);
 
-    // Create and select a different session.
-    sessionsManager.beginSession(123, FAKE_DEVICE, FAKE_PROCESS);
-    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    assertThat(sessionsManager.getSelectedSession()).isNotEqualTo(session);
+    // Clear the current recording selection before re-importing the same trace file.
+    recordingListModel.onRecordingSelection(null);
+    assertThat(recordingListModel.getSelectedRecording().getValue()).isNull();
 
-    // Reimport again should select the existing session.
-    sessionsManager.importSessionFromFile(trace);
+    // Re-importing the same trace file deduplicates the session and reopens the existing recording.
+    assertThat(sessionsManager.importSessionFromFile(trace)).isTrue();
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    assertThat(sessionsManager.getSelectedSession()).isEqualTo(session);
+    assertThat(sessionsManager.getSessionIdToSessionItems()).hasSize(1);
+    assertThat(recordingListModel.getSelectedRecording().getValue()).isEqualTo(importedItem);
   }
 }

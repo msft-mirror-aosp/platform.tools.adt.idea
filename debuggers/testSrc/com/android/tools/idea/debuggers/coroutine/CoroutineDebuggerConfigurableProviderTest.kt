@@ -15,71 +15,205 @@
  */
 package com.android.tools.idea.debuggers.coroutine
 
-import com.intellij.testFramework.LightPlatformTestCase
+import com.android.flags.junit.FlagRule
+import com.android.tools.idea.flags.StudioFlags
+import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.options.Configurable
+import com.intellij.testFramework.ApplicationRule
+import com.intellij.testFramework.EdtRule
+import com.intellij.testFramework.RuleChain
+import com.intellij.testFramework.RunsInEdt
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.xdebugger.settings.DebuggerConfigurableProvider
 import com.intellij.xdebugger.settings.DebuggerSettingsCategory
+import org.junit.After
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.JUnit4
 
-class CoroutineDebuggerConfigurableProviderTest : LightPlatformTestCase() {
+@RunWith(JUnit4::class)
+@RunsInEdt
+class CoroutineDebuggerConfigurableProviderTest {
+  @get:Rule
+  val rule =
+    RuleChain(
+      ApplicationRule(),
+      EdtRule(),
+      FlagRule(StudioFlags.COROUTINE_DEBUGGER_ENABLE, false),
+      FlagRule(StudioFlags.CREATION_STACK_TRACES_ENABLE, false),
+    )
 
-  override fun tearDown() {
-    // reset to default value
+  @After
+  fun tearDown() {
+    CoroutineDebuggerSettings.reset()
+  }
+
+  @Test
+  fun testProviderReturnsNothingWhenFlagsDisabled() {
+    assertThat(getProvider().getConfigurables(DebuggerSettingsCategory.GENERAL)).isEmpty()
+  }
+
+  @Test
+  fun testProviderReturnsCoroutineConfigurable() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+
+    val configurable = getConfigurable()
+
+    assertThat(configurable.displayName).isEqualTo("Coroutine Debugger")
+    assertThat(getCheckBoxes(configurable).map { it.text }).containsExactly("Enable coroutine debugger")
+  }
+
+  @Test
+  fun testProviderReturnsCreationStackTracesConfigurable() {
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+
+    val configurable = getConfigurable()
+
+    assertThat(getCheckBoxes(configurable).map { it.text }).containsExactly("Enable coroutine creation stack traces")
+  }
+
+  @Test
+  fun testProviderReturnsBothCheckBoxes() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+
+    val configurable = getConfigurable()
+
+    assertThat(getCheckBoxes(configurable).map { it.text })
+      .containsExactly("Enable coroutine debugger", "Enable coroutine creation stack traces")
+      .inOrder()
+  }
+
+  @Test
+  fun testProviderReturnsNothingForNonGeneralCategory() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+
+    for (category in DebuggerSettingsCategory.entries.filter { it != DebuggerSettingsCategory.GENERAL }) {
+      assertThat(getProvider().getConfigurables(category)).isEmpty()
+    }
+  }
+
+  @Test
+  fun testSettingsAreDisabledByDefault() {
+    assertThat(CoroutineDebuggerSettings.isCoroutineDebuggerEnabled()).isFalse()
+    assertThat(CoroutineDebuggerSettings.isCreationStackTracesEnabled()).isFalse()
+  }
+
+  @Test
+  fun testSettingsResetRestoresDefaults() {
     CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(true)
+    CoroutineDebuggerSettings.setCreationStackTracesEnabled(true)
 
-    super.tearDown()
+    CoroutineDebuggerSettings.reset()
+
+    assertThat(CoroutineDebuggerSettings.isCoroutineDebuggerEnabled()).isFalse()
+    assertThat(CoroutineDebuggerSettings.isCreationStackTracesEnabled()).isFalse()
   }
 
-  fun testProviderIsRegistered() {
-    val provider = getProvider()
-    assertNotNull(provider)
+  @Test
+  fun testConfigurableResetWithDefaultSettings_checkBoxesUnselected() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+    val configurable = getConfigurable()
+    val (coroutineDebuggerCheckBox, creationStackTracesCheckBox) = getCheckBoxes(configurable)
+    // Select the checkboxes so that reset() is observable.
+    coroutineDebuggerCheckBox.isSelected = true
+    creationStackTracesCheckBox.isSelected = true
+
+    configurable.reset()
+
+    assertThat(coroutineDebuggerCheckBox.isSelected).isFalse()
+    assertThat(creationStackTracesCheckBox.isSelected).isFalse()
+    assertThat(configurable.isModified).isFalse()
   }
 
-  fun testProviderIsDisabledWithFeatureFlag() =
-    runWithFlagState(false) {
-      val provider = getProvider()
-      val configurables = provider.getConfigurables(DebuggerSettingsCategory.GENERAL)
+  @Test
+  fun testConfigurableResetWithEnabledSettings_checkBoxesSelected() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(true)
+    CoroutineDebuggerSettings.setCreationStackTracesEnabled(true)
+    val configurable = getConfigurable()
+    val (coroutineDebuggerCheckBox, creationStackTracesCheckBox) = getCheckBoxes(configurable)
 
-      assertEmpty(configurables)
-    }
+    configurable.reset()
 
-  fun testProviderReturnsCoroutineConfigurable() =
-    runWithFlagState(true) {
-      val provider = getProvider()
-      val configurables = provider.getConfigurables(DebuggerSettingsCategory.GENERAL)
+    assertThat(coroutineDebuggerCheckBox.isSelected).isTrue()
+    assertThat(creationStackTracesCheckBox.isSelected).isTrue()
+    assertThat(configurable.isModified).isFalse()
+  }
 
-      assertSize(1, configurables)
+  @Test
+  fun testConfigurableCanEnableAndDisableSettings() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+    val configurable = getConfigurable()
+    val (coroutineDebuggerCheckBox, creationStackTracesCheckBox) = getCheckBoxes(configurable)
+    configurable.reset()
 
-      val configurable = configurables.first()
-      val component = configurable.createComponent()!!
+    coroutineDebuggerCheckBox.isSelected = true
+    assertThat(configurable.isModified).isTrue()
+    configurable.apply()
+    assertThat(configurable.isModified).isFalse()
+    assertThat(CoroutineDebuggerSettings.isCoroutineDebuggerEnabled()).isTrue()
+    assertThat(CoroutineDebuggerSettings.isCreationStackTracesEnabled()).isFalse()
 
-      assertEquals("Coroutine Debugger", configurable.displayName)
-      assertEquals(1, component.componentCount)
-      assertTrue(component.getComponent(0) is JBCheckBox)
-    }
+    creationStackTracesCheckBox.isSelected = true
+    assertThat(configurable.isModified).isTrue()
+    configurable.apply()
+    assertThat(configurable.isModified).isFalse()
+    assertThat(CoroutineDebuggerSettings.isCoroutineDebuggerEnabled()).isTrue()
+    assertThat(CoroutineDebuggerSettings.isCreationStackTracesEnabled()).isTrue()
 
-  fun testConfigurableCanResetAndApplySettings() =
-    runWithFlagState(true) {
-      val provider = getProvider()
-      val configurable = provider.getConfigurables(DebuggerSettingsCategory.GENERAL).first()
-      val coroutineDebuggerEnabledCheckBox = configurable.createComponent()!!.getComponent(0) as JBCheckBox
+    coroutineDebuggerCheckBox.isSelected = false
+    creationStackTracesCheckBox.isSelected = false
+    assertThat(configurable.isModified).isTrue()
+    configurable.apply()
+    assertThat(configurable.isModified).isFalse()
+    assertThat(CoroutineDebuggerSettings.isCoroutineDebuggerEnabled()).isFalse()
+    assertThat(CoroutineDebuggerSettings.isCreationStackTracesEnabled()).isFalse()
+  }
 
-      assertTrue(CoroutineDebuggerSettings.isCoroutineDebuggerEnabled())
-      assertFalse(coroutineDebuggerEnabledCheckBox.isSelected)
+  @Test
+  fun testConfigurableIgnoresHiddenCreationStackTracesCheckBox() {
+    StudioFlags.COROUTINE_DEBUGGER_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCreationStackTracesEnabled(true)
+    val configurable = getConfigurable()
+    val coroutineDebuggerCheckBox = getCheckBoxes(configurable).single()
+    configurable.reset()
+    assertThat(configurable.isModified).isFalse()
 
-      configurable.reset()
+    coroutineDebuggerCheckBox.isSelected = true
+    configurable.apply()
 
-      assertTrue(CoroutineDebuggerSettings.isCoroutineDebuggerEnabled())
-      assertTrue(coroutineDebuggerEnabledCheckBox.isSelected)
+    assertThat(CoroutineDebuggerSettings.isCoroutineDebuggerEnabled()).isTrue()
+    assertThat(CoroutineDebuggerSettings.isCreationStackTracesEnabled()).isTrue()
+  }
 
-      coroutineDebuggerEnabledCheckBox.isSelected = false
-      assertTrue(configurable.isModified)
-      assertTrue(CoroutineDebuggerSettings.isCoroutineDebuggerEnabled())
+  @Test
+  fun testConfigurableIgnoresHiddenCoroutineDebuggerCheckBox() {
+    StudioFlags.CREATION_STACK_TRACES_ENABLE.override(true)
+    CoroutineDebuggerSettings.setCoroutineDebuggerEnabled(true)
+    val configurable = getConfigurable()
+    val creationStackTracesCheckBox = getCheckBoxes(configurable).single()
+    configurable.reset()
+    assertThat(configurable.isModified).isFalse()
 
-      configurable.apply()
-      assertFalse(configurable.isModified)
-      assertFalse(CoroutineDebuggerSettings.isCoroutineDebuggerEnabled())
-    }
+    creationStackTracesCheckBox.isSelected = true
+    configurable.apply()
 
+    assertThat(CoroutineDebuggerSettings.isCreationStackTracesEnabled()).isTrue()
+    assertThat(CoroutineDebuggerSettings.isCoroutineDebuggerEnabled()).isTrue()
+  }
+
+  private fun getConfigurable(): Configurable = getProvider().getConfigurables(DebuggerSettingsCategory.GENERAL).single()
+
+  private fun getCheckBoxes(configurable: Configurable): List<JBCheckBox> =
+    configurable.createComponent()!!.components.filterIsInstance<JBCheckBox>()
+
+  // first() throws if the provider isn't registered, so every test also verifies registration.
   private fun getProvider(): CoroutineDebuggerConfigurableProvider {
     return DebuggerConfigurableProvider.EXTENSION_POINT.extensionList.filterIsInstance<CoroutineDebuggerConfigurableProvider>().first()
   }

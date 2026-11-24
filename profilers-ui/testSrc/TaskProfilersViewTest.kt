@@ -71,7 +71,6 @@ class TaskProfilersViewTest(private val isTestingProfileable: Boolean) {
 
   @Before
   fun setUp() {
-    ideProfilerServices.enableTaskBasedUx(true)
     studioProfilers = StudioProfilers(ProfilerClient(grpcChannel.channel), ideProfilerServices, timer)
     studioProfilers.setPreferredProcess(FakeTransportService.FAKE_DEVICE_NAME, FakeTransportService.FAKE_PROCESS_NAME, null)
     view = TaskProfilersView(studioProfilers, FakeIdeProfilerComponents(), disposableRule.disposable)
@@ -89,7 +88,7 @@ class TaskProfilersViewTest(private val isTestingProfileable: Boolean) {
 
   @Test
   fun testSameStageTransition() {
-    val stage = FakeStage(studioProfilers, "Really?", false)
+    val stage = FakeStage(studioProfilers, false)
     studioProfilers.stage = stage
     val view = view.stageView
 
@@ -100,7 +99,7 @@ class TaskProfilersViewTest(private val isTestingProfileable: Boolean) {
 
   @Test
   fun testViewHasNoExceptionsWhenProfilersStop() {
-    val stage = FakeStage(studioProfilers, "Really?", false)
+    val stage = FakeStage(studioProfilers, false)
     studioProfilers.stage = stage
 
     studioProfilers.stop()

@@ -65,6 +65,8 @@ import java.awt.Shape
 import java.awt.Toolkit
 import java.awt.Transparency
 import java.awt.event.AWTEventListener
+import java.awt.event.ContainerAdapter
+import java.awt.event.ContainerEvent
 import java.awt.event.HierarchyEvent
 import java.awt.event.HierarchyListener
 import java.awt.event.MouseAdapter
@@ -106,7 +108,7 @@ internal class FloatingToolbarContainer(
   private var listeningToMouseEvents = false
   private var activationAnimator: Animator? = null
   private var deactivationAnimator: Animator? = null
-  private var pendingDeactivation = false
+  private var pendingDeactivation: PendingDeactivation? = null
 
   private val awtListener = AWTEventListener { event ->
     val component = (event as HierarchyEvent).component
@@ -121,7 +123,31 @@ internal class FloatingToolbarContainer(
   }
 
   val isActive: Boolean
-    get() = (activationFactor > 0 || activationAnimator != null) && !pendingDeactivation && deactivationAnimator == null
+    get() = (activationFactor > 0 || activationAnimator != null) && pendingDeactivation == null && deactivationAnimator == null
+
+  var onActivationChanged: ((Boolean) -> Unit)? = null
+
+  /**
+   * Returns the bounding rectangle of the visible toolbars in this container's coordinate space, using the fully expanded bounds while
+   * [isActive] is true, or an empty [Rectangle] if none are visible.
+   */
+  val visibleBounds: Rectangle
+    get() {
+      val result = Rectangle()
+      if (!isVisible || width <= 0 || height <= 0 || computeSize(collapsed = false)[orientation] == 0) {
+        return result
+      }
+      forEachChildBounds(if (isActive) 1.0 else expansionFactor) { child, bounds ->
+        if (child.isVisible && !bounds.isEmpty) {
+          if (result.isEmpty) {
+            result.bounds = bounds
+          } else {
+            result.add(bounds)
+          }
+        }
+      }
+      return result
+    }
 
   /** Zero means inactive, one means active. */
   @VisibleForTesting
@@ -207,21 +233,34 @@ internal class FloatingToolbarContainer(
   }
 
   fun triggerActivation() {
-    pendingDeactivation = false
+    val wasActive = isActive
+    pendingDeactivation = null
     deactivationAnimator?.dispose()
     if (activationAnimator == null && activationFactor < 1.0) {
       activationAnimator = ActivationAnimator(ACTIVATION_ANIMATION_DURATION_MILLIS.scaled(1 - activationFactor)).apply { resume() }
     }
+    if (!wasActive && isActive) {
+      onActivationChanged?.invoke(true)
+    }
   }
 
   fun triggerDeactivation(delayMillis: Int = 0, slow: Boolean = false) {
+    val wasActive = isActive
+    if (delayMillis == 0 && !slow) {
+      pendingDeactivation = null
+      activationAnimator?.dispose()
+    }
     if (activationAnimator == null) {
+      pendingDeactivation = null
       if (activationFactor > 0.0 && deactivationAnimator == null) {
-        val duration = if (slow) COLLAPSE_ANIMATION_DURATION_SLOW_MILLIS else COLLAPSE_ANIMATION_DURATION_MILLIS
+        val duration = if (slow) COLLAPSE_ANIMATION_DURATION_SLOW_MILLIS else COLLAPSE_ANIMATION_DURATION_MILLIS.scaled(activationFactor)
         deactivationAnimator = DeactivationAnimator(delayMillis, duration).apply { resume() }
       }
     } else {
-      pendingDeactivation = true
+      pendingDeactivation = PendingDeactivation(delayMillis, slow)
+    }
+    if (wasActive && !isActive) {
+      onActivationChanged?.invoke(false)
     }
   }
 
@@ -279,6 +318,7 @@ internal class FloatingToolbarContainer(
         setUpMouseListener(disposable)
       }
     } else {
+      pendingDeactivation = null
       activationAnimator?.dispose()
       deactivationAnimator?.dispose()
       visibilityDisposable?.let { Disposer.dispose(it) }
@@ -286,6 +326,8 @@ internal class FloatingToolbarContainer(
       listeningToMouseEvents = false
     }
   }
+
+  private data class PendingDeactivation(val delayMillis: Int, val slow: Boolean)
 
   @MagicConstant(intValues = [HORIZONTAL.toLong(), VERTICAL.toLong()]) private annotation class Orientation
 
@@ -299,6 +341,7 @@ internal class FloatingToolbarContainer(
     }
 
     override fun paintCycleEnd() {
+      if (isDisposed) return
       activationFactor = 1.0
       dispose()
     }
@@ -306,9 +349,8 @@ internal class FloatingToolbarContainer(
     override fun dispose() {
       super.dispose()
       activationAnimator = null
-      if (pendingDeactivation) {
-        pendingDeactivation = false
-        triggerDeactivation(COLLAPSE_DELAY_MILLIS, slow = true)
+      pendingDeactivation?.let {
+        triggerDeactivation(it.delayMillis, it.slow)
       }
     }
   }
@@ -327,6 +369,7 @@ internal class FloatingToolbarContainer(
     }
 
     override fun paintCycleEnd() {
+      if (isDisposed) return
       activationFactor = 0.0
       dispose()
     }
@@ -350,22 +393,17 @@ internal class FloatingToolbarContainer(
 
     var alpha: Float by bufferingPainter::alpha
     private val actionButtons = mutableListOf<ActionButton>()
-    private val hierarchyListener = HierarchyListener {
-      for (button in actionButtons) {
-        button.presentation.removePropertyChangeListener(buttonSelectionListener)
+    private val hierarchyListener = HierarchyListener { updateActionButtons() }
+    private val containerListener =
+      object : ContainerAdapter() {
+        override fun componentAdded(event: ContainerEvent) = updateActionButtons()
+
+        override fun componentRemoved(event: ContainerEvent) = updateActionButtons()
       }
-      actionButtons.clear()
-      for (child in toolbar.component.components) {
-        if (child is ActionButton) {
-          actionButtons.add(child)
-          child.presentation.addPropertyChangeListener(buttonSelectionListener)
-        }
-      }
-    }
     private val buttonSelectionListener = PropertyChangeListener { event ->
-      @Suppress("UnstableApiUsage")
       if (event.propertyName == SELECTED_KEY.toString()) {
         revalidate()
+        parent?.repaint()
       }
     }
 
@@ -383,7 +421,24 @@ internal class FloatingToolbarContainer(
       isOpaque = false
       layout = Layout()
       toolbar.component.addHierarchyListener(hierarchyListener)
+      toolbar.component.addContainerListener(containerListener)
       add(toolbar.component)
+      updateActionButtons()
+    }
+
+    private fun updateActionButtons() {
+      for (button in actionButtons) {
+        button.presentation.removePropertyChangeListener(buttonSelectionListener)
+      }
+      actionButtons.clear()
+      for (child in toolbar.component.components) {
+        if (child is ActionButton) {
+          actionButtons.add(child)
+          child.presentation.addPropertyChangeListener(buttonSelectionListener)
+        }
+      }
+      revalidate()
+      parent?.repaint()
     }
 
     /** This property causes repaint of a child to trigger repaint of this panel. */
@@ -398,8 +453,10 @@ internal class FloatingToolbarContainer(
     }
 
     override fun paintChildren(g: Graphics) {
-      val outsideShape = createOutsideShape()
-      bufferingPainter.paintBuffered(g, size) { paintWithTransparentCorners(it, outsideShape) }
+      if (width > 0 && height > 0) {
+        val outsideShape = createOutsideShape()
+        bufferingPainter.paintBuffered(g, size) { paintWithTransparentCorners(it, outsideShape) }
+      }
     }
 
     private fun paintWithTransparentCorners(g2: Graphics2D, outsideShape: Shape) {
@@ -434,19 +491,24 @@ internal class FloatingToolbarContainer(
       }
     }
 
-    override fun getMaximumSize(): Dimension = toolbar.component.getPreferredSize() + insets
+    override fun getMaximumSize(): Dimension =
+      if (containsActionButtonsOtherThanCollapser()) toolbar.component.preferredSize + insets else ZERO_DIMENSION
 
     private fun isVisibleWhenCollapsed(): Boolean {
       val selector = collapsedStateSelector ?: return false
-      return toolbar.component.components.find { it is ActionButton && it.isVisible && selector(it) } != null
+      return containsActionButtonsOtherThanCollapser() && actionButtons.any { it.isVisible && selector(it) }
     }
+
+    private fun containsActionButtonsOtherThanCollapser(): Boolean =
+      toolbar.component.isVisible && actionButtons.any { it.isVisible && it.action !is CollapserAction }
 
     private inner class Layout : AbstractLayoutManager() {
 
       private val orientation
         get() = toolbar.orientation
 
-      override fun preferredLayoutSize(parent: Container): Dimension = toolbar.component.preferredSize + insets
+      override fun preferredLayoutSize(parent: Container): Dimension =
+        if (containsActionButtonsOtherThanCollapser()) toolbar.component.preferredSize + insets else ZERO_DIMENSION
 
       override fun layoutContainer(parent: Container) {
         val insets = insets
@@ -496,6 +558,88 @@ internal class FloatingToolbarContainer(
     class Extent(val offset: Int, val size: Int)
   }
 
+  private inline fun forEachChildBounds(factor: Double, action: (Component, Rectangle) -> Unit) {
+    val expandedSize = computeSize(collapsed = false)
+    val collapsedSize = computeSize(collapsed = true)
+    val insets = insets
+    val rect = Rectangle(insets.left, insets.top, width - insets.left - insets.right, height - insets.top - insets.bottom)
+    val totalExpansion = (expandedSize[orientation] - collapsedSize[orientation]).scaled(factor)
+    var expansion = totalExpansion
+
+    val children = components
+    val childSizes = Array(children.size) { children[it].preferredSize }
+    val nonEmptyIndices = children.indices.filter { childSizes[it][orientation] > 0 }
+    val lengths = IntArray(children.size)
+    val spacers = IntArray(children.size)
+
+    if (nonEmptyIndices.isNotEmpty()) {
+      val minLengths = IntArray(children.size) { children[it].preferredSize(collapsed = true)[orientation] }
+      val anchorPos = nonEmptyIndices.indexOfFirst { minLengths[it] > 0 }.let { if (it >= 0) it else 0 }
+
+      // Allocate expansion starting from the first collapsed-visible child forward, then outward to earlier children
+      // so that spacers open before collapsed-hidden toolbars emerge.
+      var hasPreviousCollapsedChild = false
+      for (pos in anchorPos until nonEmptyIndices.size) {
+        val idx = nonEmptyIndices[pos]
+        val minLen = minLengths[idx]
+        if (pos > anchorPos) {
+          spacers[idx] =
+            if (hasPreviousCollapsedChild && minLen > 0) {
+              SPACER_SIZE
+            } else {
+              min(expansion, SPACER_SIZE).also { expansion -= it }
+            }
+        }
+        val childExpansion = min(expansion, childSizes[idx][orientation] - minLen)
+        lengths[idx] = minLen + childExpansion
+        expansion -= childExpansion
+        if (minLen > 0) {
+          hasPreviousCollapsedChild = true
+        }
+      }
+
+      for (pos in anchorPos - 1 downTo 0) {
+        val idx = nonEmptyIndices[pos]
+        val nextIdx = nonEmptyIndices[pos + 1]
+        spacers[nextIdx] = min(expansion, SPACER_SIZE).also { expansion -= it }
+        val childExpansion = min(expansion, childSizes[idx][orientation])
+        lengths[idx] = childExpansion
+        expansion -= childExpansion
+      }
+    }
+
+    val offset = Dimension()
+    offset[orientation] = rect.size[orientation] - collapsedSize[orientation] - totalExpansion
+    for (idx in children.indices) {
+      val child = children[idx]
+      if (childSizes[idx][orientation] == 0) {
+        action(child, Rectangle(offset.width, offset.height, 0, 0))
+        continue
+      }
+      offset.increment(orientation, spacers[idx])
+      val size = childSizes[idx]
+      size[orientation] = lengths[idx]
+      action(child, Rectangle(offset.width, offset.height, size.width, size.height))
+      offset.increment(orientation, size[orientation])
+    }
+  }
+
+  private fun computeSize(collapsed: Boolean): Dimension {
+    val size = Dimension()
+    var pendingSpacer = false
+    for (child in components) {
+      val childSize = child.preferredSize(collapsed)
+      if (childSize[orientation] != 0) {
+        if (pendingSpacer) {
+          size.increment(orientation, SPACER_SIZE)
+        }
+        size.combine(orientation, childSize)
+        pendingSpacer = true
+      }
+    }
+    return size
+  }
+
   private inner class Layout : AbstractLayoutManager() {
 
     override fun preferredLayoutSize(container: Container): Dimension {
@@ -505,61 +649,8 @@ internal class FloatingToolbarContainer(
 
     override fun layoutContainer(container: Container) {
       require(container == this@FloatingToolbarContainer)
-      val expandedSize = computeSize(collapsed = false)
-      val collapsedSize = computeSize(collapsed = true)
-      val insets = insets
-      val rect = Rectangle(insets.left, insets.top, width - insets.left - insets.right, height - insets.top - insets.bottom)
-      var expansion = (expandedSize[orientation] - collapsedSize[orientation]).scaled(expansionFactor)
-      val offset = Dimension()
-      offset[orientation] = rect.size[orientation] - collapsedSize[orientation] - expansion
-      var pendingSpacer = false
-      for (child in container.components) {
-        if (pendingSpacer) {
-          val spacerLength = min(expansion, SPACER_SIZE)
-          expansion -= spacerLength
-          offset.increment(orientation, spacerLength)
-        }
-        val childSize = child.preferredSize
-        val minChildLength = child.preferredSize(collapsed = true)[orientation]
-        val childExpansion = min(expansion, childSize[orientation] - minChildLength)
-        childSize[orientation] = minChildLength + childExpansion
-        child.setBounds(offset.width, offset.height, childSize.width, childSize.height)
-        expansion -= childExpansion
-        offset.increment(orientation, childSize[orientation])
-        if (childSize[orientation] != 0) {
-          pendingSpacer = true
-        }
-      }
+      forEachChildBounds(expansionFactor) { child, bounds -> child.bounds = bounds }
     }
-
-    private fun computeSize(collapsed: Boolean): Dimension {
-      val size = Dimension()
-      var pendingSpacer = false
-      for (child in components) {
-        val childSize = child.preferredSize(collapsed)
-        if (childSize[orientation] != 0 && (size[orientation] > 0 || child.containsActionButtonsOtherThanCollapser())) {
-          if (pendingSpacer) {
-            size.increment(orientation, SPACER_SIZE)
-          }
-          size.combine(orientation, childSize)
-          pendingSpacer = true
-        }
-      }
-      return size
-    }
-  }
-
-  private fun Component.containsActionButtonsOtherThanCollapser(): Boolean {
-    if (this is ActionButton && action !is CollapserAction) {
-      return true
-    } else if (this is Container) {
-      for (child in components) {
-        if (child.containsActionButtonsOtherThanCollapser()) {
-          return true
-        }
-      }
-    }
-    return false
   }
 
   /**
@@ -681,7 +772,6 @@ internal class FloatingToolbarContainer(
 
     private fun Component.collapsedSize(): Dimension = (this as? ToolbarPanel)?.collapsedSize ?: ZERO_DIMENSION
 
-    @Suppress("UnstableApiUsage")
     private fun ActionToolbar.configureToolbar() {
       layoutStrategy = ToolbarLayoutStrategy.NOWRAP_STRATEGY
       minimumButtonSize = DEFAULT_MINIMUM_BUTTON_SIZE

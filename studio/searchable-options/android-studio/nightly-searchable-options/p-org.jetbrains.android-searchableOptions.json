@@ -783,6 +783,10 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Click and drag to pan",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Code",
       "path": "ActionManager"
     },
@@ -1331,6 +1335,10 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Open TV remote controls",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Open Translations Editor",
       "path": "ActionManager"
     },
@@ -1391,7 +1399,15 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Open rotary input controls",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Open sensor replay controls",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Open the Android Studio update dialog",
       "path": "ActionManager"
     },
     {
@@ -1424,6 +1440,10 @@
     },
     {
       "hit": "Palm",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Pan",
       "path": "ActionManager"
     },
     {
@@ -1619,6 +1639,10 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Rotary Input",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Rotate Left",
       "path": "ActionManager"
     },
@@ -1771,6 +1795,10 @@
       "path": "ActionManager"
     },
     {
+      "hit": "TV Remote",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Tablet",
       "path": "ActionManager"
     },
@@ -1836,6 +1864,10 @@
     },
     {
       "hit": "Turn passthrough on or off",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Update Android Studio",
       "path": "ActionManager"
     },
     {

@@ -47,11 +47,13 @@ import com.android.tools.profiler.proto.Trace;
 import com.android.tools.profilers.FakeFeatureTracker;
 import com.android.tools.profilers.ProfilerCaptureFileUtils;
 import com.android.tools.profilers.ProfilerClient;
+import com.android.tools.profilers.ProfilerFormat;
 import com.android.tools.profilers.ProfilersTestData;
 import com.android.tools.idea.transport.TransportServiceUtils;
 import com.android.tools.profilers.FakeIdeProfilerServices;
 import com.android.tools.profilers.RecordingOption;
 import com.android.tools.profilers.StudioProfilers;
+import com.android.tools.profilers.Utils;
 import com.android.tools.profilers.memory.adapters.CaptureObject;
 import com.android.tools.profilers.memory.adapters.FakeCaptureObject;
 import com.android.tools.profilers.memory.adapters.FakeInstanceObject;
@@ -570,8 +572,6 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
 
   @Test
   public void implicitSelectionOfNativeAllocationArtifactProtoIsMadePostRecording() {
-    myIdeProfilerServices.enableTaskBasedUx(false);
-
     StudioProfilers profiler = new StudioProfilers(
       new ProfilerClient(myGrpcChannel.getChannel()),
       myIdeProfilerServices,
@@ -579,12 +579,13 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     );
 
     SessionsManager manager = profiler.getSessionsManager();
+    Utils.ensureLiveTaskHandler(profiler);
     Common.Device device = Common.Device.newBuilder().setDeviceId(1).setState(Common.Device.State.ONLINE).build();
     Common.Process process1 = Common.Process.newBuilder().setPid(10).setState(Common.Process.State.ALIVE).build();
 
     long session1Timestamp = 1L;
     myTimer.setCurrentTimeNs(session1Timestamp);
-    manager.beginSession(1, device, process1);
+    manager.beginSession(1, device, process1, Common.ProfilerTaskType.LIVE_VIEW, false);
     manager.update();
     manager.endCurrentSession();
     manager.update();
@@ -699,6 +700,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
 
   @Test
   public void testSelectLatestCaptureDisabled() {
+    assumePreO(true);
     myStage.enableSelectLatestCapture(false, null);
     myMockLoader.setReturnImmediateFuture(true);
     assertThat(myStage.getCaptureSelection().getSelectedCapture()).isNull();
@@ -746,36 +748,6 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     assertThat(((MemoryCaptureStage)myProfilers.getStage()).getCaptureSelection().getSelectedCapture()).isInstanceOf(
       LegacyAllocationCaptureObject.class);
     myAspectObserver.assertAndResetCounts(2, 0, 0, 0, 0, 0, 0, 0);
-  }
-
-  @Test
-  public void testHasUserUsedCaptureViaHeapDump() {
-    assertThat(myStage.hasUserUsedMemoryCapture()).isFalse();
-    myStage.requestHeapDump();
-    assertThat(myStage.hasUserUsedMemoryCapture()).isTrue();
-  }
-
-  @Test
-  public void testHasUserUsedCaptureViaLegacyTracking() {
-    assertThat(myStage.hasUserUsedMemoryCapture()).isFalse();
-
-    long infoStart = TimeUnit.MICROSECONDS.toNanos(5);
-    MemoryProfilerTestUtils
-      .startTrackingHelper(myStage, myTransportService, myTimer, infoStart, Status.SUCCESS, true);
-    assertThat(myStage.hasUserUsedMemoryCapture()).isTrue();
-  }
-
-  @Test
-  public void testHasUserUsedCaptureViaSelection() {
-    assertThat(myStage.hasUserUsedMemoryCapture()).isFalse();
-    long infoStart = TimeUnit.MICROSECONDS.toNanos(5);
-    long infoEnd = TimeUnit.MICROSECONDS.toNanos(10);
-    AllocationsInfo info = AllocationsInfo.newBuilder().setStartTime(infoStart).setEndTime(infoEnd).setLegacy(true).build();
-
-    myTransportService.addEventToStream(
-      FAKE_DEVICE_ID, ProfilersTestData.generateMemoryAllocationInfoData(infoStart, FAKE_PROCESS.getPid(), info).build());
-    myStage.getRangeSelectionModel().set(5, 10);
-    assertThat(myStage.hasUserUsedMemoryCapture()).isTrue();
   }
 
   @Test
@@ -915,8 +887,6 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
 
   @Test
   public void testNativeRecordingStopsWhenSessionDies() {
-    myIdeProfilerServices.enableTaskBasedUx(false);
-
     assertThat(myStage.isTrackingAllocations()).isFalse();
     assertThat(((FakeFeatureTracker)myIdeProfilerServices.getFeatureTracker()).isTrackRecordAllocationsCalled()).isFalse();
     // Validate we enable tracking allocations
@@ -955,7 +925,10 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
   @Test
   public void selectingHeapDumpGoesToSeparateStage_inEditorEnabled() throws Exception {
     myIdeProfilerServices.setHeapDumpTraceInEditorEnabled(true);
-    myIdeProfilerServices.enableTaskBasedUx(true);
+    // An ART HPROF, as recorded for a debuggable app, is not a Perfetto trace, so it opens as recorded even with heap dump
+    // deobfuscation on and an R8 mapping available.
+    myIdeProfilerServices.enableDeobfuscationForHeapDumps(true);
+    myIdeProfilerServices.setProguardMappings(Collections.singletonMap("com.example.app", "/fake/mapping.txt"));
     HeapDumpInfo info = HeapDumpInfo.newBuilder().build();
 
     myTransportService.addEventToStream(ProfilersTestData.SESSION_DATA.getStreamId(),
@@ -971,7 +944,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     File dummyFile = TransportServiceUtils.createTempFile("dummy", "trace", ByteString.copyFromUtf8("dummy heap dump content"));
     myFilesToCleanUp.add(dummyFile);
     myTransportService.addFile(Long.toString(info.getStartTime()), dummyFile.getAbsolutePath());
-    myFilesToCleanUp.add(ProfilerCaptureFileUtils.getCaptureFile("capture_" + info.getStartTime() + ".hprof"));
+    myFilesToCleanUp.add(getRecordingFile(myProfilers, ProfilerTaskType.HEAP_DUMP, info.getStartTime(), "hprof").getParentFile());
 
     myStage.selectCaptureDuration(dataList.getFirst().value, null);
 
@@ -979,12 +952,13 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     assertThat(myProfilers.getStage()).isInstanceOf(MainMemoryProfilerStage.class); // Stays on the main stage
     assertThat(myIdeProfilerServices.getOpenedFile()).isNotNull();
     assertThat(myIdeProfilerServices.getClosedTaskTab()).isEqualTo(ProfilerTaskType.HEAP_DUMP);
+    assertThat(myIdeProfilerServices.isTraceSymbolizedAndDeobfuscated()).isFalse();
+    assertThat(myIdeProfilerServices.getLastRequestedProguardMappingDeviceSerial()).isNull();
   }
 
   @Test
   public void selectingHeapDump_inEditorEnabled_failure() throws Exception {
     myIdeProfilerServices.setHeapDumpTraceInEditorEnabled(true);
-    myIdeProfilerServices.enableTaskBasedUx(true);
     long startTimeNs = TimeUnit.MICROSECONDS.toNanos(6);
     long endTimeNs = TimeUnit.MICROSECONDS.toNanos(8);
     HeapDumpInfo info = HeapDumpInfo.newBuilder()
@@ -1006,9 +980,9 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     myFilesToCleanUp.add(dummyFile);
     myTransportService.addFile(Long.toString(info.getStartTime()), dummyFile.getAbsolutePath());
 
-    File captureFile = ProfilerCaptureFileUtils.getCaptureFile("capture_" + startTimeNs + ".hprof");
-    FileUtil.delete(captureFile);
-    myFilesToCleanUp.add(captureFile);
+    File captureFile = getRecordingFile(myProfilers, ProfilerTaskType.HEAP_DUMP, startTimeNs, "hprof");
+    FileUtil.delete(captureFile.getParentFile());
+    myFilesToCleanUp.add(captureFile.getParentFile());
 
     myStage.selectCaptureDuration(dataList.getFirst().value, null);
 
@@ -1020,7 +994,6 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
   @Test
   public void selectingFinishedHeapGraphOpensInEditor() throws Exception {
     myIdeProfilerServices.setHeapDumpTraceInEditorEnabled(true);
-    myIdeProfilerServices.enableTaskBasedUx(true);
     // A finished heap graph recording, as the daemon reports it, and its trace file in the byte cache.
     Common.Session session = myProfilers.getSession();
     long startTimeNs = myTimer.getCurrentTimeNs();
@@ -1042,21 +1015,40 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     File rawFile = TransportServiceUtils.createTempFile("dummy", "trace", ByteString.copyFromUtf8("dummy heap graph content"));
     myFilesToCleanUp.add(rawFile);
     myTransportService.addFile(Long.toString(startTimeNs), rawFile.getAbsolutePath());
-    String captureFileName = "capture_" + startTimeNs + ".perfetto-java-heap-dump";
-    myFilesToCleanUp.add(ProfilerCaptureFileUtils.getCaptureFile(captureFileName));
+    File captureFile = getRecordingFile(myProfilers, ProfilerTaskType.HEAP_DUMP, startTimeNs, "perfetto-java-heap-dump");
+    String captureFileName = captureFile.getName();
+    myFilesToCleanUp.add(captureFile.getParentFile());
 
     AspectObserver observer = new AspectObserver();
-    boolean[] heapDumpFinished = {false};
-    myStage.getAspect().addDependency(observer).onChange(MemoryProfilerAspect.HEAP_DUMP_FINISHED, () -> heapDumpFinished[0] = true);
+    int[] heapDumpFinishedCount = {0};
+    myStage.getAspect().addDependency(observer).onChange(MemoryProfilerAspect.HEAP_DUMP_FINISHED, () -> heapDumpFinishedCount[0]++);
 
     // Select it the way a finished recording is selected: from the stage's own capture series, once the timeline reaches it.
     myStage.setPendingCaptureStartTime(startTimeNs);
     myStage.enableSelectLatestCapture(true, MoreExecutors.directExecutor());
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    // Later timeline updates don't select it again.
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
 
-    assertThat(heapDumpFinished[0]).isTrue();
+    assertThat(heapDumpFinishedCount[0]).isEqualTo(1);
     assertThat(myIdeProfilerServices.getOpenedFile().getName()).isEqualTo(captureFileName);
+    assertThat(myIdeProfilerServices.getOpenedFile().getName()).matches("heap-dump-\\d{8}T\\d{6}\\.perfetto-java-heap-dump");
     assertThat(myIdeProfilerServices.getClosedTaskTab()).isEqualTo(ProfilerTaskType.HEAP_DUMP);
+  }
+
+  /**
+   * Returns the file that a capture of {@code taskType} in the session of {@code profilers} is saved to, so it can open in the editor. It's
+   * in a folder of its own, which tests delete afterwards.
+   */
+  @NotNull
+  private static File getRecordingFile(@NotNull StudioProfilers profilers,
+                                       @NotNull ProfilerTaskType taskType,
+                                       long captureStartNs,
+                                       @NotNull String extension) {
+    Common.Session session = profilers.getSession();
+    return ProfilerCaptureFileUtils.getRecordingFile(
+      session, profilers.getSessionsManager().getSessionMetaData(session.getSessionId()), taskType, captureStartNs, extension,
+      captureStartNs);
   }
 
   /** Enables the in-editor and task-based UX flags; callers set deobfuscation flags themselves. */
@@ -1071,7 +1063,6 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
                                                              @NotNull MainMemoryProfilerStage stage,
                                                              @NotNull ByteString rawTraceBytes) throws Exception {
     myIdeProfilerServices.setNativeAllocationsTraceInEditorEnabled(true);
-    myIdeProfilerServices.enableTaskBasedUx(true);
     long startTimeUs = 10;
     long endTimeUs = 15;
     long startTimeNs = TimeUnit.MICROSECONDS.toNanos(startTimeUs);
@@ -1108,15 +1099,15 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     myFilesToCleanUp.add(rawFile);
     myTransportService.addFile(Long.toString(info.getFromTimestamp()), rawFile.getAbsolutePath());
 
-    File captureFile = ProfilerCaptureFileUtils.getCaptureFile("capture_" + startTimeNs + ".heapprofd");
-    FileUtil.delete(captureFile);
-    myFilesToCleanUp.add(captureFile);
+    File captureFile = getRecordingFile(stage.getStudioProfilers(), ProfilerTaskType.NATIVE_ALLOCATIONS, startTimeNs, "heapprofd");
+    FileUtil.delete(captureFile.getParentFile());
+    myFilesToCleanUp.add(captureFile.getParentFile());
 
     stage.selectCaptureDuration(dataList.getFirst().value, null);
     return new CaptureFiles(rawFile, captureFile);
   }
 
-  private void assertNativeAllocationTraceBundled(@NotNull CaptureFiles files) throws Exception {
+  private void assertTraceBundled(@NotNull CaptureFiles files) throws Exception {
     assertThat(myIdeProfilerServices.isTraceSymbolizedAndDeobfuscated()).isTrue();
     assertThat(files.rawFile().exists()).isFalse();
     assertThat(files.captureFile().exists()).isTrue();
@@ -1124,7 +1115,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     assertThat(myIdeProfilerServices.getOpenedFile()).isEqualTo(files.captureFile());
   }
 
-  private void assertNativeAllocationTraceOpenedRaw(@NotNull CaptureFiles files) throws Exception {
+  private void assertTraceOpenedRaw(@NotNull CaptureFiles files) throws Exception {
     assertThat(myIdeProfilerServices.isTraceSymbolizedAndDeobfuscated()).isFalse();
     assertThat(files.rawFile().exists()).isFalse();
     assertThat(files.captureFile().exists()).isTrue();
@@ -1174,7 +1165,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     myIdeProfilerServices.setProguardMappings(Collections.emptyMap());
 
     CaptureFiles files = selectNativeAllocationCaptureInEditor(RAW_TRACE);
-    assertNativeAllocationTraceBundled(files);
+    assertTraceBundled(files);
   }
 
   @Test
@@ -1186,7 +1177,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     CaptureFiles files = selectNativeAllocationCaptureInEditor(RAW_TRACE);
     assertThat(myIdeProfilerServices.getLastRequestedProguardMappingDeviceSerial()).isEqualTo(FakeTransportService.FAKE_DEVICE.getSerial());
     assertThat(myIdeProfilerServices.getLastRequestedProguardMappingPackageName()).isEqualTo("com.example.app");
-    assertNativeAllocationTraceBundled(files);
+    assertTraceBundled(files);
   }
 
   @Test
@@ -1200,7 +1191,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     assertThat(myIdeProfilerServices.getLastRequestedProguardMappingDeviceSerial()).isEqualTo(FakeTransportService.FAKE_DEVICE.getSerial());
     assertThat(myIdeProfilerServices.getLastRequestedProguardMappingPackageName()).isEqualTo("com.example.app");
     assertThat(myIdeProfilerServices.getLastBundledProguardMaps()).containsExactly("com.example.app", "/fake/mapping.txt");
-    assertNativeAllocationTraceBundled(files);
+    assertTraceBundled(files);
   }
 
   @Test
@@ -1210,7 +1201,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     myIdeProfilerServices.setProguardMappings(Collections.singletonMap("com.other.app", "/fake/mapping.txt"));
 
     CaptureFiles files = selectNativeAllocationCaptureInEditor(RAW_TRACE);
-    assertNativeAllocationTraceOpenedRaw(files);
+    assertTraceOpenedRaw(files);
   }
 
   @Test
@@ -1222,7 +1213,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
 
     CaptureFiles files = selectNativeAllocationCaptureInEditor(RAW_TRACE);
     assertThat(myIdeProfilerServices.getLastBundledProguardMaps()).isEmpty();
-    assertNativeAllocationTraceBundled(files);
+    assertTraceBundled(files);
   }
 
   @Test
@@ -1240,7 +1231,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     CaptureFiles files = selectNativeAllocationCaptureInEditor("com.example.app", importedSession, importedStage, RAW_TRACE);
     assertThat(myIdeProfilerServices.getLastRequestedProguardMappingDeviceSerial()).isNull();
     assertThat(myIdeProfilerServices.getLastRequestedProguardMappingPackageName()).isNull();
-    assertNativeAllocationTraceOpenedRaw(files);
+    assertTraceOpenedRaw(files);
   }
 
   @Test
@@ -1250,7 +1241,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     myIdeProfilerServices.setProguardMappings(Collections.emptyMap());
 
     CaptureFiles files = selectNativeAllocationCaptureInEditor(RAW_TRACE);
-    assertNativeAllocationTraceOpenedRaw(files);
+    assertTraceOpenedRaw(files);
   }
 
   @Test
@@ -1260,7 +1251,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     myIdeProfilerServices.setProguardMappings(Collections.singletonMap("com.example.app", "/fake/mapping.txt"));
 
     CaptureFiles files = selectNativeAllocationCaptureInEditor(RAW_TRACE);
-    assertNativeAllocationTraceBundled(files);
+    assertTraceBundled(files);
   }
 
   @Test
@@ -1277,6 +1268,94 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     assertThat(files.captureFile().exists()).isTrue();
     assertThat(FileUtil.loadFile(files.captureFile())).isEqualTo(RAW_TRACE_CONTENT);
     assertThat(myIdeProfilerServices.getOpenedFile()).isEqualTo(files.captureFile());
+  }
+
+  /** Records a Perfetto heap graph of {@code appName} and opens it in the editor, with the in-editor flag on. */
+  @NotNull
+  private CaptureFiles selectJavaHeapGraphCaptureInEditor(@NotNull String appName, @NotNull ByteString rawTraceBytes) throws Exception {
+    myIdeProfilerServices.setHeapDumpTraceInEditorEnabled(true);
+    Common.Session session = ProfilersTestData.SESSION_DATA;
+    long startTimeUs = 10;
+    long endTimeUs = 15;
+    long startTimeNs = TimeUnit.MICROSECONDS.toNanos(startTimeUs);
+    long endTimeNs = TimeUnit.MICROSECONDS.toNanos(endTimeUs);
+    Trace.TraceInfo info = Trace.TraceInfo.newBuilder()
+      .setFromTimestamp(startTimeNs)
+      .setToTimestamp(endTimeNs)
+      .setConfiguration(Trace.TraceConfiguration.newBuilder()
+                          .setAppName(appName)
+                          .setPerfettoOptions(PerfettoTraceConfigBuilders.INSTANCE.getJavaHeapGraphTraceConfig(
+                            session.getPid(), appName, AndroidVersion.VersionCodes.S)))
+      .build();
+
+    long streamId = session.getStreamId();
+    int pid = session.getPid();
+    myTransportService.addEventToStream(
+      streamId,
+      ProfilersTestData.generateMemoryTraceData(
+        streamId, startTimeUs,
+        Trace.TraceData.newBuilder().setTraceStarted(Trace.TraceData.TraceStarted.newBuilder().setTraceInfo(info)).build())
+        .setPid(pid)
+        .build());
+    myTransportService.addEventToStream(
+      streamId,
+      ProfilersTestData.generateMemoryTraceData(
+        streamId, endTimeUs,
+        Trace.TraceData.newBuilder().setTraceEnded(Trace.TraceData.TraceEnded.newBuilder().setTraceInfo(info)).build())
+        .setPid(pid)
+        .build());
+
+    DataSeries<CaptureDurationData<? extends CaptureObject>> series =
+      CaptureDataSeries.ofJavaHeapGraphSamples(new ProfilerClient(myGrpcChannel.getChannel()), session,
+                                               myIdeProfilerServices.getFeatureTracker(), myStage);
+    List<SeriesData<CaptureDurationData<? extends CaptureObject>>> dataList = series.getDataForRange(new Range(0, Double.MAX_VALUE));
+
+    File rawFile = TransportServiceUtils.createTempFile("dummy", "trace", rawTraceBytes);
+    myFilesToCleanUp.add(rawFile);
+    myTransportService.addFile(Long.toString(info.getFromTimestamp()), rawFile.getAbsolutePath());
+
+    File captureFile =
+      getRecordingFile(myProfilers, ProfilerTaskType.HEAP_DUMP, startTimeNs, ProfilerFormat.Hprof.PERFETTO_HEAP_GRAPH_EXTENSION);
+    FileUtil.delete(captureFile);
+    myFilesToCleanUp.add(captureFile);
+
+    myStage.selectCaptureDuration(dataList.getFirst().value, null);
+    return new CaptureFiles(rawFile, captureFile);
+  }
+
+  @Test
+  public void javaHeapGraphInEditorWithDeobfuscationAddsOnlyTheAppMapping() throws Exception {
+    myIdeProfilerServices.enableDeobfuscationForHeapDumps(true);
+    myIdeProfilerServices.setNativeSymbolsDirectories(Collections.singletonList(FakeIdeProfilerServices.FAKE_SYMBOL_DIR));
+    myIdeProfilerServices.setProguardMappings(Collections.singletonMap("com.example.app", "/fake/mapping.txt"));
+
+    CaptureFiles files = selectJavaHeapGraphCaptureInEditor("com.example.app", RAW_TRACE);
+    assertThat(myIdeProfilerServices.getLastRequestedProguardMappingDeviceSerial()).isEqualTo(FakeTransportService.FAKE_DEVICE.getSerial());
+    assertThat(myIdeProfilerServices.getLastRequestedProguardMappingPackageName()).isEqualTo("com.example.app");
+    assertThat(myIdeProfilerServices.getLastBundledProguardMaps()).containsExactly("com.example.app", "/fake/mapping.txt");
+    // A heap graph has no native frames, so no symbols are added even when symbol directories are set.
+    assertThat(myIdeProfilerServices.getLastBundledSymbolDirs()).isEmpty();
+    assertTraceBundled(files);
+  }
+
+  @Test
+  public void javaHeapGraphInEditorWithoutAppMappingOpensAsRecorded() throws Exception {
+    myIdeProfilerServices.enableDeobfuscationForHeapDumps(true);
+    myIdeProfilerServices.setNativeSymbolsDirectories(Collections.singletonList(FakeIdeProfilerServices.FAKE_SYMBOL_DIR));
+    myIdeProfilerServices.setProguardMappings(Collections.emptyMap());
+
+    CaptureFiles files = selectJavaHeapGraphCaptureInEditor("com.example.app", RAW_TRACE);
+    assertTraceOpenedRaw(files);
+  }
+
+  @Test
+  public void javaHeapGraphInEditorWithDeobfuscationDisabledOpensAsRecorded() throws Exception {
+    myIdeProfilerServices.enableDeobfuscationForHeapDumps(false);
+    myIdeProfilerServices.setProguardMappings(Collections.singletonMap("com.example.app", "/fake/mapping.txt"));
+
+    CaptureFiles files = selectJavaHeapGraphCaptureInEditor("com.example.app", RAW_TRACE);
+    assertThat(myIdeProfilerServices.getLastRequestedProguardMappingPackageName()).isNull();
+    assertTraceOpenedRaw(files);
   }
 
   @Test
@@ -1305,7 +1384,6 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
   @Test
   public void selectingLegacyAllocations_inEditorEnabled_failure() throws Exception {
     myIdeProfilerServices.setJavaKotlinAllocationsLegacyTraceInEditorEnabled(true);
-    myIdeProfilerServices.enableTaskBasedUx(true);
     long startTimeUs = 5;
     long endTimeUs = 10;
     long startTimeNs = TimeUnit.MICROSECONDS.toNanos(startTimeUs);
@@ -1326,9 +1404,9 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     myFilesToCleanUp.add(dummyFile);
     myTransportService.addFile(Long.toString(info.getStartTime()), dummyFile.getAbsolutePath());
 
-    File captureFile = ProfilerCaptureFileUtils.getCaptureFile("capture_" + startTimeNs + ".alloc");
-    FileUtil.delete(captureFile);
-    myFilesToCleanUp.add(captureFile);
+    File captureFile = getRecordingFile(myProfilers, ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS, startTimeNs, "alloc");
+    FileUtil.delete(captureFile.getParentFile());
+    myFilesToCleanUp.add(captureFile.getParentFile());
 
     myStage.selectCaptureDuration(dataList.getFirst().value, null);
 
@@ -1502,6 +1580,9 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     myStage.startJavaKotlinAllocationCapture();
     assertThat(myStage.getRecordingOptionsModel().getSelectedOption()).isEqualTo(
       myStage.lazyJavaKotlinAllocationsRecordingOption.getValue());
+    // The recording happens in the AllocationStage, which needs a live allocation sampling mode to start its live data timeline.
+    assertThat(myProfilers.getStage()).isInstanceOf(AllocationStage.class);
+    ((AllocationStage)myProfilers.getStage()).setLiveAllocationSamplingMode(MainMemoryProfilerStage.LiveAllocationSamplingMode.SAMPLED);
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
     assertThat(myStage.getRecordingOptionsModel().isRecording()).isTrue();
     // Force the tracking allocations boolean flag to be true to simulate successful start.
@@ -1534,11 +1615,6 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
   public void testStartNativeAllocationTrackingFailureResetsState() {
     assumeQAndAbove();
 
-    /**
-     * Need to re-initialize stage with task based UX enabled.
-     * This is because {@link #setupBase()} creates stage with task based UX disabled (see b/459619773)
-     */
-    myStage = new MainMemoryProfilerStage(myProfilers, new FakeCaptureObjectLoader());
     Throwable thrown = assertThrows(Throwable.class, () -> MemoryProfilerTestUtils.nativeAllocationTrackingHelper(
       myStage,
       myTimer,
