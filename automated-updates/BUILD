@@ -19,6 +19,7 @@ iml_module(
         "//tools/adt/idea/adt-ui-compose:intellij.android.adt.ui.compose",
         "//tools/adt/idea/artwork-compose:intellij.android.artwork-compose",
         "//tools/adt/idea/artwork:intellij.android.artwork",
+        "@intellij//:intellij.platform.ide.updateChecker",
     ],
 )
 
@@ -45,6 +46,7 @@ iml_module(
         "//tools/base/testutils:studio.android.sdktools.testutils",
         "//tools/adt/idea/adt-testutils:intellij.android.adt.testutils",
         "@intellij//:test-framework",
+        "@intellij//:intellij.platform.ide.updateChecker",
     ],
     test_friends = ["//tools/adt/idea/automated-updates:intellij.android.automated-updates"],
     test_srcs = ["testSrc"],

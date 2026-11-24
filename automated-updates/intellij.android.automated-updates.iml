@@ -38,5 +38,6 @@
     <orderEntry type="module" module-name="intellij.android.adt.ui.compose" />
     <orderEntry type="module" module-name="intellij.android.artwork-compose" />
     <orderEntry type="module" module-name="intellij.android.artwork" />
+    <orderEntry type="library" name="studio-plugin-intellij.platform.ide.updateChecker" level="project" />
   </component>
 </module>

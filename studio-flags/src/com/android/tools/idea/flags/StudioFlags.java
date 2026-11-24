@@ -2954,7 +2954,8 @@ public final class StudioFlags {
       AUTOMATED_UPDATES,
       "use.automated.updates.flow",
       "Use Automated Updates Flow",
-      "Modifies IntelliJ's IDE update flow to enable automated updates and encourage more frequent updates"
+      "Modifies IntelliJ's IDE update flow to enable automated updates and encourage more frequent updates.\n" +
+      "Changing the value of this flag requires restarting Android Studio."
     );
   // endregion Automated Updates Flow
 
