@@ -17,14 +17,17 @@ package com.android.tools.idea.profilers.capture.unified
 
 import com.android.tools.idea.profilers.capture.AndroidProfilerCaptureEditorProvider
 import com.android.tools.profilers.tasks.ProfilerTaskType
+import com.android.tools.sherlock.common.system.editor.PerfettoFileEditorState
 import com.google.common.truth.Truth.assertThat
 import com.intellij.ide.TrustedFiles
 import com.intellij.ide.impl.OpenProjectTask
 import com.intellij.ide.impl.TrustedPaths
 import com.intellij.ide.trustedProjects.TrustedProjects
+import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.fileEditor.ex.FileEditorProviderManager
 import com.intellij.openapi.project.ex.ProjectManagerEx
 import com.intellij.openapi.util.registry.Registry
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.PlatformTestUtil
@@ -34,9 +37,13 @@ import com.intellij.util.ui.EmptyIcon
 import java.nio.file.Files
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
+import org.jdom.Element
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
 class UnifiedProfilerEditorProviderTest {
 
@@ -76,6 +83,35 @@ class UnifiedProfilerEditorProviderTest {
     val editor = provider.createEditor(projectRule.project, liveVirtualFile)
     assertThat(editor).isInstanceOf(UnifiedProfilerFileEditor::class.java)
     assertThat(editor.name).isEqualTo("Java/Kotlin Allocations")
+  }
+
+  @Test
+  fun readState_noSavedState_returnsDefaultStateWithoutReadingFile() {
+    // Only the Perfetto editor saves a state, so without one the file isn't looked at, as reading it would take long for a large capture.
+    val file = mock<VirtualFile>(defaultAnswer = { throw AssertionError("The file was read") })
+
+    assertThat(provider.readState(Element("state"), projectRule.project, file)).isSameAs(FileEditorState.INSTANCE)
+  }
+
+  @Test
+  fun readState_savedState_restoresPerfettoStateWithoutReadingFile() {
+    // A saved state is restored as the Perfetto editor's without reading the file, only its path, which keys the state.
+    val saved =
+      PerfettoFileEditorState().apply {
+        visibleStartNs = 100L
+        visibleEndNs = 500L
+        scrollOffset = 42.0
+      }
+    val element = Element("state")
+    provider.writeState(saved, projectRule.project, element)
+    val file = mock<VirtualFile>(defaultAnswer = { throw AssertionError("Unexpected VirtualFile access: ${it.method.name}") })
+    doReturn("/path/to/capture.pftrace").whenever(file).path
+
+    val restored = provider.readState(element, projectRule.project, file) as PerfettoFileEditorState
+    assertThat(restored.visibleStartNs).isEqualTo(100L)
+    assertThat(restored.visibleEndNs).isEqualTo(500L)
+    assertThat(restored.scrollOffset).isEqualTo(42.0)
+    assertThat(restored.filePath).isEqualTo("/path/to/capture.pftrace")
   }
 
   @Test

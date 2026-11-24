@@ -34,6 +34,16 @@ import org.jetbrains.annotations.NotNull;
  */
 public class AndroidProfilerCaptureEditorProvider implements FileEditorProvider, DumbAware {
 
+  /**
+   * accept() only checks the file's metadata and, through {@link UnifiedProfilerEditorProvider#canViewInUnifiedEditor}, reads the file
+   * directly from disk, without PSI or indexes, so it needs no read lock. Holding one while it reads a large file would delay write
+   * actions.
+   */
+  @Override
+  public boolean acceptRequiresReadAction() {
+    return false;
+  }
+
   @Override
   public boolean accept(@NotNull Project project, @NotNull VirtualFile file) {
     if (!TrustedProjects.isProjectTrusted(project)) return false;

@@ -18,7 +18,6 @@ package com.android.tools.idea.profilers.capture.unified
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.profilers.capture.CpuCaptureFileType
 import com.android.tools.idea.profilers.capture.PerfettoCaptureFileType
-import com.android.tools.idea.profilers.capture.unified.UnifiedProfilerEditorProvider.Companion.isSupportedByPerfettoEditor
 import com.android.tools.profilers.ProfilerFormat
 import com.android.tools.sherlock.common.system.editor.PerfettoEditorStateManager
 import com.android.tools.sherlock.common.system.editor.PerfettoFileEditorState
@@ -30,6 +29,7 @@ import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.JDOMUtil
 import com.intellij.openapi.vfs.VirtualFile
 import org.jdom.Element
 
@@ -46,11 +46,17 @@ class UnifiedProfilerEditorProvider : FileEditorProvider, DumbAware {
   }
 
   override fun readState(sourceElement: Element, project: Project, file: VirtualFile): FileEditorState {
-    if (isSupportedByPerfettoEditor(file)) {
-      return project.getService(PerfettoEditorStateManager::class.java).readState(sourceElement, file)
+    // Only the Perfetto editor saves a state, so a saved state is one of its states. Telling from the file would read it, at startup for
+    // each capture in the Recent Files history.
+    if (JDOMUtil.isEmpty(sourceElement)) {
+      return FileEditorState.INSTANCE
     }
-    return FileEditorState.INSTANCE
+    return project.getService(PerfettoEditorStateManager::class.java).readState(sourceElement, file)
   }
+
+  // accept() only checks the file's metadata and reads the file directly from disk, without PSI or indexes, so it needs no read lock.
+  // Holding one while it reads a large file would delay write actions.
+  override fun acceptRequiresReadAction(): Boolean = false
 
   override fun accept(project: Project, file: VirtualFile): Boolean {
     if (!TrustedProjects.isProjectTrusted(project)) return false
