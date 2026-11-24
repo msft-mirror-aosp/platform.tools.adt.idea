@@ -314,6 +314,22 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
 
   fun getNodeAt(point: Point): N? = (drawnNodes zip drawnRectangles).find { (_, rect) -> point in rect }?.first
 
+  /** Zooms horizontally around pixel [x] by [zoomFactor] (< 1 zooms in, > 1 zooms out), bounded by [globalXRange]. */
+  fun zoom(x: Double, zoomFactor: Double) {
+    if (!x.isFinite() || !zoomFactor.isFinite() || zoomFactor <= 0.0 || zoomFactor == 1.0 || width <= 0 || xRange.isTrivial) return
+    val currentLength = xRange.length
+    val minLength = min(currentLength, MIN_ZOOM_RANGE_LENGTH)
+    val newLength = (currentLength * zoomFactor).coerceIn(minLength, max(minLength, globalXRange.length))
+    if (!newLength.isFinite()) return
+    val anchor = (x / width).coerceIn(0.0, 1.0)
+    val maxMin = max(globalXRange.min, globalXRange.max - newLength)
+    val newMin = (xRange.min + (currentLength - newLength) * anchor).coerceIn(globalXRange.min, maxMin)
+    val newMax = min(globalXRange.max, newMin + newLength)
+    if (newMin.isFinite() && newMax.isFinite() && newMin < newMax) {
+      xRange.set(newMin, newMax)
+    }
+  }
+
   private fun initializeInputMap() {
     fun bindKey(key: Int, action: String) = inputMap.put(KeyStroke.getKeyStroke(key, 0), action)
     bindKey(KeyEvent.VK_UP, ACTION_ZOOM_IN)
@@ -511,6 +527,7 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
     private const val INITIAL_Y_POSITION = 0
 
     @VisibleForTesting const val HEIGHT_PADDING = 15
+    @VisibleForTesting internal const val MIN_ZOOM_RANGE_LENGTH = 1.0
     private const val MOUSE_WHEEL_SCROLL_FACTOR = 8
     private const val NON_MAC_WHEEL_SCROLL_FACTOR = 10
 

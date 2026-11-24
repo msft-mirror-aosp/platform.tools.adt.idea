@@ -16,6 +16,7 @@
 package com.android.tools.profilers.cpu.capturedetails
 
 import com.android.testutils.TestUtils.resolveWorkspacePath
+import com.android.tools.adtui.RangeTimeScrollBar
 import com.android.tools.adtui.TreeWalker
 import com.android.tools.adtui.chart.hchart.HTreeChart
 import com.android.tools.adtui.instructions.InstructionsPanel
@@ -27,6 +28,7 @@ import com.android.tools.idea.transport.faketransport.FakeTransportService
 import com.android.tools.perflib.vmtrace.ClockType
 import com.android.tools.profilers.FakeIdeProfilerComponents
 import com.android.tools.profilers.FakeIdeProfilerServices
+import com.android.tools.profilers.PinchZoomPanel
 import com.android.tools.profilers.ProfilerClient
 import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.StudioProfilersView
@@ -44,6 +46,7 @@ import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
+import java.awt.Point
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -137,5 +140,32 @@ class FlameChartDetailsViewTest {
 
     val chart = TreeWalker(flameChartView.component).descendants().filterIsInstance<HTreeChart<CaptureNode>>().first()
     assertThat(chart.isVisible).isTrue()
+  }
+
+  @Test
+  fun pinchZoomsFlameChart() {
+    val flameChart =
+      CaptureDetails.Type.FLAME_CHART.build(
+        ClockType.GLOBAL,
+        capture.range,
+        listOf(capture.getCaptureNode(capture.mainThreadId)!!),
+        capture,
+        Utils::runOnUi,
+      ) as CaptureDetails.FlameChart
+    val zoomPanel =
+      TreeWalker(ChartDetailsView.FlameChartDetailsView(profilersView, flameChart).component)
+        .descendants()
+        .filterIsInstance<PinchZoomPanel>()
+        .single()
+    val chart = TreeWalker(zoomPanel).descendants().filterIsInstance<HTreeChart<CaptureNode>>().single()
+    val scrollBar = TreeWalker(zoomPanel).descendants().filterIsInstance<RangeTimeScrollBar>().single()
+    zoomPanel.setSize(400, 200)
+    zoomPanel.doLayout()
+
+    val initialExtent = scrollBar.visibleAmount
+    zoomPanel.magnificationStarted(Point(chart.x + chart.width / 2, chart.y + chart.height / 2))
+    zoomPanel.magnify(0.7)
+    zoomPanel.magnificationFinished(0.7)
+    assertThat(scrollBar.visibleAmount).isLessThan(initialExtent)
   }
 }

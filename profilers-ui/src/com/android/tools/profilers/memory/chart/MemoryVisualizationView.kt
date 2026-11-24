@@ -26,6 +26,7 @@ import com.android.tools.adtui.model.axis.AxisComponentModel
 import com.android.tools.adtui.model.axis.ResizingAxisComponentModel
 import com.android.tools.adtui.model.formatter.BaseAxisFormatter
 import com.android.tools.idea.codenavigation.CodeLocation
+import com.android.tools.profilers.PinchZoomPanel
 import com.android.tools.profilers.ProfilerColors
 import com.android.tools.profilers.ProfilerDropDownComponent
 import com.android.tools.profilers.ProfilerFlows
@@ -187,7 +188,7 @@ internal constructor(
     )
     // The axis labels get a header row of their own, so that the chart rows can't scroll over them. The axis also spans the
     // chart row, where its markers act as grid lines.
-    val panel = JPanel(TabularLayout("*,Fit", "Fit,*,Fit"))
+    val panel = PinchZoomPanel.forHTreeChart(TabularLayout("*,Fit", "Fit,*,Fit"), chart)
     panel.add(axis, TabularLayout.Constraint(0, 0, 2, 1))
     panel.add(Box.createVerticalStrut(axis.getFontMetrics(axis.font).height), TabularLayout.Constraint(0, 0))
     panel.add(chart, TabularLayout.Constraint(1, 0))

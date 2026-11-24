@@ -27,6 +27,7 @@ import com.android.tools.idea.transport.faketransport.FakeTransportService
 import com.android.tools.perflib.vmtrace.ClockType
 import com.android.tools.profilers.FakeIdeProfilerComponents
 import com.android.tools.profilers.FakeIdeProfilerServices
+import com.android.tools.profilers.PinchZoomPanel
 import com.android.tools.profilers.ProfilerClient
 import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.StudioProfilersView
@@ -44,6 +45,8 @@ import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
+import java.awt.Point
+import kotlin.math.exp
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -145,5 +148,32 @@ class CallChartDetailsViewTest {
         textInstruction.text == CaptureDetailsView.NO_DATA_FOR_RANGE_MESSAGE
       }
     assertThat(noDataInstructions.isVisible).isTrue()
+  }
+
+  @Test
+  fun pinchZoomsCallChart() {
+    val selectionRange = profilers.timeline.selectionRange.apply { set(capture.range) }
+    val callChart =
+      CaptureDetails.Type.CALL_CHART.build(
+        ClockType.GLOBAL,
+        selectionRange,
+        listOf(capture.getCaptureNode(capture.mainThreadId)!!),
+        capture,
+        Utils::runOnUi,
+      ) as CaptureDetails.CallChart
+    val zoomPanel =
+      TreeWalker(ChartDetailsView.CallChartDetailsView(profilersView, callChart).component)
+        .descendants()
+        .filterIsInstance<PinchZoomPanel>()
+        .single()
+    val chart = TreeWalker(zoomPanel).descendants().filterIsInstance<HTreeChart<CaptureNode>>().single()
+    zoomPanel.setSize(400, 200)
+    zoomPanel.doLayout()
+
+    val initialLength = selectionRange.length
+    zoomPanel.magnificationStarted(Point(chart.x + chart.width / 2, chart.y + chart.height / 2))
+    zoomPanel.magnify(0.5)
+    zoomPanel.magnificationFinished(0.5)
+    assertThat(selectionRange.length).isWithin(1e-2).of(initialLength * exp(-0.5))
   }
 }

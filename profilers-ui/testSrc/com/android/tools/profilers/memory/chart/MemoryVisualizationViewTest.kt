@@ -29,6 +29,7 @@ import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
 import com.android.tools.idea.transport.faketransport.FakeTransportService
 import com.android.tools.profilers.FakeIdeProfilerComponents
 import com.android.tools.profilers.FakeIdeProfilerServices
+import com.android.tools.profilers.PinchZoomPanel
 import com.android.tools.profilers.ProfilerClient
 import com.android.tools.profilers.ProfilerDropDownComponent
 import com.android.tools.profilers.StudioProfilers
@@ -47,11 +48,13 @@ import com.intellij.testFramework.RunsInEdt
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
+import java.awt.Point
 import java.awt.event.KeyEvent
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JTextField
+import kotlin.math.exp
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -231,5 +234,31 @@ class MemoryVisualizationViewTest {
 
     assertThat(tabbedPane.selectedIndex).isEqualTo(1)
     assertThat(focusManager.focusOwner).isSameAs(tabbedPane)
+  }
+
+  @Test
+  fun pinchZoomsVisualizationChartAndIgnoresHeader() {
+    MemoryCaptureObjectTestUtils.createAndSelectHeapSet(stage)
+    visualizationView.onSelectionChanged(true)
+
+    val zoomPanel = TreeWalker(visualizationView.component).descendants().filterIsInstance<PinchZoomPanel>().single()
+    val chart = TreeWalker(zoomPanel).descendants().filterIsInstance<HTreeChart<ClassifierSetHNode>>().single()
+    val range = TreeWalker(zoomPanel).descendants().filterIsInstance<AxisComponent>().single().model.range
+    zoomPanel.setSize(400, 200)
+    zoomPanel.doLayout()
+
+    val initialLength = range.length
+    zoomPanel.magnificationStarted(Point(chart.x + chart.width / 2, chart.y + chart.height / 2))
+    zoomPanel.magnify(0.5)
+    zoomPanel.magnificationFinished(0.5)
+    assertThat(range.length).isWithin(1e-2).of(initialLength * exp(-0.5))
+
+    // Pinch over the header row above the chart is ignored.
+    assertThat(chart.y).isGreaterThan(0)
+    val zoomedLength = range.length
+    zoomPanel.magnificationStarted(Point(chart.x + chart.width / 2, 0))
+    zoomPanel.magnify(0.5)
+    zoomPanel.magnificationFinished(0.5)
+    assertThat(range.length).isWithin(1e-6).of(zoomedLength)
   }
 }

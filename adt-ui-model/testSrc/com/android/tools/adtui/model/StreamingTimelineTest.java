@@ -603,6 +603,121 @@ public class StreamingTimelineTest {
     assertThat(myViewRange.getMax()).isWithin(DELTA).of(150);
   }
 
+  @Test
+  public void testZoomImmediatelyInAndOutAnchored() {
+    myTimeline.reset(0, TimeUnit.MICROSECONDS.toNanos(1000));
+    myTimeline.setStreaming(false);
+    myTimeline.setIsPaused(true);
+    myViewRange.set(0, 1000);
+
+    // Zoom in immediately around anchor 0.25 (timestamp 250) without advancing the timer.
+    myTimeline.zoomImmediately(-400, 0.25);
+    assertThat(myViewRange.getMin()).isWithin(DELTA).of(100);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(700);
+
+    // Zoom out back to original range immediately around the same anchor.
+    myTimeline.zoomImmediately(400, 0.25);
+    assertThat(myViewRange.getMin()).isWithin(DELTA).of(0);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(1000);
+
+    // Zooming out past dataRange clamps to dataRange.
+    myTimeline.zoomImmediately(500, 0.5);
+    assertThat(myViewRange.getMin()).isWithin(DELTA).of(0);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(1000);
+  }
+
+  @Test
+  public void testZoomImmediatelyMinLengthAndCancelsPendingLerp() {
+    myTimeline.reset(0, TimeUnit.MICROSECONDS.toNanos(1000));
+    myTimeline.setStreaming(false);
+    myTimeline.setIsPaused(true);
+    myViewRange.set(0, 1000);
+
+    // Queue an animated zoom, then apply an immediate zoom.
+    myTimeline.zoom(-200, 0.5);
+    myTimeline.zoomImmediately(-2000, 0.4);
+    assertThat(myViewRange.isTrivial()).isFalse();
+    assertThat(myViewRange.getLength()).isWithin(DELTA).of(1.0);
+    assertThat(myViewRange.getMin()).isWithin(DELTA).of(399.6);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(400.6);
+
+    // Advancing the timer must not replay the canceled animated zoom.
+    myTimer.tick(TimeUnit.SECONDS.toNanos(1));
+    assertThat(myViewRange.getMin()).isWithin(DELTA).of(399.6);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(400.6);
+
+    // A rejected/no-op zoomImmediately must not cancel an active animated zoom.
+    myTimeline.zoom(100, 0.5);
+    myTimeline.zoomImmediately(-10, 0.5);
+    myTimer.tick(TimeUnit.SECONDS.toNanos(1));
+    assertThat(myViewRange.getLength()).isGreaterThan(1.0);
+
+    // Immediate zoom also cancels an active jump-to-target animation (myTargetRangeMaxUs).
+    myViewRange.set(0, 500);
+    myTimeline.adjustRangeCloseToMiddleView(new Range(800, 900));
+    myTimeline.zoomImmediately(-100, 0.5);
+    assertThat(myViewRange.getMin()).isWithin(DELTA).of(50);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(450);
+    myTimer.tick(TimeUnit.SECONDS.toNanos(1));
+    assertThat(myViewRange.getMin()).isWithin(DELTA).of(50);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(450);
+  }
+
+  @Test
+  public void testZoomImmediatelyStreamingBehavior() {
+    myTimeline.reset(0, TimeUnit.MICROSECONDS.toNanos(100));
+    myViewRange.set(50, 100);
+    assertThat(myTimeline.isStreaming()).isTrue();
+
+    // Zooming out while streaming keeps streaming active.
+    myTimeline.zoomImmediately(20, 0.5);
+    assertThat(myTimeline.isStreaming()).isTrue();
+    assertThat(myViewRange.getMin()).isWithin(DELTA).of(30);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(100);
+
+    // Zooming in when data covers view pauses streaming.
+    myTimeline.zoomImmediately(-10, 0.5);
+    assertThat(myTimeline.isStreaming()).isFalse();
+    assertThat(myViewRange.getMin()).isWithin(DELTA).of(35);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(95);
+
+    // Zooming in when view extends before dataRange.min keeps streaming active and locks max to dataRange.max.
+    myTimeline.reset(0, TimeUnit.MICROSECONDS.toNanos(100));
+    myViewRange.set(-100, 100);
+    assertThat(myTimeline.isStreaming()).isTrue();
+    myTimeline.zoomImmediately(-20, 0.5);
+    assertThat(myTimeline.isStreaming()).isTrue();
+    assertThat(myViewRange.getMin()).isWithin(DELTA).of(-90);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(100);
+
+    // Zooming in at ratio == 1.0 keeps streaming active.
+    myViewRange.set(50, 100);
+    myTimeline.zoomImmediately(-10, 1.0);
+    assertThat(myTimeline.isStreaming()).isTrue();
+    assertThat(myViewRange.getMin()).isWithin(DELTA).of(60);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(100);
+
+    // No-op / invalid calls do not corrupt viewRange or stop streaming.
+    myViewRange.set(99.5, 100.0);
+    myTimeline.zoomImmediately(-1.0, 0.5);
+    assertThat(myTimeline.isStreaming()).isTrue();
+    assertThat(myViewRange.getLength()).isWithin(DELTA).of(0.5);
+
+    myViewRange.set(-100, 100);
+    myTimeline.zoomImmediately(-10, Double.NaN);
+    myTimeline.zoomImmediately(Double.NEGATIVE_INFINITY, 0.5);
+    assertThat(myTimeline.isStreaming()).isTrue();
+    assertThat(myViewRange.getMin()).isWithin(DELTA).of(-100);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(100);
+
+    // Finite delta that overflows minUs to -Infinity is ignored without corrupting viewRange.
+    myViewRange.set(-Double.MAX_VALUE / 2, 100);
+    myTimeline.zoomImmediately(Double.MAX_VALUE, 1.0);
+    assertThat(myTimeline.isStreaming()).isTrue();
+    assertThat(myViewRange.getMin()).isEqualTo(-Double.MAX_VALUE / 2);
+    assertThat(myViewRange.getMax()).isWithin(DELTA).of(100);
+  }
+
   private static long secToUs(long sec) {
     return TimeUnit.SECONDS.toMicros(sec);
   }

@@ -44,6 +44,7 @@ import java.util.concurrent.TimeUnit
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 
 class LiveStageView(profilersView: StudioProfilersView, liveStage: LiveStage) : StageView<LiveStage>(profilersView, liveStage) {
 
@@ -82,7 +83,43 @@ class LiveStageView(profilersView: StudioProfilersView, liveStage: LiveStage) : 
     tooltipPanel.layout = FlowLayout(FlowLayout.LEFT, 0, 0)
 
     val topPanelLayout = TabularLayout("*", "*,Fit-")
-    val topPanel = JPanel(topPanelLayout)
+    var timelineScrollbar: TimelineScrollbar? = null
+    var reachedDataMaxUs = Double.NaN
+    lateinit var topPanel: PinchZoomPanel
+    topPanel =
+      PinchZoomPanel(
+        layout = topPanelLayout,
+        onZoom = { focalPoint, zoomFactor ->
+          val width = topPanel.width
+          val timeline = liveStage.timeline
+          val viewRange = timeline.viewRange
+          if (width > 0 && !viewRange.isTrivial) {
+            val anchor = (focalPoint.x.toDouble() / width).coerceIn(0.0, 1.0)
+            val deltaUs = viewRange.length * (zoomFactor - 1.0)
+            timeline.zoomImmediately(deltaUs, anchor)
+            if (zoomFactor > 1.0 && viewRange.max >= timeline.dataRange.max) {
+              reachedDataMaxUs = viewRange.max
+            }
+          }
+        },
+        isInZoomArea = { focalPoint ->
+          topPanel.contains(focalPoint) &&
+            (timelineScrollbar?.let { sb -> !sb.isVisible || !sb.contains(SwingUtilities.convertPoint(topPanel, focalPoint, sb)) } ?: true)
+        },
+        onGestureStarted = { reachedDataMaxUs = Double.NaN },
+        onGestureFinished = { netZoomFactor ->
+          val lastReachedDataMaxUs = reachedDataMaxUs
+          reachedDataMaxUs = Double.NaN
+          val timeline = liveStage.timeline
+          val toleranceUs = if (topPanel.width > 0) timeline.viewRange.length * (STREAMING_SNAP_THRESHOLD_PX / topPanel.width) else 0.0
+          val atLiveEdge =
+            timeline.viewRange.max >= timeline.dataRange.max - toleranceUs ||
+              (lastReachedDataMaxUs.isFinite() && timeline.viewRange.max >= lastReachedDataMaxUs - toleranceUs)
+          if (netZoomFactor > 1.0 && timeline.canStream() && !timeline.isStreaming && atLiveEdge) {
+            timeline.setStreaming(true)
+          }
+        },
+      )
     topPanel.background = ProfilerColors.DEFAULT_STAGE_BACKGROUND
 
     topPanelLayout.setRowSizing(0, "Fit-")
@@ -126,7 +163,8 @@ class LiveStageView(profilersView: StudioProfilersView, liveStage: LiveStage) : 
     val profilers = liveStage.studioProfilers
     val timeAxis = buildTimeAxis(profilers)
     topPanel.add(timeAxis, TabularLayout.Constraint(3, 0))
-    topPanel.add(TimelineScrollbar(liveStage.timeline, topPanel), TabularLayout.Constraint(4, 0))
+    timelineScrollbar = TimelineScrollbar(liveStage.timeline, topPanel)
+    topPanel.add(timelineScrollbar, TabularLayout.Constraint(4, 0))
 
     component.add(topPanel, BorderLayout.CENTER)
 
@@ -258,6 +296,7 @@ class LiveStageView(profilersView: StudioProfilersView, liveStage: LiveStage) : 
   }
 
   companion object {
+    private const val STREAMING_SNAP_THRESHOLD_PX = 10.0
     private const val showDebuggableMessage = "debuggable.monitor.message"
     private const val showProfileableMessage = "profileable.monitor.message"
     private const val stopRecordingTooltip = "Stop Recording"

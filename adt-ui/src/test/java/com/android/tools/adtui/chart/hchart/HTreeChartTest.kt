@@ -493,6 +493,76 @@ class HTreeChartTest {
     assertThat(myChart.yRange.min).isWithin(EPSILON).of(newBottom)
   }
 
+  @Test
+  fun testZoomInAndOutAnchoredAtCursor() {
+    assertThat(myRange.min).isWithin(EPSILON).of(0.0)
+    assertThat(myRange.max).isWithin(EPSILON).of(100.0)
+
+    // Zoom in by 2x around x = 40 (value 40.0 stays at 40% of viewport).
+    myChart.zoom(40.0, 0.5)
+    assertThat(myRange.min).isWithin(EPSILON).of(20.0)
+    assertThat(myRange.max).isWithin(EPSILON).of(70.0)
+
+    // Zoom back out by 2x around the same anchor restores exact range.
+    myChart.zoom(40.0, 2.0)
+    assertThat(myRange.min).isWithin(EPSILON).of(0.0)
+    assertThat(myRange.max).isWithin(EPSILON).of(100.0)
+  }
+
+  @Test
+  fun testZoomOutClampsToGlobalXRangePreservingDuration() {
+    // Near left edge: overflow on left shifts into right.
+    myRange.set(5.0, 55.0)
+    myChart.zoom(80.0, 1.5)
+    assertThat(myRange.min).isWithin(EPSILON).of(0.0)
+    assertThat(myRange.max).isWithin(EPSILON).of(75.0)
+
+    // Near right edge: overflow on right shifts into left.
+    myRange.set(45.0, 95.0)
+    myChart.zoom(20.0, 1.5)
+    assertThat(myRange.min).isWithin(EPSILON).of(25.0)
+    assertThat(myRange.max).isWithin(EPSILON).of(100.0)
+
+    // Exceeding full range clamps to globalXRange.
+    myRange.set(10.0, 90.0)
+    myChart.zoom(50.0, 5.0)
+    assertThat(myRange.min).isWithin(EPSILON).of(0.0)
+    assertThat(myRange.max).isWithin(EPSILON).of(100.0)
+  }
+
+  @Test
+  fun testZoomInRespectsMinimumRangeLength() {
+    myChart.zoom(40.0, 1e-9)
+    assertThat(myRange.length).isWithin(EPSILON).of(HTreeChart.MIN_ZOOM_RANGE_LENGTH)
+    assertThat(myRange.min).isWithin(EPSILON).of(39.6)
+    assertThat(myRange.max).isWithin(EPSILON).of(40.6)
+
+    // Further zoom in is a no-op and never collapses or expands a sub-minimum range.
+    myChart.zoom(40.0, 0.5)
+    assertThat(myRange.length).isWithin(EPSILON).of(HTreeChart.MIN_ZOOM_RANGE_LENGTH)
+    myRange.set(40.0, 40.5)
+    myChart.zoom(40.0, 0.5)
+    assertThat(myRange.length).isWithin(EPSILON).of(0.5)
+  }
+
+  @Test
+  fun testZoomIgnoresInvalidInputs() {
+    myRange.set(10.0, 60.0)
+    myChart.zoom(50.0, 0.0)
+    myChart.zoom(50.0, 1.0)
+    myChart.zoom(50.0, -1.0)
+    myChart.zoom(50.0, Double.NaN)
+    myChart.zoom(50.0, Double.POSITIVE_INFINITY)
+    myChart.zoom(Double.NaN, 0.5)
+    assertThat(myRange.min).isWithin(EPSILON).of(10.0)
+    assertThat(myRange.max).isWithin(EPSILON).of(60.0)
+
+    myChart.size = Dimension(0, myViewHeight)
+    myChart.zoom(50.0, 0.5)
+    assertThat(myRange.min).isWithin(EPSILON).of(10.0)
+    assertThat(myRange.max).isWithin(EPSILON).of(60.0)
+  }
+
   class FakeRenderer : DefaultHRenderer<String>() {
     override fun getFillColor(nodeData: String) = Color.white
 

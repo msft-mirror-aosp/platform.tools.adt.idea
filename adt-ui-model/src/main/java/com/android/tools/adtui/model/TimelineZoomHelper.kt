@@ -17,6 +17,7 @@ package com.android.tools.adtui.model
 
 import com.android.tools.adtui.model.updater.Updater
 import kotlin.math.max
+import kotlin.math.min
 
 /*
  * Copyright (C) 2023 The Android Open Source Project
@@ -43,6 +44,9 @@ private const val ZOOM_IN_DELTA_RANGE_US_MAX_RATIO = 0.90
 /** How many nanoseconds left in our zoom before we just clamp to our final value. */
 private const val ZOOM_LERP_THRESHOLD_NS = 10.0
 
+/** Minimum visible range length in microseconds when zooming in immediately (e.g. trackpad pinch). */
+private const val MIN_ZOOM_RANGE_US = 1.0
+
 /** Facilitates some zoom related operations that are used Timelines */
 class TimelineZoomHelper(private val dataRange: Range, private val viewRange: Range, private val zoomLeft: Range) {
 
@@ -63,6 +67,28 @@ class TimelineZoomHelper(private val dataRange: Range, private val viewRange: Ra
       deltaUs = max(zoomMax, deltaUs)
     }
     zoomLeft.clear()
+    val (minUs, maxUs) = computeZoomedRange(deltaUs, ratio)
+    zoomLeft.set(minUs - viewRange.min, maxUs - viewRange.max)
+  }
+
+  /**
+   * Applies a zoom immediately without lerp animation (for continuous gestures such as trackpad pinch-to-zoom).
+   *
+   * @return `true` if `viewRange` was updated.
+   */
+  fun zoomImmediately(amountUs: Double, ratio: Double): Boolean {
+    if (!amountUs.isFinite() || !ratio.isFinite() || amountUs == 0.0 || viewRange.isTrivial) return false
+    val deltaUs = if (amountUs < 0.0) max(-(viewRange.length - min(viewRange.length, MIN_ZOOM_RANGE_US)), amountUs) else amountUs
+    if (deltaUs == 0.0) return false
+    val (minUs, maxUs) = computeZoomedRange(deltaUs, ratio.coerceIn(0.0, 1.0))
+    if (!minUs.isFinite() || !maxUs.isFinite() || !(maxUs - minUs).isFinite() || minUs >= maxUs) return false
+    if (minUs == viewRange.min && maxUs == viewRange.max) return false
+    zoomLeft.set(0.0, 0.0)
+    viewRange.set(minUs, maxUs)
+    return true
+  }
+
+  private fun computeZoomedRange(deltaUs: Double, ratio: Double): Pair<Double, Double> {
     var minUs = viewRange.min - deltaUs * ratio
     var maxUs = viewRange.max + deltaUs * (1 - ratio)
     // When the view range is not fully covered, reset minUs to data range could change zoomLeft
@@ -85,7 +111,7 @@ class TimelineZoomHelper(private val dataRange: Range, private val viewRange: Ra
     if (isDataRangeFullyCoveredByViewRange) {
       minUs = max(minUs, dataRange.min)
     }
-    zoomLeft.set(minUs - viewRange.min, maxUs - viewRange.max)
+    return minUs to maxUs
   }
 
   /** Updates [zoomLeft] after a timeline `frameViewToRange` call */

@@ -34,9 +34,12 @@ import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.ui.components.JBLabel
+import java.awt.Point
+import java.util.concurrent.TimeUnit
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
+import kotlin.math.exp
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -308,5 +311,65 @@ class LiveStageViewTest {
 
     // Assert: Verify that refreshModels() was called exactly once on our spy.
     verify(spyMemoryModel).refreshModels()
+  }
+
+  @Test
+  fun pinchZoomsLiveTimelineAndIgnoresScrollbar() {
+    val liveStageView = LiveStageView(myProfilersView, myStage)
+    val topPanel = TreeWalker(liveStageView.component).descendants().filterIsInstance<PinchZoomPanel>().single()
+    topPanel.setSize(400, 300)
+    topPanel.doLayout()
+
+    val timeline = myStage.timeline
+    timeline.reset(0, TimeUnit.MICROSECONDS.toNanos(10_000))
+    timeline.viewRange.set(5_000.0, 10_000.0)
+    assertThat(timeline.isStreaming).isTrue()
+
+    // Pinch out (zoom in) zooms immediately anchored at x = 100 (25% of 400px -> timestamp 6250) and pauses streaming.
+    topPanel.magnificationStarted(Point(100, 50))
+    topPanel.magnify(0.5)
+    topPanel.magnificationFinished(0.5)
+    val expectedLength = 5_000.0 * exp(-0.5)
+    assertThat(timeline.viewRange.min).isWithin(1e-3).of(6_250.0 - 0.25 * expectedLength)
+    assertThat(timeline.viewRange.max).isWithin(1e-3).of(6_250.0 + 0.75 * expectedLength)
+    assertThat(timeline.isStreaming).isFalse()
+
+    // Pinch over TimelineScrollbar is ignored.
+    val scrollbar = TreeWalker(topPanel).descendants().filterIsInstance<TimelineScrollbar>().single()
+    assertThat(scrollbar.width).isGreaterThan(0)
+    assertThat(scrollbar.height).isGreaterThan(0)
+    val rangeBefore = timeline.viewRange.length
+    topPanel.magnificationStarted(Point(scrollbar.x + scrollbar.width / 2, scrollbar.y + scrollbar.height / 2))
+    topPanel.magnify(0.5)
+    topPanel.magnificationFinished(0.5)
+    assertThat(timeline.viewRange.length).isWithin(1e-6).of(rangeBefore)
+
+    // Partial zoom-out away from dataRange.max keeps streaming paused.
+    topPanel.magnificationStarted(Point(100, 50))
+    topPanel.magnify(-0.1)
+    topPanel.magnificationFinished(-0.1)
+    assertThat(timeline.isStreaming).isFalse()
+
+    // Zooming out to dataRange.max resumes streaming on gesture finish even if live data advances
+    // and a tiny involuntary opposite jitter occurs before fingers lift.
+    topPanel.magnificationStarted(Point(100, 50))
+    topPanel.magnify(-1.0)
+    assertThat(timeline.viewRange.max).isWithin(1e-3).of(10_000.0)
+    myTimer.tick(TimeUnit.MILLISECONDS.toNanos(50))
+    topPanel.magnify(-0.999)
+    topPanel.magnificationFinished(-0.999)
+    assertThat(timeline.isStreaming).isTrue()
+
+    // Paused timeline does not resume streaming when zooming out to dataRange.max.
+    timeline.setStreaming(false)
+    timeline.setIsPaused(true)
+    timeline.viewRange.set(timeline.dataRange.max - 10_000.0, timeline.dataRange.max - 2_000.0)
+    topPanel.magnificationStarted(Point(100, 50))
+    topPanel.magnify(-2.0)
+    topPanel.magnificationFinished(-2.0)
+    assertThat(timeline.viewRange.max).isWithin(1e-3).of(timeline.dataRange.max)
+    // Unpausing exposes the underlying streaming flag so we verify setStreaming(true) was not called.
+    timeline.setIsPaused(false)
+    assertThat(timeline.isStreaming).isFalse()
   }
 }
