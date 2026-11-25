@@ -323,6 +323,7 @@ class DeviceToolWindowPanelTest {
     // Move XR buttons to the Running Devices toolbar to check its appearance.
     service<FloatingXrToolbarState>()::floatingXrToolbarEnabled.override(false, testRootDisposable)
     device = agentRule.connectDevice("XR Headset", 34, Dimension(2560, 2558), deviceType = DeviceType.XR_HEADSET)
+    panel.size = Dimension(500, 300)
     panel.createContent(false)
     val displayView = panel.primaryDisplayView ?: fail()
 

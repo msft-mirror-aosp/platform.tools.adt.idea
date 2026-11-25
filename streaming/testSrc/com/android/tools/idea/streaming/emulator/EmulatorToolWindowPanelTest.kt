@@ -71,7 +71,6 @@ import com.android.tools.idea.streaming.emulator.actions.EmulatorShowVirtualSens
 import com.android.tools.idea.streaming.emulator.xr.EmulatorXrInputController
 import com.android.tools.idea.streaming.xr.AbstractXrInputController.Companion.UNKNOWN_PASSTHROUGH_COEFFICIENT
 import com.android.tools.idea.streaming.xr.XrInputMode
-import com.android.tools.idea.testing.disposable
 import com.android.tools.idea.testing.flags.overrideForTest
 import com.android.tools.idea.testing.mockStatic
 import com.android.tools.idea.testing.override
@@ -92,7 +91,9 @@ import com.intellij.openapi.actionSystem.impl.ActionButton
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.SystemInfo
+import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.ProjectRule
@@ -102,7 +103,10 @@ import com.intellij.testFramework.replaceService
 import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.LayeredIcon
 import com.intellij.ui.components.JBLabel
+import com.intellij.ui.popup.PopupFactoryImpl
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
+import com.intellij.util.ui.components.BorderLayoutPanel
 import icons.StudioIcons
 import icons.StudioIcons.LayoutEditor.Toolbar.PAN_TOOL
 import icons.StudioIcons.LayoutEditor.Toolbar.PAN_TOOL_SELECTED
@@ -139,6 +143,7 @@ import java.awt.event.MouseEvent
 import java.awt.event.MouseEvent.MOUSE_MOVED
 import java.nio.file.Path
 import java.util.concurrent.TimeoutException
+import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JSlider
 import javax.swing.JViewport
@@ -169,6 +174,7 @@ class EmulatorToolWindowPanelTest {
   private val goldenImageRule = GoldenImageRule("tools/adt/idea/streaming/testData/EmulatorToolWindowPanelTest/golden")
   private val popupRule = JBPopupRule()
   private val actionPopupRule = ActionPopupMenuRule()
+  private val disposableRule = DisposableRule()
   @get:Rule
   val ruleChain =
     RuleChain(
@@ -183,6 +189,7 @@ class EmulatorToolWindowPanelTest {
       actionPopupRule,
       EdtRule(),
       HeadlessDialogRule(),
+      disposableRule,
     )
 
   private var nullableEmulator: FakeEmulator? = null
@@ -199,7 +206,7 @@ class EmulatorToolWindowPanelTest {
     get() = projectRule.project
 
   private val testRootDisposable
-    get() = projectRule.disposable
+    get() = disposableRule.disposable
 
   private val popupFactory
     get() = popupRule.fakePopupFactory
@@ -1165,7 +1172,7 @@ class EmulatorToolWindowPanelTest {
     panel.size = Dimension(200, 400)
     fakeUi.layoutAndDispatchEvents()
     var call = getStreamScreenshotCallAndWaitForFrame(panel, ++frameNumber)
-    assertThat(shortDebugString(call.request)).isEqualTo("format: RGB888 width: 186 height: 279")
+    assertThat(shortDebugString(call.request)).isEqualTo("format: RGB888 width: 186 height: 321")
 
     val foldingGroup = ActionManager.getInstance().getAction("android.device.postures") as ActionGroup
     val event = createTestEvent(emulatorView, project, ActionPlaces.TOOLBAR)
@@ -1194,7 +1201,7 @@ class EmulatorToolWindowPanelTest {
     assertThat(call.methodName).isEqualTo("android.emulation.control.EmulatorController/setPhysicalModel")
     assertThat(shortDebugString(call.request)).isEqualTo("target: HINGE_ANGLE0 value { data: 0.0 }")
     val streamScreenshotCall = getStreamScreenshotCallAndWaitForFrame(panel, ++frameNumber)
-    assertThat(shortDebugString(streamScreenshotCall.request)).isEqualTo("format: RGB888 width: 170 height: 296")
+    assertThat(shortDebugString(streamScreenshotCall.request)).isEqualTo("format: RGB888 width: 170 height: 341")
     waitForCondition(2.seconds) { updateAndGetActionPresentation(foldingGroup, event).text == "Fold/Unfold (currently Closed)" }
     panel.waitForFrame(++frameNumber, 2.seconds)
     assertThat(emulatorView.deviceDisplaySize).isEqualTo(Dimension(1080, 2092))
@@ -1283,7 +1290,7 @@ class EmulatorToolWindowPanelTest {
     panel.size = Dimension(200, 527)
     fakeUi.layoutAndDispatchEvents()
     val call1 = getStreamScreenshotCallAndWaitForFrame(panel, ++frameNumber)
-    assertThat(shortDebugString(call1.request)).isEqualTo("format: RGB888 width: 181 height: 308")
+    assertThat(shortDebugString(call1.request)).isEqualTo("format: RGB888 width: 181 height: 320")
     assertThat(emulatorView.projectionRectangle?.width).isEqualTo(181)
     assertThat(emulatorView.canZoom(ZoomType.IN)).isTrue()
     assertThat(emulatorView.canZoom(ZoomType.OUT)).isFalse()
@@ -1781,6 +1788,64 @@ class EmulatorToolWindowPanelTest {
     emulator.stop()
     waitForCondition(5.seconds) { !emulatorView.isConnected && emulatorView.displayRectangle == null }
     assertThat(emulatorView.isPanning).isFalse()
+
+    panel.destroyContent()
+  }
+
+  @Test
+  fun testContextMenuAdvertisementWithOverflowedToolbar() {
+    StudioFlags.RUNNING_DEVICES_CONTEXT_MENU.overrideForTest(true, testRootDisposable)
+    EmulatorSettings.getInstance()::contextMenuAdvertisementShown.override(false, testRootDisposable)
+    ApplicationManager.getApplication().replaceService(JBPopupFactory::class.java, PopupFactoryImpl(), testRootDisposable)
+
+    panel = createWindowPanelForPhone()
+    panel.preferredSize = Dimension(150, 600)
+    val ideRoot =
+      BorderLayoutPanel().apply {
+        size = Dimension(800, 600)
+        addToRight(panel)
+      }
+    fakeUi = FakeUi(ideRoot, parentDisposable = testRootDisposable)
+    fakeUi.layoutAndDispatchEvents()
+
+    panel.createContent(true)
+    fakeUi.updateToolbarsIfNecessary()
+    fakeUi.layoutAndDispatchEvents()
+    getStreamScreenshotCallAndWaitForFrame(panel, 1u)
+
+    val toolbarComponent = panel.mainToolbar.component
+    assertThat(toolbarComponent.components.any { it.isVisible && it.x == Int.MAX_VALUE }).isTrue()
+
+    val layeredPane = UIUtil.getRootPane(ideRoot)!!.layeredPane
+    val label =
+      UIUtil.findComponentsOfType(layeredPane, JLabel::class.java).single {
+        it.text.startsWith("Some toolbar buttons have been moved")
+      }
+    val labelBoundsInRoot = SwingUtilities.convertRectangle(label.parent, label.bounds, ideRoot)
+    // Balloon must be anchored below the right-docked toolbar, not clamped to the top-left of ideRoot due to Int overflow.
+    val buttonBottom = toolbarComponent.components.first { it.isVisible && it.height > 0 }.let { it.y + it.height }
+    assertThat(labelBoundsInRoot.maxX.toInt()).isGreaterThan(panel.x)
+    assertThat(labelBoundsInRoot.y).isGreaterThan(buttonBottom)
+    assertThat(labelBoundsInRoot.y).isLessThan(toolbarComponent.height + 50)
+
+    // Widen so no buttons overflow, then narrow so all buttons overflow, then restore partial overflow.
+    for (width in listOf(500, 30, 150)) {
+      panel.preferredSize = Dimension(width, 600)
+      ideRoot.revalidate()
+      fakeUi.layoutAndDispatchEvents()
+      val bounds = SwingUtilities.convertRectangle(label.parent, label.bounds, ideRoot)
+      assertThat(bounds.maxX.toInt()).isGreaterThan(ideRoot.width / 2)
+      assertThat(bounds.y).isGreaterThan(buttonBottom)
+      assertThat(bounds.y).isLessThan(toolbarComponent.height + 50)
+    }
+
+    // Clicking the advertisement closes it and records that it was shown.
+    val balloonUi = FakeUi(layeredPane)
+    val clickPoint = SwingUtilities.convertPoint(label, Point(label.width / 2, label.height / 2), layeredPane)
+    balloonUi.mouse.click(clickPoint.x, clickPoint.y)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(EmulatorSettings.getInstance().contextMenuAdvertisementShown).isTrue()
+    assertThat(UIUtil.findComponentsOfType(layeredPane, JLabel::class.java).filter { it === label }).isEmpty()
 
     panel.destroyContent()
   }

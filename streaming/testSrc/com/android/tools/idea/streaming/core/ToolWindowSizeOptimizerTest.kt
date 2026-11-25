@@ -890,15 +890,8 @@ class ToolWindowSizeOptimizerTest {
     renderAndGetFrameNumber(ui, phoneView)
     assertThat(toolWindow.decorator.height).isLessThan(600)
     assertThat(toolWindow.decorator.width).isEqualTo(150)
-    assertThat(toolbarPanel.height).isGreaterThan(singleRowToolbarHeight)
-    assertMatchesAspectRatio(phoneView)
-
-    // Re-docking into a wide pane unwraps the toolbar back to a single row in a single layout pass.
-    toolWindow.setType(ToolWindowType.DOCKED, null)
-    dispatchAllEventsInIdeEventQueue()
-    toolWindow.decorator.size = Dimension(500, 500)
-    ui.layout()
     assertThat(toolbarPanel.height).isEqualTo(singleRowToolbarHeight)
+    assertMatchesAspectRatio(phoneView)
   }
 
   @Test

@@ -53,12 +53,9 @@ import com.intellij.util.ui.PositionTracker
 import com.intellij.util.ui.components.BorderLayoutPanel
 import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap
 import java.awt.BorderLayout
-import java.awt.Component
 import java.awt.Dimension
 import java.awt.EventQueue
 import java.awt.Point
-import java.awt.event.ComponentEvent
-import java.awt.event.ComponentListener
 import java.awt.event.ContainerEvent
 import java.awt.event.ContainerListener
 import java.awt.event.HierarchyEvent
@@ -159,9 +156,7 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
 
   init {
     background = primaryPanelBackground
-    val layoutStrategy =
-      if (StudioFlags.RUNNING_DEVICES_WRAP_TOOLBAR.get()) ToolbarLayoutStrategy.WRAP_STRATEGY else ToolbarLayoutStrategy.AUTOLAYOUT_STRATEGY
-    mainToolbar = createToolbar(mainToolbarId, layoutStrategy, initialToolbarPlacement)
+    mainToolbar = createToolbar(mainToolbarId, ToolbarLayoutStrategy.AUTOLAYOUT_STRATEGY, initialToolbarPlacement)
     secondaryToolbar = createToolbar(STREAMING_SECONDARY_TOOLBAR_ID, ToolbarLayoutStrategy.NOWRAP_STRATEGY, initialToolbarPlacement)
     secondaryToolbar.isReservePlaceAutoPopupIcon = false
 
@@ -203,11 +198,8 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
     toolbarPanel.removeAll()
     when (toolbarPlacement) {
       ToolbarPlacement.HORIZONTAL -> {
-        mainToolbar.setOrientation(SwingConstants.HORIZONTAL)
-        mainToolbar.layoutStrategy =
-          if (StudioFlags.RUNNING_DEVICES_WRAP_TOOLBAR.get()) ToolbarLayoutStrategy.WRAP_STRATEGY
-          else ToolbarLayoutStrategy.AUTOLAYOUT_STRATEGY
-        secondaryToolbar.setOrientation(SwingConstants.HORIZONTAL)
+        mainToolbar.orientation = SwingConstants.HORIZONTAL
+        secondaryToolbar.orientation = SwingConstants.HORIZONTAL
         toolbarPanel.add(mainToolbar.component, BorderLayout.CENTER)
         toolbarPanel.add(secondaryToolbar.component, BorderLayout.EAST)
         toolbarPanel.border = IdeBorderFactory.createBorder(JBColor.border(), SideBorder.BOTTOM)
@@ -215,9 +207,8 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
         addToTop(toolbarPanel)
       }
       ToolbarPlacement.VERTICAL -> {
-        mainToolbar.setOrientation(SwingConstants.VERTICAL)
-        mainToolbar.layoutStrategy = ToolbarLayoutStrategy.AUTOLAYOUT_STRATEGY
-        secondaryToolbar.setOrientation(SwingConstants.VERTICAL)
+        mainToolbar.orientation = SwingConstants.VERTICAL
+        secondaryToolbar.orientation = SwingConstants.VERTICAL
         toolbarPanel.add(mainToolbar.component, BorderLayout.CENTER)
         toolbarPanel.add(secondaryToolbar.component, BorderLayout.SOUTH)
         toolbarPanel.border = IdeBorderFactory.createBorder(JBColor.border(), SideBorder.RIGHT)
@@ -364,49 +355,47 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
         .createBalloon()
 
     val positionTracker =
-      object : PositionTracker<Balloon>(toolbarComponent), ComponentListener, ContainerListener {
-        private var lastToolbarButton: Component? = null
-
-        init {
-          toolbarComponent.addContainerListener(this)
-          Disposer.register(this) {
-            lastToolbarButton?.removeComponentListener(this)
-            toolbarComponent.removeContainerListener(this)
-          }
-        }
+      object : PositionTracker<Balloon>(toolbarComponent), ContainerListener {
+        private var initialized = false
 
         override fun recalculateLocation(balloon: Balloon): RelativePoint {
-          val button = toolbarComponent.components.findLast { it.isVisible && it.width != 0 }
-          if (button !== lastToolbarButton) {
-            lastToolbarButton?.removeComponentListener(this)
-            button?.addComponentListener(this)
-            lastToolbarButton = button
+          if (!initialized) {
+            initialized = true
+            toolbarComponent.addContainerListener(this)
+            for (child in toolbarComponent.components) {
+              child.addComponentListener(this)
+            }
+            Disposer.register(this) {
+              toolbarComponent.removeContainerListener(this)
+              for (child in toolbarComponent.components) {
+                child.removeComponentListener(this)
+              }
+            }
           }
-          val p = button?.let { Point(it.x + it.width, it.y + it.height) } ?: Point()
+          val button =
+            toolbarComponent.components.findLast {
+              it.isVisible &&
+                it.width > 0 &&
+                it.height > 0 &&
+                it.x in 0 until toolbarComponent.width &&
+                it.y in 0 until toolbarComponent.height
+            }
+          val p =
+            when {
+              button != null -> Point(button.x + button.width, button.y + button.height)
+              toolbarComponent.components.any { it.isVisible && it.width > 0 } -> Point(toolbarComponent.width, toolbarComponent.height)
+              else -> Point()
+            }
           return RelativePoint(component, p)
         }
 
-        override fun componentResized(e: ComponentEvent) {
-          revalidate()
-        }
-
-        override fun componentMoved(e: ComponentEvent) {
-          revalidate()
-        }
-
-        override fun componentShown(e: ComponentEvent) {
-          revalidate()
-        }
-
-        override fun componentHidden(e: ComponentEvent) {
-          revalidate()
-        }
-
         override fun componentAdded(event: ContainerEvent) {
+          event.child.addComponentListener(this)
           revalidate()
         }
 
         override fun componentRemoved(event: ContainerEvent) {
+          event.child.removeComponentListener(this)
           revalidate()
         }
       }
