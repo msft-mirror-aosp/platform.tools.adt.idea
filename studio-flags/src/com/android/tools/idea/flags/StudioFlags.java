@@ -2560,16 +2560,6 @@ public final class StudioFlags {
                     "Verify user tier in all API requests to the AIDA endpoint",
                     "Verify user tier in all API requests to the AIDA endpoint");
 
-  public static final Flag<Boolean> GEMINI_NEXT_PREDICTION_LITE =
-    new BooleanFlag(STUDIOBOT, "gemini.next.prediction.lite",
-                    "Enable next edit prediction lite",
-                    "Enable next edit prediction lite for predictions at the cursor");
-
-  public static final Flag<Boolean> GEMINI_NEXT_PREDICTION_DEBUG_SETTINGS =
-    new BooleanFlag(STUDIOBOT, "gemini.next.prediction.debug.settings",
-                    "Enable next edit/action prediction debug settings",
-                    "Enable next edit/action prediction debug settings");
-
   public static final Flag<Boolean> STUDIOBOT_AGENT_EXPERIMENTAL_BUILD_PROMPT =
     new BooleanFlag(STUDIOBOT, "agent.experimental.build.prompt",
                     "Enable build-related instructions in the prompt",
