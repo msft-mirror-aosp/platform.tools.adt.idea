@@ -755,6 +755,10 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
 
   override fun getModelProviders(): List<ProjectImportModelProvider> {
     val project = checkNotNull(project) { "Project is null!" }
+    // Don't overwrite SyncFailureUsageReporter's isResilientSync flag for the root build.
+    if (resolverCtx.buildSrcGroup == null) {
+      SyncFailureUsageReporter.getInstance().setResilientSyncEnabled(resolverCtx.externalSystemTaskId, resolverCtx.isResilientSyncEnabled())
+    }
     val syncOptions = resolverCtx.getSyncOptions(project)
     val cachedModels = ModelProviderCachedData()
     return if (resolverCtx.isPhasedSyncEnabled) {

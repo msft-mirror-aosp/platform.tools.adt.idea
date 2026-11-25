@@ -47,7 +47,7 @@ import java.util.Objects
 open class FileMessageBuildIssueEvent(
   private val fileMessageEvent: FileMessageEvent,
   private val additionalDescriptions: List<BuildIssueDescriptionComposer>,
-) : FileMessageEvent, BuildIssueEvent {
+) : FileMessageEvent, WrappedBuildOutputIssueEvent {
 
   constructor(
     fileMessageBuildIssueEvent: FileMessageBuildIssueEvent,
@@ -154,7 +154,7 @@ open class FileMessageBuildIssueEvent(
 open class MessageBuildIssueEvent(
   private val messageEvent: MessageEvent,
   private val additionalDescriptions: List<BuildIssueDescriptionComposer>,
-) : MessageEvent, BuildIssueEvent {
+) : MessageEvent, WrappedBuildOutputIssueEvent {
 
   constructor(
     messageBuildIssueEvent: MessageBuildIssueEvent,
@@ -240,6 +240,15 @@ open class MessageBuildIssueEvent(
 }
 
 /**
+ * Marker interface for [BuildIssueEvent]s produced when output parsers or [BuildOutputParserWrapper] attach quick fixes to parser-generated
+ * build events ([FileMessageBuildIssueEvent], [MessageBuildIssueEvent], and [BuildIssueEventImpl.copyWithQuickFix]).
+ *
+ * Defined as an interface so JDK dynamic proxies created when re-parenting task-scoped events (see `GradleOutputDispatcherFactory`)
+ * preserve this type.
+ */
+interface WrappedBuildOutputIssueEvent : BuildIssueEvent
+
+/**
  * Copies contents of a [BuildIssueEventImpl] to an anonymous object of [BuildIssueEvent] with quick fix added. It does this by creating a
  * new [AbstractBuildEvent] class so that the fields like id, eventTime are copied from the original BuildIssueEvent.
  *
@@ -265,7 +274,7 @@ fun BuildIssueEventImpl.copyWithQuickFix(additionalDescription: BuildIssueDescri
       }
     }
 
-  return object : AbstractBuildEvent(this.id, this.parentId, this.eventTime, this.message), BuildIssueEvent {
+  return object : AbstractBuildEvent(this.id, this.parentId, this.eventTime, this.message), WrappedBuildOutputIssueEvent {
     override fun getDescription(): String {
       return newBuildIssue.description
     }

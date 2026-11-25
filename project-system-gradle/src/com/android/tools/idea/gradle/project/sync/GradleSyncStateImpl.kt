@@ -483,6 +483,14 @@ class GradleSyncStateHolder constructor(private val project: Project) {
 
   class SyncStateUpdater : ExternalSystemTaskNotificationListener, BuildProgressListener, PlatformGradleSyncListener {
 
+    private inner class TaskBuildProgressListener(private val taskId: ExternalSystemTaskId) : BuildProgressListener {
+      override fun onEvent(buildId: Any, event: BuildEvent) {
+        if (buildId == taskId) {
+          this@SyncStateUpdater.onEvent(buildId, event)
+        }
+      }
+    }
+
     private fun ExternalSystemTaskId.findProjectOrLog(): Project? {
       val project = findProject()
       if (project == null) {
@@ -497,6 +505,10 @@ class GradleSyncStateHolder constructor(private val project: Project) {
       LOG.info("onStart($id, $projectPath)")
       val syncStateUpdaterService = project.getService(SyncStateUpdaterService::class.java)
       val disposable = syncStateUpdaterService.trackTask(id, projectPath) ?: return
+      // Register a task-scoped SyncViewManager listener before syncStarted() (which registers BuildOutputErrorsListener
+      // via SyncFailureUsageReporter) so on the FinishBuildEvent fallback path, syncFailed() -> collectProcessedError()
+      // runs before BuildOutputErrorsListener cleans up and disposes its state.
+      project.getService(SyncViewManager::class.java).addListener(TaskBuildProgressListener(id), disposable)
       val trigger = project.getProjectSyncRequest(projectPath)?.trigger
       if (
         !GradleSyncStateHolder.getInstance(project)
@@ -505,7 +517,6 @@ class GradleSyncStateHolder constructor(private val project: Project) {
         syncStateUpdaterService.stopTrackingTask(id)
         return
       }
-      project.getService(SyncViewManager::class.java).addListener(this, disposable)
       project.messageBus.connect(disposable).subscribe(PlatformGradleSyncListener.TOPIC, this)
     }
 
