@@ -207,6 +207,10 @@ public abstract class IdeInstallation<T extends Ide> implements AutoCloseable{
     vmOptions.append(String.format("-Dide.libnotify.enabled=false%n"));
     vmOptions.append(String.format("-Didea.log.path=%s%n", logsDir));
     vmOptions.append(String.format("-Duser.home=%s%n", fileSystem.getHome()));
+    if (SystemInfo.isMac) {
+      // Avoid dual-stack IPv4-mapped loopback (::ffff:127.0.0.1), which macOS Seatbelt cannot match as localhost.
+      vmOptions.append(String.format("-Djava.net.preferIPv4Stack=true%n"));
+    }
 
     Path threadingCheckerAgentZip = TestUtils.getBinPath("tools/base/threading-agent/threading_agent.jar");
     if (!Files.exists(threadingCheckerAgentZip)) {
@@ -306,6 +310,10 @@ public abstract class IdeInstallation<T extends Ide> implements AutoCloseable{
     String shell = System.getenv("SHELL");
     if (shell != null && !shell.isEmpty()) {
       pb.environment().put("SHELL", shell);
+    }
+    String tmpDir = System.getenv("TMPDIR");
+    if (tmpDir != null && !tmpDir.isEmpty()) {
+      pb.environment().putIfAbsent("TMPDIR", tmpDir);
     }
 
     TestLogger.log("Starting IDE %s", platformId);
