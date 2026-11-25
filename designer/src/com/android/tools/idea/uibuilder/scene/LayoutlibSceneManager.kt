@@ -129,6 +129,9 @@ open class LayoutlibSceneManager(
   /** Returns true if this scene manager is disposed or has no live [RenderTask] (when [renderTask] is `null` or disposed). */
   open fun isRenderSessionUnavailable(): Boolean = isDisposed() || layoutlibSceneRenderer.renderTask?.isDisposed != false
 
+  /** Returns true when an inflation render is queued or currently executing on an active renderer. */
+  internal fun isInflatingOrInflationQueued(): Boolean = layoutlibSceneRenderer.isInflatingOrInflationQueued()
+
   /** The quality used in the latest render. */
   val lastRenderQuality: Float
     get() = layoutlibSceneRenderer.lastRenderQuality

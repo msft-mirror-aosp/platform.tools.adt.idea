@@ -17,4 +17,7 @@ package com.android.tools.idea.uibuilder.editor
 
 interface AnimationListener {
   fun animateTo(controller: AnimationController, framePositionMs: Long)
+
+  /** Called when the active animation source changes (for example, when switching transitions in an `<animated-selector>`). */
+  fun onTransitionChanged() = Unit
 }

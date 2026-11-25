@@ -104,6 +104,7 @@ protected constructor(
   var lastChangeType: ChangeType? = null
     private set
 
+  @Volatile
   var isDisposed: Boolean = false
     private set
 

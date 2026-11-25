@@ -30,4 +30,7 @@ interface DesignSurfaceListener {
   // TODO(b/352512443): some implementations of this interface still work under the assumption of
   //   having a single model and this needs to be addressed.
   fun modelsChanged(surface: DesignSurface<*>, models: List<NlModel?>) {}
+
+  /** A model in [surface] finished rendering (including when inflation or rendering fails). */
+  fun modelRendered(surface: DesignSurface<*>) {}
 }

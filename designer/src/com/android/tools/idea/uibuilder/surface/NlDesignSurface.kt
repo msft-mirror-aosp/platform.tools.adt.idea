@@ -285,6 +285,7 @@ internal constructor(
   /** Notifies the design surface that a model being shown in this surface has been rendered (or re-rendered). */
   fun modelRendered() {
     updateErrorDisplay()
+    notifyModelRendered()
 
     // modelRendered might be called in the Layoutlib Render thread and revalidateScrollArea needs
     // to be called on the UI thread.

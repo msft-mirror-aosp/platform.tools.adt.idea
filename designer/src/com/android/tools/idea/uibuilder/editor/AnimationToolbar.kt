@@ -36,6 +36,7 @@ import java.awt.event.ActionEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.lang.Runnable
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import javax.swing.Box
@@ -49,6 +50,7 @@ import javax.swing.SwingConstants
 import javax.swing.event.ChangeEvent
 import javax.swing.event.ChangeListener
 import kotlin.math.roundToLong
+import org.jetbrains.annotations.TestOnly
 
 internal const val DEFAULT_PLAY_TOOLTIP = "Play"
 internal const val DEFAULT_PAUSE_TOOLTIP = "Pause"
@@ -79,7 +81,7 @@ protected constructor(
   private val myPauseButton: JButton
   private val myStopButton: JButton
 
-  private var playStatus: PlayStatus
+  @Volatile private var playStatus: PlayStatus = PlayStatus.STOP
   private val myTickStepMs: Long
   private val myMinTimeMs: Long
   protected val controlBar: JPanel
@@ -96,22 +98,26 @@ protected constructor(
   private var myMaxTimeMs: Long
   private var currentSpeedFactor: Double = PlaySpeed.x1.speedFactor
   private var myLoopEnabled = true
-  override var forceElapsedReset: Boolean
-    get() = _forceElapsedReset
-    set(value) {
-      _forceElapsedReset = value
-    }
-
-  private var _forceElapsedReset: Boolean = false
+  override var forceElapsedReset: Boolean = false
 
   /** Ticker to control "real-time" animations and the frame control animations (the slider that allows moving at different speeds) */
+  private val tickerLock = Any()
   private var myTicker: ScheduledFuture<*>? = null
   private var myFramePositionMs: Long = 0
   private var myLastTickMs = 0L
+
+  @Volatile
+  var isDisposed: Boolean = false
+    private set
+
+  @get:TestOnly
+  internal val isFrameControlEnabledForTest: Boolean
+    get() = myFrameControl.isEnabled
+
   val toolbarType: AnimationToolbarType
   protected val myAnalyticsManager = AnimationToolbarAnalyticsManager()
 
-  private val controllerListeners = mutableListOf<AnimationControllerListener>()
+  private val controllerListeners = CopyOnWriteArrayList<AnimationControllerListener>()
 
   /** Creates a new toolbar control button */
   private fun newControlButton(
@@ -172,52 +178,101 @@ protected constructor(
 
   final override fun play() {
     stopFrameTicker()
+    if (isDisposed) {
+      return
+    }
+    if (!isUnlimitedAnimationToolbar && myMaxTimeMs > myMinTimeMs && myFramePositionMs >= myMaxTimeMs) {
+      myFramePositionMs = myMinTimeMs
+    }
     myLastTickMs = System.currentTimeMillis()
-    onTick(0L)
-    myTicker =
-      EdtExecutorService.getScheduledExecutorInstance()
-        .scheduleWithFixedDelay(
-          {
-            val now = System.currentTimeMillis()
-            val elapsed = now - myLastTickMs
-            myLastTickMs = now
-            onTick((elapsed * currentSpeedFactor).roundToLong())
-            if (myMaxTimeMs != -1L && myFramePositionMs >= myMaxTimeMs) {
-              myTicker?.cancel(false)
-              myTicker = null
-              controllerListeners.forEach { it.onPlayStatusChanged(PlayStatus.COMPLETE) }
-            }
-          },
-          0L,
-          TICKER_STEP.toLong(),
-          TimeUnit.MILLISECONDS,
-        )
     controllerListeners.forEach { it.onPlayStatusChanged(PlayStatus.PLAY) }
+    onTick(0L)
+    if (isDisposed || playStatus != PlayStatus.PLAY) {
+      return
+    }
+    scheduleFrameTicker {
+      if (isDisposed || playStatus != PlayStatus.PLAY) {
+        stopFrameTicker()
+        return@scheduleFrameTicker
+      }
+      val now = System.currentTimeMillis()
+      val elapsed = now - myLastTickMs
+      myLastTickMs = now
+      if (isUnlimitedAnimationToolbar || myMaxTimeMs > myMinTimeMs) {
+        onTick((elapsed * currentSpeedFactor).roundToLong())
+        // Re-check playback and bounds after onTick(): animateTo() and listeners run
+        // synchronously on the EDT and may stop playback, reset maxTimeMs, or dispose this.
+        if (
+          !isDisposed &&
+            playStatus == PlayStatus.PLAY &&
+            !isUnlimitedAnimationToolbar &&
+            !myLoopEnabled &&
+            myMaxTimeMs > myMinTimeMs &&
+            myFramePositionMs >= myMaxTimeMs
+        ) {
+          stopFrameTicker()
+          controllerListeners.forEach { it.onPlayStatusChanged(PlayStatus.COMPLETE) }
+        }
+      } else {
+        // Max duration is not yet available (e.g. initial render is still in flight); poll at
+        // minTimeMs without consuming animation time until maxTimeMs is populated.
+        onTick(0L)
+      }
+    }
   }
 
   final override fun pause() {
+    if (isDisposed) {
+      return
+    }
     stopFrameTicker()
     controllerListeners.forEach { it.onPlayStatusChanged(PlayStatus.PAUSE) }
   }
 
+  private fun scheduleFrameTicker(tick: () -> Unit) {
+    synchronized(tickerLock) {
+      stopFrameTicker()
+      if (isDisposed) {
+        return
+      }
+      myTicker =
+        EdtExecutorService.getScheduledExecutorInstance().scheduleWithFixedDelay(tick, 0L, TICKER_STEP.toLong(), TimeUnit.MILLISECONDS)
+    }
+  }
+
   private fun stopFrameTicker() {
-    if (myTicker != null) {
-      myTicker!!.cancel(false)
+    synchronized(tickerLock) {
+      myTicker?.cancel(false)
       myTicker = null
     }
   }
 
   final override fun stop() {
+    if (isDisposed) {
+      return
+    }
     stopFrameTicker()
+    playStatus = PlayStatus.STOP
     setFrameMs(myMinTimeMs)
     controllerListeners.forEach { it.onPlayStatusChanged(PlayStatus.STOP) }
   }
 
   final override fun setFrameMs(frameMs: Long) {
+    if (isDisposed) {
+      return
+    }
+    val duration = myMaxTimeMs - myMinTimeMs
     val calibratedFramePosition =
       when {
-        frameMs < myMinTimeMs -> if (myLoopEnabled) myMaxTimeMs else myMinTimeMs
-        !isUnlimitedAnimationToolbar && frameMs > myMaxTimeMs -> if (myLoopEnabled) myMinTimeMs else myMaxTimeMs
+        frameMs < myMinTimeMs -> if (myLoopEnabled && !isUnlimitedAnimationToolbar && duration > 0) myMaxTimeMs else myMinTimeMs
+        !isUnlimitedAnimationToolbar && frameMs > myMaxTimeMs ->
+          if (myLoopEnabled) {
+            if (duration > 0) myMinTimeMs + (frameMs - myMinTimeMs) % duration else myMinTimeMs
+          } else {
+            myMaxTimeMs
+          }
+        !isUnlimitedAnimationToolbar && frameMs == myMaxTimeMs && myLoopEnabled && playStatus == PlayStatus.PLAY && duration > 0 ->
+          myMinTimeMs
         else -> frameMs
       }
     myFramePositionMs = calibratedFramePosition
@@ -270,8 +325,10 @@ protected constructor(
     get() = myMaxTimeMs == -1L
 
   override fun dispose() {
-    controllerListeners.clear()
+    isDisposed = true
     stopFrameTicker()
+    playStatus = PlayStatus.STOP
+    controllerListeners.clear()
   }
 
   companion object {
@@ -387,9 +444,13 @@ protected constructor(
         return@addChangeListener
       }
       val frameChange = myTickStepMs * value
-      myTicker =
-        EdtExecutorService.getScheduledExecutorInstance()
-          .scheduleWithFixedDelay({ onTick(frameChange) }, 0L, TICKER_STEP.toLong(), TimeUnit.MILLISECONDS)
+      scheduleFrameTicker {
+        if (isDisposed) {
+          stopFrameTicker()
+          return@scheduleFrameTicker
+        }
+        onTick(frameChange)
+      }
     }
 
     myFrameControl.addMouseListener(
@@ -432,11 +493,20 @@ protected constructor(
     }
 
     override fun onCurrentFrameMsChanged(newFrameMs: Long) {
+      updateTimeSlider(newFrameMs)
+    }
+
+    override fun onMaxTimeMsChanged(newMaxTimeMs: Long) {
+      updateTimeSlider(myFramePositionMs)
+    }
+
+    private fun updateTimeSlider(frameMs: Long) {
       if (!isUnlimitedAnimationToolbar) {
         val timeSliderModel = myTimeSliderModel
         if (timeSliderModel != null) {
+          val duration = myMaxTimeMs - myMinTimeMs
           timeSliderModel.removeChangeListener(myTimeSliderChangeModel)
-          timeSliderModel.value = ((newFrameMs - myMinTimeMs) / (myMaxTimeMs - myMinTimeMs).toFloat() * 100).toInt()
+          timeSliderModel.value = if (duration > 0) (((frameMs - myMinTimeMs) * 100) / duration).toInt().coerceIn(0, 100) else 0
           timeSliderModel.addChangeListener(myTimeSliderChangeModel)
         }
       }
