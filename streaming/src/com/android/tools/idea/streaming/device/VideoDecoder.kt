@@ -168,11 +168,12 @@ internal constructor(
         logger.error(e)
       } finally {
         endOfVideoStream = true
-        for (decodingContext in decodingContexts.values) {
-          decodingContext.close()
+        packetReader.use {
+          for (decodingContext in decodingContexts.values) {
+            decodingContext.close()
+          }
+          decodingContexts.clear()
         }
-        decodingContexts.clear()
-        packetReader?.close()
       }
     }
   }
@@ -276,18 +277,18 @@ internal constructor(
       private set
 
     private val imageLock = Any()
+    private val bitRateLock = Any()
     private val frameListeners = ContainerUtil.createLockFreeCopyOnWriteList<FrameListener>()
     @GuardedBy("imageLock") private var lastDisplayImage: BufferedImage? = null
     @GuardedBy("imageLock") private var lastDisplayHeader: VideoPacketHeader? = null
     @GuardedBy("imageLock") private var lastCameraImage: BufferedImage? = null
     @GuardedBy("imageLock") private var lastCameraHeader: VideoPacketHeader? = null
-    @GuardedBy("this") private var framesAtBitRate: Int = 0 // Used for primary display only.
+    @GuardedBy("imageLock") private var screenBlender: ScreenBlender? = null
+    @GuardedBy("bitRateLock") private var framesAtBitRate: Int = 0 // Used for primary display only.
 
     private val displayStreamDecoder = StreamDecoder(isForCamera = false)
     @GuardedBy("this") private var cameraStreamDecoder: StreamDecoder? = null
-    private var _screenBlender: ScreenBlender? = null
-    private val screenBlender: ScreenBlender
-      get() = synchronized(this) { _screenBlender ?: ScreenBlender().also { _screenBlender = it } }
+    @GuardedBy("this") private var closed = false
 
     init {
       // Prevent avcodec_send_packet from returning -1094995529.
@@ -315,29 +316,43 @@ internal constructor(
       ApplicationManager.getApplication().executeOnPooledThread { close() }
     }
 
-    @Synchronized
     override fun close() {
-      onEndOfVideoStream()
-      displayStreamDecoder.close()
-      cameraStreamDecoder?.close()
-      cameraStreamDecoder = null
+      val cameraDecoder: StreamDecoder?
+      synchronized(this) {
+        if (closed) {
+          return
+        }
+        closed = true
+        cameraDecoder = cameraStreamDecoder
+        cameraStreamDecoder = null
+      }
+      try {
+        onEndOfVideoStream()
+      } finally {
+        frameListeners.clear()
+        cameraDecoder.use { displayStreamDecoder.close() }
+      }
     }
 
     fun processPacket(packet: AVPacket, header: VideoPacketHeader) {
-      decoderForPacket(header).processPacket(packet, header)
+      decoderForPacket(header)?.processPacket(packet, header)
     }
 
     fun processEmptyPacket(header: VideoPacketHeader) {
-      decoderForPacket(header).processEmptyPacket(header)
+      decoderForPacket(header)?.processEmptyPacket(header)
     }
 
     @Synchronized
-    private fun decoderForPacket(header: VideoPacketHeader): StreamDecoder =
-      if (header.isCameraFrame) {
+    private fun decoderForPacket(header: VideoPacketHeader): StreamDecoder? {
+      if (closed) {
+        return null
+      }
+      return if (header.isCameraFrame) {
         cameraStreamDecoder ?: StreamDecoder(isForCamera = true).also { cameraStreamDecoder = it }
       } else {
         displayStreamDecoder
       }
+    }
 
     private fun onFrameDecoded(image: BufferedImage, header: VideoPacketHeader) {
       synchronized(imageLock) {
@@ -374,7 +389,8 @@ internal constructor(
           val targetCameraWidth = (cameraSize.width * displayScale).roundToInt()
           val targetCameraHeight = (cameraSize.height * displayScale).roundToInt()
           val scaledCameraImage = rotateByQuadrantsAndScale(cameraImage, cameraRotationAdjustment, targetCameraWidth, targetCameraHeight)
-          combinedImage = screenBlender.overlay(displayImage, scaledCameraImage)
+          val blender = screenBlender ?: ScreenBlender().also { screenBlender = it }
+          combinedImage = blender.overlay(displayImage, scaledCameraImage)
           unscaledSize = cameraSize
         } else {
           combinedImage = displayImage
@@ -400,7 +416,7 @@ internal constructor(
       onNewFrameAvailable()
 
       if (!header.isCameraFrame && displayId == PRIMARY_DISPLAY_ID && deviceProperties.isVirtual == false) {
-        synchronized(this) {
+        synchronized(bitRateLock) {
           if (header.isBitRateReduced) {
             BitRateManager.getInstance().bitRateReduced(header.bitRate, deviceProperties)
             framesAtBitRate = 1
@@ -422,7 +438,13 @@ internal constructor(
 
     private fun onEndOfVideoStream() {
       for (listener in frameListeners) {
-        listener.onEndOfVideoStream()
+        try {
+          listener.onEndOfVideoStream()
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Throwable) {
+          logger.error(e)
+        }
       }
     }
 
