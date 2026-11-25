@@ -209,7 +209,7 @@ internal constructor(
   interface FrameListener {
     fun onNewFrameAvailable()
 
-    fun onEndOfVideoStream()
+    fun onEndOfVideoStream() {}
 
     /** Called when the decoder rejected a video frame. */
     fun onInvalidFrame(e: InvalidFrameException)

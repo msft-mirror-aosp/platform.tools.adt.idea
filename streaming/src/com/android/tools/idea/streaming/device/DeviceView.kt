@@ -906,8 +906,6 @@ internal class DeviceView(
       }
     }
 
-    override fun onEndOfVideoStream() {}
-
     override fun onInvalidFrame(e: InvalidFrameException) {
       thisLogger().warn(e)
       if (++consecutiveInvalidFrames <= MAX_INVALID_FRAME_RETRIES) {
