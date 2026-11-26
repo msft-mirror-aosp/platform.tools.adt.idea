@@ -26,6 +26,9 @@ iml_module(
         "//tools/adt/idea/adt-testutils:intellij.android.adt.testutils",
         "//tools/adt/idea/.idea/libraries:mockito-kotlin",
         "@intellij//:intellij.platform.debugger",
+        "@intellij//:intellij.java.ui",
+        "@intellij//:intellij.java.compiler",
+        "//tools/adt/idea/adt-ui:intellij.android.adt.ui.tests",
     ],
     test_jvm_flags = [
         "-Djdk.attach.allowAttachSelf=true",
