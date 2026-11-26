@@ -147,6 +147,7 @@ public class GradleSyncExecutor {
    * @param project the current project
    * @return the canonical path to the project that has just been linked if successful, null otherwise.
    */
+  @UiThread
   @Nullable
   public static String attemptToLinkGradleProject(@NotNull Project project) {
     @SystemIndependent String projectBasePath = project.getBasePath();

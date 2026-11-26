@@ -116,8 +116,8 @@ class AndroidGradleProjectStartupActivity : ProjectActivity {
     suspend fun performStartupActivity() {
       runInitialization {
         // Need to wait for both JpsProjectLoadingManager and ExternalProjectsManager, as well as the completion of
-        // AndroidNewProjectInitializationStartupActivity and AndroidIdeSdksInitializationStartupActivity.  In old-skool thread
-        // programming I'd probably use an atomic integer and wait for the count to reach 4.
+        // AndroidNewProjectInitializationStartupActivity, AndroidIdeSdksInitializationStartupActivity, ParallelSyncMigrationActivity,
+        // and (in Android Studio) AndroidStudioProjectActivity.
         coroutineScope {
           val myJob = currentCoroutineContext().job
           val externalProjectsJob = CompletableDeferred<Unit>(parent = myJob)
@@ -129,11 +129,26 @@ class AndroidGradleProjectStartupActivity : ProjectActivity {
             project.service<AndroidIdeSdksInitializationStartupActivity.StartupService>().awaitInitialization()
           }
           val parallelSyncMigrationJob = async { project.service<ParallelSyncMigrationActivity.StartupService>().awaitInitialization() }
+          val androidStudioStartupJob =
+            if (IdeInfo.getInstance().isAndroidStudio) {
+              async { project.service<AndroidStudioProjectActivity.StartupService>().awaitInitialization() }
+            } else {
+              null
+            }
 
           ExternalProjectsManager.getInstance(project).runWhenInitializedInBackground { externalProjectsJob.complete(Unit) }
           whenAllModulesLoaded(project) { jpsProjectJob.complete(Unit) }
-          awaitAll(newProjectStartupJob, ideSdksStartupJob, externalProjectsJob, jpsProjectJob)
-          awaitAll(newProjectStartupJob, parallelSyncMigrationJob, externalProjectsJob, jpsProjectJob)
+          awaitAll(
+            *listOfNotNull(
+                newProjectStartupJob,
+                ideSdksStartupJob,
+                parallelSyncMigrationJob,
+                androidStudioStartupJob,
+                externalProjectsJob,
+                jpsProjectJob,
+              )
+              .toTypedArray()
+          )
         }
 
         performActivity(project)

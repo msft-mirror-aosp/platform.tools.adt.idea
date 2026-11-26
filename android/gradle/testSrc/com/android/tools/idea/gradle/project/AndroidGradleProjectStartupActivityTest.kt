@@ -47,7 +47,10 @@ import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.EditorNotifications
 import com.intellij.ui.EditorNotificationsImpl
 import java.util.Calendar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.plugins.gradle.settings.GradleProjectSettings
 import org.jetbrains.plugins.gradle.settings.GradleSettings
 import org.junit.After
@@ -114,6 +117,31 @@ class AndroidGradleProjectStartupActivityTest {
     PropertiesComponent.getInstance().unsetValue(SYNC_DUE_APP_WIDE_SNOOZE_EXPIRATION_DATE)
     PropertiesComponent.getInstance(myProject).unsetValue(SYNC_DUE_PROJECT_SPECIFIC_SNOOZE_FLAG_SET_ON_TIMESTAMP)
     TestDialogManager.setTestDialog(TestDialog.DEFAULT)
+  }
+
+  @Test
+  fun `test run activity waits for AndroidStudioProjectActivity before requesting sync`() {
+    if (!IdeInfo.getInstance().isAndroidStudio) return
+    doReturn(true).whenever(myInfo).isBuildWithGradle
+    myProject.replaceService(Info::class.java, myInfo, myProjectRule.testRootDisposable)
+
+    val studioStartupService = AndroidStudioProjectActivity.StartupService(myProject)
+    myProject.replaceService(
+      AndroidStudioProjectActivity.StartupService::class.java,
+      studioStartupService,
+      myProjectRule.testRootDisposable,
+    )
+
+    runBlocking {
+      val startupJob = launch(Dispatchers.Default) { myStartupActivity.execute(myProject) }
+      // Without awaiting AndroidStudioProjectActivity.StartupService, startupJob completes immediately on Dispatchers.Default.
+      assertThat(withTimeoutOrNull(500) { startupJob.join() }).isNull()
+      assertThat(myRequest).isNull()
+
+      studioStartupService.performStartupActivity()
+      startupJob.join()
+    }
+    assertThat(myRequest!!.trigger).isEqualTo(GradleSyncStats.Trigger.TRIGGER_PROJECT_REOPEN)
   }
 
   @Test
