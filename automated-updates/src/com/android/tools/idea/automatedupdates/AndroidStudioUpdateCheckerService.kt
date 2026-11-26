@@ -40,6 +40,7 @@ import com.intellij.util.concurrency.ThreadingAssertions
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit.DAYS
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.TimeUnit.MINUTES
 import kotlin.math.max
@@ -126,6 +127,17 @@ internal constructor(
   /** Runs a user-initiated update check (for example, from Settings > Updates) and opens [UpdateDialog] if an update is found. */
   @RequiresEdt
   fun updateAndShowResult(project: Project?, customSettings: UpdateSettings? = null) {
+    updateAndShowResult(project, customSettings, getPlatformUpdates)
+  }
+
+  /** For use with [TriggerFakeUpdateCheckAction]. Fake updates can be injected. */
+  @RequiresEdt
+  internal fun updateAndShowResult(
+    project: Project?,
+    customSettings: UpdateSettings? = null,
+    getPlatformUpdates: (UpdateSettings, ProgressIndicator?) -> PlatformUpdates,
+    saveLastCheckedInfo: Boolean = true,
+  ) {
     ThreadingAssertions.assertEventDispatchThread()
     val settingsToCheck =
       customSettings
@@ -138,7 +150,8 @@ internal constructor(
       .run(
         object : Task.Modal(project, IdeBundle.message("updates.checking.progress"), true) {
           override fun run(indicator: ProgressIndicator) {
-            updateFound = fetchPlatformUpdates(settingsToCheck, indicator) != null && !indicator.isCanceled
+            updateFound =
+              fetchPlatformUpdates(settingsToCheck, indicator, getPlatformUpdates, saveLastCheckedInfo) != null && !indicator.isCanceled
           }
         }
       )
@@ -201,6 +214,8 @@ internal constructor(
   private fun fetchPlatformUpdates(
     settings: UpdateSettings,
     indicator: ProgressIndicator? = null,
+    getPlatformUpdates: (UpdateSettings, ProgressIndicator?) -> PlatformUpdates = this.getPlatformUpdates,
+    saveLastCheckedInfo: Boolean = true,
   ): PlatformUpdates.Loaded? {
     // TODO(b/579027849): check plugins
     if (!settings.isCheckNeeded || indicator?.isCanceled == true) return null
@@ -210,12 +225,16 @@ internal constructor(
       if (indicator?.isCanceled == true) return null
       when (platformUpdates) {
         is PlatformUpdates.Loaded -> {
-          UpdateSettings.getInstance().saveLastCheckedInfo()
+          if (saveLastCheckedInfo) {
+            UpdateSettings.getInstance().saveLastCheckedInfo()
+          }
           LOG.info("Android Studio update found: ${platformUpdates.newBuild.number}")
           platformUpdates
         }
         is PlatformUpdates.Empty -> {
-          UpdateSettings.getInstance().saveLastCheckedInfo()
+          if (saveLastCheckedInfo) {
+            UpdateSettings.getInstance().saveLastCheckedInfo()
+          }
           LOG.info("No Android Studio updates found")
           null
         }
@@ -235,7 +254,6 @@ internal constructor(
 
     private val LOG = Logger.getInstance(AndroidStudioUpdateCheckerService::class.java)
 
-    private val CHECK_INTERVAL_MS =
-      MINUTES.toMillis(java.lang.Long.getLong("ide.updates.check.interval.minutes", 5)) // TODO:DAYS.toMinutes(1)))
+    private val CHECK_INTERVAL_MS = MINUTES.toMillis(java.lang.Long.getLong("ide.updates.check.interval.minutes", DAYS.toMinutes(1)))
   }
 }

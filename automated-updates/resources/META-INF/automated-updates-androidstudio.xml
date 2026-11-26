@@ -31,4 +31,14 @@
     <applicationInitializedListener
         implementation="com.android.tools.idea.automatedupdates.AndroidStudioUpdateSettingsInitializer" />
   </extensions>
+
+  <actions>
+    <action id="AutomatedUpdates.TriggerFakeUpdateCheck"
+        class="com.android.tools.idea.automatedupdates.TriggerFakeUpdateCheckAction"
+        text="Trigger Fake Android Studio Update Check"
+        description="Trigger an Android Studio update check with a fake available update"
+        internal="true">
+      <add-to-group group-id="Internal.Android" />
+    </action>
+  </actions>
 </idea-plugin>
