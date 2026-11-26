@@ -18,24 +18,21 @@ package com.android.tools.idea.sdk
 import com.android.repository.impl.manager.LocalRepoLoaderImpl
 import com.android.sdklib.repository.targets.SystemImageManager
 import com.android.testutils.waitForCondition
-import com.android.tools.idea.avdmanager.AvdScannerService
 import com.android.tools.idea.progress.StudioLoggerProgressIndicator
 import com.android.tools.sdk.AndroidSdkData
+import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.ProjectRule
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 
@@ -97,9 +94,8 @@ class AndroidSdkWatcherServiceTest {
     waitForCondition(10.seconds) { listenerFired.get() }
   }
 
-  @Ignore("b/590143801")
   @Test
-  fun testAvdScannerServiceIntegrationWithWatcher() {
+  fun testWatcherUpdatesSystemImageFlow() {
     val sdkDir = FileUtil.createTempDirectory("sdk", null).canonicalFile.toPath()
     Files.createDirectories(sdkDir.resolve("platforms"))
 
@@ -107,18 +103,11 @@ class AndroidSdkWatcherServiceTest {
     disposableRule.register { watcherService.dispose() }
     watcherService.registerProject(projectRule.project, sdkDir)
 
-    val avdScanner = AvdScannerService(testScope)
-    avdScanner.onSdkPathChanged(sdkDir)
+    val sdkHandler = AndroidSdkData.getSdkData(sdkDir)!!.sdkHandler
+    val systemImageManager = sdkHandler.getSystemImageManager(StudioLoggerProgressIndicator(AndroidSdkWatcherServiceTest::class.java))
+    assertThat(systemImageManager.systemImageFlow.value).isEmpty()
 
-    val scanCount = AtomicInteger(0)
-    val collectJob = testScope.launch { avdScanner.avdFlow.collect { scanCount.incrementAndGet() } }
-    disposableRule.register { collectJob.cancel() }
-
-    // Wait for initial scan upon flow collection
-    waitForCondition(5.seconds) { scanCount.get() >= 1 }
-    val initialCount = scanCount.get()
-
-    // Create package with a system image on disk to trigger file watcher -> RepoManager -> SystemImageManager -> AvdScannerService
+    // Create package with a system image on disk to trigger file watcher -> RepoManager -> SystemImageManager
     val pkgDir = Files.createDirectories(sdkDir.resolve("platforms").resolve("android-35"))
     Files.createFile(pkgDir.resolve(SystemImageManager.SYS_IMG_NAME))
     Files.writeString(
@@ -126,8 +115,7 @@ class AndroidSdkWatcherServiceTest {
       createPackageXml("platforms;android-35", "Android SDK Platform 35", 35),
     )
 
-    // Verify that a new scan emission was triggered by the watch event
-    waitForCondition(10.seconds) { scanCount.get() > initialCount }
+    waitForCondition(10.seconds) { systemImageManager.systemImageFlow.value.containsKey(pkgDir) }
   }
 
   @Test

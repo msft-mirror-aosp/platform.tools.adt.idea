@@ -20,48 +20,82 @@ import com.android.sdklib.internal.avd.AvdInfo
 import com.android.tools.idea.progress.StudioLoggerProgressIndicator
 import com.android.tools.idea.sdk.IdeSdks
 import com.android.tools.sdk.AndroidSdkData
+import com.google.common.annotations.VisibleForTesting
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.project.Project
+import com.intellij.serviceContainer.NonInjectable
 import java.io.File
 import java.nio.file.Path
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
 @Service(Service.Level.APP)
-class AvdScannerService(coroutineScope: CoroutineScope) : AbstractAvdScanner(coroutineScope) {
-  private val sdkPathFlow = MutableSharedFlow<Path>(1)
+class AvdScannerService
+@NonInjectable
+@VisibleForTesting
+internal constructor(
+  coroutineScope: CoroutineScope,
+  dispatcher: CoroutineDispatcher,
+  initialSdkPath: () -> Path? = { IdeSdks.getInstance().androidSdkPath?.toPath() },
+  getSystemImageFlow: (Path) -> Flow<*>? = ::defaultSystemImageFlow,
+  private val scan: () -> List<AvdInfo> = { AvdManagerConnection.getDefaultAvdManagerConnection().getAvds(true) },
+  rescanPeriod: Duration = 10.seconds,
+) : AbstractAvdScanner(coroutineScope, rescanPeriod) {
+  @Suppress("unused") // Used by IntelliJ service container.
+  constructor(coroutineScope: CoroutineScope) : this(coroutineScope = coroutineScope, dispatcher = Dispatchers.IO)
+
+  private val sdkPathFlow = MutableSharedFlow<Path>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
   companion object {
     @JvmStatic
     val instance: AvdScannerService
       get() = service()
+
+    private fun defaultSystemImageFlow(sdkPath: Path): Flow<*>? {
+      val progress = StudioLoggerProgressIndicator(AvdScannerService::class.java)
+      return AndroidSdkData.getSdkData(sdkPath)?.sdkHandler?.getSystemImageManager(progress)?.systemImageFlow
+    }
   }
 
   init {
-    coroutineScope.launch(Dispatchers.IO) {
-      // Setup listener for the current SDK
-      val sdkPath = IdeSdks.getInstance().androidSdkPath?.toPath()
-      if (sdkPath != null) {
-        sdkPathFlow.emit(sdkPath)
-      }
-      sdkPathFlow.collectLatest { sdkPath ->
-        val sdkData = AndroidSdkData.getSdkData(sdkPath)
-        if (sdkData != null) {
-          val progress = StudioLoggerProgressIndicator(AvdScannerService::class.java)
-          sdkData.sdkHandler.getSystemImageManager(progress).systemImageFlow.drop(1).collect {
-            thisLogger().debug("SDK system images changed, rescanning AVDs")
-            rescanAsync()
+    coroutineScope.launch(dispatcher) {
+      sdkPathFlow
+        .onStart {
+          // Setup listener for the current SDK, unless onSdkPathChanged already set a newer path.
+          if (sdkPathFlow.replayCache.isEmpty()) {
+            initialSdkPath()?.let { emit(it) }
           }
-        } else {
-          thisLogger().warn("Could not get SdkData for $sdkPath, AVD scanner won't receive SDK updates")
         }
-      }
+        .collectLatest { sdkPath ->
+          try {
+            val systemImageFlow = getSystemImageFlow(sdkPath)
+            if (systemImageFlow != null) {
+              systemImageFlow.drop(1).collect {
+                thisLogger().debug("SDK system images changed, rescanning AVDs")
+                rescanAsync()
+              }
+            } else {
+              thisLogger().warn("Could not get SdkData for $sdkPath, AVD scanner won't receive SDK updates")
+            }
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            logError("Failed to observe SDK system images at $sdkPath", e)
+          }
+        }
     }
   }
 
@@ -70,7 +104,7 @@ class AvdScannerService(coroutineScope: CoroutineScope) : AbstractAvdScanner(cor
     rescanAsync()
   }
 
-  override fun scanAvds(): List<AvdInfo> = AvdManagerConnection.getDefaultAvdManagerConnection().getAvds(true)
+  override fun scanAvds(): List<AvdInfo> = scan()
 
   override fun logError(message: String, exception: Throwable) {
     thisLogger().error(message, exception)
