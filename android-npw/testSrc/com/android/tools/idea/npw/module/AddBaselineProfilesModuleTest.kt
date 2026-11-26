@@ -25,10 +25,15 @@ import com.android.tools.idea.npw.model.ProjectSyncInvoker
 import com.android.tools.idea.npw.platform.AndroidVersionsInfo
 import com.android.tools.idea.observable.BatchInvoker
 import com.android.tools.idea.testing.AndroidGradleProjectRule
+import com.android.tools.idea.testing.AndroidModuleModelBuilder
+import com.android.tools.idea.testing.AndroidProjectBuilder
+import com.android.tools.idea.testing.AndroidProjectRule
+import com.android.tools.idea.testing.JavaModuleModelBuilder
 import com.android.tools.idea.testing.TestProjectPaths
+import com.android.tools.idea.testing.executeCapturingLoggedErrors
 import com.android.tools.idea.testing.findAppModule
 import com.android.tools.idea.testing.findModule
-import com.android.tools.idea.testing.onEdt
+import com.android.tools.idea.util.androidFacet
 import com.android.tools.idea.wizard.model.ModelWizard
 import com.android.tools.idea.wizard.template.DslLanguage
 import com.android.tools.idea.wizard.template.DslLanguage.GROOVY
@@ -38,12 +43,16 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.psi.PsiDocumentManager
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.runInEdtAndGet
 import com.intellij.testFramework.runInEdtAndWait
+import com.intellij.util.SlowOperations
 import java.awt.EventQueue
 import java.io.File
 import javax.swing.SwingUtilities
@@ -107,7 +116,7 @@ class AddBaselineProfilesModuleTest(private val useGmdParam: Boolean) {
 
 class ConfigureBaselineProfilesModuleStepTest {
 
-  @get:Rule val projectRule = AndroidGradleProjectRule(agpVersionSoftwareEnvironment = getAgpVersion()).onEdt()
+  @get:Rule val projectRule = AndroidGradleProjectRule(agpVersionSoftwareEnvironment = getAgpVersion())
 
   private lateinit var disposable: Disposable
 
@@ -120,29 +129,54 @@ class ConfigureBaselineProfilesModuleStepTest {
   @After
   fun tearDown() {
     BatchInvoker.clearOverrideStrategy()
-    Disposer.dispose(disposable)
+    runInEdtAndWait { Disposer.dispose(disposable) }
   }
 
-  private suspend fun buildStepWithProject(
-    targetProjectPath: String
+  private fun buildStepWithProject(
+    targetProjectPath: String,
+    configureModel: NewBaselineProfilesModuleModel.() -> Unit = {},
   ): Pair<ConfigureBaselineProfilesModuleStep, NewBaselineProfilesModuleModel> {
-    return withContext(Dispatchers.EDT) {
-      projectRule.loadProject(targetProjectPath, agpVersion = getAgpVersion())
-      val model =
-        NewBaselineProfilesModuleModel(
-          project = projectRule.project,
-          moduleParent = ":",
-          projectSyncInvoker = AddBaselineProfilesModuleTest.emptyProjectSyncInvoker,
-        )
-      ConfigureBaselineProfilesModuleStep(disposable = disposable, model = model) to model
+    projectRule.loadProject(targetProjectPath, agpVersion = getAgpVersion())
+    return createStepAssertingNoSlowOperations(configureModel)
+  }
+
+  private fun createStepAssertingNoSlowOperations(
+    configureModel: NewBaselineProfilesModuleModel.() -> Unit = {}
+  ): Pair<ConfigureBaselineProfilesModuleStep, NewBaselineProfilesModuleModel> {
+    Registry.get("ide.slow.operations.assertion").setValue(true, disposable)
+    Registry.get("ide.slow.operations.assertion.other").setValue(true, disposable)
+    SlowOperations.reportKnownIssues()
+    lateinit var step: ConfigureBaselineProfilesModuleStep
+    lateinit var model: NewBaselineProfilesModuleModel
+    PlatformTestUtil.withSystemProperty<RuntimeException>(SlowOperations.FORBID_SLOW_OPS_PROPERTY, "true") {
+      val edtErrors = executeCapturingLoggedErrors {
+        runBlocking {
+          withContext(Dispatchers.EDT) {
+            model =
+              NewBaselineProfilesModuleModel(
+                  project = projectRule.project,
+                  moduleParent = ":",
+                  projectSyncInvoker = AddBaselineProfilesModuleTest.emptyProjectSyncInvoker,
+                )
+                .apply(configureModel)
+            SlowOperations.startSection(SlowOperations.RESET).use {
+              step = ConfigureBaselineProfilesModuleStep(disposable = disposable, model = model)
+            }
+          }
+          step.bindTargetModuleJob.join()
+        }
+      }
+      assertThat(SlowOperations.reportKnownIssues()).doesNotContain("b/391099838")
+      assertTrue(edtErrors.isEmpty(), "Expected no SlowOperations or logged errors, got: $edtErrors")
     }
+    return step to model
   }
 
   @Test
-  fun withAppProjectWithPhoneAndWearAndTvAndAutomotive() =
-    runBlocking(Dispatchers.EDT) {
-      val (step, model) = buildStepWithProject(TestProjectPaths.APP_WITH_WEAR_AND_TV_AND_AUTOMOTIVE)
+  fun withAppProjectWithPhoneAndWearAndTvAndAutomotive() = runBlocking {
+    val (step, model) = buildStepWithProject(TestProjectPaths.APP_WITH_WEAR_AND_TV_AND_AUTOMOTIVE)
 
+    withContext(Dispatchers.EDT) {
       assertEquals(step.targetModuleCombo.selectedItem, projectRule.project.findAppModule())
       assertEquals(4, step.targetModuleCombo.itemCount)
       assertTrue(step.useGmdCheck.isEnabled)
@@ -170,41 +204,61 @@ class ConfigureBaselineProfilesModuleStepTest {
       assertEquals(step.useGmdCheck.isSelected, model.useGmd.get())
     }
 
-  @Test
-  fun withLibProjectOnly() =
-    runBlocking(Dispatchers.EDT) {
-      val (step, model) = buildStepWithProject(TestProjectPaths.KOTLIN_LIB)
+    // Pre-populating a non-smartphone targetModule with useGmd = true should keep the targetModule
+    // selection, disable useGmdCheck, and clear both useGmdCheck.isSelected and model.useGmd.
+    val wearModule = projectRule.project.findModule("wearApp")
+    val (wearStep, wearModel) =
+      createStepAssertingNoSlowOperations {
+        targetModule.value = wearModule
+        useGmd.set(true)
+      }
+    withContext(Dispatchers.EDT) {
+      assertEquals(wearModule, wearStep.targetModuleCombo.selectedItem)
+      assertEquals(wearModule, wearModel.targetModule.value)
+      assertFalse(wearStep.useGmdCheck.isEnabled)
+      assertFalse(wearStep.useGmdCheck.isSelected)
+      assertFalse(wearModel.useGmd.get())
+    }
+  }
 
+  @Test
+  fun withLibProjectOnly() = runBlocking {
+    val (step, model) = buildStepWithProject(TestProjectPaths.KOTLIN_LIB)
+
+    withContext(Dispatchers.EDT) {
       assertNull(step.targetModuleCombo.selectedItem)
       assertEquals(0, step.targetModuleCombo.itemCount)
       assertFalse(step.useGmdCheck.isEnabled)
       assertFalse(step.useGmdCheck.isSelected)
       assertFalse(model.useGmd.get())
     }
+  }
 
   @Test
-  fun withAppWithLibProject() =
-    runBlocking(Dispatchers.EDT) {
-      val (step, model) = buildStepWithProject(TestProjectPaths.ANDROIDX_WITH_LIB_MODULE)
+  fun withAppWithLibProject() = runBlocking {
+    val (step, model) = buildStepWithProject(TestProjectPaths.ANDROIDX_WITH_LIB_MODULE)
 
+    withContext(Dispatchers.EDT) {
       assertEquals(step.targetModuleCombo.selectedItem, projectRule.project.findAppModule())
       assertEquals(1, step.targetModuleCombo.itemCount)
       assertTrue(step.useGmdCheck.isEnabled)
       assertFalse(step.useGmdCheck.isSelected)
       assertFalse(model.useGmd.get())
     }
+  }
 
   @Test
-  fun withWearAppProjectOnly() =
-    runBlocking(Dispatchers.EDT) {
-      val (step, model) = buildStepWithProject(TestProjectPaths.WEAR_WATCHFACE)
+  fun withWearAppProjectOnly() = runBlocking {
+    val (step, model) = buildStepWithProject(TestProjectPaths.WEAR_WATCHFACE)
 
+    withContext(Dispatchers.EDT) {
       assertEquals(step.targetModuleCombo.selectedItem, projectRule.project.findAppModule())
       assertEquals(1, step.targetModuleCombo.itemCount)
       assertFalse(step.useGmdCheck.isEnabled)
       assertFalse(step.useGmdCheck.isSelected)
       assertFalse(model.useGmd.get())
     }
+  }
 }
 
 class ConfigureBaselineProfilesModuleStepLockFreeEdtTest {
@@ -267,6 +321,7 @@ class ConfigureBaselineProfilesModuleStepLockFreeEdtTest {
           Disposer.register(disposable, it)
         } to newModel
       }
+    runBlocking { step.bindTargetModuleJob.join() }
 
     // Ensure the test thread is not the EDT so SwingUtilities.invokeAndWait dispatches on lock-free Swing EDT.
     assertThat(EventQueue.isDispatchThread()).isFalse()
@@ -324,6 +379,189 @@ class ConfigureBaselineProfilesModuleStepLockFreeEdtTest {
       assertThat(PsiDocumentManager.getInstance(project).isCommitted(appDocument)).isTrue()
       assertThat(FileDocumentManager.getInstance().isDocumentUnsaved(appDocument)).isTrue()
       assertThat(PsiDocumentManager.getInstance(project).getPsiFile(appDocument)!!.text).contains("minSdk = 30")
+    }
+  }
+}
+
+class ConfigureBaselineProfilesModuleStepBindingTest {
+
+  @get:Rule
+  val projectRule =
+    AndroidProjectRule.withAndroidModels(
+      JavaModuleModelBuilder.rootModuleBuilder,
+      AndroidModuleModelBuilder(":app1", "debug", AndroidProjectBuilder()),
+      AndroidModuleModelBuilder(":app2", "debug", AndroidProjectBuilder()),
+    )
+
+  private lateinit var disposable: Disposable
+
+  @Before
+  fun setUp() {
+    disposable = Disposer.newDisposable()
+    BatchInvoker.setOverrideStrategy(BatchInvoker.INVOKE_IMMEDIATELY_STRATEGY)
+  }
+
+  @After
+  fun tearDown() {
+    BatchInvoker.clearOverrideStrategy()
+    runInEdtAndWait { Disposer.dispose(disposable) }
+  }
+
+  @Test
+  fun prePopulatedTargetModulePreservesUseGmdAndEnablesCheckbox() {
+    val project = projectRule.project
+    val app1 = project.findModule("app1")
+    val app2 = project.findModule("app2")
+
+    // Verify both app modules so both combo index 0 and non-zero indices are exercised.
+    for ((targetModule, otherModule) in listOf(app1 to app2, app2 to app1)) {
+      val (step, model) =
+        runInEdtAndGet {
+          val newModel =
+            NewBaselineProfilesModuleModel(
+                project = project,
+                moduleParent = ":",
+                projectSyncInvoker = AddBaselineProfilesModuleTest.emptyProjectSyncInvoker,
+              )
+              .apply {
+                this.targetModule.value = targetModule
+                this.useGmd.set(true)
+              }
+          Disposer.register(disposable, newModel)
+          ConfigureBaselineProfilesModuleStep(model = newModel, disposable = disposable).also { Disposer.register(disposable, it) } to
+            newModel
+        }
+      runBlocking { step.bindTargetModuleJob.join() }
+
+      runInEdtAndWait {
+        assertThat(step.targetModuleCombo.itemCount).isEqualTo(2)
+        assertThat(step.targetModuleCombo.selectedItem).isEqualTo(targetModule)
+        assertThat(model.targetModule.value).isEqualTo(targetModule)
+        assertThat(step.useGmdCheck.isEnabled).isTrue()
+        assertThat(step.useGmdCheck.isSelected).isTrue()
+        assertThat(model.useGmd.get()).isTrue()
+
+        // Subsequent user selection change should still update useGmdCheck via ItemListener.
+        step.targetModuleCombo.selectedItem = otherModule
+        assertThat(model.targetModule.value).isEqualTo(otherModule)
+        assertThat(step.useGmdCheck.isEnabled).isTrue()
+        assertThat(step.useGmdCheck.isSelected).isFalse()
+        assertThat(model.useGmd.get()).isFalse()
+      }
+    }
+  }
+
+  @Test
+  fun prePopulatedNonAppTargetModuleIsClearedAndFallsBackToAppModule() {
+    val project = projectRule.project
+    val app1 = project.findModule("app1")
+    val app2 = project.findModule("app2")
+    val nonAppModule = ModuleManager.getInstance(project).modules.first { it.androidFacet == null }
+
+    val (step, model) =
+      runInEdtAndGet {
+        val newModel =
+          NewBaselineProfilesModuleModel(
+              project = project,
+              moduleParent = ":",
+              projectSyncInvoker = AddBaselineProfilesModuleTest.emptyProjectSyncInvoker,
+            )
+            .apply {
+              this.targetModule.value = nonAppModule
+              this.useGmd.set(true)
+            }
+        Disposer.register(disposable, newModel)
+        ConfigureBaselineProfilesModuleStep(model = newModel, disposable = disposable).also { Disposer.register(disposable, it) } to
+          newModel
+      }
+    runBlocking { step.bindTargetModuleJob.join() }
+
+    runInEdtAndWait {
+      assertThat(step.targetModuleCombo.itemCount).isEqualTo(2)
+      assertThat(model.targetModule.value).isIn(listOf(app1, app2))
+      assertThat(step.targetModuleCombo.selectedItem).isEqualTo(model.targetModule.value)
+      assertThat(step.useGmdCheck.isEnabled).isTrue()
+      assertThat(step.useGmdCheck.isSelected).isFalse()
+      assertThat(model.useGmd.get()).isFalse()
+    }
+  }
+
+  @Test
+  fun disposingStepBeforeParentDisposableCancelsBindTargetModuleJob() {
+    val project = projectRule.project
+    val parentDisposable = Disposer.newDisposable(disposable, "parentDisposable")
+    val (step, model) =
+      runInEdtAndGet {
+        val newModel =
+          NewBaselineProfilesModuleModel(
+            project = project,
+            moduleParent = ":",
+            projectSyncInvoker = AddBaselineProfilesModuleTest.emptyProjectSyncInvoker,
+          )
+        Disposer.register(parentDisposable, newModel)
+        val createdStep = ConfigureBaselineProfilesModuleStep(model = newModel, disposable = parentDisposable)
+        Disposer.dispose(createdStep)
+        createdStep to newModel
+      }
+    runBlocking { step.bindTargetModuleJob.join() }
+
+    runInEdtAndWait {
+      assertThat(Disposer.isDisposed(parentDisposable)).isFalse()
+      assertThat(step.bindTargetModuleJob.isCancelled).isTrue()
+      assertThat(step.targetModuleCombo.itemCount).isEqualTo(0)
+      assertThat(model.targetModule.isPresent.get()).isFalse()
+    }
+  }
+
+  @Test
+  fun disposingParentDisposableCancelsBindTargetModuleJob() {
+    val project = projectRule.project
+    val parentDisposable = Disposer.newDisposable(disposable, "parentDisposable")
+    val (step, model) =
+      runInEdtAndGet {
+        val newModel =
+          NewBaselineProfilesModuleModel(
+            project = project,
+            moduleParent = ":",
+            projectSyncInvoker = AddBaselineProfilesModuleTest.emptyProjectSyncInvoker,
+          )
+        Disposer.register(parentDisposable, newModel)
+        val createdStep = ConfigureBaselineProfilesModuleStep(model = newModel, disposable = parentDisposable)
+        Disposer.dispose(parentDisposable)
+        createdStep to newModel
+      }
+    runBlocking { step.bindTargetModuleJob.join() }
+
+    runInEdtAndWait {
+      assertThat(Disposer.isDisposed(parentDisposable)).isTrue()
+      assertThat(step.bindTargetModuleJob.isCancelled).isTrue()
+      assertThat(step.targetModuleCombo.itemCount).isEqualTo(0)
+      assertThat(model.targetModule.isPresent.get()).isFalse()
+    }
+  }
+
+  @Test
+  fun disposingStepWithNullParentDisposableCancelsBindTargetModuleJob() {
+    val project = projectRule.project
+    val (step, model) =
+      runInEdtAndGet {
+        val newModel =
+          NewBaselineProfilesModuleModel(
+            project = project,
+            moduleParent = ":",
+            projectSyncInvoker = AddBaselineProfilesModuleTest.emptyProjectSyncInvoker,
+          )
+        Disposer.register(disposable, newModel)
+        val createdStep = ConfigureBaselineProfilesModuleStep(model = newModel, disposable = null)
+        Disposer.dispose(createdStep)
+        createdStep to newModel
+      }
+    runBlocking { step.bindTargetModuleJob.join() }
+
+    runInEdtAndWait {
+      assertThat(step.bindTargetModuleJob.isCancelled).isTrue()
+      assertThat(step.targetModuleCombo.itemCount).isEqualTo(0)
+      assertThat(model.targetModule.isPresent.get()).isFalse()
     }
   }
 }
