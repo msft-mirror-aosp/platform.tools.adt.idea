@@ -50,13 +50,14 @@ fun <V> SetFilter(
   values: List<V>,
   selection: MutableMap<V, Boolean>,
   modifier: Modifier = Modifier,
+  enabled: Boolean = true,
   renderer: @Composable (V) -> Unit,
 ) {
   if (values.size > 1) {
     HideablePanel(header, modifier.padding(6.dp)) {
       Column {
         for (item in values) {
-          CheckboxRow(selection[item] != false, onCheckedChange = { selection[item] = it }) { renderer(item) }
+          CheckboxRow(selection[item] != false, onCheckedChange = { selection[item] = it }, enabled = enabled) { renderer(item) }
         }
       }
     }
@@ -68,9 +69,10 @@ fun <V> SetFilter(
   values: List<V>,
   state: SetFilterState<*, V>,
   modifier: Modifier = Modifier,
+  enabled: Boolean = true,
   renderer: @Composable (V) -> Unit = { Text(it.toString(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
 ) {
-  SetFilter(state.attribute.name, values, state.selection, modifier, renderer)
+  SetFilter(state.attribute.name, values, state.selection, modifier, enabled, renderer)
 }
 
 interface RowFilter<in T> {
@@ -105,12 +107,12 @@ fun <T, V> SingleSelectionDropdown(values: List<V>, state: SingleSelectionFilter
 
 /** A set of radio buttons that acts as a view to a SingleSelectionFilterState. */
 @Composable
-fun <T, V> SingleSelectionRadioButtons(values: List<V>, state: SingleSelectionFilterState<T, V>) {
+fun <T, V> SingleSelectionRadioButtons(values: List<V>, state: SingleSelectionFilterState<T, V>, enabled: Boolean = true) {
   Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
     GroupHeader(state.attribute.name, modifier = Modifier.padding(bottom = 6.dp))
 
     for (value in values) {
-      RadioButtonRow(selected = state.selection == value, onClick = { state.selection = value }) {
+      RadioButtonRow(selected = state.selection == value, onClick = { state.selection = value }, enabled = enabled) {
         Text(value.toString(), maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
     }
