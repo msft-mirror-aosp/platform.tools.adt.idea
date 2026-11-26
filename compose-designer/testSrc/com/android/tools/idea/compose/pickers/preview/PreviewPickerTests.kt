@@ -1298,6 +1298,93 @@ class PreviewPickerTests {
     // Width/Height
     assertEquals(PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED, testTracker.valuesRegistered[index++])
     assertEquals(PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED, testTracker.valuesRegistered[index])
+
+    assertEquals(
+      listOf(
+        "Device",
+        "Orientation",
+        "Orientation",
+        "Orientation",
+        "Density",
+        "Density",
+        "Density",
+        "Density",
+        "Density",
+        "DimensionUnit",
+        "DimensionUnit",
+        "DimensionUnit",
+        "Width",
+        "Height",
+      ),
+      testTracker.namesRegistered,
+    )
+  }
+
+  @Test
+  fun testExpandAndCustomDimensionPropertyNamesTracked() = runTest {
+    Sdks.addLatestAndroidSdk(fixture.projectDisposable, module)
+    fixture.addFileToProject(
+      "src/androidx/compose/ui/tooling/PreviewDeviceSpec.kt",
+      // language=kotlin
+      """
+      package androidx.compose.ui.tooling
+
+      object PreviewDeviceSpec {
+        const val SUPPORTED_PARAMETERS = "expand,maxHeight,maxWidth,scrollTo"
+      }
+      """
+        .trimIndent(),
+    )
+
+    val expandTracker = TestTracker()
+    val (expandModel, _) = createCustomSizePreviewModel("@Preview(device = \"id:pixel_5\")", expandTracker)
+    withContext(Dispatchers.EDT) {
+      expandModel.setValueAndDispatch("Expand", "vertical")
+      expandModel.setValueAndDispatch("MaxHeight", "1200")
+      expandModel.setValueAndDispatch("Expand", "horizontal")
+      expandModel.setValueAndDispatch("MaxWidth", "2000")
+      expandModel.setValueAndDispatch("ScrollTo", "end")
+      expandModel.setValueAndDispatch("Expand", "none")
+      expandModel.setValueAndDispatch("ScrollTo", "none")
+    }
+    assertEquals(
+      listOf("Expand", "MaxHeight", "Expand", "MaxWidth", "ScrollTo", "Expand", "ScrollTo"),
+      expandTracker.namesRegistered,
+    )
+    assertEquals(
+      listOf(
+        PreviewPickerValue.EXPAND_VERTICAL,
+        PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED,
+        PreviewPickerValue.EXPAND_HORIZONTAL,
+        PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED,
+        PreviewPickerValue.SCROLL_TO_END,
+        PreviewPickerValue.EXPAND_NONE,
+        PreviewPickerValue.SCROLL_TO_NONE,
+      ),
+      expandTracker.valuesRegistered,
+    )
+
+    val customDimTracker = TestTracker()
+    val (customDimModel, _) = createCustomSizePreviewModel("@Preview(widthDp = 200, heightDp = 300)", customDimTracker)
+    withContext(Dispatchers.EDT) {
+      customDimModel.setValueAndDispatch("Width", "250")
+      customDimModel.setValueAndDispatch("Height", "350")
+      customDimModel.setValueAndDispatch("Orientation", "landscape")
+      customDimModel.setValueAndDispatch("DimensionUnit", "px")
+    }
+    assertEquals(
+      listOf("Width", "Height", "Orientation", "DimensionUnit"),
+      customDimTracker.namesRegistered,
+    )
+    assertEquals(
+      listOf(
+        PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED,
+        PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED,
+        PreviewPickerValue.ORIENTATION_LANDSCAPE,
+        PreviewPickerValue.UNIT_PIXELS,
+      ),
+      customDimTracker.valuesRegistered,
+    )
   }
 
   @Test
@@ -1594,7 +1681,10 @@ class PreviewPickerTests {
   }
 
   /** Returns the model of a preview annotated with [previewAnnotation], and the preview element to read the annotation back. */
-  private suspend fun createCustomSizePreviewModel(previewAnnotation: String): Pair<PsiPropertiesModel, PsiComposePreviewElement> {
+  private suspend fun createCustomSizePreviewModel(
+    previewAnnotation: String,
+    tracker: ComposePickerTracker = NoOpTracker,
+  ): Pair<PsiPropertiesModel, PsiComposePreviewElement> {
     @Language("kotlin")
     val fileContent =
       """
@@ -1607,7 +1697,7 @@ class PreviewPickerTests {
       }
       """
         .trimIndent()
-    val model = getFirstModel(fileContent)
+    val model = getFirstModel(fileContent, tracker)
     val preview = AnnotationFilePreviewElementFinder.findPreviewElements(fixture.project, fixture.findFileInTempDir("Test.kt")).first()
     return model to preview
   }
@@ -1635,10 +1725,12 @@ class PreviewPickerTests {
 }
 
 private class TestTracker : ComposePickerTracker {
+  val namesRegistered = mutableListOf<String>()
   val valuesRegistered = mutableListOf<PreviewPickerValue>()
   val devicesRegistered = mutableListOf<Device?>()
 
   override fun registerModification(name: String, value: PreviewPickerValue, device: Device?) {
+    namesRegistered.add(name)
     valuesRegistered.add(value)
     devicesRegistered.add(device)
   }

@@ -15,6 +15,7 @@
  */
 package com.android.tools.rendering.compose
 
+import com.android.tools.rendering.RenderLogger
 import com.android.tools.rendering.classloading.loaders.DelegatingClassLoader
 import com.android.tools.rendering.classloading.loaders.StaticLoader
 import com.google.common.truth.Truth.assertThat
@@ -268,5 +269,39 @@ class ComposePreviewDeviceSpecSupportTest {
       emptySet()
     }
     assertThat(queries).isEqualTo(1)
+  }
+
+  @Test
+  fun hasUnsupportedComposePreviewDeviceSpecWarning_detectsWarning() {
+    assertThat(hasUnsupportedComposePreviewDeviceSpecWarning(null)).isFalse()
+
+    val emptyLogger = RenderLogger()
+    assertThat(hasUnsupportedComposePreviewDeviceSpecWarning(emptyLogger)).isFalse()
+
+    val unrelatedLogger = RenderLogger().apply { warning(null, "Some other rendering warning", null, null) }
+    assertThat(hasUnsupportedComposePreviewDeviceSpecWarning(unrelatedLogger)).isFalse()
+
+    val expandFallbackWarning =
+      unsupportedComposePreviewDeviceSpecWarning("spec:parent=pixel_7,expand=vertical", hasExpandSettings = true) { emptySet() }!!
+    val expandWarningLogger = RenderLogger().apply { warning(null, expandFallbackWarning, null, null) }
+    assertThat(hasUnsupportedComposePreviewDeviceSpecWarning(expandWarningLogger)).isTrue()
+
+    val scrollToWarning = unsupportedComposePreviewDeviceSpecWarning("spec:parent=pixel_7,scrollTo=end") { emptySet() }!!
+    val scrollToWarningLogger = RenderLogger().apply { warning(null, scrollToWarning, null, null) }
+    assertThat(hasUnsupportedComposePreviewDeviceSpecWarning(scrollToWarningLogger)).isTrue()
+
+    val mediaQueryOnlyWarning =
+      unsupportedComposePreviewDeviceSpecWarning("spec:parent=pixel_7,windowPosture=tabletop,expand=vertical") {
+        setOf("expand", "scrollTo")
+      }!!
+    val mediaQueryOnlyLogger = RenderLogger().apply { warning(null, mediaQueryOnlyWarning, null, null) }
+    assertThat(hasUnsupportedComposePreviewDeviceSpecWarning(mediaQueryOnlyLogger)).isFalse()
+
+    val combinedWarning =
+      unsupportedComposePreviewDeviceSpecWarning("spec:parent=pixel_7,windowPosture=tabletop,scrollTo=end") {
+        setOf("expand")
+      }!!
+    val combinedLogger = RenderLogger().apply { warning(null, combinedWarning, null, null) }
+    assertThat(hasUnsupportedComposePreviewDeviceSpecWarning(combinedLogger)).isTrue()
   }
 }

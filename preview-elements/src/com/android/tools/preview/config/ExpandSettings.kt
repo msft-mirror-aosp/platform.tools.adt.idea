@@ -15,8 +15,10 @@
  */
 package com.android.tools.preview.config
 
+import com.android.resources.Density
 import com.android.tools.preview.config.Preview.DeviceSpec.DEFAULT_EXPAND_MAX_SIZE_PX
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_EXPAND
+import kotlin.math.roundToInt
 
 /**
  * Settings of a preview whose render area grows to fit its scrollable content, as defined by the [PARAMETER_EXPAND] parameter of a
@@ -27,4 +29,14 @@ import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_EXPAND
  *   [DEFAULT_EXPAND_MAX_SIZE_PX] is used.
  * @param unit The unit of [maxSize], null when [maxSize] is null.
  */
-data class ExpandSettings(val axis: ExpandAxis, val maxSize: Float? = null, val unit: DimUnit? = null)
+data class ExpandSettings(val axis: ExpandAxis, val maxSize: Float? = null, val unit: DimUnit? = null) {
+  /** Returns the effective maximum size in pixels along [axis] for a screen with the given [dpi]. */
+  fun maxSizePx(dpi: Int): Int {
+    val size = maxSize ?: return DEFAULT_EXPAND_MAX_SIZE_PX
+    return when (unit) {
+      DimUnit.dp -> (size * dpi / Density.DEFAULT_DENSITY).roundToInt()
+      DimUnit.px,
+      null -> size.roundToInt()
+    }
+  }
+}

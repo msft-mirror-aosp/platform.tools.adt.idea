@@ -108,6 +108,7 @@ class PreviewRefreshEventBuilder(
     renderQuality: Float,
     renderTimeMillis: Long,
     renderExceptionSimpleName: String?,
+    deviceSpecRenderInfo: PreviewRefreshEvent.SinglePreviewRender.DeviceSpecRenderInfo? = null,
   ) {
     if (renderQuality < 0f || 1f < renderQuality) {
       logger.warn("Attempted to log a render with not valid quality: $renderQuality")
@@ -122,6 +123,10 @@ class PreviewRefreshEventBuilder(
         .setInflate(inflate)
         .setRenderQuality(renderQuality.coerceIn(0f, 1f))
         .setRenderTimeMillis(renderTimeMillis.toInt())
+
+    if (deviceSpecRenderInfo != null) {
+      previewRenders.setDeviceSpecRenderInfo(deviceSpecRenderInfo)
+    }
 
     eventBuilder.addPreviewRenders(
       if (renderExceptionSimpleName.isNullOrEmpty()) {

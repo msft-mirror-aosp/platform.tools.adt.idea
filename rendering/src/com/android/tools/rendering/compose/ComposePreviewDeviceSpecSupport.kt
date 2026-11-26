@@ -15,6 +15,7 @@
  */
 package com.android.tools.rendering.compose
 
+import com.android.tools.rendering.RenderLogger
 import com.android.tools.rendering.classloading.loaders.DelegatingClassLoader
 import com.google.common.cache.CacheBuilder
 import com.google.common.util.concurrent.UncheckedExecutionException
@@ -124,6 +125,22 @@ fun ClassLoader.supportedComposePreviewDeviceSpecParameters(): Set<String> =
     throw e.cause ?: e
   }
 
+private const val UNSUPPORTED_UI_TOOLING_WARNING_PHRASE = "a newer version of androidx.compose.ui:ui-tooling"
+private const val UNSUPPORTED_UI_TOOLING_WARNING_INFIX = " in the device spec "
+private val EXPAND_OR_SCROLL_TO_WARNING_REGEX =
+  Regex(
+    "\\b(?:${(UI_TOOLING_DEVICE_SPEC_PARAMETERS - PRE_PREVIEW_DEVICE_SPEC_PARAMETERS).joinToString("|", transform = Regex::escape)})\\b"
+  )
+
+/** Returns whether [logger] contains a warning for `expand`, `maxHeight`, `maxWidth`, or `scrollTo`. */
+fun hasUnsupportedComposePreviewDeviceSpecWarning(logger: RenderLogger?): Boolean =
+  logger?.messages?.any {
+    it.html.contains(UNSUPPORTED_UI_TOOLING_WARNING_PHRASE) &&
+      EXPAND_OR_SCROLL_TO_WARNING_REGEX.containsMatchIn(
+        it.html.substringBefore(UNSUPPORTED_UI_TOOLING_WARNING_INFIX, missingDelimiterValue = "")
+      )
+  } == true
+
 /**
  * Returns a warning for the `ui-tooling` `spec:` parameters used in [deviceSpec], and `expand` if [hasExpandSettings], that are not in
  * [supportedParameters], or `null` if they are all supported.
@@ -157,7 +174,7 @@ fun unsupportedComposePreviewDeviceSpecWarning(
     } else {
       " and will be ignored."
     }
-  return "$parametersList in the device spec $verb a newer version of androidx.compose.ui:ui-tooling$suffix"
+  return "$parametersList in the device spec $verb $UNSUPPORTED_UI_TOOLING_WARNING_PHRASE$suffix"
 }
 
 private fun parseUsedUiToolingParameters(deviceSpec: String?): Set<String> {

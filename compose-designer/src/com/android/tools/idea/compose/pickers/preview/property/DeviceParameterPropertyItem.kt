@@ -327,7 +327,7 @@ internal class DeviceParameterPropertyItem(
           config.expand = null
           config.maxWidth = null
           config.maxHeight = null
-          PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED
+          PreviewPickerValue.EXPAND_NONE
         } else {
           val newExpand = ExpandAxis.fromSpecValue(newValue)
           newExpand?.let {
@@ -336,7 +336,7 @@ internal class DeviceParameterPropertyItem(
               ExpandAxis.vertical -> config.maxWidth = null
               ExpandAxis.horizontal -> config.maxHeight = null
             }
-            PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED
+            newExpand.trackableValue
           } ?: PreviewPickerValue.UNKNOWN_PREVIEW_PICKER_VALUE
         }
       },
@@ -393,12 +393,12 @@ internal class DeviceParameterPropertyItem(
       ) { config, newValue ->
         if (newValue.equals(DEFAULT_SCROLL_TO, ignoreCase = true)) {
           config.scrollTo = null
-          PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED
+          PreviewPickerValue.SCROLL_TO_NONE
         } else {
           val newScrollTo = ScrollTarget.fromSpecValue(newValue)
           newScrollTo?.let {
             config.scrollTo = newScrollTo
-            PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED
+            newScrollTo.trackableValue
           } ?: PreviewPickerValue.UNKNOWN_PREVIEW_PICKER_VALUE
         }
       },
@@ -465,10 +465,10 @@ internal class DeviceParameterPropertyItem(
   }
 
   /** Writes [deviceSpec], the result of an edit of a hardware property, keeping `widthDp`/`heightDp`. */
-  private fun writeHardwareEdit(deviceSpec: String, trackableValue: PreviewPickerValue) {
+  private fun writeHardwareEdit(propertyName: String, deviceSpec: String, trackableValue: PreviewPickerValue) {
     isWritingHardwareEdit = true
     try {
-      writeNewValue(deviceSpec, false, trackableValue)
+      writeNewValue(deviceSpec, false, trackableValue, trackedPropertyName = propertyName)
     } finally {
       isWritingHardwareEdit = false
     }
@@ -575,7 +575,7 @@ internal class DeviceParameterPropertyItem(
         if (newUnit != null && newUnit != currentConfig.dimUnit) {
           currentConfig.dimUnit = newUnit
           // Not a hardware edit: the device parameter now holds the size, so widthDp/heightDp are removed.
-          invokeLater { writeNewValue(currentConfig.deviceSpec(), false, newUnit.trackableValue) }
+          invokeLater { writeNewValue(currentConfig.deviceSpec(), false, newUnit.trackableValue, trackedPropertyName = propertyName) }
           return
         }
         trackableValue = newUnit?.trackableValue ?: PreviewPickerValue.UNKNOWN_PREVIEW_PICKER_VALUE
@@ -600,7 +600,7 @@ internal class DeviceParameterPropertyItem(
       }
 
     invokeLater {
-      model.tracker.registerModification(name, trackableValue, CurrentDeviceKey.getData(model))
+      model.tracker.registerModification(propertyName, trackableValue, CurrentDeviceKey.getData(model))
       if (writes.isNotEmpty()) {
         runModification(EDIT_CUSTOM_DIMENSIONS_COMMAND) {
           writes.forEach { (item, newDimensionDp) -> item.writeValueInWriteAction(newDimensionDp.toString()) }
@@ -655,10 +655,10 @@ internal class DeviceParameterPropertyItem(
         val newDeviceSpec = deviceConfig.deviceSpec()
         invokeLater {
           if (newDeviceSpec != currentDeviceSpec) {
-            writeHardwareEdit(newDeviceSpec, trackableValue)
+            writeHardwareEdit(name, newDeviceSpec, trackableValue)
           } else {
             // The edit doesn't change the device, e.g. selecting the value that is already selected: there is nothing to write.
-            model.tracker.registerModification(this@DeviceParameterPropertyItem.name, trackableValue, CurrentDeviceKey.getData(model))
+            model.tracker.registerModification(name, trackableValue, CurrentDeviceKey.getData(model))
           }
         }
       }
@@ -693,5 +693,18 @@ internal class DeviceParameterPropertyItem(
       when (this) {
         Navigation.buttons -> PreviewPickerValue.NAVIGATION_BUTTONS
         Navigation.gesture -> PreviewPickerValue.NAVIGATION_GESTURE
+      }
+
+  private val ExpandAxis.trackableValue: PreviewPickerValue
+    get() =
+      when (this) {
+        ExpandAxis.vertical -> PreviewPickerValue.EXPAND_VERTICAL
+        ExpandAxis.horizontal -> PreviewPickerValue.EXPAND_HORIZONTAL
+      }
+
+  private val ScrollTarget.trackableValue: PreviewPickerValue
+    get() =
+      when (this) {
+        ScrollTarget.End -> PreviewPickerValue.SCROLL_TO_END
       }
 }

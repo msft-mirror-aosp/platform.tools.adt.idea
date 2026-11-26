@@ -394,7 +394,7 @@ internal class DeviceUtilsKtTest {
       ExpandSettings(ExpandAxis.horizontal, 5000f, DimUnit.px),
       parseExpandSettings("spec:width=1080px,height=1920px,expand=horizontal,maxWidth=5000px,maxHeight=100px"),
     )
-    // Case-insensitive axis values and units, case-sensitive parameter keys
+    // Case-insensitive prefix, parameter keys, axis values, and units
     assertEquals(
       ExpandSettings(ExpandAxis.vertical, 1200f, DimUnit.dp),
       parseExpandSettings("spec:parent=wearos_large_round,expand=Vertical,maxHeight=1200DP"),
@@ -403,9 +403,12 @@ internal class DeviceUtilsKtTest {
       ExpandSettings(ExpandAxis.horizontal, 5000f, DimUnit.px),
       parseExpandSettings("spec:parent=pixel_7,expand=HORIZONTAL,maxWidth=5000PX"),
     )
-    assertNull(parseExpandSettings("spec:parent=wearos_large_round,EXPAND=vertical"))
     assertEquals(
       ExpandSettings(ExpandAxis.vertical),
+      parseExpandSettings("SPEC:parent=wearos_large_round,EXPAND=vertical"),
+    )
+    assertEquals(
+      ExpandSettings(ExpandAxis.vertical, 1200f, DimUnit.dp),
       parseExpandSettings("spec:parent=wearos_large_round,expand=vertical,MAXHEIGHT=1200dp"),
     )
     // Only the max size of the expanded axis is used
@@ -420,6 +423,56 @@ internal class DeviceUtilsKtTest {
     // scrollTo is not an expand setting
     assertNull(parseExpandSettings("spec:width=411dp,height=891dp,scrollTo=end"))
     assertEquals(ExpandSettings(ExpandAxis.vertical), parseExpandSettings("spec:parent=pixel_7,expand=vertical,scrollTo=end"))
+  }
+
+  @Test
+  fun parseDeviceSpecExpandMetricsAndMaxSizePx() {
+    assertNull(parseDeviceSpecExpandMetrics(null))
+    assertNull(parseDeviceSpecExpandMetrics(""))
+    assertNull(parseDeviceSpecExpandMetrics("id:pixel_7"))
+    assertNull(parseDeviceSpecExpandMetrics("spec:width=411dp,height=891dp"))
+
+    val vertical = parseDeviceSpecExpandMetrics("spec:parent=pixel_7,expand=vertical,maxHeight=1000dp")
+    assertNotNull(vertical)
+    assertEquals(ExpandAxis.vertical, vertical!!.expandAxis)
+    assertTrue(vertical.hasCustomMaxSize)
+    assertNull(vertical.scrollTo)
+    assertEquals(2000, vertical.expandSettings!!.maxSizePx(dpi = 320))
+
+    val defaultCap = parseDeviceSpecExpandMetrics("spec:parent=pixel_7,expand=horizontal")
+    assertNotNull(defaultCap)
+    assertEquals(ExpandAxis.horizontal, defaultCap!!.expandAxis)
+    assertFalse(defaultCap.hasCustomMaxSize)
+    assertEquals(4096, defaultCap.expandSettings!!.maxSizePx(dpi = 420))
+
+    val scrollOnly = parseDeviceSpecExpandMetrics("spec:parent=wearos_large_round,scrollTo=end")
+    assertNotNull(scrollOnly)
+    assertNull(scrollOnly!!.expandAxis)
+    assertFalse(scrollOnly.hasCustomMaxSize)
+    assertEquals(ScrollTarget.End, scrollOnly.scrollTo)
+    assertNull(scrollOnly.expandSettings)
+
+    // Unit mismatch: expandSettings is null, but metrics still record expandAxis and hasCustomMaxSize
+    val unitMismatch = parseDeviceSpecExpandMetrics("spec:width=411dp,height=891dp,expand=vertical,maxHeight=2000px")
+    assertNotNull(unitMismatch)
+    assertEquals(ExpandAxis.vertical, unitMismatch!!.expandAxis)
+    assertTrue(unitMismatch.hasCustomMaxSize)
+    assertNull(unitMismatch.expandSettings)
+
+    // Case-insensitive prefix and parameter keys
+    val mixedCase = parseDeviceSpecExpandMetrics("SPEC:parent=pixel_7,Expand=vertical,MaxHeight=1000dp,ScrollTo=end")
+    assertNotNull(mixedCase)
+    assertEquals(ExpandAxis.vertical, mixedCase!!.expandAxis)
+    assertTrue(mixedCase.hasCustomMaxSize)
+    assertEquals(ScrollTarget.End, mixedCase.scrollTo)
+    assertEquals(ExpandSettings(ExpandAxis.vertical, 1000f, DimUnit.dp), mixedCase.expandSettings)
+
+    val uppercaseScrollOnly = parseDeviceSpecExpandMetrics("spec:parent=wearos_large_round,SCROLLTO=end")
+    assertNotNull(uppercaseScrollOnly)
+    assertNull(uppercaseScrollOnly!!.expandAxis)
+    assertFalse(uppercaseScrollOnly.hasCustomMaxSize)
+    assertEquals(ScrollTarget.End, uppercaseScrollOnly.scrollTo)
+    assertNull(uppercaseScrollOnly.expandSettings)
   }
 
   @Test

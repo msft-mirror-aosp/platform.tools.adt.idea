@@ -184,9 +184,10 @@ internal open class PsiCallParameterPropertyItem(
     writeAsIs: Boolean,
     trackableValue: PreviewPickerValue,
     expectedValue: String? = null,
+    trackedPropertyName: String = name,
     postWrite: (() -> Unit)? = null,
   ) {
-    model.tracker.registerModification(name, trackableValue, CurrentDeviceKey.getData(model))
+    model.tracker.registerModification(trackedPropertyName, trackableValue, CurrentDeviceKey.getData(model))
     if (newValue == null) {
       deleteParameter(postWrite)
     } else {

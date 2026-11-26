@@ -1737,87 +1737,116 @@ class ComposePreviewRepresentationTest {
   @Test
   fun previewsWithExpandInDeviceSpecAreRenderedExpanded() {
     runComposePreviewRepresentationTest(createExpandPreviewPsiFile()) {
-      createPreviewAndCompile(expectedModelCount = 4)
-
-      val renderingModeByPreview =
-        mainSurface.sceneManagers.associate {
-          it.model.dataProvider?.previewElement()?.methodFqn?.substringAfterLast('.') to it.sceneRenderConfiguration.renderingMode
-        }
-      assertThat(renderingModeByPreview)
-        .containsExactlyEntriesIn(
-          mapOf(
-            "PreviewNotExpanded" to RenderingMode.SHRINK,
-            "PreviewExpandedVertically" to RenderingMode.V_SCROLL,
-            "PreviewExpandedHorizontally" to RenderingMode.H_SCROLL,
-            "PreviewWithWindowPosture" to RenderingMode.SHRINK,
-          )
+      val loggedEvents = CopyOnWriteArrayList<PreviewRefreshEvent>()
+      try {
+        AnalyticsSettings.optedIn = true
+        PreviewRefreshTracker.setInstanceForTest(
+          mainSurface,
+          PreviewRefreshTrackerForTest {
+            if (it.result == PreviewRefreshEvent.RefreshResult.SUCCESS && it.previewRendersList.isNotEmpty()) {
+              loggedEvents.add(it)
+            }
+          },
         )
-      fun sceneManager(previewName: String) =
-        mainSurface.sceneManagers.single { it.model.dataProvider?.previewElement()?.methodFqn == "TestKt.$previewName" }
-      val expandedSceneManager = sceneManager("PreviewExpandedVertically")
-      val uiToolingWithoutPreviewDeviceSpec = object : ClassLoader(null) {}
+        createPreviewAndCompile(expectedModelCount = 4)
 
-      // With a ui-tooling that does not support expand, the preview is not expanded and a warning is logged.
-      onRenderTaskCreated(expandedSceneManager, uiToolingWithoutPreviewDeviceSpec).let { (task, logger) ->
-        verify(task).setRenderingMode(RenderingMode.SHRINK)
-        assertThat(logger.messages.single().html)
-          .contains(
-            "expand, maxHeight in the device spec require a newer version of androidx.compose.ui:ui-tooling; rendering at device size."
+        val renderingModeByPreview =
+          mainSurface.sceneManagers.associate {
+            it.model.dataProvider?.previewElement()?.methodFqn?.substringAfterLast('.') to it.sceneRenderConfiguration.renderingMode
+          }
+        assertThat(renderingModeByPreview)
+          .containsExactlyEntriesIn(
+            mapOf(
+              "PreviewNotExpanded" to RenderingMode.SHRINK,
+              "PreviewExpandedVertically" to RenderingMode.V_SCROLL,
+              "PreviewExpandedHorizontally" to RenderingMode.H_SCROLL,
+              "PreviewWithWindowPosture" to RenderingMode.SHRINK,
+            )
           )
-      }
-      // Previews with decorations fall back to the device size.
-      onRenderTaskCreated(sceneManager("PreviewExpandedHorizontally"), uiToolingWithoutPreviewDeviceSpec).let { (task, logger) ->
-        verify(task).setRenderingMode(RenderingMode.NORMAL)
-        assertThat(logger.messages.single().html)
-          .contains("expand in the device spec requires a newer version of androidx.compose.ui:ui-tooling; rendering at device size.")
-      }
-      // With a ui-tooling that supports expand, the preview is expanded. Parameter names are matched ignoring case.
-      onRenderTaskCreated(expandedSceneManager, uiToolingClassLoader("EXPAND,maxHeight")).let { (task, logger) ->
-        verify(task).setRenderingMode(RenderingMode.V_SCROLL)
-        assertThat(logger.messages).isEmpty()
-      }
-      // Other unsupported parameters are reported, and do not prevent expanding.
-      onRenderTaskCreated(expandedSceneManager, uiToolingClassLoader("expand")).let { (task, logger) ->
-        verify(task).setRenderingMode(RenderingMode.V_SCROLL)
-        assertThat(logger.messages.single().html)
-          .contains("maxHeight in the device spec requires a newer version of androidx.compose.ui:ui-tooling and will be ignored.")
-      }
-      onRenderTaskCreated(sceneManager("PreviewWithWindowPosture"), uiToolingClassLoader("expand")).let { (task, logger) ->
-        verify(task).setRenderingMode(RenderingMode.SHRINK)
-        assertThat(logger.messages.single().html)
-          .contains("windowPosture in the device spec requires a newer version of androidx.compose.ui:ui-tooling and will be ignored.")
-      }
-      // The supported parameters are not queried for device specs without ui-tooling parameters.
-      onRenderTaskCreated(sceneManager("PreviewNotExpanded"), uiToolingWithoutPreviewDeviceSpec).let { (task, logger) ->
-        verify(task, never()).classLoader
-        verify(task).setRenderingMode(RenderingMode.SHRINK)
-        assertThat(logger.messages).isEmpty()
-      }
+        waitForAllRefreshesToFinish(30.seconds)
+        waitForCondition(5.seconds) { loggedEvents.isNotEmpty() }
+        val initialExpandAxes =
+          loggedEvents.first().previewRendersList.filter { it.hasDeviceSpecRenderInfo() }.map { it.deviceSpecRenderInfo.expandAxis }
+        assertThat(initialExpandAxes)
+          .containsExactly(
+            PreviewRefreshEvent.SinglePreviewRender.DeviceSpecRenderInfo.ExpandAxis.VERTICAL,
+            PreviewRefreshEvent.SinglePreviewRender.DeviceSpecRenderInfo.ExpandAxis.HORIZONTAL,
+          )
+        fun sceneManager(previewName: String) =
+          mainSurface.sceneManagers.single { it.model.dataProvider?.previewElement()?.methodFqn == "TestKt.$previewName" }
+        val expandedSceneManager = sceneManager("PreviewExpandedVertically")
+        val uiToolingWithoutPreviewDeviceSpec = object : ClassLoader(null) {}
 
-      val expandedElement =
-        mainSurface.models.mapNotNull { it.dataProvider?.previewElement() }.single { it.methodFqn == "TestKt.PreviewExpandedVertically" }
-      assertThat(runReadAction { expandedSceneManager.model.file.text })
-        .contains("tools:device=\"spec:width=411dp,height=891dp,expand=vertical,maxHeight=2000dp\"")
+        // With a ui-tooling that does not support expand, the preview is not expanded and a warning is logged.
+        onRenderTaskCreated(expandedSceneManager, uiToolingWithoutPreviewDeviceSpec).let { (task, logger) ->
+          verify(task).setRenderingMode(RenderingMode.SHRINK)
+          assertThat(logger.messages.single().html)
+            .contains(
+              "expand, maxHeight in the device spec require a newer version of androidx.compose.ui:ui-tooling; rendering at device size."
+            )
+        }
+        // Previews with decorations fall back to the device size.
+        onRenderTaskCreated(sceneManager("PreviewExpandedHorizontally"), uiToolingWithoutPreviewDeviceSpec).let { (task, logger) ->
+          verify(task).setRenderingMode(RenderingMode.NORMAL)
+          assertThat(logger.messages.single().html)
+            .contains("expand in the device spec requires a newer version of androidx.compose.ui:ui-tooling; rendering at device size.")
+        }
+        // With a ui-tooling that supports expand, the preview is expanded. Parameter names are matched ignoring case.
+        onRenderTaskCreated(expandedSceneManager, uiToolingClassLoader("EXPAND,maxHeight")).let { (task, logger) ->
+          verify(task).setRenderingMode(RenderingMode.V_SCROLL)
+          assertThat(logger.messages).isEmpty()
+        }
+        // Other unsupported parameters are reported, and do not prevent expanding.
+        onRenderTaskCreated(expandedSceneManager, uiToolingClassLoader("expand")).let { (task, logger) ->
+          verify(task).setRenderingMode(RenderingMode.V_SCROLL)
+          assertThat(logger.messages.single().html)
+            .contains("maxHeight in the device spec requires a newer version of androidx.compose.ui:ui-tooling and will be ignored.")
+        }
+        onRenderTaskCreated(sceneManager("PreviewWithWindowPosture"), uiToolingClassLoader("expand")).let { (task, logger) ->
+          verify(task).setRenderingMode(RenderingMode.SHRINK)
+          assertThat(logger.messages.single().html)
+            .contains("windowPosture in the device spec requires a newer version of androidx.compose.ui:ui-tooling and will be ignored.")
+        }
+        // The supported parameters are not queried for device specs without ui-tooling parameters.
+        onRenderTaskCreated(sceneManager("PreviewNotExpanded"), uiToolingWithoutPreviewDeviceSpec).let { (task, logger) ->
+          verify(task, never()).classLoader
+          verify(task).setRenderingMode(RenderingMode.SHRINK)
+          assertThat(logger.messages).isEmpty()
+        }
 
-      setModeAndWaitForRefresh(PreviewMode.Interactive(expandedElement))
-      val interactiveSceneManager = mainSurface.sceneManagers.single()
-      assertThat(interactiveSceneManager.sceneRenderConfiguration.renderingMode).isEqualTo(RenderingMode.SHRINK)
-      val interactiveXml = runReadAction { interactiveSceneManager.model.file.text }
-      assertThat(interactiveXml).contains("tools:device=\"spec:width=411dp,height=891dp\"")
-      assertThat(interactiveXml).doesNotContain("expand=")
-      assertThat(interactiveXml).doesNotContain("maxHeight=")
-      // Interactive previews are not expanded, so there is nothing to fall back from or to warn about.
-      onRenderTaskCreated(interactiveSceneManager, uiToolingWithoutPreviewDeviceSpec).let { (task, logger) ->
-        verify(task, never()).classLoader
-        verify(task).setRenderingMode(RenderingMode.SHRINK)
-        assertThat(logger.messages).isEmpty()
+        val expandedElement =
+          mainSurface.models.mapNotNull { it.dataProvider?.previewElement() }.single { it.methodFqn == "TestKt.PreviewExpandedVertically" }
+        assertThat(runReadAction { expandedSceneManager.model.file.text })
+          .contains("tools:device=\"spec:width=411dp,height=891dp,expand=vertical,maxHeight=2000dp\"")
+
+        waitForAllRefreshesToFinish(30.seconds)
+        loggedEvents.clear()
+        setModeAndWaitForRefresh(PreviewMode.Interactive(expandedElement))
+        val interactiveSceneManager = mainSurface.sceneManagers.single()
+        assertThat(interactiveSceneManager.sceneRenderConfiguration.renderingMode).isEqualTo(RenderingMode.SHRINK)
+        val interactiveXml = runReadAction { interactiveSceneManager.model.file.text }
+        assertThat(interactiveXml).contains("tools:device=\"spec:width=411dp,height=891dp\"")
+        assertThat(interactiveXml).doesNotContain("expand=")
+        assertThat(interactiveXml).doesNotContain("maxHeight=")
+        waitForCondition(5.seconds) { loggedEvents.isNotEmpty() }
+        // Interactive previews strip expand/maxHeight, so DeviceSpecRenderInfo must not report expand metrics.
+        assertThat(loggedEvents.flatMap { it.previewRendersList }.any { it.hasDeviceSpecRenderInfo() }).isFalse()
+        // Interactive previews are not expanded, so there is nothing to fall back from or to warn about.
+        onRenderTaskCreated(interactiveSceneManager, uiToolingWithoutPreviewDeviceSpec).let { (task, logger) ->
+          verify(task, never()).classLoader
+          verify(task).setRenderingMode(RenderingMode.SHRINK)
+          assertThat(logger.messages).isEmpty()
+        }
+
+        setModeAndWaitForRefresh(PreviewMode.Default())
+        val restoredSceneManager = sceneManager("PreviewExpandedVertically")
+        assertThat(restoredSceneManager.sceneRenderConfiguration.renderingMode).isEqualTo(RenderingMode.V_SCROLL)
+        assertThat(runReadAction { restoredSceneManager.model.file.text })
+          .contains("tools:device=\"spec:width=411dp,height=891dp,expand=vertical,maxHeight=2000dp\"")
+      } finally {
+        PreviewRefreshTracker.cleanAfterTesting(mainSurface)
+        AnalyticsSettings.optedIn = false
       }
-
-      setModeAndWaitForRefresh(PreviewMode.Default())
-      val restoredSceneManager = sceneManager("PreviewExpandedVertically")
-      assertThat(restoredSceneManager.sceneRenderConfiguration.renderingMode).isEqualTo(RenderingMode.V_SCROLL)
-      assertThat(runReadAction { restoredSceneManager.model.file.text })
-        .contains("tools:device=\"spec:width=411dp,height=891dp,expand=vertical,maxHeight=2000dp\"")
     }
   }
 

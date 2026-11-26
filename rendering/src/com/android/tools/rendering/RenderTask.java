@@ -140,7 +140,7 @@ public class RenderTask {
    * Limit each render image size (width x height) to 2^23 pixels, i.e. 32 MB (4 bytes per pixel
    * due to using type = TYPE_INT_ARGB_PRE in SIMPLE_IMAGE_FACTORY)
    */
-  private static final Long MAX_IMAGE_SIZE = 8L * 1024 * 1024;
+  public static final long MAX_IMAGE_SIZE = 8L * 1024 * 1024;
 
   /**
    * Maximum amount of native memory linked through JNI by layoutlib before triggering a garbage collection.

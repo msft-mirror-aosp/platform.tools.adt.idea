@@ -115,7 +115,9 @@ import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintMode
 import com.android.tools.idea.util.runWhenSmartAndSynced
 import com.android.tools.idea.util.toDisplayString
 import com.android.tools.preview.ComposePreviewElementInstance
+import com.android.tools.preview.ConfigurablePreviewElement
 import com.android.tools.preview.PreviewDisplaySettings
+import com.android.tools.preview.PreviewElement
 import com.android.tools.preview.config.ExpandAxis
 import com.android.tools.preview.config.Preview
 import com.android.tools.preview.config.parseExpandSettings
@@ -1144,6 +1146,11 @@ constructor(
    */
   override fun updateNotifications(parentEditor: FileEditor) = composeWorkBench.updateNotifications(parentEditor)
 
+  private fun effectiveDeviceSpec(previewElement: PreviewElement<*>): String? {
+    val raw = (previewElement as? ConfigurablePreviewElement<*>)?.configuration?.deviceSpec ?: return null
+    return if (mode.value is PreviewMode.Interactive) withoutExpandParameters(raw) else raw
+  }
+
   private fun configureLayoutlibSceneManagerForPreviewElement(
     displaySettings: PreviewDisplaySettings,
     layoutlibSceneManager: LayoutlibSceneManager,
@@ -1291,6 +1298,7 @@ constructor(
           navigationHandler,
           this::configureLayoutlibSceneManagerForPreviewElement,
           refreshEventBuilder,
+          this::effectiveDeviceSpec,
         )
 
       onAfterRender(showingPreviewElements.size)
@@ -1500,6 +1508,7 @@ constructor(
                 qualityManager.compareTargetToLastRender(sceneManager)
               },
               refreshEventBuilder = refreshRequest.refreshEventBuilder,
+              effectiveDeviceSpec = this@ComposePreviewRepresentation::effectiveDeviceSpec,
             )
           } else {
             refreshProgressIndicator.text = message("refresh.progress.indicator.refreshing.all.previews")

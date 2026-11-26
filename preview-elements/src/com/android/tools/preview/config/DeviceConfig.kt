@@ -974,11 +974,16 @@ private fun parseMaxSizeOrNull(text: String?): AndroidDimension? =
  * Parses the parameters of a DeviceSpec Language string (without the `spec:` prefix) into a name-value map. Malformed parameters are
  * ignored.
  */
-private fun parseDeviceSpecParameters(configString: String): Map<String, String> =
+private fun parseDeviceSpecParameters(configString: String, ignoreKeyCase: Boolean = false): Map<String, String> =
   configString
     .split(SEPARATOR)
     .filter { it.length >= 3 && it.contains(OPERATOR) }
-    .associate { paramString -> Pair(paramString.substringBefore(OPERATOR).trim(), paramString.substringAfter(OPERATOR).trim()) }
+    .associate { paramString ->
+      val key = paramString.substringBefore(OPERATOR).trim().let { if (ignoreKeyCase) it.lowercase(Locale.US) else it }
+      Pair(key, paramString.substringAfter(OPERATOR).trim())
+    }
+
+private fun Map<String, String>.specParam(parameterName: String): String? = this[parameterName.lowercase(Locale.US)]
 
 /**
  * Parses the [ExpandSettings] of the given [deviceSpec]. Returns null if the [deviceSpec] is not a DeviceSpec Language string (`spec:...`),
@@ -989,27 +994,34 @@ private fun parseDeviceSpecParameters(configString: String): Map<String, String>
  * for [ExpandAxis.horizontal]) is returned in [ExpandSettings].
  */
 fun parseExpandSettings(deviceSpec: String): ExpandSettings? {
-  if (!deviceSpec.startsWith(DEVICE_BY_SPEC_PREFIX) || !deviceSpec.contains(PARAMETER_EXPAND)) return null
-  val params = parseDeviceSpecParameters(deviceSpec.substringAfter(DEVICE_BY_SPEC_PREFIX))
-  val axis = params[PARAMETER_EXPAND]?.let(ExpandAxis::fromSpecValue) ?: return null
+  val trimmed = deviceSpec.trim()
+  if (!trimmed.startsWith(DEVICE_BY_SPEC_PREFIX, ignoreCase = true) || !trimmed.contains(PARAMETER_EXPAND, ignoreCase = true)) {
+    return null
+  }
+  val params = parseDeviceSpecParameters(trimmed.substring(DEVICE_BY_SPEC_PREFIX.length), ignoreKeyCase = true)
+  return parseExpandSettings(params)
+}
+
+private fun parseExpandSettings(params: Map<String, String>): ExpandSettings? {
+  val axis = params.specParam(PARAMETER_EXPAND)?.let(ExpandAxis::fromSpecValue) ?: return null
   val maxHeight =
-    if (params[PARAMETER_MAX_HEIGHT] != null) {
-      parseMaxSizeOrNull(params[PARAMETER_MAX_HEIGHT]) ?: return null
+    if (params.specParam(PARAMETER_MAX_HEIGHT) != null) {
+      parseMaxSizeOrNull(params.specParam(PARAMETER_MAX_HEIGHT)) ?: return null
     } else {
       null
     }
   val maxWidth =
-    if (params[PARAMETER_MAX_WIDTH] != null) {
-      parseMaxSizeOrNull(params[PARAMETER_MAX_WIDTH]) ?: return null
+    if (params.specParam(PARAMETER_MAX_WIDTH) != null) {
+      parseMaxSizeOrNull(params.specParam(PARAMETER_MAX_WIDTH)) ?: return null
     } else {
       null
     }
   if (maxHeight != null && maxWidth != null && maxHeight.unit != maxWidth.unit) {
     return null
   }
-  if (params[PARAMETER_PARENT] == null) {
-    val width = parseAndroidNumberOrNull(params[PARAMETER_WIDTH]) ?: return null
-    val height = parseAndroidNumberOrNull(params[PARAMETER_HEIGHT]) ?: return null
+  if (params.specParam(PARAMETER_PARENT) == null) {
+    val width = parseAndroidNumberOrNull(params.specParam(PARAMETER_WIDTH)) ?: return null
+    val height = parseAndroidNumberOrNull(params.specParam(PARAMETER_HEIGHT)) ?: return null
     if (
       width.unit != height.unit || (maxHeight != null && maxHeight.unit != width.unit) || (maxWidth != null && maxWidth.unit != width.unit)
     ) {
@@ -1022,6 +1034,35 @@ fun parseExpandSettings(deviceSpec: String): ExpandSettings? {
       ExpandAxis.horizontal -> maxWidth
     }
   return ExpandSettings(axis = axis, maxSize = maxSize?.value, unit = maxSize?.unit)
+}
+
+/** Parsed expand/scrollTo device spec parameters used for telemetry. */
+data class DeviceSpecExpandMetrics(
+  val expandAxis: ExpandAxis?,
+  val hasCustomMaxSize: Boolean,
+  val scrollTo: ScrollTarget?,
+  val expandSettings: ExpandSettings?,
+)
+
+/**
+ * Parses the `expand`, `maxHeight`/`maxWidth`, and `scrollTo` parameters from [deviceSpec] for telemetry, or returns `null` if none of them
+ * are present.
+ */
+fun parseDeviceSpecExpandMetrics(deviceSpec: String?): DeviceSpecExpandMetrics? {
+  if (deviceSpec.isNullOrBlank()) return null
+  val trimmed = deviceSpec.trim()
+  if (!trimmed.startsWith(DEVICE_BY_SPEC_PREFIX, ignoreCase = true)) return null
+  val params = parseDeviceSpecParameters(trimmed.substring(DEVICE_BY_SPEC_PREFIX.length), ignoreKeyCase = true)
+  val expandAxis = params.specParam(PARAMETER_EXPAND)?.let(ExpandAxis::fromSpecValue)
+  val hasCustomMaxSize = params.specParam(PARAMETER_MAX_HEIGHT) != null || params.specParam(PARAMETER_MAX_WIDTH) != null
+  val scrollTo = params.specParam(PARAMETER_SCROLL_TO)?.let(ScrollTarget::fromSpecValue)
+  if (expandAxis == null && !hasCustomMaxSize && scrollTo == null) return null
+  return DeviceSpecExpandMetrics(
+    expandAxis = expandAxis,
+    hasCustomMaxSize = hasCustomMaxSize,
+    scrollTo = scrollTo,
+    expandSettings = parseExpandSettings(params),
+  )
 }
 
 private fun StringBuilder.appendParamValue(parameterName: String, value: String): StringBuilder = append("$parameterName$OPERATOR$value")
