@@ -17,7 +17,6 @@ package com.android.tools.idea.layoutinspector.recompositions
 
 import com.android.annotations.concurrency.GuardedBy
 import com.android.tools.idea.concurrency.createChildScope
-import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.layoutinspector.LayoutInspectorBundle
 import com.android.tools.idea.layoutinspector.model.ComposeViewNode
 import com.android.tools.idea.layoutinspector.model.InspectorModel
@@ -55,7 +54,6 @@ private const val STACK_TRACE_START_LINE = "    at "
 private const val PREV_DESCRIPTION_KEY = "layout.inspector.recomposition.prev"
 private const val NEXT_DESCRIPTION_KEY = "layout.inspector.recomposition.next"
 private const val HIDE_DESCRIPTION_KEY = "layout.inspector.recomposition.hide"
-private const val NO_STATE_READS_ID = "layout.inspector.recomposition.no-state-reads"
 private const val NO_RECOMPOSITION_DETAILS = "layout.inspector.recomposition.no-details"
 
 internal const val INVALIDATED = "<invalidated>"
@@ -204,12 +202,7 @@ internal class RecompositionUiModelImpl(
       _show.value = true
       _recompositions.value = model.selection?.recompositions?.count ?: 0
       val hasData = result.details.parameterChanges.isNotEmpty() || result.details.reads.isNotEmpty()
-      val emptyText =
-        when {
-          hasData -> ""
-          StudioFlags.DYNAMIC_LAYOUT_INSPECTOR_ENABLE_PARAMETER_CHANGES.get() -> LayoutInspectorBundle.message(NO_RECOMPOSITION_DETAILS)
-          else -> LayoutInspectorBundle.message(NO_STATE_READS_ID)
-        }
+      val emptyText = if (hasData) "" else LayoutInspectorBundle.message(NO_RECOMPOSITION_DETAILS)
       _content.value =
         RecompositionContent(
           recompositionText = generateRecompositionText(result.key),

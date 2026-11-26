@@ -1263,11 +1263,6 @@ public final class StudioFlags {
     "Enable display of state read stacktrace for recompositions."
     );
 
-  public static final Flag<Boolean> DYNAMIC_LAYOUT_INSPECTOR_ENABLE_PARAMETER_CHANGES = new BooleanFlag(
-    LAYOUT_INSPECTOR, "dynamic.layout.inspector.enable.parameter.changes", "Include Parameter Changes in Recomposition Details",
-    "Start collecting parameter changes for each recomposition and show them in the recomposition details."
-  );
-
   public static final Flag<Boolean> DYNAMIC_LAYOUT_INSPECTOR_ENABLE_COMPOSE_UPDATE_OPTIMIZATION = new DebugFlag(
     LAYOUT_INSPECTOR, "dynamic.layout.inspector.enable.compose.update.optimization", "Skip updates when no recompositions",
     "Skip model updates when the View layout event is unchanged and there were no recomposition since last GetComposablesCommand."
