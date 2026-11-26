@@ -15,13 +15,21 @@
  */
 package com.android.tools.profilers.taskbased.tabs.task.leakcanary.actionbars
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule
+import com.android.tools.adtui.compose.utils.lingerMouseHover
 import com.android.tools.adtui.model.FakeTimer
 import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
 import com.android.tools.idea.transport.faketransport.FakeTransportService
@@ -270,5 +278,81 @@ class LeakCanaryActionBarTest : WithFakeTimer {
 
     composeTestRule.setContent { LeakCanaryActionBar(leakCanaryModel = leakCanaryModel) }
     composeTestRule.onNodeWithText(LEAKCANARY_FORCE_DUMP).assertIsEnabled()
+  }
+
+  @Test
+  fun `cut off status shows a tooltip in a narrow panel`() {
+    leakCanaryModel.setIsRecording(true)
+    leakCanaryModel.setObjectRetainedCount(2)
+    composeTestRule.setContent {
+      // The status gets some room next to the timer and the buttons, but not enough, so it is cut off.
+      Box(modifier = Modifier.width(NARROW_WIDTH)) { LeakCanaryActionBar(leakCanaryModel = leakCanaryModel) }
+    }
+    // Hovering shows the full text in a tooltip, so the text is found twice: in the bar and in the tooltip.
+    hoverStatus()
+    composeTestRule.onAllNodesWithText(retainedStatus(2)).assertCountEquals(2)
+  }
+
+  @Test
+  fun `status has no tooltip when it fits`() {
+    leakCanaryModel.setIsRecording(true)
+    leakCanaryModel.setObjectRetainedCount(2)
+    composeTestRule.setContent {
+      // Wide enough for the whole status.
+      Box(modifier = Modifier.requiredWidth(1600.dp)) { LeakCanaryActionBar(leakCanaryModel = leakCanaryModel) }
+    }
+    // Hovering shows no tooltip, so the text is found only once.
+    hoverStatus()
+    composeTestRule.onAllNodesWithText(retainedStatus(2)).assertCountEquals(1)
+  }
+
+  @Test
+  fun `cut off capturing dump status shows a tooltip in a narrow panel`() {
+    leakCanaryModel.setIsRecording(true)
+    leakCanaryModel.setIsStopping(true)
+    leakCanaryModel.setObjectRetainedCount(2)
+    composeTestRule.setContent {
+      // The status gets some room next to the timer and the buttons, but not enough, so it is cut off.
+      Box(modifier = Modifier.width(NARROW_WIDTH)) { LeakCanaryActionBar(leakCanaryModel = leakCanaryModel) }
+    }
+    hoverStatus()
+    composeTestRule.onAllNodesWithText(LEAKCANARY_CAPTURING_DUMP).assertCountEquals(2)
+  }
+
+  @Test
+  fun `cut off analysis status shows a tooltip and keeps the progress bar`() {
+    leakCanaryModel.setIsRecording(true)
+    leakCanaryModel.setAnalysisProgress(50)
+    composeTestRule.setContent {
+      // Only room for part of the label next to the progress bar.
+      Box(modifier = Modifier.width(NARROW_WIDTH)) { LeakCanaryActionBar(leakCanaryModel = leakCanaryModel) }
+    }
+    composeTestRule.onNodeWithTag("AnalysisProgressBar").assertExists()
+    hoverStatus()
+    composeTestRule.onAllNodesWithText(LEAKCANARY_ANALYSIS).assertCountEquals(2)
+  }
+
+  /** Hovers the status text long enough for its tooltip, if any, to show. */
+  private fun hoverStatus() {
+    val status = composeTestRule.onNodeWithTag(LEAKCANARY_STATUS_TAG)
+    // If the timer and the buttons take all the room, the status has no width and can't be hovered.
+    assertTrue("The status has no width, so it can't be hovered", status.fetchSemanticsNode().boundsInRoot.width > 0f)
+    status.lingerMouseHover(composeTestRule)
+  }
+
+  /** The retained-count status for [count] objects, with the model's threshold. */
+  private fun retainedStatus(count: Int): String {
+    val threshold = leakCanaryModel.retainedObjectThreshold.value
+    return "$count ${objects(count)}. $LEAKCANARY_WAITING_HEAP_DUMP $threshold ${objects(threshold)}."
+  }
+
+  private fun objects(count: Int) = if (count == 1) LEAKCANARY_RETAINED_OBJECT else "${LEAKCANARY_RETAINED_OBJECT}s"
+
+  private companion object {
+    /**
+     * Narrow enough to cut off each status, but wide enough to leave some room for it. Much narrower, and the timer and the buttons take
+     * all the room, so the status has no width and can't be hovered.
+     */
+    val NARROW_WIDTH = 600.dp
   }
 }
