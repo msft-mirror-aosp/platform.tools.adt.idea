@@ -20,7 +20,6 @@ import com.android.ide.common.repository.AgpVersion
 import com.android.ide.gradle.model.LegacyV1AgpVersionModel
 import com.android.tools.idea.gradle.model.IdeCompositeBuildMap
 import com.android.tools.idea.gradle.model.impl.BuildFolderPaths
-import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import java.io.File
 import org.gradle.tooling.BuildController
 import org.gradle.tooling.model.gradle.BasicGradleProject
@@ -138,7 +137,7 @@ internal class AndroidExtraModelProviderWorker(
           val buildId = BuildId(gradleProject.projectIdentifier.buildIdentifier.rootDir)
           val buildPath =
             buildInfo.buildIdMap[buildId]
-              ?: if (isResilientModelFetchApiUsed()) {
+              ?: if (syncOptions.flags.studioResilientSyncIsEnabled) {
                 // In resilient sync, an included build whose root failed configuration won't have a BuildMap;
                 // its failure was already streamed, so skip its projects without breaking healthy builds.
                 return@mapNotNull null

@@ -24,11 +24,13 @@ import com.android.tools.idea.gradle.model.IdeUnresolvedKmpAndroidModuleLibraryI
 import com.android.tools.idea.gradle.model.IdeUnresolvedLibrary
 import com.android.tools.idea.gradle.model.IdeUnresolvedModuleLibraryImpl
 import com.android.tools.idea.gradle.model.impl.IdeModuleWellKnownSourceSet
-import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import java.io.File
 import org.gradle.api.attributes.java.TargetJvmEnvironment
 
-class IdeModelFactoryV2(private val modelVersions: ModelVersions) {
+class IdeModelFactoryV2(
+  private val modelVersions: ModelVersions,
+  private val isResilientSyncEnabled: Boolean = false,
+) {
 
   internal fun androidLibraryFrom(androidLibrary: CachedAgpModels.Library, deduplicate: String.() -> String): IdeAndroidLibraryImpl {
     fun File.deduplicateFile(): File = File(path.deduplicate())
@@ -86,7 +88,7 @@ class IdeModelFactoryV2(private val modelVersions: ModelVersions) {
     val libraryLintJar = library.lintJar
     val buildId =
       buildPathMap.buildPathToBuildId(projectInfo)
-        ?: if (isResilientModelFetchApiUsed()) {
+        ?: if (isResilientSyncEnabled) {
           // In resilient sync, an included build whose root failed configuration won't be in buildPathMap;
           // return null so lenientModuleResolution skips only this dependency edge.
           return null

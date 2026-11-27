@@ -20,7 +20,6 @@ import com.android.builder.model.v2.models.ndk.NativeModelBuilderParameter
 import com.android.builder.model.v2.models.ndk.NativeModule
 import com.android.ide.gradle.model.artifacts.AdditionalClassifierArtifactsModel
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
-import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import com.intellij.gradle.toolingExtension.modelAction.GradleModelFetchPhase
 import org.gradle.tooling.BuildAction
 import org.gradle.tooling.BuildController
@@ -45,7 +44,8 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
     }
     try {
       // Cache the requested models so that the model providers running after this one don't need to request them again.
-      @Suppress("NAME_SHADOWING") val controller = controller.toCachingController(cachedModels)
+      @Suppress("NAME_SHADOWING")
+      val controller = controller.toCachingController(cachedModels, syncOptions.flags.studioResilientSyncIsEnabled)
       val actions = buildModels.flatMap { buildModel ->
         buildModel.projects.mapNotNull { gradleProject ->
           val data = cachedModels.data[gradleProject] ?: return@mapNotNull null
@@ -91,9 +91,13 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
               exceptions = current?.exceptions.orEmpty() + nativeConfigureResult.exceptions,
             )
         }
-        createIdeAndroidModels(cachedModels, gradleProject, nativeConfigureResult.selectedAbiName)?.let {
-          modelConsumer.consumeProjectModel(gradleProject, it, IdeAndroidModels::class.java)
-        }
+        createIdeAndroidModels(
+            cachedModels,
+            gradleProject,
+            nativeConfigureResult.selectedAbiName,
+            syncOptions.flags.studioResilientSyncIsEnabled,
+          )
+          ?.let { modelConsumer.consumeProjectModel(gradleProject, it, IdeAndroidModels::class.java) }
       }
 
       val gradleVersion = controller.fetchGradleVersion(buildModels)
@@ -259,6 +263,7 @@ private fun createIdeAndroidModels(
   cachedModels: ModelProviderCachedData,
   gradleProject: BasicGradleProject,
   selectedAbiName: String?,
+  isResilientSyncEnabled: Boolean,
 ): IdeAndroidModels? {
   val data = cachedModels.data[gradleProject] ?: return null
   // Variant selection already ran (and failed sync if missing) in PhasedSyncProjectModelProvider.
@@ -267,14 +272,14 @@ private fun createIdeAndroidModels(
   // creating IdeAndroidModels here.
   val fetchedVariants =
     cachedModels.fetchedVariants[gradleProject]
-      ?: if (isResilientModelFetchApiUsed()) {
+      ?: if (isResilientSyncEnabled) {
         return null
       } else {
         error("No fetched variants found for ${gradleProject.path}")
       }
   // In AllVariantsSyncActionOptions resilient mode, another variant may succeed while selectedVariantName fails;
   // omit IdeAndroidModels rather than letting GradleAndroidModelData.selectedVariantCore throw NoSuchElementException.
-  if (isResilientModelFetchApiUsed() && fetchedVariants.none { it.name == data.selectedVariantName }) {
+  if (isResilientSyncEnabled && fetchedVariants.none { it.name == data.selectedVariantName }) {
     return null
   }
   return IdeAndroidModels(

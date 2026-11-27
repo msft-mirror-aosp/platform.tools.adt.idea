@@ -35,7 +35,6 @@ import com.android.ide.gradle.model.builder.IncludedBuildSubstitutions
 import com.android.ide.gradle.model.builder.ProjectMavenCoordinates
 import com.android.ide.gradle.model.dependencies.DeclaredDependencies
 import com.android.tools.idea.projectsystem.gradle.sync.Counter
-import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import org.gradle.api.Action
 import org.gradle.tooling.BuildAction
 import org.gradle.tooling.BuildController
@@ -121,7 +120,10 @@ data class ActionToRun<T>(
    */
   private fun BuildController.toSafeController(): BuildController {
     val delegate = this
-    return object : BuildController {
+    return object : ResilientSyncBuildController {
+      override val isResilientSyncEnabled: Boolean
+        get() = delegate.isResilientSyncEnabled()
+
       override fun <T> getModel(modelType: Class<T>): T {
         validateModelType(modelType)
         return delegate.getModel(modelType)
@@ -182,7 +184,7 @@ data class ActionToRun<T>(
 
       // Forward streamed failure states to the IDE during Resilient Sync.
       override fun send(p0: Any) {
-        check(isResilientModelFetchApiUsed()) { "BuildController.send is only expected during resilient model fetch" }
+        check(isResilientSyncEnabled) { "BuildController.send is only expected during resilient model fetch" }
         delegate.send(p0)
       }
 
@@ -304,7 +306,10 @@ private constructor(
 /** Wraps this [BuildController] and records time it takes to build each model. */
 private fun BuildController.toMeasuringController(syncCounters: SyncCounters): BuildController {
   val delegate = this
-  return object : BuildController {
+  return object : ResilientSyncBuildController {
+    override val isResilientSyncEnabled: Boolean
+      get() = delegate.isResilientSyncEnabled()
+
     override fun <T> getModel(modelType: Class<T>): T {
       return syncCounters.measure(modelType) { delegate.getModel(modelType) }
     }
@@ -381,7 +386,7 @@ private fun BuildController.toMeasuringController(syncCounters: SyncCounters): B
 
     // Forward streamed failure states to the IDE during Resilient Sync.
     override fun send(p0: Any) {
-      check(isResilientModelFetchApiUsed()) { "BuildController.send is only expected during resilient model fetch" }
+      check(isResilientSyncEnabled) { "BuildController.send is only expected during resilient model fetch" }
       delegate.send(p0)
     }
   }

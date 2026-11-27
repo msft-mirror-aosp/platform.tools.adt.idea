@@ -26,7 +26,6 @@ import com.android.tools.idea.gradle.model.allArtifacts
 import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.ignoreExceptionsAndGet
 import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.mapCatching
 import com.android.utils.associateWithNotNull
-import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import java.util.Collections
 import org.gradle.tooling.BuildController
 import org.gradle.tooling.model.gradle.BasicGradleProject
@@ -313,7 +312,7 @@ internal class VariantDiscovery(
           ?: ModelResult.create {
               val ideVariant: IdeVariantWithPostProcessor =
                 module.variantFetcher(controller, androidProjectPathResolver, module, this@toFetchVariantDependenciesAction).recordAndGet()
-                  ?: if (isResilientModelFetchApiUsed()) {
+                  ?: if (syncOptions.flags.studioResilientSyncIsEnabled) {
                     // VariantDependencies failure was already streamed as a Build Issue; return a failure result so sibling modules keep
                     // syncing.
                     return@create SyncVariantResultFailure(this@toFetchVariantDependenciesAction, module)
@@ -438,7 +437,7 @@ internal class VariantDiscovery(
               val projectPath = ideProjectInfo.projectPath
               val buildId =
                 parentModule.buildPathMap[ideProjectInfo.buildTreePath]
-                  ?: if (isResilientModelFetchApiUsed()) {
+                  ?: if (syncOptions.flags.studioResilientSyncIsEnabled) {
                     // In resilient sync, an included build whose root failed configuration won't be in buildPathMap.
                     return@mapNotNull null
                   } else {
@@ -447,7 +446,7 @@ internal class VariantDiscovery(
 
               val discoveredModule =
                 androidProjectPathResolver.resolve(buildId, projectPath)
-                  ?: if (isResilientModelFetchApiUsed()) {
+                  ?: if (syncOptions.flags.studioResilientSyncIsEnabled) {
                     // In resilient sync, a dependency module may have failed to configure and won't be in androidProjectPathResolver.
                     return@mapNotNull null
                   } else {
@@ -475,7 +474,7 @@ internal class VariantDiscovery(
 
         modulesIdsByVariantName.mapNotNull { (moduleId, variantName) ->
           if (!androidModulesById.contains(moduleId)) {
-            if (isResilientModelFetchApiUsed()) return@mapNotNull null
+            if (syncOptions.flags.studioResilientSyncIsEnabled) return@mapNotNull null
             error("Expected android module not found! $moduleId")
           }
           ModuleConfiguration(

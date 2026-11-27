@@ -98,7 +98,9 @@ internal class SyncProjectActionWorker(
     actionRunner.runActions(modules.mapNotNull { it.getFetchSyncIssuesAction() })
     internedModels.prepare()
     val indexedModels = indexModels(modules)
-    val preparedModules = actionRunner.runAction { controller -> modules.map { it.prepare(indexedModels, controller) } }
+    val preparedModules = actionRunner.runAction { controller ->
+      modules.map { it.prepare(indexedModels, controller, syncOptions.flags.studioResilientSyncIsEnabled) }
+    }
     return preparedModules + GradleProject(rootBuildModel, internedModels.createLibraryTable())
   }
 

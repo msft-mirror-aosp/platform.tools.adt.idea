@@ -21,7 +21,6 @@ import com.android.builder.model.v2.models.ndk.NativeModelBuilderParameter
 import com.android.ide.gradle.model.AdditionalClassifierArtifactsModelParameter
 import com.android.ide.gradle.model.ArtifactIdentifier
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginPropertiesModelParameters
-import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailureResult
 import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailureState
 import java.io.File
@@ -39,8 +38,15 @@ import org.jetbrains.plugins.gradle.tooling.ModelBuilderService
  * requests them again during the same sync, e.g. [AndroidExtraModelProvider] re-requesting the models already fetched by
  * [PhasedSyncProjectModelProvider].
  */
-internal fun BuildController.toCachingController(cachedData: ModelProviderCachedData): BuildController =
-  if (this is CachingBuildController && this.cachedData === cachedData) this else CachingBuildController(this, cachedData)
+internal fun BuildController.toCachingController(
+  cachedData: ModelProviderCachedData,
+  isResilientSyncEnabled: Boolean = false,
+): BuildController =
+  if (this is CachingBuildController && this.cachedData === cachedData && this.isResilientSyncEnabled == isResilientSyncEnabled) {
+    this
+  } else {
+    CachingBuildController(this, cachedData, isResilientSyncEnabled)
+  }
 
 /**
  * Key of a model cached in [ModelProviderCachedData.modelCache].
@@ -74,8 +80,11 @@ internal data class ModelCacheKey(
  * `null` results of `findModel` are cached as well, but never returned for `getModel` requests, which are delegated again instead so that
  * they fail exactly like they would without the cache.
  */
-private class CachingBuildController(private val delegate: BuildController, val cachedData: ModelProviderCachedData) :
-  BuildController by delegate {
+private class CachingBuildController(
+  private val delegate: BuildController,
+  val cachedData: ModelProviderCachedData,
+  override val isResilientSyncEnabled: Boolean,
+) : BuildController by delegate, ResilientSyncBuildController {
 
   override fun <T> getModel(target: Model?, modelType: Class<T>): T =
     getOrCompute(target.cacheKey(modelType), allowNull = false) { delegate.getModel(target, modelType) }
@@ -122,7 +131,7 @@ private class CachingBuildController(private val delegate: BuildController, val 
   }
 
   override fun send(value: Any) {
-    check(isResilientModelFetchApiUsed()) { "BuildController.send is only expected during resilient model fetch" }
+    check(isResilientSyncEnabled) { "BuildController.send is only expected during resilient model fetch" }
     check(value is GradleModelFetchFailureState) { "Unexpected streamed value: ${value::class.java.name}" }
     // Only send each unique failure per target once across all sync phases.
     val targetPath = value.failureResult.targetPath
@@ -142,7 +151,11 @@ private class CachingBuildController(private val delegate: BuildController, val 
   @Suppress("UnstableApiUsage")
   override fun <T : Any?> run(actions: Collection<out BuildAction<out T>>?): List<T> {
     if (actions == null) return delegate.run(null)
-    return delegate.run(actions.map { action -> BuildAction { controller -> action.execute(controller.toCachingController(cachedData)) } })
+    return delegate.run(
+      actions.map { action ->
+        BuildAction { controller -> action.execute(controller.toCachingController(cachedData, isResilientSyncEnabled)) }
+      }
+    )
   }
 
   /**

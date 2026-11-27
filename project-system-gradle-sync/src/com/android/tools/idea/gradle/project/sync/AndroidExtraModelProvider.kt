@@ -54,7 +54,8 @@ class AndroidExtraModelProvider(private val syncOptions: SyncActionOptions, priv
       return
     }
     // Serve the models already fetched by the phased sync model providers from the cache instead of requesting them again.
-    @Suppress("NAME_SHADOWING") val controller = controller.toCachingController(cachedModels)
+    @Suppress("NAME_SHADOWING")
+    val controller = controller.toCachingController(cachedModels, syncOptions.flags.studioResilientSyncIsEnabled)
     for (buildModel in buildModels) {
       impl.populateProjectModels(controller, buildModel.projects, modelConsumer)
     }

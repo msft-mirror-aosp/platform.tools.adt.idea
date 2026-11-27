@@ -38,7 +38,6 @@ import com.android.tools.idea.gradle.model.IdeAndroidProjectType
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
 import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.ignoreExceptionsAndGet
-import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import com.intellij.gradle.toolingExtension.modelAction.GradleModelFetchPhase
 import com.intellij.openapi.diagnostic.logger
 import java.util.Collections
@@ -75,7 +74,8 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
     recordCheckpointData(MeasurementCheckpoint.ANDROID_STARTED, syncOptions)
     // No need to worry about BuildSrc here for Gradle < 8.0 as JetBrains itself disabled PhasedSync for BuildSrc projects.
     // Cache the requested models so that the model providers running after this one don't need to request them again.
-    @Suppress("NAME_SHADOWING") val controller = controller.toCachingController(cachedModels)
+    @Suppress("NAME_SHADOWING")
+    val controller = controller.toCachingController(cachedModels, syncOptions.flags.studioResilientSyncIsEnabled)
     // Synchronized because the nested actions below add to it in parallel.
     val exceptionsPerProject: MutableList<Pair<BasicGradleProject, Throwable>> = Collections.synchronizedList(mutableListOf())
     // .first call seems a bit silly, but it's what we do on the other side too
@@ -133,7 +133,12 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
       cachedModels.versions.values.forEach {
         it.convert().checkAgpVersionCompatibility(syncOptions.flags)
       }
-      verifyIncompatibleAgpVersionsAreNotUsedOrFailSync(cachedModels, controller, buildModels)
+      verifyIncompatibleAgpVersionsAreNotUsedOrFailSync(
+        cachedModels,
+        controller,
+        buildModels,
+        syncOptions.flags.studioResilientSyncIsEnabled,
+      )
     } catch (e: AndroidSyncException) {
       reportSyncExceptionAndClearCachedModels(e, buildModels, modelConsumer)
       return
@@ -184,7 +189,13 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
                       it.variantsToGenerateBuildInformation = emptyList()
                       it.abisToGenerateBuildInformation = emptyList()
                     }
-                  val modelCache = modelCacheV2Impl(internedModels, modelVersions, syncTestMode = syncOptions.syncTestMode)
+                  val modelCache =
+                    modelCacheV2Impl(
+                      internedModels,
+                      modelVersions,
+                      syncTestMode = syncOptions.syncTestMode,
+                      isResilientSyncEnabled = syncOptions.flags.studioResilientSyncIsEnabled,
+                    )
                   val ideNativeModule = nativeModule?.let(modelCache::nativeModuleFrom)
 
                   val defaultVariantName =
@@ -206,7 +217,7 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
                       is AllVariantsSyncActionOptions -> defaultVariantName to null
                     }
                   if (selectedVariantName == null) {
-                    if (isResilientModelFetchApiUsed()) {
+                    if (syncOptions.flags.studioResilientSyncIsEnabled) {
                       // Stream per-project failure instead of aborting sibling modules; PhasedSyncAdditionalModelProvider
                       // will still fetch ProjectSyncIssues for this project since cachedModels.versions contains it.
                       recordLegacySyncIssues()
@@ -494,6 +505,7 @@ private fun verifyIncompatibleAgpVersionsAreNotUsedOrFailSync(
   cachedModels: ModelProviderCachedData,
   controller: BuildController,
   buildModels: Collection<GradleBuild>,
+  isResilientSyncEnabled: Boolean,
 ) {
   // Fail Sync if we do not use the same AGP version across all the android projects.
   if (cachedModels.versions.values.map { it.agp }.distinct().size > 1) {
@@ -504,7 +516,7 @@ private fun verifyIncompatibleAgpVersionsAreNotUsedOrFailSync(
         val buildId = BuildId(gradleProject.projectIdentifier.buildIdentifier.rootDir)
         val buildPath =
           buildIdMap[buildId]
-            ?: if (isResilientModelFetchApiUsed()) {
+            ?: if (isResilientSyncEnabled) {
               buildId.asString
             } else {
               error("Build not found: $buildId \n available builds $buildIdMap")

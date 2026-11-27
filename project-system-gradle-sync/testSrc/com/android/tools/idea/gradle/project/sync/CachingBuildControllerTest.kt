@@ -30,7 +30,6 @@ import com.android.ide.gradle.model.LegacyV1AgpVersionModel
 import com.android.ide.gradle.model.artifacts.AdditionalClassifierArtifactsModel
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.google.common.truth.Truth.assertThat
-import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY
 import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailureState
 import java.io.File
 import kotlin.test.assertFailsWith
@@ -50,7 +49,6 @@ import org.jetbrains.kotlin.idea.gradleTooling.KotlinGradleModel
 import org.jetbrains.kotlin.idea.gradleTooling.model.kapt.KaptGradleModel
 import org.jetbrains.plugins.gradle.model.ProjectImportModelProvider.GradleModelConsumer
 import org.jetbrains.plugins.gradle.tooling.ModelBuilderService
-import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -62,11 +60,6 @@ class CachingBuildControllerTest {
   private val cachedModels = ModelProviderCachedData()
   private val gradle = FakeGradle()
   private val app = gradleProject(buildRootDir = File("/root"), projectPath = ":app")
-
-  @After
-  fun tearDown() {
-    System.clearProperty(USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY)
-  }
 
   @Test
   fun `models without parameters are served from the cache to all model providers`() {
@@ -414,8 +407,7 @@ class CachingBuildControllerTest {
 
   @Test
   fun `fetch results are cached and shared with findModel and getModel`() {
-    System.setProperty(USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY, "true")
-    val controller = gradle.controller().toCachingController(cachedModels)
+    val controller = gradle.controller().toCachingController(cachedModels, isResilientSyncEnabled = true)
 
     val first = controller.fetchRequiredModel(app, BasicAndroidProject::class.java)
     val second = controller.fetchOptionalModel(app, BasicAndroidProject::class.java)
@@ -432,11 +424,10 @@ class CachingBuildControllerTest {
 
   @Test
   fun `fetchOptionalModel suppresses UnknownModelException while fetchRequiredModel streams it once`() {
-    System.setProperty(USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY, "true")
     gradle.nullModels += Versions::class.java
     gradle.projectFailures[app to Versions::class.java] =
       listOf(failure("Missing model", "${UnknownModelException::class.java.name}: No model of type Versions"))
-    val controller = gradle.controller().toCachingController(cachedModels)
+    val controller = gradle.controller().toCachingController(cachedModels, isResilientSyncEnabled = true)
 
     assertThat(controller.fetchOptionalModel(app, Versions::class.java)).isNull()
     assertThat(gradle.sentValues).isEmpty()
@@ -450,9 +441,8 @@ class CachingBuildControllerTest {
 
   @Test
   fun `fetchRequiredModel reports explicit failure when builder returns null without Gradle failure`() {
-    System.setProperty(USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY, "true")
     gradle.nullModels += BasicAndroidProject::class.java
-    val controller = gradle.controller().toCachingController(cachedModels)
+    val controller = gradle.controller().toCachingController(cachedModels, isResilientSyncEnabled = true)
 
     assertThat(controller.fetchRequiredModel(app, BasicAndroidProject::class.java)).isNull()
     assertThat(controller.fetchRequiredModel(app, BasicAndroidProject::class.java)).isNull()
@@ -466,12 +456,11 @@ class CachingBuildControllerTest {
 
   @Test
   fun `duplicate failures across different models on the same project are only streamed once`() {
-    System.setProperty(USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY, "true")
     val configFailure = failure("Script error", "org.gradle.api.ProjectConfigurationException: Broken script")
     gradle.nullModels += listOf(Versions::class.java, KotlinGradleModel::class.java)
     gradle.projectFailures[app to Versions::class.java] = listOf(configFailure)
     gradle.projectFailures[app to KotlinGradleModel::class.java] = listOf(configFailure)
-    val controller = gradle.controller().toCachingController(cachedModels)
+    val controller = gradle.controller().toCachingController(cachedModels, isResilientSyncEnabled = true)
 
     assertThat(controller.fetchOptionalModel(app, Versions::class.java)).isNull()
     assertThat(controller.fetchOptionalModel(app, KotlinGradleModel::class.java)).isNull()
@@ -482,9 +471,8 @@ class CachingBuildControllerTest {
 
   @Test
   fun `SyncActionRunner forwards send calls to underlying controller`() {
-    System.setProperty(USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY, "true")
     gradle.nullModels += BasicAndroidProject::class.java
-    val controller = gradle.controller().toCachingController(cachedModels)
+    val controller = gradle.controller().toCachingController(cachedModels, isResilientSyncEnabled = true)
     val runner = SyncActionRunner.create(controller, SyncCounters(), parallelActionsSupported = true)
 
     val result =
@@ -504,7 +492,7 @@ class CachingBuildControllerTest {
   @Test
   fun `fetchRequiredModel uses findModel and throws when resilient sync is disabled`() {
     gradle.nullModels += BasicAndroidProject::class.java
-    val controller = gradle.controller().toCachingController(cachedModels)
+    val controller = gradle.controller().toCachingController(cachedModels, isResilientSyncEnabled = false)
 
     assertFailsWith<IllegalStateException> { controller.fetchRequiredModel(app, BasicAndroidProject::class.java) }
     assertThat(gradle.sentValues).isEmpty()
@@ -617,6 +605,7 @@ class CachingBuildControllerTest {
           studioFlagFetchKotlinModelsInParallel = true,
           studioFlagUsedPhasedSyncVariantResolution = true,
           studioFlagPhasedSyncEnabled = true,
+          studioResilientSyncIsEnabled = false,
         ),
       syncTestMode = SyncTestMode.PRODUCTION,
       selectedVariants = SelectedVariants(emptyMap()),

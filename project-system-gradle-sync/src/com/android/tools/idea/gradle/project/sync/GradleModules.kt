@@ -43,7 +43,6 @@ import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.model.impl.toImpl
 import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
 import com.android.tools.idea.gradle.project.sync.Modules.createUniqueModuleId
-import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import java.io.File
 import org.gradle.tooling.BuildController
 import org.gradle.tooling.model.Model
@@ -87,7 +86,11 @@ sealed class GradleModule(
   }
 
   /** Prepares the final collection of models for delivery to the IDE. */
-  abstract fun prepare(indexedModels: IndexedModels, controller: BuildController): DeliverableGradleModule
+  abstract fun prepare(
+    indexedModels: IndexedModels,
+    controller: BuildController,
+    isResilientSyncEnabled: Boolean = false,
+  ): DeliverableGradleModule
 
   abstract fun getFetchSyncIssuesAction(): ActionToRun<Unit>?
 }
@@ -120,7 +123,11 @@ class JavaModule(
       )
     }
 
-  override fun prepare(indexedModels: IndexedModels, controller: BuildController): DeliverableGradleModule {
+  override fun prepare(
+    indexedModels: IndexedModels,
+    controller: BuildController,
+    isResilientSyncEnabled: Boolean,
+  ): DeliverableGradleModule {
     return DeliverableJavaModule(
       gradleProject,
       projectSyncIssues + legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues(),
@@ -259,7 +266,11 @@ constructor(
     }
   }
 
-  override fun prepare(indexedModels: IndexedModels, controller: BuildController): DeliverableGradleModule {
+  override fun prepare(
+    indexedModels: IndexedModels,
+    controller: BuildController,
+    isResilientSyncEnabled: Boolean,
+  ): DeliverableGradleModule {
     fun IdeAndroidProjectImpl.populateBaseFeature(): IdeAndroidProjectImpl {
       return if (this.projectType != IdeAndroidProjectType.PROJECT_TYPE_DYNAMIC_FEATURE) this
       else copy(baseFeature = indexedModels.dynamicFeatureToBaseFeatureMap[moduleId]?.gradlePath)
@@ -270,7 +281,7 @@ constructor(
     val selectedVariantName =
       syncedVariant?.name
         ?: allVariants?.map { it.name }?.getDefaultOrFirstItem("debug")
-        ?: if (isResilientModelFetchApiUsed()) {
+        ?: if (isResilientSyncEnabled) {
           // In resilient sync, either the module genuinely has no variants (stream per-project failure so siblings keep syncing)
           // or VariantDependencies failed (already streamed as a Build Issue). Still deliver this module's sync issues/exceptions.
           if (allVariantNames.isNullOrEmpty()) {

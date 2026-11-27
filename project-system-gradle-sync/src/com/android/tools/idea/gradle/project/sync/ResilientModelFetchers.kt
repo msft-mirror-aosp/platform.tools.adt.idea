@@ -17,7 +17,6 @@
 
 package com.android.tools.idea.gradle.project.sync
 
-import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailure
 import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailureResult
 import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailureState
@@ -37,6 +36,16 @@ import org.gradle.tooling.model.gradle.GradleBuild
 // GradleModelController is @NonExtendable and doesn't support custom multi-model parallel
 // BuildActions, CachingBuildController, or SyncActionRunner.
 
+/**
+ * Implemented by our [BuildController] wrappers so low-level fetch helpers know whether
+ * `SyncActionOptions.flags.studioResilientSyncIsEnabled` is enabled.
+ */
+internal interface ResilientSyncBuildController : BuildController {
+  val isResilientSyncEnabled: Boolean
+}
+
+internal fun BuildController.isResilientSyncEnabled(): Boolean = (this as? ResilientSyncBuildController)?.isResilientSyncEnabled == true
+
 // Gradle uses either the public or provider-internal UnknownModelException depending on code path.
 private val UNKNOWN_MODEL_EXCEPTION_CLASS_NAMES =
   listOf(
@@ -54,7 +63,7 @@ private val UNKNOWN_MODEL_EXCEPTION_CLASS_NAMES =
  * full trace in `description`.
  */
 fun BuildController.reportResilientFailure(target: Model?, error: Throwable) {
-  check(isResilientModelFetchApiUsed()) { "Resilient failure reporting is only supported in resilient sync" }
+  check(isResilientSyncEnabled()) { "Resilient failure reporting is only supported in resilient sync" }
   val failure =
     GradleModelFetchFailure(
       message = error.message,
@@ -131,7 +140,7 @@ private fun <M : Any> BuildController.doFetchModel(
   optionalModel: Boolean,
 ): M? {
   // When resilient sync is off, preserve existing findModel behavior.
-  if (!isResilientModelFetchApiUsed()) {
+  if (!isResilientSyncEnabled()) {
     val model = invokeFindModel(target, modelType, parameter)
     check(model != null || optionalModel) {
       "Missing required Gradle sync model '${modelType.name}' for ${describeTarget(target)}"

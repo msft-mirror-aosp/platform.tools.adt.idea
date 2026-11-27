@@ -32,7 +32,6 @@ import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.ignoreEx
 import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.mapCatching
 import com.google.common.collect.ImmutableRangeSet
 import com.google.common.collect.Range
-import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.isResilientModelFetchApiUsed
 import java.io.Serializable
 import org.gradle.tooling.BuildController
 import org.gradle.tooling.model.gradle.BasicGradleProject
@@ -244,7 +243,7 @@ internal class BasicV2AndroidModuleGradleProject(
     return ActionToRun(
       fun(controller: BuildController): GradleModule {
         fun fallbackJavaModule(hasKotlinMultiPlatform: Boolean = false): JavaModule {
-          if (!isResilientModelFetchApiUsed()) {
+          if (!syncActionOptions.flags.studioResilientSyncIsEnabled) {
             error("Cannot get required Android models for $gradleProject")
           }
           // If we were unable to create an AndroidModule we have enough data to create a JavaModule. This is a fallback allowing
@@ -283,7 +282,8 @@ internal class BasicV2AndroidModuleGradleProject(
             internedModels,
             modelVersions,
             syncActionOptions.syncTestMode,
-            lenientModuleResolution = isResilientModelFetchApiUsed(),
+            lenientModuleResolution = syncActionOptions.flags.studioResilientSyncIsEnabled,
+            isResilientSyncEnabled = syncActionOptions.flags.studioResilientSyncIsEnabled,
           )
         val rootBuildId = buildInfo.buildPathMap[":"] ?: error("Root build (':') not found")
         val androidProjectResult =

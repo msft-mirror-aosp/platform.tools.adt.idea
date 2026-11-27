@@ -149,8 +149,9 @@ fun modelCacheV2Impl(
   modelVersions: ModelVersions,
   syncTestMode: SyncTestMode,
   lenientModuleResolution: Boolean = false,
+  isResilientSyncEnabled: Boolean = false,
 ): ModelCache.V2 {
-  val modelFactory = IdeModelFactoryV2(modelVersions)
+  val modelFactory = IdeModelFactoryV2(modelVersions, isResilientSyncEnabled)
   val hasSourcesAndJavadoc = modelVersions[ModelFeature.HAS_SOURCES_LIST_AND_JAVADOC_IN_VARIANT_DEPENDENCIES]
   fun String.deduplicate() = internedModels.intern(this)
   fun List<String>.deduplicateStrings(): List<String> = this.map { it.deduplicate() }
