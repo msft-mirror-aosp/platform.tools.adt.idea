@@ -24,26 +24,24 @@ import com.intellij.build.output.BuildOutputParser
 import com.intellij.build.output.JavacOutputParser
 import java.util.function.Consumer
 import org.jetbrains.plugins.gradle.execution.build.output.GradleCompilationReportParser
+import org.jetbrains.plugins.gradle.execution.build.output.GradleOutputDispatcherFactory.TaskNameId
 
 /** This parser delegates work to original [JavacOutputParser] but allows to filter some of the generated messages. */
 class FilteringJavacOutputParser : BuildOutputParser {
   private val myJavacParser = JavacOutputParser()
 
-  private var buildFailedWithExceptionLineSeen = false
-
+  @Suppress("UnstableApiUsage")
   override fun parse(line: String, reader: BuildOutputInstantReader, messageConsumer: Consumer<in BuildEvent>): Boolean {
-    if (
-      line.startsWith(BuildOutputParserUtils.BUILD_COMPLETED_WITH_FAILURES_LINE) ||
-        line.startsWith(BuildOutputParserUtils.BUILD_FAILED_WITH_EXCEPTION_LINE)
-    ) {
-      buildFailedWithExceptionLineSeen = true
-    }
+    val isTaskOutput = reader.parentEventId is TaskNameId
     val wrappedConsumer =
       Consumer<BuildEvent> { event ->
-        if (
-          buildFailedWithExceptionLineSeen &&
-            JavaLanguageLevelDeprecationOutputParser.notSupportedMessagePattern.matcher(event.message).matches()
-        ) {
+        // During task execution (parentEventId is TaskNameId), JavaLanguageLevelDeprecationOutputParser already
+        // converts unsupported source/target option errors into a BuildIssueEvent with quickfixes. When Gradle
+        // repeats those javac error lines on the root build output reader (parentEventId is not a TaskNameId,
+        // e.g. in build failure summaries), JavaLanguageLevelDeprecationOutputParser skips them because there is
+        // no task/module context, so we filter them from JavacOutputParser to avoid duplicate plain errors
+        // without quickfixes.
+        if (!isTaskOutput && JavaLanguageLevelDeprecationOutputParser.notSupportedMessagePattern.matcher(event.message).matches()) {
           return@Consumer
         }
         messageConsumer.accept(event)
