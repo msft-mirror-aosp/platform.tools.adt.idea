@@ -27,6 +27,7 @@ import com.android.tools.profilers.cpu.capturedetails.Aggregate.BottomUp as Bott
 import com.android.tools.profilers.cpu.capturedetails.Aggregate.TopDown as TopDownTree
 import com.android.tools.profilers.cpu.nodemodel.SingleNameModel
 import com.intellij.openapi.application.ApplicationManager
+import java.util.concurrent.Executor
 import kotlin.math.max
 
 sealed class CaptureDetails(val clockType: ClockType, val capture: CpuCapture) {
@@ -43,7 +44,7 @@ sealed class CaptureDetails(val clockType: ClockType, val capture: CpuCapture) {
     nodes: List<CaptureNode>,
     cpuCapture: CpuCapture,
     rootNode: (CaptureNode) -> A,
-    runModelUpdate: (Runnable) -> Unit,
+    backgroundExecutor: Executor,
   ) : CaptureDetails(clockType, cpuCapture) {
     val model: CpuTreeModel<A>? =
       when {
@@ -57,7 +58,7 @@ sealed class CaptureDetails(val clockType: ClockType, val capture: CpuCapture) {
               startThread = nodes.minOf(CaptureNode::startThread)
               endThread = nodes.maxOf(CaptureNode::endThread)
             }
-          CpuTreeModel(clockType, range, rootNode(visual), runModelUpdate)
+          CpuTreeModel(clockType, range, rootNode(visual), backgroundExecutor)
         }
       }
 
@@ -76,8 +77,8 @@ sealed class CaptureDetails(val clockType: ClockType, val capture: CpuCapture) {
     range: Range,
     nodes: List<CaptureNode>,
     cpuCapture: CpuCapture,
-    runModelUpdate: (Runnable) -> Unit,
-  ) : Aggregate<TopDownTree>(clockType, range, nodes, cpuCapture, TopDownTree::rootAt, runModelUpdate) {
+    backgroundExecutor: Executor,
+  ) : Aggregate<TopDownTree>(clockType, range, nodes, cpuCapture, TopDownTree::rootAt, backgroundExecutor) {
     override val type
       get() = Type.TOP_DOWN
   }
@@ -88,8 +89,8 @@ sealed class CaptureDetails(val clockType: ClockType, val capture: CpuCapture) {
     range: Range,
     nodes: List<CaptureNode>,
     cpuCapture: CpuCapture,
-    runModelUpdate: (Runnable) -> Unit,
-  ) : Aggregate<BottomUpTree>(clockType, range, nodes, cpuCapture, BottomUpTree::rootAt, runModelUpdate) {
+    backgroundExecutor: Executor,
+  ) : Aggregate<BottomUpTree>(clockType, range, nodes, cpuCapture, BottomUpTree::rootAt, backgroundExecutor) {
     override val type
       get() = Type.BOTTOM_UP
   }
@@ -107,7 +108,7 @@ sealed class CaptureDetails(val clockType: ClockType, val capture: CpuCapture) {
     private val selectionRange: Range,
     captureNodes: List<CaptureNode>,
     cpuCapture: CpuCapture,
-    private val runModelUpdate: (Runnable) -> Unit,
+    private val backgroundExecutor: Executor,
   ) : ChartDetails(clockType, cpuCapture) {
     override val type
       get() = Type.FLAME_CHART
@@ -155,7 +156,7 @@ sealed class CaptureDetails(val clockType: ClockType, val capture: CpuCapture) {
         val selectionRangeChanged =
           AsyncUpdater.by(
             ApplicationManager.getApplication()::invokeAndWait,
-            runModelUpdate,
+            backgroundExecutor::execute,
             { node to topDownNode },
             { (_, oldTopDownNode) ->
               // This range needs to account for the multiple children,
@@ -233,7 +234,7 @@ sealed class CaptureDetails(val clockType: ClockType, val capture: CpuCapture) {
     }
   }
 
-  enum class Type(val build: (ClockType, Range, List<CaptureNode>, CpuCapture, (Runnable) -> Unit) -> CaptureDetails) {
+  enum class Type(val build: (ClockType, Range, List<CaptureNode>, CpuCapture, Executor) -> CaptureDetails) {
     TOP_DOWN(::TopDown),
     BOTTOM_UP(::BottomUp),
     CALL_CHART({ clockType, range, captureNodes, cpuCapture, _ -> CallChart(clockType, range, captureNodes, cpuCapture) }),

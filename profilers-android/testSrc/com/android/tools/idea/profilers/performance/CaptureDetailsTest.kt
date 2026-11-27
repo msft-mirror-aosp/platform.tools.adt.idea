@@ -40,6 +40,7 @@ import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType
 import com.android.tools.profilers.cpu.nodemodel.CaptureNodeModel
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.DisposableRule
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
@@ -118,7 +119,7 @@ class CaptureDetailsTest {
     benchmarkInit: BenchmarkRunner,
     benchmarkRangeUpdate: BenchmarkRunner,
     benchmarkFilterChange: BenchmarkRunner,
-    initModel: (ClockType, Range, List<CaptureNode>, CpuCapture, (Runnable) -> Unit) -> CaptureDetails,
+    initModel: (ClockType, Range, List<CaptureNode>, CpuCapture, Executor) -> CaptureDetails,
     initTree: (StudioProfilersView, T) -> CaptureDetailsView,
   ) {
     withTestData { range, captureNodes, cpuCapture ->
@@ -128,7 +129,7 @@ class CaptureDetailsTest {
       val treeView =
         benchmarkInit("synthetic") {
           SwingUtilities.invokeAndWait {
-            initTree(profilersView, initModel(ClockType.GLOBAL, range, captureNodes, cpuCapture, executor::execute) as T)
+            initTree(profilersView, initModel(ClockType.GLOBAL, range, captureNodes, cpuCapture, executor) as T)
           }
         }
 

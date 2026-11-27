@@ -48,10 +48,10 @@ class JankyFrameTrackRenderer(private val profilersView: StudioProfilersView, pr
         addRowIndexChangeListener { trackModel.dataModel.activeSeriesIndex = it }
         addItemClickedListener {
           it?.let {
-            val runInBackground = profilersView.studioProfilers.ideServices.poolExecutor::execute
+            val poolExecutor = profilersView.studioProfilers.ideServices.poolExecutor
             trackModel.dataModel.multiSelectionModel.setSelection(
               it,
-              setOf(JankAnalysisModel(it, trackModel.dataModel.capture, runInBackground)),
+              setOf(JankAnalysisModel(it, trackModel.dataModel.capture, poolExecutor)),
             )
           }
         }

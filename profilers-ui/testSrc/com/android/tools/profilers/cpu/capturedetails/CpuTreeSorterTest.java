@@ -21,7 +21,6 @@ import com.android.tools.profilers.Utils;
 import com.android.tools.profilers.cpu.CaptureNode;
 import com.android.tools.profilers.cpu.nodemodel.SingleNameModel;
 import com.intellij.testFramework.ApplicationRule;
-import kotlin.Unit;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Before;
 import org.junit.ClassRule;
@@ -129,11 +128,7 @@ public class CpuTreeSorterTest {
 
   private static CpuTreeModel createTreeModel(CaptureNode tree) {
     Range range = new Range(-Double.MAX_VALUE, Double.MAX_VALUE);
-    return new CpuTreeModel<Aggregate.TopDown>(ClockType.GLOBAL, range, Aggregate.TopDown.rootAt(tree),
-                                               work -> {
-                                                 Utils.runOnUi(work);
-                                                 return Unit.INSTANCE;
-                                               });
+    return new CpuTreeModel<Aggregate.TopDown>(ClockType.GLOBAL, range, Aggregate.TopDown.rootAt(tree), Utils::runOnUi);
   }
 
   /**

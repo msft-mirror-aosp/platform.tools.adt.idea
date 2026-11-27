@@ -29,7 +29,6 @@ import com.android.tools.profilers.cpu.nodemodel.SingleNameModel;
 import com.intellij.testFramework.ApplicationRule;
 import java.util.Arrays;
 import java.util.Collections;
-import kotlin.Unit;
 import org.jetbrains.annotations.NotNull;
 import org.junit.ClassRule;
 import org.junit.Test;
@@ -72,7 +71,7 @@ public class FlameChartTest {
 
     CaptureDetails.FlameChart flameChart = new CaptureDetails.FlameChart(ClockType.GLOBAL, selection,
                                                                          Collections.singletonList(main), capture,
-                                                                         this::runOnUi);
+                                                                         Utils::runOnUi);
     CaptureNode flameChartNode = flameChart.getNode();
     main = flameChartNode.getFirstChild();
     // main [0..71]
@@ -130,7 +129,7 @@ public class FlameChartTest {
 
     CaptureDetails.FlameChart flameChart = new CaptureDetails.FlameChart(ClockType.GLOBAL, selection,
                                                                          Collections.singletonList(main), capture,
-                                                                         this::runOnUi);
+                                                                         Utils::runOnUi);
     CaptureNode flameChartNode = flameChart.getNode();
 
     main = flameChartNode.getFirstChild();
@@ -164,7 +163,7 @@ public class FlameChartTest {
 
     CaptureDetails.FlameChart flameChart = new CaptureDetails.FlameChart(ClockType.GLOBAL, selection,
                                                                          Collections.singletonList(main), capture,
-                                                                         this::runOnUi);
+                                                                         Utils::runOnUi);
 
     CaptureNode root = flameChart.getNode();
     assertEquals(100, root.getDuration());
@@ -233,7 +232,7 @@ public class FlameChartTest {
     // Create a multi-node flame chart.
     CaptureDetails.FlameChart flameChart = new CaptureDetails.FlameChart(ClockType.GLOBAL, selection,
                                                                          Arrays.asList(thread1, thread2), capture,
-                                                                         this::runOnUi);
+                                                                         Utils::runOnUi);
 
     // Selecting outside all of the children's range should effectively return no intersection for the flame chart.
     selection.set(110, 120);
@@ -249,10 +248,5 @@ public class FlameChartTest {
     node.setStartThread(start);
     node.setEndThread(end);
     return node;
-  }
-
-  private Unit runOnUi(Runnable work) {
-    Utils.runOnUi(work);
-    return Unit.INSTANCE;
   }
 }

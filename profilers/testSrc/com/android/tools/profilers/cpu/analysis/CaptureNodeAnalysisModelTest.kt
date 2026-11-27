@@ -24,6 +24,7 @@ import com.android.tools.profilers.cpu.analysis.CpuAnalysisTabModel.Type
 import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType
 import com.android.tools.profilers.cpu.nodemodel.SingleNameModel
 import com.google.common.truth.Truth.assertThat
+import java.util.concurrent.Executor
 import org.junit.Test
 import org.mockito.Mockito
 import org.mockito.kotlin.whenever
@@ -82,10 +83,11 @@ class CaptureNodeAnalysisModelTest {
   fun `models with equal fields are equal`() {
     val capture1 = Mockito.mock(CpuCapture::class.java)
     val capture2 = Mockito.mock(CpuCapture::class.java)
-    val m1 = CaptureNodeAnalysisModel(ROOT_NODE, capture1, Utils::runOnUi)
-    val m2 = CaptureNodeAnalysisModel(ROOT_NODE, capture2, Utils::runOnUi)
-    val m3 = CaptureNodeAnalysisModel(FOO_1, capture1, Utils::runOnUi)
-    val m4 = CaptureNodeAnalysisModel(ROOT_NODE, capture1, Utils::runOnUi)
+    val executor = Executor(Utils::runOnUi)
+    val m1 = CaptureNodeAnalysisModel(ROOT_NODE, capture1, executor)
+    val m2 = CaptureNodeAnalysisModel(ROOT_NODE, capture2, executor)
+    val m3 = CaptureNodeAnalysisModel(FOO_1, capture1, executor)
+    val m4 = CaptureNodeAnalysisModel(ROOT_NODE, capture1, executor)
     assertThat(m1).isEqualTo(m4)
     assertThat(setOf(m1, m2, m3, m4)).hasSize(3)
   }

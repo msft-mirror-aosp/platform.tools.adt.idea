@@ -21,12 +21,13 @@ import com.android.tools.adtui.model.AsyncUpdater
 import com.android.tools.adtui.model.Range
 import com.android.tools.perflib.vmtrace.ClockType
 import com.intellij.openapi.application.ApplicationManager
+import java.util.concurrent.Executor
 import javax.swing.event.TreeModelEvent
 import javax.swing.event.TreeModelListener
 import javax.swing.tree.TreeModel
 import javax.swing.tree.TreePath
 
-class CpuTreeModel<T : Aggregate<T>>(val clockType: ClockType, private val range: Range, base: T, runModelUpdate: (Runnable) -> Unit) :
+class CpuTreeModel<T : Aggregate<T>>(val clockType: ClockType, private val range: Range, base: T, backgroundExecutor: Executor) :
   TreeModel {
   private var treeRange = Range(range)
   private var order: Comparator<CpuTreeNode<T>> = compareBy({ it.base.isUnmatched }, { -it.total })
@@ -48,7 +49,7 @@ class CpuTreeModel<T : Aggregate<T>>(val clockType: ClockType, private val range
   private val rangeChanged =
     AsyncUpdater.by(
       ApplicationManager.getApplication()::invokeAndWait,
-      runModelUpdate,
+      backgroundExecutor::execute,
       { root },
       { it.withRange(clockType, range, treeRange, order) },
       { newRoot ->

@@ -56,7 +56,6 @@ import java.util.Map;
 import java.util.function.BooleanSupplier;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
-import kotlin.Unit;
 import kotlin.jvm.functions.Function1;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -187,11 +186,7 @@ public class CpuThreadTrackRenderer implements TrackRenderer<CpuThreadTrackModel
             multiSelectionModel.setSelection(
               node,
               Collections.singleton(new CaptureNodeAnalysisModel(node, trackModel.getDataModel().getCapture(),
-                                                                 work -> {
-                                                                   myProfilersView.getStudioProfilers().getIdeServices()
-                                                                     .getPoolExecutor().execute(work);
-                                                                   return Unit.INSTANCE;
-                                                                 },
+                                                                 myProfilersView.getStudioProfilers().getIdeServices().getPoolExecutor(),
                                                                  nameToNodes)));
           } else {
             multiSelectionModel.deselect();

@@ -100,11 +100,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
-import kotlin.Unit;
 import kotlin.collections.CollectionsKt;
 import kotlin.jvm.functions.Function1;
 import org.jetbrains.annotations.NotNull;
@@ -437,7 +437,8 @@ public class CpuCaptureStage extends Stage<Timeline> {
     if (!capture.getRange().isEmpty()) {
       initTrackGroupList(capture);
       myPinnedAnalysisModels.clear();
-      addPinnedCpuAnalysisModel(new CpuFullTraceAnalysisModel(capture, getTimeline().getViewRange(), this::runInBackground));
+      addPinnedCpuAnalysisModel(
+        new CpuFullTraceAnalysisModel(capture, getTimeline().getViewRange(), myContext.getIdeProfilerServices().getPoolExecutor()));
 
       CpuAnalysisModel<?> jankModel = AndroidFrameTimelineAnalysisModel.of(capture);
       CpuAnalysisModel<?> framesModel = FramesAnalysisModel.of(capture);
@@ -754,13 +755,14 @@ public class CpuCaptureStage extends Stage<Timeline> {
       // For box selection
       .setBoxSelectionModel(boxSelectionModel)
       .build();
+    Executor poolExecutor = myContext.getIdeProfilerServices().getPoolExecutor();
     for (CpuThreadInfo threadInfo : threadInfos) {
       String title = threadInfo.getName();
       // Since thread tracks display multiple elements with different tooltip we don't set a default tooltip model here but defer to the
       // track renderer to switch between its various tooltip models.
       threads.addTrackModel(
         TrackModel.newBuilder(new CpuThreadTrackModel(capture, threadInfo, myTrackGroupTimeline, myMultiSelectionModel,
-                                                      this::runInBackground),
+                                                      poolExecutor),
                               ProfilerTrackRendererType.CPU_THREAD, title)
           .setCollapsible(true)
           .setCollapsed(collapseThreads));
@@ -903,10 +905,5 @@ public class CpuCaptureStage extends Stage<Timeline> {
                              "Battery info is available on devices running Android Q+.";
     }
     return compatibilityMessage;
-  }
-
-  private Unit runInBackground(Runnable work) {
-    myContext.getIdeProfilerServices().getPoolExecutor().execute(work);
-    return Unit.INSTANCE;
   }
 }
