@@ -29,6 +29,7 @@ import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDepende
 import com.android.ide.common.gradle.Module as ExternalModule
 import com.android.ide.gradle.model.GradlePluginModel
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginProperties
+import com.android.ide.gradle.model.builder.IncludedBuildSubstitutions
 import com.android.ide.gradle.model.builder.ProjectMavenCoordinates
 import com.android.ide.gradle.model.dependencies.DeclaredDependencies
 import com.android.tools.idea.gradle.model.IdeBasicVariantName
@@ -47,6 +48,7 @@ import kotlin.collections.mutableMapOf
 import kotlin.collections.set
 import kotlinx.collections.immutable.toImmutableMap
 import org.gradle.tooling.model.gradle.BasicGradleProject
+import org.gradle.tooling.model.gradle.GradleBuild
 import org.jetbrains.plugins.gradle.model.GradleTaskModel
 import org.jetbrains.plugins.gradle.model.ProjectImportModelProvider
 
@@ -131,26 +133,84 @@ data class AndroidProjectData(
 )
 
 /**
- * Builds a lookup map of ([ExternalModule]) to matching [BasicGradleProject]s across all builds, or empty map if there is a single Build.
+ * Returns the included [GradleBuild]s (excluding [rootBuildRootDir]) that contain at least one Android project in [androidBuildIds], or an
+ * empty list when all Android projects belong to a single build (so `buildSrc` / non-Android plugin builds are never queried).
+ */
+internal fun selectIncludedAndroidBuilds(
+  buildModels: Collection<GradleBuild>,
+  rootBuildRootDir: File,
+  androidBuildIds: Set<BuildId>,
+): List<GradleBuild> {
+  if (androidBuildIds.size <= 1) return emptyList()
+  return buildModels.filter { buildModel ->
+    val buildRootDir = buildModel.buildIdentifier.rootDir
+    !FileUtil.filesEqual(buildRootDir, rootBuildRootDir) && BuildId(buildRootDir) in androidBuildIds
+  }
+}
+
+/**
+ * A local Gradle project that can be substituted for an external `(group, name)` Maven coordinate in a composite build.
  *
- * `version` is intentionally excluded from the key because Gradle composite build auto-substitution matches on `(group, name)` regardless
- * of version.
+ * @property project The target [BasicGradleProject] in an included build.
+ * @property requiredVersion Optional exact version constraint from an explicit `substitute(module("group:name:version")).using(...)` rule.
+ *   When `null` (default auto-substitution or versionless `module("group:name")`), any requested version matches.
+ */
+internal data class SubstitutedProject(val project: BasicGradleProject, val requiredVersion: String? = null)
+
+/**
+ * Builds a lookup map of ([ExternalModule]) to matching [SubstitutedProject]s across all builds, or empty map if there is a single build.
+ *
+ * For each build in the composite:
+ * - If [includedBuildSubstitutions] reports `hasExplicitSubstitutions == true` for that build, Gradle disables default `(project.group,
+ *   project.name)` auto-substitution for the entire included build and applies only its explicitly declared rules; we therefore skip
+ *   [ProjectMavenCoordinates] for that build and index only its static [IncludedBuildSubstitutions.explicitSubstitutions] (preserving any
+ *   exact version constraint). Unmapped projects (including those matched only via dynamic `all { ... }` rules) receive no incoming
+ *   cross-build edges and fall back to their default variant.
+ * - Otherwise, Gradle's default composite auto-substitution applies and each project is indexed by its `(group, name)` from
+ *   [ProjectMavenCoordinates] regardless of version (`requiredVersion = null`).
  */
 internal fun buildCoordinatesToProjectsMap(
-  projectsToMavenCoordinates: Collection<Pair<BasicGradleProject, ProjectMavenCoordinates?>>
-): Map<ExternalModule, List<BasicGradleProject>> {
+  projectsToMavenCoordinates: Collection<Pair<BasicGradleProject, ProjectMavenCoordinates?>>,
+  includedBuildSubstitutions: Map<BuildId, IncludedBuildSubstitutions> = emptyMap(),
+): Map<ExternalModule, List<SubstitutedProject>> {
   // Cross-build coordinate matching only applies when there are multiple builds in the composite.
   val firstRootDir = projectsToMavenCoordinates.firstOrNull()?.first?.projectIdentifier?.buildIdentifier?.rootDir ?: return emptyMap()
   if (projectsToMavenCoordinates.all { FileUtil.filesEqual(it.first.projectIdentifier.buildIdentifier.rootDir, firstRootDir) }) {
     return emptyMap()
   }
-  val coordinatesToProjects = mutableMapOf<ExternalModule, MutableList<BasicGradleProject>>()
-  projectsToMavenCoordinates.forEach { (gradleProject, coordinates) ->
-    if (coordinates != null) {
-      coordinatesToProjects.getOrPut(ExternalModule(coordinates.group, coordinates.name)) { mutableListOf() }.add(gradleProject)
+  // Map of each external module's Maven coordinates to candidate substituted Gradle projects.
+  val coordinatesToTargets = mutableMapOf<ExternalModule, MutableList<SubstitutedProject>>()
+  val projectsByBuild = projectsToMavenCoordinates.groupBy { (gradleProject, _) ->
+    BuildId(gradleProject.projectIdentifier.buildIdentifier.rootDir)
+  }
+
+  // Handle included builds' project substitution rules.
+  projectsByBuild.forEach { (buildId, buildProjects) ->
+    val substitutions = includedBuildSubstitutions[buildId]
+    // If the build has any explicit substitution rules, they override Maven coordinates for all Gradle projects belonging to it.
+    // Gradle projects in that build without an explicit rule won't be matched at all as they won't be added to coordinatesToTargets.
+    if (substitutions?.hasExplicitSubstitutions == true) {
+      val projectsByPath = buildProjects.associate { (gradleProject, _) -> gradleProject.path to gradleProject }
+      substitutions.explicitSubstitutions.forEach { rule ->
+        // Only module -> project rules are recorded here (module -> module and project -> module target external Maven artifacts, which
+        // have no local Gradle project variant to resolve). Look up the target Gradle project within this included build.
+        val targetProject = projectsByPath[rule.targetProjectPath] ?: return@forEach
+        coordinatesToTargets
+          .getOrPut(ExternalModule(rule.group, rule.name)) { mutableListOf() }
+          .add(SubstitutedProject(project = targetProject, requiredVersion = rule.version))
+      }
+    } else {
+      // As we don't have any sub-rules, then we just carry on using the maven coordinates for matching here.
+      buildProjects.forEach { (gradleProject, coordinates) ->
+        if (coordinates != null) {
+          coordinatesToTargets
+            .getOrPut(ExternalModule(coordinates.group, coordinates.name)) { mutableListOf() }
+            .add(SubstitutedProject(project = gradleProject, requiredVersion = null))
+        }
+      }
     }
   }
-  return coordinatesToProjects
+  return coordinatesToTargets
 }
 
 /**
@@ -158,7 +218,8 @@ internal fun buildCoordinatesToProjectsMap(
  * - **Same-build dependencies**: Resolved from [DeclaredDependencies.allOutgoingProjectsDependenciesToConfigurations] using the Gradle
  *   project path within [consumerBuildRootDir].
  * - **Cross-build dependencies**: Resolved from [DeclaredDependencies.allOutgoingExternalModuleDependencies] by matching Maven `(group,
- *   name)` against [coordinatesToProjects], restricted to target projects in other builds (`targetBuildRootDir != consumerBuildRootDir`).
+ *   name)` (and optional exact `version` for version-constrained explicit substitutions) against [coordinatesToProjects], restricted to
+ *   target projects in other builds (`targetBuildRootDir != consumerBuildRootDir`).
  *
  * @param consumerBuildRootDir The build root directory (`buildIdentifier.rootDir`) of the consuming project.
  * @param declaredDependencies The [DeclaredDependencies] collected for the consuming project.
@@ -169,7 +230,7 @@ internal fun buildCoordinatesToProjectsMap(
 internal fun processAllOutgoingProjectDependencies(
   consumerBuildRootDir: File,
   declaredDependencies: DeclaredDependencies?,
-  coordinatesToProjects: Map<ExternalModule, List<BasicGradleProject>>,
+  coordinatesToProjects: Map<ExternalModule, List<SubstitutedProject>>,
 ): Map<String, Set<String>> {
   // If the current project doesn't have dependencies, then we don't need to process its dependencies.
   if (declaredDependencies == null) return emptyMap()
@@ -181,16 +242,17 @@ internal fun processAllOutgoingProjectDependencies(
     mergedProjectsDependencies.getOrPut(producerModuleId) { mutableSetOf() }.addAll(configurations)
   }
 
-  // 2. Cross-build composite dependencies (by Maven group and artifact name across other builds).
+  // 2. Cross-build composite dependencies (by Maven group and artifact name, plus optional exact version, across other builds).
   if (coordinatesToProjects.isNotEmpty()) {
     declaredDependencies.allOutgoingExternalModuleDependencies.forEach { (configurationName, coordinatesList) ->
       coordinatesList.forEach { coordinates ->
         // Gradle parses group-less notation (e.g. ":my-lib:1.0") with group == null and normalizes null -> "" during substitution.
         val group = coordinates.group.orEmpty()
-        coordinatesToProjects[ExternalModule(group, coordinates.name)]?.forEach { targetProject ->
+        coordinatesToProjects[ExternalModule(group, coordinates.name)]?.forEach { target ->
+          val versionMatches = target.requiredVersion == null || coordinates.version == target.requiredVersion
           // Gradle composite substitution never substitutes external coordinates with a subproject from the same build.
-          if (!FileUtil.filesEqual(targetProject.projectIdentifier.buildIdentifier.rootDir, consumerBuildRootDir)) {
-            mergedProjectsDependencies.getOrPut(targetProject.moduleId()) { mutableSetOf() }.add(configurationName)
+          if (versionMatches && !FileUtil.filesEqual(target.project.projectIdentifier.buildIdentifier.rootDir, consumerBuildRootDir)) {
+            mergedProjectsDependencies.getOrPut(target.project.moduleId()) { mutableSetOf() }.add(configurationName)
           }
         }
       }
@@ -204,9 +266,15 @@ internal fun processAllOutgoingProjectDependencies(
  * Computes and stores [ProjectDataMappingNode.allOutgoingProjectDependencies] for every node in [projectsNodes] so the resolved dependency
  * edges can be reused across sorting, variant propagation and caching.
  */
-private fun populateAllOutgoingProjectDependencies(projectsNodes: List<Pair<BasicGradleProject, ProjectDataMappingNode>>) {
+private fun populateAllOutgoingProjectDependencies(
+  projectsNodes: List<Pair<BasicGradleProject, ProjectDataMappingNode>>,
+  includedBuildSubstitutions: Map<BuildId, IncludedBuildSubstitutions> = emptyMap(),
+) {
   val coordinatesToProjects =
-    buildCoordinatesToProjectsMap(projectsNodes.map { (gradleProject, node) -> gradleProject to node.mavenCoordinates })
+    buildCoordinatesToProjectsMap(
+      projectsNodes.map { (gradleProject, node) -> gradleProject to node.mavenCoordinates },
+      includedBuildSubstitutions,
+    )
   projectsNodes.forEach { (gradleProject, node) ->
     node.allOutgoingProjectDependencies =
       processAllOutgoingProjectDependencies(
@@ -262,6 +330,7 @@ fun setupProjectsVariantsAndConsume(
   cachedModels: ModelProviderCachedData?,
   variantsResolutionIssues: MutableMap<BasicGradleProject, Throwable>,
   kmpProjectsData: List<Pair<BasicGradleProject, KmpAndroidProjectData>> = emptyList(),
+  includedBuildSubstitutions: Map<BuildId, IncludedBuildSubstitutions> = emptyMap(),
 ) {
   val projectNodesRegistry: List<Pair<BasicGradleProject, ProjectDataMappingNode>> =
     projectsData.map { (gradleProject, androidData) ->
@@ -290,7 +359,7 @@ fun setupProjectsVariantsAndConsume(
       }
 
   // Now sort the projects based on their priority criteria (projectType + number of incoming dependencies).
-  val projectsWithPriority = sortProjectsByPriority(projectNodesRegistry, syncOptions)
+  val projectsWithPriority = sortProjectsByPriority(projectNodesRegistry, syncOptions, includedBuildSubstitutions)
   val resultsForVariants = resolveVariantsCore(projectsWithPriority, variantsResolutionIssues)
   val nodesByProject = projectNodesRegistry.toMap()
 
@@ -352,6 +421,7 @@ fun resolveVariantsForRegularSync(
   syncOptions: SyncActionOptions,
   syncIssues: MutableMap<BasicGradleProject, Throwable>,
   kmpProjectsData: List<Pair<BasicGradleProject, KmpAndroidProjectData>> = emptyList(),
+  includedBuildSubstitutions: Map<BuildId, IncludedBuildSubstitutions> = emptyMap(),
 ): Map<Int, List<Pair<AndroidModule, String>>> {
   val gradleProjectToModule = projectsData.associate { it.first to it.second.first }
 
@@ -382,7 +452,7 @@ fun resolveVariantsForRegularSync(
           )
       }
 
-  val projectsWithPriority = sortProjectsByPriority(projectNodesRegistry, syncOptions)
+  val projectsWithPriority = sortProjectsByPriority(projectNodesRegistry, syncOptions, includedBuildSubstitutions)
 
   val resultsForVariants = resolveVariantsCore(projectsWithPriority, syncIssues)
 
@@ -472,8 +542,9 @@ fun getPriorityValue(moduleId: String, syncOptions: SyncActionOptions, projectTy
 fun sortProjectsByPriority(
   projectsNodes: List<Pair<BasicGradleProject, ProjectDataMappingNode>>,
   syncOptions: SyncActionOptions,
+  includedBuildSubstitutions: Map<BuildId, IncludedBuildSubstitutions> = emptyMap(),
 ): Map<Int, List<Pair<BasicGradleProject, ProjectDataMappingNode>>> {
-  populateAllOutgoingProjectDependencies(projectsNodes)
+  populateAllOutgoingProjectDependencies(projectsNodes, includedBuildSubstitutions)
   val projectNodesByGradlePaths = projectsNodes.associateBy { it.second.moduleId }
 
   // 1. Build the mapping of each project to the # of incoming dependencies.

@@ -564,6 +564,34 @@ class BuildVariantsIntegrationTest {
   }
 
   @Test
+  fun testSwitchVariantsInCompositeBuildWithDependencySubstitution() {
+    val preparedProject = projectRule.prepareTestProject(TestProject.COMPOSITE_BUILD_WITH_DEPENDENCY_SUBS)
+    val root = preparedProject.root
+
+    // Alias the substituted coordinates so they differ from TestCompositeLib1:lib's own ProjectMavenCoordinates
+    // ('com.test.composite1:lib:1.0'), verifying variant propagation relies on IncludedBuildSubstitutions rather than default matching.
+    root.resolve("settings.gradle").replaceInContent("com.test.composite1:lib:1.0", "com.alias.substituted:renamed-lib:1.0")
+    root.resolve("app/build.gradle").replaceInContent("com.test.composite1:lib:1.0", "com.alias.substituted:renamed-lib:1.0")
+    VfsUtil.markDirtyAndRefresh(false, true, true, root)
+
+    preparedProject.open { project ->
+      expect.consistentConfigurationOf(project)
+      expect.thatModuleVariantIs(project, ":app", "debug")
+      expect.thatModuleVariantIs(project, ":TestCompositeLib1:lib", "debug")
+
+      switchVariant(project, ":app", "release")
+      expect.consistentConfigurationOf(project)
+      expect.thatModuleVariantIs(project, ":app", "release")
+      expect.thatModuleVariantIs(project, ":TestCompositeLib1:lib", "release")
+
+      switchVariant(project, ":app", "debug")
+      expect.consistentConfigurationOf(project)
+      expect.thatModuleVariantIs(project, ":app", "debug")
+      expect.thatModuleVariantIs(project, ":TestCompositeLib1:lib", "debug")
+    }
+  }
+
+  @Test
   fun testSwitchVariantsWithNewKmpLibrary() {
     val preparedProject = projectRule.prepareTestProject(TestProject.ANDROID_KOTLIN_MULTIPLATFORM)
     preparedProject.open { project ->

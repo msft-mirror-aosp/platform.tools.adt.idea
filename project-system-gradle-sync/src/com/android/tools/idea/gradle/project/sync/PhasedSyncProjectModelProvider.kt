@@ -30,6 +30,7 @@ import com.android.ide.common.repository.AgpVersion
 import com.android.ide.gradle.model.GradlePluginModel
 import com.android.ide.gradle.model.GradlePropertiesModel
 import com.android.ide.gradle.model.LegacyV1AgpVersionModel
+import com.android.ide.gradle.model.builder.IncludedBuildSubstitutions
 import com.android.ide.gradle.model.builder.ProjectMavenCoordinates
 import com.android.ide.gradle.model.dependencies.DeclaredDependencies
 import com.android.tools.idea.gradle.model.IdeAndroidProject
@@ -291,7 +292,37 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
     // Store the list of issues from the variant resolution if any.
     val variantsResolutionIssues = mutableMapOf<BasicGradleProject, Throwable>()
     if (syncOptions is SingleVariantSyncActionOptions) {
-      setupProjectsVariantsAndConsume(updatedResults, syncOptions, modelConsumer, cachedModels, variantsResolutionIssues, kmpProjectsData)
+      val androidBuildIds =
+        (updatedResults.map { it.first } + kmpProjectsData.map { it.first }).mapTo(mutableSetOf()) {
+          BuildId(it.projectIdentifier.buildIdentifier.rootDir)
+        }
+      val buildsToQuery = selectIncludedAndroidBuilds(buildModels, rootBuildId.asFile, androidBuildIds)
+      val includedBuildSubstitutions =
+        if (buildsToQuery.isNotEmpty()) {
+          controller
+            .run(
+              buildsToQuery.map { buildModel ->
+                BuildAction { actionController ->
+                  actionController.findModel(buildModel.rootProject, IncludedBuildSubstitutions::class.java)?.let {
+                    BuildId(buildModel.buildIdentifier.rootDir) to it
+                  }
+                }
+              }
+            )
+            .filterNotNull()
+            .toMap()
+        } else {
+          emptyMap()
+        }
+      setupProjectsVariantsAndConsume(
+        updatedResults,
+        syncOptions,
+        modelConsumer,
+        cachedModels,
+        variantsResolutionIssues,
+        kmpProjectsData,
+        includedBuildSubstitutions,
+      )
     } else {
       updatedResults.forEach { (gradleProject, data) ->
         cacheAndroidDataAndConsumeProjectVariant(

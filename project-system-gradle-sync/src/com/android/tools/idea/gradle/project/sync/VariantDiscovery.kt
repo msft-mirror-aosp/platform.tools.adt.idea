@@ -18,6 +18,7 @@ package com.android.tools.idea.gradle.project.sync
 import com.android.builder.model.v2.models.ModelBuilderParameter
 import com.android.builder.model.v2.models.ProjectGraph
 import com.android.ide.common.repository.AgpVersion
+import com.android.ide.gradle.model.builder.IncludedBuildSubstitutions
 import com.android.tools.idea.gradle.model.IdeAndroidProjectType
 import com.android.tools.idea.gradle.model.IdeArtifactName
 import com.android.tools.idea.gradle.model.IdeUnresolvedDependency
@@ -71,12 +72,19 @@ internal class VariantDiscovery(
   }
   private val moduleFetchResults = Collections.synchronizedMap(HashMap<FetchedVariant, FetchedVariantResult>())
 
-  private val hasInboundDependencyByModuleId: Set<String> by lazy {
+  private fun computeInboundDependencyModuleIds(includedBuildSubstitutions: Map<BuildId, IncludedBuildSubstitutions>?): Set<String> {
     val coordinatesToProjects =
-      buildCoordinatesToProjectsMap(
-        inputModules.map { it.gradleProject to it.mavenCoordinates } + kmpAndroidModules.map { it.gradleProject to it.mavenCoordinates }
-      )
-    (inputModules.map { it.gradleProject to it.declaredDependencies } +
+      if (includedBuildSubstitutions != null) {
+        buildCoordinatesToProjectsMap(
+          inputModules.map { it.gradleProject to it.mavenCoordinates } + kmpAndroidModules.map { it.gradleProject to it.mavenCoordinates },
+          includedBuildSubstitutions,
+        )
+      } else {
+        // When IncludedBuildSubstitutions was not fetched (legacy sync), avoid cross-build ProjectMavenCoordinates matching so
+        // standalone libraries in included builds with explicit substitutions are never falsely marked as non-root.
+        emptyMap()
+      }
+    return (inputModules.map { it.gradleProject to it.declaredDependencies } +
         kmpAndroidModules.map { it.gradleProject to it.declaredDependencies })
       .flatMap { (gradleProject, declaredDependencies) ->
         processAllOutgoingProjectDependencies(
@@ -162,11 +170,15 @@ internal class VariantDiscovery(
         }
 
     if (shouldUsePreviouslyResolvedVariants) {
-      val modulesToSetUpWithPriority = prepareRequestedOrDefaultModuleConfigurations()
+      val includedBuildSubstitutions = if (useNewResolution) fetchIncludedBuildSubstitutions() else null
+      val modulesToSetUpWithPriority =
+        prepareRequestedOrDefaultModuleConfigurations(computeInboundDependencyModuleIds(includedBuildSubstitutions))
       // If we know which variants to fetch for each module, fetch and populate those without traversing the dependencies
       populatePreviouslyResolvedVariantResults(modulesToSetUpWithPriority.values.flatten())
     } else if (useNewResolution) {
-      val androidModulesData = inputModules.associateWithNotNull { userSelectedOrDefaultModuleConfiguration(it) }
+      val includedBuildSubstitutions = fetchIncludedBuildSubstitutions()
+      val inboundDependencyIds = computeInboundDependencyModuleIds(includedBuildSubstitutions)
+      val androidModulesData = inputModules.associateWithNotNull { userSelectedOrDefaultModuleConfiguration(it, inboundDependencyIds) }
       val variantsResolutionIssues = mutableMapOf<BasicGradleProject, Throwable>()
       val kmpProjectsData = kmpAndroidModules.map { module ->
         module.gradleProject to
@@ -184,6 +196,7 @@ internal class VariantDiscovery(
           syncOptions,
           variantsResolutionIssues,
           kmpProjectsData,
+          includedBuildSubstitutions,
         )
       val modulesByGradleProject = androidModulesData.keys.associateBy { it.gradleProject }
       variantsResolutionIssues.forEach { (gradleProject, issue) ->
@@ -200,7 +213,8 @@ internal class VariantDiscovery(
       // Make sure we mark the results as final.
       moduleFetchResults.keys.forEach { it.setFinal() }
     } else {
-      val modulesToSetUpWithPriority = prepareRequestedOrDefaultModuleConfigurations()
+      val modulesToSetUpWithPriority =
+        prepareRequestedOrDefaultModuleConfigurations(computeInboundDependencyModuleIds(includedBuildSubstitutions = null))
       // Otherwise fetch each module with the same priority in a batch
       for (nextBatch in modulesToSetUpWithPriority.values) {
         val modulesToVisit = nextBatch.filter { it.shouldVisit() }
@@ -234,6 +248,30 @@ internal class VariantDiscovery(
     results.forEach { updateAndroidModuleWithResult(it) }
   }
 
+  private fun fetchIncludedBuildSubstitutions(): Map<BuildId, IncludedBuildSubstitutions> {
+    val androidBuildIds =
+      (inputModules.map { it.gradleProject } + kmpAndroidModules.map { it.gradleProject }).mapTo(mutableSetOf()) {
+        BuildId(it.projectIdentifier.buildIdentifier.rootDir)
+      }
+    if (androidBuildIds.size <= 1) return emptyMap()
+    val buildsToQuery = selectIncludedAndroidBuilds(buildInfo.buildModels, buildInfo.rootBuild.buildIdentifier.rootDir, androidBuildIds)
+    if (buildsToQuery.isEmpty()) return emptyMap()
+    return actionRunner
+      .runActions(
+        buildsToQuery.map { buildModel ->
+          ActionToRun(
+            fun(controller: BuildController): Pair<BuildId, IncludedBuildSubstitutions>? {
+              return controller.findModel(buildModel.rootProject, IncludedBuildSubstitutions::class.java)?.let {
+                BuildId(buildModel.buildIdentifier.rootDir) to it
+              }
+            }
+          )
+        }
+      )
+      .filterNotNull()
+      .toMap()
+  }
+
   /**
    * Returns the default configuration to be fetched for each module and groups them according to their priorities.
    *
@@ -245,13 +283,13 @@ internal class VariantDiscovery(
    *
    * Returns a map with the highest priority batch first.
    */
-  private fun prepareRequestedOrDefaultModuleConfigurations(): Map<Int, List<ModuleConfiguration>> {
+  private fun prepareRequestedOrDefaultModuleConfigurations(inboundDependencyModuleIds: Set<String>): Map<Int, List<ModuleConfiguration>> {
     // The module whose variant selection was changed from UI, the dependency modules should be consistent with this module. Achieve this by
     // adding this module to the head of allModules so that its dependency modules are resolved first.
     return inputModules
       .asSequence()
       .mapNotNull { module ->
-        val configuration = userSelectedOrDefaultModuleConfiguration(module) ?: return@mapNotNull null
+        val configuration = userSelectedOrDefaultModuleConfiguration(module, inboundDependencyModuleIds) ?: return@mapNotNull null
         val priority =
           when {
             module.id == (syncOptions as SingleVariantSyncActionOptions).switchVariantRequest?.moduleId -> 0
@@ -327,7 +365,10 @@ internal class VariantDiscovery(
     )
   }
 
-  private fun userSelectedOrDefaultModuleConfiguration(module: AndroidModule): ModuleConfiguration? {
+  private fun userSelectedOrDefaultModuleConfiguration(
+    module: AndroidModule,
+    inboundDependencyModuleIds: Set<String>,
+  ): ModuleConfiguration? {
     // TODO(b/181028873): Better predict variants that needs to be prefetched. Add a new field to record the predicted variant.
     val selectedVariants = (syncOptions as SingleVariantSyncActionOptions).selectedVariants
     val switchVariantRequest = syncOptions.switchVariantRequest
@@ -365,7 +406,7 @@ internal class VariantDiscovery(
           module.id,
           selectedVariantName,
           selectedAbi,
-          isRoot = !hasInboundDependencyByModuleId.contains(module.id),
+          isRoot = !inboundDependencyModuleIds.contains(module.id),
         )
       }
     }

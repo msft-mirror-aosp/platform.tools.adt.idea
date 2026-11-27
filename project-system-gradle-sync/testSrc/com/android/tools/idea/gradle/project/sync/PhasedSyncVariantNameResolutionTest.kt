@@ -34,6 +34,9 @@ import com.android.builder.model.v2.models.Versions
 import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDependencySelection
 import com.android.ide.common.repository.AgpVersion
 import com.android.ide.gradle.model.GradlePluginModel
+import com.android.ide.gradle.model.builder.ExplicitDependencySubstitutionImpl
+import com.android.ide.gradle.model.builder.IncludedBuildSubstitutions
+import com.android.ide.gradle.model.builder.IncludedBuildSubstitutionsImpl
 import com.android.ide.gradle.model.builder.ProjectMavenCoordinates
 import com.android.ide.gradle.model.builder.ProjectMavenCoordinatesImpl
 import com.android.ide.gradle.model.dependencies.Coordinates
@@ -1805,6 +1808,270 @@ class PhasedSyncVariantNameResolutionTest {
   }
 
   @Test
+  fun `composite build explicit substitutions override default coordinates, check versions, and default dynamic builds`() {
+    val rootDir = File("/root")
+    val explicitIncludedDir = File("/includedExplicit")
+    val dynamicIncludedDir = File("/includedDynamic")
+
+    fun libSetup(path: String, buildDir: File, group: String, name: String) =
+      ProjectSetup(
+        moduleId = path,
+        buildRootDir = buildDir,
+        projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+        dependencies = emptyList(),
+        mavenCoordinates = ProjectMavenCoordinatesImpl(group, name, "1.0"),
+        defaultVariant = "debug",
+        variants = listOf("debug", "release"),
+        buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+      )
+
+    val projects =
+      listOf(
+        ProjectSetup(
+          moduleId = ":app",
+          buildRootDir = rootDir,
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_APP,
+          dependencies = emptyList(),
+          externalDependencies =
+            mapOf(
+              "implementation" to
+                listOf(
+                  CoordinatesImpl("com.alias", "renamed-lib", "1.0"),
+                  CoordinatesImpl("com.alias", "pinned", "1.0"),
+                  CoordinatesImpl("com.alias", "mismatch", "2.0"),
+                  CoordinatesImpl("com.internal", "unmentioned-lib", "1.0"),
+                  CoordinatesImpl("com.dynamic", "dynamic-lib", "1.0"),
+                )
+            ),
+          mavenCoordinates = ProjectMavenCoordinatesImpl("com.root", "app", "1.0"),
+          defaultVariant = "release",
+          variants = listOf("debug", "release"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+        ),
+        libSetup(":lib", explicitIncludedDir, "com.internal", "lib"),
+        libSetup(":pinned", explicitIncludedDir, "com.internal", "pinned"),
+        libSetup(":mismatch", explicitIncludedDir, "com.internal", "mismatch"),
+        libSetup(":unmentioned-lib", explicitIncludedDir, "com.internal", "unmentioned-lib"),
+        libSetup(":dynamic-lib", dynamicIncludedDir, "com.dynamic", "dynamic-lib"),
+      )
+
+    val substitutions =
+      mapOf<BuildId, IncludedBuildSubstitutions>(
+        BuildId(explicitIncludedDir) to
+          IncludedBuildSubstitutionsImpl(
+            hasExplicitSubstitutions = true,
+            explicitSubstitutions =
+              listOf(
+                ExplicitDependencySubstitutionImpl("com.alias", "renamed-lib", null, ":lib"),
+                ExplicitDependencySubstitutionImpl("com.alias", "pinned", "1.0", ":pinned"),
+                ExplicitDependencySubstitutionImpl("com.alias", "mismatch", "1.0", ":mismatch"),
+                // Missing / non-Android target project path is ignored safely.
+                ExplicitDependencySubstitutionImpl("com.alias", "non-android", null, ":java-only"),
+              ),
+            hasDynamicRules = false,
+          ),
+        BuildId(dynamicIncludedDir) to
+          IncludedBuildSubstitutionsImpl(
+            hasExplicitSubstitutions = true,
+            explicitSubstitutions = emptyList(),
+            hasDynamicRules = true,
+          ),
+      )
+
+    setCompositeSwitchVariantRequest(rootDir, ":app", "release")
+    val (selectedVariants, _) = sortCompositeProjectsAndGetSelectedVariants(projects, includedBuildSubstitutions = substitutions)
+
+    assertThat(selectedVariants[Modules.createUniqueModuleId(explicitIncludedDir, ":lib")]).isEqualTo("release")
+    assertThat(selectedVariants[Modules.createUniqueModuleId(explicitIncludedDir, ":pinned")]).isEqualTo("release")
+    // Version mismatch, unmentioned subproject in explicit build, and dynamic-only build stay on their default variant.
+    assertThat(selectedVariants[Modules.createUniqueModuleId(explicitIncludedDir, ":mismatch")]).isEqualTo("debug")
+    assertThat(selectedVariants[Modules.createUniqueModuleId(explicitIncludedDir, ":unmentioned-lib")]).isEqualTo("debug")
+    assertThat(selectedVariants[Modules.createUniqueModuleId(dynamicIncludedDir, ":dynamic-lib")]).isEqualTo("debug")
+  }
+
+  @Test
+  fun `VariantDiscovery fetches IncludedBuildSubstitutions only when new variant resolution is enabled`() {
+    val rootDir = File("/root")
+    val includedDir = File("/included")
+    val appSetup =
+      ProjectSetup(
+        moduleId = ":app",
+        buildRootDir = rootDir,
+        projectType = IdeAndroidProjectType.PROJECT_TYPE_APP,
+        dependencies = emptyList(),
+        externalDependencies =
+          mapOf(
+            "implementation" to
+              listOf(
+                CoordinatesImpl("com.alias", "sdk", "1.0"),
+                // Matches :unmentioned-lib's default Maven coordinates, which must NOT substitute when explicit rules exist.
+                CoordinatesImpl("com.internal", "unmentioned-lib", "1.0"),
+              )
+          ),
+        mavenCoordinates = ProjectMavenCoordinatesImpl("com.root", "app", "1.0"),
+        defaultVariant = "release",
+        variants = listOf("debug", "release"),
+        buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+      )
+    val libSetup =
+      ProjectSetup(
+        moduleId = ":lib",
+        buildRootDir = includedDir,
+        projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+        dependencies = emptyList(),
+        mavenCoordinates = ProjectMavenCoordinatesImpl("com.internal", "lib", "1.0"),
+        defaultVariant = "debug",
+        variants = listOf("debug", "release"),
+        buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+      )
+    val unmentionedLibSetup =
+      ProjectSetup(
+        moduleId = ":unmentioned-lib",
+        buildRootDir = includedDir,
+        projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+        dependencies = emptyList(),
+        mavenCoordinates = ProjectMavenCoordinatesImpl("com.internal", "unmentioned-lib", "1.0"),
+        defaultVariant = "debug",
+        variants = listOf("debug", "release"),
+        buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+      )
+
+    val expectedSubstitutions =
+      IncludedBuildSubstitutionsImpl(
+        hasExplicitSubstitutions = true,
+        explicitSubstitutions = listOf(ExplicitDependencySubstitutionImpl("com.alias", "sdk", null, ":lib")),
+        hasDynamicRules = false,
+      )
+
+    data class DiscoveryResult(
+      val variantsById: Map<String, String>,
+      val isRootById: Map<String, Boolean>,
+      val queriedBuildDirs: List<File>,
+    )
+
+    fun runDiscovery(useNewVariantResolution: Boolean): DiscoveryResult {
+      val isRootById = mutableMapOf<String, Boolean>()
+      val variantFetcher: IdeVariantFetcher = { _, _, _, config ->
+        isRootById[config.id] = config.isRoot
+        val mainArtifact = Mockito.mock(IdeAndroidArtifactCoreImpl::class.java)
+        whenever(mainArtifact.unresolvedDependencies).thenReturn(emptyList())
+        whenever(mainArtifact.compileClasspathCore).thenReturn(IdeDependenciesCoreDirect(emptyList()))
+        val ideVariant = Mockito.mock(IdeVariantCoreImpl::class.java)
+        whenever(ideVariant.name).thenReturn(config.variant)
+        whenever(ideVariant.mainArtifact).thenReturn(mainArtifact)
+        whenever(ideVariant.deviceTestArtifacts).thenReturn(emptyList())
+        whenever(ideVariant.testFixturesArtifact).thenReturn(null)
+        whenever(ideVariant.hostTestArtifacts).thenReturn(emptyList())
+        ModelResult.create { IdeVariantWithPostProcessor(ideVariant) }
+      }
+      val buildPathMap = mapOf(":" to BuildId(rootDir), ":included" to BuildId(includedDir))
+      val modules =
+        listOf(appSetup, libSetup, unmentionedLibSetup).map { setup ->
+          val params = createMocksForProject(setup)
+          whenever(params.ideAndroidProject.projectType).thenReturn(setup.projectType)
+          whenever(params.ideAndroidProject.multiVariantData).thenReturn(Mockito.mock(IdeMultiVariantDataImpl::class.java))
+          AndroidModule.V2(
+            modelVersions = params.modelVersions,
+            buildPathMap = buildPathMap,
+            gradleProject = params.basicGradleProject,
+            androidProject = params.ideAndroidProject,
+            allVariantNames = setup.variants.toSet(),
+            defaultVariantName = setup.defaultVariant,
+            variantFetcher = variantFetcher,
+            androidVariantResolver = AndroidVariantResolver.NONE,
+            nativeModule = null,
+            legacyAndroidGradlePluginProperties = params.legacyAndroidGradlePluginPropertiesImpl,
+            basicAndroidProject = params.basicAndroidProject,
+            androidProjectV2 = params.androidProject,
+            androidDsl = params.androidDsl,
+            declaredDependencies = params.declaredDependencies,
+            mavenCoordinates = setup.mavenCoordinates,
+          )
+        }
+      val (appModule, libModule) = modules
+      fun mockGradleBuild(root: File, rootProject: BasicGradleProject): GradleBuild {
+        val buildIdentifier = Mockito.mock(BuildIdentifier::class.java).apply { whenever(this.rootDir).thenReturn(root) }
+        return Mockito.mock(GradleBuild::class.java).apply {
+          whenever(this.buildIdentifier).thenReturn(buildIdentifier)
+          whenever(this.rootProject).thenReturn(rootProject)
+        }
+      }
+      val buildSrcDir = File("/root/buildSrc")
+      val buildSrcRootProject = Mockito.mock(BasicGradleProject::class.java)
+      val rootBuild = mockGradleBuild(rootDir, appModule.gradleProject)
+      val includedBuild = mockGradleBuild(includedDir, libModule.gradleProject)
+      val buildSrcBuild = mockGradleBuild(buildSrcDir, buildSrcRootProject)
+      val buildInfo =
+        BuildInfo(
+          listOf(rootBuild, includedBuild, buildSrcBuild),
+          IdeCompositeBuildMapImpl(
+            builds = listOf(IdeBuildImpl(":", rootDir), IdeBuildImpl(":included", includedDir), IdeBuildImpl(":buildSrc", buildSrcDir)),
+            gradleSupportsDirectTaskInvocation = true,
+          ),
+          BuildFolderPaths(),
+        )
+
+      val queriedBuildDirs = mutableListOf<File>()
+      val controller =
+        Mockito.mock(BuildController::class.java).apply {
+          whenever(findModel(appModule.gradleProject, IncludedBuildSubstitutions::class.java)).thenAnswer {
+            queriedBuildDirs += rootDir
+            IncludedBuildSubstitutionsImpl(false, emptyList(), false)
+          }
+          whenever(findModel(libModule.gradleProject, IncludedBuildSubstitutions::class.java)).thenAnswer {
+            queriedBuildDirs += includedDir
+            expectedSubstitutions
+          }
+          whenever(findModel(buildSrcRootProject, IncludedBuildSubstitutions::class.java)).thenAnswer {
+            queriedBuildDirs += buildSrcDir
+            IncludedBuildSubstitutionsImpl(false, emptyList(), false)
+          }
+        }
+      val flags =
+        Mockito.mock(GradleSyncStudioFlags::class.java).apply {
+          whenever(studioFlagUsedPhasedSyncVariantResolution).thenReturn(useNewVariantResolution)
+          whenever(studioFlagPhasedSyncDependencyResolutionEnabled).thenReturn(useNewVariantResolution)
+        }
+      whenever(syncOptions.flags).thenReturn(flags)
+      whenever(syncOptions.selectedVariants).thenReturn(SelectedVariants(emptyMap()))
+      whenever(syncOptions.switchVariantRequest).thenReturn(null)
+
+      val actionRunner = SyncActionRunner.create(controller, SyncCounters(), parallelActionsSupported = false)
+      VariantDiscovery(
+          actionRunner,
+          modules.associateBy { it.id },
+          syncOptions,
+          buildInfo,
+          InternedModels(rootDir),
+          androidProjectPathResolver = { _, _ -> null },
+        )
+        .discoverVariantsAndSync(shouldUseProjectGraph = false)
+
+      return DiscoveryResult(
+        variantsById = modules.associate { it.id to it.syncedVariant!!.name },
+        isRootById = isRootById,
+        queriedBuildDirs = queriedBuildDirs,
+      )
+    }
+
+    val appId = Modules.createUniqueModuleId(rootDir, ":app")
+    val libId = Modules.createUniqueModuleId(includedDir, ":lib")
+    val unmentionedLibId = Modules.createUniqueModuleId(includedDir, ":unmentioned-lib")
+
+    // With new variant resolution enabled: queries ONLY the included Android build (skips root and non-Android buildSrc), propagates
+    // release to aliased :lib (isRoot = false), and leaves :unmentioned-lib as standalone root (isRoot = true, debug).
+    val newRes = runDiscovery(useNewVariantResolution = true)
+    assertThat(newRes.queriedBuildDirs).containsExactly(includedDir)
+    assertThat(newRes.variantsById).containsExactly(appId, "release", libId, "release", unmentionedLibId, "debug")
+    assertThat(newRes.isRootById).containsExactly(appId, true, libId, false, unmentionedLibId, true)
+
+    // With new variant resolution disabled: must NOT fetch IncludedBuildSubstitutions and must keep standalone included libs as isRoot.
+    val legacyRes = runDiscovery(useNewVariantResolution = false)
+    assertThat(legacyRes.queriedBuildDirs).isEmpty()
+    assertThat(legacyRes.isRootById).containsExactly(appId, true, libId, true, unmentionedLibId, true)
+  }
+
+  @Test
   fun `VariantDiscovery skips new resolution when a non-Android module in the build has Kotlin Multiplatform`() {
     val rootDir = File("/root")
     // Simulate :app -> :kmpFirstLib (non-Android JavaModule with com.android.kotlin.multiplatform.library) -> :androidLib,
@@ -2199,6 +2466,7 @@ class PhasedSyncVariantNameResolutionTest {
   private fun sortCompositeProjectsAndGetSelectedVariants(
     projectsSetups: List<ProjectSetup>,
     kmpProjectsSetups: List<KmpProjectSetup> = emptyList(),
+    includedBuildSubstitutions: Map<BuildId, IncludedBuildSubstitutions> = emptyMap(),
   ): Pair<Map<String, String>, ModelProviderCachedData> {
     val projectDataList = projectsSetups.map { projectSetup ->
       val projectParamsMock = createMocksForProject(projectSetup)
@@ -2227,7 +2495,15 @@ class PhasedSyncVariantNameResolutionTest {
 
     val cachedModels = ModelProviderCachedData()
     val variantsResolutionIssues = mutableMapOf<BasicGradleProject, Throwable>()
-    setupProjectsVariantsAndConsume(projectDataList, syncOptions, modelConsumer, cachedModels, variantsResolutionIssues, kmpProjectDataList)
+    setupProjectsVariantsAndConsume(
+      projectDataList,
+      syncOptions,
+      modelConsumer,
+      cachedModels,
+      variantsResolutionIssues,
+      kmpProjectDataList,
+      includedBuildSubstitutions,
+    )
 
     variantsResolutionIssues.values.firstOrNull()?.let { throw it }
 

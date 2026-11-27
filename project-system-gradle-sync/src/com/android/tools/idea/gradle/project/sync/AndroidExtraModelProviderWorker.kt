@@ -29,7 +29,7 @@ import org.gradle.util.GradleVersion
 import org.jetbrains.plugins.gradle.model.ProjectImportModelProvider.GradleModelConsumer
 
 internal class BuildInfo(
-  buildModels: List<GradleBuild>, // Always not empty.
+  val buildModels: List<GradleBuild>, // Always not empty.
   buildMap: IdeCompositeBuildMap,
   val buildFolderPaths: BuildFolderPaths,
 ) {
