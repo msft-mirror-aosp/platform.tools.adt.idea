@@ -15,7 +15,7 @@
          if there is no specific match -->
     <issue id="all" severity="ignore" />
     <!-- Possible severities: ignore, information, warning, error, fatal -->
-    <issue id="ValidActionsXml" severity="error" />
+    <issue id="UnusedIds" severity="error" />
     <issue id="ObsoleteLayoutParam">
         <!-- The <ignore> tag has two possible attributes: path and regexp (see below) -->
         <ignore path="res/layout-xlarge/activation.xml" />
