@@ -34,6 +34,7 @@ class AndroidStudioToolingPlugin @Inject internal constructor(private val regist
     registry.register(GradlePropertiesModelBuilder())
     registry.register(DeclaredDependenciesModelBuilder())
     registry.register(ProjectMavenCoordinatesModelBuilder())
+    registry.register(IncludedBuildSubstitutionsModelBuilder())
     // NOTE: The minimum supported AGP version is 3.2 and it requires Gradle 4.6.
     // AdditionalArtifactsModelBuilder extends ParameterizedToolingModelBuilder, which is available since Gradle 4.4.
     if (GradleVersion.current() >= minGradleVersion) {
