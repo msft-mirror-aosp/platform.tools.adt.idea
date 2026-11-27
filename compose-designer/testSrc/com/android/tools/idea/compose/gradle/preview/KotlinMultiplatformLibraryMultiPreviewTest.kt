@@ -17,6 +17,7 @@ package com.android.tools.idea.compose.gradle.preview
 
 import com.android.testutils.junit4.OldAgpTest
 import com.android.tools.idea.compose.ANDROID_KOTLIN_MULTIPLATFORM_MULTI_PREVIEW
+import com.android.tools.idea.compose.TEST_DATA_PATH
 import com.android.tools.idea.compose.preview.getPreviewNodes
 import com.android.tools.idea.compose.preview.isMultiPreviewAnnotation
 import com.android.tools.idea.compose.preview.isPreviewAnnotation
@@ -52,7 +53,7 @@ class KotlinMultiplatformLibraryMultiPreviewTest {
 
   @get:Rule
   val projectRule: EdtAndroidGradleProjectRule =
-    AndroidGradleProjectRule(agpVersionSoftwareEnvironment = AgpVersionSoftwareEnvironmentDescriptor.AGP_8_13).onEdt()
+    AndroidGradleProjectRule(TEST_DATA_PATH, agpVersionSoftwareEnvironment = AgpVersionSoftwareEnvironmentDescriptor.AGP_8_13).onEdt()
 
   @Before
   fun setup() {

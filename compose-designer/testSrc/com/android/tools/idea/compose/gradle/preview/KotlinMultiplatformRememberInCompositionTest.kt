@@ -16,6 +16,7 @@
 package com.android.tools.idea.compose.gradle.preview
 
 import com.android.tools.idea.compose.ANDROID_KOTLIN_MULTIPLATFORM_REMEMBER_IN_COMPOSITION
+import com.android.tools.idea.compose.TEST_DATA_PATH
 import com.android.tools.idea.lint.common.AndroidLintInspectionBase
 import com.android.tools.idea.testartifacts.TestConfigurationTestingUtil.Companion.getPsiElement
 import com.android.tools.idea.testartifacts.TestConfigurationTestingUtil.Method
@@ -39,7 +40,7 @@ class KotlinMultiplatformRememberInCompositionTest {
 
   @get:Rule
   val projectRule: EdtAndroidGradleProjectRule =
-    AndroidGradleProjectRule(agpVersionSoftwareEnvironment = AgpVersionSoftwareEnvironmentDescriptor.AGP_8_13).onEdt()
+    AndroidGradleProjectRule(TEST_DATA_PATH, agpVersionSoftwareEnvironment = AgpVersionSoftwareEnvironmentDescriptor.AGP_8_13).onEdt()
 
   @Before
   fun setUp() {
