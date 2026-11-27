@@ -21,6 +21,7 @@ import com.android.tools.profilers.StudioProfilersView
 import com.android.tools.profilers.memory.BaseStreamingMemoryProfilerStage.LiveAllocationSamplingMode.FULL
 import com.android.tools.profilers.memory.BaseStreamingMemoryProfilerStage.LiveAllocationSamplingMode.NONE
 import com.android.tools.profilers.memory.BaseStreamingMemoryProfilerStage.LiveAllocationSamplingMode.SAMPLED
+import com.android.tools.profilers.memory.adapters.classifiers.ClassSet
 import com.android.tools.profilers.sessions.SessionAspect
 import com.android.tools.profilers.stacktrace.LoadingPanel
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings
@@ -129,14 +130,16 @@ class AllocationStageView(profilersView: StudioProfilersView, stage: AllocationS
   private val mainPanel = JPanel(mainPanelLayout).apply { add(trackingPanel, CARD_TRACKING) }
 
   init {
-    fun updateInstanceDetailsSplitter() =
-      when (val cs = stage.captureSelection.selectedClassSet) {
-        null -> instanceDetailsWrapper.isVisible = false
-        else -> {
-          titleLabel.text = "Instance List - ${cs.name}"
-          instanceDetailsWrapper.isVisible = true
-        }
+    fun updateInstanceDetailsSplitter() {
+      val cs = stage.captureSelection.selectedClassSet
+      if (cs == null || cs === ClassSet.EMPTY_SET) {
+        titleLabel.text = ""
+        instanceDetailsWrapper.isVisible = false
+      } else {
+        titleLabel.text = "Instance List - ${cs.name}"
+        instanceDetailsWrapper.isVisible = true
       }
+    }
 
     fun updateLabel() {
       if (stage.hasEndedTracking || stage.isStatic) {
