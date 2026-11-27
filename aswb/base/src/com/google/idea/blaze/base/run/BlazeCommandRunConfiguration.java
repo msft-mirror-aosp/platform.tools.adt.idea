@@ -28,6 +28,7 @@ import com.google.idea.blaze.base.lang.buildfile.references.LabelUtils;
 import com.google.idea.blaze.base.model.primitives.Kind;
 import com.google.idea.blaze.base.model.primitives.Label;
 import com.google.idea.blaze.base.model.primitives.TargetExpression;
+import com.google.idea.blaze.base.model.primitives.WorkspaceRoot;
 import com.google.idea.blaze.base.run.confighandler.BlazeCommandRunConfigurationHandler;
 import com.google.idea.blaze.base.run.confighandler.BlazeCommandRunConfigurationHandlerProvider;
 import com.google.idea.blaze.base.run.confighandler.BlazeCommandRunConfigurationHandlerProvider.TargetState;
@@ -400,8 +401,12 @@ public class BlazeCommandRunConfiguration
 
   @Override
   public void checkConfiguration() throws RuntimeConfigurationException {
+    Project project = getProject();
+    if (!Blaze.isBlazeProject(project) || WorkspaceRoot.fromProjectSafe(project) == null) {
+      throw new RuntimeConfigurationError(nonBlazeProjectErrorMessage(project));
+    }
     boolean hasBlazeBeforeRunTask =
-        RunManagerEx.getInstanceEx(getProject()).getBeforeRunTasks(this).stream()
+        RunManagerEx.getInstanceEx(project).getBeforeRunTasks(this).stream()
             .anyMatch(
                 task ->
                     task.getProviderId().equals(BlazeBeforeRunTaskProvider.ID) && task.isEnabled());
@@ -556,12 +561,21 @@ public class BlazeCommandRunConfiguration
   @Nullable
   public RunProfileState getState(Executor executor, ExecutionEnvironment environment)
       throws ExecutionException {
+    Project project = getProject();
+    if (!Blaze.isBlazeProject(project) || WorkspaceRoot.fromProjectSafe(project) == null) {
+      throw new ExecutionException(nonBlazeProjectErrorMessage(project));
+    }
     BlazeCommandRunConfigurationRunner runner = handler.createRunner(executor, environment);
     if (runner != null) {
       environment.putCopyableUserData(BlazeCommandRunConfigurationRunner.RUNNER_KEY, runner);
       return runner.getRunProfileState(executor, environment);
     }
     return null;
+  }
+
+  private static String nonBlazeProjectErrorMessage(Project project) {
+    return String.format(
+        "This run configuration requires a %s project.", Blaze.buildSystemName(project));
   }
 
   @Override
