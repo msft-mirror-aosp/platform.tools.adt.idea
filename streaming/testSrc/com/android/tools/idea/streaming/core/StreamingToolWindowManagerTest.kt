@@ -30,6 +30,8 @@ import com.android.sdklib.deviceprovisioner.Reservation
 import com.android.sdklib.deviceprovisioner.ReservationState
 import com.android.sdklib.deviceprovisioner.TemplateActivationAction
 import com.android.sdklib.deviceprovisioner.testing.LightweightDeviceProvisionerRule
+import com.android.sdklib.internal.avd.ColdBoot
+import com.android.sdklib.internal.avd.QuickBoot
 import com.android.testutils.waitForCondition
 import com.android.tools.adtui.actions.createTestEvent
 import com.android.tools.adtui.actions.executeAction
@@ -72,6 +74,9 @@ import com.google.common.truth.Truth.assertThat
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.LafManager
 import com.intellij.ide.ui.laf.UIThemeLookAndFeelInfoImpl
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent.createEvent
@@ -79,13 +84,17 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.DataSnapshotProvider
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.actionSystem.ToggleAction
+import com.intellij.openapi.actionSystem.impl.ActionButton
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Splitter
+import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.StackingPopupDispatcher
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowType
 import com.intellij.openapi.wm.impl.InternalDecorator
@@ -96,17 +105,37 @@ import com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQu
 import com.intellij.testFramework.RuleChain
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.replaceService
+import com.intellij.ui.ExpandedItemListCellRendererWrapper
+import com.intellij.ui.ExpandedItemRendererComponentWrapper
+import com.intellij.ui.ListActions
+import com.intellij.ui.UiInterceptors
 import com.intellij.ui.content.ContentManager
+import com.intellij.ui.popup.AbstractPopup
+import com.intellij.ui.popup.PopupFactoryImpl
+import com.intellij.ui.popup.list.ListPopupImpl
+import com.intellij.ui.popup.list.buttonWidth
 import com.intellij.util.ConcurrencyUtil.awaitQuiescence
+import com.intellij.util.ui.JBInsets
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.UIUtil.dispatchAllInvocationEvents
 import icons.StudioIcons
+import java.awt.BorderLayout
+import java.awt.Container
 import java.awt.Dimension
 import java.awt.Point
+import java.awt.Rectangle
+import java.awt.event.ActionEvent
+import java.awt.event.MouseEvent
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit.SECONDS
 import javax.swing.JButton
+import javax.swing.JComponent
+import javax.swing.JList
+import javax.swing.JPanel
 import javax.swing.JViewport
+import javax.swing.ListCellRenderer
 import javax.swing.SwingConstants
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -242,7 +271,7 @@ class StreamingToolWindowManagerTest {
 
     // Start the watch AVD again.
     watch.start(standalone = false)
-    runningEmulatorCatalog.updateNow()
+    @Suppress("DeferredResultUnused") runningEmulatorCatalog.updateNow()
     waitForCondition(2.seconds) { contentManager.contents.size == 2 }
 
     // The watch tab is added but the phone one is still selected.
@@ -432,7 +461,7 @@ class StreamingToolWindowManagerTest {
 
     // Check that PhysicalDeviceWatcher gets disposed after disabling device mirroring.
     // DisposerExplorer is used because alternative ways of testing this are pretty slow.
-    assertThat(DisposerExplorer.findAll { it.javaClass.name.endsWith("\$PhysicalDeviceWatcher") }).hasSize(1)
+    assertThat(DisposerExplorer.findAll { it.javaClass.name.endsWith($$"$PhysicalDeviceWatcher") }).hasSize(1)
   }
 
   @Test
@@ -781,6 +810,7 @@ class StreamingToolWindowManagerTest {
     waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
     assertThat(contentManager.contents[0].displayName).isEqualTo(phone.avdName)
     assertThat(contentManager.selectedContent?.displayName).isEqualTo(phone.avdName)
+    assertThat(phone.lastBootMode).isEqualTo(QuickBoot)
 
     // Already running AVD is not present in the popup.
     assertThat(triggerAddDevicePopup().actions.find { it.templateText == phone.avdName }).isNull()
@@ -799,6 +829,181 @@ class StreamingToolWindowManagerTest {
     waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
     assertThat(contentManager.contents[0].displayName).isEqualTo(phone.avdName)
     assertThat(contentManager.selectedContent?.displayName).isEqualTo(phone.avdName)
+  }
+
+  @Test
+  fun testAvdColdBootSubmenu() {
+    val factoryDisposable = Disposer.newDisposable(testRootDisposable)
+    try {
+      ApplicationManager.getApplication().replaceService(JBPopupFactory::class.java, PopupFactoryImpl(), factoryDisposable)
+      toolWindow.show()
+
+      val avdRoot = emulatorRule.avdRoot
+      val tablet = emulatorRule.newEmulator(FakeEmulator.createTabletAvd(avdRoot))
+      val phone = emulatorRule.newEmulator(FakeEmulator.createPhoneAvd(avdRoot))
+
+      // Verify that clicking just left of the submenu button boundary starts the AVD normally (QuickBoot) and closes the popup.
+      val popup1 = openRealAddDevicePopup(factoryDisposable)
+      try {
+        val list1 = popup1.list
+        list1.size = list1.preferredSize
+        val tabletIndex = findItemIndex(list1, tablet.avdName)
+        val tabletBounds = list1.getCellBounds(tabletIndex, tabletIndex)
+        val tabletSepHeight = getRenderedSeparatorHeight(list1, tabletIndex)
+        val tabletRowCenterY = tabletBounds.y + tabletSepHeight + (tabletBounds.height - tabletSepHeight) / 2
+        val tabletSubmenuBoundaryX = getSubmenuButtonBoundaryX(tabletBounds)
+        dispatchMouseMove(list1, tabletSubmenuBoundaryX, tabletRowCenterY)
+        assertThat(list1.selectedIndex).isEqualTo(tabletIndex)
+        dispatchMouseClick(list1, tabletSubmenuBoundaryX, tabletRowCenterY, MouseEvent.BUTTON1)
+        assertThat(popup1.isDisposed).isTrue()
+
+        waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+        assertThat(contentManager.contents[0].displayName).isEqualTo(tablet.avdName)
+        assertThat(tablet.lastBootMode).isEqualTo(QuickBoot)
+      } finally {
+        if (!popup1.isDisposed) {
+          Disposer.dispose(popup1)
+        }
+      }
+
+      // Verify that expanding the AVD row's submenu via Right Arrow opens "Cold Boot" with alignByParentBounds disabled and closes both
+      // popups on selection.
+      val popup2 = openRealAddDevicePopup(factoryDisposable)
+      var childPopup: ListPopupImpl? = null
+      try {
+        val list2 = popup2.list
+        list2.selectedIndex = findItemIndex(list2, phone.avdName)
+
+        UiInterceptors.registerPossible(
+          factoryDisposable,
+          object : UiInterceptors.UiInterceptor<ListPopupImpl>(ListPopupImpl::class.java) {
+            override fun doIntercept(component: ListPopupImpl) {
+              childPopup = component
+            }
+          },
+        )
+        @Suppress("UnstableApiUsage")
+        list2.actionMap[ListActions.Right.ID].actionPerformed(ActionEvent(list2, ActionEvent.ACTION_PERFORMED, "right"))
+        val submenu = checkNotNull(childPopup)
+        assertThat(submenu.isAlignByParentBounds).isFalse()
+        assertThat(submenu.listStep.values.map { (it as PopupFactoryImpl.ActionItem).text }).containsExactly("Cold Boot")
+
+        submenu.handleSelect(true)
+        assertThat(submenu.isDisposed).isTrue()
+        assertThat(popup2.isDisposed).isTrue()
+
+        waitForCondition(2.seconds) { contentManager.contents.size == 2 }
+        assertThat(contentManager.contents[1].displayName).isEqualTo(phone.avdName)
+        assertThat(phone.lastBootMode).isEqualTo(ColdBoot)
+      } finally {
+        childPopup?.let { if (!it.isDisposed) Disposer.dispose(it) }
+        if (!popup2.isDisposed) {
+          Disposer.dispose(popup2)
+        }
+      }
+    } finally {
+      Disposer.dispose(factoryDisposable)
+    }
+  }
+
+  @Test
+  fun testAvdColdBootInlineButton() {
+    val factoryDisposable = Disposer.newDisposable(testRootDisposable)
+    try {
+      ApplicationManager.getApplication().replaceService(JBPopupFactory::class.java, PopupFactoryImpl(), factoryDisposable)
+      toolWindow.show()
+
+      val avdRoot = emulatorRule.avdRoot
+      val tablet = emulatorRule.newEmulator(FakeEmulator.createTabletAvd(avdRoot))
+      val watch = emulatorRule.newEmulator(FakeEmulator.createWatchAvd(avdRoot))
+      val phone = emulatorRule.newEmulator(FakeEmulator.createPhoneAvd(avdRoot))
+
+      // Start two emulators and split the tool window so we can verify CONTENT_MANAGER propagation through the Cold Boot submenu.
+      tablet.start()
+      watch.start()
+      runBlocking { RunningEmulatorCatalog.getInstance().updateNow().await() }
+      waitForCondition(5.seconds) { contentManager.contents.size == 2 }
+      val topContent = contentManager.contents[0]
+      val bottomContent = contentManager.contents[1]
+      FakeToolWindow.split(bottomContent, SwingConstants.BOTTOM)
+      val topContentManager = topContent.manager!!
+      val bottomContentManager = bottomContent.manager!!
+      assertThat(topContentManager.contents).hasLength(1)
+      assertThat(bottomContentManager.contents).hasLength(1)
+
+      val popup = openRealAddDevicePopup(factoryDisposable, bottomContentManager)
+      var childPopup: ListPopupImpl? = null
+      try {
+        val list = popup.list
+        assertThat(list.selectedIndex).isEqualTo(-1)
+        list.size = list.preferredSize
+
+        val phoneIndex = findItemIndex(list, phone.avdName)
+        val phoneBounds = list.getCellBounds(phoneIndex, phoneIndex)
+        val phoneSepHeight = getRenderedSeparatorHeight(list, phoneIndex)
+        val phoneMoreButtonX = phoneBounds.x + phoneBounds.width - 10
+        val phoneRowCenterY = phoneBounds.y + phoneSepHeight + (phoneBounds.height - phoneSepHeight) / 2
+        val pairWifiIndex = findItemIndex(list, "Pair Devices Using Wi-Fi")
+        val pairWifiBounds = list.getCellBounds(pairWifiIndex, pairWifiIndex)
+        val pairWifiCenterX = pairWifiBounds.x + pairWifiBounds.width / 2
+        val pairWifiCenterY = pairWifiBounds.y + pairWifiBounds.height / 2
+
+        UiInterceptors.registerPossible(
+          factoryDisposable,
+          object : UiInterceptors.UiInterceptor<ListPopupImpl>(ListPopupImpl::class.java) {
+            override fun doIntercept(component: ListPopupImpl) {
+              childPopup = component
+            }
+          },
+        )
+
+        // Left-clicking the inline ⋮ button opens the Cold Boot child ListPopup with alignByParentBounds disabled.
+        dispatchMouseMove(list, phoneMoreButtonX, phoneRowCenterY)
+        assertThat(list.selectedIndex).isEqualTo(phoneIndex)
+        dispatchMouseClick(list, phoneMoreButtonX, phoneRowCenterY, MouseEvent.BUTTON1)
+        val firstSubmenu = checkNotNull(childPopup)
+        assertThat(firstSubmenu.isAlignByParentBounds).isFalse()
+        assertThat(firstSubmenu.listStep.values.map { (it as PopupFactoryImpl.ActionItem).text }).containsExactly("Cold Boot")
+        assertThat(phone.isRunning).isFalse()
+        assertThat(popup.isDisposed).isFalse()
+
+        // Moving the highlight to another row hides the child popup while keeping the parent popup open.
+        dispatchMouseMove(list, pairWifiCenterX, pairWifiCenterY)
+        assertThat(list.selectedIndex).isEqualTo(pairWifiIndex)
+        assertThat(firstSubmenu.isDisposed).isTrue()
+        assertThat(popup.isDisposed).isFalse()
+
+        // Re-opening the Cold Boot submenu and selecting "Cold Boot" routes the new tab to bottomContentManager and closes both popups.
+        childPopup = null
+        UiInterceptors.registerPossible(
+          factoryDisposable,
+          object : UiInterceptors.UiInterceptor<ListPopupImpl>(ListPopupImpl::class.java) {
+            override fun doIntercept(component: ListPopupImpl) {
+              childPopup = component
+            }
+          },
+        )
+        dispatchMouseMove(list, phoneMoreButtonX, phoneRowCenterY)
+        assertThat(list.selectedIndex).isEqualTo(phoneIndex)
+        dispatchMouseClick(list, phoneMoreButtonX, phoneRowCenterY, MouseEvent.BUTTON1)
+        val submenu = checkNotNull(childPopup)
+        submenu.handleSelect(true)
+        assertThat(submenu.isDisposed).isTrue()
+        assertThat(popup.isDisposed).isTrue()
+
+        waitForCondition(5.seconds) { bottomContentManager.contents.size == 2 }
+        assertThat(topContentManager.contents).hasLength(1)
+        assertThat(bottomContentManager.contents[1].displayName).isEqualTo(phone.avdName)
+        assertThat(phone.lastBootMode).isEqualTo(ColdBoot)
+      } finally {
+        childPopup?.let { if (!it.isDisposed) Disposer.dispose(it) }
+        if (!popup.isDisposed) {
+          Disposer.dispose(popup)
+        }
+      }
+    } finally {
+      Disposer.dispose(factoryDisposable)
+    }
   }
 
   @Test
@@ -1178,7 +1383,7 @@ class StreamingToolWindowManagerTest {
     val tempFolder = emulatorRule.avdRoot
     val phone = emulatorRule.newEmulator(FakeEmulator.createPhoneAvd(tempFolder))
     phone.start(standalone = false)
-    RunningEmulatorCatalog.getInstance().updateNow()
+    @Suppress("DeferredResultUnused") RunningEmulatorCatalog.getInstance().updateNow()
     waitForCondition(5.seconds) { contentManager.contents.firstOrNull()?.component is EmulatorToolWindowPanel }
     val panel = contentManager.contents[0].component as EmulatorToolWindowPanel
     assertThat(panel.toolbarPlacement).isEqualTo(ToolbarPlacement.HORIZONTAL)
@@ -1247,6 +1452,144 @@ class StreamingToolWindowManagerTest {
     val testEvent = createTestEvent(toolWindow.component, project)
     executeAction(newTabAction, testEvent)
     return popupRule.fakePopupFactory.getNextListPopup(2.seconds)
+  }
+
+  private fun openRealAddDevicePopup(
+    parentDisposable: Disposable,
+    targetContentManager: ContentManager = contentManager,
+  ): ListPopupImpl {
+    AvdManagerConnection.getDefaultAvdManagerConnection().getAvds(true)
+    waitForCondition(2.seconds) { toolWindow.tabActions.isNotEmpty() }
+    val newTabAction = toolWindow.tabActions[0]
+    val actionButton =
+      ActionButton(
+        newTabAction,
+        newTabAction.templatePresentation.clone(),
+        ActionPlaces.TOOLWINDOW_TITLE,
+        ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE,
+      )
+    actionButton.bounds = Rectangle(0, 0, 16, 16)
+    val rootPanel =
+      JPanel(null).apply {
+        size = Dimension(800, 800)
+        add(actionButton)
+      }
+    FakeUi(rootPanel, parentDisposable)
+
+    var interceptedPopup: ListPopupImpl? = null
+    val interceptorDisposable = Disposer.newDisposable(parentDisposable)
+    UiInterceptors.registerPossible(
+      interceptorDisposable,
+      object : UiInterceptors.UiInterceptor<ListPopupImpl>(ListPopupImpl::class.java) {
+        override fun doIntercept(component: ListPopupImpl) {
+          interceptedPopup = component
+        }
+      },
+    )
+    try {
+      executeAction(
+        newTabAction,
+        createTestEvent(
+          actionButton,
+          project,
+          extra =
+            DataSnapshotProvider {
+              it[PlatformCoreDataKeys.CONTEXT_COMPONENT] = actionButton
+              it[PlatformDataKeys.CONTENT_MANAGER] = targetContentManager
+            },
+        ),
+      )
+    } finally {
+      Disposer.dispose(interceptorDisposable)
+    }
+    val popup = checkNotNull(interceptedPopup)
+    // AbstractPopup.showImpl returns early before calling beforeShow() when intercepted or in headless environments;
+    // invoke beforeShow() explicitly so ListPopupImpl attaches its mouse and motion listeners, then remove from
+    // StackingPopupDispatcher since no popup window is shown in headless mode.
+    AbstractPopup::class.java.getDeclaredMethod("beforeShow").apply { isAccessible = true }.invoke(popup)
+    StackingPopupDispatcher.getInstance().onPopupHidden(popup)
+    return popup
+  }
+
+  private fun findItemIndex(list: JList<*>, textPrefix: String): Int {
+    for (i in 0 until list.model.size) {
+      val item = list.model.getElementAt(i) as? PopupFactoryImpl.ActionItem ?: continue
+      if (item.text.htmlToPlainText().startsWith(textPrefix)) {
+        return i
+      }
+    }
+    throw AssertionError("No popup item starting with '$textPrefix'")
+  }
+
+  private fun getRenderedSeparatorHeight(list: JList<*>, index: Int): Int {
+    val item = list.model.getElementAt(index)
+    @Suppress("UNCHECKED_CAST") val cellRenderer = ExpandedItemListCellRendererWrapper.unwrap(list.cellRenderer) as ListCellRenderer<Any>
+    val renderer = ExpandedItemRendererComponentWrapper.unwrap(cellRenderer.getListCellRendererComponent(list, item, index, false, false))
+    val north = ((renderer as? Container)?.layout as? BorderLayout)?.getLayoutComponent(BorderLayout.NORTH)
+    return north?.takeIf { it.isVisible }?.preferredSize?.height ?: 0
+  }
+
+  private fun getSubmenuButtonBoundaryX(cellBounds: Rectangle): Int {
+    val nextStepBounds = Rectangle(cellBounds)
+    JBInsets.removeFrom(nextStepBounds, UIUtil.getListCellPadding())
+    val nextStepBoundaryX = nextStepBounds.x + nextStepBounds.width - 20
+    val inlineBounds = Rectangle(cellBounds)
+    val leftRightInset = JBUI.CurrentTheme.Popup.Selection.LEFT_RIGHT_INSET.get()
+    JBInsets.removeFrom(inlineBounds, JBUI.insets(0, leftRightInset, 0, leftRightInset))
+    @Suppress("UnstableApiUsage") val inlineBoundaryX = inlineBounds.x + inlineBounds.width - buttonWidth()
+    return minOf(nextStepBoundaryX, inlineBoundaryX)
+  }
+
+  private fun dispatchMouseClick(component: JComponent, x: Int, y: Int, button: Int) {
+    dispatchMousePress(component, x, y, button)
+    dispatchMouseRelease(component, x, y, button)
+  }
+
+  private fun dispatchMousePress(component: JComponent, x: Int, y: Int, button: Int) {
+    // Dispatch directly to mouse listeners (skipping BasicListUI$Handler on BUTTON1) because both
+    // ListPopupImpl.MyList.processMouseEvent and BasicListUI$Handler.adjustSelection query
+    // HeadlessToolkit.getMenuShortcutKeyMask*(), which throws HeadlessException in headless test environments.
+    val event = MouseEvent(component, MouseEvent.MOUSE_PRESSED, System.currentTimeMillis(), 0, x, y, x, y, 1, false, button)
+    for (listener in component.mouseListeners) {
+      if (button == MouseEvent.BUTTON1 && listener.javaClass.name.startsWith("javax.swing.plaf.basic.BasicListUI")) {
+        continue
+      }
+      listener.mousePressed(event)
+    }
+    dispatchAllEventsInIdeEventQueue()
+  }
+
+  private fun dispatchMouseRelease(component: JComponent, x: Int, y: Int, button: Int) {
+    val event = MouseEvent(component, MouseEvent.MOUSE_RELEASED, System.currentTimeMillis(), 0, x, y, x, y, 1, false, button)
+    for (listener in component.mouseListeners) {
+      listener.mouseReleased(event)
+    }
+    dispatchAllEventsInIdeEventQueue()
+  }
+
+  private fun dispatchMouseMove(component: JComponent, x: Int, y: Int) {
+    // ListPopupImpl.MyMouseMotionListener ignores the very first mouseMoved event while initializing myLastMouseLocation,
+    // so send an initial move at a distinct coordinate first.
+    val initEvent =
+      MouseEvent(
+        component,
+        MouseEvent.MOUSE_MOVED,
+        System.currentTimeMillis(),
+        0,
+        x - 1,
+        y,
+        x - 1,
+        y,
+        0,
+        false,
+        MouseEvent.NOBUTTON,
+      )
+    val moveEvent = MouseEvent(component, MouseEvent.MOUSE_MOVED, System.currentTimeMillis(), 0, x, y, x, y, 0, false, MouseEvent.NOBUTTON)
+    for (listener in component.mouseMotionListeners) {
+      listener.mouseMoved(initEvent)
+      listener.mouseMoved(moveEvent)
+    }
+    dispatchAllEventsInIdeEventQueue()
   }
 }
 

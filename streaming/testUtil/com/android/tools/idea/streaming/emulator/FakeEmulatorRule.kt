@@ -158,7 +158,7 @@ class FakeEmulatorRule : TestRule {
     override suspend fun startAvd(project: Project?, avd: AvdInfo, forceLaunchInToolWindow: Boolean, bootMode: BootMode) {
       val emulator =
         emulators.firstOrNull { it.avdFolder == avd.dataFolderPath } ?: throw IllegalArgumentException("Unknown AVD: ${avd.id}")
-      emulator.start(standalone = !forceLaunchInToolWindow)
+      emulator.start(standalone = !forceLaunchInToolWindow, bootMode = bootMode)
       if (emulator.deviceType == DeviceType.AI_GLASSES) {
         val paired = emulator.pairedDevice
         if (paired != null && !paired.isRunning) {

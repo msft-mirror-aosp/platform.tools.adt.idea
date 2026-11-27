@@ -28,6 +28,8 @@ import com.android.sdklib.deviceprovisioner.EmulatorType
 import com.android.sdklib.deviceprovisioner.ReservationState
 import com.android.sdklib.deviceprovisioner.mapStateNotNull
 import com.android.sdklib.internal.avd.AvdInfo
+import com.android.sdklib.internal.avd.BootMode
+import com.android.sdklib.internal.avd.ColdBoot
 import com.android.tools.idea.adb.wireless.PairDevicesUsingWiFiAction
 import com.android.tools.idea.avdmanager.AvdManagerConnection
 import com.android.tools.idea.avdmanager.RunningAvdTracker
@@ -67,13 +69,16 @@ import com.android.utils.throwIfCancellation
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
 import com.intellij.icons.AllIcons
+import com.intellij.ide.IdeEventQueue
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionButtonComponent
+import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.DataSink
@@ -83,6 +88,7 @@ import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ToggleAction
+import com.intellij.openapi.actionSystem.impl.PresentationFactory
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
@@ -95,6 +101,8 @@ import com.intellij.openapi.ui.Splitter
 import com.intellij.openapi.ui.ex.MessagesEx.showErrorDialog
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ui.popup.JBPopupFactory.ActionSelectionAid
+import com.intellij.openapi.ui.popup.ListPopupStep
+import com.intellij.openapi.ui.popup.PopupStep
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.text.StringUtil
@@ -120,6 +128,9 @@ import com.intellij.ui.content.ContentManagerEvent
 import com.intellij.ui.content.ContentManagerEvent.ContentOperation
 import com.intellij.ui.content.ContentManagerListener
 import com.intellij.ui.content.impl.ContentImpl.PROP_CONTENT_MANAGER
+import com.intellij.ui.popup.ActionPopupOptions
+import com.intellij.ui.popup.PopupFactoryImpl
+import com.intellij.ui.popup.WizardPopup
 import com.intellij.ui.popup.list.ListPopupImpl
 import com.intellij.util.Alarm
 import com.intellij.util.IncorrectOperationException
@@ -133,6 +144,7 @@ import java.awt.event.ContainerEvent
 import java.awt.event.ContainerListener
 import java.awt.event.HierarchyEvent
 import java.awt.event.KeyEvent
+import java.awt.event.MouseEvent
 import java.beans.PropertyChangeListener
 import java.nio.file.Path
 import java.util.function.Supplier
@@ -389,7 +401,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
 
   private fun addAttentionRequestAndTriggerEmulatorCatalogUpdate(serialNumber: String, activation: ActivationLevel) {
     recentAttentionRequests.put(serialNumber, activation)
-    alarm.addRequest(recentAttentionRequests::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMicroseconds)
+    alarm.addRequest(recentAttentionRequests::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMilliseconds)
     if (isLocalEmulator(serialNumber)) {
       val deferred = RunningEmulatorCatalog.getInstance().updateNow()
       launchOnEdt {
@@ -424,7 +436,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     if (content == null) {
       @Suppress("DeferredResultUnused") RunningEmulatorCatalog.getInstance().updateNow()
       recentAvdLaunches.put(avdFolder, activation)
-      alarm.addRequest(recentAvdLaunches::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMicroseconds)
+      alarm.addRequest(recentAvdLaunches::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMilliseconds)
     } else {
       content.select(activation)
     }
@@ -1111,7 +1123,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
         else -> ActivationLevel.CREATE_TAB
       }
     recentDisconnections.put(serialNumber, activation)
-    alarm.addRequest(recentDisconnections::cleanUp, AUTO_RECONNECTION_TIMEOUT.inWholeMicroseconds)
+    alarm.addRequest(recentDisconnections::cleanUp, AUTO_RECONNECTION_TIMEOUT.inWholeMilliseconds)
   }
 
   private fun getOrCreateDeviceClient(serialNumber: String, deviceHandle: DeviceHandle, config: DeviceConfiguration): DeviceClient {
@@ -1142,10 +1154,14 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
 
   private fun showDeviceActionPopup(anchorComponent: Component?, dataContext: DataContext) {
     val actionGroup = createDeviceActions()
+    val place = ActionPlaces.getActionGroupPopupPlace(ActionPlaces.TOOLWINDOW_TOOLBAR_BAR)
 
+    val popupFactory = JBPopupFactory.getInstance()
     val popup =
-      JBPopupFactory.getInstance()
-        .createActionGroupPopup(
+      if (popupFactory is PopupFactoryImpl) {
+        DeviceActionGroupPopup(actionGroup, dataContext, place)
+      } else {
+        popupFactory.createActionGroupPopup(
           null,
           actionGroup,
           dataContext,
@@ -1154,8 +1170,9 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
           null,
           -1,
           null,
-          ActionPlaces.getActionGroupPopupPlace(ActionPlaces.TOOLWINDOW_TOOLBAR_BAR),
+          place,
         )
+      }
 
     if (anchorComponent == null) {
       popup.showInFocusCenter()
@@ -1164,6 +1181,59 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     }
     // Clear initial selection.
     (popup as? ListPopupImpl)?.list?.clearSelection()
+  }
+
+  private class DeviceActionGroupPopup(
+    actionGroup: ActionGroup,
+    dataContext: DataContext,
+    actionPlace: String,
+  ) :
+    PopupFactoryImpl.ActionGroupPopup(
+      null,
+      null,
+      actionGroup,
+      dataContext,
+      actionPlace,
+      PresentationFactory(),
+      ActionPopupOptions.showDisabled(),
+      null,
+    ) {
+
+    init {
+      list.selectionModel.addListSelectionListener { event ->
+        if (!event.valueIsAdjusting) {
+          disposeChildren()
+        }
+      }
+    }
+
+    override fun createPopup(parent: WizardPopup?, step: PopupStep<*>?, parentValue: Any?): WizardPopup {
+      if (step is ListPopupStep<*>) {
+        return object : ListPopupImpl(project, parent, step, parentValue) {
+          init {
+            // Don't flip to the left edge of the parent popup on screen-edge intersection.
+            setAlignByParentBounds(false)
+          }
+
+          override fun show(owner: Component, aScreenX: Int, aScreenY: Int, considerForcedXY: Boolean) {
+            // Anchor at the click point (if opened via mouse) or flush with the parent's right edge,
+            // bypassing WaylandUtilKt.moveToFitChildPopupX()'s left-flip.
+            val mouseEvent =
+              (IdeEventQueue.getInstance().trueCurrentEvent as? MouseEvent)?.takeIf {
+                it.id == MouseEvent.MOUSE_RELEASED && it.source === this@DeviceActionGroupPopup.list
+              }
+            val x = mouseEvent?.locationOnScreen?.x ?: (owner.locationOnScreen.x + owner.width - STEP_X_PADDING)
+            val y = mouseEvent?.locationOnScreen?.y ?: aScreenY
+            super.show(owner, x, y, considerForcedXY)
+            if (mouseEvent != null) {
+              // Clear initial selection so a double-click on the submenu button doesn't immediately trigger Cold Boot.
+              list.clearSelection()
+            }
+          }
+        }
+      }
+      return super.createPopup(parent, step, parentValue)
+    }
   }
 
   private fun createDeviceActions(): DefaultActionGroup {
@@ -1199,7 +1269,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
       if (avds.isNotEmpty()) {
         add(Separator("Virtual Devices"))
         for (avd in avds) {
-          add(StartAvdAction(avd, project))
+          add(StartAvdAction(avd))
         }
         add(Separator.getInstance())
       }
@@ -1521,7 +1591,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
       val contentManager = event.contentManager
       if (contentManager != null) {
         recentRemoteDeviceRequesters.put(device, contentManager)
-        alarm.addRequest(recentRemoteDeviceRequesters::cleanUp, REMOTE_DEVICE_REQUEST_EXPIRATION.inWholeMicroseconds)
+        alarm.addRequest(recentRemoteDeviceRequesters::cleanUp, REMOTE_DEVICE_REQUEST_EXPIRATION.inWholeMilliseconds)
       }
       device.scope.launch { device.activationAction?.activate() }
     }
@@ -1539,42 +1609,71 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
   }
 
-  private inner class StartAvdAction(private val avd: AvdInfo, private val project: Project) :
-    DumbAwareAction(avd.displayNameWithApi, null, avd.icon) {
+  private fun startAvd(
+    avd: AvdInfo,
+    project: Project,
+    contentManager: ContentManager?,
+    bootMode: BootMode = BootMode.fromProperties(avd.properties),
+  ) {
+    toolWindowScope.launch(Dispatchers.IO) {
+      try {
+        val runningAvd = RunningAvdTracker.getInstance().runningAvds[avd.dataFolderPath]
+        if (runningAvd != null) {
+          if (runningAvd.isShuttingDown) {
+            try {
+              withTimeout(EMULATOR_TERMINATION_TIMEOUT) { runningAvd.processHandle.onExit().await() }
+            } catch (_: TimeoutCancellationException) {
+              throw RuntimeException("${avd.displayName} is shutting down but hasn't terminated yet")
+            }
+          } else {
+            throw RuntimeException("${avd.displayName} is already running")
+          }
+        }
+        if (contentManager != null) {
+          recentAvdStartRequesters.put(avd.id, contentManager)
+          alarm.addRequest(recentAvdStartRequesters::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMilliseconds)
+        }
+        val avdManager = AvdManagerConnection.getDefaultAvdManagerConnection()
+        // Delay the onEmulatorHeadsUp call slightly to make it more likely that the emulator will
+        // have registered itself by the time of the call.
+        alarm.addRequest({ onEmulatorHeadsUp(avd.dataFolderPath, ActivationLevel.ACTIVATE_TAB) }, 200)
+        avdManager.startAvdAndCancelOnUserCancellation(project, avd, forceLaunchInToolWindow = true, bootMode = bootMode)
+      } catch (e: Exception) {
+        e.throwIfCancellation()
+        val avdName = avd.displayName
+        val message = e.message?.let { if (it.contains(avdName)) it else "Unable to launch $avdName - $it" } ?: "Unable to launch $avdName"
+        withContext(Dispatchers.EDT) { showErrorDialog(toolWindow.component, message) }
+      }
+    }
+  }
+
+  private inner class StartAvdAction(private val avd: AvdInfo) : ActionGroup(avd.displayNameWithApi, null, avd.icon), DumbAware {
+
+    private val children: Array<AnAction> = arrayOf(ColdBootAvdAction(avd))
+
+    init {
+      templatePresentation.isPopupGroup = true
+      templatePresentation.isPerformGroup = true
+    }
+
+    override fun update(event: AnActionEvent) {
+      event.presentation.isPopupGroup = true
+      event.presentation.isPerformGroup = true
+    }
 
     override fun actionPerformed(event: AnActionEvent) {
-      toolWindowScope.launch(Dispatchers.IO) {
-        try {
-          val runningAvd = RunningAvdTracker.getInstance().runningAvds[avd.dataFolderPath]
-          if (runningAvd != null) {
-            if (runningAvd.isShuttingDown) {
-              try {
-                withTimeout(EMULATOR_TERMINATION_TIMEOUT) { runningAvd.processHandle.onExit().await() }
-              } catch (_: TimeoutCancellationException) {
-                throw RuntimeException("${avd.displayName} is shutting down but hasn't terminated yet")
-              }
-            } else {
-              throw RuntimeException("${avd.displayName} is already running")
-            }
-          }
-          val contentManager = event.contentManager
-          if (contentManager != null) {
-            recentAvdStartRequesters.put(avd.id, contentManager)
-            alarm.addRequest(recentAvdStartRequesters::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMicroseconds)
-          }
-          val avdManager = AvdManagerConnection.getDefaultAvdManagerConnection()
-          // Delay the onEmulatorHeadsUp call slightly to make it more likely that the emulator will
-          // have registered itself by the time of the call.
-          alarm.addRequest({ onEmulatorHeadsUp(avd.dataFolderPath, ActivationLevel.ACTIVATE_TAB) }, 200)
-          avdManager.startAvdAndCancelOnUserCancellation(project, avd, forceLaunchInToolWindow = true)
-        } catch (e: Exception) {
-          e.throwIfCancellation()
-          val avdName = avd.displayName
-          val message =
-            e.message?.let { if (it.contains(avdName)) it else "Unable to launch $avdName - $it" } ?: "Unable to launch $avdName"
-          withContext(Dispatchers.EDT) { showErrorDialog(toolWindow.component, message) }
-        }
-      }
+      startAvd(avd, project, event.contentManager)
+    }
+
+    override fun getChildren(event: AnActionEvent?): Array<AnAction> = children
+
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
+  }
+
+  private inner class ColdBootAvdAction(private val avd: AvdInfo) : DumbAwareAction(ColdBoot.text) {
+
+    override fun actionPerformed(event: AnActionEvent) {
+      startAvd(avd, project, event.contentManager, ColdBoot)
     }
 
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT

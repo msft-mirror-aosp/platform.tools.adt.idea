@@ -102,6 +102,10 @@ import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProvisionerPlugin
 import com.android.sdklib.deviceprovisioner.PairedGlassesInfo
 import com.android.sdklib.deviceprovisioner.RunningAvd.RunType
+import com.android.sdklib.internal.avd.BootMode
+import com.android.sdklib.internal.avd.BootSnapshot
+import com.android.sdklib.internal.avd.ColdBoot
+import com.android.sdklib.internal.avd.QuickBoot
 import com.android.sdklib.repository.targets.SystemImageManager
 import com.android.sdklib.util.ProcessHandleProvider
 import com.android.testutils.FakeProcessHandle
@@ -398,7 +402,12 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   private val incompatibleSnapshots = ConcurrentCollectionFactory.createConcurrentSet<String>()
 
   /** The ID of the last loaded snapshot. */
-  private var lastLoadedSnapshot: String? = null
+  @Volatile private var lastLoadedSnapshot: String? = null
+
+  /** The [BootMode] passed to the most recent [start] call, or null if none was specified. */
+  @Volatile
+  var lastBootMode: BootMode? = null
+    private set
 
   val serialPort: Int
     get() = grpcPort - 3000 // Just like a real emulator.
@@ -426,18 +435,26 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   private val grpcCallHandlers = ConcurrentHashMap<String, (Any?) -> Status>()
 
   /** Starts the Emulator. The Emulator is fully initialized when the method returns. */
-  fun start(standalone: Boolean = false) {
+  fun start(standalone: Boolean = false, bootMode: BootMode? = null) {
     synchronized(lifeCycleLock) {
       pid += 10000
-      val keysToExtract = setOf("fastboot.chosenSnapshotFile", "fastboot.forceChosenSnapshotBoot", "fastboot.forceFastBoot")
-      val map = readKeyValueFile(avdFolder.resolve("config.ini"), keysToExtract)
+      lastBootMode = bootMode
       val snapshotId =
-        when {
-          map["fastboot.forceFastBoot"] == "yes" -> "default_boot"
-          map["fastboot.forceChosenSnapshotBoot"] == "yes" -> map["fastboot.chosenSnapshotFile"]
-          else -> null
+        when (bootMode) {
+          ColdBoot -> null
+          is BootSnapshot -> bootMode.snapshot
+          QuickBoot,
+          null -> {
+            val keysToExtract = setOf("fastboot.chosenSnapshotFile", "fastboot.forceChosenSnapshotBoot", "fastboot.forceFastBoot")
+            val map = readKeyValueFile(avdFolder.resolve("config.ini"), keysToExtract)
+            when {
+              map["fastboot.forceFastBoot"] == "yes" -> "default_boot"
+              map["fastboot.forceChosenSnapshotBoot"] == "yes" -> map["fastboot.chosenSnapshotFile"]
+              else -> null
+            }
+          }
         }
-      lastLoadedSnapshot = if (snapshotId == null || snapshotId in incompatibleSnapshots) null else snapshotId
+      lastLoadedSnapshot = if (snapshotId.isNullOrBlank() || snapshotId in incompatibleSnapshots) null else snapshotId
 
       startTime = System.currentTimeMillis()
       grpcCallLog.clear()
