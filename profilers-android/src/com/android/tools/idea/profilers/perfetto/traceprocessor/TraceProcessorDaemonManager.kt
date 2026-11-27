@@ -21,9 +21,11 @@ import com.android.tools.profilers.analytics.FeatureTracker
 import com.google.common.annotations.VisibleForTesting
 import com.google.common.base.Stopwatch
 import com.google.common.base.Ticker
+import com.google.common.util.concurrent.ThreadFactoryBuilder
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.diagnostic.Logger
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.lang.RuntimeException
 import java.util.concurrent.ExecutorService
@@ -35,16 +37,26 @@ import java.util.regex.Pattern
  * This is responsible to manage the lifetime of an instance of the TraceProcessorDaemon, spawning a new one if necessary and properly
  * shutting it down at the end of Studio execution.
  */
-class TraceProcessorDaemonManager(
-  private val ticker: Ticker,
-  private val executorService: ExecutorService = Executors.newSingleThreadExecutor(),
-) : Disposable {
+class TraceProcessorDaemonManager
+/**
+ * Takes ownership of [executorService] and shuts it down on [dispose].
+ */
+@VisibleForTesting
+constructor(private val ticker: Ticker, private val executorService: ExecutorService) : Disposable {
 
-  // All access paths to process should be synchronized.
-  private var process: Process? = null
+  constructor(
+    ticker: Ticker
+  ) : this(
+    ticker,
+    Executors.newCachedThreadPool(ThreadFactoryBuilder().setNameFormat("tpd-stdout-listener-%d").setDaemon(true).build()),
+  )
+
+  // Writes to process are synchronized; @Volatile allows lock-free reads in processIsRunning().
+  @Volatile private var process: Process? = null
   // Controls if we started the dispose process for this manager, to prevent new instances of daemon to be spawned.
   private var disposed = false
   // The port in which the daemon is listening to, available to the Client to build the channel.
+  @Volatile
   var daemonPort = 0
     private set
 
@@ -53,6 +65,8 @@ class TraceProcessorDaemonManager(
 
     // Timeout in milliseconds to wait for the TPD to start: 1 minute
     private val TPD_SPAWN_TIMEOUT = TimeUnit.MINUTES.toMillis(1)
+    // Timeout in milliseconds to wait for the TPD process to exit after destroyForcibly: 5 seconds
+    private val TPD_TERMINATION_TIMEOUT_MS = TimeUnit.SECONDS.toMillis(5)
     // TPD is hardcoded to output these strings on stdout:
     private val SERVER_STARTED = Pattern.compile("^Server listening on (?:127.0.0.1|localhost):(?<port>\\d+)\n*$")
     // TPD write the following message to stdout when it cannot find a port to bind.
@@ -67,24 +81,44 @@ class TraceProcessorDaemonManager(
     }
   }
 
-  @VisibleForTesting
   fun processIsRunning(): Boolean {
     return process?.isAlive ?: false
+  }
+
+  @VisibleForTesting
+  internal fun daemonProcessHandle(): ProcessHandle? {
+    return process?.toHandle()
   }
 
   @Synchronized
   fun makeSureDaemonIsRunning(tracker: FeatureTracker) {
     // Spawn a new one if either we don't have one running already or if the current one is not alive anymore.
     if (!processIsRunning() && !disposed) {
+      // Clean up any prior exited process handle (and still-attached descendants) before respawning.
+      process?.let {
+        terminateProcess(it)
+        process = null
+      }
       val spawnStopwatch = Stopwatch.createStarted(ticker)
       LOGGER.info("TPD Manager: Starting new instance of TPD")
       val newProcess =
         ProcessBuilder(getExecutablePath(), "--llvm_symbolizer_path", getLlvmSymbolizerPath()).redirectErrorStream(true).start()
-      val stdoutListener = TPDStdoutListener(BufferedReader(InputStreamReader(newProcess.inputStream)))
-      executorService.execute(stdoutListener)
+      val outputReader = BufferedReader(InputStreamReader(newProcess.inputStream))
+      val stdoutListener = TPDStdoutListener(outputReader)
+      var listenerSubmitted = false
+      try {
+        executorService.execute(stdoutListener)
+        listenerSubmitted = true
 
-      // wait until we receive the message that the daemon is listening and get the port
-      stdoutListener.waitForStatusChangeOrTerminated(TPD_SPAWN_TIMEOUT)
+        // wait until we receive the message that the daemon is listening and get the port
+        stdoutListener.waitForStatusChangeOrTerminated(TPD_SPAWN_TIMEOUT)
+      } catch (t: Throwable) {
+        terminateProcess(newProcess)
+        if (!listenerSubmitted) {
+          runCatching { outputReader.close() }
+        }
+        throw t
+      }
 
       spawnStopwatch.stop()
       val timeToSpawnMs = spawnStopwatch.elapsed(TimeUnit.MILLISECONDS)
@@ -98,7 +132,7 @@ class TraceProcessorDaemonManager(
         tracker.trackTraceProcessorDaemonSpawnAttempt(false, timeToSpawnMs)
         LOGGER.info("TPD Manager: Unable to start TPD instance.")
         // Make sure we clean up our instance to not leave a zombie process
-        newProcess?.destroyForcibly()?.waitFor()
+        terminateProcess(newProcess)
         throw RuntimeException("Unable to start TPD instance.")
       }
     }
@@ -121,6 +155,7 @@ class TraceProcessorDaemonManager(
   @VisibleForTesting
   class TPDStdoutListener(private val outputReader: BufferedReader) : Runnable {
     private val statusLock = Object()
+    @Volatile
     var status = DaemonStatus.STARTING
       private set(newStatus) {
         synchronized(statusLock) {
@@ -130,26 +165,36 @@ class TraceProcessorDaemonManager(
         }
       }
 
+    @Volatile
     var selectedPort = 0
       private set
 
     override fun run() {
-      while (true) {
-        val line = outputReader.readLine()
-        if (line == null) {
-          LOGGER.debug("TPD Manager: [TPD Log] EOF")
-          status = DaemonStatus.END_OF_STREAM
-          break
-        }
-        LOGGER.debug("TPD Manager: [TPD Log] $line")
+      try {
+        outputReader.use { reader ->
+          while (true) {
+            val line = reader.readLine()
+            if (line == null) {
+              LOGGER.debug("TPD Manager: [TPD Log] EOF")
+              status = DaemonStatus.END_OF_STREAM
+              break
+            }
+            LOGGER.debug("TPD Manager: [TPD Log] $line")
 
-        val serverOkMatcher = SERVER_STARTED.matcher(line)
-        if (serverOkMatcher.matches()) {
-          selectedPort = serverOkMatcher.group("port").toInt()
-          status = DaemonStatus.RUNNING
-        } else if (line.startsWith(SERVER_PORT_BIND_FAILED)) {
-          status = DaemonStatus.FAILED
-          break
+            val serverOkMatcher = SERVER_STARTED.matcher(line)
+            if (serverOkMatcher.matches()) {
+              selectedPort = serverOkMatcher.group("port").toInt()
+              status = DaemonStatus.RUNNING
+            } else if (line.startsWith(SERVER_PORT_BIND_FAILED)) {
+              status = DaemonStatus.FAILED
+              break
+            }
+          }
+        }
+      } catch (e: IOException) {
+        LOGGER.debug("TPD Manager: [TPD Log] stream closed (${e.message})")
+        if (!terminated()) {
+          status = DaemonStatus.END_OF_STREAM
         }
       }
     }
@@ -171,10 +216,32 @@ class TraceProcessorDaemonManager(
     private fun terminated() = status == DaemonStatus.END_OF_STREAM || status == DaemonStatus.FAILED
   }
 
+  private fun terminateProcess(target: Process) {
+    // Destroy any child processes (e.g., llvm-symbolizer) that may inherit stdout/stderr FDs.
+    target.descendants().forEach { it.destroyForcibly() }
+    target.destroyForcibly()
+    // Wait briefly for the OS to finish tearing down the process. If interrupted, destroyForcibly()
+    // has already signaled termination, so restore the interrupt flag and return promptly.
+    try {
+      if (!target.waitFor(TPD_TERMINATION_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+        LOGGER.warn("TPD Manager: Timed out waiting for TPD process to terminate.")
+      }
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
+    }
+  }
+
   @Synchronized
   override fun dispose() {
     disposed = true
-    // We waitFor after destroying the process in order to not leave a Zombie process in the system.
-    process?.destroyForcibly()?.waitFor()
+    val runningProcess = process
+    process = null
+    try {
+      if (runningProcess != null) {
+        terminateProcess(runningProcess)
+      }
+    } finally {
+      executorService.shutdown()
+    }
   }
 }

@@ -31,16 +31,57 @@ class TraceProcessorDaemonManagerTest {
 
   @Test
   fun `spawn and shutdown daemon`() {
-    val manager = TraceProcessorDaemonManager(fakeTicker)
-    assertThat(manager.processIsRunning()).isFalse()
+    val executor = Executors.newSingleThreadExecutor()
+    val manager = TraceProcessorDaemonManager(fakeTicker, executor)
+    var handle: ProcessHandle? = null
+    try {
+      assertThat(manager.processIsRunning()).isFalse()
 
-    manager.makeSureDaemonIsRunning(fakeFeatureTracker)
-    assertThat(manager.processIsRunning()).isTrue()
+      manager.makeSureDaemonIsRunning(fakeFeatureTracker)
+      assertThat(manager.processIsRunning()).isTrue()
+      handle = manager.daemonProcessHandle()
+      assertThat(handle).isNotNull()
+      assertThat(handle!!.isAlive).isTrue()
+    } finally {
+      manager.dispose()
+    }
 
-    manager.dispose()
     assertThat(manager.processIsRunning()).isFalse()
+    assertThat(handle!!.isAlive).isFalse()
+    assertThat(handle.descendants().anyMatch { it.isAlive }).isFalse()
+    assertThat(executor.isShutdown).isTrue()
+    assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue()
 
     assertThat(fakeFeatureTracker.traceProcessorManagerMetrics).containsExactly(Pair.of(true, 10L))
+  }
+
+  @Test
+  fun `dispose while interrupted does not throw and restores interrupt flag`() {
+    val executor = Executors.newSingleThreadExecutor()
+    val manager = TraceProcessorDaemonManager(fakeTicker, executor)
+    var handle: ProcessHandle? = null
+    try {
+      manager.makeSureDaemonIsRunning(fakeFeatureTracker)
+      assertThat(manager.processIsRunning()).isTrue()
+      handle = manager.daemonProcessHandle()
+      assertThat(handle).isNotNull()
+      assertThat(handle!!.isAlive).isTrue()
+
+      Thread.currentThread().interrupt()
+      manager.dispose()
+      assertThat(Thread.interrupted()).isTrue()
+    } finally {
+      Thread.interrupted()
+      manager.dispose()
+    }
+
+    // Interrupted dispose() returns right after destroyForcibly(), so wait briefly for OS exit.
+    handle!!.onExit().get(5, TimeUnit.SECONDS)
+    assertThat(manager.processIsRunning()).isFalse()
+    assertThat(handle.isAlive).isFalse()
+    assertThat(handle.descendants().anyMatch { it.isAlive }).isFalse()
+    assertThat(executor.isShutdown).isTrue()
+    assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue()
   }
 
   @Test

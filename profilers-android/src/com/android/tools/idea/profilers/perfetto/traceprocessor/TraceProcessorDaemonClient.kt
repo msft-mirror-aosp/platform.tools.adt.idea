@@ -43,7 +43,7 @@ class TraceProcessorDaemonClient(ticker: Ticker) : Disposable {
   private var cachedStub: TraceProcessorServiceGrpc.TraceProcessorServiceBlockingStub? = null
   private var stubForTesting: TraceProcessorServiceGrpc.TraceProcessorServiceBlockingStub? = null
   // Controls if we started the dispose process for this manager, to prevent new instances of daemon to be spawned.
-  private var disposed = false
+  @Volatile private var disposed = false
 
   init {
     Disposer.register(this, daemonManager)
@@ -53,39 +53,50 @@ class TraceProcessorDaemonClient(ticker: Ticker) : Disposable {
     private val LOGGER = Logger.getInstance(TraceProcessorDaemonClient::class.java)
   }
 
-  @Synchronized
   private fun getStub(tracker: FeatureTracker): TraceProcessorServiceGrpc.TraceProcessorServiceBlockingStub {
     // If we have a stub for testing, just return it.
     stubForTesting?.let {
       return it
     }
 
+    if (disposed) {
+      throw IllegalStateException("TraceProcessorDaemonClient has been disposed.")
+    }
+
     daemonManager.makeSureDaemonIsRunning(tracker)
-    val previousChannel = cachedChannel
-    // If we either don't have a channel created already of if it has been broken, we must create a new one.
-    if (
-      previousChannel == null || previousChannel.isShutdown || previousChannel.isTerminated || cachedChannelPort != daemonManager.daemonPort
-    ) {
-      // If we had a channel, let's make sure we shutdown it properly before creating a new one.
-      previousChannel?.shutdownNow()
 
-      // Lets set up the new channel now
-      cachedChannelPort = daemonManager.daemonPort
-      LOGGER.debug("TPD Client: building new channel to localhost:$cachedChannelPort")
-      cachedChannel =
-        NettyChannelBuilder.forAddress("localhost", cachedChannelPort)
-          .usePlaintext()
-          .maxInboundMessageSize(512 * 1024 * 1024) // 512 Mb
-          .build()
+    synchronized(this) {
+      // Disposer disposes child daemonManager before parent client.dispose(), so guard against
+      // building a new channel if daemonManager was already disposed.
+      if (disposed || !daemonManager.processIsRunning()) {
+        throw IllegalStateException("TraceProcessorDaemonClient has been disposed.")
+      }
+      val previousChannel = cachedChannel
+      // If we either don't have a channel created already of if it has been broken, we must create a new one.
+      if (
+        previousChannel == null || previousChannel.isShutdown || previousChannel.isTerminated || cachedChannelPort != daemonManager.daemonPort
+      ) {
+        // If we had a channel, let's make sure we shutdown it properly before creating a new one.
+        previousChannel?.shutdownNow()
+
+        // Lets set up the new channel now
+        cachedChannelPort = daemonManager.daemonPort
+        LOGGER.debug("TPD Client: building new channel to localhost:$cachedChannelPort")
+        cachedChannel =
+          NettyChannelBuilder.forAddress("localhost", cachedChannelPort)
+            .usePlaintext()
+            .maxInboundMessageSize(512 * 1024 * 1024) // 512 Mb
+            .build()
+      }
+
+      // If we still have no stub or if we changed our channel, we need to update out stub.
+      if (cachedStub == null || previousChannel != cachedChannel) {
+        LOGGER.debug("TPD Client: building new stub")
+        cachedStub = TraceProcessorServiceGrpc.newBlockingStub(cachedChannel)
+      }
+
+      return cachedStub!!
     }
-
-    // If we still have no stub or if we changed our channel, we need to update out stub.
-    if (cachedStub == null || previousChannel != cachedChannel) {
-      LOGGER.debug("TPD Client: building new stub")
-      cachedStub = TraceProcessorServiceGrpc.newBlockingStub(cachedChannel)
-    }
-
-    return cachedStub!!
   }
 
   fun loadTrace(
@@ -111,10 +122,22 @@ class TraceProcessorDaemonClient(ticker: Ticker) : Disposable {
         if (!disposed) {
           return TraceProcessorDaemonQueryResult(rpc(request))
         }
+        return TraceProcessorDaemonQueryResult(IllegalStateException("TraceProcessorDaemonClient has been disposed.", lastException))
+      } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        return TraceProcessorDaemonQueryResult(RuntimeException("Interrupted while contacting TPDaemon.", e))
       } catch (e: Exception) {
         LOGGER.debug("TPD Client: Attempt $i of RPC failed (`${e.message}`).")
         lastException = e
-        Thread.sleep(200)
+        if (disposed) {
+          break
+        }
+        try {
+          Thread.sleep(200)
+        } catch (ie: InterruptedException) {
+          Thread.currentThread().interrupt()
+          return TraceProcessorDaemonQueryResult(RuntimeException("Interrupted while contacting TPDaemon.", ie))
+        }
       }
     }
 
@@ -124,7 +147,11 @@ class TraceProcessorDaemonClient(ticker: Ticker) : Disposable {
 
   override fun dispose() {
     disposed = true
-    cachedChannel?.shutdownNow()
+    synchronized(this) {
+      cachedChannel?.shutdownNow()
+      cachedChannel = null
+      cachedStub = null
+    }
   }
 }
 
