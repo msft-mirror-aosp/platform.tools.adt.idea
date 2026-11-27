@@ -20,6 +20,7 @@ import com.android.tools.adtui.chart.hchart.HTreeChart;
 import com.android.tools.adtui.chart.statechart.StateChart;
 import com.android.tools.adtui.chart.statechart.StateChartColorProvider;
 import com.android.tools.adtui.common.EnumColors;
+import com.android.tools.adtui.model.AspectModel;
 import com.android.tools.adtui.model.AspectObserver;
 import com.android.tools.adtui.model.MultiSelectionModel;
 import com.android.tools.adtui.model.Range;
@@ -42,11 +43,13 @@ import com.android.tools.profilers.cpu.systemtrace.AndroidFrameTimelineEvent;
 import com.android.tools.profilers.cpu.systemtrace.CpuSystemTraceData;
 import com.android.tools.profilers.cpu.systemtrace.RenderSequence;
 import com.android.tools.profilers.cpu.systemtrace.SystemTraceCpuCapture;
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.util.ui.UIUtil;
 import java.awt.Color;
 import java.awt.Point;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -63,6 +66,7 @@ import org.jetbrains.annotations.Nullable;
  */
 public class CpuThreadTrackRenderer implements TrackRenderer<CpuThreadTrackModel> {
   @NotNull private final AspectObserver myObserver = new AspectObserver();
+  @NotNull private final List<AspectModel<?>> myObservedModels = new ArrayList<>();
   @NotNull private final StudioProfilersView myProfilersView;
   private final BooleanSupplier myVsyncEnabler;
 
@@ -71,9 +75,31 @@ public class CpuThreadTrackRenderer implements TrackRenderer<CpuThreadTrackModel
     myVsyncEnabler = vsyncEnabler;
   }
 
+  @VisibleForTesting
+  @NotNull
+  AspectObserver getObserver() {
+    return myObserver;
+  }
+
+  private <T extends Enum<T>> AspectModel.Dependency<T> observe(@NotNull AspectModel<T> model) {
+    myObservedModels.add(model);
+    return model.addDependency(myObserver);
+  }
+
+  private void detachListeners() {
+    for (AspectModel<?> model : myObservedModels) {
+      model.removeDependencies(myObserver);
+    }
+    myObservedModels.clear();
+  }
+
   @NotNull
   @Override
   public JComponent render(@NotNull TrackModel<CpuThreadTrackModel, ?> trackModel) {
+    // TrackGroup re-invokes render() on this same instance when the track is collapsed/expanded.
+    // Drop the previous render's listeners so its HTreeChart can be collected.
+    // Assumes one renderer instance per track.
+    detachListeners();
     HTreeChart<CaptureNode> traceEventChart = createHChart(trackModel.getDataModel().getCallChartModel(),
                                                            trackModel.getDataModel().getCapture().getRange(),
                                                            trackModel.isCollapsed());
@@ -81,7 +107,7 @@ public class CpuThreadTrackRenderer implements TrackRenderer<CpuThreadTrackModel
     traceEventChart.setDrawDebugInfo(
       myProfilersView.getStudioProfilers().getIdeServices().getFeatureConfig().isPerformanceMonitoringEnabled());
     MultiSelectionModel<CpuAnalyzable<?>> multiSelectionModel = trackModel.getDataModel().getMultiSelectionModel();
-    multiSelectionModel.addDependency(myObserver).onChange(MultiSelectionModel.Aspect.SELECTIONS_CHANGED, () -> {
+    observe(multiSelectionModel).onChange(MultiSelectionModel.Aspect.SELECTIONS_CHANGED, () -> {
       Object selection = multiSelectionModel.getActiveSelectionKey();
       if (selection == null) {
         // If no trace event is selected, reset all tracks' selection so they render the trace events in their default state.
@@ -242,7 +268,7 @@ public class CpuThreadTrackRenderer implements TrackRenderer<CpuThreadTrackModel
     if (node != null) {
       // Force the call chart to update when a filter is applied to the root node. By setting the root to the same node we're not changing
       // the tree model but just triggering a model-changed event.
-      node.getAspectModel().addDependency(myObserver).onChange(CaptureNode.Aspect.FILTER_APPLIED, () -> chart.setHTree(node));
+      observe(node.getAspectModel()).onChange(CaptureNode.Aspect.FILTER_APPLIED, () -> chart.setHTree(node));
     }
     return chart;
   }

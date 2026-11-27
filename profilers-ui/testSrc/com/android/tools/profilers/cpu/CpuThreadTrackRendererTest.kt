@@ -22,6 +22,7 @@ import com.android.tools.adtui.model.DefaultTimeline
 import com.android.tools.adtui.model.FakeTimer
 import com.android.tools.adtui.model.MultiSelectionModel
 import com.android.tools.adtui.model.Range
+import com.android.tools.adtui.model.filter.Filter
 import com.android.tools.adtui.model.trackgroup.TrackModel
 import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
 import com.android.tools.idea.transport.faketransport.FakeTransportService
@@ -151,5 +152,64 @@ class CpuThreadTrackRendererTest {
     val component = renderer.render(threadTrackModel)
     val callChart = TreeWalker(component).descendants().filterIsInstance<HTreeChart<*>>().first()
     assertThat(ideProfilerComponents.getCodeLocationSupplier(callChart)).isNotNull()
+  }
+
+  @Test
+  fun reRenderingRemovesPreviousObserverDependencies() {
+    val multiSelectionModel = MultiSelectionModel<CpuAnalyzable<*>>()
+    val captureNode = CaptureNode(StubCaptureNodeModel())
+    val mockCapture =
+      Mockito.mock(CpuCapture::class.java).apply {
+        whenever(range).thenReturn(Range())
+        whenever(type).thenReturn(TraceType.SIMPLEPERF)
+        whenever(getCaptureNode(1)).thenReturn(captureNode)
+      }
+    val threadTrackModel =
+      TrackModel.newBuilder(
+          CpuThreadTrackModel(mockCapture, CpuThreadInfo(1, "Thread-1"), DefaultTimeline(), multiSelectionModel, Utils::runOnUi),
+          ProfilerTrackRendererType.CPU_THREAD,
+          "Foo",
+        )
+        .setCollapsible(true)
+        .setCollapsed(false)
+        .build()
+    val renderer = CpuThreadTrackRenderer(profilersView) { false }
+
+    // Initial expanded render registers 2 dependencies: multiSelectionModel + captureNode filter.
+    val firstComponent = renderer.render(threadTrackModel)
+    val firstChart = TreeWalker(firstComponent).descendants().filterIsInstance<HTreeChart<*>>().first()
+    val firstHeight = firstChart.maximumHeight
+    assertThat(renderer.observer.dependencies).hasSize(2)
+
+    // Collapsing and re-rendering must detach both previous listeners and register only multiSelectionModel.
+    threadTrackModel.isCollapsed = true
+    val collapsedComponent = renderer.render(threadTrackModel)
+    val collapsedChart = TreeWalker(collapsedComponent).descendants().filterIsInstance<HTreeChart<*>>().first()
+    assertThat(renderer.observer.dependencies).hasSize(1)
+
+    // Firing FILTER_APPLIED while collapsed must not update the previously expanded chart.
+    val depth1Child = CaptureNode(StubCaptureNodeModel()).apply { setDepth(1) }
+    captureNode.addChild(depth1Child)
+    captureNode.applyFilter(Filter.EMPTY_FILTER)
+    assertThat(firstChart.maximumHeight).isEqualTo(firstHeight)
+
+    // Expanding again must not accumulate dependencies beyond 2.
+    threadTrackModel.isCollapsed = false
+    val expandedComponent = renderer.render(threadTrackModel)
+    val expandedChart = TreeWalker(expandedComponent).descendants().filterIsInstance<HTreeChart<*>>().first()
+    assertThat(renderer.observer.dependencies).hasSize(2)
+
+    // Verify selection updates only the latest chart, not the detached charts.
+    multiSelectionModel.setSelection(captureNode, setOf(CaptureNodeAnalysisModel(captureNode, mockCapture, Utils::runOnUi)))
+    assertThat(firstChart.selectedNode).isNull()
+    assertThat(collapsedChart.selectedNode).isNull()
+    assertThat(expandedChart.selectedNode).isSameAs(captureNode)
+
+    // Deepen the tree further, then fire FILTER_APPLIED: only the live chart should pick up the new depth.
+    val liveHeight = expandedChart.maximumHeight
+    depth1Child.addChild(CaptureNode(StubCaptureNodeModel()).apply { setDepth(2) })
+    captureNode.applyFilter(Filter.EMPTY_FILTER)
+    assertThat(expandedChart.maximumHeight).isGreaterThan(liveHeight)
+    assertThat(firstChart.maximumHeight).isEqualTo(firstHeight)
   }
 }
