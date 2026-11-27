@@ -50,6 +50,7 @@ import com.android.sdklib.IAndroidTarget;
 import com.android.sdklib.devices.Device;
 import com.android.tools.analytics.crash.CrashReporter;
 import com.android.tools.configurations.Configuration;
+import com.android.tools.configurations.Wallpaper;
 import com.android.tools.dom.ActivityAttributesSnapshot;
 import com.android.tools.idea.layoutlib.LayoutLibrary;
 import com.android.tools.idea.layoutlib.LayoutLibraryLoader;
@@ -728,7 +729,7 @@ public class RenderTask {
     params.setFlag(RenderParamsFlags.FLAG_KEY_ADAPTIVE_ICON_MASK_PATH, configuration.getAdaptiveShape().getPathDescription());
     params.setFlag(RenderParamsFlags.FLAG_KEY_USE_THEMED_ICON, configuration.getUseThemedIcon());
     params.setFlag(RenderParamsFlags.FLAG_KEY_FORCE_MONOCHROME_ICON, myForceMonochromeIcon);
-    params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, configuration.getWallpaperPath());
+    params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, getWallpaperColorName(configuration));
     params.setFlag(RenderParamsFlags.FLAG_KEY_USE_GESTURE_NAV, configuration.isGestureNav());
     params.setFlag(RenderParamsFlags.FLAG_KEY_EDGE_TO_EDGE, configuration.isEdgeToEdge());
     params.setFlag(RenderParamsFlags.FLAG_KEY_SHOW_CUTOUT, true);
@@ -1336,7 +1337,7 @@ public class RenderTask {
       params.setFlag(RenderParamsFlags.FLAG_KEY_ADAPTIVE_ICON_MASK_PATH, configuration.getAdaptiveShape().getPathDescription());
       params.setFlag(RenderParamsFlags.FLAG_KEY_USE_THEMED_ICON, configuration.getUseThemedIcon());
       params.setFlag(RenderParamsFlags.FLAG_KEY_FORCE_MONOCHROME_ICON, forceMonochromeIcon);
-      params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, configuration.getWallpaperPath());
+      params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, getWallpaperColorName(configuration));
 
       return myLayoutLib.renderDrawable(params);
     })
@@ -1493,7 +1494,7 @@ public class RenderTask {
     params.setAssetRepository(context.getModule().getAssetRepository());
     params.setFlag(RenderParamsFlags.FLAG_KEY_ADAPTIVE_ICON_MASK_PATH, configuration.getAdaptiveShape().getPathDescription());
     params.setFlag(RenderParamsFlags.FLAG_KEY_USE_THEMED_ICON, configuration.getUseThemedIcon());
-    params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, configuration.getWallpaperPath());
+    params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, getWallpaperColorName(configuration));
     @Nullable RenderModelManifest manifestInfo = context.getModule().getManifest();
     params.setRtlSupport(manifestInfo != null && manifestInfo.isRtlSupported());
 
@@ -1599,6 +1600,12 @@ public class RenderTask {
     });
     cleanupFuture.whenComplete((result, ex) -> disposeFuture.cancel(false));
     return cleanupFuture;
+  }
+
+  @Nullable
+  private static String getWallpaperColorName(@NotNull Configuration configuration) {
+    Wallpaper wallpaper = configuration.getWallpaper();
+    return wallpaper != null ? wallpaper.name() : null;
   }
 
   @TestOnly

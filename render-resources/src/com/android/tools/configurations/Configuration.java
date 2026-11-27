@@ -561,6 +561,14 @@ public class Configuration {
   }
 
   /**
+   * Returns the {@link Wallpaper} to use when rendering, or null for default system colors.
+   */
+  @Nullable
+  public Wallpaper getWallpaper() {
+    return mySystemUiPrefs.getWallpaper();
+  }
+
+  /**
    * Returns the wallpaper resource path to use when rendering
    */
   @Nullable
