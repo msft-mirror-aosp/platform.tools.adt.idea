@@ -82,6 +82,17 @@ public abstract class ChartDetailsView extends CaptureDetailsView {
   }
 
   @NotNull
+  protected abstract HTreeChart<CaptureNode> getChart();
+
+  @Override
+  public void requestContentFocus() {
+    HTreeChart<CaptureNode> chart = getChart();
+    if (chart.isShowing()) {
+      chart.requestFocusInWindow();
+    }
+  }
+
+  @NotNull
   protected HTreeChart<CaptureNode> createChart(@NotNull CaptureDetails.ChartDetails chartDetails,
                                                 @NotNull Range globalRange,
                                                 @NotNull Range range) {
@@ -212,6 +223,12 @@ public abstract class ChartDetailsView extends CaptureDetailsView {
     public void onReattached() { }
 
     @NotNull
+    @Override
+    protected HTreeChart<CaptureNode> getChart() {
+      return myChart;
+    }
+
+    @NotNull
     private JPanel createChartPanel() {
       Range selectionRange = myProfilersView.getStudioProfilers().getTimeline().getSelectionRange();
       Range captureRange = myCallChart.getCapture().getRange();
@@ -299,6 +316,12 @@ public abstract class ChartDetailsView extends CaptureDetailsView {
     @Override
     public void onReattached() {
       myFlameChart.onReattached();
+    }
+
+    @NotNull
+    @Override
+    protected HTreeChart<CaptureNode> getChart() {
+      return myChart;
     }
 
     @NotNull

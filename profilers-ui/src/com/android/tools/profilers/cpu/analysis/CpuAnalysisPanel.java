@@ -52,6 +52,7 @@ public class CpuAnalysisPanel extends AspectObserver {
   private final StudioProfilersView myProfilersView;
   private CpuAnalysisModel mySelectedModel;
   private ViewBinder<StudioProfilersView, CpuAnalysisTabModel, CpuAnalysisTab> myTabViewsBinder;
+  private boolean myIsUpdatingAnalysis;
 
   public CpuAnalysisPanel(@NotNull StudioProfilersView view, @NotNull CpuCaptureStage stage) {
     myStage = stage;
@@ -161,16 +162,21 @@ public class CpuAnalysisPanel extends AspectObserver {
    * We update and display the child tabs (eg "Summary", "Flame Chart").
    */
   private void onSelectAnalysis(@NotNull CpuAnalysisModel<?> model) {
-    mySelectedModel = model;
-    // Reset state.
-    myTabView.removeAll();
+    myIsUpdatingAnalysis = true;
+    try {
+      mySelectedModel = model;
+      // Reset state.
+      myTabView.removeAll();
 
-    // Create new child tabs. These tabs are things like "Flame Chart", "Top Down" etc...
-    model.getTabModels().forEach(
-      tabModel -> {
-        String typeName = tabModel.getTabType().getName();
-        myTabView.insertTab(typeName, null, new JPanel(), typeName, myTabView.getTabCount());
-      });
+      // Create new child tabs. These tabs are things like "Flame Chart", "Top Down" etc...
+      model.getTabModels().forEach(
+        tabModel -> {
+          String typeName = tabModel.getTabType().getName();
+          myTabView.insertTab(typeName, null, new JPanel(), typeName, myTabView.getTabCount());
+        });
+    } finally {
+      myIsUpdatingAnalysis = false;
+    }
     // Need to repaint panel instead of TabView because only repainting the TabView causes artifact's on the panel.
     myPanel.revalidate();
     myPanel.repaint();
@@ -208,12 +214,15 @@ public class CpuAnalysisPanel extends AspectObserver {
         myTabView.setComponentAt(myLastSelectedIndex, new JPanel());
       }
       if (newIndex >= 0 && newIndex < myTabView.getTabCount()) {
-        CpuAnalysisTab<?> cachedTab = myCachedTabs.get(mySelectedModel.getTabModelAt(newIndex));
-        if (cachedTab != null) {
-          cachedTab.onReattached();
-          myTabView.setComponentAt(newIndex, cachedTab);
+        CpuAnalysisTab<?> selectedTab = myCachedTabs.get(mySelectedModel.getTabModelAt(newIndex));
+        if (selectedTab != null) {
+          selectedTab.onReattached();
         } else {
-          myTabView.setComponentAt(newIndex, myTabViewsBinder.build(myProfilersView, mySelectedModel.getTabModelAt(newIndex)));
+          selectedTab = myTabViewsBinder.build(myProfilersView, mySelectedModel.getTabModelAt(newIndex));
+        }
+        myTabView.setComponentAt(newIndex, selectedTab);
+        if (!myIsUpdatingAnalysis) {
+          selectedTab.onSelected();
         }
       }
       myLastSelectedIndex = newIndex;

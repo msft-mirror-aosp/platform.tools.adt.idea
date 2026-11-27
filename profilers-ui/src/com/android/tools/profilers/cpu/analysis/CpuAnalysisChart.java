@@ -33,16 +33,21 @@ import com.android.tools.profilers.cpu.capturedetails.ChartDetailsView;
 import com.android.tools.profilers.cpu.capturedetails.TreeDetailsView;
 import com.google.common.annotations.VisibleForTesting;
 import com.intellij.ide.HelpTooltip;
+import com.intellij.ide.IdeEventQueue;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.ui.dsl.listCellRenderer.BuilderKt;
 import com.intellij.util.ui.JBUI;
 import icons.StudioIcons;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
+import java.awt.EventQueue;
+import java.awt.event.KeyEvent;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -51,6 +56,7 @@ import org.jetbrains.annotations.NotNull;
 public class CpuAnalysisChart extends CpuAnalysisTab<CpuAnalysisChartModel<?>> {
   private final JPanel myCaptureDetailsPanel = new JPanel(new BorderLayout());
   private CaptureDetailsView myActiveDetailsView;
+  private boolean myIsSelected;
 
   @NotNull
   private final FilterComponent myFilterComponent = buildFilterComponent();
@@ -163,12 +169,33 @@ public class CpuAnalysisChart extends CpuAnalysisTab<CpuAnalysisChartModel<?>> {
 
   @Override
   public void onRemoved() {
+    myIsSelected = false;
     myActiveDetailsView.onRemoved();
   }
 
   @Override
   public void onReattached() {
     myActiveDetailsView.onReattached();
+  }
+
+  @Override
+  public void onSelected() {
+    myIsSelected = true;
+    // Move focus to the chart after tab layout completes so WASD shortcuts work immediately, unless the
+    // tab was switched via keyboard navigation (so arrow keys can keep moving across tabs).
+    if (isKeyEventDispatching()) {
+      return;
+    }
+    SwingUtilities.invokeLater(() -> {
+      if (myIsSelected && isShowing()) {
+        myActiveDetailsView.requestContentFocus();
+      }
+    });
+  }
+
+  private static boolean isKeyEventDispatching() {
+    return EventQueue.getCurrentEvent() instanceof KeyEvent ||
+           (ApplicationManager.getApplication() != null && IdeEventQueue.getInstance().getTrueCurrentEvent() instanceof KeyEvent);
   }
 
   @VisibleForTesting

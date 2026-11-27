@@ -53,4 +53,9 @@ public abstract class CpuAnalysisTab<T extends CpuAnalysisTabModel> extends JCom
    * Restore everything cleaned up in `onRemoved` to prepare for re-attachment
    */
   abstract public void onReattached();
+
+  /**
+   * Called when this tab becomes the active selected tab in {@link CpuAnalysisPanel}.
+   */
+  public void onSelected() {}
 }

@@ -22,6 +22,9 @@ import com.android.tools.adtui.TreeWalker
 import com.android.tools.adtui.chart.hchart.HTreeChart
 import com.android.tools.adtui.chart.hchart.HTreeChartVerticalScrollBar
 import com.android.tools.adtui.model.FakeTimer
+import com.android.tools.adtui.model.filter.Filter
+import com.android.tools.adtui.swing.FakeKeyboardFocusManager
+import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
 import com.android.tools.idea.transport.faketransport.FakeTransportService
 import com.android.tools.profilers.FakeIdeProfilerComponents
@@ -36,12 +39,19 @@ import com.android.tools.profilers.memory.MainMemoryProfilerStage
 import com.android.tools.profilers.memory.MemoryCaptureObjectTestUtils
 import com.android.tools.profilers.selectItem
 import com.google.common.truth.Truth.assertThat
+import com.intellij.ide.IdeEventQueue
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.ui.components.JBTabbedPane
+import com.intellij.util.ui.UIUtil
+import java.awt.BorderLayout
+import java.awt.event.KeyEvent
 import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JPanel
+import javax.swing.JTextField
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -165,5 +175,61 @@ class MemoryVisualizationViewTest {
     assertThat(chart.mouseMotionListeners[0].javaClass.name).contains(HTreeChart::class.java.name)
     assertThat(chart.mouseMotionListeners[1].javaClass.name).contains(TooltipComponent::class.java.name)
     assertThat(chart.mouseMotionListeners[2]).isInstanceOf(MemoryVisualizationTooltipView::class.java)
+  }
+
+  @Test
+  fun focusesChartOnSelectionWithoutStealingFilterFocus() {
+    val focusManager = FakeKeyboardFocusManager(disposableRule.disposable)
+    val filterField = JTextField()
+    val root =
+      JPanel(BorderLayout()).apply {
+        add(filterField, BorderLayout.NORTH)
+        add(visualizationView.component, BorderLayout.CENTER)
+        setSize(400, 300)
+      }
+    FakeUi(root, disposableRule.disposable)
+
+    MemoryCaptureObjectTestUtils.createAndSelectHeapSet(stage)
+    visualizationView.onSelectionChanged(true)
+    UIUtil.dispatchAllInvocationEvents()
+
+    val chart = TreeWalker(visualizationView.component).descendants().filterIsInstance<HTreeChart<ClassifierSetHNode>>().first()
+    assertThat(focusManager.focusOwner).isSameAs(chart)
+
+    // Typing in the filter field rebuilds the chart but must not steal focus back from the filter field.
+    focusManager.focusOwner = filterField
+    stage.captureSelection.filterHandler.setFilter(Filter("foo"))
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat(focusManager.focusOwner).isSameAs(filterField)
+
+    // Deselecting before the deferred focus runs cancels the focus transfer.
+    visualizationView.onSelectionChanged(false)
+    visualizationView.onSelectionChanged(true)
+    visualizationView.onSelectionChanged(false)
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat(focusManager.focusOwner).isSameAs(filterField)
+  }
+
+  @Test
+  fun keyboardTabSwitchDoesNotStealFocusFromTabbedPane() {
+    val focusManager = FakeKeyboardFocusManager(disposableRule.disposable)
+    val tabbedPane =
+      JBTabbedPane().apply {
+        addTab("Table", JPanel())
+        addTab("Visualization", visualizationView.component)
+        addChangeListener { visualizationView.onSelectionChanged(selectedIndex == 1) }
+        setSize(400, 300)
+      }
+    val ui = FakeUi(tabbedPane, disposableRule.disposable)
+    ui.layout()
+    MemoryCaptureObjectTestUtils.createAndSelectHeapSet(stage)
+
+    focusManager.focusOwner = tabbedPane
+    val rightKey = KeyEvent(tabbedPane, KeyEvent.KEY_PRESSED, 0L, 0, KeyEvent.VK_RIGHT, KeyEvent.CHAR_UNDEFINED)
+    IdeEventQueue.getInstance().dispatchEvent(rightKey)
+    UIUtil.dispatchAllInvocationEvents()
+
+    assertThat(tabbedPane.selectedIndex).isEqualTo(1)
+    assertThat(focusManager.focusOwner).isSameAs(tabbedPane)
   }
 }
