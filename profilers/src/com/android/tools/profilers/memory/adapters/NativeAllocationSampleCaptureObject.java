@@ -56,8 +56,19 @@ public final class NativeAllocationSampleCaptureObject implements CaptureObject 
   private final IdeProfilerServices myIdeProfilerServices;
   private final String myProcessAbi;
 
-  boolean myIsLoadingError = false;
-  boolean myIsDoneLoading = false;
+  private enum LoadState {
+    IDLE,
+    PREPARING,
+    LOADING_TRACE,
+    LOADING_DATA,
+    LOADED,
+    FAILED,
+    UNLOADED
+  }
+
+  private final Object myStateLock = new Object();
+  private LoadState myLoadState = LoadState.IDLE;
+  private boolean myUnloadedDuringDataLoad = false;
   private final Trace.TraceInfo myInfo;
 
   @NotNull private final Supplier<File> myFileSupplier;
@@ -133,35 +144,132 @@ public final class NativeAllocationSampleCaptureObject implements CaptureObject 
     return myClassDb;
   }
 
+  /**
+   * Loads the native allocation trace into memory and releases the Trace Processor daemon once
+   * done. Each capture object is single-use: subsequent {@code load()} calls after completion or
+   * {@link #unload()} return {@code false}.
+   */
   @Override
   public boolean load(@Nullable Range queryRange, @Nullable Executor queryJoiner) {
-    File trace = myFileSupplier.get();
-    TraceProcessorService service = myIdeProfilerServices.getTraceProcessorService();
-    long traceId = myStartTimeNs;
-    if (!service.loadTrace(traceId, trace.getAbsoluteFile(), myIdeProfilerServices)) {
-      myIsLoadingError = true;
-      return false;
+    synchronized (myStateLock) {
+      if (myLoadState != LoadState.IDLE) {
+        return false;
+      }
+      if (Thread.currentThread().isInterrupted()) {
+        myLoadState = LoadState.FAILED;
+        return false;
+      }
+      myLoadState = LoadState.PREPARING;
     }
-    service.loadNativeMemoryData(traceId, myProcessAbi, myDefaultHeapSet, myIdeProfilerServices);
-    myIsDoneLoading = true;
-    return true;
+
+    long traceId = myStartTimeNs;
+    TraceProcessorService service = null;
+    boolean traceLoadAttempted = false;
+    try {
+      service = myIdeProfilerServices.getTraceProcessorService();
+      File trace = myFileSupplier.get();
+      if (trace == null || trace.getPath().isEmpty() || Thread.currentThread().isInterrupted()) {
+        markLoadFailedIfActive();
+        return false;
+      }
+      synchronized (myStateLock) {
+        if (myLoadState != LoadState.PREPARING) {
+          return false;
+        }
+        myLoadState = LoadState.LOADING_TRACE;
+        traceLoadAttempted = true;
+      }
+
+      if (!service.loadTrace(traceId, trace.getAbsoluteFile(), myIdeProfilerServices)) {
+        markLoadFailedIfActive();
+        return false;
+      }
+      synchronized (myStateLock) {
+        if (myLoadState != LoadState.LOADING_TRACE) {
+          return false;
+        }
+        if (Thread.currentThread().isInterrupted()) {
+          myLoadState = LoadState.FAILED;
+          return false;
+        }
+        myLoadState = LoadState.LOADING_DATA;
+      }
+
+      service.loadNativeMemoryData(traceId, myProcessAbi, myDefaultHeapSet, myIdeProfilerServices);
+      synchronized (myStateLock) {
+        if (myLoadState != LoadState.LOADING_DATA) {
+          return false;
+        }
+        myLoadState = LoadState.LOADED;
+        return true;
+      }
+    }
+    catch (RuntimeException e) {
+      if (markLoadFailedIfActive() == LoadState.UNLOADED) {
+        return false;
+      }
+      throw e;
+    }
+    finally {
+      boolean shouldUnloadTrace;
+      synchronized (myStateLock) {
+        if (isActiveLoadState(myLoadState)) {
+          myLoadState = LoadState.FAILED;
+        }
+        // Unload if loadTrace() was attempted, unless unload() already ran during LOADING_DATA
+        // (after loadTrace() registered traceId and unload() already called unloadTrace()),
+        // skipping a redundant unloadTrace() in that case.
+        shouldUnloadTrace = traceLoadAttempted && service != null && !myUnloadedDuringDataLoad;
+      }
+      if (shouldUnloadTrace) {
+        // All native allocation data is eagerly copied into myDefaultHeapSet above, so the
+        // daemon is no longer needed once loading finishes (or fails).
+        service.unloadTrace(traceId);
+      }
+    }
+  }
+
+  private static boolean isActiveLoadState(LoadState state) {
+    return state == LoadState.PREPARING || state == LoadState.LOADING_TRACE || state == LoadState.LOADING_DATA;
+  }
+
+  private LoadState markLoadFailedIfActive() {
+    synchronized (myStateLock) {
+      LoadState previous = myLoadState;
+      if (isActiveLoadState(previous)) {
+        myLoadState = LoadState.FAILED;
+      }
+      return previous;
+    }
   }
 
   @Override
   public boolean isDoneLoading() {
-    return myIsDoneLoading || myIsLoadingError;
+    synchronized (myStateLock) {
+      return myLoadState == LoadState.LOADED || myLoadState == LoadState.FAILED;
+    }
   }
 
   @Override
   public boolean isError() {
-    return myIsLoadingError;
+    synchronized (myStateLock) {
+      return myLoadState == LoadState.FAILED;
+    }
   }
 
   @Override
   public void unload() {
-    myIsLoadingError = false;
-    myIsDoneLoading = false;
-    myIdeProfilerServices.getTraceProcessorService().unloadTrace(myStartTimeNs);
+    boolean shouldUnloadTrace;
+    synchronized (myStateLock) {
+      shouldUnloadTrace = (myLoadState == LoadState.LOADING_TRACE || myLoadState == LoadState.LOADING_DATA);
+      if (myLoadState == LoadState.LOADING_DATA) {
+        myUnloadedDuringDataLoad = true;
+      }
+      myLoadState = LoadState.UNLOADED;
+    }
+    if (shouldUnloadTrace) {
+      myIdeProfilerServices.getTraceProcessorService().unloadTrace(myStartTimeNs);
+    }
   }
 
   @Override
