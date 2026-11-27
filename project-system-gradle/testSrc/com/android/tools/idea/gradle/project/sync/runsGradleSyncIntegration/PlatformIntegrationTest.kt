@@ -24,9 +24,11 @@ import com.android.tools.idea.gradle.project.sync.GradleSyncState
 import com.android.tools.idea.gradle.project.sync.TestExceptionModel
 import com.android.tools.idea.gradle.project.sync.TestGradleModel
 import com.android.tools.idea.gradle.project.sync.TestParameterizedGradleModel
+import com.android.tools.idea.gradle.project.sync.idea.isResilientSyncEnabled
 import com.android.tools.idea.gradle.project.sync.snapshots.PreparedTestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProjectDefinition.Companion.prepareTestProject
+import com.android.tools.idea.gradle.util.GradleVersions
 import com.android.tools.idea.projectsystem.PROJECT_SYSTEM_SYNC_TOPIC
 import com.android.tools.idea.projectsystem.ProjectSystemSyncManager
 import com.android.tools.idea.projectsystem.ProjectSystemSyncManager.SyncResult
@@ -214,28 +216,46 @@ class PlatformIntegrationTest {
     val simpleApplication = projectRule.prepareTestProject(TestProject.SIMPLE_APPLICATION, "project")
     simpleApplication.root.resolve("settings.gradle").writeText("***BAD FILE***")
 
-    val log = simpleApplication.openProjectWithEventLogging { project ->
-      expect.that(project.getProjectSystem().getSyncManager().getLastSyncResult()).isEqualTo(SyncResult.FAILURE)
-    }
+    val syncOutput = StringBuffer()
+    var isResilientSync = false
+    val log =
+      simpleApplication.openProjectWithEventLogging(outputHandler = { syncOutput.append(it) }) { project ->
+        expect.that(project.getProjectSystem().getSyncManager().getLastSyncResult()).isEqualTo(SyncResult.FAILURE)
+        isResilientSync = isResilientSyncEnabled(GradleVersions.getInstance().getGradleVersion(project))
+      }
 
-    expect
-      .that(log)
-      .startsWith(
-        """
-        |started(.)
-        |failed(.):
-        """
-          .trimMargin()
-      )
-    expect.that(log).contains("***BAD FILE***")
-    expect
-      .that(log)
-      .endsWith(
-        """
-        |ended: FAILURE
-        """
-          .trimMargin()
-      )
+    if (isResilientSync) {
+      expect
+        .that(log)
+        .isEqualTo(
+          """
+          |started(.)
+          |failed(.): Gradle sync completed with errors
+          |ended: FAILURE
+          """
+            .trimMargin()
+        )
+      expect.that(syncOutput.toString()).contains("***BAD FILE***")
+    } else {
+      expect
+        .that(log)
+        .startsWith(
+          """
+          |started(.)
+          |failed(.):
+          """
+            .trimMargin()
+        )
+      expect.that(log).contains("***BAD FILE***")
+      expect
+        .that(log)
+        .endsWith(
+          """
+          |ended: FAILURE
+          """
+            .trimMargin()
+        )
+    }
   }
 
   @Test

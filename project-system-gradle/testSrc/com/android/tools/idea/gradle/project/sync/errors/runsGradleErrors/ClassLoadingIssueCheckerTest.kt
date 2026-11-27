@@ -115,6 +115,8 @@ class ClassLoadingIssueCheckerTest : AbstractIssueCheckerIntegrationTest() {
         }
         """
           .trimIndent(),
+      // Plugin apply failure happens during Gradle configuration, so resilient sync streams it as a BuildIssueEvent.
+      expectStreamedInResilientSync = true,
     )
   }
 
@@ -156,6 +158,7 @@ class ClassLoadingIssueCheckerTest : AbstractIssueCheckerIntegrationTest() {
         }
         """
           .trimIndent(),
+      expectStreamedInResilientSync = true,
     )
   }
 
@@ -199,6 +202,7 @@ class ClassLoadingIssueCheckerTest : AbstractIssueCheckerIntegrationTest() {
         }
         """
           .trimIndent(),
+      expectStreamedInResilientSync = true,
     )
   }
 

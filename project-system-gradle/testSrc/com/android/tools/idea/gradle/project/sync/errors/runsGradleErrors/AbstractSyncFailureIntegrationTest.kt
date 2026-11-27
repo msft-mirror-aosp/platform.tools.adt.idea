@@ -15,9 +15,11 @@
  */
 package com.android.tools.idea.gradle.project.sync.errors.runsGradleErrors
 
+import com.android.SdkConstants.GRADLE_LATEST_VERSION
 import com.android.testutils.VirtualTimeScheduler
 import com.android.tools.analytics.TestUsageTracker
 import com.android.tools.analytics.UsageTracker
+import com.android.tools.idea.gradle.project.sync.idea.isResilientSyncEnabled as isStudioResilientSyncEnabled
 import com.android.tools.idea.gradle.project.sync.snapshots.PreparedTestProject
 import com.android.tools.idea.projectsystem.ProjectSystemSyncManager
 import com.android.tools.idea.projectsystem.getProjectSystem
@@ -38,6 +40,7 @@ import com.intellij.util.containers.ContainerUtil
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.gradle.util.GradleVersion
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -126,3 +129,23 @@ fun GradleFailureDetails.toTestString(): String = buildString {
   }
   append("}")
 }
+
+// Tests in this package default to GRADLE_LATEST_VERSION; pass it explicitly so the Gradle version gate is enforced.
+val isResilientSyncEnabled: Boolean
+  get() = isStudioResilientSyncEnabled(GradleVersion.version(GRADLE_LATEST_VERSION))
+
+/**
+ * Expected [GradleFailureDetails] string when resilient sync streams Gradle configuration/model-fetch failures as
+ * `GradleModelFetchFailure`s and IntelliJ ends sync with `ExternalSystemPartialResolutionException` (instead of throwing the raw Gradle
+ * exception chain) so partial project data can still be applied.
+ */
+val RESILIENT_SYNC_FAILURE_DETAILS: String =
+  """
+  failure {
+    error {
+      exception: com.intellij.openapi.externalSystem.service.internal.ExternalSystemPartialResolutionException
+        at: [0]org.jetbrains.plugins.gradle.service.project.GradleProjectResolver#resolveProjectInfo
+    }
+  }
+  """
+    .trimIndent()

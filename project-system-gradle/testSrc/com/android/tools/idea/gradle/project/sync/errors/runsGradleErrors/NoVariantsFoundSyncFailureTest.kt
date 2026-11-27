@@ -46,23 +46,37 @@ class NoVariantsFoundSyncFailureTest : AbstractSyncFailureIntegrationTest() {
         .trimIndent()
     )
 
+    val isResilientSync = isResilientSyncEnabled
+    val expectedPrefix =
+      "No variants found for ':app'. Check ${buildFile.absolutePath} to ensure at least one variant exists and address any sync warnings and errors."
+
     runSyncAndCheckGeneralFailure(
       preparedProject = preparedProject,
       verifySyncViewEvents = { _, buildEvents ->
-        // Make sure no additional error build events are generated
-        expect.that(buildEvents.filterIsInstance<MessageEvent>()).isEmpty()
-        expect.that(buildEvents.filterIsInstance<BuildIssueEvent>()).isEmpty()
-        // This Failure is reported to SyncView via finish event failure result failures.
-        buildEvents.filterIsInstance<FinishBuildEvent>().single().let { finishBuildEvent ->
-          (finishBuildEvent.result as FailureResult).failures.let { failures ->
-            expect.that(failures).hasSize(1)
-            failures.firstOrNull()?.let {
-              expect.that(BuildConsoleUtils.getMessageTitle(it.message!!)).isEqualTo("No variants found for ':app'")
-              expect
-                .that(it.message)
-                .startsWith(
-                  "No variants found for ':app'. Check ${buildFile.absolutePath} to ensure at least one variant exists and address any sync warnings and errors."
-                )
+        if (isResilientSync) {
+          // Resilient sync streams NO_VARIANTS_FOUND per project instead of aborting the whole build via IdeAndroidSyncError,
+          // and NoVariantsFoundIssueChecker turns it into a streamed BuildIssueEvent (so FinishBuildEvent has no failures).
+          expect.that(buildEvents.filterIsInstance<MessageEvent>().filterNot { it is BuildIssueEvent }).isEmpty()
+          buildEvents.filterIsInstance<BuildIssueEvent>().let { issues ->
+            expect.that(issues).hasSize(1)
+            issues.firstOrNull()?.issue?.let {
+              expect.that(it.title).isEqualTo("No variants found for ':app'")
+              expect.that(it.description).startsWith(expectedPrefix)
+            }
+          }
+          expect.that(buildEvents.finishEventFailures()).isEmpty()
+        } else {
+          // Non-resilient sync throws AndroidSyncException on the IDE side, which AndroidGradleProjectResolver converts
+          // into a plain ExternalSystemException attached to FinishBuildEvent rather than a BuildIssueEvent.
+          expect.that(buildEvents.filterIsInstance<MessageEvent>()).isEmpty()
+          expect.that(buildEvents.filterIsInstance<BuildIssueEvent>()).isEmpty()
+          buildEvents.filterIsInstance<FinishBuildEvent>().single().let { finishBuildEvent ->
+            (finishBuildEvent.result as FailureResult).failures.let { failures ->
+              expect.that(failures).hasSize(1)
+              failures.firstOrNull()?.let {
+                expect.that(BuildConsoleUtils.getMessageTitle(it.message!!)).isEqualTo("No variants found for ':app'")
+                expect.that(it.message).startsWith(expectedPrefix)
+              }
             }
           }
         }
@@ -85,8 +99,13 @@ class NoVariantsFoundSyncFailureTest : AbstractSyncFailureIntegrationTest() {
             """
               .trimIndent()
           )
-        Truth.assertThat(it.gradleFailureDetails.toTestString())
-          .isEqualTo(
+        val expectedFailureDetails =
+          if (isResilientSync) {
+            // Resilient sync streams the failure and throws IntelliJ's ExternalSystemPartialResolutionException
+            // so partial models for healthy siblings are still applied, instead of throwing AndroidSyncException.
+            RESILIENT_SYNC_FAILURE_DETAILS
+          } else {
+            // Non-resilient sync aborts via root IdeAndroidSyncError -> AndroidSyncException.
             """
             failure {
               error {
@@ -96,7 +115,8 @@ class NoVariantsFoundSyncFailureTest : AbstractSyncFailureIntegrationTest() {
             }
             """
               .trimIndent()
-          )
+          }
+        Truth.assertThat(it.gradleFailureDetails.toTestString()).isEqualTo(expectedFailureDetails)
       },
     )
   }

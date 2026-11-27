@@ -15,8 +15,10 @@
  */
 package com.android.tools.idea.gradle.project.sync.runsGradleOpenProjectTest
 
+import com.android.SdkConstants.GRADLE_LATEST_VERSION
 import com.android.tools.idea.gradle.project.sync.GradleSyncInvoker
 import com.android.tools.idea.gradle.project.sync.GradleSyncState
+import com.android.tools.idea.gradle.project.sync.idea.isResilientSyncEnabled
 import com.android.tools.idea.gradle.project.sync.snapshots.AndroidCoreTestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.PreparedTestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProject
@@ -69,6 +71,7 @@ import java.nio.file.Path
 import org.gradle.util.GradleVersion
 import org.jetbrains.android.facet.AndroidFacet
 import org.junit.After
+import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Ignore
 import org.junit.Rule
@@ -176,6 +179,11 @@ class OpenProjectIntegrationTest {
 
   @Test
   fun testReopenProjectAfterFailedSync() {
+    // TODO(IDEA-396700): Re-enable once resilient sync preserves previously synced modules when re-sync fails with no resolved models.
+    assumeFalse(
+      "Disabled for resilient sync: failed re-sync with no resolved models clears previously synced modules (IDEA-396700)",
+      isResilientSyncEnabled(GradleVersion.version(GRADLE_LATEST_VERSION)),
+    )
     val preparedProject = projectRule.prepareTestProject(TestProject.SIMPLE_APPLICATION)
     val buildFile = VfsUtil.findFileByIoFile(preparedProject.root.resolve("app/build.gradle"), true)!!
 

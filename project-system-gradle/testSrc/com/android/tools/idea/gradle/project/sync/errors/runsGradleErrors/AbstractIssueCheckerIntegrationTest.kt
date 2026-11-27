@@ -35,6 +35,7 @@ abstract class AbstractIssueCheckerIntegrationTest : AbstractSyncFailureIntegrat
     expectedFailureReported: AndroidStudioEvent.GradleSyncFailure,
     expectedPhasesReported: String?,
     expectedFailureDetailsString: String?,
+    expectStreamedInResilientSync: Boolean = false,
   ) =
     runSyncAndCheckBuildIssuesFailure(
       preparedProject = preparedProject,
@@ -48,6 +49,7 @@ abstract class AbstractIssueCheckerIntegrationTest : AbstractSyncFailureIntegrat
       expectedFailuresReported = listOf(expectedFailureReported),
       expectedPhasesReported = expectedPhasesReported,
       expectedFailureDetailsString = expectedFailureDetailsString,
+      expectStreamedInResilientSync = expectStreamedInResilientSync,
     )
 
   protected fun runSyncAndCheckBuildIssuesFailure(
@@ -57,22 +59,40 @@ abstract class AbstractIssueCheckerIntegrationTest : AbstractSyncFailureIntegrat
     expectedFailuresReported: List<AndroidStudioEvent.GradleSyncFailure>,
     expectedPhasesReported: String?,
     expectedFailureDetailsString: String?,
+    expectStreamedInResilientSync: Boolean = false,
   ) {
+    val expectStreamed = isResilientSyncEnabled && expectStreamedInResilientSync
     runSyncAndCheckGeneralFailure(
       preparedProject = preparedProject,
       overrideGradleJdkPath = overrideGradleJdkPath,
       verifySyncViewEvents = { project, buildEvents ->
-        // Make sure no additional error build events are generated
-        expect.that(buildEvents.filterIsInstance<MessageEvent>()).isEmpty()
-        expect.that(buildEvents.filterIsInstance<BuildIssueEvent>()).isEmpty()
-        // This Failure is reported to SyncView via finish event failure result failures.
-        buildEvents.filterIsInstance<FinishBuildEvent>().single().let { finishBuildEvent ->
-          (finishBuildEvent.result as FailureResult).failures.let { failures ->
-            val failureIssues: List<BuildIssue?> = failures.map { it.error as BuildIssueException }.distinct().flatMap { it.buildIssues }
-            if (failureIssues.isEmpty()) {
-              expect.fail("%s not found in %s", BuildIssueException::class.java.name, FinishBuildEvent::class.java.name)
-            } else {
-              verifyBuildIssues(project, failureIssues)
+        if (expectStreamed) {
+          // In resilient sync, failures during Gradle configuration/model fetch are streamed immediately as
+          // BuildIssueEvents (after running GradleIssueCheckers) instead of being attached to FinishBuildEvent
+          // via BuildIssueException. BuildIssueEvent extends MessageEvent, so verify no non-issue MessageEvents
+          // and no FinishBuildEvent failures were emitted.
+          expect.that(buildEvents.filterIsInstance<MessageEvent>().filterNot { it is BuildIssueEvent }).isEmpty()
+          expect.that(buildEvents.finishEventFailures()).isEmpty()
+          val streamedIssues: List<BuildIssue?> = buildEvents.filterIsInstance<BuildIssueEvent>().map { it.issue }
+          if (streamedIssues.isEmpty()) {
+            expect.fail("%s not found in build events", BuildIssueEvent::class.java.name)
+          } else {
+            verifyBuildIssues(project, streamedIssues)
+          }
+        } else {
+          // Non-resilient sync (as well as failures occurring before Gradle model fetch or via IDE-side
+          // AndroidSyncException) delivers BuildIssues via FinishBuildEvent's BuildIssueException.
+          expect.that(buildEvents.filterIsInstance<MessageEvent>()).isEmpty()
+          expect.that(buildEvents.filterIsInstance<BuildIssueEvent>()).isEmpty()
+          // This Failure is reported to SyncView via finish event failure result failures.
+          buildEvents.filterIsInstance<FinishBuildEvent>().single().let { finishBuildEvent ->
+            (finishBuildEvent.result as FailureResult).failures.let { failures ->
+              val failureIssues: List<BuildIssue?> = failures.map { it.error as BuildIssueException }.distinct().flatMap { it.buildIssues }
+              if (failureIssues.isEmpty()) {
+                expect.fail("%s not found in %s", BuildIssueException::class.java.name, FinishBuildEvent::class.java.name)
+              } else {
+                verifyBuildIssues(project, failureIssues)
+              }
             }
           }
         }
@@ -81,8 +101,12 @@ abstract class AbstractIssueCheckerIntegrationTest : AbstractSyncFailureIntegrat
         expect.that(it.gradleFailureDetails.detectedGradleSyncFailuresList).isEqualTo(expectedFailuresReported)
         expect.that(it.buildOutputWindowStats.buildErrorMessagesList).isEmpty()
         if (expectedPhasesReported != null) expect.that(it.gradleSyncStats.printPhases()).isEqualTo(expectedPhasesReported)
-        if (expectedFailureDetailsString != null)
-          Truth.assertThat(it.gradleFailureDetails.toTestString()).isEqualTo(expectedFailureDetailsString)
+        if (expectedFailureDetailsString != null) {
+          // When resilient sync streams the failure, GradleProjectResolver completes with
+          // ExternalSystemPartialResolutionException instead of the underlying Gradle exception chain.
+          val expectedDetails = if (expectStreamed) RESILIENT_SYNC_FAILURE_DETAILS else expectedFailureDetailsString
+          Truth.assertThat(it.gradleFailureDetails.toTestString()).isEqualTo(expectedDetails)
+        }
       },
     )
   }

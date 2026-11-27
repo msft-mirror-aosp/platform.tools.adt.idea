@@ -59,8 +59,12 @@ class KtsBuildFileCompilationBrokenTest : AbstractSyncFailureIntegrationTest() {
             """
               .trimIndent()
           )
-        Truth.assertThat(it.gradleFailureDetails.toTestString())
-          .isEqualTo(
+        val expectedFailureDetails =
+          if (isResilientSyncEnabled) {
+            // Resilient sync streams Kotlin DSL compilation failures and ends with ExternalSystemPartialResolutionException
+            // instead of throwing the raw BuildActionFailureException chain.
+            RESILIENT_SYNC_FAILURE_DETAILS
+          } else {
             """
             failure {
               error {
@@ -76,7 +80,8 @@ class KtsBuildFileCompilationBrokenTest : AbstractSyncFailureIntegrationTest() {
             }
             """
               .trimIndent()
-          )
+          }
+        Truth.assertThat(it.gradleFailureDetails.toTestString()).isEqualTo(expectedFailureDetails)
       },
     )
 
