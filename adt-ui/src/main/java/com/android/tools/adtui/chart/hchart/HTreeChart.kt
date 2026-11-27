@@ -22,6 +22,7 @@ import com.android.tools.adtui.model.HNode
 import com.android.tools.adtui.model.Range
 import com.google.common.annotations.VisibleForTesting
 import com.intellij.ide.ui.UISettings
+import com.intellij.openapi.client.ClientSystemInfo
 import com.intellij.util.ui.ImageUtil
 import com.intellij.util.ui.UIUtil
 import java.awt.AlphaComposite
@@ -415,9 +416,9 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
             val rightDelta = (xRange.max - cursorRange) / ZOOM_FACTOR * e.wheelRotation
             xRange.set(max(globalXRange.min, xRange.min - leftDelta), min(globalXRange.max, xRange.max + rightDelta))
           } else if (isHorizontal) {
-            shiftXRange(e.preciseWheelRotation * MOUSE_WHEEL_SCROLL_FACTOR)
+            shiftXRange(wheelScrollDeltaPx(e))
           } else {
-            val deltaY = e.preciseWheelRotation * MOUSE_WHEEL_SCROLL_FACTOR
+            val deltaY = wheelScrollDeltaPx(e)
             shiftYRange(if (orientation == Orientation.TOP_DOWN) deltaY else -deltaY)
           }
         }
@@ -511,6 +512,18 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
 
     @VisibleForTesting const val HEIGHT_PADDING = 15
     private const val MOUSE_WHEEL_SCROLL_FACTOR = 8
+    private const val NON_MAC_WHEEL_SCROLL_FACTOR = 10
+
+    @VisibleForTesting
+    internal fun wheelScrollDeltaPx(e: MouseWheelEvent, isMac: Boolean = ClientSystemInfo.isMac()): Double {
+      return if (isMac) {
+        e.preciseWheelRotation * MOUSE_WHEEL_SCROLL_FACTOR
+      } else {
+        // On non-macOS platforms, multiply by scrollAmount (typically 3 for discrete wheels) matching JBScrollBar.
+        val scrollAmount = if (e.scrollType == MouseWheelEvent.WHEEL_UNIT_SCROLL) max(1, e.scrollAmount) else 1
+        e.preciseWheelRotation * scrollAmount * NON_MAC_WHEEL_SCROLL_FACTOR
+      }
+    }
     // private operator fun Rectangle2D.contains(p: Point) = p.getX() in minX..maxX && p.getY() in
     // minY .. maxY
   }

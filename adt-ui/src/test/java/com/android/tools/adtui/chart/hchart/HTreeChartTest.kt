@@ -24,9 +24,11 @@ import java.awt.Color
 import java.awt.Dimension
 import java.awt.Font
 import java.awt.FontMetrics
+import java.awt.event.InputEvent.SHIFT_DOWN_MASK
 import java.awt.event.KeyEvent.VK_CONTROL
 import java.awt.event.KeyEvent.VK_META
 import java.awt.event.KeyEvent.VK_SHIFT
+import java.awt.event.MouseWheelEvent
 import java.awt.geom.Rectangle2D
 import kotlin.math.max
 import org.junit.Before
@@ -339,22 +341,24 @@ class HTreeChartTest {
   fun testChartMouseWheelScrollUp() {
     assertThat(myChart.yRange.min).isWithin(EPSILON).of(10.0)
     assertThat(myChart.yRange.max).isWithin(EPSILON).of(10.0)
+    val step = if (isMac) 8.0 else 10.0
 
     myUi.mouse.wheel(25, 25, 1)
 
-    assertThat(myChart.yRange.min).isWithin(EPSILON).of(2.0)
-    assertThat(myChart.yRange.max).isWithin(EPSILON).of(2.0)
+    assertThat(myChart.yRange.min).isWithin(EPSILON).of(10.0 - step)
+    assertThat(myChart.yRange.max).isWithin(EPSILON).of(10.0 - step)
   }
 
   @Test
   fun testChartMouseWheelScrollDown() {
     assertThat(myChart.yRange.min).isWithin(EPSILON).of(10.0)
     assertThat(myChart.yRange.max).isWithin(EPSILON).of(10.0)
+    val step = if (isMac) 8.0 else 10.0
 
     myUi.mouse.wheel(25, 25, -1)
 
-    assertThat(myChart.yRange.min).isWithin(EPSILON).of(18.0)
-    assertThat(myChart.yRange.max).isWithin(EPSILON).of(18.0)
+    assertThat(myChart.yRange.min).isWithin(EPSILON).of(10.0 + step)
+    assertThat(myChart.yRange.max).isWithin(EPSILON).of(10.0 + step)
   }
 
   @Test
@@ -362,14 +366,15 @@ class HTreeChartTest {
     // Zoom in by 2X. Only zoomed-in chart supports horizontal panning.
     myRange.set(10.0, 60.0)
     myUi.keyboard.press(VK_SHIFT) // Shift+wheel == horizontal wheel
+    val step = if (isMac) 4.0 else 5.0
 
     myUi.mouse.wheel(25, 25, 1)
-    assertThat(myRange.min).isWithin(EPSILON).of(14.0)
-    assertThat(myRange.max).isWithin(EPSILON).of(64.0)
+    assertThat(myRange.min).isWithin(EPSILON).of(10.0 + step)
+    assertThat(myRange.max).isWithin(EPSILON).of(60.0 + step)
 
     myUi.mouse.wheel(25, 25, -2)
-    assertThat(myRange.min).isWithin(EPSILON).of(6.0)
-    assertThat(myRange.max).isWithin(EPSILON).of(56.0)
+    assertThat(myRange.min).isWithin(EPSILON).of(10.0 - step)
+    assertThat(myRange.max).isWithin(EPSILON).of(60.0 - step)
 
     assertThat(myChart.yRange.min).isWithin(EPSILON).of(10.0)
     assertThat(myChart.yRange.max).isWithin(EPSILON).of(10.0)
@@ -384,6 +389,65 @@ class HTreeChartTest {
 
     assertThat(myRange.min).isWithin(EPSILON).of(0.0)
     assertThat(myRange.max).isWithin(EPSILON).of(100.0)
+  }
+
+  private fun wheelEvent(
+    modifiers: Int = 0,
+    scrollType: Int = MouseWheelEvent.WHEEL_UNIT_SCROLL,
+    scrollAmount: Int = 3,
+    wheelRotation: Int = 1,
+    preciseWheelRotation: Double = 1.0,
+  ) =
+    MouseWheelEvent(
+      myChart,
+      MouseWheelEvent.MOUSE_WHEEL,
+      0L,
+      modifiers,
+      25,
+      25,
+      0,
+      0,
+      0,
+      false,
+      scrollType,
+      scrollAmount,
+      wheelRotation,
+      preciseWheelRotation,
+    )
+
+  @Test
+  fun testChartMouseWheelScalingByPlatform() {
+    myRange.set(10.0, 60.0)
+    val unitEvent = wheelEvent(modifiers = SHIFT_DOWN_MASK, scrollAmount = 3, wheelRotation = 1, preciseWheelRotation = 1.0)
+    assertThat(HTreeChart.wheelScrollDeltaPx(unitEvent, isMac = false)).isWithin(EPSILON).of(30.0)
+    assertThat(HTreeChart.wheelScrollDeltaPx(unitEvent, isMac = true)).isWithin(EPSILON).of(8.0)
+
+    // Fractional preciseWheelRotation (e.g. smooth touchpad with wheelRotation == 0) is preserved.
+    val fractionalEvent = wheelEvent(modifiers = SHIFT_DOWN_MASK, scrollAmount = 1, wheelRotation = 0, preciseWheelRotation = 0.25)
+    assertThat(HTreeChart.wheelScrollDeltaPx(fractionalEvent, isMac = false)).isWithin(EPSILON).of(2.5)
+    assertThat(HTreeChart.wheelScrollDeltaPx(fractionalEvent, isMac = true)).isWithin(EPSILON).of(2.0)
+
+    // scrollAmount is ignored when scrollType is not WHEEL_UNIT_SCROLL.
+    val blockEvent = wheelEvent(modifiers = SHIFT_DOWN_MASK, scrollType = MouseWheelEvent.WHEEL_BLOCK_SCROLL, scrollAmount = 3)
+    assertThat(HTreeChart.wheelScrollDeltaPx(blockEvent, isMac = false)).isWithin(EPSILON).of(10.0)
+
+    // Horizontal pan scales by platform without scrolling vertically.
+    myChart.dispatchEvent(unitEvent)
+    val expectedXShift = if (isMac) 4.0 else 15.0
+    assertThat(myRange.min).isWithin(EPSILON).of(10.0 + expectedXShift)
+    assertThat(myRange.max).isWithin(EPSILON).of(60.0 + expectedXShift)
+    assertThat(myChart.yRange.min).isWithin(EPSILON).of(10.0)
+    assertThat(myChart.yRange.max).isWithin(EPSILON).of(10.0)
+
+    // Vertical scroll uses the same platform scaling without panning horizontally.
+    myChart.size = Dimension(100, 20)
+    myChart.yRange.set(0.0, 0.0)
+    myChart.dispatchEvent(wheelEvent(scrollAmount = 3, wheelRotation = -1, preciseWheelRotation = -1.0))
+    val expectedYShift = if (isMac) 8.0 else 30.0
+    assertThat(myChart.yRange.min).isWithin(EPSILON).of(expectedYShift)
+    assertThat(myChart.yRange.max).isWithin(EPSILON).of(expectedYShift)
+    assertThat(myRange.min).isWithin(EPSILON).of(10.0 + expectedXShift)
+    assertThat(myRange.max).isWithin(EPSILON).of(60.0 + expectedXShift)
   }
 
   @Test
