@@ -23,6 +23,7 @@ import com.android.tools.idea.gradle.util.AndroidStudioPreferences
 import com.android.tools.idea.project.AndroidNotification
 import com.android.tools.idea.project.AndroidProjectInfo
 import com.android.tools.idea.sdk.IdeSdks
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
@@ -108,6 +109,10 @@ private suspend fun checkForInvalidGradleJvmConfigurationAndAttemptToRecover(pro
       GradleSyncExecutor.attemptToLinkGradleProject(project)
       GradleSettings.getInstance(project).linkedProjectsSettings.distinctBy { it.externalProjectPath }
     }
+
+  // Linking above is kept for untrusted (safe mode) projects so that granting trust later refreshes the linked project, but the
+  // project-supplied Gradle JDK must not be validated or recovered, since probing it may execute the configured java binary.
+  if (!TrustedProjects.isProjectTrusted(project)) return
 
   linkedProjectsSettings.forEach {
     GradleJdkValidationManager.getInstance(project).validateProjectGradleJvmPath(project, it)?.let { gradleJdkException ->

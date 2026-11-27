@@ -25,6 +25,7 @@ import com.android.tools.idea.gradle.project.sync.jdk.exceptions.InvalidUseProje
 import com.android.tools.idea.gradle.project.sync.jdk.exceptions.base.GradleJdkException
 import com.android.tools.idea.sdk.IdeSdks
 import com.android.tools.idea.sdk.IdeSdks.JDK_LOCATION_ENV_VARIABLE_NAME
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.externalSystem.service.execution.ExternalSystemJdkException
 import com.intellij.openapi.externalSystem.service.execution.ExternalSystemJdkUtil
 import com.intellij.openapi.project.Project
@@ -60,6 +61,7 @@ class GradleJdkValidationManager private constructor() {
   }
 
   suspend fun validateProjectGradleJvmPath(project: Project, gradleProjectSettings: GradleProjectSettings): GradleJdkException? {
+    if (!TrustedProjects.isProjectTrusted(project)) return null
     // Avoid Gradle JDK configuration validation for projects using Daemon JVM criteria since this will take precedence
     // delegating to Gradle the responsibility to locate matching toolchain locally or download one
     if (GradleDaemonJvmHelper.isProjectUsingDaemonJvmCriteria(gradleProjectSettings)) return null

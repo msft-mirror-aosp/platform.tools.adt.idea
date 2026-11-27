@@ -16,6 +16,7 @@
 package com.android.tools.idea.gradle.project
 
 import com.android.tools.idea.sdk.Jdks
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.util.application
@@ -39,6 +40,7 @@ class AndroidStudioGradleInstallationManager : GradleInstallationManager() {
     ReplaceWith("resolveGradleJvmPath"),
   )
   override fun getGradleJvmPath(project: Project, linkedProjectPath: String): String? {
+    if (isUntrusted(project)) return null
     return super.getGradleJvmPath(project, linkedProjectPath)
   }
 
@@ -48,6 +50,7 @@ class AndroidStudioGradleInstallationManager : GradleInstallationManager() {
   }
 
   suspend fun resolveGradleJvmVersion(project: Project, projectSettings: GradleProjectSettings): JavaVersion? {
+    if (isUntrusted(project)) return null
     return if (GradleDaemonJvmHelper.isProjectUsingDaemonJvmCriteria(projectSettings)) {
       val gradleJvmCriteria = GradleDaemonJvmPropertiesFile.getProperties(projectSettings.externalProjectPath.asPath())
       gradleJvmCriteria.version?.value?.toIntOrNull()?.let { feature -> JavaVersion.compose(feature = feature) }
@@ -56,4 +59,11 @@ class AndroidStudioGradleInstallationManager : GradleInstallationManager() {
       Jdks.getInstance().getVersion(jdkPath)?.maxLanguageLevel?.toJavaVersion()
     }
   }
+
+  /**
+   * The Gradle JVM is resolved from project-authored files (e.g. `#GRADLE_LOCAL_JAVA_HOME` reads `.gradle/config.properties`, Daemon JVM
+   * criteria read `gradle/gradle-daemon-jvm.properties`), and resolving a JDK path may run `<java.home>/bin/java -version`. Never do so for
+   * an untrusted (safe mode) project.
+   */
+  private fun isUntrusted(project: Project): Boolean = !project.isDefault && !TrustedProjects.isProjectTrusted(project)
 }
