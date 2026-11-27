@@ -141,6 +141,7 @@ npw.watchface.template=COMPLETE:2025
 npw.xr.template=COMPLETE:2025
 phased.sync.disable.bridge.data.service=COMPLETE:2026
 phased.sync.enabled=COMPLETE:2026
+phased.sync.resilient.model.fetch.enabled=COMPLETE:2026
 play.publishing.play.publishing.build.menu.action=COMPLETE:2026
 playpolicyinsights.play.policy.insights=COMPLETE:2025
 preview.essentials.mode=PREVIEW
