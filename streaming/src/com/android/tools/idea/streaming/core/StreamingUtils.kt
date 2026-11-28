@@ -38,6 +38,7 @@ import com.intellij.openapi.util.NlsContexts
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.ToolWindowType
+import com.intellij.openapi.wm.impl.InternalDecorator
 import com.intellij.ui.ComponentUtil
 import com.intellij.ui.components.JBLoadingPanel
 import com.intellij.ui.dsl.builder.HyperlinkEventAction
@@ -400,6 +401,9 @@ private fun isOwnedBy(window: Window, potentialOwner: Window): Boolean {
 internal fun Container.anyVisibleChildContains(x: Int, y: Int): Boolean = components.any { it.isVisible && it.contains(x - it.x, y - it.y) }
 
 internal inline fun <reified T : Any> Component.findAncestor(): T? = ComponentUtil.getStrictParentOfType(T::class.java, this)
+
+internal val Component.containingDecorator: InternalDecorator?
+  get() = findAncestor<InternalDecorator>()
 
 internal fun createCircle(center: Point, radius: Int): Ellipse2D {
   val diameter = radius * 2.0

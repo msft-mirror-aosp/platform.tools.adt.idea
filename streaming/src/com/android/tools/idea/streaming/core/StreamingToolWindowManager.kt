@@ -22,21 +22,11 @@ import com.android.sdklib.SdkVersionInfo
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceProvisioner
 import com.android.sdklib.deviceprovisioner.DeviceState
-import com.android.sdklib.deviceprovisioner.DeviceTemplate
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.EmulatorType
-import com.android.sdklib.deviceprovisioner.ReservationState
 import com.android.sdklib.deviceprovisioner.mapStateNotNull
-import com.android.sdklib.internal.avd.AvdInfo
-import com.android.sdklib.internal.avd.BootMode
-import com.android.sdklib.internal.avd.ColdBoot
-import com.android.tools.idea.adb.wireless.PairDevicesUsingWiFiAction
-import com.android.tools.idea.avdmanager.AvdManagerConnection
-import com.android.tools.idea.avdmanager.RunningAvdTracker
-import com.android.tools.idea.concurrency.createChildScope
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
-import com.android.tools.idea.deviceprovisioner.launchCatchingDeviceActionException
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.run.DeviceHeadsUpListener
 import com.android.tools.idea.streaming.DeviceMirroringSettings
@@ -52,7 +42,6 @@ import com.android.tools.idea.streaming.core.StreamingDeviceId.PhysicalDeviceId
 import com.android.tools.idea.streaming.device.DeviceClient
 import com.android.tools.idea.streaming.device.DeviceConfiguration
 import com.android.tools.idea.streaming.device.DeviceToolWindowPanel
-import com.android.tools.idea.streaming.device.composeDeviceName
 import com.android.tools.idea.streaming.device.dialogs.MirroringConfirmationDialog
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionState
@@ -61,48 +50,29 @@ import com.android.tools.idea.streaming.emulator.EmulatorId
 import com.android.tools.idea.streaming.emulator.EmulatorNotificationDispatcher
 import com.android.tools.idea.streaming.emulator.EmulatorToolWindowPanel
 import com.android.tools.idea.streaming.emulator.RunningEmulatorCatalog
-import com.android.tools.idea.streaming.emulator.displayNameWithApi
 import com.android.utils.FlightRecorder
 import com.android.utils.TraceUtils.currentTime
 import com.android.utils.TraceUtils.simpleId
 import com.android.utils.throwIfCancellation
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
-import com.intellij.icons.AllIcons
-import com.intellij.ide.IdeEventQueue
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.actionSystem.ActionButtonComponent
-import com.intellij.openapi.actionSystem.ActionGroup
-import com.intellij.openapi.actionSystem.ActionManager
-import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUpdateThread
-import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.DataSink
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.KeepPopupOnPerform
-import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
-import com.intellij.openapi.actionSystem.PlatformDataKeys
-import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ToggleAction
-import com.intellij.openapi.actionSystem.impl.PresentationFactory
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.DumbAware
-import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Splitter
-import com.intellij.openapi.ui.ex.MessagesEx.showErrorDialog
-import com.intellij.openapi.ui.popup.JBPopupFactory
-import com.intellij.openapi.ui.popup.JBPopupFactory.ActionSelectionAid
-import com.intellij.openapi.ui.popup.ListPopupStep
-import com.intellij.openapi.ui.popup.PopupStep
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.text.StringUtil
@@ -120,7 +90,6 @@ import com.intellij.openapi.wm.impl.InternalDecorator
 import com.intellij.openapi.wm.impl.content.ToolWindowContentUi
 import com.intellij.toolWindow.InternalDecoratorImpl
 import com.intellij.ui.BadgeIconSupplier
-import com.intellij.ui.JBColor
 import com.intellij.ui.content.Content
 import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.content.ContentManager
@@ -128,23 +97,17 @@ import com.intellij.ui.content.ContentManagerEvent
 import com.intellij.ui.content.ContentManagerEvent.ContentOperation
 import com.intellij.ui.content.ContentManagerListener
 import com.intellij.ui.content.impl.ContentImpl.PROP_CONTENT_MANAGER
-import com.intellij.ui.popup.ActionPopupOptions
-import com.intellij.ui.popup.PopupFactoryImpl
-import com.intellij.ui.popup.WizardPopup
-import com.intellij.ui.popup.list.ListPopupImpl
 import com.intellij.util.Alarm
 import com.intellij.util.IncorrectOperationException
 import com.intellij.util.concurrency.AppExecutorUtil.createBoundedApplicationPoolExecutor
 import com.intellij.util.containers.ContainerUtil
 import icons.StudioIcons
-import java.awt.Component
 import java.awt.Dimension
 import java.awt.EventQueue
 import java.awt.event.ContainerEvent
 import java.awt.event.ContainerListener
 import java.awt.event.HierarchyEvent
 import java.awt.event.KeyEvent
-import java.awt.event.MouseEvent
 import java.beans.PropertyChangeListener
 import java.nio.file.Path
 import java.util.function.Supplier
@@ -155,16 +118,12 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.future.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.jetbrains.annotations.TestOnly
 import org.jetbrains.annotations.VisibleForTesting
 
@@ -181,7 +140,6 @@ private val CONTENT_DEVICE_ID_KEY = Key.create<StreamingDeviceId>("StreamingDevi
 private val ATTENTION_REQUEST_EXPIRATION = 30.seconds
 private val REMOTE_DEVICE_REQUEST_EXPIRATION = 60.seconds
 private val AUTO_RECONNECTION_TIMEOUT = 5.seconds // Auto reconnection timeout is just long enough to reconnect after adb kill-server.
-private val EMULATOR_TERMINATION_TIMEOUT = 20.seconds
 
 @VisibleForTesting internal val INACTIVE_ICON = StudioIcons.Shell.ToolWindows.EMULATOR
 @VisibleForTesting internal val LIVE_ICON = BadgeIconSupplier(INACTIVE_ICON).liveIndicatorIcon
@@ -192,7 +150,7 @@ private val EMULATOR_TERMINATION_TIMEOUT = 20.seconds
  */
 @UiThread
 internal class StreamingToolWindowManager @AnyThread constructor(private val toolWindow: ToolWindowEx) :
-  RunningEmulatorCatalog.Listener, DeviceClientRegistry.Listener, DumbAware, Disposable {
+  RunningEmulatorCatalog.Listener, DeviceClientRegistry.Listener, AddDeviceAction.Host, DumbAware, Disposable {
 
   private val project
     @AnyThread get() = toolWindow.project
@@ -446,9 +404,9 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     if (!initialized) {
       initialized = true
 
-      val newTabAction = NewTabAction()
-      newTabAction.registerCustomShortcutSet(KeyEvent.VK_T, KeyEvent.CTRL_DOWN_MASK or KeyEvent.SHIFT_DOWN_MASK, toolWindow.component)
-      toolWindow.setTabActions(newTabAction)
+      val addDeviceAction = AddDeviceAction(toolWindow, toolWindowScope, this)
+      addDeviceAction.registerCustomShortcutSet(KeyEvent.VK_T, KeyEvent.CTRL_DOWN_MASK or KeyEvent.SHIFT_DOWN_MASK, toolWindow.component)
+      toolWindow.setTabActions(addDeviceAction)
 
       val actionGroup = DefaultActionGroup()
       actionGroup.addAction(ToolbarPlacementActionGroup())
@@ -975,7 +933,11 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     }
   }
 
-  private fun activateMirroring(deviceDescription: DeviceDescription, contentManager: ContentManager? = null) {
+  override fun getDevicesExcludedFromMirroring(): Collection<DeviceDescription> = devicesExcludedFromMirroring.values
+
+  override fun hasContentForAvd(avdFolder: Path): Boolean = findContentByAvdFolder(avdFolder) != null
+
+  override fun activateMirroring(deviceDescription: DeviceDescription, contentManager: ContentManager?) {
     val serialNumber = deviceDescription.serialNumber
     if (serialNumber !in deviceClients) {
       startMirroringIfConfirmed(
@@ -985,6 +947,24 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
         ActivationLevel.ACTIVATE_TAB,
         contentManager,
       )
+    }
+  }
+
+  @AnyThread
+  override fun onAvdStarting(avdId: String, avdFolder: Path, contentManager: ContentManager?) {
+    if (contentManager != null) {
+      recentAvdStartRequesters.put(avdId, contentManager)
+      alarm.addRequest(recentAvdStartRequesters::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMilliseconds)
+    }
+    // Delay the onEmulatorHeadsUp call slightly to make it more likely that the emulator will
+    // have registered itself by the time of the call.
+    alarm.addRequest({ onEmulatorHeadsUp(avdFolder, ActivationLevel.ACTIVATE_TAB) }, 200)
+  }
+
+  override fun onRemoteDeviceStarting(device: DeviceHandle, contentManager: ContentManager?) {
+    if (contentManager != null) {
+      recentRemoteDeviceRequesters.put(device, contentManager)
+      alarm.addRequest(recentRemoteDeviceRequesters::cleanUp, REMOTE_DEVICE_REQUEST_EXPIRATION.inWholeMilliseconds)
     }
   }
 
@@ -1150,142 +1130,6 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
       updateMirroringHandlesFlow()
     }
     return clientWithHandle
-  }
-
-  private fun showDeviceActionPopup(anchorComponent: Component?, dataContext: DataContext) {
-    val actionGroup = createDeviceActions()
-    val place = ActionPlaces.getActionGroupPopupPlace(ActionPlaces.TOOLWINDOW_TOOLBAR_BAR)
-
-    val popupFactory = JBPopupFactory.getInstance()
-    val popup =
-      if (popupFactory is PopupFactoryImpl) {
-        DeviceActionGroupPopup(actionGroup, dataContext, place)
-      } else {
-        popupFactory.createActionGroupPopup(
-          null,
-          actionGroup,
-          dataContext,
-          ActionSelectionAid.SPEEDSEARCH,
-          true,
-          null,
-          -1,
-          null,
-          place,
-        )
-      }
-
-    if (anchorComponent == null) {
-      popup.showInFocusCenter()
-    } else {
-      popup.showUnderneathOf(anchorComponent)
-    }
-    // Clear initial selection.
-    (popup as? ListPopupImpl)?.list?.clearSelection()
-  }
-
-  private class DeviceActionGroupPopup(
-    actionGroup: ActionGroup,
-    dataContext: DataContext,
-    actionPlace: String,
-  ) :
-    PopupFactoryImpl.ActionGroupPopup(
-      null,
-      null,
-      actionGroup,
-      dataContext,
-      actionPlace,
-      PresentationFactory(),
-      ActionPopupOptions.showDisabled(),
-      null,
-    ) {
-
-    init {
-      list.selectionModel.addListSelectionListener { event ->
-        if (!event.valueIsAdjusting) {
-          disposeChildren()
-        }
-      }
-    }
-
-    override fun createPopup(parent: WizardPopup?, step: PopupStep<*>?, parentValue: Any?): WizardPopup {
-      if (step is ListPopupStep<*>) {
-        return object : ListPopupImpl(project, parent, step, parentValue) {
-          init {
-            // Don't flip to the left edge of the parent popup on screen-edge intersection.
-            setAlignByParentBounds(false)
-          }
-
-          override fun show(owner: Component, aScreenX: Int, aScreenY: Int, considerForcedXY: Boolean) {
-            // Anchor at the click point (if opened via mouse) or flush with the parent's right edge,
-            // bypassing WaylandUtilKt.moveToFitChildPopupX()'s left-flip.
-            val mouseEvent =
-              (IdeEventQueue.getInstance().trueCurrentEvent as? MouseEvent)?.takeIf {
-                it.id == MouseEvent.MOUSE_RELEASED && it.source === this@DeviceActionGroupPopup.list
-              }
-            val x = mouseEvent?.locationOnScreen?.x ?: (owner.locationOnScreen.x + owner.width - STEP_X_PADDING)
-            val y = mouseEvent?.locationOnScreen?.y ?: aScreenY
-            super.show(owner, x, y, considerForcedXY)
-            if (mouseEvent != null) {
-              // Clear initial selection so a double-click on the submenu button doesn't immediately trigger Cold Boot.
-              list.clearSelection()
-            }
-          }
-        }
-      }
-      return super.createPopup(parent, step, parentValue)
-    }
-  }
-
-  private fun createDeviceActions(): DefaultActionGroup {
-    return DefaultActionGroup().apply {
-      val deviceDescriptions = devicesExcludedFromMirroring.values.toTypedArray().sorted()
-      if (deviceDescriptions.isNotEmpty()) {
-        add(Separator("Connected Devices"))
-        for (deviceDescription in deviceDescriptions) {
-          add(StartDeviceMirroringAction(deviceDescription))
-        }
-        add(Separator.getInstance())
-      }
-
-      val reservedRemoteDevices = deviceProvisioner.reservedAndStartableDevices()
-      if (reservedRemoteDevices.isNotEmpty()) {
-        add(Separator("Reserved Remote Devices"))
-        for (device in reservedRemoteDevices) {
-          add(StartRemoteDeviceAction(device))
-        }
-        add(Separator.getInstance())
-      }
-
-      val remoteDevices = deviceProvisioner.reservableDevices()
-      if (remoteDevices.isNotEmpty()) {
-        add(Separator("Remote Devices"))
-        for (template in remoteDevices) {
-          add(ReserveRemoteDeviceAction(template))
-        }
-        add(Separator.getInstance())
-      }
-
-      val avds = getStartableVirtualDevices().sortedWith(compareBy({ it.displayName }, { it.androidVersion }))
-      if (avds.isNotEmpty()) {
-        add(Separator("Virtual Devices"))
-        for (avd in avds) {
-          add(StartAvdAction(avd))
-        }
-        add(Separator.getInstance())
-      }
-
-      add(ActionManager.getInstance().getAction(PairDevicesUsingWiFiAction.ID))
-    }
-  }
-
-  private fun getStartableVirtualDevices(): List<AvdInfo> {
-    val avds = AvdManagerConnection.getDefaultAvdManagerConnection().getCachedAvds()
-    val runningAvdFolders = RunningAvdTracker.getInstance().runningAvds.filter { !it.value.isShuttingDown }.keys
-    return avds.filter {
-      it.dataFolderPath !in runningAvdFolders &&
-        findContentByAvdFolder(it.dataFolderPath) == null &&
-        (StudioFlags.AI_GLASSES_DEVICE_SUPPORT_ENABLED.get() || !it.isAiGlassesDevice)
-    }
   }
 
   @AnyThread
@@ -1562,123 +1406,6 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
 
   private data class DeviceClientWithHandle(val client: DeviceClient, val handle: DeviceHandle)
 
-  private inner class NewTabAction : DumbAwareAction("Add Device", "Show a new device", AllIcons.General.Add), DumbAware {
-
-    override fun actionPerformed(event: AnActionEvent) {
-      val component = event.getData(PlatformCoreDataKeys.CONTEXT_COMPONENT)
-      val actionComponent = if (component is ActionButtonComponent) component else event.findComponentForAction(this)
-      val dataContext = event.dataContext
-      showDeviceActionPopup(actionComponent, dataContext)
-    }
-
-    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
-  }
-
-  private inner class StartDeviceMirroringAction(private val device: DeviceDescription) :
-    DumbAwareAction(device.htmlDisplayName, null, device.config.deviceProperties.icon) {
-
-    override fun actionPerformed(event: AnActionEvent) {
-      activateMirroring(device, event.contentManager)
-    }
-
-    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
-  }
-
-  private inner class StartRemoteDeviceAction(private val device: DeviceHandle) :
-    DumbAwareAction(device.sourceTemplate?.properties?.composeDeviceName(), null, device.sourceTemplate?.properties?.icon) {
-
-    override fun actionPerformed(event: AnActionEvent) {
-      val contentManager = event.contentManager
-      if (contentManager != null) {
-        recentRemoteDeviceRequesters.put(device, contentManager)
-        alarm.addRequest(recentRemoteDeviceRequesters::cleanUp, REMOTE_DEVICE_REQUEST_EXPIRATION.inWholeMilliseconds)
-      }
-      device.scope.launch { device.activationAction?.activate() }
-    }
-
-    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
-  }
-
-  private inner class ReserveRemoteDeviceAction(private val template: DeviceTemplate) :
-    DumbAwareAction(template.properties.composeDeviceName(), null, template.properties.icon) {
-    override fun actionPerformed(e: AnActionEvent) {
-      val childScope = toolWindowScope.createChildScope(true)
-      template.launchCatchingDeviceActionException(childScope) { activationAction.activate() }
-    }
-
-    override fun getActionUpdateThread() = ActionUpdateThread.BGT
-  }
-
-  private fun startAvd(
-    avd: AvdInfo,
-    project: Project,
-    contentManager: ContentManager?,
-    bootMode: BootMode = BootMode.fromProperties(avd.properties),
-  ) {
-    toolWindowScope.launch(Dispatchers.IO) {
-      try {
-        val runningAvd = RunningAvdTracker.getInstance().runningAvds[avd.dataFolderPath]
-        if (runningAvd != null) {
-          if (runningAvd.isShuttingDown) {
-            try {
-              withTimeout(EMULATOR_TERMINATION_TIMEOUT) { runningAvd.processHandle.onExit().await() }
-            } catch (_: TimeoutCancellationException) {
-              throw RuntimeException("${avd.displayName} is shutting down but hasn't terminated yet")
-            }
-          } else {
-            throw RuntimeException("${avd.displayName} is already running")
-          }
-        }
-        if (contentManager != null) {
-          recentAvdStartRequesters.put(avd.id, contentManager)
-          alarm.addRequest(recentAvdStartRequesters::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMilliseconds)
-        }
-        val avdManager = AvdManagerConnection.getDefaultAvdManagerConnection()
-        // Delay the onEmulatorHeadsUp call slightly to make it more likely that the emulator will
-        // have registered itself by the time of the call.
-        alarm.addRequest({ onEmulatorHeadsUp(avd.dataFolderPath, ActivationLevel.ACTIVATE_TAB) }, 200)
-        avdManager.startAvdAndCancelOnUserCancellation(project, avd, forceLaunchInToolWindow = true, bootMode = bootMode)
-      } catch (e: Exception) {
-        e.throwIfCancellation()
-        val avdName = avd.displayName
-        val message = e.message?.let { if (it.contains(avdName)) it else "Unable to launch $avdName - $it" } ?: "Unable to launch $avdName"
-        withContext(Dispatchers.EDT) { showErrorDialog(toolWindow.component, message) }
-      }
-    }
-  }
-
-  private inner class StartAvdAction(private val avd: AvdInfo) : ActionGroup(avd.displayNameWithApi, null, avd.icon), DumbAware {
-
-    private val children: Array<AnAction> = arrayOf(ColdBootAvdAction(avd))
-
-    init {
-      templatePresentation.isPopupGroup = true
-      templatePresentation.isPerformGroup = true
-    }
-
-    override fun update(event: AnActionEvent) {
-      event.presentation.isPopupGroup = true
-      event.presentation.isPerformGroup = true
-    }
-
-    override fun actionPerformed(event: AnActionEvent) {
-      startAvd(avd, project, event.contentManager)
-    }
-
-    override fun getChildren(event: AnActionEvent?): Array<AnAction> = children
-
-    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
-  }
-
-  private inner class ColdBootAvdAction(private val avd: AvdInfo) : DumbAwareAction(ColdBoot.text) {
-
-    override fun actionPerformed(event: AnActionEvent) {
-      startAvd(avd, project, event.contentManager, ColdBoot)
-    }
-
-    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
-  }
-
   private inner class MirroringActivator(private val device: DeviceDescription) : MirroringHandle {
 
     override val mirroringState: MirroringState
@@ -1706,24 +1433,6 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
       return "MirroringDeactivator for $serialNumber"
     }
   }
-
-  private class DeviceDescription(
-    val deviceName: String,
-    val serialNumber: String,
-    val handle: DeviceHandle,
-    val config: DeviceConfiguration,
-  ) : Comparable<DeviceDescription> {
-
-    val htmlDisplayName: String
-      get() {
-        return "<html>${deviceName.htmlEscaped()} ${"(${serialNumber.htmlEscaped()})".htmlColored(JBColor.GRAY)}</html>"
-      }
-
-    override fun compareTo(other: DeviceDescription): Int {
-      val c = deviceName.compareTo(other.deviceName)
-      return if (c != 0) c else serialNumber.compareTo(other.serialNumber)
-    }
-  }
 }
 
 private val logger = Logger.getInstance(StreamingToolWindowManager::class.java)
@@ -1738,18 +1447,6 @@ private fun DeviceProvisioner.mirrorableDevicesBySerialNumber(): Flow<Map<String
 
 private fun DeviceProvisioner.connectedDevices(): Flow<List<ConnectedDevice>> {
   return mapStateNotNull { handle, state -> (state as? DeviceState.Connected)?.let { ConnectedDevice(handle, it) } }
-}
-
-private fun DeviceProvisioner.reservedAndStartableDevices(): List<DeviceHandle> {
-  return devices.value
-    .filter { it.state.reservation?.state == ReservationState.ACTIVE && it.activationAction?.presentation?.value?.enabled == true }
-    .sortedBy { it.state.properties.composeDeviceName() }
-}
-
-private fun DeviceProvisioner.reservableDevices(): List<DeviceTemplate> {
-  return templates.value
-    .filter { it.properties.isRemote == true && it.activationAction.presentation.value.enabled }
-    .sortedBy { it.properties.composeDeviceName() }
 }
 
 private suspend fun DeviceState.Connected.isMirrorable(): Boolean {
@@ -1800,18 +1497,6 @@ private fun Content.select(activation: ActivationLevel) {
 private fun Content.removeAndDispose() {
   manager?.removeContent(this, true)
 }
-
-private val AnActionEvent.contentManager: ContentManager?
-  get() {
-    val contentManager = getData(PlatformDataKeys.CONTENT_MANAGER)
-    if (contentManager != null) {
-      return contentManager
-    }
-    return getData(PlatformCoreDataKeys.CONTEXT_COMPONENT)?.containingDecorator?.contentManager
-  }
-
-private val Component.containingDecorator: InternalDecorator?
-  get() = findAncestor<InternalDecorator>()
 
 private fun isLocalEmulator(deviceSerialNumber: String) = deviceSerialNumber.startsWith("emulator-")
 
