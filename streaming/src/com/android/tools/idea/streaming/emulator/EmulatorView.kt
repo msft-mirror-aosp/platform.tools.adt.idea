@@ -337,17 +337,9 @@ internal class EmulatorView(
       }
     }
 
-  private var multiTouchMode = false
-
-  private fun setMultiTouchMode(value: Boolean, repaint: Boolean = true) {
-    if (value != multiTouchMode) {
-      if (!value) {
-        mouseListener.terminateDragging()
-      }
-      multiTouchMode = value
-      if (repaint) {
-        repaint()
-      }
+  override fun onMultiTouchModeChanged(enabled: Boolean) {
+    if (!enabled) {
+      mouseListener.terminateDragging()
     }
   }
 
@@ -365,7 +357,7 @@ internal class EmulatorView(
       }
     }
 
-  private var pendingPanExitPointerRefresh = false
+  private var pendingPointerRefresh = false
   private var pendingDisplayChangeMultiTouchRefresh = false
 
   /** The key name of the highlighted skin button, if any. Changing this value controls the highlight shown to the user. */
@@ -481,6 +473,7 @@ internal class EmulatorView(
         !(virtualSceneCameraActive || is360Environment || is3dEnvironment) &&
         modifiers and CTRL_DOWN_MASK != 0 &&
         (mouseListener.currentButtons and NON_PRIMARY_BUTTON_MASK) == 0 &&
+        pressedSkinButtonKey == null &&
         !isPanning &&
         !isHardwareInputEnabled() &&
         xrInputController == null
@@ -663,7 +656,7 @@ internal class EmulatorView(
       }
     } else {
       isPanning = false
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       pendingDisplayChangeMultiTouchRefresh = false
       mouseCoordinates = null
       pressedSkinButtonKey = null
@@ -724,18 +717,28 @@ internal class EmulatorView(
     assert(screenshotShape.width != 0)
     assert(screenshotShape.height != 0)
     val displayRect = computeDisplayRectangle(skin)
-    if (projectionRectangle != displayRect || frameNumber == 0u) {
+    val oldProjectionRectangle = projectionRectangle
+    if (oldProjectionRectangle != displayRect || frameNumber == 0u) {
       projectionRectangle = displayRect
       if (!isPanning) {
-        if (pendingPanExitPointerRefresh) {
-          EventQueue.invokeLater {
-            if (!isDisposed && !isPanning && pendingPanExitPointerRefresh) {
-              pendingPanExitPointerRefresh = false
-              val location = mouseLocation()
-              mouseCoordinates = location
-              highlightedSkinButtonKey = location?.let(::findSkinButtonContaining)
-              updateCameraPromptAndMultiTouchFeedback()
+        val refreshForProjectionChange = oldProjectionRectangle != null && oldProjectionRectangle != displayRect
+        if (pendingPointerRefresh || refreshForProjectionChange) {
+          if (lastTouchCoordinates == null && (mouseListener.currentButtons and BUTTON_MASK) == 0 && pressedSkinButtonKey == null) {
+            if (refreshForProjectionChange) {
+              refreshPointerState()
             }
+            pendingPointerRefresh = true
+            EventQueue.invokeLater {
+              if (!isDisposed && !isPanning && pendingPointerRefresh) {
+                pendingPointerRefresh = false
+                if (lastTouchCoordinates == null && (mouseListener.currentButtons and BUTTON_MASK) == 0 && pressedSkinButtonKey == null) {
+                  refreshPointerState()
+                  updateCameraPromptAndMultiTouchFeedback()
+                }
+              }
+            }
+          } else {
+            pendingPointerRefresh = false
           }
         } else if (mouseCoordinates == null) {
           mouseCoordinates = mouseLocation()
@@ -1023,17 +1026,25 @@ internal class EmulatorView(
 
   override fun panningStateChanged(panning: Boolean) {
     if (panning) {
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       pendingDisplayChangeMultiTouchRefresh = false
       updateCameraPromptAndMultiTouchFeedback()
       mouseListener.cancelOngoingInput(sendRelease = true)
       mouseCoordinates = null
       pressedSkinButtonKey = null
     } else {
-      pendingPanExitPointerRefresh = isConnected
+      pendingPointerRefresh = isConnected
       mouseCoordinates = if (isConnected) mouseLocation() else null
       updateCameraPromptAndMultiTouchFeedback()
     }
+  }
+
+  private fun refreshPointerState() {
+    val location = mouseLocation()
+    if (location != null) {
+      mouseCoordinates = location
+    }
+    highlightedSkinButtonKey = mouseCoordinates?.let(::findSkinButtonContaining)
   }
 
   @UiThread
@@ -1279,7 +1290,7 @@ internal class EmulatorView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       requestFocusInWindow()
       val prevMouseCoordinates = lastMouseCoordinates
       lastMouseCoordinates = event.point
@@ -1318,7 +1329,7 @@ internal class EmulatorView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       val prevMouseCoordinates = lastMouseCoordinates
       lastMouseCoordinates = event.point
       mouseCoordinates = event.point
@@ -1329,6 +1340,7 @@ internal class EmulatorView(
       val buttonMask = buttonToMask(event.button)
       val wasButtonDown = (currentButtons and buttonMask) != 0
       pressedSkinButtonKey = null
+      highlightedSkinButtonKey = findSkinButtonContaining(event.point)
       if (wasButtonDown) {
         currentButtons = currentButtons and buttonMask.inv()
         releaseOrUpdateButtons(event.x, event.y, currentButtons)
@@ -1344,7 +1356,7 @@ internal class EmulatorView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       val prevMouseCoordinates = lastMouseCoordinates
       lastMouseCoordinates = event.point
       mouseCoordinates = event.point
@@ -1361,7 +1373,7 @@ internal class EmulatorView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       lastMouseCoordinates = null
       mouseCoordinates = null
       if (xrInputController?.mouseExited(event, deviceDisplaySize, deviceScaleFactor) == true) {
@@ -1381,7 +1393,7 @@ internal class EmulatorView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       val prevMouseCoordinates = lastMouseCoordinates
       lastMouseCoordinates = event.point
       mouseCoordinates = event.point
@@ -1414,7 +1426,7 @@ internal class EmulatorView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       val prevMouseCoordinates = lastMouseCoordinates
       lastMouseCoordinates = event.point
       mouseCoordinates = event.point
@@ -1440,7 +1452,7 @@ internal class EmulatorView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       lastMouseCoordinates = event.point
       mouseCoordinates = event.point
       if (!isConnected) {
@@ -1547,19 +1559,11 @@ internal class EmulatorView(
       }
     }
 
-    private fun sendMouseEvent(
-      x: Int,
-      y: Int,
-      buttons: Int,
-      drag: Boolean = false,
-      clampToDisplay: Boolean = drag,
-      forceMouse: Boolean = false,
-      releaseBounds: Dimension? = null,
-    ) {
-      if (!isConnected) {
-        return
+    fun computeDisplayCoordinates(x: Int, y: Int, deviceDisplayRegion: Rectangle): Point? {
+      val displayRectangle = projectionRectangle ?: return null
+      if (displayRectangle.width <= 0 || displayRectangle.height <= 0) {
+        return null
       }
-      val displayRectangle = projectionRectangle ?: return
       // Mouse pointer coordinates compensated for the device display rotation.
       val normalizedX: Int
       val normalizedY: Int
@@ -1596,15 +1600,32 @@ internal class EmulatorView(
 
         else -> {
           assert(false) { "Invalid display orientation: $displayOrientationQuadrants" }
-          return
+          return null
         }
       }
-
-      val deviceDisplayRegion = deviceDisplayRegion
 
       // Device display coordinates.
       val displayX = normalizedX.scaledUnbiased(imageWidth, deviceDisplayRegion.width)
       val displayY = normalizedY.scaledUnbiased(imageHeight, deviceDisplayRegion.height)
+      return Point(displayX, displayY)
+    }
+
+    private fun sendMouseEvent(
+      x: Int,
+      y: Int,
+      buttons: Int,
+      drag: Boolean = false,
+      clampToDisplay: Boolean = drag,
+      forceMouse: Boolean = false,
+      releaseBounds: Dimension? = null,
+    ) {
+      if (!isConnected) {
+        return
+      }
+      val deviceDisplayRegion = deviceDisplayRegion
+      val displayPoint = computeDisplayCoordinates(x, y, deviceDisplayRegion) ?: return
+      val displayX = displayPoint.x
+      val displayY = displayPoint.y
 
       if (deviceDisplayRegion.contains(displayX, displayY)) {
         // Within the bounds of the device display.
@@ -1640,6 +1661,13 @@ internal class EmulatorView(
     ) {
       val isMultiTouch = multiTouchMode && !forceMouse
       val released = if (isMultiTouch) (buttons and BUTTON1_DOWN_MASK) == 0 else buttons == 0
+      val secondTouch =
+        if (isMultiTouch) {
+          val rawSecond = Point(deviceDisplayRegion.width - 1 - displayX, deviceDisplayRegion.height - 1 - displayY)
+          if (releaseBounds != null) rawSecond.constrainInside(releaseBounds) else rawSecond
+        } else {
+          null
+        }
       val firstX = if (releaseBounds != null) displayX.coerceIn(0, releaseBounds.width - 1) else displayX
       val firstY = if (releaseBounds != null) displayY.coerceIn(0, releaseBounds.height - 1) else displayY
       val reportedWidth = releaseBounds?.width ?: deviceDisplayRegion.width
@@ -1652,16 +1680,14 @@ internal class EmulatorView(
         displayOrientationQuadrants,
         firstX,
         firstY,
+        secondTouch,
         released,
-        isMultiTouch,
       )
 
       val inputEvent = InputEventMessage.newBuilder()
-      if (isMultiTouch) {
+      if (secondTouch != null) {
         hasActiveMultiTouch = !released
         val pressure = if (released) 0 else PRESSURE_RANGE_MAX
-        val rawSecond = Point(deviceDisplayRegion.width - 1 - displayX, deviceDisplayRegion.height - 1 - displayY)
-        val secondTouch = if (releaseBounds != null) rawSecond.constrainInside(releaseBounds) else rawSecond
         inputEvent.setTouchEvent(
           TouchEvent.newBuilder()
             .setDisplay(displayId)

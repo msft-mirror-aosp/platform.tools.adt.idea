@@ -106,11 +106,8 @@ import org.jetbrains.annotations.MustBeInvokedByOverriders
  * Common base class for [com.android.tools.idea.streaming.emulator.EmulatorView] and [com.android.tools.idea.streaming.device.DeviceView].
  */
 @Suppress("UseJBColor")
-internal abstract class AbstractDisplayView(
-  protected val project: Project,
-  override val displayId: Int,
-  contextMenuActionGroupId: String,
-) : ZoomablePanel(), DisplayView, KeyboardAwareFocusOwner {
+internal abstract class AbstractDisplayView(protected val project: Project, override val displayId: Int, contextMenuActionGroupId: String) :
+  ZoomablePanel(), DisplayView, KeyboardAwareFocusOwner {
 
   /** Serial number of the device shown in the view. */
   override val deviceSerialNumber: String
@@ -156,7 +153,7 @@ internal abstract class AbstractDisplayView(
 
   protected val contextMenuHandler: PopupHandler? = createContextMenuHandler(contextMenuActionGroupId)
 
-  protected val deviceInputListenerManager = project.service<DeviceInputListenerManager>()
+  val deviceInputListenerManager = project.service<DeviceInputListenerManager>()
 
   override val isPannable: Boolean
     get() = deviceType != DeviceType.XR_HEADSET && super.isPannable
@@ -168,46 +165,10 @@ internal abstract class AbstractDisplayView(
   /** Last observed modifier state. */
   protected var lastModifiers: Int = 0
 
-  private val awtEventListener = AWTEventListener { event ->
-    if (isDisposed) {
-      return@AWTEventListener
-    }
-    when (event) {
-      is InputEvent -> {
-        val rawModifiers =
-          if (event is MouseWheelEvent) {
-            // AWT sets SHIFT_DOWN_MASK to indicate horizontal scrolling even when Shift is not pressed,
-            // so preserve the physical Shift state from lastModifiers.
-            (event.modifiersEx and SHIFT_DOWN_MASK.inv()) or (lastModifiers and SHIFT_DOWN_MASK)
-          } else {
-            event.modifiersEx
-          }
-        val eventWindow = (event.component ?: event.source as? Component)?.let { it as? Window ?: SwingUtilities.getWindowAncestor(it) }
-        val myWindow = SwingUtilities.getWindowAncestor(this)
-        val newModifiers =
-          if (eventWindow != null && myWindow != null && eventWindow !== myWindow) {
-            lastModifiers and rawModifiers
-          } else {
-            rawModifiers
-          }
-        val prevModifiers = lastModifiers
-        lastModifiers = newModifiers
-        if (event is MouseEvent && event !is MouseWheelEvent) {
-          endPanningIfButtonsReleased(newModifiers)
-        }
-        if (event.source !== this && ((prevModifiers xor newModifiers) and KEY_MODIFIERS_MASK) != 0) {
-          onExternalModifiersChanged()
-        }
-      }
-      is WindowEvent -> {
-        if (event.id == WindowEvent.WINDOW_DEACTIVATED && event.window === SwingUtilities.getWindowAncestor(this)) {
-          lastModifiers = 0
-          endPanning()
-          onExternalModifiersChanged()
-        }
-      }
-    }
-  }
+  protected var multiTouchMode: Boolean = false
+    private set
+
+  private val awtEventListener = MyAwtEventListener()
 
   init {
     background = primaryPanelBackground
@@ -261,6 +222,7 @@ internal abstract class AbstractDisplayView(
           lastModifiers = 0
           endPanning()
           onFocusLost()
+          setMultiTouchMode(false)
         }
       }
     )
@@ -268,7 +230,30 @@ internal abstract class AbstractDisplayView(
 
   protected open fun onFocusLost() {}
 
+  protected fun setMultiTouchMode(value: Boolean, repaint: Boolean = true) {
+    if (value != multiTouchMode) {
+      if (!value) {
+        onMultiTouchModeChanged(false)
+        multiTouchMode = false
+        if (repaint) {
+          repaint()
+        }
+      } else {
+        multiTouchMode = true
+        if (repaint) {
+          repaint()
+        }
+        onMultiTouchModeChanged(true)
+      }
+    }
+  }
+
+  protected open fun onMultiTouchModeChanged(enabled: Boolean) {}
+
   protected fun drawMultiTouchFeedback(graphics: Graphics2D, displayRectangle: Rectangle, dragging: Boolean) {
+    if (displayRectangle.isEmpty) {
+      return
+    }
     val mouseLocation = MouseInfo.getPointerInfo()?.location ?: return
     SwingUtilities.convertPointFromScreen(mouseLocation, this)
     val touchPoint = mouseLocation.scaled(screenScalingFactor)
@@ -286,7 +271,8 @@ internal abstract class AbstractDisplayView(
           )
         )
       )
-      g.clip = displayRectangle
+      g.clip(displayRectangle)
+      val baseClip = g.clip
 
       val centerPoint = Point(displayRectangle.x + displayRectangle.width / 2, displayRectangle.y + displayRectangle.height / 2)
       val mirrorPoint = Point(centerPoint.x * 2 - touchPoint.x, centerPoint.y * 2 - touchPoint.y)
@@ -301,12 +287,12 @@ internal abstract class AbstractDisplayView(
           subtract(Area(mirrorCircle))
           subtract(Area(centerCircle))
         }
-      g.clip = clip
+      g.clip(clip)
       val darkColor = Color(0, 154, 133, 157)
       val lightColor = Color(255, 255, 255, 157)
       g.color = darkColor
       g.drawLine(touchPoint.x, touchPoint.y, mirrorPoint.x, mirrorPoint.y)
-      g.clip = displayRectangle
+      g.clip = baseClip
       g.fillCircle(centerPoint, r2 * 3 / 4)
       val backgroundIntensity = if (dragging) 0.8 else 0.3
       paintTouchBackground(g, touchPoint, r1, darkColor, backgroundIntensity)
@@ -323,6 +309,9 @@ internal abstract class AbstractDisplayView(
   private fun paintTouchBackground(g: Graphics2D, center: Point, radius: Int, color: Color, intensity: Double) {
     require(0 < intensity && intensity <= 1)
     val r = radius * 5 / 4
+    if (r <= 0) {
+      return
+    }
     val intenseColor = Color(color.red, color.green, color.blue, (color.alpha * intensity).roundToInt())
     val subtleColor = Color(color.red, color.green, color.blue, (color.alpha * intensity * 0.15).roundToInt())
     g.paint = RadialGradientPaint(center, r.toFloat(), floatArrayOf(0F, 0.8F, 1F), arrayOf(subtleColor, intenseColor, subtleColor))
@@ -711,6 +700,47 @@ internal abstract class AbstractDisplayView(
 
     override fun caretPositionChanged(event: InputMethodEvent) {
       event.consume()
+    }
+  }
+
+  private inner class MyAwtEventListener : AWTEventListener {
+
+    override fun eventDispatched(event: AWTEvent) {
+      if (isDisposed) {
+        return
+      }
+      when (event) {
+        is InputEvent -> {
+          val eventWindow = (event.component ?: event.source as? Component)?.let { it as? Window ?: SwingUtilities.getWindowAncestor(it) }
+          val parentWindow = SwingUtilities.getWindowAncestor(this@AbstractDisplayView)
+          val rawModifiers =
+            if (event is MouseWheelEvent) {
+              // AWT sets SHIFT_DOWN_MASK to indicate horizontal scrolling even when Shift is not pressed,
+              // so preserve the physical Shift state from lastModifiers.
+              (event.modifiersEx and SHIFT_DOWN_MASK.inv()) or (lastModifiers and SHIFT_DOWN_MASK)
+            } else {
+              event.modifiersEx
+            }
+          val isSameWindow = eventWindow == null || parentWindow == null || eventWindow === parentWindow
+          val newModifiers = if (isSameWindow) rawModifiers else lastModifiers and rawModifiers
+          val prevModifiers = lastModifiers
+          lastModifiers = newModifiers
+          if (event is MouseEvent && event !is MouseWheelEvent) {
+            endPanningIfButtonsReleased(newModifiers)
+          }
+          if (event.source !== this@AbstractDisplayView && ((prevModifiers xor newModifiers) and KEY_MODIFIERS_MASK) != 0) {
+            onExternalModifiersChanged()
+          }
+        }
+        is WindowEvent -> {
+          if (event.id == WindowEvent.WINDOW_DEACTIVATED && event.window === SwingUtilities.getWindowAncestor(this@AbstractDisplayView)) {
+            lastModifiers = 0
+            endPanning()
+            onExternalModifiersChanged()
+            setMultiTouchMode(false)
+          }
+        }
+      }
     }
   }
 }

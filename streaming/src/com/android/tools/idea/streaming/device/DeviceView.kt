@@ -198,7 +198,7 @@ internal class DeviceView(
             if (state != ConnectionState.CONNECTED) {
               projectionRectangle = null
               isPanning = false
-              pendingPanExitPointerRefresh = false
+              pendingPointerRefresh = false
               wasInsideDisplay = false
               setMultiTouchMode(false)
               mouseListener?.cancelOngoingInput()
@@ -263,19 +263,11 @@ internal class DeviceView(
   private val displayTransform = AffineTransform()
   private var maxVideoSize = Dimension()
 
-  private var multiTouchMode = false
-
-  private fun setMultiTouchMode(value: Boolean, repaint: Boolean = true) {
-    if (value != multiTouchMode) {
-      multiTouchMode = value
-      if (repaint) {
-        repaint()
-      }
-      val point = lastTouchCoordinates
-      if (point != null) {
-        val action = if (value) MotionEventMessage.ACTION_POINTER_DOWN else MotionEventMessage.ACTION_POINTER_UP
-        sendMotionEvent(point, action, 0)
-      }
+  override fun onMultiTouchModeChanged(enabled: Boolean) {
+    val point = lastTouchCoordinates
+    if (point != null) {
+      val action = if (enabled) MotionEventMessage.ACTION_POINTER_DOWN else MotionEventMessage.ACTION_POINTER_UP
+      sendMotionEvent(point, action, 0)
     }
   }
 
@@ -284,7 +276,7 @@ internal class DeviceView(
 
   /** Whether the last observed mouse event was in display. */
   private var wasInsideDisplay = false
-  private var pendingPanExitPointerRefresh = false
+  private var pendingPointerRefresh = false
   private var mouseHovering = false // Last mouse event was move without pressed buttons.
   private val mouseListener: MyMouseListener? = if (displayType != DisplayType.GLASSES_PROJECTION) MyMouseListener() else null
   private val repaintAlarm: Alarm = Alarm(this)
@@ -582,14 +574,26 @@ internal class DeviceView(
       }
       displayOrientationCorrectionQuadrants = displayFrame.orientationCorrection
       val displayRect = computeDisplayRectangle(displayFrame.unscaledSize, displayFrame.orientation)
-      if (projectionRectangle != displayRect) {
+      val oldProjectionRectangle = projectionRectangle
+      if (oldProjectionRectangle != displayRect) {
         projectionRectangle = displayRect
-        if (!isPanning && pendingPanExitPointerRefresh) {
-          EventQueue.invokeLater {
-            if (!isDisposed && !isPanning && pendingPanExitPointerRefresh) {
-              pendingPanExitPointerRefresh = false
-              wasInsideDisplay = mouseLocation()?.let(::isInsideDisplay) == true
-              updateMultiTouchMode()
+        if (!isPanning) {
+          val refreshForProjectionChange = oldProjectionRectangle != null
+          if (pendingPointerRefresh || refreshForProjectionChange) {
+            if (
+              refreshForProjectionChange && lastTouchCoordinates == null && ((mouseListener?.currentModifiers ?: 0) and BUTTON_MASK) == 0
+            ) {
+              refreshPointerState()
+            }
+            pendingPointerRefresh = true
+            EventQueue.invokeLater {
+              if (!isDisposed && !isPanning && pendingPointerRefresh) {
+                pendingPointerRefresh = false
+                if (lastTouchCoordinates == null && ((mouseListener?.currentModifiers ?: 0) and BUTTON_MASK) == 0) {
+                  refreshPointerState()
+                  updateMultiTouchMode()
+                }
+              }
             }
           }
         }
@@ -707,15 +711,23 @@ internal class DeviceView(
 
   override fun panningStateChanged(panning: Boolean) {
     if (panning || !isConnected) {
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       wasInsideDisplay = false
       setMultiTouchMode(false)
       mouseListener?.cancelOngoingInput()
     } else {
-      pendingPanExitPointerRefresh = true
-      wasInsideDisplay = mouseLocation()?.let(::isInsideDisplay) == true
+      pendingPointerRefresh = true
+      refreshPointerState()
       updateMultiTouchMode()
     }
+  }
+
+  private fun refreshPointerState() {
+    val location = mouseLocation()
+    if (location != null) {
+      mouseListener?.lastMouseCoordinates = location
+    }
+    wasInsideDisplay = (location ?: mouseListener?.lastMouseCoordinates)?.let(::isInsideDisplay) == true
   }
 
   private fun startClipboardSynchronization() {
@@ -1057,7 +1069,6 @@ internal class DeviceView(
       private set
 
     var lastMouseCoordinates: Point? = null
-      private set
 
     fun clearPrimaryButton() {
       currentModifiers = currentModifiers and BUTTON1_DOWN_MASK.inv()
@@ -1086,7 +1097,7 @@ internal class DeviceView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       val prevMouseCoordinates = lastMouseCoordinates
       lastMouseCoordinates = event.location
       requestFocusInWindow()
@@ -1117,7 +1128,7 @@ internal class DeviceView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       val prevMouseCoordinates = lastMouseCoordinates
       lastMouseCoordinates = event.location
       if (xrInputController?.mouseReleased(event, deviceDisplaySize, deviceScaleFactor) == true) {
@@ -1142,7 +1153,7 @@ internal class DeviceView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       val prevMouseCoordinates = lastMouseCoordinates
       lastMouseCoordinates = event.location
       if (xrInputController?.mouseEntered(event, deviceDisplaySize, deviceScaleFactor) == true) {
@@ -1156,7 +1167,7 @@ internal class DeviceView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       lastMouseCoordinates = null
       if (xrInputController?.mouseExited(event, deviceDisplaySize, deviceScaleFactor) == true) {
         return
@@ -1175,7 +1186,7 @@ internal class DeviceView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       val prevMouseCoordinates = lastMouseCoordinates
       lastMouseCoordinates = event.location
       if (xrInputController?.mouseDragged(event, deviceDisplaySize, deviceScaleFactor) == true) {
@@ -1198,7 +1209,7 @@ internal class DeviceView(
       if (isPanning) {
         return
       }
-      pendingPanExitPointerRefresh = false
+      pendingPointerRefresh = false
       val prevMouseCoordinates = lastMouseCoordinates
       lastMouseCoordinates = event.location
       if (xrInputController?.mouseMoved(event, deviceDisplaySize, deviceScaleFactor) == true) {

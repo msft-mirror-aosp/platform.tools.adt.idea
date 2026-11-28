@@ -1210,6 +1210,48 @@ internal class DeviceViewTest {
       .isEqualTo(
         MotionEventMessage(listOf(MotionEventMessage.Pointer(singleUp.x, singleUp.y, 0)), MotionEventMessage.ACTION_UP, 0, 0, 0, false)
       )
+
+    // 6. When MouseInfo.getPointerInfo() is null (e.g. Wayland/headless or occluded pointer), projectionRectangle changes must
+    // preserve lastMouseCoordinates so entering Pan mode still sends ACTION_HOVER_EXIT and rotation preserves multi-touch mode.
+    fakeUi.mouse.moveTo(mousePosition)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_ENTER)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_MOVE)
+    pointerInfo = null
+    view.zoom(ZoomType.ACTUAL)
+    fakeUi.layoutAndDispatchEvents()
+    assertInstanceOf<SetMaxVideoResolutionMessage>(getNextControlMessageAndWaitForFrame())
+    fakeUi.layoutAndDispatchEvents()
+    view.isPanning = true
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_EXIT)
+    view.isPanning = false
+    view.zoom(ZoomType.FIT)
+    fakeUi.layoutAndDispatchEvents()
+    assertInstanceOf<SetMaxVideoResolutionMessage>(getNextControlMessageAndWaitForFrame())
+    fakeUi.layoutAndDispatchEvents()
+
+    fakeUi.mouse.moveTo(mousePosition)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_ENTER)
+    assertThat((getNextControlMessageAndWaitForFrame() as MotionEventMessage).action).isEqualTo(MotionEventMessage.ACTION_HOVER_MOVE)
+    fakeUi.keyboard.press(VK_CONTROL)
+    executeAction("android.device.rotate.right", view, project)
+    assertThat(getNextControlMessageAndWaitForFrame()).isEqualTo(SetDeviceOrientationMessage(0))
+    fakeUi.layoutAndDispatchEvents()
+    pointerInfo = savedPointerInfo
+    val multiTouchAfterRotation = renderAndScaleDown()
+    fakeUi.keyboard.release(VK_CONTROL)
+    val cleanAfterRotation = renderAndScaleDown()
+    assertThat(
+        multiTouchAfterRotation.getRGB(
+          0,
+          0,
+          multiTouchAfterRotation.width,
+          multiTouchAfterRotation.height,
+          null,
+          0,
+          multiTouchAfterRotation.width,
+        )
+      )
+      .isNotEqualTo(cleanAfterRotation.getRGB(0, 0, cleanAfterRotation.width, cleanAfterRotation.height, null, 0, cleanAfterRotation.width))
   }
 
   @Test

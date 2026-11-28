@@ -1167,6 +1167,37 @@ class EmulatorViewTest {
       fakeUi.mouse.release()
       assertThat(shortDebugString(call.getNextRequest(1.seconds))).isEqualTo("mouse_event { x: ${singlePortUp.x} y: ${singlePortUp.y} }")
       assertInstanceOf<AndroidInputEvent.TouchEvent>(inputEvents.poll(2, SECONDS)).apply { assertThat(touches).isEmpty() }
+
+      // 5. Rotating while MouseInfo.getPointerInfo() is null (e.g. Wayland/headless or occluded pointer) preserves
+      // tracked mouseCoordinates so multi-touch mode stays active when the pointer remains inside the rotated display.
+      fakeUi.mouse.moveTo(mousePosition)
+      assertThat(shortDebugString(call.getNextRequest(1.seconds))).startsWith("mouse_event")
+      fakeUi.keyboard.press(VK_CONTROL)
+      pointerInfo = null
+      emulatorViewRule.executeAction("android.device.rotate.left", view)
+      assertThat(getNextGrpcCallIgnoringStreamScreenshot().methodName)
+        .isEqualTo("android.emulation.control.EmulatorController/setPhysicalModel")
+      getStreamScreenshotCallAndWaitForFrame()
+      fakeUi.render()
+      fakeUi.layoutAndDispatchEvents()
+      pointerInfo = savedPointerInfo
+      val multiTouchAfterRotation = ImageUtils.scale(fakeUi.render(), 0.5)
+      fakeUi.keyboard.release(VK_CONTROL)
+      val cleanAfterRotation = ImageUtils.scale(fakeUi.render(), 0.5)
+      assertThat(
+          multiTouchAfterRotation.getRGB(
+            0,
+            0,
+            multiTouchAfterRotation.width,
+            multiTouchAfterRotation.height,
+            null,
+            0,
+            multiTouchAfterRotation.width,
+          )
+        )
+        .isNotEqualTo(
+          cleanAfterRotation.getRGB(0, 0, cleanAfterRotation.width, cleanAfterRotation.height, null, 0, cleanAfterRotation.width)
+        )
     } finally {
       inputListenerManager.removeDeviceInputListener(fakeEmulator.serialNumber, inputListener)
     }
@@ -1330,6 +1361,80 @@ class EmulatorViewTest {
     assertThat(shortDebugString(streamInputCall.getNextRequest(1.seconds))).isEqualTo("key_event { eventType: keyup key: \"GoBack\" }")
     fakeUi.mouse.release()
     view.isPanning = false
+
+    // Rotating while holding a skin button (changing projectionRectangle without resizing the view)
+    // must not prematurely release the button or activate multi-touch, and releasing at the same
+    // coordinates must clear the stale skin button highlight.
+    view.zoom(ZoomType.FIT)
+    fakeUi.layoutAndDispatchEvents()
+    getStreamScreenshotCallAndWaitForFrame()
+    emulatorViewRule.executeAction("android.device.rotate.left", view)
+    assertThat(getNextGrpcCallIgnoringStreamScreenshot().methodName)
+      .isEqualTo("android.emulation.control.EmulatorController/setPhysicalModel")
+    getStreamScreenshotCallAndWaitForFrame()
+    fakeUi.layoutAndDispatchEvents()
+    val landscapeHomePos = Point(91, 95)
+    pointerPos.location = landscapeHomePos
+    fakeUi.mouse.moveTo(landscapeHomePos)
+    fakeUi.keyboard.setFocus(view)
+    fakeUi.mouse.press(landscapeHomePos)
+    assertThat(shortDebugString(streamInputCall.getNextRequest(1.seconds))).isEqualTo("key_event { key: \"GoHome\" }")
+    fakeUi.keyboard.press(VK_CONTROL)
+    emulatorViewRule.executeAction("android.device.rotate.right", view)
+    assertThat(getNextGrpcCallIgnoringStreamScreenshot().methodName)
+      .isEqualTo("android.emulation.control.EmulatorController/setPhysicalModel")
+    getStreamScreenshotCallAndWaitForFrame()
+    fakeUi.render()
+    fakeUi.layoutAndDispatchEvents()
+    assertThat(streamInputCall.requestMessages).isEmpty()
+    val renderWhileHeldWithCtrl = ImageUtils.scale(fakeUi.render(), 0.5)
+    fakeUi.keyboard.release(VK_CONTROL)
+    val renderWhileHeldWithoutCtrl = ImageUtils.scale(fakeUi.render(), 0.5)
+    ImageDiffUtil.assertImageSimilar("NoMultiTouchWhileHoldingSkinButton", renderWhileHeldWithoutCtrl, renderWhileHeldWithCtrl, 0.0)
+    // Pressing Ctrl after rotation while still holding the skin button must also not activate multi-touch.
+    fakeUi.keyboard.press(VK_CONTROL)
+    ImageDiffUtil.assertImageSimilar(
+      "NoMultiTouchOnCtrlPressWhileHoldingSkinButton",
+      renderWhileHeldWithoutCtrl,
+      ImageUtils.scale(fakeUi.render(), 0.5),
+      0.0,
+    )
+    fakeUi.mouse.release()
+    assertThat(shortDebugString(streamInputCall.getNextRequest(1.seconds))).isEqualTo("key_event { eventType: keyup key: \"GoHome\" }")
+    val renderAfterReleaseWithCtrl = ImageUtils.scale(fakeUi.render(), 0.5)
+    fakeUi.keyboard.release(VK_CONTROL)
+    val renderAfterRelease = ImageUtils.scale(fakeUi.render(), 0.5)
+    assertThat(
+        renderAfterReleaseWithCtrl.getRGB(
+          0,
+          0,
+          renderAfterReleaseWithCtrl.width,
+          renderAfterReleaseWithCtrl.height,
+          null,
+          0,
+          renderAfterReleaseWithCtrl.width,
+        )
+      )
+      .isNotEqualTo(renderAfterRelease.getRGB(0, 0, renderAfterRelease.width, renderAfterRelease.height, null, 0, renderAfterRelease.width))
+    assertThat(renderAfterRelease.getRGB(0, 0, renderAfterRelease.width, renderAfterRelease.height, null, 0, renderAfterRelease.width))
+      .isNotEqualTo(
+        renderWhileHeldWithoutCtrl.getRGB(
+          0,
+          0,
+          renderWhileHeldWithoutCtrl.width,
+          renderWhileHeldWithoutCtrl.height,
+          null,
+          0,
+          renderWhileHeldWithoutCtrl.width,
+        )
+      )
+    fakeUi.mouse.moveTo(0, 0)
+    ImageDiffUtil.assertImageSimilar(
+      "SkinButtonHighlightClearedAfterRotationRelease",
+      ImageUtils.scale(fakeUi.render(), 0.5),
+      renderAfterRelease,
+      0.0,
+    )
   }
 
   @Test
