@@ -48,16 +48,21 @@ object ProjectJdkUtils {
    * @param jdkPath A jdk absolute path
    */
   fun updateProjectJdkWithPath(project: Project, jdkPath: String) {
+    if (project.isDisposed) return
     if (!ExternalSystemJdkUtil.isValidJdk(jdkPath)) {
       LOG.info("Unable to update project Jdk given invalid path: $jdkPath")
       return
     }
     val jdkName = ProjectJdkTableUtils.addOrRecreateDedicatedJdkTableEntry(jdkPath)
-    ProjectJdkTable.getInstance().findJdk(jdkName)?.let { jdk ->
-      val projectSdk = ProjectRootManager.getInstance(project).projectSdk
-      if (projectSdk == null || !projectSdk.isEqualTo(jdk)) {
-        JavaSdkUtil.applyJdkToProject(project, jdk)
-        LOG.info("Updated project Jdk to: ${jdk.name}")
+    WriteAction.runAndWait<RuntimeException> {
+      if (!project.isDisposed) {
+        ProjectJdkTable.getInstance().findJdk(jdkName)?.let { jdk ->
+          val projectSdk = ProjectRootManager.getInstance(project).projectSdk
+          if (projectSdk == null || !projectSdk.isEqualTo(jdk)) {
+            JavaSdkUtil.applyJdkToProject(project, jdk)
+            LOG.info("Updated project Jdk to: ${jdk.name}")
+          }
+        }
       }
     }
   }
@@ -76,10 +81,13 @@ object ProjectJdkUtils {
   }
 
   fun setUpEmbeddedJdkAsProjectJdk(project: Project) {
+    if (project.isDisposed) return
+    val embeddedJdkPath = IdeSdks.getInstance().embeddedJdkPath
+    val jdkTableEntry = ProjectJdkTableUtils.addOrRecreateDedicatedJdkTableEntry(embeddedJdkPath.toString())
     WriteAction.runAndWait<RuntimeException> {
-      val embeddedJdkPath = IdeSdks.getInstance().embeddedJdkPath
-      val jdkTableEntry = ProjectJdkTableUtils.addOrRecreateDedicatedJdkTableEntry(embeddedJdkPath.toString())
-      ProjectJdkTable.getInstance().findJdk(jdkTableEntry)?.let { ProjectRootManager.getInstance(project).projectSdk = it }
+      if (!project.isDisposed) {
+        ProjectJdkTable.getInstance().findJdk(jdkTableEntry)?.let { ProjectRootManager.getInstance(project).projectSdk = it }
+      }
     }
   }
 

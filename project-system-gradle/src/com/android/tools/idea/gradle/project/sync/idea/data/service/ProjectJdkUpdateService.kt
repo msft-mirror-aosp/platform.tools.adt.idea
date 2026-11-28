@@ -22,7 +22,6 @@ import com.intellij.openapi.externalSystem.model.DataNode
 import com.intellij.openapi.externalSystem.model.project.ProjectData
 import com.intellij.openapi.externalSystem.service.project.IdeModifiableModelsProvider
 import com.intellij.openapi.externalSystem.service.project.manage.AbstractProjectDataService
-import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.project.Project
 
 /**
@@ -45,8 +44,6 @@ class ProjectJdkUpdateService : AbstractProjectDataService<ProjectJdkUpdateData,
 
     // This method ends up configuring the project JDK, this is a critic moment since different parts require it like KMP
     // setup for this reason we should wait for its execution, to avoid flaky tests and unexpected behaviour.
-    ExternalSystemApiUtil.executeProjectChangeAction(true, project) {
-      ProjectJdkUtils.updateProjectJdkWithPath(project, toImport.single().data.jdkPath)
-    }
+    ProjectJdkUtils.updateProjectJdkWithPath(project, toImport.single().data.jdkPath)
   }
 }
