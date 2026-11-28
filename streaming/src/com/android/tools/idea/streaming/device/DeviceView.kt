@@ -26,6 +26,7 @@ import com.android.tools.idea.streaming.DeviceMirroringSettings
 import com.android.tools.idea.streaming.DeviceMirroringSettingsListener
 import com.android.tools.idea.streaming.core.AbstractDisplayView
 import com.android.tools.idea.streaming.core.BUTTON_MASK
+import com.android.tools.idea.streaming.core.CTRL_SHIFT_DOWN_MASK
 import com.android.tools.idea.streaming.core.DetachedToolWindowReshaper
 import com.android.tools.idea.streaming.core.DisplayType
 import com.android.tools.idea.streaming.core.StreamingDeviceId
@@ -201,6 +202,7 @@ internal class DeviceView(
               pendingPointerRefresh = false
               wasInsideDisplay = false
               setMultiTouchMode(false)
+              invalidateMultiTouchPivot()
               mouseListener?.cancelOngoingInput()
             }
             xrInputController?.let {
@@ -266,6 +268,9 @@ internal class DeviceView(
   override fun onMultiTouchModeChanged(enabled: Boolean) {
     val point = lastTouchCoordinates
     if (point != null) {
+      if (enabled) {
+        startMultiTouchDrag()
+      }
       val action = if (enabled) MotionEventMessage.ACTION_POINTER_DOWN else MotionEventMessage.ACTION_POINTER_UP
       sendMotionEvent(point, action, 0)
     }
@@ -599,6 +604,7 @@ internal class DeviceView(
         }
       }
       if (displayGeometryOrCorrectionChanged) {
+        invalidateMultiTouchPivot()
         if (multiTouchMode && mouseListener?.lastMouseCoordinates?.let(::isInsideDisplay) != true) {
           wasInsideDisplay = false
           setMultiTouchMode(false, repaint = false)
@@ -696,7 +702,7 @@ internal class DeviceView(
 
   override fun hardwareInputStateChanged(event: AnActionEvent, enabled: Boolean) {
     super.hardwareInputStateChanged(event, enabled)
-    updateMultiTouchMode(event.inputEvent?.modifiersEx ?: lastModifiers)
+    updateMultiTouchMode(modifiers = event.inputEvent?.modifiersEx ?: lastModifiers, anchorAllowed = false)
   }
 
   override fun onFocusLost() {
@@ -704,8 +710,8 @@ internal class DeviceView(
   }
 
   override fun onExternalModifiersChanged(changedModifiers: Int, anchorAllowed: Boolean) {
-    if (multiTouchMode && (lastModifiers and CTRL_DOWN_MASK) == 0) {
-      updateMultiTouchMode(lastModifiers)
+    if ((multiTouchMode || hasMultiTouchPivot || wasInsideDisplay) && (changedModifiers and CTRL_SHIFT_DOWN_MASK) != 0) {
+      updateMultiTouchMode(modifiers = lastModifiers, anchorAllowed = anchorAllowed)
     }
   }
 
@@ -714,6 +720,7 @@ internal class DeviceView(
       pendingPointerRefresh = false
       wasInsideDisplay = false
       setMultiTouchMode(false)
+      invalidateMultiTouchPivot()
       mouseListener?.cancelOngoingInput()
     } else {
       pendingPointerRefresh = true
@@ -749,19 +756,26 @@ internal class DeviceView(
 
     if (displayCoordinates in deviceDisplaySize) {
       // Within the bounds of the device display.
-      sendMotionEventDisplayCoordinates(displayCoordinates, action, modifiers, button, axisValues)
+      val releaseBounds =
+        if (action == MotionEventMessage.ACTION_UP || action == MotionEventMessage.ACTION_POINTER_UP) deviceDisplaySize else null
+      sendMotionEventDisplayCoordinates(displayCoordinates, action, modifiers, button, axisValues, releaseBounds = releaseBounds)
     } else if (action == MotionEventMessage.ACTION_MOVE) {
       // Crossed the device display boundary while dragging.
       lastTouchCoordinates = null
-      val adjusted = displayCoordinates.constrainInside(deviceDisplaySize)
-      sendMotionEventDisplayCoordinates(adjusted, action, modifiers, button)
-      sendMotionEventDisplayCoordinates(adjusted, MotionEventMessage.ACTION_UP, modifiers, button)
+      sendMotionEventDisplayCoordinates(displayCoordinates, action, modifiers, button, releaseBounds = deviceDisplaySize)
+      sendMotionEventDisplayCoordinates(
+        displayCoordinates,
+        MotionEventMessage.ACTION_UP,
+        modifiers,
+        button,
+        releaseBounds = deviceDisplaySize,
+      )
     } else if (
       action == MotionEventMessage.ACTION_UP ||
         action == MotionEventMessage.ACTION_POINTER_UP ||
         action == MotionEventMessage.ACTION_HOVER_EXIT
     ) {
-      sendMotionEventDisplayCoordinates(displayCoordinates.constrainInside(deviceDisplaySize), action, modifiers, button, axisValues)
+      sendMotionEventDisplayCoordinates(displayCoordinates, action, modifiers, button, axisValues, releaseBounds = deviceDisplaySize)
     }
   }
 
@@ -821,6 +835,7 @@ internal class DeviceView(
     if (!multiTouchMode) {
       return
     }
+    clearMultiTouchDrag()
     val touchPoint = lastTouchCoordinates
     lastTouchCoordinates = null
     mouseListener?.clearPrimaryButton()
@@ -838,10 +853,30 @@ internal class DeviceView(
   }
 
   private fun originalAndMirroredPointer(p: Point, clampBounds: Dimension? = null): List<MotionEventMessage.Pointer> {
-    val rawMirror = Point(deviceDisplaySize.width - 1 - p.x, deviceDisplaySize.height - 1 - p.y)
     val first = if (clampBounds != null) p.constrainInside(clampBounds) else p
-    val second = if (clampBounds != null) rawMirror.constrainInside(clampBounds) else rawMirror
+    val second = computeMirroredTouchPoint(p.x, p.y, deviceDisplaySize.width, deviceDisplaySize.height, clampBounds)
     return listOf(MotionEventMessage.Pointer(first.x, first.y, 0), MotionEventMessage.Pointer(second.x, second.y, 1))
+  }
+
+  override fun areBothMultiTouchPointersInsideDisplay(point: Point): Boolean {
+    if (!isInsideDisplay(point)) {
+      return false
+    }
+    val first = toDeviceDisplayCoordinates(point) ?: return false
+    if (first !in deviceDisplaySize) {
+      return false
+    }
+    val second = computeMirroredTouchPoint(first.x, first.y, deviceDisplaySize.width, deviceDisplaySize.height)
+    return second in deviceDisplaySize
+  }
+
+  override fun isMirroredMultiTouchPointerInsideDisplay(point: Point): Boolean {
+    if (!isConnected || deviceDisplaySize.width <= 0 || deviceDisplaySize.height <= 0) {
+      return false
+    }
+    val first = toDeviceDisplayCoordinates(point) ?: return false
+    val second = computeMirroredTouchPoint(first.x, first.y, deviceDisplaySize.width, deviceDisplaySize.height)
+    return second in deviceDisplaySize
   }
 
   private fun isInsideDisplay(event: MouseEvent) = isInsideDisplay(event.location)
@@ -869,24 +904,29 @@ internal class DeviceView(
     if (event is MouseEvent) {
       wasInsideDisplay = isInsideDisplay(event)
     }
-    updateMultiTouchMode(event.modifiersEx)
+    updateMultiTouchMode(modifiers = event.modifiersEx, anchorAllowed = isMultiTouchPivotAnchorKeyPress(event))
   }
 
-  private fun updateMultiTouchMode(modifiers: Int = lastModifiers, repaint: Boolean = true) {
+  private fun updateMultiTouchMode(modifiers: Int = lastModifiers, anchorAllowed: Boolean = false) {
     lastModifiers = modifiers
     val oldMultiTouchMode = multiTouchMode
-    setMultiTouchMode(
+    val multiTouchEligible =
       isConnected &&
         deviceConfig.hasTouchScreen &&
-        wasInsideDisplay &&
         (modifiers and CTRL_DOWN_MASK) != 0 &&
         ((mouseListener?.currentModifiers ?: 0) and NON_PRIMARY_BUTTON_MASK) == 0 &&
         !isPanning &&
         !isHardwareInputEnabled() &&
-        xrInputController == null,
-      repaint = repaint,
+        xrInputController == null
+    applyMultiTouchModeAndPivot(
+      eligible = multiTouchEligible,
+      insideDisplay = wasInsideDisplay,
+      dragging = lastTouchCoordinates != null,
+      modifiers = modifiers,
+      mousePoint = mouseListener?.lastMouseCoordinates,
+      anchorAllowed = anchorAllowed,
     )
-    if (repaint && multiTouchMode && oldMultiTouchMode) {
+    if (multiTouchMode && oldMultiTouchMode) {
       repaint() // If multi-touch mode changed above, the repaint method was already called.
     }
   }
@@ -1076,6 +1116,7 @@ internal class DeviceView(
 
     fun cancelOngoingInput() {
       val point = lastMouseCoordinates ?: lastTouchCoordinates
+      clearMultiTouchDrag()
       lastTouchCoordinates = null
       lastMouseCoordinates = null
       if (point != null) {
@@ -1110,10 +1151,30 @@ internal class DeviceView(
       if (handlePopup(event, insideDisplay)) {
         return
       }
-      if (insideDisplay && buttonMask != 0 && (currentModifiers and buttonMask) == 0) {
+      val canStartMultiTouchOutside =
+        !insideDisplay &&
+          event.button == MouseEvent.BUTTON1 &&
+          hasMultiTouchPivot &&
+          (event.modifiersEx and CTRL_SHIFT_DOWN_MASK) == CTRL_SHIFT_DOWN_MASK &&
+          isMirroredMultiTouchPointerInsideDisplay(event.location)
+      if ((insideDisplay || canStartMultiTouchOutside) && buttonMask != 0 && (currentModifiers and buttonMask) == 0) {
         terminateHovering(event)
         updateMultiTouchMode(event)
-        if (multiTouchMode && event.button != MouseEvent.BUTTON1) {
+        if (multiTouchMode) {
+          if (event.button != MouseEvent.BUTTON1) {
+            return
+          }
+          startMultiTouchDrag()
+          if (areBothMultiTouchPointersInsideDisplay(event.location)) {
+            lastTouchCoordinates = event.location
+            currentModifiers = (event.modifiersEx and BUTTON_MASK.inv()) or (currentModifiers and BUTTON_MASK) or buttonMask
+            sendMotionEvent(event.location, MotionEventMessage.ACTION_DOWN, currentModifiers, button = event.button)
+          } else {
+            repaint()
+          }
+          return
+        }
+        if (!insideDisplay) {
           return
         }
         if (event.button == MouseEvent.BUTTON1) {
@@ -1137,6 +1198,7 @@ internal class DeviceView(
       val buttonMask = buttonToMask(event.button)
       val wasButtonDown = (currentModifiers and buttonMask) != 0
       if (event.button == MouseEvent.BUTTON1) {
+        clearMultiTouchDrag()
         lastTouchCoordinates = null
       }
       val insideDisplay = isInsideDisplay(event)
@@ -1172,10 +1234,17 @@ internal class DeviceView(
       if (xrInputController?.mouseExited(event, deviceDisplaySize, deviceScaleFactor) == true) {
         return
       }
+      if ((event.modifiersEx and BUTTON1_DOWN_MASK) == 0) {
+        clearMultiTouchDrag()
+      }
       if ((currentModifiers and BUTTON_MASK) != 0) {
-        // Moving over the edge of the display view will terminate the ongoing dragging.
-        sendMotionEvent(event.location, MotionEventMessage.ACTION_MOVE, event.adjustedModifiers)
-        currentModifiers = currentModifiers and BUTTON_MASK.inv()
+        if (multiTouchMode) {
+          terminateActiveMultiTouchAtBoundary(event.location, event.adjustedModifiers)
+        } else {
+          // Moving over the edge of the display view will terminate the ongoing dragging.
+          sendMotionEvent(event.location, MotionEventMessage.ACTION_MOVE, event.adjustedModifiers)
+          currentModifiers = currentModifiers and BUTTON_MASK.inv()
+        }
       }
       lastTouchCoordinates = null
       terminateHovering(event)
@@ -1194,6 +1263,24 @@ internal class DeviceView(
       }
       syncButtons(event, prevMouseCoordinates)
       updateMultiTouchMode(event)
+      if (multiTouchMode) {
+        val bothInside = areBothMultiTouchPointersInsideDisplay(event.location)
+        if ((currentModifiers and BUTTON1_DOWN_MASK) != 0) {
+          if (bothInside) {
+            lastTouchCoordinates = event.location
+            sendMotionEvent(event.location, MotionEventMessage.ACTION_MOVE, event.adjustedModifiers)
+          } else {
+            terminateActiveMultiTouchAtBoundary(event.location, event.adjustedModifiers)
+            updateMultiTouchMode(event)
+          }
+        } else if (multiTouchDragCanResume && (event.modifiersEx and BUTTON1_DOWN_MASK) != 0 && bothInside) {
+          lastTouchCoordinates = event.location
+          currentModifiers = (event.adjustedModifiers and BUTTON_MASK.inv()) or BUTTON1_DOWN_MASK
+          sendMotionEvent(event.location, MotionEventMessage.ACTION_DOWN, currentModifiers, button = MouseEvent.BUTTON1)
+          repaint()
+        }
+        return
+      }
       if ((currentModifiers and BUTTON_MASK) != 0) {
         if ((currentModifiers and BUTTON1_DOWN_MASK) != 0 && isInsideDisplay(event)) {
           lastTouchCoordinates = event.location
@@ -1203,6 +1290,29 @@ internal class DeviceView(
           currentModifiers = currentModifiers and BUTTON_MASK.inv()
         }
       }
+    }
+
+    private fun terminateActiveMultiTouchAtBoundary(p: Point, modifiers: Int) {
+      lastTouchCoordinates = null
+      currentModifiers = modifiers and BUTTON_MASK.inv()
+      val rawFirst = toDeviceDisplayCoordinates(p) ?: return
+      if (deviceDisplaySize.width <= 0 || deviceDisplaySize.height <= 0) {
+        return
+      }
+      sendMotionEventDisplayCoordinates(
+        rawFirst,
+        MotionEventMessage.ACTION_MOVE,
+        currentModifiers,
+        button = 0,
+        releaseBounds = deviceDisplaySize,
+      )
+      sendMotionEventDisplayCoordinates(
+        rawFirst,
+        MotionEventMessage.ACTION_UP,
+        currentModifiers,
+        button = 0,
+        releaseBounds = deviceDisplaySize,
+      )
     }
 
     override fun mouseMoved(event: MouseEvent) {
@@ -1232,6 +1342,9 @@ internal class DeviceView(
 
     private fun syncButtons(event: MouseEvent, prevMouseCoordinates: Point?, newlyPressedMask: Int = 0) {
       val activeButtons = event.modifiersEx and BUTTON_MASK and newlyPressedMask.inv()
+      if (((activeButtons or newlyPressedMask) and BUTTON1_DOWN_MASK) == 0) {
+        clearMultiTouchDrag()
+      }
       val droppedButtons = currentModifiers and BUTTON_MASK and activeButtons.inv()
       val keyModifiers = event.modifiersEx and BUTTON_MASK.inv()
       if (droppedButtons == 0) {

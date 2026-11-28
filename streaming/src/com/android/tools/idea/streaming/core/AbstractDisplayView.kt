@@ -605,6 +605,9 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
 
   internal fun toDeviceDisplayCoordinates(p: Point): Point? {
     val displayRectangle = projectionRectangle ?: return null
+    if (displayRectangle.width <= 0 || displayRectangle.height <= 0) {
+      return null
+    }
     val imageSize = displayRectangle.size.rotatedByQuadrants(displayOrientationQuadrants)
     // Mouse pointer coordinates compensated for the device display rotation.
     val normalized = Point()

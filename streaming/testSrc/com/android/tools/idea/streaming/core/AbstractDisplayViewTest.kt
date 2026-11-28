@@ -386,6 +386,24 @@ class AbstractDisplayViewTest {
     assertThat(partialImage.getRGB(10, 10)).isNotEqualTo(0)
   }
 
+  @Test
+  fun testEmptyProjectionRectangleReturnsNullCoordinates() {
+    createView()
+    setPointer(30, 30)
+    fakeUi.keyboard.press(VK_CONTROL)
+    fakeUi.keyboard.press(VK_SHIFT)
+    assertThat(view.hasCustomPivot).isTrue()
+
+    for (emptyRect in listOf(Rectangle(0, 0, 0, 200), Rectangle(0, 0, 100, 0))) {
+      view.setDisplayRect(emptyRect)
+      assertThat(view.toDeviceDisplayCoordinates(Point(10, 10))).isNull()
+      setPointer(10, 10)
+      assertThat(view.isMultiTouchMode).isFalse()
+    }
+    fakeUi.keyboard.release(VK_SHIFT)
+    fakeUi.keyboard.release(VK_CONTROL)
+  }
+
   private class TestDisplayView(project: Project, parentDisposable: Disposable) :
     AbstractDisplayView(project, PRIMARY_DISPLAY_ID, "TestContextMenu") {
 
