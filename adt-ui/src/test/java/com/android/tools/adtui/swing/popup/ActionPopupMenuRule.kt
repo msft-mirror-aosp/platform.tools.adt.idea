@@ -23,13 +23,23 @@ import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.actionSystem.SeparatorAction
+import com.intellij.openapi.actionSystem.Toggleable
+import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.replaceService
+import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.ui.PlaceProvider
 import java.awt.Component
+import java.awt.Container
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.function.Supplier
+import javax.swing.JCheckBoxMenuItem
 import javax.swing.JComponent
+import javax.swing.JMenu
+import javax.swing.JMenuItem
 import javax.swing.JPopupMenu
 import org.junit.rules.ExternalResource
 import org.mockito.ArgumentMatchers
@@ -47,13 +57,31 @@ class ActionPopupMenuRule : ExternalResource() {
   val lastPopupActions: List<AnAction>
     get() = lastPopup?.lastPopupActions ?: emptyList()
 
+  var popupCount: Int = 0
+    private set
+
   val popup: JPopupMenu?
     get() = lastPopup?.popup
 
   override fun before() {
     val actionManager = spy(ActionManager.getInstance())
 
-    doAnswer { invocation -> FakeActionPopupMenu(invocation.getArgument(0), invocation.getArgument(1)).also { lastPopup = it } }
+    doAnswer { invocation ->
+        FakeActionPopupMenu(
+          invocation.getArgument(0),
+          invocation.getArgument(1),
+          onBeforeShow = { showingMenu ->
+            val previousPopup = lastPopup?.popup
+            if (previousPopup != null && previousPopup !== showingMenu.popup && previousPopup.isVisible) {
+              previousPopup.isVisible = false
+            }
+          },
+          onShown = { shownMenu ->
+            lastPopup = shownMenu
+            popupCount++
+          },
+        )
+      }
       .whenever(actionManager)
       .createActionPopupMenu(ArgumentMatchers.anyString(), any())
 
@@ -61,20 +89,34 @@ class ActionPopupMenuRule : ExternalResource() {
   }
 
   override fun after() {
-    Disposer.dispose(disposable)
+    try {
+      runInEdtAndWait {
+        try {
+          lastPopup?.popup?.isVisible = false
+        } finally {
+          lastPopup = null
+          popupCount = 0
+        }
+      }
+    } finally {
+      Disposer.dispose(disposable)
+    }
   }
 
-  private class FakeActionPopupMenu(private val place: String, private val group: ActionGroup) : ActionPopupMenu {
+  private class FakeActionPopupMenu(
+    private val place: String,
+    private val group: ActionGroup,
+    private val onBeforeShow: (FakeActionPopupMenu) -> Unit,
+    private val onShown: (FakeActionPopupMenu) -> Unit,
+  ) : ActionPopupMenu {
     private var dataProvider: Supplier<out DataContext>? = null
     var popup: FakePopupMenu? = null
 
     val lastPopupActions: List<AnAction>
       get() = popup?.lastPopupActions ?: emptyList()
 
-    override fun getComponent(): JPopupMenu {
-      val result = this.popup ?: FakePopupMenu(place, group, dataProvider).also { this.popup = it }
-      return result
-    }
+    override fun getComponent(): JPopupMenu =
+      popup ?: FakePopupMenu(this.place, group, { dataProvider?.get() }, { onBeforeShow(this) }, { onShown(this) }).also { popup = it }
 
     override fun getPlace(): String = place
 
@@ -92,12 +134,35 @@ class ActionPopupMenuRule : ExternalResource() {
   private class FakePopupMenu(
     private val place: String,
     private val group: ActionGroup,
-    private val dataProvider: Supplier<out DataContext>?,
+    private val dataContextProvider: () -> DataContext?,
+    private val onBeforeShow: () -> Unit,
+    private val onShown: () -> Unit,
   ) : JPopupMenu(), PlaceProvider {
     private var _visible = false
+    private var _hiding = false
 
     override fun setVisible(visible: Boolean) {
-      _visible = visible
+      if (_visible == visible || (!visible && _hiding)) {
+        return
+      }
+      if (visible) {
+        onBeforeShow()
+        firePopupMenuWillBecomeVisible()
+        _visible = true
+        onShown()
+      } else {
+        _hiding = true
+        try {
+          if (getClientProperty("JPopupMenu.firePopupMenuCanceled") == true) {
+            putClientProperty("JPopupMenu.firePopupMenuCanceled", false)
+            firePopupMenuCanceled()
+          }
+          firePopupMenuWillBecomeInvisible()
+        } finally {
+          _visible = false
+          _hiding = false
+        }
+      }
     }
 
     override fun isVisible(): Boolean = _visible
@@ -105,19 +170,92 @@ class ActionPopupMenuRule : ExternalResource() {
     override fun getPlace(): String = place
 
     override fun show(component: Component, x: Int, y: Int) {
-      _visible = true
-      val dataContext = dataProvider?.get() ?: DataManager.getInstance().getDataContext(component)
+      invoker = component
+      val dataContext = dataContextProvider() ?: DataManager.getInstance().getDataContext(component)
       val event = createActionEvent(group, dataContext)
-      val children = group.getChildren(event).toList()
-      children.forEach { it.update(createActionEvent(it, dataContext)) }
+      ActionUtil.updateAction(group, event)
+      val children = if (event.presentation.isVisible) group.getChildren(event).toList() else emptyList()
+      removeAll()
+      val visited = Collections.newSetFromMap(IdentityHashMap<ActionGroup, Boolean>())
+      visited.add(group)
+      populateMenu(this, children, dataContext, visited)
       lastPopupActions = children
+      lastDataContext = dataContext
+      isVisible = true
+    }
+
+    private fun populateMenu(
+      container: Container,
+      actions: Iterable<AnAction>,
+      dataContext: DataContext,
+      visited: MutableSet<ActionGroup>,
+    ) {
+      for (child in actions) {
+        val childEvent = createActionEvent(child, dataContext)
+        ActionUtil.updateAction(child, childEvent)
+        val presentation = childEvent.presentation
+        if (!presentation.isVisible) {
+          continue
+        }
+        when {
+          child is SeparatorAction -> addSeparatorTo(container)
+          child is ActionGroup && !presentation.isPopupGroup -> {
+            if (visited.add(child)) {
+              try {
+                populateMenu(container, child.getChildren(childEvent).asIterable(), dataContext, visited)
+              } finally {
+                visited.remove(child)
+              }
+            }
+          }
+          child is ActionGroup -> {
+            val submenu =
+              JMenu(presentation.text).apply {
+                icon = presentation.icon
+                isEnabled = presentation.isEnabled
+              }
+            if (visited.add(child)) {
+              try {
+                populateMenu(submenu, child.getChildren(childEvent).asIterable(), dataContext, visited)
+              } finally {
+                visited.remove(child)
+              }
+            }
+            container.add(submenu)
+          }
+          else -> {
+            val item =
+              if (child is Toggleable) {
+                JCheckBoxMenuItem(presentation.text, presentation.icon, Toggleable.isSelected(presentation))
+              } else {
+                JMenuItem(presentation.text, presentation.icon)
+              }
+            item.isEnabled = presentation.isEnabled
+            item.addActionListener {
+              this@FakePopupMenu.isVisible = false
+              val performEvent = AnActionEvent.createEvent(dataContext, presentation.clone(), place, ActionUiKind.POPUP, null)
+              ActionUtil.performAction(child, performEvent)
+            }
+            container.add(item)
+          }
+        }
+      }
+    }
+
+    private fun addSeparatorTo(container: Container) {
+      when (container) {
+        is JPopupMenu -> container.addSeparator()
+        is JMenu -> container.addSeparator()
+      }
     }
 
     var lastPopupActions: List<AnAction> = emptyList()
       private set
 
-    private fun createActionEvent(action: AnAction, dataContext: DataContext): AnActionEvent {
-      return AnActionEvent.createEvent(dataContext, action.templatePresentation.clone(), place, ActionUiKind.NONE, null)
-    }
+    var lastDataContext: DataContext? = null
+      private set
+
+    private fun createActionEvent(action: AnAction, dataContext: DataContext): AnActionEvent =
+      AnActionEvent.createEvent(dataContext, action.templatePresentation.clone(), place, ActionUiKind.POPUP, null)
   }
 }
