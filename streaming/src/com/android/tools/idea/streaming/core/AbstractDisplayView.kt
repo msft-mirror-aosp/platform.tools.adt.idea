@@ -168,6 +168,41 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
   protected var multiTouchMode: Boolean = false
     private set
 
+  /** Custom pivot for multi-touch gestures, or null when using the default display-center pivot. */
+  private var multiTouchPivot: MultiTouchPivot? = null
+
+  protected val hasMultiTouchPivot: Boolean
+    get() = multiTouchPivot != null
+
+  /**
+   * True when a 2-finger drag can start or resume as soon as both fingers are inside the display.
+   *
+   * Remains true while the primary mouse button and required modifiers (Ctrl, plus Shift if started with a custom pivot) stay held without
+   * being invalidated.
+   */
+  protected var multiTouchDragCanResume: Boolean = false
+    private set
+
+  private var multiTouchDragRequiresShift: Boolean = false
+
+  protected fun startMultiTouchDrag() {
+    multiTouchDragCanResume = true
+    multiTouchDragRequiresShift = multiTouchPivot != null
+  }
+
+  protected fun clearMultiTouchDrag() {
+    multiTouchDragCanResume = false
+    multiTouchDragRequiresShift = false
+  }
+
+  /**
+   * Suppresses Shift-based custom pivot anchoring until Shift is observed released.
+   *
+   * Set when Ctrl+Shift is observed without an eligible anchor key press or valid display position, when Shift is pressed mid-drag, or when
+   * an active state is invalidated.
+   */
+  private var shiftAnchorSuppressed: Boolean = false
+
   private val awtEventListener = MyAwtEventListener()
 
   init {
@@ -209,7 +244,7 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
     Toolkit.getDefaultToolkit().removeAWTEventListener(awtEventListener)
   }
 
-  protected open fun onExternalModifiersChanged() {}
+  protected open fun onExternalModifiersChanged(changedModifiers: Int, anchorAllowed: Boolean) {}
 
   private fun initializeFocusHandling() {
     isFocusable = true // Must be focusable to receive keyboard events.
@@ -218,11 +253,13 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
     addFocusListener(
       object : FocusAdapter() {
         override fun focusLost(event: FocusEvent) {
+          val prevModifiers = lastModifiers
           hardwareInput.resetMetaKeys()
           lastModifiers = 0
           endPanning()
           onFocusLost()
           setMultiTouchMode(false)
+          invalidateMultiTouchPivot(modifiers = prevModifiers, suppressShiftWithoutCtrl = true)
         }
       }
     )
@@ -250,17 +287,179 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
 
   protected open fun onMultiTouchModeChanged(enabled: Boolean) {}
 
+  private fun setMultiTouchPivot(value: MultiTouchPivot?, repaint: Boolean) {
+    if (multiTouchPivot != value) {
+      multiTouchPivot = value
+      if (repaint) {
+        repaint()
+      }
+    }
+  }
+
+  private fun updateMultiTouchPivotSuppression(event: InputEvent, rawModifiers: Int) {
+    if (event !is MouseWheelEvent && (rawModifiers and SHIFT_DOWN_MASK) == 0) {
+      shiftAnchorSuppressed = false
+    }
+  }
+
+  protected fun isMultiTouchPivotAnchorKeyPress(event: InputEvent): Boolean =
+    event is KeyEvent && event.id == KEY_PRESSED && (event.keyCode == VK_SHIFT || event.keyCode == VK_CONTROL)
+
+  protected fun invalidateMultiTouchPivot(modifiers: Int = lastModifiers, suppressShiftWithoutCtrl: Boolean = false) {
+    val requiredMask = if (suppressShiftWithoutCtrl) SHIFT_DOWN_MASK else CTRL_SHIFT_DOWN_MASK
+    if ((modifiers and requiredMask) == requiredMask) {
+      shiftAnchorSuppressed = true
+    }
+    clearMultiTouchDrag()
+    setMultiTouchPivot(null, false)
+  }
+
+  protected open fun areBothMultiTouchPointersInsideDisplay(point: Point): Boolean = isMultiTouchPointerInsideDisplay(point)
+
+  protected open fun isMultiTouchPointerInsideDisplay(point: Point): Boolean =
+    projectionRectangle?.contains(point.x * screenScalingFactor, point.y * screenScalingFactor) ?: false
+
+  protected open fun isMirroredMultiTouchPointerInsideDisplay(point: Point): Boolean = false
+
+  protected fun applyMultiTouchModeAndPivot(
+    eligible: Boolean,
+    insideDisplay: Boolean,
+    dragging: Boolean,
+    modifiers: Int,
+    mousePoint: Point?,
+    anchorAllowed: Boolean,
+  ) {
+    if (multiTouchDragCanResume && (!eligible || (multiTouchDragRequiresShift && (modifiers and SHIFT_DOWN_MASK) == 0))) {
+      clearMultiTouchDrag()
+    }
+    val mirroredInsideForHoverCustomPivot =
+      !insideDisplay &&
+        !dragging &&
+        !multiTouchDragCanResume &&
+        multiTouchPivot != null &&
+        (modifiers and SHIFT_DOWN_MASK) != 0 &&
+        mousePoint != null &&
+        isMirroredMultiTouchPointerInsideDisplay(mousePoint)
+    val effectiveInsideDisplay = insideDisplay || multiTouchDragCanResume || mirroredInsideForHoverCustomPivot
+    val effectiveDragging = dragging || multiTouchDragCanResume
+    if (eligible && effectiveInsideDisplay) {
+      updateMultiTouchPivot(dragging = effectiveDragging, modifiers = modifiers, mousePoint = mousePoint, anchorAllowed = anchorAllowed)
+      setMultiTouchMode(true)
+    } else {
+      clearMultiTouchDrag()
+      setMultiTouchMode(false)
+      updateMultiTouchPivotWhenInactive(modifiers = modifiers, canPreserveOutsideDisplay = eligible)
+    }
+  }
+
+  private fun updateMultiTouchPivotWhenInactive(modifiers: Int, canPreserveOutsideDisplay: Boolean) {
+    if ((modifiers and SHIFT_DOWN_MASK) != 0 && canPreserveOutsideDisplay && multiTouchPivot != null) {
+      // Preserve an already-anchored custom pivot if the hovering pointer temporarily leaves the display while Ctrl+Shift stays held.
+      return
+    }
+    if ((modifiers and SHIFT_DOWN_MASK) != 0 && (modifiers and CTRL_DOWN_MASK) != 0) {
+      shiftAnchorSuppressed = true
+    }
+    setMultiTouchPivot(null, repaint = true)
+  }
+
+  private fun updateMultiTouchPivot(dragging: Boolean, modifiers: Int, mousePoint: Point?, anchorAllowed: Boolean) {
+    if ((modifiers and SHIFT_DOWN_MASK) == 0) {
+      if (!dragging) {
+        setMultiTouchPivot(null, repaint = true)
+      }
+      return
+    }
+    if (dragging) {
+      if (multiTouchPivot == null) {
+        shiftAnchorSuppressed = true
+      }
+      return
+    }
+    if (multiTouchPivot != null) {
+      return
+    }
+    val pivot = if (anchorAllowed && !shiftAnchorSuppressed) computeMultiTouchPivot(mousePoint) else null
+    if (pivot != null) {
+      setMultiTouchPivot(pivot, repaint = true)
+    } else {
+      shiftAnchorSuppressed = true
+    }
+  }
+
+  private fun computeMultiTouchPivot(mousePoint: Point?): MultiTouchPivot? {
+    val point = mousePoint ?: mouseLocation() ?: return null
+    val displayRect = projectionRectangle ?: return null
+    if (
+      !displayRect.contains(point.x * screenScalingFactor, point.y * screenScalingFactor) ||
+        deviceDisplaySize.width <= 0 ||
+        deviceDisplaySize.height <= 0
+    ) {
+      return null
+    }
+    val devicePoint = toDeviceDisplayCoordinates(point)?.constrainInside(deviceDisplaySize) ?: return null
+    val touchPoint = point.scaled(screenScalingFactor)
+    return MultiTouchPivot(
+      normalizedX = ((touchPoint.x - displayRect.x).toDouble() / displayRect.width).coerceIn(0.0, 1.0),
+      normalizedY = ((touchPoint.y - displayRect.y).toDouble() / displayRect.height).coerceIn(0.0, 1.0),
+      deviceX = devicePoint.x,
+      deviceY = devicePoint.y,
+    )
+  }
+
+  /**
+   * Computes the secondary multi-touch pointer coordinates by reflecting ([x], [y]) across the active custom pivot or across the display
+   * center when no custom pivot is active, optionally clamping the result to [clampBounds].
+   */
+  protected fun computeMirroredTouchPoint(
+    x: Int,
+    y: Int,
+    displayWidth: Int,
+    displayHeight: Int,
+    clampBounds: Dimension? = null,
+  ): Point {
+    val pivot = multiTouchPivot
+    val rawMirror =
+      if (pivot == null) {
+        Point(displayWidth - 1 - x, displayHeight - 1 - y)
+      } else {
+        Point(pivot.deviceX * 2 - x, pivot.deviceY * 2 - y)
+      }
+    return if (clampBounds != null) rawMirror.constrainInside(clampBounds) else rawMirror
+  }
+
   protected fun drawMultiTouchFeedback(graphics: Graphics2D, displayRectangle: Rectangle, dragging: Boolean) {
     if (displayRectangle.isEmpty) {
       return
     }
-    val mouseLocation = MouseInfo.getPointerInfo()?.location ?: return
-    SwingUtilities.convertPointFromScreen(mouseLocation, this)
-    val touchPoint = mouseLocation.scaled(screenScalingFactor)
-
-    if (!displayRectangle.contains(touchPoint)) {
+    val mouseLocation = MouseInfo.getPointerInfo()?.location?.also { SwingUtilities.convertPointFromScreen(it, this) }
+    val bothInside = mouseLocation != null && areBothMultiTouchPointersInsideDisplay(mouseLocation)
+    if (
+      !bothInside &&
+        !multiTouchDragCanResume &&
+        (mouseLocation == null ||
+          (!isMultiTouchPointerInsideDisplay(mouseLocation) &&
+            !(multiTouchPivot != null && isMirroredMultiTouchPointerInsideDisplay(mouseLocation))))
+    ) {
       return
     }
+
+    val pivot = multiTouchPivot
+    val pivotPoint =
+      if (pivot == null) {
+        Point(displayRectangle.x + displayRectangle.width / 2, displayRectangle.y + displayRectangle.height / 2)
+      } else {
+        Point(
+          (displayRectangle.x + (pivot.normalizedX * displayRectangle.width).roundToInt()).coerceIn(
+            displayRectangle.x,
+            displayRectangle.right - 1,
+          ),
+          (displayRectangle.y + (pivot.normalizedY * displayRectangle.height).roundToInt()).coerceIn(
+            displayRectangle.y,
+            displayRectangle.bottom - 1,
+          ),
+        )
+      }
     val g = graphics.create() as Graphics2D
     try {
       g.setRenderingHints(
@@ -273,34 +472,51 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
       )
       g.clip(displayRectangle)
       val baseClip = g.clip
-
-      val centerPoint = Point(displayRectangle.x + displayRectangle.width / 2, displayRectangle.y + displayRectangle.height / 2)
-      val mirrorPoint = Point(centerPoint.x * 2 - touchPoint.x, centerPoint.y * 2 - touchPoint.y)
       val r1 = (max(displayRectangle.width, displayRectangle.height) * 0.015).roundToInt()
       val r2 = r1 / 4
-      val touchCircle = createCircle(touchPoint, r1)
-      val mirrorCircle = createCircle(mirrorPoint, r1)
-      val centerCircle = createCircle(centerPoint, r2)
-      val clip =
-        Area(displayRectangle).apply {
-          subtract(Area(touchCircle))
-          subtract(Area(mirrorCircle))
-          subtract(Area(centerCircle))
-        }
-      g.clip(clip)
       val darkColor = Color(0, 154, 133, 157)
       val lightColor = Color(255, 255, 255, 157)
-      g.color = darkColor
-      g.drawLine(touchPoint.x, touchPoint.y, mirrorPoint.x, mirrorPoint.y)
-      g.clip = baseClip
-      g.fillCircle(centerPoint, r2 * 3 / 4)
-      val backgroundIntensity = if (dragging) 0.8 else 0.3
-      paintTouchBackground(g, touchPoint, r1, darkColor, backgroundIntensity)
-      paintTouchBackground(g, mirrorPoint, r1, darkColor, backgroundIntensity)
-      g.color = lightColor
-      g.drawCircle(touchPoint, r1)
-      g.drawCircle(mirrorPoint, r1)
-      g.drawCircle(centerPoint, r2)
+      if (bothInside) {
+        val touchPoint = mouseLocation.scaled(screenScalingFactor)
+        val mirrorPoint = Point(pivotPoint.x * 2 - touchPoint.x, pivotPoint.y * 2 - touchPoint.y)
+        val touchCircle = createCircle(touchPoint, r1)
+        val mirrorCircle = createCircle(mirrorPoint, r1)
+        val centerCircle = createCircle(pivotPoint, r2)
+        val clip =
+          Area(displayRectangle).apply {
+            subtract(Area(touchCircle))
+            subtract(Area(mirrorCircle))
+            subtract(Area(centerCircle))
+          }
+        g.clip(clip)
+        g.color = darkColor
+        g.drawLine(touchPoint.x, touchPoint.y, mirrorPoint.x, mirrorPoint.y)
+        g.clip = baseClip
+        g.fillCircle(pivotPoint, r2 * 3 / 4)
+        val backgroundIntensity = if (dragging) 0.8 else 0.3
+        paintTouchBackground(g, touchPoint, r1, darkColor, backgroundIntensity)
+        paintTouchBackground(g, mirrorPoint, r1, darkColor, backgroundIntensity)
+        g.color = lightColor
+        g.drawCircle(touchPoint, r1)
+        g.drawCircle(mirrorPoint, r1)
+        g.drawCircle(pivotPoint, r2)
+      } else {
+        val pivotRadius = r2.coerceAtLeast(1)
+        if (mouseLocation != null) {
+          val touchPoint = mouseLocation.scaled(screenScalingFactor)
+          val mirrorPoint = Point(pivotPoint.x * 2 - touchPoint.x, pivotPoint.y * 2 - touchPoint.y)
+          val centerCircle = createCircle(pivotPoint, pivotRadius)
+          val clip = Area(displayRectangle).apply { subtract(Area(centerCircle)) }
+          g.clip(clip)
+          g.color = darkColor
+          g.drawLine(touchPoint.x, touchPoint.y, mirrorPoint.x, mirrorPoint.y)
+          g.clip = baseClip
+        }
+        g.color = darkColor
+        g.fillCircle(pivotPoint, (pivotRadius * 3 / 4).coerceAtLeast(1))
+        g.color = lightColor
+        g.drawCircle(pivotPoint, pivotRadius)
+      }
     } finally {
       g.dispose()
     }
@@ -498,6 +714,8 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
 
     return super.zoom(zoomType)
   }
+
+  private data class MultiTouchPivot(val normalizedX: Double, val normalizedY: Double, val deviceX: Int, val deviceY: Int)
 
   internal fun interface FrameListener {
     fun frameRendered(frameNumber: UInt, displayRectangle: Rectangle, displayOrientationQuadrants: Int, displayImage: BufferedImage)
@@ -725,19 +943,23 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
           val newModifiers = if (isSameWindow) rawModifiers else lastModifiers and rawModifiers
           val prevModifiers = lastModifiers
           lastModifiers = newModifiers
+          updateMultiTouchPivotSuppression(event, rawModifiers)
           if (event is MouseEvent && event !is MouseWheelEvent) {
             endPanningIfButtonsReleased(newModifiers)
           }
-          if (event.source !== this@AbstractDisplayView && ((prevModifiers xor newModifiers) and KEY_MODIFIERS_MASK) != 0) {
-            onExternalModifiersChanged()
+          val changedModifiers = (prevModifiers xor newModifiers) and KEY_MODIFIERS_MASK
+          if (event.source !== this@AbstractDisplayView && changedModifiers != 0) {
+            onExternalModifiersChanged(changedModifiers, anchorAllowed = isMultiTouchPivotAnchorKeyPress(event))
           }
         }
         is WindowEvent -> {
           if (event.id == WindowEvent.WINDOW_DEACTIVATED && event.window === SwingUtilities.getWindowAncestor(this@AbstractDisplayView)) {
+            val prevModifiers = lastModifiers
             lastModifiers = 0
             endPanning()
-            onExternalModifiersChanged()
+            onExternalModifiersChanged(prevModifiers and KEY_MODIFIERS_MASK, anchorAllowed = false)
             setMultiTouchMode(false)
+            invalidateMultiTouchPivot(modifiers = prevModifiers, suppressShiftWithoutCtrl = true)
           }
         }
       }
@@ -767,6 +989,7 @@ internal fun buttonToMask(button: Int): Int {
 }
 
 internal const val BUTTON_MASK = BUTTON1_DOWN_MASK or BUTTON2_DOWN_MASK or BUTTON3_DOWN_MASK
+internal const val CTRL_SHIFT_DOWN_MASK = CTRL_DOWN_MASK or SHIFT_DOWN_MASK
 internal const val PROJECTION_RECTANGLE_PROPERTY = "projectionRectangle"
 
 private const val KEY_MODIFIERS_MASK = SHIFT_DOWN_MASK or CTRL_DOWN_MASK or META_DOWN_MASK or ALT_DOWN_MASK or ALT_GRAPH_DOWN_MASK

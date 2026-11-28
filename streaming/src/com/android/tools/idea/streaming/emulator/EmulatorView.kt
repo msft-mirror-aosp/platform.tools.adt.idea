@@ -1015,7 +1015,7 @@ internal class EmulatorView(
     updateCameraPromptAndMultiTouchFeedback(0)
   }
 
-  override fun onExternalModifiersChanged() {
+  override fun onExternalModifiersChanged(changedModifiers: Int, anchorAllowed: Boolean) {
     if (
       (multiTouchMode && (lastModifiers and CTRL_DOWN_MASK) == 0) ||
         (virtualSceneCameraController != null && (lastModifiers and SHIFT_DOWN_MASK) == 0)
