@@ -67,7 +67,6 @@ import com.intellij.openapi.actionSystem.KeepPopupOnPerform
 import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
-import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.DumbAware
@@ -124,7 +123,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.jetbrains.annotations.TestOnly
 import org.jetbrains.annotations.VisibleForTesting
 
 private const val DEVICE_FRAME_VISIBLE_PROPERTY = "com.android.tools.idea.streaming.emulator.frame.visible"
@@ -1518,89 +1516,6 @@ private fun maxOf(a: ActivationLevel?, b: ActivationLevel?): ActivationLevel? {
     b == null -> a
     a == null -> b
     else -> kotlin.comparisons.maxOf(a, b)
-  }
-}
-
-@Service(Service.Level.APP)
-internal class DeviceClientRegistry : Disposable {
-
-  private val clientsBySerialNumber = LinkedHashMap<String, DeviceClient>()
-    /** The returned map may only be accessed on the UI thread. */
-    @UiThread get
-
-  private val listeners = ContainerUtil.createLockFreeCopyOnWriteList<Listener>()
-
-  /**
-   * Returns the existing or a newly created client for the specified device. When a new client is created, all listeners are notified by
-   * calling [Listener.deviceClientAdded].
-   */
-  @UiThread
-  fun getOrCreateDeviceClient(serialNumber: String, requester: Any?, clientCreator: (serialNumber: String) -> DeviceClient): DeviceClient {
-    return clientsBySerialNumber.computeIfAbsent(serialNumber) { serial ->
-      clientCreator(serial).also { client ->
-        Disposer.register(this, client)
-        for (listener in listeners) {
-          try {
-            listener.deviceClientAdded(client, requester)
-          } catch (e: Exception) {
-            logger.error(e)
-          }
-        }
-      }
-    }
-  }
-
-  /** Terminates mirroring of the device and deletes the client. All listeners are notified by calling [Listener.deviceClientRemoved]. */
-  @UiThread
-  fun removeDeviceClient(serialNumber: String, requester: Any?) {
-    clientsBySerialNumber.remove(serialNumber)?.also { client ->
-      for (listener in listeners) {
-        try {
-          listener.deviceClientRemoved(client, requester)
-        } catch (e: Exception) {
-          logger.error(e)
-        }
-      }
-      Disposer.dispose(client)
-    }
-  }
-
-  @UiThread fun containsClientFor(serialNumber: String): Boolean = clientsBySerialNumber.containsKey(serialNumber)
-
-  /** Iterates over existing device clients. The passed in consumer should not create or delete clients. */
-  @UiThread
-  fun forEachClient(consumer: (DeviceClient) -> Unit) {
-    for (client in clientsBySerialNumber.values) {
-      consumer(client)
-    }
-  }
-
-  @UiThread fun isEmpty(): Boolean = clientsBySerialNumber.isEmpty()
-
-  fun addListener(listener: Listener) {
-    listeners.add(listener)
-  }
-
-  fun removeListener(listener: Listener) {
-    listeners.remove(listener)
-  }
-
-  override fun dispose() {}
-
-  /** Removes all device clients from the registry. */
-  @TestOnly
-  @UiThread
-  fun clear() {
-    for (serialNumber in clientsBySerialNumber.keys.toList()) {
-      removeDeviceClient(serialNumber, null)
-    }
-  }
-
-  interface Listener {
-
-    @UiThread fun deviceClientAdded(client: DeviceClient, requester: Any?)
-
-    @UiThread fun deviceClientRemoved(client: DeviceClient, requester: Any?)
   }
 }
 
