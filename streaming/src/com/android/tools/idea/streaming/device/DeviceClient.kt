@@ -148,6 +148,13 @@ class DeviceClient(
    */
   @GuardedBy("itself") private val videoStreams = Int2ObjectOpenHashMap<VideoStreamArbiter>()
 
+  init {
+    if (isAudioStreamingSupported() && !isRemoteDevice()) {
+      val messageBusConnection = ApplicationManager.getApplication().messageBus.connect(this)
+      messageBusConnection.subscribe(DeviceMirroringSettingsListener.TOPIC, DeviceMirroringSettingsListener { updateAudioStreaming() })
+    }
+  }
+
   /** Asynchronously establishes connection to the screen sharing agent without activating the video stream. */
   fun establishAgentConnectionWithoutVideoStreamAsync(project: Project) {
     clientScope.launch { establishAgentConnection(Dimension(), UNKNOWN_ORIENTATION, false, project) }
@@ -245,11 +252,6 @@ class DeviceClient(
           start(startVideoStream)
         }
       connection.audioDecoder = channels.audioChannel?.let { AudioDecoder(it, clientScope).apply { start(isAudioStreamingEnabled()) } }
-
-      if (isAudioStreamingSupported() && !isRemoteDevice()) {
-        val messageBusConnection = ApplicationManager.getApplication().messageBus.connect(this)
-        messageBusConnection.subscribe(DeviceMirroringSettingsListener.TOPIC, DeviceMirroringSettingsListener { updateAudioStreaming() })
-      }
     }
   }
 

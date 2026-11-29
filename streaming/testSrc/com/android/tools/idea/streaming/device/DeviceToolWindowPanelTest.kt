@@ -127,6 +127,7 @@ import javax.sound.sampled.Control
 import javax.sound.sampled.Line
 import javax.sound.sampled.LineListener
 import javax.sound.sampled.SourceDataLine
+import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JScrollPane
 import javax.swing.JViewport
@@ -778,6 +779,23 @@ class DeviceToolWindowPanelTest {
 
     DeviceMirroringSettings.getInstance()::redirectAudio.override(true, testRootDisposable)
     val filter = defaultControlMessageFilter.or(SetMaxVideoResolutionMessage.TYPE)
+    assertThat(agent.getNextControlMessage(1.seconds, filter)).isEqualTo(StartAudioStreamMessage())
+    waitForCondition(1.seconds) { agent.audioStreamActive }
+
+    DeviceMirroringSettings.getInstance().redirectAudio = false
+    assertThat(agent.getNextControlMessage(1.seconds, filter)).isEqualTo(StopAudioStreamMessage())
+    waitForCondition(1.seconds) { !agent.audioStreamActive }
+
+    // Crash and reconnect the agent on the same DeviceClient, then verify audio toggling still works once.
+    runBlocking { agent.crash() }
+    waitForCondition(2.seconds) { !panel.isConnected }
+    fakeUi.layoutAndDispatchEvents()
+    val reconnectButton = fakeUi.getComponent<JButton> { it.text == "Reconnect" }
+    fakeUi.clickOn(reconnectButton)
+    waitForCondition(10.seconds) { agent.isRunning && panel.isConnected }
+    waitForFrame()
+
+    DeviceMirroringSettings.getInstance().redirectAudio = true
     assertThat(agent.getNextControlMessage(1.seconds, filter)).isEqualTo(StartAudioStreamMessage())
     waitForCondition(1.seconds) { agent.audioStreamActive }
 

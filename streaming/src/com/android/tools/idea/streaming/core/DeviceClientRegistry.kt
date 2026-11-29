@@ -55,11 +55,11 @@ internal class DeviceClientRegistry : Disposable {
 
   /** Terminates mirroring of the device and deletes the client. All listeners are notified by calling [Listener.deviceClientRemoved]. */
   @UiThread
-  fun removeDeviceClient(serialNumber: String, requester: Any?) {
+  fun removeDeviceClient(serialNumber: String, requester: Any?, disconnected: Boolean = false) {
     clientsBySerialNumber.remove(serialNumber)?.also { client ->
       for (listener in listeners) {
         try {
-          listener.deviceClientRemoved(client, requester)
+          listener.deviceClientRemoved(client, requester, disconnected)
         } catch (e: Exception) {
           thisLogger().error(e)
         }
@@ -67,6 +67,8 @@ internal class DeviceClientRegistry : Disposable {
       Disposer.dispose(client)
     }
   }
+
+  @UiThread fun getDeviceClient(serialNumber: String): DeviceClient? = clientsBySerialNumber[serialNumber]
 
   @UiThread fun containsClientFor(serialNumber: String): Boolean = clientsBySerialNumber.containsKey(serialNumber)
 
@@ -80,20 +82,34 @@ internal class DeviceClientRegistry : Disposable {
 
   @UiThread fun isEmpty(): Boolean = clientsBySerialNumber.isEmpty()
 
+  @UiThread
   fun addListener(listener: Listener) {
     listeners.add(listener)
   }
 
+  /**
+   * Unregisters a previously added listener. When the last listener is removed, all remaining [DeviceClient]s are removed and disposed so
+   * no mirroring sessions outlive the last Running Devices tool window.
+   */
+  @UiThread
   fun removeListener(listener: Listener) {
     listeners.remove(listener)
+    if (listeners.isEmpty()) {
+      removeAllDeviceClients()
+    }
   }
 
   override fun dispose() {}
 
-  /** Removes all device clients from the registry. */
+  /** Removes and disposes all device clients from the registry. */
   @TestOnly
   @UiThread
   fun clear() {
+    removeAllDeviceClients()
+  }
+
+  @UiThread
+  private fun removeAllDeviceClients() {
     for (serialNumber in clientsBySerialNumber.keys.toList()) {
       removeDeviceClient(serialNumber, null)
     }
@@ -103,6 +119,6 @@ internal class DeviceClientRegistry : Disposable {
 
     @UiThread fun deviceClientAdded(client: DeviceClient, requester: Any?)
 
-    @UiThread fun deviceClientRemoved(client: DeviceClient, requester: Any?)
+    @UiThread fun deviceClientRemoved(client: DeviceClient, requester: Any?, disconnected: Boolean)
   }
 }

@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.streaming.core
 
+import com.android.adblib.ConnectedDevice as AdbConnectedDevice
 import com.android.adblib.serialNumber
 import com.android.annotations.concurrency.AnyThread
 import com.android.annotations.concurrency.UiThread
@@ -170,6 +171,11 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
   private val emulators = hashSetOf<EmulatorController>()
 
   private var onlineDevices = mapOf<String, ConnectedDevice>()
+  /**
+   * Devices reported as disconnected by another project before this project's [DeviceProvisioner] observed the disconnection. Keyed by
+   * serial numbers so stale emissions carrying the same [AdbConnectedDevice] instance are ignored until it disconnects or is replaced.
+   */
+  private val disconnectedStaleDevices = hashMapOf<String, AdbConnectedDevice>()
   /** Clients and handles of mirrorable devices keyed by serial numbers. */
   private var deviceClients = mutableMapOf<String, DeviceClientWithHandle>()
   /** Handles of devices excluded from mirroring keyed by serial numbers. */
@@ -237,8 +243,10 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
         if (contentManagers.size == 1 && content.manager?.contentCount == 1) {
           if (contentShown) {
             createEmptyStatePanel()
+            setLiveIndicator(false)
+          } else {
+            updateLiveIndicator()
           }
-          setLiveIndicator(false)
         }
       }
     }
@@ -442,14 +450,8 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
       }
     }
 
-    for ((client, handle) in deviceClients.values) {
-      if (findContentBySerialNumberOfPhysicalDevice(client.deviceSerialNumber) == null) {
-        addPanel(DeviceToolWindowPanel(toolWindow.disposable, project, handle, client, toolbarPlacement))
-      }
-    }
-
     for (contentManager in contentManagers) {
-      // Remove panels of inactive devices.
+      // Remove panels of inactive devices or panels bound to a replaced DeviceClient.
       for (content in contentManager.contents) {
         val deviceId = content.deviceId ?: continue
         when (deviceId) {
@@ -463,13 +465,22 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
 
           is PhysicalDeviceId -> {
             val clientWithHandle = deviceClients[deviceId.serialNumber]
-            if (clientWithHandle == null) {
+            if (clientWithHandle == null || (content.component as? DeviceToolWindowPanel)?.deviceClient !== clientWithHandle.client) {
               savedUiState.remove(deviceId)
               content.removeAndDispose()
             }
           }
         }
       }
+    }
+
+    for ((client, handle) in deviceClients.values) {
+      if (findContentBySerialNumberOfPhysicalDevice(client.deviceSerialNumber) == null) {
+        addPanel(DeviceToolWindowPanel(toolWindow.disposable, project, handle, client, toolbarPlacement))
+      }
+    }
+
+    for (contentManager in contentManagers) {
       // Restore content of visible panels.
       for (content in contentManager.selectedContents) {
         val panel = content.component as? AbstractDevicePanel<*> ?: continue
@@ -653,7 +664,7 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
 
   private fun removePhysicalDevicePanel(serialNumber: String) {
     deviceClients.remove(serialNumber)?.let {
-      deviceClientRegistry.removeDeviceClient(serialNumber, this@StreamingToolWindowManager)
+      deviceClientRegistry.removeDeviceClient(serialNumber, this@StreamingToolWindowManager, disconnected = true)
       updateMirroringHandlesFlow()
     }
     val content = findContentBySerialNumberOfPhysicalDevice(serialNumber) ?: return
@@ -885,14 +896,23 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
     }
   }
 
-  override fun deviceClientRemoved(client: DeviceClient, requester: Any?) {
+  override fun deviceClientRemoved(client: DeviceClient, requester: Any?, disconnected: Boolean) {
     val serialNumber = client.deviceSerialNumber
     if (requester != this && deviceClients[serialNumber]?.client == client) {
-      deactivateMirroring(serialNumber)
-      deviceClients.remove(serialNumber)
-    } else {
-      updateLiveIndicator()
+      if (disconnected) {
+        onlineDevices[serialNumber]?.let {
+          disconnectedStaleDevices[serialNumber] = it.state.connectedDevice
+          onlineDevices = onlineDevices - serialNumber
+        }
+        if (contentShown) {
+          rememberDisconnectedDevice(serialNumber)
+        }
+        removePhysicalDevicePanel(serialNumber)
+      } else {
+        deactivateMirroring(serialNumber)
+      }
     }
+    updateLiveIndicator()
   }
 
   private fun panelClosed(panel: DeviceToolWindowPanel) {
@@ -1025,7 +1045,7 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
     activation: ActivationLevel,
     contentManager: ContentManager? = null,
   ) {
-    if (serialNumber in onlineDevices) {
+    if (onlineDevices[serialNumber]?.state?.isOnline() == true) {
       if (contentShown) {
         updateMirroringHandlesFlow()
         deviceClient.establishAgentConnectionWithoutVideoStreamAsync(project) // Start the agent and connect to it proactively.
@@ -1069,13 +1089,14 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
   }
 
   private fun deviceConnected(serialNumber: String, deviceHandle: DeviceHandle, config: DeviceConfiguration) {
-    if (serialNumber in onlineDevices && serialNumber !in deviceClients) {
+    if (onlineDevices[serialNumber]?.state?.isOnline() == true && serialNumber !in deviceClients) {
+      val existingClient = deviceClientRegistry.getDeviceClient(serialNumber)
       val activation =
         maxOf(
           maxOf(recentAttentionRequests.remove(serialNumber), recentDisconnections.remove(serialNumber)),
           when {
             deviceMirroringSettings.activateOnConnection -> ActivationLevel.SHOW_TOOL_WINDOW
-            deviceClientRegistry.containsClientFor(serialNumber) -> ActivationLevel.CREATE_TAB
+            existingClient != null -> ActivationLevel.CREATE_TAB
             else -> null
           },
         )
@@ -1087,6 +1108,9 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
           updateMirroringHandlesFlow()
         }
       } else {
+        if (existingClient != null && !contentShown) {
+          adoptDeviceClient(serialNumber, deviceHandle) { existingClient }
+        }
         activateMirroring(serialNumber, deviceHandle, config, activation)
       }
     }
@@ -1356,7 +1380,13 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
       coroutineScope.launch {
         deviceProvisioner.mirrorableDevicesBySerialNumber().collect { newOnlineDevices ->
           invokeLaterIfNeeded {
-            onlineDevices = newOnlineDevices
+            disconnectedStaleDevices.entries.removeIf { (serial, staleDevice) ->
+              val current = newOnlineDevices[serial]
+              current == null || !current.state.isOnline() || current.state.connectedDevice !== staleDevice
+            }
+            onlineDevices = newOnlineDevices.filter { (serial, device) ->
+              device.state.isOnline() && device.state.connectedDevice !== disconnectedStaleDevices[serial]
+            }
             onlineDevicesChanged()
           }
         }
@@ -1368,13 +1398,11 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
       val removedExcluded = devicesExcludedFromMirroring.keys.retainAll(onlineDevices.keys)
       val removed = deviceClients.keys.minus(onlineDevices.keys)
       if (removed.isNotEmpty()) {
-        if (contentShown) {
-          for (device in removed) {
+        for (device in removed) {
+          if (contentShown) {
             rememberDisconnectedDevice(device)
-            removePhysicalDevicePanel(device)
           }
-        } else {
-          deviceClients.keys.removeAll(removed)
+          removePhysicalDevicePanel(device)
         }
       }
 
@@ -1398,6 +1426,7 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
 
     override fun dispose() {
       deviceClients.clear()
+      disconnectedStaleDevices.clear()
       updateMirroringHandlesFlow()
     }
   }

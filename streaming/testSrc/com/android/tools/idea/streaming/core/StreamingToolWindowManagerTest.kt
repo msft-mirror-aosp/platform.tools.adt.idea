@@ -55,6 +55,7 @@ import com.android.tools.idea.streaming.EmulatorSettings
 import com.android.tools.idea.streaming.MirroringManager
 import com.android.tools.idea.streaming.MirroringState
 import com.android.tools.idea.streaming.RUNNING_DEVICES_TOOL_WINDOW_ID
+import com.android.tools.idea.streaming.device.DeviceToolWindowPanel
 import com.android.tools.idea.streaming.device.FakeScreenSharingAgentRule
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.tools.idea.streaming.emulator.EmulatorToolWindowPanel
@@ -779,6 +780,130 @@ class StreamingToolWindowManagerTest {
     runBlocking { mirroringManager.mirroringHandles.value[device]?.toggleMirroring() }
     waitForCondition(2.seconds) { toolWindow.icon == INACTIVE_ICON } // Liveness indicator is off.
     assertThat(mirroringManager.mirroringHandles.value[device]?.mirroringState).isEqualTo(MirroringState.INACTIVE)
+  }
+
+  @Test
+  fun testDisconnectWhileHidden() {
+    assertThat(contentManager.contents).isEmpty()
+    assertThat(toolWindow.isVisible).isFalse()
+
+    val mirroringManager = project.service<MirroringManager>()
+    val deviceProvisioner = project.service<DeviceProvisionerService>().deviceProvisioner
+    val deviceClientRegistry = service<DeviceClientRegistry>()
+
+    val pixel4 = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    waitForCondition(2.seconds) { deviceProvisioner.devices.value.size == 1 }
+    val deviceHandle = deviceProvisioner.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value.size == 1 }
+
+    runBlocking { mirroringManager.mirroringHandles.value[deviceHandle]?.toggleMirroring() }
+    waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    assertThat(toolWindow.icon).isEqualTo(LIVE_ICON)
+    assertThat(deviceClientRegistry.containsClientFor(pixel4.serialNumber)).isTrue()
+
+    toolWindow.hide()
+    waitForCondition(2.seconds) { !toolWindow.isVisible }
+
+    agentRule.disconnectDevice(pixel4)
+    waitForCondition(2.seconds) { deviceClientRegistry.isEmpty() }
+    waitForCondition(2.seconds) { toolWindow.icon == INACTIVE_ICON }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value.isEmpty() }
+
+    toolWindow.show()
+    waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == null }
+  }
+
+  @Test
+  fun testReconnectAfterDisconnectWhileHidden() {
+    assertThat(toolWindow.isVisible).isFalse()
+
+    val mirroringManager = project.service<MirroringManager>()
+    val deviceProvisioner = project.service<DeviceProvisionerService>().deviceProvisioner
+    val deviceClientRegistry = service<DeviceClientRegistry>()
+
+    val serial = "pixel4-hidden-reconnect"
+    val pixel4 = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280), serialNumber = serial)
+    waitForCondition(2.seconds) { deviceProvisioner.devices.value.size == 1 }
+    val handle1 = deviceProvisioner.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value.size == 1 }
+
+    runBlocking { mirroringManager.mirroringHandles.value[handle1]?.toggleMirroring() }
+    waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val client1 = deviceClientRegistry.getDeviceClient(serial)!!
+    val panel1 = contentManager.contents[0].component as DeviceToolWindowPanel
+    assertThat(panel1.deviceClient).isSameAs(client1)
+    waitForCondition(5.seconds) { pixel4.agent.isRunning }
+
+    toolWindow.hide()
+    waitForCondition(2.seconds) { !toolWindow.isVisible }
+
+    agentRule.disconnectDevice(pixel4)
+    waitForCondition(2.seconds) { deviceClientRegistry.isEmpty() }
+    assertThat(Disposer.isDisposed(client1)).isTrue()
+    waitForCondition(2.seconds) { !pixel4.agent.isRunning }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value.isEmpty() }
+
+    // Reconnect the same device while the tool window is still hidden and re-activate mirroring.
+    val pixel4Reconnected = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280), serialNumber = serial)
+    waitForCondition(2.seconds) { deviceProvisioner.devices.value.size == 1 }
+    val handle2 = deviceProvisioner.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle2]?.mirroringState == MirroringState.INACTIVE }
+
+    runBlocking { mirroringManager.mirroringHandles.value[handle2]?.toggleMirroring() }
+    waitForCondition(2.seconds) { toolWindow.isVisible }
+    waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val client2 = deviceClientRegistry.getDeviceClient(serial)!!
+    val panel2 = contentManager.contents[0].component as DeviceToolWindowPanel
+    assertThat(client2).isNotSameAs(client1)
+    assertThat(Disposer.isDisposed(client2)).isFalse()
+    assertThat(panel2.deviceClient).isSameAs(client2)
+    assertThat(panel2.hasContent).isTrue()
+    waitForCondition(5.seconds) { pixel4Reconnected.agent.isRunning }
+  }
+
+  @Test
+  fun testCrossProjectDisconnectIgnoresStaleOnlineDevices() {
+    assertThat(toolWindow.isVisible).isFalse()
+
+    val mirroringManager = project.service<MirroringManager>()
+    val deviceProvisioner = project.service<DeviceProvisionerService>().deviceProvisioner
+    val deviceClientRegistry = service<DeviceClientRegistry>()
+
+    val serial = "pixel4-stale-disconnect"
+    val pixel4 = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280), serialNumber = serial)
+    waitForCondition(2.seconds) { deviceProvisioner.devices.value.size == 1 }
+    val pixel4Handle = deviceProvisioner.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value.size == 1 }
+
+    runBlocking { mirroringManager.mirroringHandles.value[pixel4Handle]?.toggleMirroring() }
+    waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val client1 = deviceClientRegistry.getDeviceClient(serial)!!
+
+    // Simulate another project observing the disconnect first while this project's DeviceProvisioner still reports pixel4 online.
+    deviceClientRegistry.removeDeviceClient(serial, requester = Any(), disconnected = true)
+    assertThat(Disposer.isDisposed(client1)).isTrue()
+    waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == null }
+
+    // Trigger an unrelated DeviceProvisioner emission while pixel4's stale ConnectedDevice is still online in this project.
+    agentRule.connectDevice("Pixel 7", 33, Dimension(1080, 2400))
+    waitForCondition(2.seconds) { deviceProvisioner.devices.value.size == 2 }
+    val pixel7Handle = deviceProvisioner.devices.value.find { it.state.properties.model == "Pixel 7" }!!
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[pixel7Handle]?.mirroringState == MirroringState.INACTIVE }
+    dispatchAllEventsInIdeEventQueue()
+
+    // The stale pixel4 entry must not recreate a DeviceClient or consume recentDisconnections.
+    assertThat(deviceClientRegistry.isEmpty()).isTrue()
+    assertThat(contentManager.contents).hasLength(1)
+    assertThat(contentManager.contents[0].displayName).isNull()
+
+    // Now actually disconnect and reconnect pixel4 with the same serial; recentDisconnections should restore mirroring.
+    agentRule.disconnectDevice(pixel4)
+    waitForCondition(2.seconds) { deviceProvisioner.devices.value.size == 1 }
+    agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280), serialNumber = serial)
+    waitForCondition(5.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+    val client2 = deviceClientRegistry.getDeviceClient(serial)!!
+    assertThat(client2).isNotSameAs(client1)
+    assertThat(Disposer.isDisposed(client2)).isFalse()
   }
 
   @Test
