@@ -313,3 +313,15 @@ class BlockUsesSdkInManifestProcessorProcessorTest : AbstractBlockPropertyUnless
     return BlockUsesSdkInManifestProcessor(project, currentVersion, newVersion)
   }
 }
+
+class BlockUseAndroidXProcessorTest : AbstractBlockPropertyWithPreviousDefaultProcessorTestBase() {
+  override val removedVersion: AgpVersion = AgpVersion.parse("10.0.0-alpha01")
+  override val propertyKey: String = "android.useAndroidX"
+  override val defaultWhenRemoved = true
+  override val featureName = "Use AndroidX"
+  override val changeDefaultVersion: AgpVersion = UseAndroidXDefaultRefactoringProcessor.DEFAULT_CHANGED
+
+  override fun createProcessor(currentVersion: AgpVersion, newVersion: AgpVersion): AbstractBlockPropertyWithPreviousDefaultProcessor {
+    return BlockUseAndroidXProcessor(project, currentVersion, newVersion)
+  }
+}

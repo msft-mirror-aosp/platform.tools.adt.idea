@@ -396,3 +396,21 @@ class BlockUsesSdkInManifestProcessor : AbstractBlockPropertyWithPreviousDefault
 
   override fun getRefactoringId() = "com.android.tools.agp.upgrade.blockDisallowUsesSdkInManifestPresent"
 }
+
+/** Processor that blocks AGP upgrades if android.useAndroidX is used after AGP 10.0.0-alpha01 */
+class BlockUseAndroidXProcessor : AbstractBlockPropertyWithPreviousDefaultProcessor {
+  constructor(project: Project, current: AgpVersion, new: AgpVersion) : super(project, current, new)
+
+  constructor(processor: AgpUpgradeRefactoringProcessor) : super(processor)
+
+  override val defaultChangedVersion: AgpVersion
+    get() = UseAndroidXDefaultRefactoringProcessor.DEFAULT_CHANGED
+
+  override val featureName = "Use AndroidX"
+  override val propertyKey = "android.useAndroidX"
+  override val propertyRemovedVersion = AgpVersion.parse("10.0.0-alpha01")
+  override val componentKind = UpgradeAssistantComponentKind.BLOCK_USE_ANDROIDX_PROPERTY_PRESENT
+  override val noOpValue = true
+
+  override fun getRefactoringId() = "com.android.tools.agp.upgrade.blockUseAndroidXPropertyPresent"
+}
