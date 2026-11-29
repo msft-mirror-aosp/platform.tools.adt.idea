@@ -147,7 +147,7 @@ private val AUTO_RECONNECTION_TIMEOUT = 5.seconds // Auto reconnection timeout i
  * [AbstractDevicePanel]s, one per running AVD or a mirrored physical device.
  */
 @UiThread
-internal class StreamingToolWindowManager @AnyThread constructor(private val toolWindow: ToolWindowEx) :
+internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) :
   RunningEmulatorCatalog.Listener, DeviceClientRegistry.Listener, AddDeviceAction.Host, DumbAware, Disposable {
 
   private val project
