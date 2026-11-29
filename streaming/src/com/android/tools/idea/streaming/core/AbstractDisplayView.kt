@@ -314,7 +314,7 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
     setMultiTouchPivot(null, false)
   }
 
-  protected open fun areBothMultiTouchPointersInsideDisplay(point: Point): Boolean = isMultiTouchPointerInsideDisplay(point)
+  protected open fun areBothMultiTouchPointersInsideDisplay(point: Point): Boolean = false
 
   protected open fun isMultiTouchPointerInsideDisplay(point: Point): Boolean =
     projectionRectangle?.contains(point.x * screenScalingFactor, point.y * screenScalingFactor) ?: false

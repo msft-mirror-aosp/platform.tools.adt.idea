@@ -36,6 +36,7 @@ import com.android.tools.adtui.swing.IconLoaderRule
 import com.android.tools.adtui.swing.popup.ActionPopupMenuRule
 import com.android.tools.adtui.swing.replaceKeyboardFocusManager
 import com.android.tools.adtui.ui.NotificationHolderPanel
+import com.android.tools.adtui.util.scaled
 import com.android.tools.analytics.UsageTrackerRule
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.protobuf.TextFormat.shortDebugString
@@ -152,6 +153,7 @@ import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.awt.event.WindowEvent
 import java.awt.geom.Rectangle2D
+import java.awt.image.BufferedImage
 import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit.MILLISECONDS
@@ -161,6 +163,7 @@ import javax.swing.JButton
 import javax.swing.JViewport
 import javax.swing.SwingUtilities
 import kotlin.math.absoluteValue
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 import org.junit.After
 import org.junit.Before
@@ -1251,6 +1254,495 @@ class EmulatorViewTest {
   }
 
   @Test
+  fun testMultiTouchCustomPivot() {
+    hiDpiRule.setRetinaMode()
+    fakeUi = FakeUi(createEmulatorDisplayPanel(), testRootDisposable)
+    val inputEvents = LinkedBlockingDeque<AndroidInputEvent>()
+    val inputListener =
+      object : DeviceInputListener {
+        override fun eventSent(event: AndroidInputEvent) {
+          inputEvents.add(event)
+        }
+      }
+    val inputListenerManager = project.getService(DeviceInputListenerManager::class.java)
+    inputListenerManager.addDeviceInputListener(fakeEmulator.serialNumber, inputListener)
+    lateinit var call: GrpcCallRecord
+    val mousePosition = Point(150, 75)
+    lateinit var cleanScaled: BufferedImage
+    lateinit var centerOverlayAtStart: BufferedImage
+    lateinit var customOverlayAtStart: BufferedImage
+    try {
+      fakeUi.root.size = Dimension(200, 300)
+      fakeUi.layoutAndDispatchEvents()
+      getStreamScreenshotCallAndWaitForFrame()
+
+      mockMouseInfo(mousePosition)
+      cleanScaled = renderAndScaleDown()
+
+      focusManager.focusOwner = view
+      fakeUi.keyboard.setFocus(view)
+      fakeUi.mouse.moveTo(mousePosition)
+      call = fakeEmulator.getNextGrpcCall(2.seconds)
+      assertThat(call.methodName).isEqualTo("android.emulation.control.EmulatorController/streamInputEvent")
+      assertMouseEvent(call, 1274, 744)
+
+      fakeUi.keyboard.press(VK_CONTROL)
+      fakeUi.layoutAndDispatchEvents()
+      centerOverlayAtStart = renderAndScaleDown()
+
+      // 1. Anchor custom pivot at (130, 95) -> (1058, 960); moving to (150, 75) mirrors Finger 1 to (842, 1176).
+      mousePosition.moveTo(130, 95)
+      fakeUi.keyboard.press(VK_SHIFT)
+      mousePosition.moveTo(150, 75)
+      assertAppearance("MultiTouchCustomPivot1")
+      customOverlayAtStart = renderAndScaleDown()
+
+      // Zooming in and back to fit preserves the anchored custom pivot.
+      view.zoom(ZoomType.IN)
+      fakeUi.layoutAndDispatchEvents()
+      getStreamScreenshotCallAndWaitForFrame()
+      view.zoom(ZoomType.FIT)
+      fakeUi.layoutAndDispatchEvents()
+      getStreamScreenshotCallAndWaitForFrame()
+      fakeUi.mouse.moveTo(mousePosition)
+      ImageDiffUtil.assertImageSimilar("ZoomPreservesCustomPivot", customOverlayAtStart, renderAndScaleDown(), 0.0)
+
+      fakeUi.mouse.press(mousePosition)
+      assertAppearance("MultiTouchCustomPivot2")
+      assertTouchEvent(call, 1274, 744, 842, 1176, inputEvents = inputEvents)
+
+      // 2. Any finger leaving the display terminates the drag and shows pivot + connecting line; re-entering resumes it.
+      mousePosition.dragTo(80, 210)
+      val dragOutSecond = deviceCoordinates(mousePosition)
+      assertTouchEvent(call, dragOutSecond.x, dragOutSecond.y, 1439, 0, pressed = false, inputEvents = inputEvents)
+      assertAppearance("MultiTouchCustomPivot3")
+
+      mousePosition.dragTo(5, 5)
+      assertAppearance("MultiTouchCustomPivot4")
+
+      mousePosition.dragTo(150, 75)
+      assertTouchEvent(call, 1274, 744, 842, 1176, inputEvents = inputEvents)
+
+      // Finger 0 leaving into the right margin while Finger 1 stays inside also terminates and resumes on re-entry.
+      val displayRect = checkNotNull(view.projectionRectangle)
+      val outRightX = (displayRect.x + displayRect.width) / 2 + 5
+      mousePosition.dragTo(outRightX, 75)
+      val dragOutFirst = deviceCoordinates(mousePosition)
+      val inBoundsMirror = Point(1058 * 2 - dragOutFirst.x, 960 * 2 - dragOutFirst.y)
+      assertTouchEvent(call, 1439, dragOutFirst.y, inBoundsMirror.x, inBoundsMirror.y, pressed = false, inputEvents = inputEvents)
+      assertAppearance("MultiTouchCustomPivot5")
+
+      mousePosition.dragTo(150, 75)
+      assertTouchEvent(call, 1274, 744, 842, 1176, inputEvents = inputEvents)
+      fakeUi.mouse.release()
+      assertTouchEvent(call, 1274, 744, 842, 1176, pressed = false, inputEvents = inputEvents)
+
+      // Hovering with only Finger 1 inside shows pivot + line and pressing there starts a drag on re-entry;
+      // when both fingers are outside, hovering and pressing keep the overlay hidden and do not start a drag.
+      mousePosition.moveTo(outRightX, 75)
+      assertAppearance("MultiTouchCustomPivot5")
+      fakeUi.mouse.press(mousePosition)
+      mousePosition.dragTo(150, 75)
+      assertTouchEvent(call, 1274, 744, 842, 1176, inputEvents = inputEvents)
+      fakeUi.mouse.release()
+      assertTouchEvent(call, 1274, 744, 842, 1176, pressed = false, inputEvents = inputEvents)
+
+      mousePosition.moveTo(5, 5)
+      ImageDiffUtil.assertImageSimilar("HoverBothOutsideHidesPivot", cleanScaled, renderAndScaleDown(), 0.0)
+      fakeUi.mouse.press(mousePosition)
+      ImageDiffUtil.assertImageSimilar("PressBothOutsideKeepsOverlayHidden", cleanScaled, renderAndScaleDown(), 0.0)
+      mousePosition.dragTo(150, 75)
+      fakeUi.mouse.release()
+
+      // Center-pivot drag leaving display shows center pivot + line while resumable, resumes on re-entry, and hides on release.
+      fakeUi.keyboard.release(VK_SHIFT)
+      fakeUi.mouse.press(mousePosition)
+      assertTouchEvent(call, 1274, 744, 165, 2215, inputEvents = inputEvents)
+      mousePosition.dragTo(5, 5)
+      val centerOutY = deviceCoordinates(mousePosition).y.coerceIn(0, 2959)
+      assertTouchEvent(call, 0, centerOutY, 1439, 2959 - centerOutY, pressed = false, inputEvents = inputEvents)
+      assertAppearance("MultiTouch5")
+      mousePosition.dragTo(150, 75)
+      assertTouchEvent(call, 1274, 744, 165, 2215, inputEvents = inputEvents)
+      mousePosition.dragTo(5, 5)
+      assertTouchEvent(call, 0, centerOutY, 1439, 2959 - centerOutY, pressed = false, inputEvents = inputEvents)
+      fakeUi.mouse.release()
+      ImageDiffUtil.assertImageSimilar("CenterPivotHiddenAfterReleaseOutside", cleanScaled, renderAndScaleDown(), 0.0)
+
+      // 3. Releasing Shift mid-drag locks pivot while inside and prevents resume on exit.
+      mousePosition.moveTo(130, 95)
+      fakeUi.keyboard.press(VK_SHIFT)
+      mousePosition.moveTo(150, 75)
+      fakeUi.mouse.press(mousePosition)
+      assertTouchEvent(call, 1274, 744, 842, 1176, inputEvents = inputEvents)
+      fakeUi.keyboard.release(VK_SHIFT)
+      mousePosition.dragTo(145, 80)
+      val midPoint = deviceCoordinates(mousePosition)
+      assertTouchEvent(call, midPoint.x, midPoint.y, 1058 * 2 - midPoint.x, 960 * 2 - midPoint.y, inputEvents = inputEvents)
+      mousePosition.dragTo(80, 210)
+      assertTouchEvent(call, dragOutSecond.x, dragOutSecond.y, 1439, 0, pressed = false, inputEvents = inputEvents)
+      mousePosition.dragTo(150, 75)
+      fakeUi.mouse.release()
+      ImageDiffUtil.assertImageSimilar("ResetPivotAfterDragWithoutShift", centerOverlayAtStart, renderAndScaleDown(), 0.0)
+
+      // 4. Pressing with Finger 1 outside stays paused until dragged inside; releasing Ctrl mid-drag lifts with custom-pivot coords.
+      mousePosition.moveTo(130, 95)
+      fakeUi.keyboard.press(VK_SHIFT)
+      mousePosition.moveTo(80, 210)
+      fakeUi.mouse.press(mousePosition)
+      mousePosition.dragTo(150, 75)
+      assertTouchEvent(call, 1274, 744, 842, 1176, inputEvents = inputEvents)
+      fakeUi.keyboard.release(VK_CONTROL)
+      assertTouchEvent(call, 1274, 744, 842, 1176, pressed = false, inputEvents = inputEvents)
+      fakeUi.mouse.release()
+      assertMouseEvent(call, 1274, 744)
+      fakeUi.keyboard.release(VK_SHIFT)
+    } finally {
+      inputListenerManager.removeDeviceInputListener(fakeEmulator.serialNumber, inputListener)
+    }
+
+    // 5. EmulatorView-specific transitions: Ctrl+Shift mid single-touch drag, middle-click, hardware input, focus loss, and Pan mode.
+    mousePosition.moveTo(130, 95)
+    assertMouseEvent(call, 1058, 960)
+    fakeUi.mouse.press(mousePosition)
+    assertMouseEvent(call, 1058, 960, buttons = 1)
+    fakeUi.keyboard.press(VK_SHIFT)
+    fakeUi.keyboard.press(VK_CONTROL)
+    mousePosition.dragTo(150, 75)
+    assertTouchEvent(call, 1274, 744, 165, 2215)
+    fakeUi.mouse.release()
+    assertTouchEvent(call, 1274, 744, 165, 2215, pressed = false)
+    assertMouseEvent(call, 1274, 744)
+    fakeUi.keyboard.release(VK_SHIFT)
+    fakeUi.keyboard.release(VK_CONTROL)
+
+    fakeUi.mouse.moveTo(mousePosition)
+    assertMouseEvent(call, 1274, 744)
+    fakeUi.mouse.press(mousePosition, FakeMouse.Button.MIDDLE)
+    assertMouseEvent(call, 1274, 744, buttons = 4)
+    fakeUi.keyboard.press(VK_CONTROL)
+    fakeUi.keyboard.press(VK_SHIFT)
+    fakeUi.mouse.release()
+    assertMouseEvent(call, 1274, 744)
+    ImageDiffUtil.assertImageSimilar("EmulatorMiddleButtonSuppressesCustomPivot", centerOverlayAtStart, renderAndScaleDown(), 0.0)
+    fakeUi.keyboard.release(VK_SHIFT)
+
+    mousePosition.moveTo(130, 95)
+    fakeUi.keyboard.press(VK_SHIFT)
+    mousePosition.moveTo(150, 75)
+    fakeUi.mouse.press(mousePosition, FakeMouse.Button.MIDDLE)
+    fakeUi.mouse.release()
+    ImageDiffUtil.assertImageSimilar("EmulatorMiddleClickIgnoredDuringCustomPivot", customOverlayAtStart, renderAndScaleDown(), 0.0)
+
+    executeAction("android.streaming.hardware.input", view, project, modifiers = CTRL_DOWN_MASK or SHIFT_DOWN_MASK)
+    ImageDiffUtil.assertImageSimilar("HardwareInputClearsOverlay", cleanScaled, renderAndScaleDown(), 0.0)
+    fakeUi.mouse.moveTo(mousePosition)
+    assertMouseEvent(call, 1274, 744)
+    executeAction("android.streaming.hardware.input", view, project, modifiers = CTRL_DOWN_MASK or SHIFT_DOWN_MASK)
+    ImageDiffUtil.assertImageSimilar("HardwareInputDisableUsesCenterPivot", centerOverlayAtStart, renderAndScaleDown(), 0.0)
+    fakeUi.keyboard.release(VK_SHIFT)
+
+    mousePosition.moveTo(130, 95)
+    fakeUi.keyboard.press(VK_SHIFT)
+    mousePosition.moveTo(150, 75)
+    fakeUi.mouse.press(mousePosition)
+    assertTouchEvent(call, 1274, 744, 842, 1176)
+    val otherComponent = JButton()
+    focusManager.focusOwner = otherComponent
+    fakeUi.keyboard.setFocus(otherComponent)
+    assertTouchEvent(call, 1274, 744, 842, 1176, pressed = false)
+    ImageDiffUtil.assertImageSimilar("FocusLostClearsCustomPivot", cleanScaled, renderAndScaleDown(), 0.0)
+    fakeUi.mouse.release()
+    assertMouseEvent(call, 1274, 744)
+    fakeUi.keyboard.release(VK_SHIFT)
+    fakeUi.keyboard.release(VK_CONTROL)
+    focusManager.focusOwner = view
+    fakeUi.keyboard.setFocus(view)
+
+    // Zooming without moving the mouse refreshes pointer state so pressing Shift anchors at the post-zoom cursor coordinates.
+    mousePosition.moveTo(5, 75)
+    fakeUi.keyboard.press(VK_CONTROL)
+    view.zoom(ZoomType.ACTUAL)
+    fakeUi.layoutAndDispatchEvents()
+    getStreamScreenshotCallAndWaitForFrame()
+    fakeUi.layoutAndDispatchEvents()
+    val zoomedPivot = deviceCoordinates(mousePosition)
+    fakeUi.keyboard.press(VK_SHIFT)
+    mousePosition.moveTo(15, 85)
+    val zoomedTouch = deviceCoordinates(mousePosition)
+    fakeUi.mouse.press(mousePosition)
+    assertTouchEvent(call, zoomedTouch.x, zoomedTouch.y, zoomedPivot.x * 2 - zoomedTouch.x, zoomedPivot.y * 2 - zoomedTouch.y)
+    fakeUi.mouse.release()
+    assertTouchEvent(
+      call,
+      zoomedTouch.x,
+      zoomedTouch.y,
+      zoomedPivot.x * 2 - zoomedTouch.x,
+      zoomedPivot.y * 2 - zoomedTouch.y,
+      pressed = false,
+    )
+    fakeUi.keyboard.release(VK_SHIFT)
+    fakeUi.keyboard.release(VK_CONTROL)
+
+    mousePosition.moveTo(100, 150)
+    assertThat(shortDebugString(call.getNextRequest(1.seconds))).startsWith("mouse_event {")
+    fakeUi.keyboard.press(VK_CONTROL)
+    val zoomedCenterOverlay = renderAndScaleDown()
+    mousePosition.moveTo(80, 120)
+    fakeUi.keyboard.press(VK_SHIFT)
+    view.isPanning = true
+    view.isPanning = false
+    fakeUi.layoutAndDispatchEvents()
+    mousePosition.moveTo(100, 150)
+    ImageDiffUtil.assertImageSimilar("PanResetCustomPivot", zoomedCenterOverlay, renderAndScaleDown(), 0.0)
+    fakeUi.keyboard.release(VK_SHIFT)
+    fakeUi.keyboard.release(VK_CONTROL)
+  }
+
+  @Test
+  fun testMultiTouchCustomPivotDisplayRotation() {
+    hiDpiRule.setRetinaMode()
+    fakeUi = FakeUi(createEmulatorDisplayPanel(), testRootDisposable)
+    val inputEvents = LinkedBlockingDeque<AndroidInputEvent>()
+    val inputListener =
+      object : DeviceInputListener {
+        override fun eventSent(event: AndroidInputEvent) {
+          inputEvents.add(event)
+        }
+      }
+    val inputListenerManager = project.getService(DeviceInputListenerManager::class.java)
+    inputListenerManager.addDeviceInputListener(fakeEmulator.serialNumber, inputListener)
+    try {
+      fakeUi.root.size = Dimension(200, 300)
+      fakeUi.layoutAndDispatchEvents()
+      getStreamScreenshotCallAndWaitForFrame()
+
+      val mousePosition = Point(150, 75)
+      mockMouseInfo(mousePosition)
+
+      fakeUi.keyboard.setFocus(view)
+      fakeUi.mouse.moveTo(mousePosition)
+      val call = fakeEmulator.getNextGrpcCall(2.seconds)
+      assertMouseEvent(call, 1274, 744)
+      fakeUi.keyboard.press(VK_CONTROL)
+      fakeUi.layoutAndDispatchEvents()
+      val centerOverlayAtStart = renderAndScaleDown()
+      fakeUi.keyboard.release(VK_CONTROL)
+
+      // 1. Landscape custom pivot + rotation terminating active multi-touch drag and suppressing stale Shift.
+      rotateDisplay("android.device.rotate.left")
+      fakeUi.layoutAndDispatchEvents()
+      assertThat(view.displayOrientationQuadrants).isEqualTo(1)
+
+      mousePosition.moveTo(80, 150)
+      val landscapePivot = deviceCoordinates(mousePosition)
+      assertMouseEvent(call, landscapePivot.x, landscapePivot.y)
+      fakeUi.keyboard.press(VK_CONTROL)
+      fakeUi.keyboard.press(VK_SHIFT)
+      mousePosition.moveTo(110, 160)
+      assertAppearance("MultiTouchCustomPivotLandscape")
+      val landscapeTouch = deviceCoordinates(mousePosition)
+      val landscapeMirrorX = (landscapePivot.x * 2 - landscapeTouch.x).coerceIn(0, 1439)
+      val landscapeMirrorY = (landscapePivot.y * 2 - landscapeTouch.y).coerceIn(0, 2959)
+      fakeUi.mouse.press(mousePosition)
+      assertTouchEvent(call, landscapeTouch.x, landscapeTouch.y, landscapeMirrorX, landscapeMirrorY, inputEvents = inputEvents)
+
+      rotateDisplay("android.device.rotate.right")
+      assertTouchEvent(
+        call,
+        landscapeTouch.x,
+        landscapeTouch.y,
+        landscapeMirrorX,
+        landscapeMirrorY,
+        pressed = false,
+        inputEvents = inputEvents,
+      )
+      fakeUi.layoutAndDispatchEvents()
+      fakeUi.mouse.release()
+
+      mousePosition.moveTo(150, 75)
+      ImageDiffUtil.assertImageSimilar("RotationSuppressesStaleShift", centerOverlayAtStart, renderAndScaleDown(), 0.0)
+      fakeUi.keyboard.release(VK_SHIFT)
+      fakeUi.keyboard.release(VK_CONTROL)
+
+      // 2. Single-touch drag -> Ctrl mid-drag -> rotation releases both multi-touch and mouse button cleanly.
+      mousePosition.moveTo(100, 150)
+      val portraitDown = deviceCoordinates(mousePosition)
+      assertMouseEvent(call, portraitDown.x, portraitDown.y)
+      fakeUi.mouse.press(mousePosition)
+      assertMouseEvent(call, portraitDown.x, portraitDown.y, buttons = 1)
+      assertInstanceOf<AndroidInputEvent.TouchEvent>(inputEvents.poll(2, SECONDS))
+      fakeUi.keyboard.press(VK_CONTROL)
+      mousePosition.dragTo(110, 160)
+      val midDragTouch = deviceCoordinates(mousePosition)
+      assertTouchEvent(call, midDragTouch.x, midDragTouch.y, 1439 - midDragTouch.x, 2959 - midDragTouch.y, inputEvents = inputEvents)
+
+      rotateDisplay("android.device.rotate.left")
+      assertTouchEvent(
+        call,
+        midDragTouch.x,
+        midDragTouch.y,
+        1439 - midDragTouch.x,
+        2959 - midDragTouch.y,
+        pressed = false,
+        inputEvents = inputEvents,
+      )
+      assertMouseEvent(call, midDragTouch.x, midDragTouch.y)
+      fakeUi.mouse.release()
+      fakeUi.keyboard.release(VK_CONTROL)
+
+      // 3. Pure single-touch drag across rotation is not terminated by multi-touch rotation handling.
+      fakeUi.layoutAndDispatchEvents()
+      mousePosition.moveTo(100, 150)
+      val singleLandDown = deviceCoordinates(mousePosition)
+      assertMouseEvent(call, singleLandDown.x, singleLandDown.y)
+      fakeUi.mouse.press(mousePosition)
+      assertMouseEvent(call, singleLandDown.x, singleLandDown.y, buttons = 1)
+      assertInstanceOf<AndroidInputEvent.TouchEvent>(inputEvents.poll(2, SECONDS))
+      rotateDisplay("android.device.rotate.right")
+      fakeUi.layoutAndDispatchEvents()
+      val singlePortUp = deviceCoordinates(mousePosition)
+      fakeUi.mouse.release()
+      assertMouseEvent(call, singlePortUp.x, singlePortUp.y)
+      assertInstanceOf<AndroidInputEvent.TouchEvent>(inputEvents.poll(2, SECONDS)).apply { assertThat(touches).isEmpty() }
+
+      // 4. Rotation while custom pivot is preserved with the pointer outside invalidates the preserved pivot.
+      mousePosition.moveTo(130, 95)
+      assertMouseEvent(call, 1058, 960)
+      fakeUi.keyboard.press(VK_CONTROL)
+      fakeUi.keyboard.press(VK_SHIFT)
+      mousePosition.moveTo(5, 5)
+      rotateDisplay("android.device.rotate.left")
+      fakeUi.layoutAndDispatchEvents()
+      mousePosition.moveTo(110, 160)
+      val reenteredLandTouch = deviceCoordinates(mousePosition)
+      fakeUi.mouse.press(mousePosition)
+      assertTouchEvent(
+        call,
+        reenteredLandTouch.x,
+        reenteredLandTouch.y,
+        1439 - reenteredLandTouch.x,
+        2959 - reenteredLandTouch.y,
+        inputEvents = inputEvents,
+      )
+      fakeUi.mouse.release()
+      assertTouchEvent(
+        call,
+        reenteredLandTouch.x,
+        reenteredLandTouch.y,
+        1439 - reenteredLandTouch.x,
+        2959 - reenteredLandTouch.y,
+        pressed = false,
+        inputEvents = inputEvents,
+      )
+      fakeUi.keyboard.release(VK_SHIFT)
+      fakeUi.keyboard.release(VK_CONTROL)
+    } finally {
+      inputListenerManager.removeDeviceInputListener(fakeEmulator.serialNumber, inputListener)
+    }
+  }
+
+  @Test
+  fun testMultiTouchCustomPivotDisplayResize() {
+    hiDpiRule.setRetinaMode()
+    val panel = createEmulatorDisplayPanel { path -> FakeEmulator.createFoldableAvd(path) }
+    fakeUi = FakeUi(panel, testRootDisposable)
+    fakeUi.root.size = Dimension(200, 200)
+    fakeUi.layoutAndDispatchEvents()
+    getStreamScreenshotCallAndWaitForFrame()
+
+    val mousePosition = Point(100, 100)
+    mockMouseInfo(mousePosition)
+    fakeUi.keyboard.setFocus(view)
+    fakeUi.mouse.moveTo(mousePosition)
+    val call = fakeEmulator.getNextGrpcCall(2.seconds)
+    val unfoldedPivot = deviceCoordinates(mousePosition)
+    assertMouseEvent(call, unfoldedPivot.x, unfoldedPivot.y)
+
+    fakeUi.keyboard.press(VK_CONTROL)
+    fakeUi.keyboard.press(VK_SHIFT)
+    mousePosition.moveTo(65, 100)
+    val unfoldedTouch = deviceCoordinates(mousePosition)
+    val unfoldedMirrorX = (unfoldedPivot.x * 2 - unfoldedTouch.x).coerceIn(0, 2207)
+    val unfoldedMirrorY = (unfoldedPivot.y * 2 - unfoldedTouch.y).coerceIn(0, 1839)
+    assertThat(unfoldedTouch.x).isLessThan(1079)
+    assertThat(unfoldedMirrorX).isGreaterThan(1079)
+
+    fakeUi.mouse.press(mousePosition)
+    assertTouchEvent(call, unfoldedTouch.x, unfoldedTouch.y, unfoldedMirrorX, unfoldedMirrorY)
+
+    // Folding shrinks displaySize from 2208x1840 to 1080x2092: pointer 0 keeps its distinct X while pointer 1 clamps to 1079.
+    fakeEmulator.setPosture(PostureValue.POSTURE_CLOSED)
+    waitForCondition(1.seconds) {
+      NotificationTracker.forEmulator(view.emulator).currentPosture.value?.posture == PostureValue.POSTURE_CLOSED
+    }
+    getStreamScreenshotCallAndWaitForFrame()
+    assertTouchEvent(call, unfoldedTouch.x, unfoldedTouch.y.coerceIn(0, 2091), 1079, unfoldedMirrorY.coerceIn(0, 2091), pressed = false)
+    fakeUi.layoutAndDispatchEvents()
+    fakeUi.mouse.release()
+
+    val foldedWidth = view.deviceDisplaySize.width
+    val foldedHeight = view.deviceDisplaySize.height
+    mousePosition.moveTo(110, 120)
+    val foldedTouch = deviceCoordinates(mousePosition)
+    fakeUi.mouse.press(mousePosition)
+    assertTouchEvent(call, foldedTouch.x, foldedTouch.y, foldedWidth - 1 - foldedTouch.x, foldedHeight - 1 - foldedTouch.y)
+    fakeUi.mouse.release()
+    assertTouchEvent(call, foldedTouch.x, foldedTouch.y, foldedWidth - 1 - foldedTouch.x, foldedHeight - 1 - foldedTouch.y, pressed = false)
+    fakeUi.keyboard.release(VK_SHIFT)
+    fakeUi.keyboard.release(VK_CONTROL)
+  }
+
+  @Test
+  fun testMultiTouchCustomPivotFractionalScaleEdge() {
+    hiDpiRule.setJreHiDpi(true)
+    hiDpiRule.setSysScale(1.5f)
+    fakeUi = FakeUi(createEmulatorDisplayPanel(), testRootDisposable)
+    fakeUi.root.size = Dimension(200, 150)
+    fakeUi.layoutAndDispatchEvents()
+    getStreamScreenshotCallAndWaitForFrame()
+    for (w in 200..203) {
+      fakeUi.root.size = Dimension(w, 150)
+      fakeUi.layoutAndDispatchEvents()
+      fakeUi.render()
+      if ((checkNotNull(view.projectionRectangle).x + checkNotNull(view.projectionRectangle).width) % 3 == 2) {
+        break
+      }
+    }
+
+    val displayRect = checkNotNull(view.projectionRectangle)
+    assertThat((displayRect.x + displayRect.width) % 3).isEqualTo(2)
+    val edgeX = ((displayRect.x + displayRect.width) - 2) * 2 / 3 + 1
+    val centerY = (displayRect.centerY / 1.5).roundToInt()
+    val edgePoint = Point(edgeX, centerY)
+    assertThat(displayRect.contains(edgePoint.x * 1.5, edgePoint.y * 1.5)).isTrue()
+    assertThat(displayRect.contains(edgePoint.scaled(1.5))).isFalse()
+
+    val mousePosition = Point(edgePoint)
+    mockMouseInfo(mousePosition)
+    fakeUi.keyboard.setFocus(view)
+    fakeUi.keyboard.press(VK_CONTROL)
+    fakeUi.mouse.moveTo(mousePosition)
+    fakeUi.keyboard.press(VK_SHIFT)
+    mousePosition.moveTo(edgeX - 15, centerY + 15)
+    val inwardTouch = deviceCoordinates(mousePosition)
+    assertAppearance("MultiTouchCustomPivotEdge")
+
+    // Pressing at (edgeX - 15, centerY + 15) reflects Finger 1 past the right edge (x > 1439), so no multi-touch event is emitted.
+    fakeUi.mouse.press(mousePosition)
+    fakeUi.mouse.release()
+    fakeUi.keyboard.release(VK_SHIFT)
+    fakeUi.keyboard.release(VK_CONTROL)
+
+    fakeUi.mouse.press(mousePosition)
+    val call = getNextGrpcCallIgnoringStreamScreenshot()
+    assertThat(call.methodName).isEqualTo("android.emulation.control.EmulatorController/streamInputEvent")
+    assertMouseEvent(call, inwardTouch.x, inwardTouch.y, buttons = 1)
+    fakeUi.mouse.release()
+    assertMouseEvent(call, inwardTouch.x, inwardTouch.y)
+  }
+
+  @Test
   fun testDeviceButtonActions() {
     createEmulatorDisplayPanel()
 
@@ -1772,10 +2264,8 @@ class EmulatorViewTest {
     val keymapManager = KeymapManager.getInstance()
     keymapManager.activeKeymap.addShortcut("android.streaming.hardware.input", KeyboardShortcut.fromString("control shift J"))
 
-    assertThat(
-        view.skipKeyEventDispatcher(KeyEvent(view, KEY_PRESSED, System.nanoTime(), SHIFT_DOWN_MASK or CTRL_DOWN_MASK, VK_J, CHAR_UNDEFINED))
-      )
-      .isFalse()
+    val event = KeyEvent(view, KEY_PRESSED, System.nanoTime(), SHIFT_DOWN_MASK or CTRL_DOWN_MASK, VK_J, CHAR_UNDEFINED)
+    assertThat(view.skipKeyEventDispatcher(event)).isFalse()
   }
 
   @Test
@@ -2372,9 +2862,77 @@ class EmulatorViewTest {
   }
 
   private fun assertAppearance(goldenImageName: String) {
-    val image = fakeUi.render()
-    val scaledDownImage = ImageUtils.scale(image, 0.5)
-    goldenImageRule.assertImageSimilar(goldenImageName, scaledDownImage, 0.0)
+    goldenImageRule.assertImageSimilar(goldenImageName, renderAndScaleDown(), 0.0)
+  }
+
+  private fun renderAndScaleDown() = ImageUtils.scale(fakeUi.render(), 0.5)
+
+  private fun mockMouseInfo(mousePosition: Point) {
+    val pointerInfo = mock<PointerInfo>()
+    whenever(pointerInfo.location).thenAnswer { Point(mousePosition) }
+    mouseInfo.whenever<Any?> { MouseInfo.getPointerInfo() }.thenReturn(pointerInfo)
+  }
+
+  private fun Point.moveTo(x: Int, y: Int) {
+    setLocation(x, y)
+    fakeUi.mouse.moveTo(this)
+  }
+
+  private fun Point.dragTo(x: Int, y: Int) {
+    setLocation(x, y)
+    fakeUi.mouse.dragTo(this)
+  }
+
+  private fun rotateDisplay(action: String) {
+    emulatorViewRule.executeAction(action, view)
+    assertThat(getNextGrpcCallIgnoringStreamScreenshot().methodName)
+      .isEqualTo("android.emulation.control.EmulatorController/setPhysicalModel")
+    getStreamScreenshotCallAndWaitForFrame()
+  }
+
+  private fun deviceCoordinates(point: Point): Point =
+    checkNotNull(view.toDeviceDisplayCoordinates(SwingUtilities.convertPoint(fakeUi.root, point, view)))
+
+  private fun formatTouch(x: Int, y: Int, identifier: Int, pressed: Boolean): String = buildString {
+    append("touches { ")
+    if (x != 0) append("x: $x ")
+    if (y != 0) append("y: $y ")
+    if (identifier != 0) append("identifier: $identifier ")
+    if (pressed) append("pressure: 1024 ")
+    append("expiration: NEVER_EXPIRE }")
+  }
+
+  private fun assertTouchEvent(
+    call: GrpcCallRecord,
+    x0: Int,
+    y0: Int,
+    x1: Int,
+    y1: Int,
+    pressed: Boolean = true,
+    inputEvents: LinkedBlockingDeque<AndroidInputEvent>? = null,
+  ) {
+    assertThat(shortDebugString(call.getNextRequest(1.seconds)))
+      .isEqualTo("touch_event { ${formatTouch(x0, y0, 0, pressed)} ${formatTouch(x1, y1, 1, pressed)} }")
+    if (inputEvents != null) {
+      val event = assertInstanceOf<AndroidInputEvent.TouchEvent>(inputEvents.poll(2, SECONDS))
+      if (pressed) {
+        assertThat(event.touches)
+          .containsExactly(AndroidInputEvent.TouchEvent.Touch(x0, y0, 0), AndroidInputEvent.TouchEvent.Touch(x1, y1, 1))
+      } else {
+        assertThat(event.touches).isEmpty()
+      }
+    }
+  }
+
+  private fun assertMouseEvent(call: GrpcCallRecord, x: Int, y: Int, buttons: Int = 0) {
+    val expected = buildString {
+      append("mouse_event { ")
+      if (x != 0) append("x: $x ")
+      if (y != 0) append("y: $y ")
+      if (buttons != 0) append("buttons: $buttons ")
+      append("}")
+    }
+    assertThat(shortDebugString(call.getNextRequest(1.seconds))).isEqualTo(expected)
   }
 }
 
