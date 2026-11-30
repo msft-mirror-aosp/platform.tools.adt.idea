@@ -27,6 +27,7 @@ import com.android.ide.common.xml.XmlFormatPreferences;
 import com.android.ide.common.xml.XmlFormatStyle;
 import com.android.ide.common.xml.XmlPrettyPrinter;
 import com.android.manifmerger.ManifestSystemProperty;
+import com.android.manifmerger.MergingReport;
 import com.android.resources.ResourceType;
 import com.android.sdklib.AndroidVersion;
 import com.android.sdklib.BuildToolInfo;
@@ -404,6 +405,61 @@ public class MergedManifestManagerTest extends AndroidTestCase {
 
     assertNull(snapshot.getPackage());
     assertNull(snapshot.getDocument());
+  }
+
+  public void testActivityWithMissingName() throws Exception {
+    checkActivityWithInvalidNameIsSkipped("<activity />");
+  }
+
+  public void testActivityWithEmptyName() throws Exception {
+    checkActivityWithInvalidNameIsSkipped("<activity android:name='' />");
+  }
+
+  /**
+   * Checks that an {@code <activity>} with an invalid {@code android:name} does not cause the merged manifest snapshot to be
+   * discarded: the partial merged document, the valid activity and the manifest merger's error must all be preserved.
+   */
+  private void checkActivityWithInvalidNameIsSkipped(@NotNull String invalidActivity) throws Exception {
+    @Language("xml")
+    final String originalContent = "<manifest xmlns:android='http://schemas.android.com/apk/res/android'\n" +
+                                   "    package='com.android.unittest'>\n" +
+                                   "    <application android:label='MinApp'>\n" +
+                                   "        <activity android:name='.MainActivity' android:exported='true'>\n" +
+                                   "            <intent-filter>\n" +
+                                   "                <action android:name='android.intent.action.MAIN' />\n" +
+                                   "                <category android:name='android.intent.category.LAUNCHER' />\n" +
+                                   "            </intent-filter>\n" +
+                                   "        </activity>\n" +
+                                   "        " + invalidActivity + "\n" +
+                                   "    </application>\n" +
+                                   "</manifest>\n";
+    updateManifestContents(originalContent);
+    AsyncSupplier<MergedManifestSnapshot> supplier = MergedManifestManager.getMergedManifestSupplier(myModule);
+
+    MergedManifestSnapshot snapshot = supplier.get().get();
+    assertNotNull(snapshot);
+    assertNull(snapshot.getException());
+    assertEquals("com.android.unittest", snapshot.getPackage());
+    Document document = snapshot.getDocument();
+    assertNotNull(document);
+    // The invalid activity is still part of the merged document shown in the Merged Manifest editor.
+    assertEquals(2, document.getElementsByTagName("activity").getLength());
+
+    // Only the valid activity is exposed through activities and activityAttributesMap.
+    Map<String, ActivityAttributesSnapshot> map = snapshot.getActivityAttributesMap();
+    assertEquals(map.toString(), Collections.singleton("com.android.unittest.MainActivity"), map.keySet());
+    assertEquals(1, snapshot.getActivities().size());
+    assertNotNull(snapshot.findActivity("com.android.unittest.MainActivity"));
+
+    // The manifest merger's error for the missing name is preserved.
+    List<String> errors = new ArrayList<>();
+    for (MergingReport.Record record : snapshot.getLoggingRecords()) {
+      if (record.getSeverity() == MergingReport.Record.Severity.ERROR) {
+        errors.add(record.getMessage());
+      }
+    }
+    assertTrue(errors.toString(),
+               errors.stream().anyMatch(message -> message.contains("Missing 'name' key attribute on element activity")));
   }
 
   public void testCachingWithBadManifest() throws Exception {

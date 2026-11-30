@@ -53,6 +53,10 @@ internal constructor(
   val document: Document?,
   val manifestFiles: List<VirtualFile>,
   val permissionHolder: ImmutablePermissionHolder,
+  /**
+   * The `<activity>` elements of the merged manifest that have a non-empty `android:name`. Each one has a matching entry in
+   * [activityAttributesMap]. Activities without a name are omitted; the manifest merger reports them as errors in [loggingRecords].
+   */
   val activities: List<Element>,
   val services: List<Element>,
   val actions: Actions?,

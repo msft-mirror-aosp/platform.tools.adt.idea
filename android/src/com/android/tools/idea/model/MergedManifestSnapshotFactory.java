@@ -240,8 +240,12 @@ public class MergedManifestSnapshotFactory {
                 if (NODE_ACTIVITY.equals(childNodeName)) {
                   Element element = (Element)child;
                   ActivityAttributesSnapshot attributes = createActivityAttributesSnapshot(element, packageName);
-                  activityAttributesMap.put(attributes.getName(), attributes);
-                  activities.add(element);
+                  // An activity without a name is reported by the manifest merger as an error; skip it instead of
+                  // failing the entire snapshot so the partial merged manifest and errors can be shown.
+                  if (attributes != null) {
+                    activityAttributesMap.put(attributes.getName(), attributes);
+                    activities.add(element);
+                  }
                 }
                 else if (NODE_SERVICE.equals(childNodeName)) {
                   services.add((Element)child);
@@ -313,13 +317,17 @@ public class MergedManifestSnapshotFactory {
     }
   }
 
-  @NotNull
+  /**
+   * Returns the attributes of the given {@code <activity>} element, or {@code null} if the activity has a missing or empty
+   * {@code android:name}.
+   */
+  @Nullable
   private static ActivityAttributesSnapshot createActivityAttributesSnapshot(@NotNull Element activity,
                                                                              @Nullable String packageName) {
     // Get activity name.
     String name = getAttributeValue(activity, ANDROID_URI, ATTRIBUTE_NAME);
     if (name == null || name.isEmpty()) {
-      throw new RuntimeException("Activity name cannot be empty.");
+      return null;
     }
     int index = name.indexOf('.');
     if (index <= 0 && packageName != null && !packageName.isEmpty()) {
