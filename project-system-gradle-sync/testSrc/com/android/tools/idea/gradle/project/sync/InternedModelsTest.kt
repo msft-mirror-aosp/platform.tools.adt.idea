@@ -392,6 +392,83 @@ class InternedModelsTest {
     }
   }
 
+  @Test
+  fun `concurrent naming of distinct V2 artifacts sharing a display name is deterministic`() {
+    val libRoot = "/tmp/libs/lib"
+    val variants =
+      listOf(
+        Triple("$libRoot/artifactA", FakeLibrary.FakeLibraryInfo("com.example", "lib", "1.0"), "com.example:lib:1.0"),
+        Triple("$libRoot/artifactB", FakeLibrary.FakeLibraryInfo("com.example", "lib", "1.0"), "com.example:lib:1.0 (1)"),
+        Triple(
+          "$libRoot/artifactC",
+          FakeLibrary.FakeLibraryInfo("com.example", "lib", "1.0", attributes = mapOf("k" to "v")),
+          "com.example:lib:1.0 (2)",
+        ),
+        Triple(
+          "$libRoot/artifactD",
+          FakeLibrary.FakeLibraryInfo("com.example", "lib", "1.0", capabilities = listOf("cap")),
+          "com.example:lib:1.0 (3)",
+        ),
+      )
+
+    repeat(10) { runIndex ->
+      val models = InternedModels(File(BUILD_ROOT))
+      val orderedVariants = if (runIndex % 2 == 0) variants else variants.asReversed()
+      val startLatch = CountDownLatch(1)
+      val executor = Executors.newFixedThreadPool(orderedVariants.size)
+      try {
+        val futures = orderedVariants.map { (artifactPath, info, _) ->
+          executor.submit(
+            Callable {
+              startLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+              val library = FakeLibrary(artifact = File(artifactPath), libraryInfo = info)
+              val unnamed = ideAndroidLibrary(libRoot, "com.example:lib:1.0", artifactPath)
+              models.internAndroidLibraryV2(library) { unnamed }
+            }
+          )
+        }
+        startLatch.countDown()
+        futures.forEach { it.get(TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+      } finally {
+        executor.shutdownNow()
+      }
+
+      models.prepare()
+      val table = models.createLibraryTable()
+      assertThat(table.libraries).hasSize(variants.size)
+      for ((artifactPath, info, expectedName) in variants) {
+        val key = LibraryIdentity.fromLibrary(FakeLibrary(artifact = File(artifactPath), libraryInfo = info))
+        val ref = models.getLibraryByKey(key)!!
+        assertEquals(expectedName, (models.lookup(ref) as IdeAndroidLibraryImpl).name)
+      }
+    }
+  }
+
+  @Test
+  fun `throwing factory while replacing winning android library preserves existing entry state`() {
+    val artifact = "/tmp/libs/lib/artifactFile"
+    val libraryInfo = FakeLibrary.FakeLibraryInfo("com.example", "lib", "1.0")
+    val lib3 = FakeLibrary(File(artifact), FakeLibrary.FakeAndroidLibraryData(File("extractFolder3").resolve("res")), libraryInfo)
+    val lib1 = FakeLibrary(File(artifact), FakeLibrary.FakeAndroidLibraryData(File("extractFolder1").resolve("res")), libraryInfo)
+    val lib2 = FakeLibrary(File(artifact), FakeLibrary.FakeAndroidLibraryData(File("extractFolder2").resolve("res")), libraryInfo)
+
+    val model3 = ideAndroidLibrary("extractFolder3", "com.example:lib:1.0", artifact)
+    val model2 = ideAndroidLibrary("extractFolder2", "com.example:lib:1.0", artifact)
+    val ref = internedModels.internAndroidLibraryV2(lib3) { model3 }
+
+    try {
+      internedModels.internAndroidLibraryV2(lib1) { error("factory failed") }
+      error("Expected factory failure")
+    } catch (e: IllegalStateException) {
+      assertEquals("factory failed", e.message)
+    }
+
+    assertEquals(File("extractFolder3").toImpl(), (internedModels.lookup(ref) as IdeAndroidLibraryImpl).folder)
+    // Because existing.sourceLibrary was not prematurely updated to extractFolder1, extractFolder2 still beats extractFolder3.
+    assertEquals(ref, internedModels.internAndroidLibraryV2(lib2) { model2 })
+    assertEquals(File("extractFolder2").toImpl(), (internedModels.lookup(ref) as IdeAndroidLibraryImpl).folder)
+  }
+
   private fun ideAndroidLibrary(libRoot: String, address: String, artifact: String, component: Component? = Component.parse(address)) =
     IdeAndroidLibraryImpl.create(
       artifactAddress = address,
