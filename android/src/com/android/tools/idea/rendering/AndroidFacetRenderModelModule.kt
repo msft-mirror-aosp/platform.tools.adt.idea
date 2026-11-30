@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.rendering
 
+import com.android.annotations.concurrency.Slow
 import com.android.ide.common.rendering.api.AssetRepository
 import com.android.tools.idea.model.StudioAndroidModuleInfo
 import com.android.tools.idea.module.ModuleKeyManager
@@ -22,7 +23,6 @@ import com.android.tools.idea.projectsystem.getModuleSystem
 import com.android.tools.idea.res.StudioAssetFileOpener
 import com.android.tools.idea.res.StudioResourceIdManager
 import com.android.tools.idea.res.StudioResourceRepositoryManager
-import com.android.tools.idea.util.uiSafeRunReadActionInSmartMode
 import com.android.tools.module.AndroidModuleInfo
 import com.android.tools.module.ModuleDependencies
 import com.android.tools.module.ModuleKey
@@ -33,20 +33,35 @@ import com.android.tools.rendering.classloading.ClassTransform
 import com.android.tools.res.AssetRepositoryBase
 import com.android.tools.res.ids.ResourceIdManager
 import com.android.tools.sdk.AndroidPlatform
+import com.google.common.annotations.VisibleForTesting
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.CheckedDisposable
+import com.intellij.openapi.util.Computable
 import com.intellij.openapi.util.Disposer
+import com.intellij.serviceContainer.AlreadyDisposedException
+import com.intellij.util.IncorrectOperationException
 import org.jetbrains.android.facet.AndroidFacet
+import org.jetbrains.android.facet.AndroidFacetScopedService
 import org.jetbrains.android.sdk.getInstance
 
 /**
  * Studio-specific [RenderModelModule] constructed from a [AndroidBuildTargetReference] that is an [AndroidFacet] wrapper. The facet is then
  * used to retrieve the [RenderModelModule] information.
  */
-class AndroidFacetRenderModelModule(private val buildTarget: AndroidBuildTargetReference) : RenderModelModule {
+class AndroidFacetRenderModelModule
+private constructor(
+  private val buildTarget: AndroidBuildTargetReference,
+  private val renderManifestFactory: (AndroidFacet) -> RenderModelManifest,
+) : RenderModelModule {
+  constructor(buildTarget: AndroidBuildTargetReference) : this(buildTarget, ::RenderIndexedManifest)
+
   private val LOG = Logger.getInstance(AndroidFacetRenderModelModule::class.java)
   private val facet: AndroidFacet
     get() = buildTarget.facet
@@ -57,15 +72,49 @@ class AndroidFacetRenderModelModule(private val buildTarget: AndroidBuildTargetR
     private set
 
   override val manifest: RenderModelManifest?
-    get() = uiSafeRunReadActionInSmartMode(facet.module.project, ::getRenderModelManifest)
+    @Slow
+    get() {
+      if (isDisposed) {
+        return null
+      }
+      var project: Project? = null
+      return try {
+        val resolvedProject =
+          runReadAction {
+            if (isDisposed || facet.isDisposed || facet.module.isDisposed || facet.module.project.isDisposed) {
+              return@runReadAction null
+            }
+            facet.module.project
+          } ?: return null
+        project = resolvedProject
+        DumbService.getInstance(resolvedProject).runReadActionInSmartMode(Computable(::getRenderModelManifest))
+      } catch (_: AlreadyDisposedException) {
+        null
+      } catch (e: ProcessCanceledException) {
+        val disposed =
+          project?.isDisposed == true ||
+            isDisposed ||
+            ProgressManager.getInstance().computeInNonCancelableSection<Boolean, RuntimeException> {
+              runReadAction {
+                project?.isDisposed == true || isDisposed || facet.isDisposed || facet.module.isDisposed || facet.module.project.isDisposed
+              }
+            }
+        if (disposed) null else throw e
+      }
+    }
 
   private fun getRenderModelManifest(): RenderModelManifest? {
+    if (isDisposed || facet.isDisposed || facet.module.isDisposed || facet.module.project.isDisposed) {
+      return null
+    }
     // It's possible we don't actually need to catch and rethrow these exceptions any more
     try {
-      return RenderIndexedManifest(facet)
+      return renderManifestFactory(facet)
     } catch (e: InterruptedException) {
       throw ProcessCanceledException(e)
     } catch (e: ProcessCanceledException) {
+      throw e
+    } catch (e: AlreadyDisposedException) {
       throw e
     } catch (e: Exception) {
       LOG.error(e)
@@ -77,7 +126,21 @@ class AndroidFacetRenderModelModule(private val buildTarget: AndroidBuildTargetR
     get() = StudioResourceRepositoryManager.getInstance(facet)
 
   override val info: AndroidModuleInfo?
-    get() = if (facet.isDisposed) null else StudioAndroidModuleInfo.getInstance(facet)
+    get() = runReadAction {
+      if (isDisposed || facet.module.isDisposed || facet.module.project.isDisposed) {
+        null
+      } else {
+        try {
+          StudioAndroidModuleInfo.getInstance(facet).takeUnless {
+            (it as? AndroidFacetScopedService)?.isDisposed == true || (it as? Disposable)?.let(Disposer::isDisposed) == true
+          }
+        } catch (_: AlreadyDisposedException) {
+          null
+        } catch (e: IncorrectOperationException) {
+          if (isDisposed || facet.module.project.isDisposed) null else throw e
+        }
+      }
+    }
 
   override val androidPlatform: AndroidPlatform?
     get() = getInstance(facet.module)
@@ -97,7 +160,11 @@ class AndroidFacetRenderModelModule(private val buildTarget: AndroidBuildTargetR
 
   override val parentDisposable: CheckedDisposable = Disposer.newCheckedDisposable()
   override val isDisposed: Boolean
-    get() = parentDisposable.isDisposed || buildTarget.buildTarget.moduleIfNotDisposed == null
+    get() =
+      parentDisposable.isDisposed ||
+        facet.isDisposed ||
+        Disposer.isDisposed(facet) ||
+        buildTarget.buildTarget.moduleIfNotDisposed?.project?.isDisposed != false
 
   init {
     Disposer.register(parentDisposable) { assetRepository = null }
@@ -136,6 +203,12 @@ class AndroidFacetRenderModelModule(private val buildTarget: AndroidBuildTargetR
   }
 
   companion object {
+    @VisibleForTesting
+    fun createForTest(
+      buildTarget: AndroidBuildTargetReference,
+      renderManifestFactory: (AndroidFacet) -> RenderModelManifest,
+    ): AndroidFacetRenderModelModule = AndroidFacetRenderModelModule(buildTarget, renderManifestFactory)
+
     private fun nameFromFacet(facet: AndroidFacet): String = facet.module.name
 
     fun loggingId(facet: AndroidFacet): RenderModelModuleLoggingId {
