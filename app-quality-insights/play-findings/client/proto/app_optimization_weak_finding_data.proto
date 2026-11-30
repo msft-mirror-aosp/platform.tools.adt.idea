@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package google.play.androidpublisher.v3;
+
+option java_multiple_files = true;
+option java_outer_classname = "AppOptimizationWeakFindingDataProto";
+option java_package = "com.google.play.androidpublisher.v3";
+
+// Contains data for App Optimization Weak findings (finding type
+// [Finding.Type.APP_OPTIMIZATION_WEAK][google.play.androidpublisher.v3.Finding.Type.APP_OPTIMIZATION_WEAK]).
+message AppOptimizationWeakFindingData {
+  // Contains issue details for a specific optimization feature (optimization,
+  // obfuscation, or shrinking).
+  message OptimizationFeatureIssue {
+    // The type of issue detected for the feature. Always set.
+    oneof issue_type {
+      // Indicates that the feature is not enabled.
+      bool not_enabled = 1;
+
+      // Indicates that the feature is enabled, but has a low optimization
+      // score (percentage in the range [0, 100]).
+      int32 low_score_percent = 2;
+    }
+  }
+
+  // Contains issue details for resource shrinking.
+  message ResourceShrinkingIssue {
+    // The type of resource shrinking issue detected. Always set.
+    oneof issue_type {
+      // Indicates that resource shrinking is not enabled at all.
+      bool not_enabled = 1;
+
+      // Indicates that resource shrinking is enabled, but optimized resource
+      // shrinking is not enabled.
+      bool optimized_shrinking_not_enabled = 2;
+    }
+  }
+
+  // Indicates whether R8 is running in compatibility mode rather than full
+  // mode.
+  // Always set.
+  bool compatibility_mode = 1;
+
+  // Contains issue details for code optimization.
+  // Optional.
+  OptimizationFeatureIssue optimization_issue = 2;
+
+  // Contains issue details for code obfuscation.
+  // Optional.
+  OptimizationFeatureIssue obfuscation_issue = 3;
+
+  // Contains issue details for code shrinking.
+  // Optional.
+  OptimizationFeatureIssue shrinking_issue = 4;
+
+  // Contains issue details for resource shrinking.
+  // Optional.
+  ResourceShrinkingIssue resource_shrinking_issue = 5;
+
+  // Indicates whether upgrading the Android Gradle plugin (AGP) is
+  // recommended to improve optimization.
+  // Always set.
+  bool agp_upgrade_recommended = 6;
+}

@@ -37,13 +37,11 @@ internal fun ProtoFinding.Type.toFindingCategory(): FindingCategory {
     ProtoFinding.Type.SDK_HAS_CRASH_ANNOTATION,
     ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY,
     ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB,
-    ProtoFinding.Type.LARGE_SCREENS_CRASH -> FindingCategory.TECHNICAL_QUALITY
+    ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED,
+    ProtoFinding.Type.APP_OPTIMIZATION_WEAK,
+    ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR -> FindingCategory.TECHNICAL_QUALITY
 
-    ProtoFinding.Type.EDGE_TO_EDGE_COMPAT,
-    ProtoFinding.Type.LARGE_SCREENS_LAYOUT,
-    ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED,
-    ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS,
-    ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> FindingCategory.USER_EXPERIENCE
+    ProtoFinding.Type.EDGE_TO_EDGE_COMPAT -> FindingCategory.USER_EXPERIENCE
 
     ProtoFinding.Type.TYPE_UNSPECIFIED,
     ProtoFinding.Type.UNRECOGNIZED -> {

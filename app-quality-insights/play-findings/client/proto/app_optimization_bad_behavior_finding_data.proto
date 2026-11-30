@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package google.play.androidpublisher.v3;
+
+option java_multiple_files = true;
+option java_outer_classname = "AppOptimizationBadBehaviorFindingDataProto";
+option java_package = "com.google.play.androidpublisher.v3";
+
+// Contains data for App Optimization Bad Behavior findings (finding type
+// [Finding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR][google.play.androidpublisher.v3.Finding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR]).
+//
+// Each score is only set if it is below the bad behavior threshold of 25%.
+message AppOptimizationBadBehaviorFindingData {
+  // The code optimization score (percentage in the range [0, 100]).
+  // Only set if the score is below the bad behavior threshold.
+  // Optional.
+  optional int32 optimization_score_percent = 1;
+
+  // The code obfuscation score (percentage in the range [0, 100]).
+  // Only set if the score is below the bad behavior threshold.
+  // Optional.
+  optional int32 obfuscation_score_percent = 2;
+
+  // The code shrinking score (percentage in the range [0, 100]).
+  // Only set if the score is below the bad behavior threshold.
+  // Optional.
+  optional int32 shrinking_score_percent = 3;
+}

@@ -2,11 +2,12 @@ syntax = "proto3";
 
 package google.play.androidpublisher.v3;
 
+import "app_optimization_bad_behavior_finding_data.proto";
+import "app_optimization_weak_finding_data.proto";
 import "drm_app_compat_finding_data.proto";
 import "edge_to_edge_compat_finding_data.proto";
 import "lab_crash_no_telemetry_finding_data.proto";
 import "lab_crash_sixteen_kb_finding_data.proto";
-import "large_screens_finding_data.proto";
 import "vitals_anomaly_finding_data.proto";
 import "vitals_bad_behavior_finding_data.proto";
 import "vitals_device_bad_behavior_finding_data.proto";
@@ -57,22 +58,14 @@ message FindingData {
     // [Finding.Type.LAB_CRASH_SIXTEEN_KB][google.play.androidpublisher.v3.Finding.Type.LAB_CRASH_SIXTEEN_KB].
     LabCrashSixteenKbFindingData lab_crash_sixteen_kb = 8;
 
-    // Data for Large Screens Layout findings
-    // [Finding.Type.LARGE_SCREENS_LAYOUT][google.play.androidpublisher.v3.Finding.Type.LARGE_SCREENS_LAYOUT].
-    LargeScreensLayoutFindingData large_screens_layout = 9;
+    // Field number 9 is reserved for APP_OPTIMIZATION_NOT_ENABLED finding data.
 
-    // Data for Large Screens Visual findings
-    // ([Finding.Type.LARGE_SCREENS_CAMERA_STRETCHED][google.play.androidpublisher.v3.Finding.Type.LARGE_SCREENS_CAMERA_STRETCHED]
-    // and
-    // [Finding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS][google.play.androidpublisher.v3.Finding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS]).
-    LargeScreensVisualFindingData large_screens_visual = 10;
+    // Data for App Optimization Weak findings
+    // [Finding.Type.APP_OPTIMIZATION_WEAK][google.play.androidpublisher.v3.Finding.Type.APP_OPTIMIZATION_WEAK].
+    AppOptimizationWeakFindingData app_optimization_weak = 10;
 
-    // Data for Large Screens Crash findings
-    // [Finding.Type.LARGE_SCREENS_CRASH][google.play.androidpublisher.v3.Finding.Type.LARGE_SCREENS_CRASH].
-    LargeScreensCrashFindingData large_screens_crash = 11;
-
-    // Data for Large Screens Continuity findings
-    // [Finding.Type.LARGE_SCREENS_CONTINUITY][google.play.androidpublisher.v3.Finding.Type.LARGE_SCREENS_CONTINUITY].
-    LargeScreensContinuityFindingData large_screens_continuity = 12;
+    // Data for App Optimization Bad Behavior findings
+    // [Finding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR][google.play.androidpublisher.v3.Finding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR].
+    AppOptimizationBadBehaviorFindingData app_optimization_bad_behavior = 11;
   }
 }

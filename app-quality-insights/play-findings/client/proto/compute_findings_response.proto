@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package google.play.androidpublisher.v3;
 
-import "check_completion_state.proto";
+import "checks_state.proto";
 import "finding.proto";
 
 option java_package = "com.google.play.androidpublisher.v3";
@@ -11,11 +11,12 @@ option java_outer_classname = "ComputeFindingsResponseProto";
 
 // Response with computed findings for an app.
 message ComputeFindingsResponse {
+  reserved 2;
+  reserved "check_completion_state";
 
-  // List of findings for an app. Filtered and ordered as per
-  // the request.
+  // List of findings for an app. Filtered and ordered as requested.
   repeated Finding findings = 1;
 
-  // The current status of all the checks (RUNNING or COMPLETE).
-  CheckCompletionState check_completion_state = 2;
+  // The current state of all the checks. Always set.
+  ChecksState checks_state = 3;
 }

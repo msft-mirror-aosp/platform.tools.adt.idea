@@ -17,7 +17,3 @@ annotations (such as `google/api/field_behavior.proto`,
 * **Future automation:** In the future, we will automate this mirroring and
   annotation-stripping process using a script / Copybara workflow (similar to
   how Play Vitals and Crashlytics protos are mirrored).
-* **Local prototype additions:** `large_screens_finding_data.proto` and the
-  `LARGE_SCREENS_*` entries in `finding.proto` and `finding_data.proto` are
-  local prototype definitions added ahead of the public backend API and will be
-  synced once finalized in `google3`.

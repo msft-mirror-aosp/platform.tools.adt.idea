@@ -74,20 +74,35 @@ message Finding {
     // [LabCrashSixteenKbFindingData][google.play.androidpublisher.v3.LabCrashSixteenKbFindingData].
     LAB_CRASH_SIXTEEN_KB = 8;
 
-    // Identifies UI layout issues on large screens.
-    LARGE_SCREENS_LAYOUT = 9;
+    // Identifies that the app is not optimized. Enabling an optimization tool,
+    // such as R8, increases the app's performance, reduces its overall memory
+    // usage, and provides users with a smoother experience.
+    // See:
+    // https://developer.android.com/topic/performance/vitals/code-optimization
+    //
+    // Associated finding data: None.
+    APP_OPTIMIZATION_NOT_ENABLED = 9;
 
-    // Identifies camera preview stretched issues on large screens.
-    LARGE_SCREENS_CAMERA_STRETCHED = 10;
+    // Identifies that the app's optimization configuration (for example, its R8
+    // configuration) could be causing higher memory usage and lower
+    // performance.
+    // See:
+    // https://developer.android.com/topic/performance/vitals/code-optimization
+    //
+    // Associated finding data:
+    // [AppOptimizationWeakFindingData][google.play.androidpublisher.v3.AppOptimizationWeakFindingData].
+    APP_OPTIMIZATION_WEAK = 10;
 
-    // Identifies camera preview sideways issues on large screens.
-    LARGE_SCREENS_CAMERA_SIDEWAYS = 11;
-
-    // Identifies large screen continuity issues (e.g. state loss on fold/unfold/resize).
-    LARGE_SCREENS_CONTINUITY = 12;
-
-    // Identifies crash on configuration change on large screens.
-    LARGE_SCREENS_CRASH = 13;
+    // Identifies that the app's code optimization, obfuscation, or shrinking
+    // score is below the bad behavior threshold. Scores below the threshold
+    // may impact the app's visibility and publishing capabilities on Google
+    // Play.
+    // See:
+    // https://developer.android.com/topic/performance/vitals/code-optimization
+    //
+    // Associated finding data:
+    // [AppOptimizationBadBehaviorFindingData][google.play.androidpublisher.v3.AppOptimizationBadBehaviorFindingData].
+    APP_OPTIMIZATION_BAD_BEHAVIOR = 11;
   }
 
   // The type of this finding. Always set.

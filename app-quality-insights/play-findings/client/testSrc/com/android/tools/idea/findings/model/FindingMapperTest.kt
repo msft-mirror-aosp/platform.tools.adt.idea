@@ -16,14 +16,14 @@
 package com.android.tools.idea.findings.model
 
 import com.google.common.truth.Truth.assertThat
+import com.google.play.androidpublisher.v3.AppOptimizationBadBehaviorFindingData
+import com.google.play.androidpublisher.v3.AppOptimizationWeakFindingData
 import com.google.play.androidpublisher.v3.DrmAppCompatFindingData
 import com.google.play.androidpublisher.v3.EdgeToEdgeCompatFindingData
 import com.google.play.androidpublisher.v3.Finding as ProtoFinding
 import com.google.play.androidpublisher.v3.FindingData as ProtoFindingData
 import com.google.play.androidpublisher.v3.LabCrashNoTelemetryFindingData
 import com.google.play.androidpublisher.v3.LabCrashSixteenKbFindingData
-import com.google.play.androidpublisher.v3.LargeScreensCrashFindingData
-import com.google.play.androidpublisher.v3.LargeScreensLayoutFindingData
 import com.google.play.androidpublisher.v3.VitalsAnomalyFindingData
 import com.google.play.androidpublisher.v3.VitalsBadBehaviorFindingData
 import com.google.play.androidpublisher.v3.VitalsDeviceBadBehaviorFindingData
@@ -141,123 +141,79 @@ class FindingMapperTest {
   }
 
   @Test
-  fun testLargeScreensDisplayNameAndDescription() {
-    val layoutData =
+  fun testAppOptimizationDisplayNameAndDescription() {
+    assertThat(ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED.toFindingCategory()).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
+    assertThat(getFindingDisplayName(ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED)).isEqualTo("App optimization not enabled")
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED)).contains("Enabling an optimization tool, such as R8")
+
+    val weakData =
       ProtoFindingData.newBuilder()
-        .setLargeScreensLayout(
-          LargeScreensLayoutFindingData.newBuilder()
-            .setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN)
-        )
-        .build()
-    val layoutFinding =
-      AppFinding(
-        name = "applications/com.example.app/findings/6",
-        category = ProtoFinding.Type.LARGE_SCREENS_LAYOUT.toFindingCategory(),
-        severity = FindingSeverity.WARNING,
-        displayName = getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, layoutData),
-        description = getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, layoutData) ?: "",
-      )
-    assertThat(layoutFinding.category).isEqualTo(FindingCategory.USER_EXPERIENCE)
-    assertThat(layoutFinding.displayName).isEqualTo("App does not use entire screen")
-    assertThat(layoutFinding.description)
-      .isEqualTo("App content does not fill the available screen area. Optimize your layouts for tablets, foldables, and desktop devices.")
-
-    val cutOffData =
-      ProtoFindingData.newBuilder()
-        .setLargeScreensLayout(
-          LargeScreensLayoutFindingData.newBuilder()
-            .setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.CONTENT_CUT_OFF_ON_SCREEN)
-        )
-        .build()
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, cutOffData)).isEqualTo("Content is cut off on screen")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, cutOffData))
-      .isEqualTo(
-        "Text or UI elements are cut off or clipped at screen edges. Optimize your layouts for tablets, foldables, and desktop devices."
-      )
-
-    val overlappingData =
-      ProtoFindingData.newBuilder()
-        .setLargeScreensLayout(
-          LargeScreensLayoutFindingData.newBuilder().setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.OVERLAPPING)
-        )
-        .build()
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, overlappingData)).isEqualTo("UI components overlap each other")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, overlappingData))
-      .isEqualTo("UI elements or text overlap with each other. Optimize your layouts for tablets, foldables, and desktop devices.")
-
-    val excessiveWhiteSpaceData =
-      ProtoFindingData.newBuilder()
-        .setLargeScreensLayout(
-          LargeScreensLayoutFindingData.newBuilder().setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.EXCESSIVE_WHITE_SPACE)
-        )
-        .build()
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, excessiveWhiteSpaceData))
-      .isEqualTo("Excessive empty or unused space")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, excessiveWhiteSpaceData))
-      .isEqualTo("Layout contains excessive empty or unused space. Optimize your layouts for tablets, foldables, and desktop devices.")
-
-    val edgeToEdgeData =
-      ProtoFindingData.newBuilder()
-        .setLargeScreensLayout(
-          LargeScreensLayoutFindingData.newBuilder().setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.EDGE_TO_EDGE)
-        )
-        .build()
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, edgeToEdgeData))
-      .isEqualTo("Content or controls overlap system bars or display cutouts")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, edgeToEdgeData))
-      .isEqualTo(
-        "Content or controls overlap system bars, display cutouts, or navigation bars. Optimize your layouts for tablets, foldables, and desktop devices."
-      )
-
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_LAYOUT)).isEqualTo("Large screens layout issue")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_LAYOUT))
-      .isEqualTo("Layout issues detected on large screen devices. Optimize your layouts for tablets, foldables, and desktop devices.")
-
-    assertThat(ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED.toFindingCategory()).isEqualTo(FindingCategory.USER_EXPERIENCE)
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED))
-      .isEqualTo("Camera preview stretched on large screens")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED))
-      .isEqualTo(
-        "Camera preview appears stretched or distorted on large screens or foldables. Use CameraX or configure proper aspect ratio handling for multi-window and large screen environments."
-      )
-
-    assertThat(ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS.toFindingCategory()).isEqualTo(FindingCategory.USER_EXPERIENCE)
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS)).isEqualTo("Camera preview sideways on large screens")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS))
-      .isEqualTo(
-        "Camera preview is oriented sideways or rotated incorrectly on large screen devices. Ensure your camera display rotation accounts for device and display orientation."
-      )
-
-    assertThat(ProtoFinding.Type.LARGE_SCREENS_CONTINUITY.toFindingCategory()).isEqualTo(FindingCategory.USER_EXPERIENCE)
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_CONTINUITY)).isEqualTo("Large screen continuity issue")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_CONTINUITY))
-      .isEqualTo(
-        "State loss or continuity issue detected on fold/unfold or screen resizing. Preserve UI and app state across configuration changes and display resizing."
-      )
-
-    val crashData =
-      ProtoFindingData.newBuilder()
-        .setLargeScreensCrash(
-          LargeScreensCrashFindingData.newBuilder()
-            .addEvents(
-              LargeScreensCrashFindingData.CrashEvent.newBuilder()
-                .setStackTrace("java.lang.NullPointerException: Missing view\n\tat Foo.bar(Foo.kt:10)")
+        .setAppOptimizationWeak(
+          AppOptimizationWeakFindingData.newBuilder()
+            .setCompatibilityMode(true)
+            .setOptimizationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setLowScorePercent(40))
+            .setObfuscationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setNotEnabled(true))
+            .setShrinkingIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setNotEnabled(true))
+            .setResourceShrinkingIssue(
+              AppOptimizationWeakFindingData.ResourceShrinkingIssue.newBuilder().setOptimizedShrinkingNotEnabled(true)
             )
+            .setAgpUpgradeRecommended(true)
         )
         .build()
-    val crashFinding =
-      AppFinding(
-        name = "applications/com.example.app/findings/7",
-        category = ProtoFinding.Type.LARGE_SCREENS_CRASH.toFindingCategory(),
-        severity = FindingSeverity.SEVERE,
-        displayName = getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_CRASH, crashData),
-        description = getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_CRASH, crashData) ?: "",
-      )
-    assertThat(crashFinding.category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
-    assertThat(crashFinding.displayName).isEqualTo("Large screen crash on configuration change")
-    assertThat(crashFinding.description)
+    assertThat(ProtoFinding.Type.APP_OPTIMIZATION_WEAK.toFindingCategory()).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
+    assertThat(getFindingDisplayName(ProtoFinding.Type.APP_OPTIMIZATION_WEAK, weakData)).isEqualTo("Weak app optimization")
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_WEAK, weakData))
       .isEqualTo(
-        "App crashed during a configuration change: java.lang.NullPointerException: Missing view. Handle configuration changes or avoid lifecycle destruction issues."
+        "Your app's optimization configuration could be improved: R8 is running in compatibility mode; " +
+          "code optimization score is low (40%); code obfuscation is not enabled; code shrinking is not enabled; " +
+          "optimized resource shrinking is not enabled; Android Gradle plugin upgrade is recommended."
+      )
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_WEAK))
+      .isEqualTo("Your app's optimization configuration (such as R8) could be causing higher memory usage and lower performance.")
+
+    val singleBadBehaviorData =
+      ProtoFindingData.newBuilder()
+        .setAppOptimizationBadBehavior(AppOptimizationBadBehaviorFindingData.newBuilder().setObfuscationScorePercent(0))
+        .build()
+    assertThat(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR.toFindingCategory()).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
+    assertThat(getFindingDisplayName(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR, singleBadBehaviorData))
+      .isEqualTo("DEX code optimization below threshold")
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR, singleBadBehaviorData))
+      .isEqualTo(
+        "Your app's code obfuscation score (0%) is below the 25% bad behavior threshold. " +
+          "Scores under 25% may impact visibility and publishing capabilities on Google Play."
+      )
+
+    val twoBadBehaviorData =
+      ProtoFindingData.newBuilder()
+        .setAppOptimizationBadBehavior(
+          AppOptimizationBadBehaviorFindingData.newBuilder().setOptimizationScorePercent(12).setObfuscationScorePercent(15)
+        )
+        .build()
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR, twoBadBehaviorData))
+      .isEqualTo(
+        "Your app's code optimization (12%) and code obfuscation (15%) scores are below the 25% bad behavior threshold. " +
+          "Scores under 25% may impact visibility and publishing capabilities on Google Play."
+      )
+
+    val threeBadBehaviorData =
+      ProtoFindingData.newBuilder()
+        .setAppOptimizationBadBehavior(
+          AppOptimizationBadBehaviorFindingData.newBuilder()
+            .setOptimizationScorePercent(12)
+            .setObfuscationScorePercent(15)
+            .setShrinkingScorePercent(20)
+        )
+        .build()
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR, threeBadBehaviorData))
+      .isEqualTo(
+        "Your app's code optimization (12%), code obfuscation (15%), and code shrinking (20%) scores are below the 25% bad behavior threshold. " +
+          "Scores under 25% may impact visibility and publishing capabilities on Google Play."
+      )
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR))
+      .isEqualTo(
+        "Your app's code optimization, obfuscation, or shrinking score is below the 25% bad behavior threshold. " +
+          "Scores under 25% may impact visibility and publishing capabilities on Google Play."
       )
   }
 

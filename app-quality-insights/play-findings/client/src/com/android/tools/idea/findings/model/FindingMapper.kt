@@ -15,9 +15,10 @@
  */
 package com.android.tools.idea.findings.model
 
+import com.google.play.androidpublisher.v3.AppOptimizationWeakFindingData.OptimizationFeatureIssue
+import com.google.play.androidpublisher.v3.AppOptimizationWeakFindingData.ResourceShrinkingIssue
 import com.google.play.androidpublisher.v3.Finding as ProtoFinding
 import com.google.play.androidpublisher.v3.FindingData as ProtoFindingData
-import com.google.play.androidpublisher.v3.LargeScreensLayoutFindingData.LayoutIssueType
 import com.google.play.androidpublisher.v3.VitalsDeviceBadBehaviorFindingData
 import java.util.Locale
 
@@ -55,29 +56,9 @@ internal fun getFindingDisplayName(type: ProtoFinding.Type, data: ProtoFindingDa
     ProtoFinding.Type.SDK_HAS_CRASH_ANNOTATION -> "Some crashes or ANRs have a note from an SDK provider"
     ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY -> "Lab crash detected"
     ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB -> "16 KB page-size compatibility crash"
-    ProtoFinding.Type.LARGE_SCREENS_LAYOUT -> {
-      val issueType = data?.takeIf { it.hasLargeScreensLayout() }?.largeScreensLayout?.layoutIssueType
-      when (issueType) {
-        LayoutIssueType.EXCESSIVE_WHITE_SPACE -> "Excessive empty or unused space"
-        LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN -> "App does not use entire screen"
-        LayoutIssueType.OVERLAPPING -> "UI components overlap each other"
-        LayoutIssueType.IMAGES_OR_TEXT_ARE_TOO_LARGE_OR_BLOWN_UP -> "Images or text scaled disproportionately large"
-        LayoutIssueType.PIXELS_LOOK_BLURRED_OR_STRETCHED -> "Low-resolution or blurry visual assets"
-        LayoutIssueType.CONTENT_CUT_OFF_ON_SCREEN -> "Content is cut off on screen"
-        LayoutIssueType.BUTTONS_OR_CONTROLS_PLACEMENTS_ARE_NOT_UNIFORM -> "Misaligned buttons or interactive controls"
-        LayoutIssueType.IMAGES_OR_TEXT_ARE_STRETCHED -> "Stretched images or distorted aspect ratios"
-        LayoutIssueType.SUBNAVS_LOOK_CRUNCHED_OR_SQUISHED -> "Cramped navigation bars or sub-menus"
-        LayoutIssueType.BUTTONS_OR_CONTROLS_ARE_TOO_BIG -> "Oversized buttons or interactive controls"
-        LayoutIssueType.EDGE_TO_EDGE -> "Content or controls overlap system bars or display cutouts"
-        null,
-        LayoutIssueType.LAYOUT_ISSUE_TYPE_UNSPECIFIED,
-        LayoutIssueType.UNRECOGNIZED -> "Large screens layout issue"
-      }
-    }
-    ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED -> "Camera preview stretched on large screens"
-    ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS -> "Camera preview sideways on large screens"
-    ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> "Large screen continuity issue"
-    ProtoFinding.Type.LARGE_SCREENS_CRASH -> "Large screen crash on configuration change"
+    ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED -> "App optimization not enabled"
+    ProtoFinding.Type.APP_OPTIMIZATION_WEAK -> "Weak app optimization"
+    ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR -> "DEX code optimization below threshold"
     ProtoFinding.Type.TYPE_UNSPECIFIED,
     ProtoFinding.Type.UNRECOGNIZED -> "Unknown Finding"
   }
@@ -158,56 +139,75 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
       }
     }
 
-    ProtoFinding.Type.LARGE_SCREENS_LAYOUT -> {
-      val issueType = data?.takeIf { it.hasLargeScreensLayout() }?.largeScreensLayout?.layoutIssueType
-      val issueDesc =
-        when (issueType) {
-          LayoutIssueType.EXCESSIVE_WHITE_SPACE -> "Layout contains excessive empty or unused space."
-          LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN -> "App content does not fill the available screen area."
-          LayoutIssueType.OVERLAPPING -> "UI elements or text overlap with each other."
-          LayoutIssueType.IMAGES_OR_TEXT_ARE_TOO_LARGE_OR_BLOWN_UP -> "Images or text appear disproportionately large or scaled up."
-          LayoutIssueType.PIXELS_LOOK_BLURRED_OR_STRETCHED -> "Images or visual assets appear blurry or low-resolution."
-          LayoutIssueType.CONTENT_CUT_OFF_ON_SCREEN -> "Text or UI elements are cut off or clipped at screen edges."
-          LayoutIssueType.BUTTONS_OR_CONTROLS_PLACEMENTS_ARE_NOT_UNIFORM -> "Buttons or interactive controls are inconsistently aligned."
-          LayoutIssueType.IMAGES_OR_TEXT_ARE_STRETCHED -> "Images or text appear stretched with distorted aspect ratios."
-          LayoutIssueType.SUBNAVS_LOOK_CRUNCHED_OR_SQUISHED -> "Navigation bars or sub-menus appear cramped or compressed."
-          LayoutIssueType.BUTTONS_OR_CONTROLS_ARE_TOO_BIG -> "Buttons or controls are oversized for large screen layouts."
-          LayoutIssueType.EDGE_TO_EDGE -> "Content or controls overlap system bars, display cutouts, or navigation bars."
-          null,
-          LayoutIssueType.LAYOUT_ISSUE_TYPE_UNSPECIFIED,
-          LayoutIssueType.UNRECOGNIZED -> "Layout issues detected on large screen devices."
+    ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED -> {
+      "Your app is not optimized. Enabling an optimization tool, such as R8, increases performance, reduces memory usage, and improves user experience."
+    }
+
+    ProtoFinding.Type.APP_OPTIMIZATION_WEAK -> {
+      val weak = data?.takeIf { it.hasAppOptimizationWeak() }?.appOptimizationWeak
+      val details = buildList {
+        if (weak != null) {
+          if (weak.compatibilityMode) add("R8 is running in compatibility mode")
+          if (weak.hasOptimizationIssue()) formatOptimizationFeatureIssue("code optimization", weak.optimizationIssue)?.let(::add)
+          if (weak.hasObfuscationIssue()) formatOptimizationFeatureIssue("code obfuscation", weak.obfuscationIssue)?.let(::add)
+          if (weak.hasShrinkingIssue()) formatOptimizationFeatureIssue("code shrinking", weak.shrinkingIssue)?.let(::add)
+          if (weak.hasResourceShrinkingIssue()) formatResourceShrinkingIssue(weak.resourceShrinkingIssue)?.let(::add)
+          if (weak.agpUpgradeRecommended) add("Android Gradle plugin upgrade is recommended")
         }
-      "$issueDesc Optimize your layouts for tablets, foldables, and desktop devices."
-    }
-
-    ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED -> {
-      "Camera preview appears stretched or distorted on large screens or foldables. Use CameraX or configure proper aspect ratio handling for multi-window and large screen environments."
-    }
-
-    ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS -> {
-      "Camera preview is oriented sideways or rotated incorrectly on large screen devices. Ensure your camera display rotation accounts for device and display orientation."
-    }
-
-    ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> {
-      "State loss or continuity issue detected on fold/unfold or screen resizing. Preserve UI and app state across configuration changes and display resizing."
-    }
-
-    ProtoFinding.Type.LARGE_SCREENS_CRASH -> {
-      val stackTrace =
-        data
-          ?.takeIf { it.hasLargeScreensCrash() }
-          ?.largeScreensCrash
-          ?.eventsList
-          ?.firstNotNullOfOrNull { it.stackTrace.takeIf(String::isNotBlank) }
-      val exceptionLine = stackTrace?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
-      if (exceptionLine != null) {
-        "App crashed during a configuration change: $exceptionLine. Handle configuration changes or avoid lifecycle destruction issues."
-      } else {
-        "App crashed during a configuration change (such as folding, unfolding, or resizing on large screen devices). Handle configuration changes or avoid lifecycle destruction issues."
       }
+      if (details.isNotEmpty()) {
+        "Your app's optimization configuration could be improved: ${details.joinToString("; ")}."
+      } else {
+        "Your app's optimization configuration (such as R8) could be causing higher memory usage and lower performance."
+      }
+    }
+
+    ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR -> {
+      // The 25% bad behavior threshold is defined by AppOptimizationBadBehaviorFindingData's API contract (not sent as a field).
+      val badBehavior = data?.takeIf { it.hasAppOptimizationBadBehavior() }?.appOptimizationBadBehavior
+      val scores = buildList {
+        if (badBehavior != null) {
+          if (badBehavior.hasOptimizationScorePercent()) add("code optimization" to badBehavior.optimizationScorePercent)
+          if (badBehavior.hasObfuscationScorePercent()) add("code obfuscation" to badBehavior.obfuscationScorePercent)
+          if (badBehavior.hasShrinkingScorePercent()) add("code shrinking" to badBehavior.shrinkingScorePercent)
+        }
+      }
+      val summary =
+        when (scores.size) {
+          0 -> "Your app's code optimization, obfuscation, or shrinking score is below the 25% bad behavior threshold."
+          1 -> {
+            val (name, percent) = scores.single()
+            "Your app's $name score ($percent%) is below the 25% bad behavior threshold."
+          }
+          else -> {
+            val formatted = scores.map { (name, percent) -> "$name ($percent%)" }
+            val joined =
+              if (formatted.size == 2) {
+                "${formatted[0]} and ${formatted[1]}"
+              } else {
+                "${formatted.dropLast(1).joinToString(", ")}, and ${formatted.last()}"
+              }
+            "Your app's $joined scores are below the 25% bad behavior threshold."
+          }
+        }
+      "$summary Scores under 25% may impact visibility and publishing capabilities on Google Play."
     }
 
     ProtoFinding.Type.TYPE_UNSPECIFIED,
     ProtoFinding.Type.UNRECOGNIZED -> null
   }
 }
+
+private fun formatOptimizationFeatureIssue(featureName: String, issue: OptimizationFeatureIssue): String? =
+  when (issue.issueTypeCase) {
+    OptimizationFeatureIssue.IssueTypeCase.NOT_ENABLED -> "$featureName is not enabled"
+    OptimizationFeatureIssue.IssueTypeCase.LOW_SCORE_PERCENT -> "$featureName score is low (${issue.lowScorePercent}%)"
+    OptimizationFeatureIssue.IssueTypeCase.ISSUETYPE_NOT_SET -> null
+  }
+
+private fun formatResourceShrinkingIssue(issue: ResourceShrinkingIssue): String? =
+  when (issue.issueTypeCase) {
+    ResourceShrinkingIssue.IssueTypeCase.NOT_ENABLED -> "resource shrinking is not enabled"
+    ResourceShrinkingIssue.IssueTypeCase.OPTIMIZED_SHRINKING_NOT_ENABLED -> "optimized resource shrinking is not enabled"
+    ResourceShrinkingIssue.IssueTypeCase.ISSUETYPE_NOT_SET -> null
+  }
