@@ -40,6 +40,7 @@ import com.google.common.cache.CacheLoader
 import com.google.common.cache.LoadingCache
 import java.io.File
 import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.math.min
@@ -172,7 +173,7 @@ class InternedModels(private val buildRootDirectory: File?) {
   private val lock = ReentrantLock()
   private val libraryIdentityProvider = LibraryIdentity.LibraryIdentityProvider()
 
-  @GuardedBy("lock") private val strings: MutableMap<String, String> = HashMap()
+  private val strings = ConcurrentHashMap<String, String>()
   @GuardedBy("lock") private val libraries: MutableList<IdeUnresolvedLibrary> = mutableListOf()
 
   // Map from a [LibraryIdentity] to an indexed reference in the library table.
@@ -198,13 +199,12 @@ class InternedModels(private val buildRootDirectory: File?) {
   var artifactToLibraryReferenceMap: Map<File, LibraryReference>? = null
     private set
 
-  @GuardedBy("lock")
-  internal val projectReferenceToArtifactClasspathMap: MutableMap<ClasspathIdentifier, Pair<IdeDependenciesCoreDirect, Int>> = HashMap()
+  internal val projectReferenceToArtifactClasspathMap = ConcurrentHashMap<ClasspathIdentifier, Pair<IdeDependenciesCoreDirect, Int>>()
 
   // Locked because sync actions running in parallel look up libraries while others add them.
   fun lookup(reference: LibraryReference): IdeUnresolvedLibrary = lock.withLock { libraries[reference.libraryIndex] }
 
-  fun intern(string: String) = lock.withLock { strings.getOrPut(string) { string } }
+  fun intern(string: String) = strings.getOrPut(string) { string }
 
   fun internAndroidLibrary(key: IdeUnresolvedLibrary, factory: () -> IdeAndroidLibraryImpl) =
     createOrGetLibrary(LibraryIdentity.fromIdeModel(key), factory)
@@ -360,12 +360,11 @@ class InternedModels(private val buildRootDirectory: File?) {
   }
 
   internal fun addProjectReferenceToArtifactClasspath(id: ClasspathIdentifier, pair: Pair<IdeDependenciesCoreDirect, Int>) {
-    lock.withLock { projectReferenceToArtifactClasspathMap.putIfAbsent(id, pair) }
+    projectReferenceToArtifactClasspathMap.putIfAbsent(id, pair)
   }
 
-  internal fun getProjectReferenceToArtifactClasspath(classpathId: ClasspathIdentifier) = lock.withLock {
+  internal fun getProjectReferenceToArtifactClasspath(classpathId: ClasspathIdentifier) =
     projectReferenceToArtifactClasspathMap[classpathId]
-  }
 
   @VisibleForTesting fun getLibraryByKey(libraryIdentity: LibraryIdentity) = lock.withLock { keyToLibraryReference[libraryIdentity] }
 }
