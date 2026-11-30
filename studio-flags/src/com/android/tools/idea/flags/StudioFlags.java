@@ -1269,7 +1269,7 @@ public final class StudioFlags {
   );
 
   public static final Flag<Boolean> DYNAMIC_LAYOUT_INSPECTOR_ENABLE_COMPOSE_UPDATE_OPTIMIZATION = new DebugFlag(
-    LAYOUT_INSPECTOR, "dynamic.layout.inspector.enable.compose.opdate.optimization", "Skip updates when no recompositions",
+    LAYOUT_INSPECTOR, "dynamic.layout.inspector.enable.compose.update.optimization", "Skip updates when no recompositions",
     "Skip model updates when the View layout event is unchanged and there were no recomposition since last GetComposablesCommand."
   );
 
