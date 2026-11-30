@@ -27,7 +27,9 @@ import com.google.wireless.android.sdk.stats.ComposeDeployEvent
 import com.intellij.execution.Executor
 import com.intellij.execution.configurations.ConfigurationFactory
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.readAction
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Pair
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
@@ -62,9 +64,7 @@ open class ComposePreviewRunConfiguration(
    */
   AndroidRunConfiguration(project, factory, false) {
 
-  /**
-   * To be able to support deploying compose preview to devices for library projects, the android test artifact and .apk is used.
-   */
+  /** To be able to support deploying compose preview to devices for library projects, the android test artifact and .apk is used. */
   override fun supportsRunningLibraryProjects(facet: AndroidFacet): Pair<Boolean, String?> {
     val hasTestPackage =
       try {
@@ -174,6 +174,7 @@ open class ComposePreviewRunConfiguration(
   @AnyThread
   @Suppress("WrongThread") // This method explicitly handles the thread and handles calls from EDT or Background
   private fun isValidComposableSet(): Boolean {
+    if (project.isDisposed) return true
     if (ApplicationManager.getApplication().isDispatchThread) {
       // When executing a configuration, ExecutionManagerImpl#executeConfiguration is called. This
       // first validates the run configuration on the background thread and then runs the
@@ -187,12 +188,13 @@ open class ComposePreviewRunConfiguration(
       // not to see the popup.
       return runWithModalProgressBlocking(project, message("run.configuration.validating")) { readAction { computeValidComposableSet() } }
     }
-    return computeValidComposableSet()
+    return ReadAction.nonBlocking<Boolean> { computeValidComposableSet() }.executeSynchronously()
   }
 
   @RequiresBackgroundThread
   private fun computeValidComposableSet(): Boolean {
-    val composableFqn = composableMethodFqn ?: return false
+    val composableFqn = composableMethodFqn?.takeIf { it.isNotBlank() } ?: return false
+    if (project.isDisposed || DumbService.isDumb(project)) return true
 
     JavaPsiFacade.getInstance(project)
       .findClass(composableFqn.substringBeforeLast("."), GlobalSearchScope.projectScope(project))
