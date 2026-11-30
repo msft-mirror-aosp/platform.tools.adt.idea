@@ -110,7 +110,7 @@ class EmulatorCommandBuilderTest {
 
     val command = builder.build()
 
-    assertEquals("/home/user/Android/Sdk/emulator/emulator -no-snapstorage -avd Pixel_4_API_30", command.commandLineString)
+    assertEquals("/home/user/Android/Sdk/emulator/emulator -no-snapshot-load -avd Pixel_4_API_30", command.commandLineString)
   }
 
   @Test
