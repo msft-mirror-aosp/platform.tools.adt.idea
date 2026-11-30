@@ -30,10 +30,16 @@ import javax.swing.JPanel
 /** A banner for showing notifications in the Layout Inspector. */
 class InspectorBanner(parentDisposable: Disposable, private val notificationModel: NotificationModel) : JPanel(), Disposable {
 
+  /** The panels currently shown, with the notification each panel was created from. */
+  private var panels = listOf<Pair<StatusNotification, EditorNotificationPanel>>()
+
+  /** Set in [dispose], so updates that were queued before are skipped. */
+  @Volatile private var isDisposed = false
+
   private val notificationListener =
     object : NotificationListener {
       override fun notificationsChanged(notifications: List<StatusNotification>) {
-        updateNotifications(notifications)
+        updateNotifications()
       }
     }
 
@@ -47,22 +53,49 @@ class InspectorBanner(parentDisposable: Disposable, private val notificationMode
   }
 
   override fun dispose() {
+    isDisposed = true
     notificationModel.removeNotificationListener(notificationListener)
   }
 
-  private fun updateNotifications(notifications: List<StatusNotification>) {
+  private fun updateNotifications() {
     // fire the data changed on the UI thread:
-    ApplicationManager.getApplication().invokeLater {
-      removeAll()
+    ApplicationManager.getApplication().invokeLater({
+      // Read the latest notifications here: changes from different threads may be delivered out of order.
+      val notifications = notificationModel.notifications
       isVisible = notifications.isNotEmpty()
-      notifications.forEach { notification ->
-        val panel = EditorNotificationPanel(notification.status)
-        panel.text = "<html>${HtmlEscapers.htmlEscaper().escape(notification.message)}</html>"
-        notification.actions.forEach { action -> panel.createActionLabel(action.name) { action.invoke(notification) } }
-        add(panel)
+      val oldPanels = panels.associateBy { it.first.id }
+      val newPanels = notifications.map { notification ->
+        oldPanels[notification.id]?.takeIf { it.first.hasSameContentAs(notification) } ?: (notification to createPanel(notification))
       }
-      // Update the InspectorBanner height:
-      revalidate()
+      val newComponents = newPanels.map { it.second }
+      val removedComponents = panels.map { it.second }.filter { it !in newComponents }
+      panels = newPanels
+
+      // Update the children incrementally: panels that keep their relative order are not removed and
+      // re-added, which would re-layout their text and lose any selection or tooltip.
+      var changed = removedComponents.isNotEmpty()
+      removedComponents.forEach { remove(it) }
+      newComponents.forEachIndexed { index, component ->
+        if (index >= componentCount || getComponent(index) !== component) {
+          // Inserts a new panel, or moves an existing panel to its new position.
+          add(component, index)
+          changed = true
+        }
+      }
+      if (changed) {
+        // Update the InspectorBanner height:
+        revalidate()
+        repaint()
+      }
+    }) {
+      isDisposed
     }
+  }
+
+  private fun createPanel(notification: StatusNotification): EditorNotificationPanel {
+    val panel = EditorNotificationPanel(notification.status)
+    panel.text = "<html>${HtmlEscapers.htmlEscaper().escape(notification.message)}</html>"
+    notification.actions.forEach { action -> panel.createActionLabel(action.name) { action.invoke(notification) } }
+    return panel
   }
 }
