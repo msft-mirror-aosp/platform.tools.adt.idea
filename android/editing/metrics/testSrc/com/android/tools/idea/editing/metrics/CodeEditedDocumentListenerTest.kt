@@ -17,9 +17,11 @@ package com.android.tools.idea.editing.metrics
 
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.replaceService
+import com.intellij.util.DocumentUtil
 import com.intellij.util.application
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -92,5 +94,47 @@ class CodeEditedDocumentListenerTest {
     testScope.advanceUntilIdle()
     val expectedEvents = List(ADDED_STRING.length) { CodeEdited(1, 0, Source.TYPING) }
     assertThat(codeEditedListener.events).containsExactlyElementsIn(expectedEvents)
+  }
+
+  @Test
+  fun bulkUpdateWithExplicitActionIsRecorded() {
+    val document = fixture.editor.document
+    application.invokeAndWait {
+      WriteCommandAction.runWriteCommandAction(projectRule.project) {
+        CodeEditedMetricsService.getInstance().setCodeEditingAction(CodeEditingAction.AiCodeGeneration)
+        DocumentUtil.executeInBulk(document) {
+          document.replaceString(0, 3, "HELLO")
+          document.insertString(document.textLength, "!")
+        }
+      }
+    }
+
+    UIUtil.pump()
+
+    testScope.advanceUntilIdle()
+    assertThat(codeEditedListener.events)
+      .containsExactly(
+        CodeEdited(addedCharacterCount = 5, deletedCharacterCount = 3, source = Source.AI_CODE_GENERATION),
+        CodeEdited(addedCharacterCount = 1, deletedCharacterCount = 0, source = Source.AI_CODE_GENERATION),
+      )
+      .inOrder()
+  }
+
+  @Test
+  fun bulkUpdateWithUnknownActionIsIgnored() {
+    val document = fixture.editor.document
+    application.invokeAndWait {
+      WriteCommandAction.runWriteCommandAction(projectRule.project) {
+        DocumentUtil.executeInBulk(document) {
+          document.replaceString(0, 3, "HELLO")
+          document.insertString(document.textLength, "!")
+        }
+      }
+    }
+
+    UIUtil.pump()
+
+    testScope.advanceUntilIdle()
+    assertThat(codeEditedListener.events).isEmpty()
   }
 }

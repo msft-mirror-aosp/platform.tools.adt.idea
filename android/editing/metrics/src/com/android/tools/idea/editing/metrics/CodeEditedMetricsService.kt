@@ -83,6 +83,9 @@ class CodeEditedMetricsServiceImpl @TestOnly constructor(coroutineScope: Corouti
   }
 
   override fun recordCodeEdited(event: DocumentEvent) {
+    val editingAction = codeEditingAction.get()
+    if (event.document.isInBulkUpdate && editingAction == CodeEditingAction.Unknown) return
+
     val newFragment = event.newFragment
     val oldFragment = event.oldFragment
     if (newFragment.isEmpty() && oldFragment.isEmpty()) return
@@ -90,8 +93,7 @@ class CodeEditedMetricsServiceImpl @TestOnly constructor(coroutineScope: Corouti
     val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
     if (!file.isInLocalFileSystem) return
 
-    codeEditingAction
-      .get()
+    editingAction
       .getCodeEditedEvents(newFragment.toString(), oldFragment.toString())
       // trySend _always_ succeeds because we are using Channel.UNLIMITED above.
       .forEach(eventChannel::trySend)
