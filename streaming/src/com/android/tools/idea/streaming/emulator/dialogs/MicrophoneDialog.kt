@@ -44,6 +44,9 @@ import kotlinx.coroutines.withContext
 internal class MicrophoneDialog(emulator: EmulatorController) :
   AbstractExtendedControlsDialog(emulator, message("microphone.dialog.title", emulator.emulatorId.avdName)) {
 
+  override val resizable: Boolean
+    get() = false
+
   private val headsetState: HeadsetState =
     emulator.getUserData(HEADSET_STATE_KEY) ?: HeadsetState().also { emulator.putUserData(HEADSET_STATE_KEY, it) }
 
@@ -107,28 +110,31 @@ internal class MicrophoneDialog(emulator: EmulatorController) :
   }
 
   override fun createPanel(): DialogPanel {
+    val deviceType = emulator.emulatorConfig.deviceType
     return panel {
-      row {
-        checkBox(message("microphone.dialog.checkbox.headset.inserted")).applyToComponent {
-          name = "headsetInsertedCheckBox"
-          isSelected = headsetState.headsetInserted
-          addActionListener {
-            onHeadsetInsertedToggled(isSelected)
+      if (deviceType != DeviceType.WEAR && deviceType != DeviceType.AI_GLASSES && deviceType != DeviceType.XR_HEADSET) {
+        row {
+          checkBox(message("microphone.dialog.checkbox.headset.inserted")).applyToComponent {
+            name = "headsetInsertedCheckBox"
+            isSelected = headsetState.headsetInserted
+            addActionListener {
+              onHeadsetInsertedToggled(isSelected)
+            }
           }
         }
-      }
-      row {
-        microphoneAttachedCheckBox =
-          checkBox(message("microphone.dialog.checkbox.microphone.attached"))
-            .applyToComponent {
-              name = "microphoneAttachedCheckBox"
-              isSelected = headsetState.microphoneAttached
-              isEnabled = headsetState.headsetInserted
-              addActionListener {
-                onMicrophoneAttachedToggled(isSelected)
+        row {
+          microphoneAttachedCheckBox =
+            checkBox(message("microphone.dialog.checkbox.microphone.attached"))
+              .applyToComponent {
+                name = "microphoneAttachedCheckBox"
+                isSelected = headsetState.microphoneAttached
+                isEnabled = headsetState.headsetInserted
+                addActionListener {
+                  onMicrophoneAttachedToggled(isSelected)
+                }
               }
-            }
-            .component
+              .component
+        }
       }
       row {
         hostAudioInputCheckBox =
@@ -143,7 +149,7 @@ internal class MicrophoneDialog(emulator: EmulatorController) :
             }
             .component
       }
-      if (emulator.emulatorConfig.deviceType != DeviceType.AUTOMOTIVE && emulator.emulatorConfig.api >= 24) {
+      if (deviceType != DeviceType.AUTOMOTIVE && emulator.emulatorConfig.api >= 24) {
         row {
             button(message("microphone.dialog.button.voice.assist")) {}
               .applyToComponent {

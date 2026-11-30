@@ -79,6 +79,9 @@ internal abstract class AbstractExtendedControlsDialog(
   var parent: Component? = null
     private set
 
+  protected open val resizable: Boolean
+    get() = true
+
   protected open val dimensionServiceKey: String
     get() = "#${this::class.qualifiedName}"
 
@@ -239,7 +242,7 @@ internal abstract class AbstractExtendedControlsDialog(
     val dialogPanel = createPanel()
     return dialog(
         title = title,
-        resizable = true,
+        resizable = resizable,
         panel = dialogPanel,
         project = project,
         parent = parent,
@@ -254,9 +257,11 @@ internal abstract class AbstractExtendedControlsDialog(
 
         setInitialLocationCallback {
           val dimensionService = DimensionService.getInstance()
-          val savedSize = dimensionService.getSize(dimensionServiceKey, project)
-          if (savedSize != null) {
-            setSize(savedSize.width, savedSize.height)
+          if (resizable) {
+            val savedSize = dimensionService.getSize(dimensionServiceKey, project)
+            if (savedSize != null) {
+              setSize(savedSize.width, savedSize.height)
+            }
           }
           return@setInitialLocationCallback dimensionService.getLocation(dimensionServiceKey, project)
         }
@@ -270,7 +275,9 @@ internal abstract class AbstractExtendedControlsDialog(
           }
           val dimensionService = DimensionService.getInstance()
           dimensionService.setLocation(dimensionServiceKey, location, project)
-          dimensionService.setSize(dimensionServiceKey, size, project)
+          if (resizable) {
+            dimensionService.setSize(dimensionServiceKey, size, project)
+          }
         }
       }
   }
