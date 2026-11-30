@@ -39,9 +39,11 @@ import com.android.tools.adtui.swing.DataManagerRule
 import com.android.tools.adtui.swing.FakeKeyboardFocusManager
 import com.android.tools.adtui.swing.FakeMouse
 import com.android.tools.adtui.swing.FakeUi
+import com.android.tools.adtui.swing.HeadlessDialogRule
 import com.android.tools.adtui.swing.HeadlessRootPaneContainer
 import com.android.tools.adtui.swing.IconLoaderRule
 import com.android.tools.adtui.swing.PortableUiFontRule
+import com.android.tools.adtui.swing.findModelessDialog
 import com.android.tools.adtui.swing.getDescendant
 import com.android.tools.adtui.swing.popup.ActionPopupMenuRule
 import com.android.tools.adtui.swing.popup.JBPopupRule
@@ -89,6 +91,7 @@ import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.impl.ActionButton
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil
@@ -179,6 +182,7 @@ class EmulatorToolWindowPanelTest {
       popupRule,
       actionPopupRule,
       EdtRule(),
+      HeadlessDialogRule(),
     )
 
   private var nullableEmulator: FakeEmulator? = null
@@ -1195,7 +1199,7 @@ class EmulatorToolWindowPanelTest {
     panel.waitForFrame(++frameNumber, 2.seconds)
     assertThat(emulatorView.deviceDisplaySize).isEqualTo(Dimension(1080, 2092))
 
-    // Check EmulatorShowVirtualSensorsAction.
+    // Check EmulatorShowVirtualSensorsAction when EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO is disabled.
     val mockUIThemeLookAndFeelInfo = mock<UIThemeLookAndFeelInfoImpl>()
     whenever(mockUIThemeLookAndFeelInfo.name).thenReturn("Darcula")
     val mockLafManager = mock<LafManager>()
@@ -1209,6 +1213,15 @@ class EmulatorToolWindowPanelTest {
     call = emulator.getNextGrpcCall(2.seconds)
     assertThat(call.methodName).isEqualTo("android.emulation.control.UiController/showExtendedControls")
     assertThat(shortDebugString(call.request)).isEqualTo("index: VIRT_SENSORS")
+
+    // Check EmulatorDevicePoseAction when EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO is enabled.
+    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.overrideForTest(true, testRootDisposable)
+    val extendedControlsFoldingActions = foldingGroup.getChildren(event)
+    assertThat(extendedControlsFoldingActions.last()).isEqualTo(ActionManager.getInstance().getAction("android.emulator.device.pose"))
+    executeAction(extendedControlsFoldingActions.last(), event)
+    val devicePoseDialog = findModelessDialog<DialogWrapper>()!!
+    assertThat(devicePoseDialog.title).isEqualTo("Device Pose (${emulatorView.emulator.emulatorId.avdName})")
+    devicePoseDialog.close(DialogWrapper.CLOSE_EXIT_CODE)
   }
 
   @Test

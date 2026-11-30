@@ -16,6 +16,7 @@
 package com.android.tools.idea.streaming.actions
 
 import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.idea.streaming.emulator.actions.EmulatorShowVirtualSensorsAction
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionStubBase
 import com.intellij.openapi.actionSystem.AnAction
@@ -60,7 +61,7 @@ internal class StreamingKeymapExtension : KeymapExtension {
     for (action in ActionsTreeUtil.getActions(ACTION_GROUP)) {
       val id = (action as? ActionStubBase)?.id ?: actionManager.getId(action)
       if (extendedControlsInStudio) {
-        if (id == SHOW_EXTENDED_CONTROLS_ACTION_ID) {
+        if (id == SHOW_EXTENDED_CONTROLS_ACTION_ID || id == EmulatorShowVirtualSensorsAction.ID) {
           continue
         }
       } else if (

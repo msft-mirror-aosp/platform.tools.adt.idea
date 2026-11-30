@@ -16,11 +16,20 @@
 package com.android.tools.idea.streaming.emulator.actions
 
 import com.android.emulator.control.PaneEntry.PaneIndex
+import com.android.tools.idea.flags.StudioFlags
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 
 /** Shows the virtual sensors page of the emulator extended controls. */
 class EmulatorShowVirtualSensorsAction : AbstractEmulatorAction() {
+
+  override fun update(event: AnActionEvent) {
+    if (StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) {
+      event.presentation.isEnabledAndVisible = false
+      return
+    }
+    super.update(event)
+  }
 
   override fun actionPerformed(event: AnActionEvent) {
     val emulatorController = getEmulatorController(event) ?: return
