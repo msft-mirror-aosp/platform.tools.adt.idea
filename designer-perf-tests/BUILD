@@ -69,6 +69,14 @@ iml_module(
             "shard_count": 1,
             "test_filter": "com.android.tools.idea.rendering.gradle.PerfgateComposeUiCheckGradleTest",
         },
+        "perfgateComposeInteractiveGradle": {
+            "tags": [
+                "noci:studio-linux",
+                "ci:perfgate-linux",
+            ],
+            "shard_count": 1,
+            "test_filter": "com.android.tools.idea.rendering.gradle.PerfgateComposeInteractiveGradleTest",
+        },
         "perfgateUiCheck": {
             "tags": [
                 "noci:studio-linux",

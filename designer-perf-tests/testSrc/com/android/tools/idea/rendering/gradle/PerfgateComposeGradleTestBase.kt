@@ -45,7 +45,7 @@ import org.junit.Rule
 
 private const val NUMBER_OF_SAMPLES = 5
 
-private val composeGradleTimeBenchmark =
+internal val composeGradleTimeBenchmark =
   Benchmark.Builder("Compose Preview Gradle Benchmark")
     .setProject("Design Tools")
     .setDescription(

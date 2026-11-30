@@ -42,12 +42,26 @@ private const val CAPACITY = 2
 private const val COPIES = 1
 private const val DEFAULT_MAX_REQUESTS_SIZE = 20
 
-private fun getDefaultExecutor(): Executor {
-  return if (ApplicationManager.getApplication()?.isUnitTestMode == true) {
-    Executor { command -> command.run() }
+private fun getDefaultExecutor(): Executor = Executor { command ->
+  // In unit tests, replenish synchronously unless the test asked for the production (asynchronous) behavior. The decision is made on each
+  // call, so that tests can change it after the hatchery was created.
+  if (ApplicationManager.getApplication()?.isUnitTestMode == true && !asyncReplenishmentInUnitTests) {
+    command.run()
   } else {
-    AppExecutorUtil.getAppExecutorService()
+    AppExecutorUtil.getAppExecutorService().execute(command)
   }
+}
+
+@Volatile private var asyncReplenishmentInUnitTests = false
+
+/**
+ * When [enabled], [ModuleClassLoaderHatchery]s using the default executor replenish their class loaders asynchronously in unit tests, as
+ * they do in production. By default, unit tests replenish synchronously, which adds the cost of creating and preloading the replacement
+ * class loader to whatever operation retrieved a class loader from the hatchery. Tests enabling it must disable it again when they finish.
+ */
+@TestOnly
+fun setAsyncHatcheryReplenishmentForTest(enabled: Boolean) {
+  asyncReplenishmentInUnitTests = enabled
 }
 
 /** Contains all the information that was used to create a [StudioModuleClassLoader]. */
