@@ -24,7 +24,6 @@
     <orderEntry type="module" module-name="analytics-tracker" />
     <orderEntry type="library" name="studio-analytics-proto" level="project" />
     <orderEntry type="module" module-name="android.sdktools.layoutlib-api" />
-    <orderEntry type="module" module-name="android.sdktools.ninepatch" />
     <orderEntry type="module" module-name="android.sdktools.sdklib" />
     <orderEntry type="module" module-name="android.sdktools.flags" />
     <orderEntry type="module" module-name="intellij.android.artwork" />
@@ -32,7 +31,6 @@
     <orderEntry type="module" module-name="intellij.android.render-resources" />
     <orderEntry type="module" module-name="intellij.android.concurrency" exported="" />
     <orderEntry type="library" name="android-core-proto" level="project" />
-    <orderEntry type="library" name="agp-version" level="project" />
     <orderEntry type="library" name="studio-plugin-intellij.java" level="project" />
     <orderEntry type="library" name="studio-plugin-intellij.java.execution" level="project" />
     <orderEntry type="library" name="studio-plugin-intellij.platform.uast" level="project" />
