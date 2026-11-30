@@ -34,7 +34,10 @@ import static org.jetbrains.android.AndroidTestBase.getTestDataPath;
 import static org.junit.Assert.assertNotEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNotNull;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -88,6 +91,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -1210,5 +1214,71 @@ public class RenderTaskTest {
     finally {
       task.disposeAsync().get(5, TimeUnit.SECONDS);
     }
+  }
+
+  @Test
+  public void testRenderDrawableDefersResourceResolverToRenderThread() {
+    VirtualFile drawableFile = myFixture.addFileToProject("res/drawable/test.xml",
+                                                          "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+                                                          "<shape xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+                                                          "    android:shape=\"rectangle\"\n" +
+                                                          "    android:tint=\"#FF0000\">\n" +
+                                                          "</shape>").getVirtualFile();
+    Configuration configuration = spy(RenderTestUtil.getConfiguration(myModule, drawableFile));
+    AtomicReference<Thread> resolverThread = new AtomicReference<>();
+    doAnswer(invocation -> {
+      resolverThread.set(Thread.currentThread());
+      return invocation.callRealMethod();
+    }).when(configuration).getResourceResolver();
+    RenderLogger logger = mock(RenderLogger.class);
+
+    RenderTestUtil.withRenderTask(myFacet, drawableFile, configuration, logger, task -> {
+      try {
+        resolverThread.set(null);
+        Thread callerThread = Thread.currentThread();
+        ResourceValue resourceValue = new ResourceValueImpl(RES_AUTO, ResourceType.DRAWABLE, "test", "@drawable/test");
+        BufferedImage result = task.renderDrawable(resourceValue).get(30, TimeUnit.SECONDS);
+        assertNotNull(result);
+        assertNotNull(resolverThread.get());
+        assertNotEquals("getResourceResolver() should run asynchronously on the render thread", callerThread, resolverThread.get());
+      }
+      catch (Exception ex) {
+        throw new RuntimeException(ex);
+      }
+    });
+  }
+
+  @Test
+  public void testRenderDrawableFailsWithoutCrashReportWhenModuleDisposed() {
+    VirtualFile drawableFile = myFixture.addFileToProject("res/drawable/test.xml",
+                                                          "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+                                                          "<shape xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+                                                          "    android:shape=\"rectangle\"\n" +
+                                                          "    android:tint=\"#FF0000\">\n" +
+                                                          "</shape>").getVirtualFile();
+    Configuration configuration = spy(RenderTestUtil.getConfiguration(myModule, drawableFile));
+    RenderLogger logger = mock(RenderLogger.class);
+    CrashReporter mockCrashReporter = mock(CrashReporter.class);
+
+    RenderTestUtil.withRenderTask(myFacet, drawableFile, configuration, logger, task -> {
+      task.setCrashReporter(mockCrashReporter);
+      clearInvocations(configuration);
+      task.getContext().getModule().dispose();
+      ResourceValue resourceValue = new ResourceValueImpl(RES_AUTO, ResourceType.DRAWABLE, "test", "@drawable/test");
+      CompletableFuture<BufferedImage> future = task.renderDrawable(resourceValue);
+      assertTrue(future.isCompletedExceptionally());
+      try {
+        future.get(30, TimeUnit.SECONDS);
+        fail("Expected renderDrawable() to fail exceptionally when module is disposed");
+      }
+      catch (ExecutionException ex) {
+        assertTrue(ex.getCause() instanceof IllegalStateException);
+      }
+      catch (Exception ex) {
+        throw new RuntimeException(ex);
+      }
+      verify(configuration, times(0)).getResourceResolver();
+      verify(mockCrashReporter, times(0)).submit((CrashReport)any());
+    });
   }
 }

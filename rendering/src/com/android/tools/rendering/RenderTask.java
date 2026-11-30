@@ -1313,22 +1313,33 @@ public class RenderTask {
    */
   @NotNull
   public CompletableFuture<BufferedImage> renderDrawable(@NotNull ResourceValue drawableResourceValue) {
-    HardwareConfig hardwareConfig = myHardwareConfigHelper.getConfig();
-
     RenderContext context = getContext();
-    Configuration configuration = context.getConfiguration();
-    DrawableParams params =
-      new DrawableParams(drawableResourceValue, context.getModule().getModuleKey(), hardwareConfig, configuration.getResourceResolver(),
-                         myLayoutlibCallback, context.getMinSdkVersion().getApiLevel(), context.getTargetSdkVersion().getApiLevel(),
-                         myLogger);
-    params.setForceNoDecor();
-    params.setAssetRepository(context.getModule().getAssetRepository());
-    params.setFlag(RenderParamsFlags.FLAG_KEY_ADAPTIVE_ICON_MASK_PATH, configuration.getAdaptiveShape().getPathDescription());
-    params.setFlag(RenderParamsFlags.FLAG_KEY_USE_THEMED_ICON, configuration.getUseThemedIcon());
-    params.setFlag(RenderParamsFlags.FLAG_KEY_FORCE_MONOCHROME_ICON, myForceMonochromeIcon);
-    params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, configuration.getWallpaperPath());
+    if (isDisposed.get() || context.getModule().isDisposed()) {
+      return immediateFailedFuture(new IllegalStateException("RenderTask was already disposed"));
+    }
+    HardwareConfig hardwareConfig = myHardwareConfigHelper.getConfig();
+    boolean forceMonochromeIcon = myForceMonochromeIcon;
 
-    return runAsyncRenderAction(() -> myLayoutLib.renderDrawable(params))
+    Configuration configuration = context.getConfiguration();
+
+    return runAsyncRenderAction(() -> {
+      if (isDisposed.get() || context.getModule().isDisposed()) {
+        throw new IllegalStateException("RenderTask was already disposed");
+      }
+      ResourceResolver resourceResolver = configuration.getResourceResolver();
+      DrawableParams params =
+        new DrawableParams(drawableResourceValue, context.getModule().getModuleKey(), hardwareConfig, resourceResolver,
+                           myLayoutlibCallback, context.getMinSdkVersion().getApiLevel(), context.getTargetSdkVersion().getApiLevel(),
+                           myLogger);
+      params.setForceNoDecor();
+      params.setAssetRepository(context.getModule().getAssetRepository());
+      params.setFlag(RenderParamsFlags.FLAG_KEY_ADAPTIVE_ICON_MASK_PATH, configuration.getAdaptiveShape().getPathDescription());
+      params.setFlag(RenderParamsFlags.FLAG_KEY_USE_THEMED_ICON, configuration.getUseThemedIcon());
+      params.setFlag(RenderParamsFlags.FLAG_KEY_FORCE_MONOCHROME_ICON, forceMonochromeIcon);
+      params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, configuration.getWallpaperPath());
+
+      return myLayoutLib.renderDrawable(params);
+    })
       .thenCompose(result -> {
         if (result != null && result.isSuccess()) {
           Object data = result.getData();
@@ -1338,6 +1349,9 @@ public class RenderTask {
           return CompletableFuture.completedFuture((BufferedImage)data);
         }
         else {
+          if (isDisposed.get() || context.getModule().isDisposed()) {
+            return immediateFailedFuture(new IllegalStateException("RenderTask was already disposed"));
+          }
           if (result != null && result.getStatus() == Result.Status.ERROR_NOT_A_DRAWABLE) {
             LOG.debug("renderDrawable called with a non-drawable resource" + drawableResourceValue);
             return CompletableFuture.completedFuture(null);
@@ -1455,6 +1469,9 @@ public class RenderTask {
   @Nullable
   private RenderSession measure(ILayoutPullParser parser) {
     RenderContext context = getContext();
+    if (isDisposed.get() || context.getModule().isDisposed()) {
+      return null;
+    }
     Configuration configuration = context.getConfiguration();
     ResourceResolver resolver = configuration.getResourceResolver();
 
