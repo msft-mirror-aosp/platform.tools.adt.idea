@@ -2438,6 +2438,65 @@ fun <T> IntegrationTestEnvironment.openPreparedProject(
   return openPreparedProject(this, nameToPath(name), options, action)
 }
 
+private fun <T> waitForFuture(future: Future<T>, timeoutMillis: Long): T {
+  val start = System.nanoTime()
+  while (true) {
+    if (!future.isDone) {
+      runInEdtAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
+    }
+    try {
+      return future.get(10, TimeUnit.MILLISECONDS)
+    } catch (_: TimeoutException) {} catch (e: InterruptedException) {
+      Thread.currentThread().interrupt()
+      throw AssertionError(e)
+    } catch (e: Exception) {
+      throw AssertionError(e)
+    }
+    val took = System.nanoTime() - start
+    if (took / 1000000L > timeoutMillis) {
+      throw AssertionError(
+        "The waiting takes too long. " +
+          "Expected to take no more than: " +
+          timeoutMillis +
+          " ms but took: " +
+          (took / 1000000L) +
+          " ms\n" +
+          "Thread dump: " +
+          ThreadDumper.dumpThreadsToString() +
+          "\n" +
+          "Coroutine dump: " +
+          dumpCoroutines(null, true, true) +
+          "\n"
+      )
+    }
+  }
+}
+
+private fun defaultGradleStartupActivityTimeoutMillis(): Long {
+  val defaultTestTimeoutMinutes = 15L
+  val testTimeout = (System.getenv("TEST_TIMEOUT")?.toLongOrNull()?.let { TimeUnit.SECONDS.toMinutes(it) } ?: defaultTestTimeoutMinutes)
+  val timeoutMinutes = if (testTimeout > defaultTestTimeoutMinutes) (0.66 * testTimeout).toLong() else defaultTestTimeoutMinutes
+  return TimeUnit.MINUTES.toMillis(timeoutMinutes)
+}
+
+/**
+ * Waits for JPS project model synchronization and [AndroidGradleProjectStartupActivity] to complete on [project], pumping the EDT event
+ * queue safely whether called on or off the EDT.
+ */
+@JvmOverloads
+fun awaitGradleStartupActivity(project: Project, timeoutMillis: Long = defaultGradleStartupActivityTimeoutMillis()) {
+  val awaitGradleStartupActivity =
+    project.coroutineScope.launch {
+      ProjectSynchronizerUtil.getInstance(project).applyJpsModelToProjectModel()
+      project.service<AndroidGradleProjectStartupActivity.StartupService>().awaitInitialization()
+    }
+  try {
+    waitForFuture(awaitGradleStartupActivity.asCompletableFuture(), timeoutMillis)
+  } finally {
+    awaitGradleStartupActivity.cancel()
+  }
+}
+
 @RequiresBackgroundThread
 private fun <T> openPreparedProject(
   integrationTestEnvironment: IntegrationTestEnvironment,
@@ -2447,37 +2506,6 @@ private fun <T> openPreparedProject(
 ): T {
   // Use per-project code style settings so we never modify the IDE defaults.
   CodeStyleSettingsManager.getInstance().USE_PER_PROJECT_SETTINGS = true
-
-  fun <T> waitForFuture(future: Future<T>, timeoutMillis: Long): T {
-    val start = System.nanoTime()
-    while (true) {
-      if (!future.isDone) {
-        runInEdtAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
-      }
-      try {
-        return future.get(10, TimeUnit.MILLISECONDS)
-      } catch (_: TimeoutException) {} catch (e: Exception) {
-        throw AssertionError(e)
-      }
-      val took = System.nanoTime() - start
-      if (took / 1000000L > timeoutMillis) {
-        throw AssertionError(
-          "The waiting takes too long. " +
-            "Expected to take no more than: " +
-            timeoutMillis +
-            " ms but took: " +
-            (took / 1000000L) +
-            " ms\n" +
-            "Thread dump: " +
-            ThreadDumper.dumpThreadsToString() +
-            "\n" +
-            "Coroutine dump: " +
-            dumpCoroutines(null, true, true) +
-            "\n"
-        )
-      }
-    }
-  }
 
   fun body(): T {
     val disposable = Disposer.newDisposable()
@@ -2554,28 +2582,20 @@ private fun <T> openPreparedProject(
                 .withProjectToClose(null)
                 .withForceOpenInNewFrame(true)
                 .copy(
-                  beforeOpenTasks = listOf { project: Project ->
-                    blockingContext {
-                      afterCreate(project)
-                      true
+                  beforeOpenTasks =
+                    listOf { project: Project ->
+                      blockingContext {
+                        afterCreate(project)
+                        true
+                      }
                     }
-                  }
                 ),
             )!!
           }
         // Unfortunately we do not have start-up activities run in tests so we have to trigger a
         // refresh here.
         emulateStartupActivityForTest(project)
-        val awaitGradleStartupActivity =
-          project.coroutineScope.launch {
-            ProjectSynchronizerUtil.getInstance(project).applyJpsModelToProjectModel()
-            project.service<AndroidGradleProjectStartupActivity.StartupService>().awaitInitialization()
-          }
-        val defaultTestTimeoutMinutes = 15L
-        val testTimeout =
-          (System.getenv("TEST_TIMEOUT")?.toLongOrNull()?.let { TimeUnit.SECONDS.toMinutes(it) } ?: defaultTestTimeoutMinutes)
-        val timeoutMinutes = if (testTimeout > defaultTestTimeoutMinutes) (0.66 * testTimeout).toLong() else defaultTestTimeoutMinutes
-        waitForFuture(awaitGradleStartupActivity.asCompletableFuture(), TimeUnit.MINUTES.toMillis(timeoutMinutes))
+        awaitGradleStartupActivity(project)
         runInEdtAndWait {
           PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
           if (!project.isDisposed) {

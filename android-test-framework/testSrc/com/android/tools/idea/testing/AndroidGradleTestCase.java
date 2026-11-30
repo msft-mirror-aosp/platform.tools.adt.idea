@@ -18,6 +18,7 @@ package com.android.tools.idea.testing;
 import static com.android.tools.idea.gradle.project.AndroidGradleProjectStartupActivityKt.addJUnitProducersToIgnoredList;
 import static com.android.tools.idea.gradle.project.sync.snapshots.TemplateBasedTestProjectKt.migratePackageAttribute;
 import static com.android.tools.idea.gradle.util.LastBuildOrSyncServiceKt.emulateStartupActivityForTest;
+import static com.android.tools.idea.testing.AndroidGradleTestUtilsKt.awaitGradleStartupActivity;
 import static com.android.tools.idea.testing.AndroidGradleTestUtilsKt.prepareGradleProject;
 import static com.intellij.openapi.util.io.FileUtil.toSystemDependentName;
 
@@ -100,6 +101,7 @@ abstract class AndroidGradleTestCase extends AndroidTestBase implements GradleIn
     ensureSdkManagerAvailable(AndroidVersion.fromString(agpVersionSoftwareEnvironment.getCompileSdk()));
     AndroidTestCase.registerLongRunningThreads();
     setUpFixture();
+    awaitGradleStartupActivity(getProject());
 
     // This is normally done from AndroidGradleProjectStartupActivity, but that is guarded by `isBuiltWithGradle`, and that
     // gives the wrong answer (or rather, the right answer that will later turn out to have been wrong) for the default project.
