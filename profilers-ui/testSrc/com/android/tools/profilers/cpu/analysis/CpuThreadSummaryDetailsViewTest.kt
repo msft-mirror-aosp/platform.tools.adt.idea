@@ -39,6 +39,7 @@ import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import javax.swing.JTable
 import org.junit.Before
@@ -81,6 +82,7 @@ class CpuThreadSummaryDetailsViewTest {
       CpuThreadTrackModel(Mockito.mock(CpuCapture::class.java), CpuThreadInfo(123, "foo"), timeline, MultiSelectionModel(), Utils::runOnUi)
     val model = CpuThreadAnalysisSummaryTabModel(CAPTURE_RANGE, timeline.viewRange).apply { dataSeries.add(cpuThreadTrackModel) }
     val view = CpuThreadSummaryDetailsView(profilersView, model)
+    view.addNotify()
 
     assertThat(view.timeRangeLabel.text).isEqualTo("00:00.100 - 00:00.200")
     assertThat(view.durationLabel.text).isEqualTo("100 ms")
@@ -95,6 +97,7 @@ class CpuThreadSummaryDetailsViewTest {
       CpuThreadTrackModel(Mockito.mock(CpuCapture::class.java), CpuThreadInfo(123, "foo"), timeline, MultiSelectionModel(), Utils::runOnUi)
     val model = CpuThreadAnalysisSummaryTabModel(CAPTURE_RANGE, timeline.viewRange).apply { dataSeries.add(cpuThreadTrackModel) }
     val view = CpuThreadSummaryDetailsView(profilersView, model)
+    view.addNotify()
 
     assertThat(view.timeRangeLabel.text).isEqualTo("00:00.000 - 00:00.000")
     assertThat(view.durationLabel.text).isEqualTo("0 μs")
@@ -102,6 +105,55 @@ class CpuThreadSummaryDetailsViewTest {
     timeline.viewRange.set(TimeUnit.SECONDS.toMicros(1).toDouble(), TimeUnit.SECONDS.toMicros(2).toDouble())
     assertThat(view.timeRangeLabel.text).isEqualTo("00:01.000 - 00:02.000")
     assertThat(view.durationLabel.text).isEqualTo("1 s")
+  }
+
+  @Test
+  fun followsRangeOnlyWhileAttached() {
+    val queuedSearches = ArrayDeque<Runnable>()
+    val services =
+      object : FakeIdeProfilerServices() {
+        override val poolExecutor: Executor = Executor { queuedSearches.addLast(it) }
+      }
+    val customView =
+      TaskProfilersView(
+        StudioProfilers(ProfilerClient(grpcServer.channel), services),
+        FakeIdeProfilerComponents(),
+        disposableRule.disposable,
+      )
+    fun seconds(n: Long) = TimeUnit.SECONDS.toMicros(n).toDouble()
+    val timeline = DefaultTimeline().apply { viewRange.set(0.0, seconds(1)) }
+    val cpuThreadTrackModel =
+      CpuThreadTrackModel(Mockito.mock(CpuCapture::class.java), CpuThreadInfo(123, "foo"), timeline, MultiSelectionModel(), Utils::runOnUi)
+    val model = CpuThreadAnalysisSummaryTabModel(CAPTURE_RANGE, timeline.viewRange).apply { dataSeries.add(cpuThreadTrackModel) }
+    val view = CpuThreadSummaryDetailsView(customView, model)
+
+    // Before the view is attached, it does not search, even if the range changes.
+    timeline.viewRange.set(0.0, seconds(2))
+    assertThat(queuedSearches).isEmpty()
+
+    // Attaching searches once, and each later range change searches once more.
+    view.addNotify()
+    assertThat(queuedSearches).hasSize(1)
+    assertThat(view.durationLabel.text).isEqualTo("2 s")
+    timeline.viewRange.set(0.0, seconds(3))
+    assertThat(queuedSearches).hasSize(2)
+    assertThat(view.durationLabel.text).isEqualTo("3 s")
+
+    // Once detached, range changes are ignored.
+    view.removeNotify()
+    timeline.viewRange.set(0.0, seconds(4))
+    assertThat(queuedSearches).hasSize(2)
+    assertThat(view.durationLabel.text).isEqualTo("3 s")
+
+    // Re-attaching catches up with a single search for the current range.
+    view.addNotify()
+    assertThat(queuedSearches).hasSize(3)
+    assertThat(view.durationLabel.text).isEqualTo("4 s")
+
+    // After re-attaching, the view follows the range again, with a single listener: one range change is one search.
+    timeline.viewRange.set(0.0, seconds(5))
+    assertThat(queuedSearches).hasSize(4)
+    assertThat(view.durationLabel.text).isEqualTo("5 s")
   }
 
   @Test
