@@ -1140,7 +1140,7 @@ class EmulatorToolWindowPanelTest {
         EmulatorFoldingAction(PostureDescriptor(PostureValue.POSTURE_HALF_OPENED, PostureDescriptor.ValueType.HINGE_ANGLE, 30.0, 150.0)),
         EmulatorFoldingAction(PostureDescriptor(PostureValue.POSTURE_OPENED, PostureDescriptor.ValueType.HINGE_ANGLE, 150.0, 180.0)),
         Separator.getInstance(),
-        ActionManager.getInstance().getAction(EmulatorShowVirtualSensorsAction.ID),
+        ActionManager.getInstance().getAction("android.emulator.device.pose"),
       )
     for (action in foldingActions) {
       updateAndGetActionPresentation(action, event)
@@ -1180,7 +1180,7 @@ class EmulatorToolWindowPanelTest {
         EmulatorFoldingAction(PostureDescriptor(PostureValue.POSTURE_HALF_OPENED, PostureDescriptor.ValueType.HINGE_ANGLE, 30.0, 150.0)),
         EmulatorFoldingAction(PostureDescriptor(PostureValue.POSTURE_OPENED, PostureDescriptor.ValueType.HINGE_ANGLE, 150.0, 180.0)),
         Separator.getInstance(),
-        ActionManager.getInstance().getAction(EmulatorShowVirtualSensorsAction.ID),
+        ActionManager.getInstance().getAction("android.emulator.device.pose"),
       )
     for (action in foldingActions) {
       updateAndGetActionPresentation(action, event)
@@ -1200,13 +1200,16 @@ class EmulatorToolWindowPanelTest {
     assertThat(emulatorView.deviceDisplaySize).isEqualTo(Dimension(1080, 2092))
 
     // Check EmulatorShowVirtualSensorsAction when EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO is disabled.
+    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.overrideForTest(false, testRootDisposable)
+    val legacyFoldingActions = foldingGroup.getChildren(event)
+    assertThat(legacyFoldingActions.last()).isEqualTo(ActionManager.getInstance().getAction(EmulatorShowVirtualSensorsAction.ID))
     val mockUIThemeLookAndFeelInfo = mock<UIThemeLookAndFeelInfoImpl>()
     whenever(mockUIThemeLookAndFeelInfo.name).thenReturn("Darcula")
     val mockLafManager = mock<LafManager>()
     whenever(mockLafManager.currentUIThemeLookAndFeel).thenReturn(mockUIThemeLookAndFeelInfo)
     ApplicationManager.getApplication().replaceService(LafManager::class.java, mockLafManager, testRootDisposable)
 
-    executeAction(foldingActions.last(), event)
+    executeAction(legacyFoldingActions.last(), event)
     call = emulator.getNextGrpcCall(2.seconds)
     assertThat(call.methodName).isEqualTo("android.emulation.control.UiController/setUiTheme")
     assertThat(call.request).isEqualTo(ThemingStyle.newBuilder().setStyle(ThemingStyle.Style.DARK).build())
@@ -1216,9 +1219,7 @@ class EmulatorToolWindowPanelTest {
 
     // Check EmulatorDevicePoseAction when EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO is enabled.
     StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.overrideForTest(true, testRootDisposable)
-    val extendedControlsFoldingActions = foldingGroup.getChildren(event)
-    assertThat(extendedControlsFoldingActions.last()).isEqualTo(ActionManager.getInstance().getAction("android.emulator.device.pose"))
-    executeAction(extendedControlsFoldingActions.last(), event)
+    executeAction(foldingActions.last(), event)
     val devicePoseDialog = findModelessDialog<DialogWrapper>()!!
     assertThat(devicePoseDialog.title).isEqualTo("Device Pose (${emulatorView.emulator.emulatorId.avdName})")
     devicePoseDialog.close(DialogWrapper.CLOSE_EXIT_CODE)

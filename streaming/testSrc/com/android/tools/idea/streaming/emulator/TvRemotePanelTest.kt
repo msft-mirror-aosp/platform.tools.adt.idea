@@ -116,7 +116,7 @@ class TvRemotePanelTest {
     ui.layoutAndDispatchEvents()
 
     val tvRemotePanel = ui.getComponent<TvRemotePanel>()
-    assertThat(ui.findComponent<InplaceButton> { it.name == "Close" }).isNull()
+    assertThat(ui.findComponent<InplaceButton> { it.name == "Close" }).isNotNull()
     goldenImageRule.assertImageSimilar("TvRemotePanel", ui.render(tvRemotePanel))
 
     val keyButtons =

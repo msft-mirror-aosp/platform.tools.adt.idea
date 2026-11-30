@@ -95,7 +95,7 @@ class RotaryInputPanelTest {
 
     val rotaryInputPanel = ui.getComponent<RotaryInputPanel>()
     assertThat(rotaryInputPanel.toolTipText).isEqualTo("Use mouse, trackpad or mouse wheel to turn the rotary input")
-    assertThat(ui.findComponent<InplaceButton> { it.name == "Close" }).isNull()
+    assertThat(ui.findComponent<InplaceButton> { it.name == "Close" }).isNotNull()
     goldenImageRule.assertImageSimilar("RotaryInputPanel", ui.render(rotaryInputPanel))
 
     // Locate the center of the rotary dial in root UI coordinates.
