@@ -90,13 +90,19 @@ class UpdateCompileSdkQuickFix(val modulesWithSuggestedCompileSdk: Map<String, I
           if (buildFilesWithSuggestedCompileSdk.isEmpty()) {
             // There is nothing to change, show an error message
             Messages.showErrorDialog(project, "Could not determine build files to apply fix", "Update compileSdk")
+            future.complete(null)
           } else {
-            val processor = UpdateCompileSdkProcessor(project, buildFilesWithSuggestedCompileSdk)
+            // The processor completes the future once the refactoring finishes or fails, or the preview is dismissed.
+            val processor =
+              UpdateCompileSdkProcessor(project, buildFilesWithSuggestedCompileSdk) { error ->
+                if (error == null) future.complete(null) else future.completeExceptionally(error)
+              }
             processor.setPreviewUsages(true)
             processor.run()
           }
+        } else {
+          future.complete(null)
         }
-        future.complete(null)
       } catch (e: Exception) {
         future.completeExceptionally(e)
       }
