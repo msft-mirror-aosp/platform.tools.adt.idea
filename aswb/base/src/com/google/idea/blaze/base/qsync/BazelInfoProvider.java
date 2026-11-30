@@ -22,6 +22,7 @@ import com.google.idea.blaze.base.scope.BlazeContext;
 import com.google.idea.blaze.base.sync.SyncScope.SyncFailedException;
 import com.google.idea.blaze.exception.BuildException;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
 
 /**
  * Provides the output of {@code bazel info} for query sync: the Bazel version, and the other values
@@ -47,7 +48,18 @@ public class BazelInfoProvider {
     try {
       return buildInvoker.getBlazeInfo(blazeContext);
     } catch (SyncFailedException e) {
-      throw new BuildException("Could not get bazel info", e);
+      throw toBuildException(e);
     }
+  }
+
+  private static BuildException toBuildException(SyncFailedException e) {
+    Throwable cause = e.getCause();
+    if (cause instanceof ExecutionException) {
+      cause = cause.getCause();
+    }
+    if (cause instanceof BuildException) {
+      return (BuildException) cause;
+    }
+    return new BuildException("Could not get bazel info", e);
   }
 }

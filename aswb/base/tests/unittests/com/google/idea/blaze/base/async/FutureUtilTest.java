@@ -33,6 +33,7 @@ import com.intellij.openapi.progress.ProcessCanceledException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.Test;
@@ -134,72 +135,115 @@ public class FutureUtilTest extends BlazeTestCase {
   }
 
   @Test
-  public void waitForFuture_executionExceptionWithBazelExitCodeException_logsIdeError() {
+  public void waitForFuture_executionExceptionWithBazelExitCodeException_doesNotLogIdeError() {
     BlazeContext context = BlazeContext.create();
+    List<IssueOutput> issues = new ArrayList<>();
+    context.addOutputSink(
+        IssueOutput.class,
+        output -> {
+          issues.add(output);
+          return Propagation.Continue;
+        });
     BazelExitCodeException exitCodeException =
         new BazelExitCodeException("Build command failed with 2.", 2);
     assertThat(exitCodeException.isIdeError()).isFalse();
 
-    AssertionError error =
-        assertThrows(
-            AssertionError.class,
-            () ->
-                FutureUtil.waitForFuture(context, Futures.immediateFailedFuture(exitCodeException))
-                    .onError("Could not run Bazel info")
-                    .run());
+    FutureResult<String> result =
+        FutureUtil.waitForFuture(context, Futures.<String>immediateFailedFuture(exitCodeException))
+            .onError("Could not run Bazel info")
+            .run();
 
-    assertThat(Throwables.getRootCause(error)).isSameInstanceAs(exitCodeException);
+    assertThat(result.success()).isFalse();
+    assertThat(result.result()).isNull();
+    assertThat(result.exception()).isInstanceOf(ExecutionException.class);
+    assertThat(result.exception()).hasCauseThat().isSameInstanceAs(exitCodeException);
+    assertThat(context.hasErrors()).isTrue();
+    assertThat(context.isCancelled()).isFalse();
+    assertThat(issues).containsExactly(IssueOutput.error("Could not run Bazel info").build());
   }
 
   @Test
-  public void waitForFuture_executionExceptionWhenContextCancelledWithBuildException_logsIdeError() {
+  public void
+      waitForFuture_executionExceptionWhenContextCancelledWithBuildException_cancelsWithoutLoggingIdeError() {
     BlazeContext context = BlazeContext.create();
+    List<IssueOutput> issues = new ArrayList<>();
+    context.addOutputSink(
+        IssueOutput.class,
+        output -> {
+          issues.add(output);
+          return Propagation.Continue;
+        });
     context.setCancelled();
     BuildException buildException = new BuildException("Build interrupted after cancellation");
 
-    AssertionError error =
-        assertThrows(
-            AssertionError.class,
-            () ->
-                FutureUtil.waitForFuture(context, Futures.immediateFailedFuture(buildException))
-                    .onError("Could not run Bazel info")
-                    .run());
+    FutureResult<String> result =
+        FutureUtil.waitForFuture(context, Futures.<String>immediateFailedFuture(buildException))
+            .onError("Could not run Bazel info")
+            .run();
 
-    assertThat(Throwables.getRootCause(error)).isSameInstanceAs(buildException);
+    assertThat(result.success()).isFalse();
+    assertThat(result.result()).isNull();
+    assertThat(result.exception()).isInstanceOf(ExecutionException.class);
+    assertThat(result.exception()).hasCauseThat().isSameInstanceAs(buildException);
+    assertThat(context.isCancelled()).isTrue();
+    assertThat(context.hasErrors()).isFalse();
+    assertThat(issues).isEmpty();
   }
 
   @Test
-  public void waitForFuture_executionExceptionWithCancellationException_logsIdeError() {
+  public void
+      waitForFuture_executionExceptionWithCancellationException_cancelsWithoutLoggingIdeError() {
     BlazeContext context = BlazeContext.create();
+    List<IssueOutput> issues = new ArrayList<>();
+    context.addOutputSink(
+        IssueOutput.class,
+        output -> {
+          issues.add(output);
+          return Propagation.Continue;
+        });
     CancellationException cancellationException = new CancellationException("cancelled");
 
-    AssertionError error =
-        assertThrows(
-            AssertionError.class,
-            () ->
-                FutureUtil.waitForFuture(
-                        context, Futures.immediateFailedFuture(cancellationException))
-                    .onError("Could not run Bazel info")
-                    .run());
+    FutureResult<String> result =
+        FutureUtil.waitForFuture(
+                context, Futures.<String>immediateFailedFuture(cancellationException))
+            .onError("Could not run Bazel info")
+            .run();
 
-    assertThat(Throwables.getRootCause(error)).isSameInstanceAs(cancellationException);
+    assertThat(result.success()).isFalse();
+    assertThat(result.result()).isNull();
+    assertThat(result.exception()).isInstanceOf(ExecutionException.class);
+    assertThat(result.exception()).hasCauseThat().isSameInstanceAs(cancellationException);
+    assertThat(context.isCancelled()).isTrue();
+    assertThat(context.hasErrors()).isFalse();
+    assertThat(issues).isEmpty();
   }
 
   @Test
-  public void waitForFuture_executionExceptionWithProcessCanceledException_logsIdeError() {
+  public void
+      waitForFuture_executionExceptionWithProcessCanceledException_cancelsWithoutLoggingIdeError() {
     BlazeContext context = BlazeContext.create();
+    List<IssueOutput> issues = new ArrayList<>();
+    context.addOutputSink(
+        IssueOutput.class,
+        output -> {
+          issues.add(output);
+          return Propagation.Continue;
+        });
     ProcessCanceledException processCanceledException = new ProcessCanceledException();
 
-    AssertionError error =
-        assertThrows(
-            AssertionError.class,
-            () ->
-                FutureUtil.waitForFuture(
-                        context, Futures.immediateFailedFuture(processCanceledException))
-                    .onError("Could not run Bazel info")
-                    .run());
+    FutureResult<String> result =
+        FutureUtil.waitForFuture(
+                context, Futures.<String>immediateFailedFuture(processCanceledException))
+            .onError("Could not run Bazel info")
+            .run();
 
-    assertThat(Throwables.getRootCause(error)).isSameInstanceAs(processCanceledException);
+    assertThat(result.success()).isFalse();
+    assertThat(result.result()).isNull();
+    assertThat(result.exception()).isInstanceOf(ExecutionException.class);
+    assertThat(result.exception()).hasCauseThat().isSameInstanceAs(processCanceledException);
+    assertThat(context.isCancelled()).isTrue();
+    assertThat(context.hasErrors()).isFalse();
+    assertThat(issues).isEmpty();
   }
 
   @Test

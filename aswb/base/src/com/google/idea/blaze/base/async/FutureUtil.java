@@ -22,7 +22,10 @@ import com.google.idea.blaze.base.scope.output.IssueOutput;
 import com.google.idea.blaze.base.scope.output.StatusOutput;
 import com.google.idea.blaze.base.scope.scopes.TimingScope;
 import com.google.idea.blaze.base.scope.scopes.TimingScope.EventType;
+import com.google.idea.blaze.exception.BuildException;
 import com.intellij.openapi.diagnostic.Logger;
+import com.intellij.openapi.progress.ProcessCanceledException;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import javax.annotation.Nullable;
@@ -112,7 +115,17 @@ public class FutureUtil {
               context.setCancelled();
               return new FutureResult<>(e);
             } catch (ExecutionException e) {
-              logger.error(e);
+              Throwable cause = e.getCause();
+              if (isCancelled(context, cause)) {
+                logger.info(e);
+                context.setCancelled();
+                return new FutureResult<>(e);
+              }
+              if (isIdeError(cause)) {
+                logger.error(e);
+              } else {
+                logger.info(e);
+              }
               if (errorMessage != null) {
                 IssueOutput.error(errorMessage).submit(childContext);
               }
@@ -120,6 +133,19 @@ public class FutureUtil {
               return new FutureResult<>(e);
             }
           });
+    }
+
+    private static boolean isCancelled(BlazeContext context, @Nullable Throwable cause) {
+      return cause instanceof CancellationException
+          || cause instanceof ProcessCanceledException
+          || (context.isCancelled() && cause instanceof BuildException);
+    }
+
+    private static boolean isIdeError(@Nullable Throwable cause) {
+      if (cause instanceof BuildException) {
+        return ((BuildException) cause).isIdeError();
+      }
+      return true;
     }
   }
 

@@ -27,10 +27,14 @@ import com.google.idea.blaze.base.bazel.BuildSystem.BuildInvoker;
 import com.google.idea.blaze.base.bazel.FakeBuildSystem;
 import com.google.idea.blaze.base.command.info.BlazeInfo;
 import com.google.idea.blaze.base.scope.BlazeContext;
+import com.google.idea.blaze.base.scope.OutputSink.Propagation;
 import com.google.idea.blaze.base.settings.BuildSystemName;
 import com.google.idea.blaze.base.sync.SyncScope.SyncFailedException;
+import com.google.idea.blaze.common.PrintOutput;
 import com.google.idea.blaze.exception.BuildException;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import org.junit.Test;
@@ -80,7 +84,7 @@ public class BazelInfoProviderTest extends BlazeTestCase {
   }
 
   @Test
-  public void getBlazeInfo_syncFailedWithBazelExitCodeException_throwsIdeErrorBuildException()
+  public void getBlazeInfo_syncFailedWithBazelExitCodeException_unwrapsNonIdeBuildException()
       throws Exception {
     BuildSystem buildSystem =
         FakeBuildSystem.builder(BuildSystemName.Bazel)
@@ -88,6 +92,13 @@ public class BazelInfoProviderTest extends BlazeTestCase {
             .build();
     BuildInvoker invoker = mock(BuildInvoker.class);
     BlazeContext context = BlazeContext.create();
+    List<String> outputs = new ArrayList<>();
+    context.addOutputSink(
+        PrintOutput.class,
+        output -> {
+          outputs.add(output.getText());
+          return Propagation.Continue;
+        });
     BazelExitCodeException exitCodeException =
         new BazelExitCodeException("Build command failed with 2.", 2);
     SyncFailedException syncFailed =
@@ -98,12 +109,36 @@ public class BazelInfoProviderTest extends BlazeTestCase {
 
     BuildException thrown =
         assertThrows(BuildException.class, () -> provider.getBlazeInfo(context));
+    context.handleExceptionAsWarning("Could not get bazel version", thrown);
 
-    assertThat(thrown.isIdeError()).isTrue();
-    assertThat(thrown).hasCauseThat().isSameInstanceAs(syncFailed);
-    assertThrows(
-        AssertionError.class,
-        () -> context.handleExceptionAsWarning("Could not get bazel version", thrown));
+    assertThat(thrown).isSameInstanceAs(exitCodeException);
+    assertThat(thrown.isIdeError()).isFalse();
+    assertThat(context.hasWarnings()).isTrue();
+    assertThat(context.hasErrors()).isFalse();
+    assertThat(outputs).containsExactly("Build command failed with 2.");
+  }
+
+  @Test
+  public void getBlazeInfo_syncFailedWithDirectBazelExitCodeException_unwrapsNonIdeBuildException()
+      throws Exception {
+    BuildSystem buildSystem =
+        FakeBuildSystem.builder(BuildSystemName.Bazel)
+            .setBazelVersionString(Optional.empty())
+            .build();
+    BuildInvoker invoker = mock(BuildInvoker.class);
+    BlazeContext context = BlazeContext.create();
+    BazelExitCodeException exitCodeException =
+        new BazelExitCodeException("Build command failed with 2.", 2);
+    SyncFailedException syncFailed =
+        new SyncFailedException("Failed to run `[bazel] info`", exitCodeException);
+    when(invoker.getBlazeInfo(context)).thenThrow(syncFailed);
+    BazelInfoProvider provider = new BazelInfoProvider(buildSystem, invoker);
+
+    BuildException thrown =
+        assertThrows(BuildException.class, () -> provider.getBlazeInfo(context));
+
+    assertThat(thrown).isSameInstanceAs(exitCodeException);
+    assertThat(thrown.isIdeError()).isFalse();
   }
 
   @Test
@@ -126,6 +161,7 @@ public class BazelInfoProviderTest extends BlazeTestCase {
     BuildException thrown =
         assertThrows(BuildException.class, () -> provider.getBlazeInfo(context));
 
+    assertThat(thrown).isSameInstanceAs(ideException);
     assertThat(thrown.isIdeError()).isTrue();
     assertThrows(
         AssertionError.class,
