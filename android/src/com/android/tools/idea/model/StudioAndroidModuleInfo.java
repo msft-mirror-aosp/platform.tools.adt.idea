@@ -26,9 +26,13 @@ import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.module.Module;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Key;
+import com.intellij.serviceContainer.AlreadyDisposedException;
+import com.intellij.util.IncorrectOperationException;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import org.jetbrains.android.facet.AndroidFacet;
 import org.jetbrains.android.facet.AndroidFacetScopedService;
@@ -50,20 +54,81 @@ public class StudioAndroidModuleInfo extends AndroidFacetScopedService implement
   @VisibleForTesting
   static final Key<AndroidModuleInfo> KEY = Key.create(AndroidModuleInfo.class.getName());
 
+  private static boolean isFacetOrInfoDisposed(@NotNull AndroidFacet facet, @Nullable AndroidModuleInfo androidModuleInfo) {
+    if (facet.isDisposed() || Disposer.isDisposed(facet)) {
+      return true;
+    }
+    return androidModuleInfo instanceof StudioAndroidModuleInfo info && (info.isDisposed() || Disposer.isDisposed(info));
+  }
+
+  /**
+   * Returns the {@link AndroidModuleInfo} for {@code facet}, creating and caching it on first access.
+   * <p>
+   * Creation synchronizes on {@code facet} to serialize instantiation and {@link Disposer} registration.
+   *
+   * @throws AlreadyDisposedException if {@code facet} is already disposed or disposing
+   */
   @NotNull
   public static AndroidModuleInfo getInstance(@NotNull AndroidFacet facet) {
-    AndroidModuleInfo androidModuleInfo = facet.getUserData(KEY);
-    if (androidModuleInfo == null) {
-      androidModuleInfo = new StudioAndroidModuleInfo(facet);
-      facet.putUserData(KEY, androidModuleInfo);
+    if (facet.isDisposed() || Disposer.isDisposed(facet)) {
+      throw new AlreadyDisposedException("AndroidFacet is already disposed: " + facet);
     }
-    return androidModuleInfo;
+    AndroidModuleInfo androidModuleInfo = facet.getUserData(KEY);
+    if (androidModuleInfo != null) {
+      if (isFacetOrInfoDisposed(facet, androidModuleInfo)) {
+        throw new AlreadyDisposedException("AndroidFacet is already disposed: " + facet);
+      }
+      return androidModuleInfo;
+    }
+    synchronized (facet) {
+      if (facet.isDisposed() || Disposer.isDisposed(facet)) {
+        throw new AlreadyDisposedException("AndroidFacet is already disposed: " + facet);
+      }
+      androidModuleInfo = facet.getUserData(KEY);
+      if (androidModuleInfo != null) {
+        if (isFacetOrInfoDisposed(facet, androidModuleInfo)) {
+          throw new AlreadyDisposedException("AndroidFacet is already disposed: " + facet);
+        }
+        return androidModuleInfo;
+      }
+      StudioAndroidModuleInfo created;
+      try {
+        created = new StudioAndroidModuleInfo(facet);
+      }
+      catch (IncorrectOperationException e) {
+        if (facet.isDisposed() || Disposer.isDisposed(facet)) {
+          throw new AlreadyDisposedException("AndroidFacet is already disposed: " + facet);
+        }
+        throw e;
+      }
+      if (isFacetOrInfoDisposed(facet, created)) {
+        throw new AlreadyDisposedException("AndroidFacet is already disposed: " + facet);
+      }
+      facet.putUserData(KEY, created);
+      if (isFacetOrInfoDisposed(facet, created)) {
+        facet.replace(KEY, created, null);
+        throw new AlreadyDisposedException("AndroidFacet is already disposed: " + facet);
+      }
+      return created;
+    }
   }
 
   @Nullable
   public static AndroidModuleInfo getInstance(@NotNull Module module) {
     AndroidFacet facet = AndroidFacet.getInstance(module);
     return facet != null ? getInstance(facet) : null;
+  }
+
+  @Nullable
+  static AndroidModuleInfo getInstanceIfCreated(@NotNull AndroidFacet facet) {
+    if (facet.isDisposed() || Disposer.isDisposed(facet)) {
+      return null;
+    }
+    AndroidModuleInfo androidModuleInfo = facet.getUserData(KEY);
+    if (androidModuleInfo == null || isFacetOrInfoDisposed(facet, androidModuleInfo)) {
+      return null;
+    }
+    return androidModuleInfo;
   }
 
   @TestOnly
@@ -115,18 +180,85 @@ public class StudioAndroidModuleInfo extends AndroidFacetScopedService implement
       .inSmartMode(project).executeSynchronously(), AppExecutorUtil.getAppExecutorService());
   }
 
+  private record SdkLookupState(@NotNull AndroidFacet facet, @NotNull Project project, @Nullable AndroidVersion modelVersion) {}
+
+  @Nullable
+  private SdkLookupState readSdkLookupState(boolean targetSdk) {
+    AndroidFacet facet = getFacetIfNotDisposed();
+    if (facet == null) {
+      return null;
+    }
+    Module module = facet.getModule();
+    if (module.isDisposed()) {
+      return null;
+    }
+    Project project = module.getProject();
+    if (project.isDisposed()) {
+      return null;
+    }
+    try {
+      AndroidModel androidModel = AndroidModel.get(facet);
+      AndroidVersion modelVersion = null;
+      if (androidModel != null) {
+        modelVersion = targetSdk ? androidModel.getTargetSdkVersion() : androidModel.getMinSdkVersion();
+      }
+      return new SdkLookupState(facet, project, modelVersion);
+    }
+    catch (AlreadyDisposedException e) {
+      return null;
+    }
+    catch (ProcessCanceledException e) {
+      if (getFacetIfNotDisposed() == null ||
+          facet.isDisposed() ||
+          Disposer.isDisposed(facet) ||
+          module.isDisposed() ||
+          project.isDisposed()) {
+        return null;
+      }
+      throw e;
+    }
+  }
+
+  private boolean isAnyDisposed(@NotNull SdkLookupState state) {
+    AndroidFacet facet = getFacetIfNotDisposed();
+    return facet == null ||
+           state.facet().isDisposed() ||
+           Disposer.isDisposed(state.facet()) ||
+           facet.getModule().isDisposed() ||
+           state.project().isDisposed();
+  }
+
   @Override
   @NotNull
   public AndroidVersion getMinSdkVersion() {
-    AndroidFacet facet = getFacet();
-    AndroidModel androidModel = AndroidModel.get(facet);
-    if (androidModel != null) {
-      return androidModel.getMinSdkVersion();
+    SdkLookupState state = readSdkLookupState(false);
+    if (state == null) {
+      return AndroidVersion.DEFAULT;
+    }
+    if (state.modelVersion() != null) {
+      return state.modelVersion();
+    }
+    if (state.project().isDisposed()) {
+      return AndroidVersion.DEFAULT;
     }
 
     try {
-      return uiSafeRunReadActionInSmartMode(facet.getModule().getProject(),
-                                            () -> queryMinSdkAndTargetSdkFromManifestIndex(facet).getMinSdk());
+      return uiSafeRunReadActionInSmartMode(state.project(), () -> {
+        AndroidFacet facet = getFacetIfNotDisposed();
+        if (facet == null || facet.getModule().isDisposed() || state.project().isDisposed()) {
+          return AndroidVersion.DEFAULT;
+        }
+        return queryMinSdkAndTargetSdkFromManifestIndex(facet).getMinSdk();
+      });
+    }
+    catch (AlreadyDisposedException e) {
+      return AndroidVersion.DEFAULT;
+    }
+    catch (ProcessCanceledException e) {
+      if (isAnyDisposed(state)) {
+        return AndroidVersion.DEFAULT;
+      }
+      throw e;
     }
     catch (IndexNotReadyException e) {
       // TODO(147116755): runReadActionInSmartMode doesn't work if we already have read access.
@@ -141,18 +273,34 @@ public class StudioAndroidModuleInfo extends AndroidFacetScopedService implement
   @Override
   @NotNull
   public AndroidVersion getTargetSdkVersion() {
-    AndroidFacet facet = getFacet();
-    AndroidModel androidModel = AndroidModel.get(facet);
-    if (androidModel != null) {
-      AndroidVersion targetSdkVersion = androidModel.getTargetSdkVersion();
-      if (targetSdkVersion != null) {
-        return targetSdkVersion;
-      }
+    SdkLookupState state = readSdkLookupState(true);
+    if (state == null) {
+      return AndroidVersion.DEFAULT;
+    }
+    if (state.modelVersion() != null) {
+      return state.modelVersion();
+    }
+    if (state.project().isDisposed()) {
+      return AndroidVersion.DEFAULT;
     }
 
     try {
-      return uiSafeRunReadActionInSmartMode(facet.getModule().getProject(),
-                                            () -> queryMinSdkAndTargetSdkFromManifestIndex(facet).getTargetSdk());
+      return uiSafeRunReadActionInSmartMode(state.project(), () -> {
+        AndroidFacet facet = getFacetIfNotDisposed();
+        if (facet == null || facet.getModule().isDisposed() || state.project().isDisposed()) {
+          return AndroidVersion.DEFAULT;
+        }
+        return queryMinSdkAndTargetSdkFromManifestIndex(facet).getTargetSdk();
+      });
+    }
+    catch (AlreadyDisposedException e) {
+      return AndroidVersion.DEFAULT;
+    }
+    catch (ProcessCanceledException e) {
+      if (isAnyDisposed(state)) {
+        return AndroidVersion.DEFAULT;
+      }
+      throw e;
     }
     catch (IndexNotReadyException e) {
       // TODO(147116755): runReadActionInSmartMode doesn't work if we already have read access.
@@ -179,6 +327,6 @@ public class StudioAndroidModuleInfo extends AndroidFacetScopedService implement
 
   @Override
   protected void onServiceDisposal(@NotNull AndroidFacet facet) {
-    facet.putUserData(KEY, null);
+    facet.replace(KEY, this, null);
   }
 }
