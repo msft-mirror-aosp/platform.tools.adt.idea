@@ -335,6 +335,63 @@ class InternedModelsTest {
     assertEquals("./app/libs/artifactFile", named.name)
   }
 
+  @Test
+  fun `concurrent string and library interning is deterministic`() {
+    val threadCount = 8
+    val libraryCount = 100
+    val startLatch = CountDownLatch(1)
+    val executor = Executors.newFixedThreadPool(threadCount)
+    try {
+      val tasks =
+        (0 until threadCount).map { threadIndex ->
+          Callable {
+            startLatch.await()
+            val refs = ArrayList<LibraryReference>(libraryCount)
+            val indices = if (threadIndex % 2 == 0) (0 until libraryCount) else (libraryCount - 1 downTo 0)
+            for (i in indices) {
+              val address = internedModels.intern("com.example:lib-$i:1.0")
+              val folderIndex = (threadIndex + i) % 3 + 1
+              val extractFolder = "extractFolder$folderIndex"
+              val artifactPath = "/tmp/libs/lib-$i/artifact.aar"
+              val library =
+                FakeLibrary(
+                  artifact = File(artifactPath),
+                  androidLibraryData = FakeLibrary.FakeAndroidLibraryData(File(extractFolder).resolve("res")),
+                  libraryInfo = FakeLibrary.FakeLibraryInfo("com.example", "lib-$i", "1.0"),
+                )
+              val unnamed = ideAndroidLibrary(extractFolder, address, artifactPath)
+              refs.add(internedModels.internAndroidLibraryV2(library) { unnamed })
+            }
+            refs
+          }
+        }
+      val futures = tasks.map { executor.submit(it) }
+      startLatch.countDown()
+      futures.forEach { it.get() }
+    } finally {
+      executor.shutdownNow()
+    }
+
+    val table = internedModels.createLibraryTable()
+    assertThat(table.libraries).hasSize(libraryCount)
+    for (i in 0 until libraryCount) {
+      val address = "com.example:lib-$i:1.0"
+      val artifactPath = "/tmp/libs/lib-$i/artifact.aar"
+      val key =
+        LibraryIdentity.fromLibrary(
+          FakeLibrary(
+            artifact = File(artifactPath),
+            libraryInfo = FakeLibrary.FakeLibraryInfo("com.example", "lib-$i", "1.0"),
+          )
+        )
+      val ref = internedModels.getLibraryByKey(key)
+      assertThat(ref).isNotNull()
+      val resolved = internedModels.lookup(ref!!) as IdeAndroidLibraryImpl
+      assertThat(resolved.name).isEqualTo(address)
+      assertThat(resolved.folder).isEqualTo(File("extractFolder1").toImpl())
+    }
+  }
+
   private fun ideAndroidLibrary(libRoot: String, address: String, artifact: String, component: Component? = Component.parse(address)) =
     IdeAndroidLibraryImpl.create(
       artifactAddress = address,
