@@ -110,11 +110,11 @@ Task                          : :app:minifyDebugWithR8
 Task                          : :app:overlappingOutputTask1
     TaskType                      : OverlappingOutputTask
     PrimaryTaskCategory           : BUILD_SCRIPT
-    Plugin                        : script :app:build file 'app/build.gradle'
+    Plugin                        : script :app:build.gradle
 Task                          : :app:overlappingOutputTask2
     TaskType                      : OverlappingOutputTask
     PrimaryTaskCategory           : BUILD_SCRIPT
-    Plugin                        : script :app:build file 'app/build.gradle'
+    Plugin                        : script :app:build.gradle
 Task                          : :app:packageDebug
     TaskType                      : com.android.build.gradle.tasks.PackageApplication
     PrimaryTaskCategory           : APK_PACKAGING
@@ -351,9 +351,6 @@ Task                          : :lib:writeDebugAarMetadata
 Plugin                        : ::build.gradle
     PluginType                    : SCRIPT
     PluginDisplayNames            : ::build.gradle
-Plugin                        : :app:build file 'app/build.gradle'
-    PluginType                    : SCRIPT
-    PluginDisplayNames            : :app:build file 'app/build.gradle'
 Plugin                        : :app:build.gradle
     PluginType                    : SCRIPT
     PluginDisplayNames            : :app:build.gradle
@@ -390,18 +387,30 @@ Plugin                        : org.example.buildsrc.AlwaysRunningBuildSrcPlugin
 Plugin                        : org.gradle.api.plugins.BasePlugin
     PluginType                    : BINARY_PLUGIN
     PluginDisplayNames            : org.gradle.api.plugins.BasePlugin
+Plugin                        : org.gradle.api.plugins.GroovyBasePlugin
+    PluginType                    : BINARY_PLUGIN
+    PluginDisplayNames            : org.gradle.api.plugins.GroovyBasePlugin
+Plugin                        : org.gradle.api.plugins.GroovyPlugin
+    PluginType                    : BINARY_PLUGIN
+    PluginDisplayNames            : org.gradle.api.plugins.GroovyPlugin
 Plugin                        : org.gradle.api.plugins.HelpTasksPlugin
     PluginType                    : BINARY_PLUGIN
     PluginDisplayNames            : org.gradle.help-tasks
 Plugin                        : org.gradle.api.plugins.JavaBasePlugin
     PluginType                    : BINARY_PLUGIN
     PluginDisplayNames            : org.gradle.api.plugins.JavaBasePlugin
+Plugin                        : org.gradle.api.plugins.JavaLibraryPlugin
+    PluginType                    : BINARY_PLUGIN
+    PluginDisplayNames            : org.gradle.api.plugins.JavaLibraryPlugin
 Plugin                        : org.gradle.api.plugins.JavaPlugin
     PluginType                    : BINARY_PLUGIN
     PluginDisplayNames            : org.gradle.api.plugins.JavaPlugin
 Plugin                        : org.gradle.api.plugins.JvmEcosystemPlugin
     PluginType                    : BINARY_PLUGIN
     PluginDisplayNames            : org.gradle.api.plugins.JvmEcosystemPlugin
+Plugin                        : org.gradle.api.plugins.JvmTestSuitePlugin
+    PluginType                    : BINARY_PLUGIN
+    PluginDisplayNames            : org.gradle.jvm-test-suite
 Plugin                        : org.gradle.api.plugins.JvmToolchainsPlugin
     PluginType                    : BINARY_PLUGIN
     PluginDisplayNames            : org.gradle.api.plugins.JvmToolchainsPlugin
@@ -423,6 +432,9 @@ Plugin                        : org.gradle.language.base.plugins.LifecycleBasePl
 Plugin                        : org.gradle.plugin.devel.plugins.JavaGradlePluginPlugin
     PluginType                    : BINARY_PLUGIN
     PluginDisplayNames            : org.gradle.java-gradle-plugin
+Plugin                        : org.gradle.testing.base.plugins.TestSuiteBasePlugin
+    PluginType                    : BINARY_PLUGIN
+    PluginDisplayNames            : org.gradle.testing.base.plugins.TestSuiteBasePlugin
 Plugin                        : org.jetbrains.kotlin.gradle.plugin.BuildMetricsPlugin
     PluginType                    : BINARY_PLUGIN
     PluginDisplayNames            : org.jetbrains.kotlin.gradle.plugin.BuildMetricsPlugin

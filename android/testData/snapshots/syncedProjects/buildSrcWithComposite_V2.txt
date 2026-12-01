@@ -1683,8 +1683,8 @@ PROJECT                       : BuildSrcWithComposite
         LIBRARY                       : Gradle: groovy-templates-4.0.33.jar [=]
         LIBRARY                       : Gradle: groovy-xml-4.0.33.jar [=]
         LIBRARY                       : Gradle: javaparser-core-3.27.1.jar [=]
-        LIBRARY                       : Gradle: kotlin-reflect-2.4.10.jar [=]
-        LIBRARY                       : Gradle: kotlin-stdlib-2.4.10.jar [=]
+        LIBRARY                       : Gradle: kotlin-reflect-2.4.21.jar [=]
+        LIBRARY                       : Gradle: kotlin-stdlib-2.4.21.jar [=]
         Classes
             -                             : file://<PROJECT>/buildSrc/build/classes/java/main
             -                             : file://<PROJECT>/buildSrc/build/classes/groovy/main
@@ -1727,8 +1727,8 @@ PROJECT                       : BuildSrcWithComposite
         LIBRARY                       : Gradle: groovy-templates-4.0.33.jar [=]
         LIBRARY                       : Gradle: groovy-xml-4.0.33.jar [=]
         LIBRARY                       : Gradle: javaparser-core-3.27.1.jar [=]
-        LIBRARY                       : Gradle: kotlin-reflect-2.4.10.jar [=]
-        LIBRARY                       : Gradle: kotlin-stdlib-2.4.10.jar [=]
+        LIBRARY                       : Gradle: kotlin-reflect-2.4.21.jar [=]
+        LIBRARY                       : Gradle: kotlin-stdlib-2.4.21.jar [=]
         BUILD_TASKS
     MODULE                        : java-included
         ExternalModuleGroup           : com.test.java.included
@@ -2064,9 +2064,9 @@ PROJECT                       : BuildSrcWithComposite
             *CLASSES                      : jar://<M2>/javax/inject/javax.inject/1/javax.inject-1.jar!/
         LIBRARY                       : Gradle: junit:junit:4.12
             *CLASSES                      : jar://<M2>/junit/junit/4.12/junit-4.12.jar!/
-        LIBRARY                       : Gradle: kotlin-reflect-2.4.10.jar
+        LIBRARY                       : Gradle: kotlin-reflect-2.4.21.jar
             *CLASSES                      : jar://<GRADLE>/wrapper/dists/gradle-<GRADLE_VERSION>-bin/xxxxxxxxxxxxxxxxxxxxxxxxx/gradle-<GRADLE_VERSION>/lib/kotlin-reflect-<KOTLIN_VERSION>.jar!/
-        LIBRARY                       : Gradle: kotlin-stdlib-2.4.10.jar
+        LIBRARY                       : Gradle: kotlin-stdlib-2.4.21.jar
             *CLASSES                      : jar://<GRADLE>/wrapper/dists/gradle-<GRADLE_VERSION>-bin/xxxxxxxxxxxxxxxxxxxxxxxxx/gradle-<GRADLE_VERSION>/lib/kotlin-stdlib-<KOTLIN_VERSION>.jar!/
         LIBRARY                       : Gradle: net.sf.kxml:kxml2:2.3.0
             *CLASSES                      : jar://<M2>/net/sf/kxml/kxml2/2.3.0/kxml2-2.3.0.jar!/
