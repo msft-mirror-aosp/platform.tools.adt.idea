@@ -1326,9 +1326,6 @@ public final class StudioFlags {
   public static final Flag<Boolean> EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO = new BooleanFlag(
     EMBEDDED_EMULATOR, "extended.controls.in.studio", "Enable Extended Controls in Studio",
     "Replaces external extended controls with the ones implemented in Studio");
-  public static final Flag<Boolean> RUNNING_DEVICES_WRAP_TOOLBAR = new BooleanFlag(
-    EMBEDDED_EMULATOR, "wrap.toolbar", "Enable Toolbar Wrapping",
-    "Wraps the toolbar when all buttons don't fit into the available width");
   public static final Flag<Boolean> RUNNING_DEVICES_CONTEXT_MENU = new BooleanFlag(
     EMBEDDED_EMULATOR, "context.menu", "Enable Context Menu",
     "Enables context menu in the Running Devices tool window");
