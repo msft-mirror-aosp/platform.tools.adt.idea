@@ -375,6 +375,14 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Collapse/Expand Editor",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Collapses or expands the editor beside the agent chat",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Compose Preview",
       "path": "ActionManager"
     },
