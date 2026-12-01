@@ -69,6 +69,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Computable
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Factory
 import com.intellij.openapi.util.Ref
@@ -831,7 +832,7 @@ abstract class AgpUpgradeComponentRefactoringProcessor : GradleBuildModelRefacto
   val new: AgpVersion
   val uuid: String
   val hasParentProcessor: Boolean
-  private var _isEnabled: Boolean? = null
+  @Volatile private var _isEnabled: Boolean? = null
   var isEnabled: Boolean
     set(value) {
       LOG.info("setting isEnabled for \"${this.commandName}\" refactoring to $value")
@@ -853,29 +854,29 @@ abstract class AgpUpgradeComponentRefactoringProcessor : GradleBuildModelRefacto
       return _isEnabled!!
     }
 
-  private var _isAlwaysNoOpForProject: Boolean? = null
+  @Volatile private var _isAlwaysNoOpForProject: Boolean? = null
   var isAlwaysNoOpForProject: Boolean
     @VisibleForTesting // only exists for testing
     set(value) {
       _isAlwaysNoOpForProject = value
     }
     get() {
-      if (_isAlwaysNoOpForProject == null) {
-        DumbService.getInstance(project).runReadActionInSmartMode { _isAlwaysNoOpForProject = computeIsAlwaysNoOpForProject() }
-      }
-      return _isAlwaysNoOpForProject!!
+      return _isAlwaysNoOpForProject
+        ?: DumbService.getInstance(project).runReadActionInSmartMode(Computable { computeIsAlwaysNoOpForProject() }).also {
+          _isAlwaysNoOpForProject = it
+        }
     }
 
   internal fun initializeComponentCaches() {
     DumbService.getInstance(project).runReadActionInSmartMode {
+      initializeComponentExtraCaches()
       _isAlwaysNoOpForProject = computeIsAlwaysNoOpForProject()
       _cachedUsages = findComponentUsages().toList()
-      initializeComponentExtraCaches()
     }
   }
 
   /**
-   * This function should be overridden by individual component processors in order to compute (within a read action) any non-volatile state
+   * This function should be overridden by individual component processors in order to compute (within a read action) any cached state
    * relating to their operation.
    */
   open fun initializeComponentExtraCaches() = Unit
@@ -905,7 +906,7 @@ abstract class AgpUpgradeComponentRefactoringProcessor : GradleBuildModelRefacto
 
   fun necessity() = necessityInfo.computeNecessity(current, new)
 
-  private var _cachedUsages = listOf<UsageInfo>()
+  @Volatile private var _cachedUsages = listOf<UsageInfo>()
   internal val cachedUsages
     get() = _cachedUsages
 
@@ -914,12 +915,26 @@ abstract class AgpUpgradeComponentRefactoringProcessor : GradleBuildModelRefacto
       projectBuildModel.reparse()
     }
     if (!isEnabled) {
+      DumbService.getInstance(project).runReadActionInSmartMode {
+        initializeComponentExtraCaches()
+        _isAlwaysNoOpForProject = computeIsAlwaysNoOpForProject()
+        _cachedUsages = listOf()
+      }
       trackComponentUsage(FIND_USAGES, 0, projectBuildModel.context.allRequestedFiles.size)
       LOG.info("\"${this.commandName}\" refactoring is disabled")
       return UsageInfo.EMPTY_ARRAY
     }
-    val usages = findComponentUsages()
-    _cachedUsages = usages.toList()
+    val usages =
+      DumbService.getInstance(project)
+        .runReadActionInSmartMode(
+          Computable {
+            initializeComponentExtraCaches()
+            val componentUsages = findComponentUsages()
+            _cachedUsages = componentUsages.toList()
+            _isAlwaysNoOpForProject = computeIsAlwaysNoOpForProject()
+            componentUsages
+          }
+        )
     val size = usages.size
     trackComponentUsage(FIND_USAGES, size, projectBuildModel.context.allRequestedFiles.size)
     LOG.info("found $size ${pluralize("usage", size)} for \"${this.commandName}\" refactoring")

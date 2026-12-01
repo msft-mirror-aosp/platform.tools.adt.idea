@@ -21,6 +21,7 @@ import com.android.tools.idea.gradle.project.AgpCompatibleJdkVersion
 import com.android.tools.idea.gradle.project.sync.jdk.GradleJdkConfigurationUtils
 import com.android.tools.idea.gradle.util.GradleProjectSettingsFinder
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.projectRoots.JavaSdk
 import com.intellij.openapi.projectRoots.ProjectJdkTable
@@ -34,6 +35,7 @@ import com.intellij.usageView.UsageInfo
 import com.intellij.usageView.UsageViewDescriptor
 import com.intellij.usages.impl.rules.UsageType
 import com.intellij.util.lang.JavaVersion
+import java.util.Optional
 import org.gradle.util.GradleVersion
 import org.jetbrains.plugins.gradle.service.GradleInstallationManager
 import org.jetbrains.plugins.gradle.service.execution.GradleDaemonJvmHelper
@@ -50,13 +52,29 @@ class ProjectJdkRefactoringProcessor : AgpUpgradeComponentRefactoringProcessor {
 
   data class NewJdkInfo(val sdk: Sdk, val path: String?, val javaVersion: JavaVersion)
 
-  var newJdkInfo: NewJdkInfo? = null
+  @Volatile var newJdkInfo: NewJdkInfo? = null
 
-  private val currentJdkInfo by lazy {
+  @Volatile private var _currentJdkInfo: Optional<CurrentJdkInfo>? = null
+
+  private val currentJdkInfo: CurrentJdkInfo?
+    get() {
+      val cached = _currentJdkInfo
+      if (cached != null) return cached.orElse(null)
+      val computed = runReadAction { computeCurrentJdkInfo() }
+      _currentJdkInfo = Optional.ofNullable(computed)
+      return computed
+    }
+
+  private fun computeCurrentJdkInfo(): CurrentJdkInfo? {
     val installationManager = GradleInstallationManager.getInstance()
-    project.basePath
+    return project.basePath
       ?.let { basePath -> installationManager.getGradleJvmPath(project, basePath) }
       ?.let { gradleJvmPath -> SdkVersionUtil.getJdkVersionInfo(gradleJvmPath)?.let { CurrentJdkInfo(gradleJvmPath, it.version) } }
+  }
+
+  override fun initializeComponentExtraCaches() {
+    super.initializeComponentExtraCaches()
+    _currentJdkInfo = Optional.ofNullable(computeCurrentJdkInfo())
   }
 
   init {

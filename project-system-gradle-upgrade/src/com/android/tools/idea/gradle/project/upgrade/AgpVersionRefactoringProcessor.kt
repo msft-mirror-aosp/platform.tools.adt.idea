@@ -28,16 +28,18 @@ import com.android.tools.idea.gradle.dsl.parser.dependencies.FakeArtifactElement
 import com.android.tools.idea.util.toVirtualFile
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind
+import com.intellij.lang.properties.psi.PropertiesFile
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.guessProjectDir
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiManager
 import com.intellij.refactoring.ui.UsageViewDescriptorAdapter
 import com.intellij.usageView.UsageInfo
 import com.intellij.usageView.UsageViewDescriptor
 import com.intellij.usages.impl.rules.UsageType
 import com.intellij.util.ThreeState
 import java.io.File
-import java.util.Locale
 
 class AgpVersionRefactoringProcessor : AgpUpgradeComponentRefactoringProcessor {
 
@@ -105,40 +107,55 @@ class AgpVersionRefactoringProcessor : AgpUpgradeComponentRefactoringProcessor {
       readMoreUrl = ReadMoreUrlRedirect("jcenter-end-of-service"),
     )
 
-  private var _isPre80MavenPublish: Boolean? = null
+  @Volatile private var _isPre80MavenPublish: Boolean? = null
   private val isPre80MavenPublish: Boolean
     get() {
-      if (_isPre80MavenPublish == null) {
-        _isPre80MavenPublish = runReadAction { computeIsPre80MavenPublish() }
-      }
-      return _isPre80MavenPublish!!
+      return _isPre80MavenPublish ?: runReadAction { computeIsPre80MavenPublish() }.also { _isPre80MavenPublish = it }
     }
 
-  private val isUncompressedNativeLibsDisabled: Boolean =
-    projectBuildModel.projectBuildModel
-      ?.propertiesModel
-      ?.declaredProperties
-      ?.firstOrNull { it.name == "android.bundle.enableUncompressedNativeLibs" }
-      ?.run { getValue(STRING_TYPE) }
-      ?.run { lowercase(Locale.US) == "false" } ?: false
+  @Volatile private var _isUncompressedNativeLibsDisabled: Boolean? = null
+  private val isUncompressedNativeLibsDisabled: Boolean
+    get() {
+      return _isUncompressedNativeLibsDisabled
+        ?: runReadAction { computeIsUncompressedNativeLibsDisabled() }.also { _isUncompressedNativeLibsDisabled = it }
+    }
 
-  private val isJcenterUsed: Boolean =
-    projectBuildModel.projectBuildModel?.buildscript()?.repositories()?.containsMethodCall("jcenter") == true
+  @Volatile private var _isJcenterUsed: Boolean? = null
+  private val isJcenterUsed: Boolean
+    get() {
+      return _isJcenterUsed ?: runReadAction { computeIsJcenterUsed() }.also { _isJcenterUsed = it }
+    }
+
+  private fun findRootGradlePropertiesValue(key: String): String? {
+    val baseDir = project.guessProjectDir() ?: return null
+    val gradlePropertiesVirtualFile = baseDir.findChild("gradle.properties")
+    if (gradlePropertiesVirtualFile != null && gradlePropertiesVirtualFile.exists()) {
+      val gradlePropertiesPsiFile = PsiManager.getInstance(project).findFile(gradlePropertiesVirtualFile)
+      if (gradlePropertiesPsiFile is PropertiesFile) {
+        return gradlePropertiesPsiFile.findPropertyByKeyWithoutIndex(key)?.value
+      }
+    }
+    return null
+  }
 
   private fun computeIsPre80MavenPublish(): Boolean {
     val mavenPublishUsed = projectBuildModel.allIncludedBuildModels.flatMap { it.plugins() }.any { it.name().toString() == "maven-publish" }
     val disableAutomaticComponentCreation =
-      projectBuildModel.projectBuildModel
-        ?.propertiesModel
-        ?.declaredProperties
-        ?.firstOrNull { it.name == "android.disableAutomaticComponentCreation" }
-        ?.run { getValue(STRING_TYPE) }
-        ?.run { lowercase(Locale.US) == "true" } ?: false
+      findRootGradlePropertiesValue("android.disableAutomaticComponentCreation")?.trim()?.equals("true", ignoreCase = true) == true
     return mavenPublishUsed && !disableAutomaticComponentCreation
   }
 
+  private fun computeIsUncompressedNativeLibsDisabled(): Boolean =
+    findRootGradlePropertiesValue("android.bundle.enableUncompressedNativeLibs")?.trim()?.equals("false", ignoreCase = true) == true
+
+  private fun computeIsJcenterUsed(): Boolean =
+    projectBuildModel.projectBuildModel?.buildscript()?.repositories()?.containsMethodCall("jcenter") == true
+
   override fun initializeComponentExtraCaches() {
+    super.initializeComponentExtraCaches()
     _isPre80MavenPublish = computeIsPre80MavenPublish()
+    _isUncompressedNativeLibsDisabled = computeIsUncompressedNativeLibsDisabled()
+    _isJcenterUsed = computeIsJcenterUsed()
   }
 
   override fun blockProcessorReasons(): List<BlockReason> =

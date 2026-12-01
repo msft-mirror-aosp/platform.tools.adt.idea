@@ -18,11 +18,14 @@ package com.android.tools.idea.gradle.project.upgrade
 import com.android.ide.common.repository.AgpVersion
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.roots.ModuleRootModificationUtil
+import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.stubs.StubUpdatingIndex
 import com.intellij.testFramework.PsiTestUtil
@@ -93,6 +96,23 @@ abstract class AbstractBlockPropertyUnlessNoOpProcessorTestBase : UpgradeGradleF
   fun `Read URL matches`() {
     val processor = createProcessor(olderPreRemoveVersion, preRemoveVersion)
     assertThat(processor.getReadMoreUrl()).isEqualTo(readMoreLink)
+  }
+
+  @Test
+  fun `Block state refreshed across findUsages when gradle properties changes`() {
+    val gradleProperties = projectRule.fixture.addFileToProject("gradle.properties", "$propertyKey=${!defaultWhenRemoved}")
+    val processor = createProcessor(preRemoveVersion, removedVersion)
+    assertThat(processor.isBlocked).isTrue()
+
+    runWriteAction { VfsUtil.saveText(gradleProperties.virtualFile, "$propertyKey=$defaultWhenRemoved") }
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    processor.findUsages()
+    assertThat(processor.isBlocked).isFalse()
+
+    runWriteAction { VfsUtil.saveText(gradleProperties.virtualFile, "$propertyKey=${!defaultWhenRemoved}") }
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    processor.findUsages()
+    assertThat(processor.isBlocked).isTrue()
   }
 
   private fun Project.findGradleProperties(): VirtualFile? = guessProjectDir()?.findChild("gradle.properties")

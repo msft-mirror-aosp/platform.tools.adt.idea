@@ -28,8 +28,10 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.RunsInEdt
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -130,6 +132,36 @@ class AndroidManifestPackageToNamespaceRefactoringProcessorTest : UpgradeGradleF
     writeToManifestFile(TestFileName("AndroidManifestPackageToNamespace/ManifestWithPackage"), androidTestManifestFile)
     val processor = AndroidManifestPackageToNamespaceRefactoringProcessor(project, AgpVersion.parse("4.0.0"), AgpVersion.parse("7.0.0"))
     assertTrue(processor.isBlocked)
+  }
+
+  @Test
+  fun testBlockStateRefreshedAcrossFindUsages() {
+    writeToBuildFile(TestFileName("AndroidManifestPackageToNamespace/PackageToNamespace"))
+    writeToManifestFile(TestFileName("AndroidManifestPackageToNamespace/ManifestWithPackage"))
+    writeToManifestFile(TestFileName("AndroidManifestPackageToNamespace/ManifestWithPackage"), androidTestManifestFile)
+    val processor = AndroidManifestPackageToNamespaceRefactoringProcessor(project, AgpVersion.parse("4.0.0"), AgpVersion.parse("7.0.0"))
+    assertTrue(processor.isBlocked)
+
+    writeToManifestFile(TestFileName("AndroidManifestPackageToNamespace/ManifestWithDifferentTestPackage"), androidTestManifestFile)
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    processor.findUsages()
+    assertFalse(processor.isBlocked)
+  }
+
+  @Test
+  fun testDisabledFindUsagesRefreshesBlockStateInPlace() {
+    writeToBuildFile(TestFileName("AndroidManifestPackageToNamespace/PackageToNamespace"))
+    writeToManifestFile(TestFileName("AndroidManifestPackageToNamespace/ManifestWithPackage"))
+    writeToManifestFile(TestFileName("AndroidManifestPackageToNamespace/ManifestWithPackage"), androidTestManifestFile)
+    val processor = AndroidManifestPackageToNamespaceRefactoringProcessor(project, AgpVersion.parse("4.0.0"), AgpVersion.parse("7.0.0"))
+    processor.findUsages()
+    processor.isEnabled = false
+    assertTrue(processor.isBlocked)
+
+    writeToManifestFile(TestFileName("AndroidManifestPackageToNamespace/ManifestWithDifferentTestPackage"), androidTestManifestFile)
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    assertEquals(0, processor.findUsages().size)
+    assertFalse(processor.isBlocked)
   }
 
   private fun writeToManifestFile(fileName: TestFileName, file: VirtualFile = manifestFile) {

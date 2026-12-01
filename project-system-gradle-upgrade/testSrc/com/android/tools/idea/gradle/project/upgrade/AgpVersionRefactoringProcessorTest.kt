@@ -23,6 +23,7 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.UsefulTestCase.assertSize
 import java.io.IOException
@@ -437,6 +438,56 @@ class AgpVersionRefactoringProcessorTest : UpgradeGradleFileModelTestCase() {
     val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("8.1.0"), AgpVersion.parse("9.0.0"))
     assertFalse(processor.isBlocked)
     assertSize(0, processor.blockProcessorReasons())
+  }
+
+  @Test
+  fun testAgpVersionNotFoundRefreshedAcrossFindUsages() {
+    writeToBuildFile(TestFileName("AgpVersion/NoVersionInLiteral"))
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("3.5.0"), AgpVersion.parse("4.1.0"))
+    assertTrue(processor.isBlocked)
+
+    writeToBuildFile(TestFileName("AgpVersion/VersionInLiteral"))
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    processor.findUsages()
+    assertFalse(processor.isAlwaysNoOpForProject)
+    assertFalse(processor.isBlocked)
+  }
+
+  @Test
+  fun testPre80MavenPublishRefreshedAcrossFindUsages() {
+    writeToBuildFile(TestFileName("AgpVersion/Pre80MavenPublish"))
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("7.1.0"), AgpVersion.parse("8.0.0"))
+    assertTrue(processor.isBlocked)
+
+    writeToGradlePropertiesFile("android.disableAutomaticComponentCreation=true\n")
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    processor.findUsages()
+    assertFalse(processor.isBlocked)
+  }
+
+  @Test
+  fun testUncompressedNativeLibsDisabledRefreshedAcrossFindUsages() {
+    writeToBuildFile(TestFileName("AgpVersion/UncompressedNativeLibsDisabled"))
+    writeToGradlePropertiesFile("android.bundle.enableUncompressedNativeLibs=false\n")
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("7.1.0"), AgpVersion.parse("8.1.0"))
+    assertTrue(processor.isBlocked)
+
+    writeToGradlePropertiesFile("android.bundle.enableUncompressedNativeLibs=true\n")
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    processor.findUsages()
+    assertFalse(processor.isBlocked)
+  }
+
+  @Test
+  fun testJcenterUsageRefreshedAcrossFindUsages() {
+    writeToBuildFile(TestFileName("AgpVersion/JcenterUsage"))
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("8.1.0"), AgpVersion.parse("9.0.0"))
+    assertTrue(processor.isBlocked)
+
+    writeToBuildFile(TestFileName("AgpVersion/MavenCentralUsage"))
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    processor.findUsages()
+    assertFalse(processor.isBlocked)
   }
 
   private fun writeToGradlePropertiesFile(text: String) {
