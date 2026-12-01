@@ -157,6 +157,12 @@ public class UpdaterTreeNodeTest {
     node = new ParentTreeNode(new AndroidVersion(99, "Dessert_of_the_future"));
     validateText(node, "Android Dessert_of_the_future Preview", SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
 
+    node = new ParentTreeNode(new AndroidVersion(36, 1).withCanaryNumber(20261004));
+    validateText(node, "Android Preview (Canary 20261004)", SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
+
+    node = new ParentTreeNode(new AndroidVersion(37, 2).withBetaNumber(3));
+    validateText(node, "Android Preview (API 37.2-beta3)", SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
+
     node = new ParentTreeNode("some text");
     validateText(node, "some text", SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
   }
@@ -266,6 +272,12 @@ public class UpdaterTreeNodeTest {
     element.setIncludeInSummary(true);
     node = SummaryTreeNode.createNode(new AndroidVersion(17, null), ImmutableSet.of(element));
     validateText(node, "Android 4.2 (\"Jelly Bean\")", null);
+
+    node = SummaryTreeNode.createNode(new AndroidVersion(36, 1).withCanaryNumber(20261004), ImmutableSet.of(element));
+    validateText(node, "Android Preview (Canary 20261004)", null);
+
+    node = SummaryTreeNode.createNode(new AndroidVersion(37, 2).withBetaNumber(3), ImmutableSet.of(element));
+    validateText(node, "Android Preview (API 37.2-beta3)", null);
   }
 
   @Test
