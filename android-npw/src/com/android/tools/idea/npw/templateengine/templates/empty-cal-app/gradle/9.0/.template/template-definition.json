@@ -126,7 +126,7 @@
           "glob": "**/*.kt"
         },
         "from": "com.example.myapplication",
-        "to": "${namespace}"
+        "to": "${namespace.toKotlinIdentifier()}"
       }
     },
     {
