@@ -44,10 +44,7 @@ class ProdAndTestFlagsVerifier(val method: Method, val name: String) {
     val KNOWN_POSSIBLE_DIVERGENCES =
       mapOf(
         // PREVIEW in feature_flags.txt: on for the main branch, off for release branches. Tests set it themselves.
-        "isLeakCanaryOccurrencesEnabled" to "b/550312588",
-        // INTERNAL in feature_flags.txt: on for the main branch, off for release branches.
-        "isRecordPerfettoHeapDumpEnabled" to "b/589539602",
-        "isDeobfuscationForHeapDumpsEnabled" to "b/589539602",
+        "isLeakCanaryOccurrencesEnabled" to "b/550312588"
       )
   }
 
