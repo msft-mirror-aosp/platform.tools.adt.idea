@@ -315,18 +315,8 @@ class LayoutlibSceneManagerTest : SceneTest() {
             .matchParentHeight()
             .withAttribute("android:orientation", "vertical")
             .children(
-              component("Button")
-                .withBounds(0, 0, 200, 100)
-                .width("200dp")
-                .height("100dp")
-                .withAttribute("android:focusable", "true")
-                .withAttribute("android:focusableInTouchMode", "true"),
-              component("Button")
-                .withBounds(0, 100, 200, 100)
-                .width("200dp")
-                .height("100dp")
-                .withAttribute("android:focusable", "true")
-                .withAttribute("android:focusableInTouchMode", "true"),
+              component("Button").withBounds(0, 0, 200, 100).width("200dp").height("100dp").withAttribute("android:focusable", "true"),
+              component("Button").withBounds(0, 100, 200, 100).width("200dp").height("100dp").withAttribute("android:focusable", "true"),
             ),
         )
         .build()
@@ -342,7 +332,10 @@ class LayoutlibSceneManagerTest : SceneTest() {
             Pair(rootView.getChildAt(0), rootView.getChildAt(1))
           }
           .join()
-      assertFalse(firstButton.hasWindowFocus())
+      // Render grants window focus in touch mode; no view is focused until a key event restores
+      // default focus.
+      assertTrue(firstButton.hasWindowFocus())
+      assertFalse(firstButton.isFocused)
       assertFalse(secondButton.isFocused)
 
       val sourceComponent = javax.swing.JPanel()
@@ -357,6 +350,7 @@ class LayoutlibSceneManagerTest : SceneTest() {
         )
       sceneManager.triggerKeyEventAsync(tabPressEvent).join()
       assertTrue(firstButton.hasWindowFocus())
+      assertTrue(firstButton.isFocused)
 
       val tabReleaseEvent =
         java.awt.event.KeyEvent(
@@ -369,6 +363,7 @@ class LayoutlibSceneManagerTest : SceneTest() {
         )
       sceneManager.triggerKeyEventAsync(tabReleaseEvent).join()
       assertTrue(firstButton.isFocused)
+      assertFalse(secondButton.isFocused)
     } finally {
       Disposer.dispose(focusModel)
     }
