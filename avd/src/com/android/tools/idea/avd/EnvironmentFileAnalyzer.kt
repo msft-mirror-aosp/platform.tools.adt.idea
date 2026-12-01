@@ -16,6 +16,7 @@
 package com.android.tools.idea.avd
 
 import com.intellij.openapi.diagnostic.thisLogger
+import com.intellij.openapi.util.io.FileUtilRt
 import java.awt.image.BufferedImage
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
@@ -26,6 +27,7 @@ import java.nio.ByteOrder
 import java.nio.channels.SeekableByteChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 import java.util.zip.Inflater
 import javax.imageio.ImageIO
 import kotlin.text.Charsets.US_ASCII
@@ -39,6 +41,10 @@ internal data class XmpMetadata(val title: String, val isDefault: Boolean)
 
 /** Functions for scanning directories and extracting XMP metadata from emulator virtual scene environment image files. */
 object EnvironmentFileAnalyzer {
+
+  val IMAGE_FILE_EXTENSIONS: List<String> = listOf("jpeg", "jpg", "png")
+  val VIDEO_FILE_EXTENSIONS: List<String> = listOf("mkv", "mp4", "mpeg", "mpg", "webm")
+
   /**
    * Scans the specified directory for image files, parses their XMP metadata, and returns a list of [EnvironmentImage] records for files
    * that have a valid XMP title.
@@ -62,8 +68,8 @@ object EnvironmentFileAnalyzer {
   }
 
   private fun isImageFile(file: Path): Boolean {
-    val name = file.fileName.toString()
-    return name.endsWith(".jpg", ignoreCase = true) || name.endsWith(".jpeg", ignoreCase = true) || name.endsWith(".png", ignoreCase = true)
+    val name = file.fileName?.toString() ?: return false
+    return FileUtilRt.getExtension(name).lowercase(Locale.ROOT) in IMAGE_FILE_EXTENSIONS
   }
 
   /**
@@ -464,13 +470,13 @@ object EnvironmentFileAnalyzer {
   /** Checks if the specified file is a 3D scene file (.obj). */
   fun is3dSceneFile(file: Path): Boolean = file.fileName?.toString()?.endsWith(".obj", ignoreCase = true) ?: false
 
-  /** Checks if the specified file is a video file (.mp4 or .webm). */
+  /** Checks if the specified file is a supported video file. */
   fun isVideoFile(file: Path): Boolean {
-    val name = file.fileName.toString()
-    return name.endsWith(".mp4", ignoreCase = true) || name.endsWith(".webm", ignoreCase = true)
+    val name = file.fileName?.toString() ?: return false
+    return FileUtilRt.getExtension(name).lowercase(Locale.ROOT) in VIDEO_FILE_EXTENSIONS
   }
 
-  /** Checks if the specified video file (.mp4 or .webm) has 360-degree equirectangular metadata. */
+  /** Checks if the specified video file has 360-degree equirectangular metadata. */
   fun is360Video(path: Path): Boolean {
     if (!Files.isRegularFile(path)) return false
     return try {

@@ -17,6 +17,8 @@ package com.android.tools.idea.streaming.emulator.actions
 
 import com.android.emulator.control.Environment
 import com.android.sdklib.deviceprovisioner.DeviceType
+import com.android.tools.idea.avd.EnvironmentFileAnalyzer.IMAGE_FILE_EXTENSIONS
+import com.android.tools.idea.avd.EnvironmentFileAnalyzer.VIDEO_FILE_EXTENSIONS
 import com.android.tools.idea.avd.EnvironmentFileAnalyzer.is360Image
 import com.android.tools.idea.avd.EnvironmentFileAnalyzer.is360ImageCandidate
 import com.android.tools.idea.avd.EnvironmentFileAnalyzer.is360Video
@@ -147,18 +149,18 @@ internal sealed class EmulatorEnvironmentAction :
         withContext(Dispatchers.EDT) {
           val is3dEnabled = StudioFlags.EMBEDDED_EMULATOR_3D_SCENE_ENVIRONMENT.get()
           val isVideoEnabled = StudioFlags.EMBEDDED_EMULATOR_VIDEO_ENVIRONMENT.get()
-          val extensions = mutableListOf("png", "jpg", "jpeg")
+          val extensions = IMAGE_FILE_EXTENSIONS.toMutableList()
           if (is3dEnabled) extensions.add("obj")
           if (isVideoEnabled) {
-            extensions.add("mp4")
-            extensions.add("webm")
+            extensions.addAll(VIDEO_FILE_EXTENSIONS)
           }
+          val videoExtList = VIDEO_FILE_EXTENSIONS.joinToString(", ") { ".$it" }
           val filterTitle = if (is3dEnabled || isVideoEnabled) "Custom environment files" else "Image files"
           val title = if (is3dEnabled || isVideoEnabled) "Select an Environment File" else "Select an Image File"
           val description =
             when {
-              is3dEnabled && isVideoEnabled -> "Select an image, video (.mp4, .webm), or 3D scene (.obj) file to be used for environment"
-              isVideoEnabled -> "Select an image or video (.mp4, .webm) file to be used for environment"
+              is3dEnabled && isVideoEnabled -> "Select an image, video ($videoExtList), or 3D scene (.obj) file to be used for environment"
+              isVideoEnabled -> "Select an image or video ($videoExtList) file to be used for environment"
               is3dEnabled -> "Select an image or 3D scene (.obj) file to be used for environment"
               else -> "Select an image file to be used for environment"
             }

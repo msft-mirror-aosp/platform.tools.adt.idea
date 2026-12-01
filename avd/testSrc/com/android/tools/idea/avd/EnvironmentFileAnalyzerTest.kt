@@ -597,9 +597,15 @@ class EnvironmentFileAnalyzerTest {
     val tempDir = tempFolder.root.toPath()
     val mp4File = tempDir.resolve("video.mp4")
     val webmFile = tempDir.resolve("video.webm")
+    val mpegFile = tempDir.resolve("video.mpeg")
+    val mkvFile = tempDir.resolve("video.mkv")
+    val upperCaseMkvFile = tempDir.resolve("VIDEO.MKV")
     val jpgFile = tempDir.resolve("image.jpg")
     assertThat(EnvironmentFileAnalyzer.isVideoFile(mp4File)).isTrue()
     assertThat(EnvironmentFileAnalyzer.isVideoFile(webmFile)).isTrue()
+    assertThat(EnvironmentFileAnalyzer.isVideoFile(mpegFile)).isTrue()
+    assertThat(EnvironmentFileAnalyzer.isVideoFile(mkvFile)).isTrue()
+    assertThat(EnvironmentFileAnalyzer.isVideoFile(upperCaseMkvFile)).isTrue()
     assertThat(EnvironmentFileAnalyzer.isVideoFile(jpgFile)).isFalse()
   }
 
