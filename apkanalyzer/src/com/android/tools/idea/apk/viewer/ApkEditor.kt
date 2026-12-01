@@ -25,11 +25,12 @@ import com.android.tools.apk.analyzer.dex.ProguardMappings
 import com.android.tools.apk.analyzer.internal.AppBundleArchive
 import com.android.tools.apk.analyzer.internal.ArchiveTreeNode
 import com.android.tools.idea.FileEditorUtil
-import com.android.tools.idea.apk.viewer.arsc.ArscViewer
 import com.android.tools.idea.apk.viewer.dex.DexFileViewer
 import com.android.tools.idea.apk.viewer.diff.ApkDiffPanel
 import com.android.tools.idea.apk.viewer.pagealign.AlignmentWarningViewer
 import com.android.tools.idea.apk.viewer.pagealign.getAlignmentFinding
+import com.android.tools.idea.apk.viewer.resources.arsc.ArscViewer
+import com.android.tools.idea.apk.viewer.resources.proto.ProtoResourceTableViewer
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.log.LogWrapper
 import com.android.tools.instrumentation.threading.agent.callback.ThreadingCheckerUtil
@@ -39,6 +40,7 @@ import com.android.utils.FileUtils
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
+import com.google.protobuf.InvalidProtocolBufferException
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.runReadActionBlocking
@@ -68,6 +70,7 @@ import com.intellij.openapi.vfs.findDocument
 import com.intellij.openapi.vfs.limits.FileSizeLimit
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
+import com.intellij.platform.eel.fs.EelFiles
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.ui.JBSplitter
 import com.intellij.ui.components.JBLabel
@@ -320,15 +323,33 @@ internal class ApkEditor(
     // a single editor for a single filetype, so arbitrarily pick the first file:
     val n: ArchiveTreeNode = nodes[0]
     val p = n.data.path
-    val fileName = p.fileName ?: return EmptyPanel()
-    if ("resources.arsc" == fileName.toString()) {
+    val fileName = p.fileName?.toString() ?: return EmptyPanel()
+    if ("resources.arsc" == fileName) {
       val arscContent: ByteArray?
       try {
-        arscContent = Files.readAllBytes(p)
+        // TODO: Consider async file read
+        @Suppress("UnstableApiUsage")
+        arscContent = EelFiles.readAllBytes(p)
       } catch (_: IOException) {
         return EmptyPanel()
       }
       return ArscViewer(arscContent)
+    }
+
+    if ("resources.pb" == fileName && p.nameCount == 2 && n.data.archive is AppBundleArchive) {
+      val content =
+        try {
+          // TODO: Consider async file read
+          @Suppress("UnstableApiUsage") EelFiles.readAllBytes(p)
+        } catch (_: IOException) {
+          return EmptyPanel()
+        }
+      return try {
+        ProtoResourceTableViewer(content)
+      } catch (e: InvalidProtocolBufferException) {
+        log.warn("Error decoding resources.pb entry \"$p\" from archive", e)
+        EmptyPanel()
+      }
     }
 
     // Attempting to view these kinds of files is going to trigger the Kotlin metadata decompilers, which all assume the .class files

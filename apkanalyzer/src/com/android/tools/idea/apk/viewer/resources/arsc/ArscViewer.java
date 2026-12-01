@@ -13,9 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.android.tools.idea.apk.viewer.arsc;
+package com.android.tools.idea.apk.viewer.resources.arsc;
 
 import com.android.tools.idea.apk.viewer.ApkFileEditorComponent;
+import com.android.tools.idea.apk.viewer.resources.ResourceTablePanel;
 import com.google.devrel.gmscore.tools.apk.arsc.ResourceFile;
 import javax.swing.JComponent;
 import org.jetbrains.annotations.NotNull;
@@ -29,7 +30,7 @@ public class ArscViewer implements ApkFileEditorComponent {
 
   public ArscViewer(byte @NotNull[] arscContent) {
     myResourceFile = new ResourceFile(arscContent);
-    myResourceTablePanel = new ResourceTablePanel(myResourceFile);
+    myResourceTablePanel = new ResourceTablePanel(ArscResourceTableData.from(myResourceFile));
   }
 
   @NotNull

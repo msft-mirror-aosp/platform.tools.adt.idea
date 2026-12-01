@@ -13,15 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.android.tools.idea.apk.viewer.arsc;
+package com.android.tools.idea.apk.viewer.resources;
 
 import com.google.common.collect.ImmutableList;
-import com.google.devrel.gmscore.tools.apk.arsc.Chunk;
-import com.google.devrel.gmscore.tools.apk.arsc.PackageChunk;
-import com.google.devrel.gmscore.tools.apk.arsc.ResourceFile;
-import com.google.devrel.gmscore.tools.apk.arsc.ResourceTableChunk;
-import com.google.devrel.gmscore.tools.apk.arsc.StringPoolChunk;
-import com.google.devrel.gmscore.tools.apk.arsc.TypeSpecChunk;
 import com.intellij.openapi.editor.event.DocumentEvent;
 import com.intellij.openapi.editor.event.DocumentListener;
 import com.intellij.openapi.ui.ComboBox;
@@ -42,12 +36,11 @@ import com.intellij.ui.scale.JBUIScale;
 import com.intellij.ui.table.JBTable;
 import com.intellij.uiDesigner.core.GridConstraints;
 import com.intellij.uiDesigner.core.GridLayoutManager;
+import com.intellij.util.ui.JBInsets;
 import com.intellij.util.ui.JBUI;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
-import java.awt.Insets;
 import java.awt.event.ItemEvent;
-import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import javax.swing.JComponent;
@@ -61,43 +54,67 @@ import org.jetbrains.annotations.NotNull;
 
 public class ResourceTablePanel {
   private JPanel myContainer;
-  private ComboBox<PackageChunk> myPackageCombo;
+  private ComboBox<ResourcePackageData> myPackageCombo;
 
   private Splitter mySplitter;
   private JPanel myHeader;
-  private JBList<TypeSpecChunk> myTypesList;
+  private JBList<ResourceTypeData> myTypesList;
   private JBTable myResourceTypeTable;
   private SimpleColoredComponent myResourceTableHeader;
+  private EditorTextField myFilter;
 
-  public ResourceTablePanel(@NotNull ResourceFile resourceFile) {
+  public ResourceTablePanel(@NotNull ResourceTableData resourceTableData) {
     setupUI();
-    List<Chunk> chunks = resourceFile.getChunks();
-    if (chunks.isEmpty()) {
-      throw new IllegalArgumentException("no chunks");
-    }
 
-    if (!(chunks.get(0) instanceof ResourceTableChunk resourceTableChunk)) {
-      throw new IllegalArgumentException("no res table chunk");
-    }
-
-    Collection<PackageChunk> packages = resourceTableChunk.getPackages();
-    StringPoolChunk stringPool = resourceTableChunk.getStringPool();
+    List<ResourcePackageData> packages = resourceTableData.getPackages();
     myPackageCombo.setModel(new CollectionComboBoxModel<>(ImmutableList.copyOf(packages)));
-    myPackageCombo.setRenderer(BuilderKt.textListCellRenderer("<No Resources>", PackageChunk::getPackageName));
+    myPackageCombo.setRenderer(BuilderKt.textListCellRenderer("<No Resources>", ResourcePackageData::getName));
     myPackageCombo.setMinimumAndPreferredWidth(JBUIScale.scale(250));
     myPackageCombo.addItemListener(e -> {
       if (e.getStateChange() == ItemEvent.SELECTED) {
-        PackageChunk packageChunk = myPackageCombo.getItem();
-        onPackageSelected(packageChunk, stringPool);
+        ResourcePackageData selectedPackage = myPackageCombo.getItem();
+        onPackageSelected(selectedPackage);
       }
     });
 
+    myTypesList.setCellRenderer(BuilderKt.textListCellRenderer("", ResourceTypeData::getName));
+    myTypesList.addListSelectionListener(_ -> {
+      ResourceTypeData selectedValue = myTypesList.getSelectedValue();
+      if (selectedValue == null) {
+        myResourceTypeTable.setModel(new DefaultTableModel());
+        myResourceTypeTable.setRowSorter(null);
+        myResourceTableHeader.clear();
+        return;
+      }
+      ResourceTypeTableModel model = new ResourceTypeTableModel(selectedValue);
+      myResourceTypeTable.setModel(model);
+
+      TableRowSorter<ResourceTypeTableModel> rowSorter = new TableRowSorter<>(model);
+      if (myFilter != null && !myFilter.getText().isEmpty()) {
+        rowSorter.setRowFilter(new ResourceFilter(myFilter.getText()));
+      }
+      myResourceTypeTable.setRowSorter(rowSorter);
+
+      myResourceTypeTable.getColumnModel().getColumn(0).setMinWidth(100); // resource id column
+      myResourceTypeTable.getColumnModel().getColumn(1).setMinWidth(250); // resource name column
+
+      int resourceCount = selectedValue.getResourceCount();
+      int configCount = selectedValue.getConfigurations().size();
+
+      // Render a sentence like: "There [is|are] N layout resources across M configuration[s]."
+      myResourceTableHeader.clear();
+      myResourceTableHeader.append("There " + (resourceCount != 1 ? "are " : "is "));
+      myResourceTableHeader.append(Integer.toString(resourceCount), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
+      myResourceTableHeader.append(" " + selectedValue.getName() + (resourceCount != 1 ? " resources" : " resource") + " across ");
+      myResourceTableHeader.append(Integer.toString(configCount), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
+      myResourceTableHeader.append(" configuration" + (configCount != 1 ? "s" : ""));
+    });
+
     if (!packages.isEmpty()) {
-      PackageChunk packageChunk = packages.stream().findFirst().get();
-      onPackageSelected(packageChunk, stringPool);
+      onPackageSelected(packages.getFirst());
     }
 
-    EditorTextField myFilter = new EditorTextField();
+    myFilter = new EditorTextField();
     myHeader.add(myFilter);
     myFilter.setPlaceholder("Enter filter text...");
     myFilter.setPreferredWidth(JBUIScale.scale(300));
@@ -112,36 +129,11 @@ public class ResourceTablePanel {
     });
   }
 
-  private void onPackageSelected(PackageChunk packageChunk, StringPoolChunk stringPool) {
-    myTypesList.setModel(new CollectionListModel<>(packageChunk.getTypeSpecChunks()));
-    myTypesList.setCellRenderer(BuilderKt.textListCellRenderer("", TypeSpecChunk::getTypeName));
-    myTypesList.addListSelectionListener(e -> {
-      TypeSpecChunk selectedValue = myTypesList.getSelectedValue();
-      if (selectedValue == null) {
-        myResourceTypeTable.setModel(new DefaultTableModel());
-        myResourceTableHeader.clear();
-        return;
-      }
-      ResourceTypeTableModel model = new ResourceTypeTableModel(stringPool, packageChunk, selectedValue);
-      myResourceTypeTable.setModel(model);
-
-      TableRowSorter<ResourceTypeTableModel> rowSorter = new TableRowSorter<>(model);
-      myResourceTypeTable.setRowSorter(rowSorter);
-
-      myResourceTypeTable.getColumnModel().getColumn(0).setMinWidth(100); // resource id column
-      myResourceTypeTable.getColumnModel().getColumn(1).setMinWidth(250); // resource name column
-
-      int resourceCount = selectedValue.getResourceCount();
-      int configCount = packageChunk.getTypeChunks(selectedValue.getId()).size();
-
-      // Render a sentence like: "There [is|are] N layout resources across M configuration[s]."
-      myResourceTableHeader.clear();
-      myResourceTableHeader.append("There " + (resourceCount != 1 ? "are " : "is "));
-      myResourceTableHeader.append(Integer.toString(resourceCount), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
-      myResourceTableHeader.append(" " + selectedValue.getTypeName() + (resourceCount != 1 ? " resources" : " resource") + " across ");
-      myResourceTableHeader.append(Integer.toString(configCount), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
-      myResourceTableHeader.append(" configuration" + (configCount != 1 ? "s" : ""));
-    });
+  private void onPackageSelected(ResourcePackageData packageData) {
+    myTypesList.setModel(new CollectionListModel<>(packageData.getTypes()));
+    myResourceTypeTable.setModel(new DefaultTableModel());
+    myResourceTypeTable.setRowSorter(null);
+    myResourceTableHeader.clear();
   }
 
   private void createUIComponents() {
@@ -177,7 +169,7 @@ public class ResourceTablePanel {
   private void setupUI() {
     createUIComponents();
     myContainer = new JPanel();
-    myContainer.setLayout(new GridLayoutManager(2, 1, new Insets(0, 0, 0, 0), -1, -1));
+    myContainer.setLayout(new GridLayoutManager(2, 1, JBInsets.emptyInsets(), -1, -1));
     myHeader = new JPanel();
     myHeader.setLayout(new FlowLayout(FlowLayout.LEFT, 10, 0));
     myContainer.add(myHeader, new GridConstraints(0, 0, 1, 1, GridConstraints.ANCHOR_CENTER, GridConstraints.FILL_HORIZONTAL,
@@ -186,7 +178,7 @@ public class ResourceTablePanel {
     final JBLabel jBLabel1 = new JBLabel();
     jBLabel1.setText("Package:");
     myHeader.add(jBLabel1);
-    myPackageCombo = new ComboBox();
+    myPackageCombo = new ComboBox<>();
     myHeader.add(myPackageCombo);
     myContainer.add(mySplitter, new GridConstraints(1, 0, 1, 1, GridConstraints.ANCHOR_CENTER, GridConstraints.FILL_BOTH,
                                                     GridConstraints.SIZEPOLICY_CAN_SHRINK | GridConstraints.SIZEPOLICY_CAN_GROW,
