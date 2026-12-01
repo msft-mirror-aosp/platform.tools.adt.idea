@@ -14,6 +14,12 @@
   ~ limitations under the License.
   -->
 <idea-plugin>
+  <extensionPoints>
+    <extensionPoint qualifiedName="com.android.tools.idea.wear.preview.wearTilePreviewAiActionProvider"
+                    interface="com.android.tools.idea.wear.preview.WearTilePreviewAiActionProvider"
+                    dynamic="true"/>
+  </extensionPoints>
+
   <extensions defaultExtensionNs="com.android.tools.idea.uibuilder.editor.multirepresentation.sourcecode">
     <sourceCodePreviewRepresentationProvider implementation="com.android.tools.idea.wear.preview.WearTilePreviewRepresentationProvider"/>
   </extensions>

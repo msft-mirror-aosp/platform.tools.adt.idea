@@ -76,6 +76,7 @@ import com.android.tools.rendering.RenderAsyncActionExecutor
 import com.google.common.truth.Truth.assertThat
 import com.google.wireless.android.sdk.stats.PreviewRefreshEvent
 import com.intellij.ide.DataManager
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.DataKey
 import com.intellij.openapi.application.EDT
@@ -292,6 +293,7 @@ class CommonPreviewRepresentationTest {
       assertTrue(PreviewFlowManager.KEY.getData(context) is PreviewFlowManager<*>)
       assertTrue(FastPreviewSurface.KEY.getData(context) is FastPreviewSurface)
       assertTrue(PreviewInvalidationManager.KEY.getData(context) is PreviewInvalidationManager)
+      assertEquals(psiFile.virtualFile, CommonDataKeys.VIRTUAL_FILE.getData(context))
 
       preview.onDeactivateImmediately()
     }

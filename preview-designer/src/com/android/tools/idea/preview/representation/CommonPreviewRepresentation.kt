@@ -265,6 +265,9 @@ open class CommonPreviewRepresentation<T : PsiPreviewElementInstance>(
             it[PreviewFlowManager.KEY] = previewFlowManager
             it[FastPreviewSurface.KEY] = this@CommonPreviewRepresentation
             it[PreviewInvalidationManager.KEY] = this@CommonPreviewRepresentation
+            // The preview NlModels point to a synthetic file generated for Layoutlib.
+            // This ensures actions receive the real source file.
+            it.lazy(CommonDataKeys.VIRTUAL_FILE) { psiFilePointer.virtualFile }
           }
           .apply { configureDesignSurface(navigationHandler) },
         this,
