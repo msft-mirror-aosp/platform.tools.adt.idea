@@ -15,6 +15,9 @@
  */
 package com.android.tools.idea.streaming.emulator.actions
 
+import com.android.sdklib.deviceprovisioner.DeviceType.AUTOMOTIVE
+import com.android.sdklib.deviceprovisioner.DeviceType.DESKTOP
+import com.android.sdklib.deviceprovisioner.DeviceType.HANDHELD
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.streaming.emulator.dialogs.AbstractExtendedControlsDialog.Companion.showDialog
 import com.android.tools.idea.streaming.emulator.dialogs.DisplaysDialog
@@ -22,7 +25,8 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 
 /** Opens the displays configuration dialog. */
-internal class EmulatorDisplaysAction : AbstractEmulatorAction() {
+internal class EmulatorDisplaysAction :
+  AbstractEmulatorAction(configFilter = { it.deviceType == HANDHELD || it.deviceType == AUTOMOTIVE || it.deviceType == DESKTOP }) {
 
   override fun update(event: AnActionEvent) {
     if (!StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) {

@@ -15,6 +15,8 @@
  */
 package com.android.tools.idea.streaming.emulator.actions
 
+import com.android.sdklib.deviceprovisioner.DeviceType.DESKTOP
+import com.android.sdklib.deviceprovisioner.DeviceType.HANDHELD
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.streaming.emulator.dialogs.AbstractExtendedControlsDialog.Companion.showDialog
 import com.android.tools.idea.streaming.emulator.dialogs.FingerprintDialog
@@ -22,7 +24,8 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 
 /** Opens the fingerprint controls dialog. */
-internal class EmulatorFingerprintAction : AbstractEmulatorAction(configFilter = { it.api >= 23 }) {
+internal class EmulatorFingerprintAction :
+  AbstractEmulatorAction(configFilter = { it.api >= 23 && (it.deviceType == HANDHELD || it.deviceType == DESKTOP) }) {
 
   override fun update(event: AnActionEvent) {
     if (!StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) {

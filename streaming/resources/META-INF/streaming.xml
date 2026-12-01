@@ -289,6 +289,21 @@
               icon="AllIcons.Actions.More" text="Extended Controls" description="Show emulator extended controls"/>
       <group id="android.emulator.extended.controls" class="com.android.tools.idea.streaming.emulator.actions.EmulatorExtendedControlsActionGroup"
              icon="com.android.tools.idea.streaming.StagingIcons.EXTENDED_CONTROLS" text="Extended Controls" description="Extended emulator controls" popup="true">
+        <action id="android.emulator.car.data" class="com.android.tools.idea.streaming.emulator.actions.EmulatorCarDataAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.CAR_DATA" text="Car Data" description="Open car data controls"/>
+        <action id="android.emulator.sensor.replay" class="com.android.tools.idea.streaming.emulator.actions.EmulatorSensorReplayAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.SENSOR_REPLAY" text="Sensor Replay" description="Open sensor replay controls"/>
+        <action id="android.emulator.car.rotary" class="com.android.tools.idea.streaming.emulator.actions.EmulatorCarRotaryAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.DIRECTIONAL_PAD" text="Car Rotary" description="Open car rotary controls"/>
+        <action id="android.emulator.rotary.input" class="com.android.tools.idea.streaming.emulator.actions.EmulatorRotaryInputAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.ROTARY_INPUT" text="Rotary Input"
+                description="Open rotary input controls"/>
+        <action id="android.emulator.tv.remote" class="com.android.tools.idea.streaming.emulator.actions.EmulatorTvRemoteAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.DIRECTIONAL_PAD" text="TV Remote"
+                description="Open TV remote controls"/>
+        <action id="android.emulator.google.assistant" class="com.android.tools.idea.streaming.emulator.actions.EmulatorGoogleAssistantAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.GOOGLE_ASSISTANT" text="Google Assistant"
+                description="Open Google Assistant controls"/>
         <action id="android.emulator.displays" class="com.android.tools.idea.streaming.emulator.actions.EmulatorDisplaysAction"
                 icon="com.android.tools.idea.streaming.StagingIcons.DISPLAYS" text="Displays" description="Configure displays"/>
         <action id="android.emulator.keyboard" class="com.android.tools.idea.streaming.emulator.actions.EmulatorKeyboardAction"
@@ -311,21 +326,6 @@
                 icon="com.android.tools.idea.streaming.StagingIcons.SENSORS" text="Sensors" description="Open virtual sensors controls"/>
         <action id="android.emulator.camera" class="com.android.tools.idea.streaming.emulator.actions.EmulatorCameraAction"
                 icon="com.android.tools.idea.streaming.StagingIcons.CAMERA" text="Camera" description="Open camera settings"/>
-        <action id="android.emulator.car.data" class="com.android.tools.idea.streaming.emulator.actions.EmulatorCarDataAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.CAR_DATA" text="Car Data" description="Open car data controls"/>
-        <action id="android.emulator.sensor.replay" class="com.android.tools.idea.streaming.emulator.actions.EmulatorSensorReplayAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.SENSOR_REPLAY" text="Sensor Replay" description="Open sensor replay controls"/>
-        <action id="android.emulator.car.rotary" class="com.android.tools.idea.streaming.emulator.actions.EmulatorCarRotaryAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.DIRECTIONAL_PAD" text="Car Rotary" description="Open car rotary controls"/>
-        <action id="android.emulator.google.assistant" class="com.android.tools.idea.streaming.emulator.actions.EmulatorGoogleAssistantAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.GOOGLE_ASSISTANT" text="Google Assistant"
-                description="Open Google Assistant controls"/>
-        <action id="android.emulator.rotary.input" class="com.android.tools.idea.streaming.emulator.actions.EmulatorRotaryInputAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.ROTARY_INPUT" text="Rotary Input"
-                description="Open rotary input controls"/>
-        <action id="android.emulator.tv.remote" class="com.android.tools.idea.streaming.emulator.actions.EmulatorTvRemoteAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.DIRECTIONAL_PAD" text="TV Remote"
-                description="Open TV remote controls"/>
       </group>
     </group>
 
