@@ -58,26 +58,31 @@ import com.android.tools.idea.testing.withGradle
 import com.android.utils.FileUtils
 import com.google.common.truth.Expect
 import com.google.common.truth.Truth
+import com.google.wireless.android.sdk.stats.GradleSyncStats.Trigger
+import com.google.wireless.android.sdk.stats.GradleSyncStats.Trigger.TRIGGER_AGP_VERSION_UPDATED
+import com.google.wireless.android.sdk.stats.GradleSyncStats.Trigger.TRIGGER_TEST_REQUESTED
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.testFramework.EdtRule
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import junit.framework.TestCase
 import org.gradle.util.GradleVersion
 import org.junit.Before
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
 
 abstract class ProjectsUpgradeTestBase {
 
   @get:Rule val expect = Expect.createAndEnableStackTrace()!!
 
-  @get:Rule val projectRule = AndroidGradleProjectRule("tools/adt/idea/project-system-gradle-upgrade/testData/upgrade/Projects")
+  val projectRule = AndroidGradleProjectRule("tools/adt/idea/project-system-gradle-upgrade/testData/upgrade/Projects")
+
+  @get:Rule val ruleChain = RuleChain.outerRule(projectRule).around(EdtRule())!!
 
   @get:Rule val temporaryFolder = TemporaryFolder()
-
-  @get:Rule val edtRule = EdtRule()
 
   private val fakeSyncInvoker = FakeInvoker()
 
@@ -108,7 +113,7 @@ abstract class ProjectsUpgradeTestBase {
     processor.run()
 
     verifyFilesStateAsExpected(to)
-    Truth.assertThat(fakeSyncInvoker.callsCount).isEqualTo(2)
+    Truth.assertThat(fakeSyncInvoker.triggers).containsExactly(TRIGGER_TEST_REQUESTED, TRIGGER_AGP_VERSION_UPDATED).inOrder()
   }
 
   fun doTestMinimalUpgrade(baseProject: AUATestProjectState, to: AUATestProjectState) {
@@ -129,7 +134,7 @@ abstract class ProjectsUpgradeTestBase {
     processor.run()
 
     verifyFilesStateAsExpected(to)
-    Truth.assertThat(fakeSyncInvoker.callsCount).isEqualTo(2)
+    Truth.assertThat(fakeSyncInvoker.triggers).containsExactly(TRIGGER_TEST_REQUESTED, TRIGGER_AGP_VERSION_UPDATED).inOrder()
   }
 
   fun loadAUATestProject(testProject: AUATestProjectState) =
@@ -218,51 +223,52 @@ abstract class ProjectsUpgradeTestBase {
       }
   }
 
-  private fun File.getExpectFun(expectedProjectState: AUATestProjectState): ((String?, String, String) -> Unit)? =
-    takeIf { it.isFile }
-      ?.let {
-        when {
-          path.endsWith(SdkConstants.DOT_GRADLE) ||
-            path.endsWith(SdkConstants.EXT_GRADLE_KTS) ||
-            path.endsWith(SdkConstants.DOT_XML) ||
-            path.endsWith(SdkConstants.DOT_JAVA) ||
-            path.endsWith(SdkConstants.DOT_KT) -> { relativePath: String?, actualContent: String, goldenContent: String ->
-              expect.withMessage(relativePath).that(actualContent).isEqualTo(goldenContent)
-            }
-
-          path.endsWith(SdkConstants.DOT_PROPERTIES) -> { relativePath: String?, actualContent: String, goldenContent: String ->
-              fun List<String>.additionalFilter(): List<String> =
-                when (relativePath) {
-                  "gradle.properties" ->
-                    let {
-                      val expectedContainsSuppression = goldenContent.contains("android.suppressUnsupportedCompileSdk=")
-                      return@let filter { line ->
-                        (expectedContainsSuppression || !line.startsWith("android.suppressUnsupportedCompileSdk=")) &&
-                          (!line.startsWith("org.gradle.parallel=") && !line.startsWith("org.gradle.tooling.parallel="))
-                      }
-                    }
-                  ".gradle/config.properties" ->
-                    map { line ->
-                      Regex("^java.home=.*/prebuilts/studio/jdk/([^/]*)/.*$").matchEntire(line)?.let { match ->
-                        "java.home=${match.groupValues[1]}"
-                      } ?: line
-                    }
-                  else -> this
-                }
-              fun String.filteredLines() = lines().filter { !it.startsWith("#") }.additionalFilter().joinToString("\n")
-              expect.withMessage(relativePath).that(actualContent.filteredLines()).isEqualTo(goldenContent.filteredLines())
-            }
-
-          else -> null
+  private fun File.getExpectFun(expectedProjectState: AUATestProjectState): ((String?, String, String) -> Unit)? = takeIf {
+    it.isFile
+  }
+    ?.let {
+      when {
+        path.endsWith(SdkConstants.DOT_GRADLE) ||
+          path.endsWith(SdkConstants.EXT_GRADLE_KTS) ||
+          path.endsWith(SdkConstants.DOT_XML) ||
+          path.endsWith(SdkConstants.DOT_JAVA) ||
+          path.endsWith(SdkConstants.DOT_KT) -> { relativePath: String?, actualContent: String, goldenContent: String ->
+          expect.withMessage(relativePath).that(actualContent).isEqualTo(goldenContent)
         }
+
+        path.endsWith(SdkConstants.DOT_PROPERTIES) -> { relativePath: String?, actualContent: String, goldenContent: String ->
+          fun List<String>.additionalFilter(): List<String> =
+            when (relativePath) {
+              "gradle.properties" ->
+                let {
+                  val expectedContainsSuppression = goldenContent.contains("android.suppressUnsupportedCompileSdk=")
+                  return@let filter { line ->
+                    (expectedContainsSuppression || !line.startsWith("android.suppressUnsupportedCompileSdk=")) &&
+                      (!line.startsWith("org.gradle.parallel=") && !line.startsWith("org.gradle.tooling.parallel="))
+                  }
+                }
+              ".gradle/config.properties" ->
+                map { line ->
+                  Regex("^java.home=.*/prebuilts/studio/jdk/([^/]*)/.*$").matchEntire(line)?.let { match ->
+                    "java.home=${match.groupValues[1]}"
+                  } ?: line
+                }
+              else -> this
+            }
+          fun String.filteredLines() = lines().filter { !it.startsWith("#") }.additionalFilter().joinToString("\n")
+          expect.withMessage(relativePath).that(actualContent.filteredLines()).isEqualTo(goldenContent.filteredLines())
+        }
+
+        else -> null
       }
+    }
 
   private class FakeInvoker(val delegate: GradleSyncInvoker = GradleSyncInvokerImpl()) : GradleSyncInvoker by delegate {
-    var callsCount = 0
-    var fakeNextSyncSuccess = false
+    val triggers = CopyOnWriteArrayList<Trigger>()
+    @Volatile var fakeNextSyncSuccess = false
 
     override fun requestProjectSync(project: Project, request: GradleSyncInvoker.Request, listener: GradleSyncListener?) {
-      callsCount++
+      triggers.add(request.trigger)
       if (fakeNextSyncSuccess) listener?.syncSucceeded(project) else delegate.requestProjectSync(project, request, listener)
     }
   }
