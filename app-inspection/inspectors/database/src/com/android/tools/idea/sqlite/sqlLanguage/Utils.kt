@@ -55,7 +55,7 @@ import java.util.Deque
  */
 fun replaceNamedParametersWithPositionalParameters(psiElement: PsiElement): ParsedSqliteStatement {
   // Can't do psiElement.copy because cloning the view provider of the RoomSql PsiFile doesn't work.
-  val psiElementCopy = AndroidSqlParserDefinition.parseSqlQuery(psiElement.project, psiElement.text)
+  val psiElementCopy = runReadActionBlocking { AndroidSqlParserDefinition.parseSqlQuery(psiElement.project, psiElement.text) }
   val parametersNames = mutableListOf<SqliteParameter>()
 
   @Suppress("UnstableApiUsage")
@@ -89,12 +89,12 @@ fun replaceNamedParametersWithPositionalParameters(psiElement: PsiElement): Pars
       }
     }
   }
-  return ParsedSqliteStatement(psiElementCopy.text, parametersNames)
+  return ParsedSqliteStatement(runReadActionBlocking { psiElementCopy.text }, parametersNames)
 }
 
 fun expandCollectionParameters(psiElement: PsiElement, parameterValues: Deque<SqliteParameterValue>): PsiElement {
   // Can't do psiElement.copy because cloning the view provider of the RoomSql PsiFile doesn't work.
-  val psiElementCopy = AndroidSqlParserDefinition.parseSqlQuery(psiElement.project, psiElement.text)
+  val psiElementCopy = runReadActionBlocking { AndroidSqlParserDefinition.parseSqlQuery(psiElement.project, psiElement.text) }
 
   @Suppress("UnstableApiUsage")
   invokeAndWaitIfNeeded {
@@ -126,7 +126,7 @@ fun expandCollectionParameters(psiElement: PsiElement, parameterValues: Deque<Sq
   }
 
   // it's necessary to create a new PSI element, because of the wrong replacement done above.
-  return AndroidSqlParserDefinition.parseSqlQuery(psiElementCopy.project, psiElementCopy.text)
+  return runReadActionBlocking { AndroidSqlParserDefinition.parseSqlQuery(psiElementCopy.project, psiElementCopy.text) }
 }
 
 /**
@@ -134,11 +134,11 @@ fun expandCollectionParameters(psiElement: PsiElement, parameterValues: Deque<Sq
  */
 fun inlineParameterValues(psiElement: PsiElement, parameterValues: Deque<SqliteValue>): String {
   if (parameterValues.isEmpty()) {
-    return psiElement.text
+    return runReadActionBlocking { psiElement.text }
   }
 
   // Can't do psiElement.copy because cloning the view provider of the RoomSql PsiFile doesn't work.
-  val psiElementCopy = AndroidSqlParserDefinition.parseSqlQuery(psiElement.project, psiElement.text)
+  val psiElementCopy = runReadActionBlocking { AndroidSqlParserDefinition.parseSqlQuery(psiElement.project, psiElement.text) }
 
   @Suppress("UnstableApiUsage")
   invokeAndWaitIfNeeded {
@@ -164,7 +164,7 @@ fun inlineParameterValues(psiElement: PsiElement, parameterValues: Deque<SqliteV
       }
     }
   }
-  return psiElementCopy.text
+  return runReadActionBlocking { psiElementCopy.text }
 }
 
 /** Returns true if the SqliteStatement in [psiElement] has at least one [AndroidSqlBindParameter]. */
@@ -191,10 +191,10 @@ fun needsBinding(psiElement: PsiElement): Boolean {
 }
 
 /** Returns the [SqliteStatementType] of [sqliteStatement]. */
-fun getSqliteStatementType(project: Project, sqliteStatement: String): SqliteStatementType {
+fun getSqliteStatementType(project: Project, sqliteStatement: String): SqliteStatementType = runReadActionBlocking {
   val psiFile = AndroidSqlParserDefinition.parseSqlQuery(project, sqliteStatement)
 
-  return when {
+  when {
     PsiTreeUtil.hasErrorElements(psiFile) -> SqliteStatementType.UNKNOWN
     PsiTreeUtil.getChildOfType(psiFile, AndroidSqlExplainPrefix::class.java) != null -> SqliteStatementType.EXPLAIN
     PsiTreeUtil.getChildOfType(psiFile, AndroidSqlSelectStatement::class.java) != null -> SqliteStatementType.SELECT
@@ -204,7 +204,7 @@ fun getSqliteStatementType(project: Project, sqliteStatement: String): SqliteSta
     PsiTreeUtil.getChildOfType(psiFile, AndroidSqlWithClauseStatement::class.java) != null -> {
       // check part of "with" statement after "with" clause
       val withClauseStatement = PsiTreeUtil.getChildOfType(psiFile, AndroidSqlWithClauseStatement::class.java)
-      return when {
+      when {
         withClauseStatement == null -> SqliteStatementType.UNKNOWN
         withClauseStatement.selectStatement != null -> SqliteStatementType.SELECT
         withClauseStatement.deleteStatement != null -> SqliteStatementType.DELETE
@@ -232,20 +232,20 @@ fun getSqliteStatementType(project: Project, sqliteStatement: String): SqliteSta
  *
  * Eg: `SELECT * FROM t;` becomes `SELECT * FROM t`, that can be safely wrapped like `SELECT COUNT(*) FROM (SELECT * FROM t)`
  */
-fun getWrappableStatement(project: Project, sqliteStatement: String): String {
+fun getWrappableStatement(project: Project, sqliteStatement: String): String = runReadActionBlocking {
   val psiElement = AndroidSqlParserDefinition.parseSqlQuery(project, sqliteStatement)
   if (
     psiElement.lastChild.elementType == AndroidSqlPsiTypes.SEMICOLON || psiElement.lastChild.elementType == AndroidSqlPsiTypes.LINE_COMMENT
   ) {
     psiElement.node.removeChild(psiElement.lastChild.node)
   }
-  return runReadActionBlocking { psiElement.text }
+  psiElement.text
 }
 
 /** Returns true if the parser can't parse [sqliteStatement] successfully, false otherwise. */
-fun hasParsingError(project: Project, sqliteStatement: String): Boolean {
+fun hasParsingError(project: Project, sqliteStatement: String): Boolean = runReadActionBlocking {
   val psiFile = AndroidSqlParserDefinition.parseSqlQuery(project, sqliteStatement)
-  return PsiTreeUtil.hasErrorElements(psiFile)
+  PsiTreeUtil.hasErrorElements(psiFile)
 }
 
 private fun parentIsInExpression(bindParameter: AndroidSqlBindParameter): Boolean {

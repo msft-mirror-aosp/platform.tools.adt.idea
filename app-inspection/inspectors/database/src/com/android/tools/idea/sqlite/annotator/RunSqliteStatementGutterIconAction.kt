@@ -29,6 +29,7 @@ import com.intellij.icons.AllIcons
 import com.intellij.lang.injection.InjectedLanguageManager
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
@@ -112,7 +113,7 @@ class RunSqliteStatementGutterIconAction(
       databaseInspectorProjectService.runSqliteStatement(databaseId, createSqliteStatement(project, sqliteStatement))
       databaseInspectorProjectService.getIdeServices()?.showToolWindow()
     } else {
-      val view = viewFactory.createParametersBindingView(project, sqliteStatementPsi.text)
+      val view = viewFactory.createParametersBindingView(project, runReadActionBlocking { sqliteStatementPsi.text })
       ParametersBindingController(view, sqliteStatementPsi) {
           databaseInspectorProjectService.runSqliteStatement(databaseId, it)
           databaseInspectorProjectService.getIdeServices()?.showToolWindow()

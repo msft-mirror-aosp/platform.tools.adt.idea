@@ -17,9 +17,17 @@ package com.android.tools.idea.sqlite.sqlLanguage
 
 import com.android.tools.idea.lang.androidSql.parser.AndroidSqlParserDefinition
 import com.android.tools.idea.sqlite.controllers.SqliteParameter
+import com.android.tools.idea.sqlite.controllers.SqliteParameterValue
+import com.android.tools.idea.sqlite.databaseConnection.jdbc.selectAllAndRowIdFromTable
+import com.android.tools.idea.sqlite.model.SqliteStatement
 import com.android.tools.idea.sqlite.model.SqliteStatementType
+import com.android.tools.idea.sqlite.model.SqliteTable
+import com.android.tools.idea.sqlite.model.createSqliteStatement
 import com.android.tools.idea.sqlite.utils.toSqliteValues
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.application.impl.TestOnlyThreading
+import com.intellij.openapi.application.runReadActionBlocking
+import com.intellij.psi.PsiElement
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.RuleChain
@@ -222,6 +230,74 @@ class UtilsTest {
     // Assert
     assertThat(parsedSqliteStatement.statementText).isEqualTo("select * from Foo where id = (? >> name)")
     assertThat(parsedSqliteStatement.parameters).containsExactly(SqliteParameter("id"))
+  }
+
+  @Test
+  fun testCreateTableStatementOnEdtWithoutWriteIntentLock() {
+    val selectAllFromTable = selectAllAndRowIdFromTable(SqliteTable("users", arrayListOf(), null, false))
+    lateinit var statement: SqliteStatement
+    lateinit var statementWithSemicolon: SqliteStatement
+
+    TestOnlyThreading.releaseTheAcquiredWriteIntentLockThenExecuteActionAndTakeWriteIntentLockBack {
+      statement = createSqliteStatement(project, selectAllFromTable)
+      statementWithSemicolon = createSqliteStatement(project, "$selectAllFromTable;")
+    }
+
+    assertThat(statement.sqliteStatementText).isEqualTo(selectAllFromTable)
+    assertThat(statementWithSemicolon.sqliteStatementText).isEqualTo(selectAllFromTable)
+  }
+
+  @Test
+  fun testHasParsingErrorOnEdtWithoutWriteIntentLock() {
+    var hasError = true
+
+    TestOnlyThreading.releaseTheAcquiredWriteIntentLockThenExecuteActionAndTakeWriteIntentLockBack {
+      hasError = hasParsingError(project, "SELECT * FROM users")
+    }
+
+    assertThat(hasError).isFalse()
+  }
+
+  @Test
+  fun testReplaceNamedParametersOnEdtWithoutWriteIntentLock() {
+    val psiFile = AndroidSqlParserDefinition.parseSqlQuery(project, "SELECT * FROM users WHERE id = :id")
+    val psiElement = runReadActionBlocking { psiFile.firstChild }
+    lateinit var parsedSqliteStatement: ParsedSqliteStatement
+
+    TestOnlyThreading.releaseTheAcquiredWriteIntentLockThenExecuteActionAndTakeWriteIntentLockBack {
+      parsedSqliteStatement = replaceNamedParametersWithPositionalParameters(psiElement)
+    }
+
+    assertThat(parsedSqliteStatement.statementText).isEqualTo("SELECT * FROM users WHERE id = ?")
+  }
+
+  @Test
+  fun testExpandCollectionParametersOnEdtWithoutWriteIntentLock() {
+    val psiFile = AndroidSqlParserDefinition.parseSqlQuery(project, "SELECT * FROM users WHERE id IN (:ids)")
+    val psiElement = runReadActionBlocking { psiFile.firstChild }
+    lateinit var expandedPsi: PsiElement
+
+    TestOnlyThreading.releaseTheAcquiredWriteIntentLockThenExecuteActionAndTakeWriteIntentLockBack {
+      expandedPsi = expandCollectionParameters(psiElement, LinkedList(listOf(SqliteParameterValue.fromAny("1", "2"))))
+    }
+
+    assertThat(expandedPsi.text).isEqualTo("SELECT * FROM users WHERE id IN (?, ?)")
+  }
+
+  @Test
+  fun testInlineParameterValuesOnEdtWithoutWriteIntentLock() {
+    val psiFile = AndroidSqlParserDefinition.parseSqlQuery(project, "SELECT * FROM users WHERE id = ?")
+    val psiElement = runReadActionBlocking { psiFile.firstChild }
+    lateinit var inlinedStatement: String
+    lateinit var unchangedStatement: String
+
+    TestOnlyThreading.releaseTheAcquiredWriteIntentLockThenExecuteActionAndTakeWriteIntentLockBack {
+      inlinedStatement = inlineParameterValues(psiElement, LinkedList(listOf("1").toSqliteValues()))
+      unchangedStatement = inlineParameterValues(psiElement, LinkedList(emptyList()))
+    }
+
+    assertThat(inlinedStatement).isEqualTo("SELECT * FROM users WHERE id = '1'")
+    assertThat(unchangedStatement).isEqualTo("SELECT * FROM users WHERE id = ?")
   }
 
   @Test
