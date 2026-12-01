@@ -22,12 +22,15 @@ import java.io.File;
 import java.io.IOException;
 import javax.annotation.Nullable;
 
-/** Parses absolute and workspace-relative paths. */
+/** Parses absolute and workspace-relative paths. Network (UNC) paths are not resolved. */
 public class StandardFileResolver implements FileResolver {
 
   @Nullable
   @Override
   public File resolve(Project project, String fileString) {
+    if (FileResolver.hasUncPrefix(fileString)) {
+      return null;
+    }
     File file = new File(fileString);
     if (file.isAbsolute()) {
       return new File(getCanonicalPathSafe(file));

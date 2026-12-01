@@ -18,6 +18,7 @@ package com.google.idea.blaze.base.run.filter;
 import com.google.idea.blaze.base.io.VirtualFileSystemProvider;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import java.io.File;
 import java.util.Arrays;
@@ -54,6 +55,17 @@ public interface FileResolver {
         .filter(Objects::nonNull)
         .findFirst()
         .orElse(null);
+  }
+
+  /**
+   * Returns whether {@code fileString} starts with two path separators, in any mix of '/' and '\'.
+   *
+   * <p>Windows treats such a string as a network (UNC) path, and looking one up contacts the host
+   * it names. File strings come from console output, so check them with this before turning them
+   * into a file.
+   */
+  static boolean hasUncPrefix(String fileString) {
+    return FileUtil.toSystemIndependentName(fileString).startsWith("//");
   }
 
   @Nullable

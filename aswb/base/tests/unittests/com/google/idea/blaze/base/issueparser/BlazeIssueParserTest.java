@@ -503,6 +503,62 @@ public class BlazeIssueParserTest extends BlazeTestCase {
         .isEqualTo(TextRange.create(0, "File \"foo/bar.py\", line 123".length()));
   }
 
+  @Test
+  public void testParseCompileErrorWithUncPathHasNoFile() {
+    BlazeIssueParser blazeIssueParser = new BlazeIssueParser(parsers);
+    IssueOutput issue =
+        blazeIssueParser.parseIssue("//evil.host/share/Foo.java:17: error: cannot find symbol");
+    assertThat(issue).isNotNull();
+    assertThat(issue.getFile()).isNull();
+    assertThat(issue.getMessage()).isEqualTo("cannot find symbol");
+  }
+
+  @Test
+  public void testParseBuildErrorWithUncPathHasNoFile() {
+    BlazeIssueParser blazeIssueParser = new BlazeIssueParser(parsers);
+    IssueOutput issue =
+        blazeIssueParser.parseIssue(
+            "ERROR: //evil.host/share/BUILD:42:12: Target '//foo:bar' failed");
+    assertThat(issue).isNotNull();
+    assertThat(issue.getFile()).isNull();
+    assertThat(issue.getMessage()).isEqualTo("Target '//foo:bar' failed");
+  }
+
+  @Test
+  public void testParseSkylarkErrorWithUncPathHasNoFile() {
+    BlazeIssueParser blazeIssueParser = new BlazeIssueParser(parsers);
+    IssueOutput issue =
+        blazeIssueParser.parseIssue(
+            "ERROR: //evil.host/share/defs.bzl:3:1: name 'foo' is not defined");
+    assertThat(issue).isNotNull();
+    assertThat(issue.getFile()).isNull();
+    assertThat(issue.getMessage()).isEqualTo("name 'foo' is not defined");
+  }
+
+  @Test
+  public void testParseLinelessBuildErrorWithUncPathHasNoFile() {
+    BlazeIssueParser blazeIssueParser = new BlazeIssueParser(parsers);
+    IssueOutput issue =
+        blazeIssueParser.parseIssue(
+            "ERROR: \\\\evil.host\\share\\BUILD:char offsets 1222--1229: "
+                + "name 'grubber' is not defined");
+    assertThat(issue).isNotNull();
+    assertThat(issue.getFile()).isNull();
+    assertThat(issue.getMessage()).isEqualTo("name 'grubber' is not defined");
+  }
+
+  @Test
+  public void testMultilineTracebackWithUncPathHasNoFile() {
+    BlazeIssueParser blazeIssueParser = new BlazeIssueParser(parsers);
+    blazeIssueParser.parseIssue(
+        "ERROR: //evil.host/share/whatever:9:12: Traceback (most recent call last):");
+    blazeIssueParser.parseIssue("\tFile \"/path/to/root/BUILD\", line 8");
+    IssueOutput issue = blazeIssueParser.parseIssue("name 'BAD_FUNCTION' is not defined.");
+    assertThat(issue).isNotNull();
+    assertThat(issue.getFile()).isNull();
+    assertThat(issue.getLine()).isEqualTo(9);
+  }
+
   /** Simple Parser for testing */
   private static class TestParser extends BlazeIssueParser.SingleLineParser {
 
