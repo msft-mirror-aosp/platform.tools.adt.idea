@@ -39,7 +39,13 @@ fun LeakListView(leakCanaryModel: LeakCanaryModel) {
       selectedLeak = selectedLeak,
       isRecording = isRecording,
       hasActiveFilter = hasActiveFilter,
-      onLeakSelection = leakCanaryModel::onLeakSelection,
+      onLeakSelection = { leak ->
+        // The list also sends back the already selected leak by itself. Skip it, it is not a user pick.
+        // Check the model's current value, so two quick picks in one frame are not lost.
+        if (leak != leakCanaryModel.selectedLeak.value) {
+          leakCanaryModel.onLeakSelection(leak, isUserInitiated = true)
+        }
+      },
     )
   }
 }

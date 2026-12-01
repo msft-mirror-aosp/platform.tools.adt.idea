@@ -2000,10 +2000,13 @@ class LeakCanaryModelTest : WithFakeTimer {
     )
   }
 
-  private fun createMockLeak(trace: String = "sample trace", signature: String = "leak_sig"): Leak {
+  private fun createMockLeak(trace: String = "sample trace", signature: String = "leak_sig", type: LeakType? = null): Leak {
     val leak = mock(Leak::class.java)
     `when`(leak.toString()).thenReturn(trace)
     `when`(leak.signature).thenReturn(signature)
+    if (type != null) {
+      `when`(leak.type).thenReturn(type)
+    }
     return leak
   }
 
@@ -2134,6 +2137,51 @@ class LeakCanaryModelTest : WithFakeTimer {
 
     stage.setFilterScope(LeakFilterScope.ALL)
     assertEquals(libLeak, stage.selectedLeak.value)
+  }
+
+  @Test
+  fun `automatic leak selection is not tracked as NEW_LEAK_SELECTED`() {
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    val appLeak = createMockLeak(signature = "app_leak_sig", type = LeakType.APPLICATION_LEAKS)
+    val libLeak = createMockLeak(signature = "lib_leak_sig", type = LeakType.LIBRARY_LEAKS)
+    // Track another action first. If any step below tracks something, this is no longer the last action.
+    stage.insightModel.setInsightVisible(false)
+    assertEquals(LeakCanaryUiAction.INSIGHT_PANEL_CLOSED, tracker.lastLeakCanaryUiAction)
+
+    // New leaks select the first leak.
+    stage.addLeaks(listOf(appLeak, libLeak))
+    assertEquals(appLeak, stage.selectedLeak.value)
+    assertEquals(LeakCanaryUiAction.INSIGHT_PANEL_CLOSED, tracker.lastLeakCanaryUiAction)
+
+    // A filter change that hides the selected leak selects the first visible leak.
+    stage.setFilterScope(LeakFilterScope.LIBRARY)
+    assertEquals(libLeak, stage.selectedLeak.value)
+    assertEquals(LeakCanaryUiAction.INSIGHT_PANEL_CLOSED, tracker.lastLeakCanaryUiAction)
+
+    // A selection from code (default isUserInitiated = false) is not tracked either.
+    stage.setFilterScope(LeakFilterScope.ALL)
+    stage.onLeakSelection(appLeak)
+    assertEquals(appLeak, stage.selectedLeak.value)
+    assertEquals(LeakCanaryUiAction.INSIGHT_PANEL_CLOSED, tracker.lastLeakCanaryUiAction)
+  }
+
+  @Test
+  fun `user leak selection is tracked as NEW_LEAK_SELECTED`() {
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    val appLeak = createMockLeak(signature = "app_leak_sig", type = LeakType.APPLICATION_LEAKS)
+    val libLeak = createMockLeak(signature = "lib_leak_sig", type = LeakType.LIBRARY_LEAKS)
+    stage.addLeaks(listOf(appLeak, libLeak))
+
+    stage.onLeakSelection(libLeak, isUserInitiated = true)
+    assertEquals(libLeak, stage.selectedLeak.value)
+    assertEquals(LeakCanaryUiAction.NEW_LEAK_SELECTED, tracker.lastLeakCanaryUiAction)
+
+    // Set another action first, so we can see whether NEW_LEAK_SELECTED is sent again.
+    stage.insightModel.setInsightVisible(false)
+    assertEquals(LeakCanaryUiAction.INSIGHT_PANEL_CLOSED, tracker.lastLeakCanaryUiAction)
+    // Picking the leak that is already selected is not a new selection.
+    stage.onLeakSelection(libLeak, isUserInitiated = true)
+    assertEquals(LeakCanaryUiAction.INSIGHT_PANEL_CLOSED, tracker.lastLeakCanaryUiAction)
   }
 
   @Test

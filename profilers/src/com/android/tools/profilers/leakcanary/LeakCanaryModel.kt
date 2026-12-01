@@ -604,10 +604,11 @@ class LeakCanaryModel(
     }
   }
 
-  fun onLeakSelection(newLeak: Leak?) {
+  /** Selects a leak. [isUserInitiated] only controls whether NEW_LEAK_SELECTED is tracked. */
+  fun onLeakSelection(newLeak: Leak?, isUserInitiated: Boolean = false) {
     val className = newLeak?.displayedLeakTrace?.firstOrNull()?.nodes?.lastOrNull()?.className ?: "Unknown"
-    logger.info("Leak selected in UI: $className")
-    if (newLeak != null && _selectedLeak.value != newLeak) {
+    logger.info("Leak selected: $className. isUserInitiated: $isUserInitiated")
+    if (isUserInitiated && newLeak != null && _selectedLeak.value != newLeak) {
       myTaskTracker.trackLeakCanaryUiAction(LeakCanaryUiAction.NEW_LEAK_SELECTED)
     }
     _selectedLeakOccurrenceIndex.value = 0 // Reset occurrence index on new leak selection

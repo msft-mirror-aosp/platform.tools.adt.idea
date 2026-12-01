@@ -26,16 +26,19 @@ import com.android.tools.idea.transport.faketransport.FakeTransportService
 import com.android.tools.leakcanarylib.data.AnalysisSuccess
 import com.android.tools.leakcanarylib.data.Leak
 import com.android.tools.leakcanarylib.data.LeakType
+import com.android.tools.profilers.FakeFeatureTracker
 import com.android.tools.profilers.FakeIdeProfilerServices
 import com.android.tools.profilers.ProfilerClient
 import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.WithFakeTimer
 import com.android.tools.profilers.leakcanary.LeakCanaryModel
+import com.android.tools.profilers.leakcanary.LeakFilterScope
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_LEAK_HEADER_TEXT
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_LEAK_LIST_EMPTY_INITIAL_MESSAGE
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_NO_LEAK_FOUND_MESSAGE
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_OCCURRENCES_HEADER_TEXT
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_TOTAL_LEAKED_HEADER_TEXT
+import com.android.tools.profilers.tasks.analytics.LeakCanaryUiAction
 import com.intellij.testFramework.ApplicationRule
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -132,6 +135,53 @@ class LeakListTest : WithFakeTimer {
 
     composeTestRule.onNodeWithText("504").performClick()
     assertEquals(mockLeak2, leakCanaryModel.selectedLeak.value)
+  }
+
+  @Test
+  fun `test clicking a leak is tracked as NEW_LEAK_SELECTED, automatic selection is not`() {
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    val mockLeak1 = Leak(LeakType.APPLICATION_LEAKS, 2048, "Signature1", 501, listOf())
+    val mockLeak2 = Leak(LeakType.LIBRARY_LEAKS, 2048 * 2, "Signature2", 504, listOf())
+    // Track another action first. If the automatic selection tracks something, this is no longer the last action.
+    leakCanaryModel.insightModel.setInsightVisible(false)
+    leakCanaryModel.addLeaks(listOf(mockLeak1, mockLeak2))
+    composeTestRule.setContent { LeakListView(leakCanaryModel = leakCanaryModel) }
+
+    // The first leak is selected automatically, so nothing is tracked.
+    assertEquals(mockLeak1, leakCanaryModel.selectedLeak.value)
+    assertEquals(LeakCanaryUiAction.INSIGHT_PANEL_CLOSED, tracker.lastLeakCanaryUiAction)
+
+    composeTestRule.onNodeWithText("504").performClick()
+    assertEquals(mockLeak2, leakCanaryModel.selectedLeak.value)
+    assertEquals(LeakCanaryUiAction.NEW_LEAK_SELECTED, tracker.lastLeakCanaryUiAction)
+  }
+
+  @Test
+  fun `test hiding and showing the clicked leak does not select it again by itself`() {
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    val appLeak = Leak(LeakType.APPLICATION_LEAKS, 2048, "Signature1", 501, listOf())
+    val libLeak = Leak(LeakType.LIBRARY_LEAKS, 2048 * 2, "Signature2", 504, listOf())
+    leakCanaryModel.addLeaks(listOf(appLeak, libLeak))
+    composeTestRule.setContent { LeakListView(leakCanaryModel = leakCanaryModel) }
+
+    // Compare signatures, because Leak.toString() fails on leaks with no trace, which would hide the real failure message.
+    composeTestRule.onNodeWithText("504").performClick()
+    assertEquals(libLeak.signature, leakCanaryModel.selectedLeak.value?.signature)
+
+    // Hiding the clicked leak makes the model pick the first visible leak.
+    leakCanaryModel.setFilterScope(LeakFilterScope.APP)
+    composeTestRule.waitForIdle()
+    assertEquals(appLeak.signature, leakCanaryModel.selectedLeak.value?.signature)
+
+    // Set another action first, so we can see whether NEW_LEAK_SELECTED is sent again.
+    leakCanaryModel.insightModel.setInsightVisible(false)
+    assertEquals(LeakCanaryUiAction.INSIGHT_PANEL_CLOSED, tracker.lastLeakCanaryUiAction)
+
+    // Showing the clicked leak again must not select it or track it without a click.
+    leakCanaryModel.setFilterScope(LeakFilterScope.ALL)
+    composeTestRule.waitForIdle()
+    assertEquals(appLeak.signature, leakCanaryModel.selectedLeak.value?.signature)
+    assertEquals(LeakCanaryUiAction.INSIGHT_PANEL_CLOSED, tracker.lastLeakCanaryUiAction)
   }
 
   @Test
