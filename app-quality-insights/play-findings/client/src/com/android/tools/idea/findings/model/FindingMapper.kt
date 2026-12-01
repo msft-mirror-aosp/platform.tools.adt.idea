@@ -19,14 +19,38 @@ import com.google.play.androidpublisher.v3.AppOptimizationWeakFindingData.Optimi
 import com.google.play.androidpublisher.v3.AppOptimizationWeakFindingData.ResourceShrinkingIssue
 import com.google.play.androidpublisher.v3.Finding as ProtoFinding
 import com.google.play.androidpublisher.v3.FindingData as ProtoFindingData
+import com.google.play.androidpublisher.v3.VitalsAnomalyFindingData
 import com.google.play.androidpublisher.v3.VitalsDeviceBadBehaviorFindingData
+import java.time.DateTimeException
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private fun formatVitalsMetric(metric: String): String =
+private val ANOMALY_DATE_FORMATTER = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+private val ANOMALY_HOUR_FORMATTER = DateTimeFormatter.ofPattern("MMM d, yyyy 'at' HH:mm 'UTC'", Locale.US).withZone(ZoneOffset.UTC)
+
+private fun formatVitalsMetric(metric: String): String? =
   when (metric) {
-    "userPerceivedCrashRate" -> "User-perceived crash rate"
-    "userPerceivedAnrRate" -> "User-perceived ANR rate"
-    else -> metric
+    "userPerceivedCrashRate" -> "user-perceived crash rate"
+    "userPerceivedAnrRate" -> "user-perceived ANR rate"
+    else -> metric.takeIf { it.isNotBlank() }
+  }
+
+private fun formatPercent(ratio: Double): String = String.format(Locale.US, "%.2f%%", ratio * 100)
+
+private fun formatAnomalyTime(anomaly: VitalsAnomalyFindingData): String? =
+  try {
+    when (anomaly.anomalyTimeCase) {
+      VitalsAnomalyFindingData.AnomalyTimeCase.DAILY_DATE ->
+        LocalDate.of(anomaly.dailyDate.year, anomaly.dailyDate.month, anomaly.dailyDate.day).format(ANOMALY_DATE_FORMATTER)
+      VitalsAnomalyFindingData.AnomalyTimeCase.HOURLY_TIME ->
+        ANOMALY_HOUR_FORMATTER.format(Instant.ofEpochSecond(anomaly.hourlyTime.seconds))
+      else -> null
+    }
+  } catch (_: DateTimeException) {
+    null
   }
 
 /** Returns a human-readable display name for the given [type] and optional [data]. */
@@ -35,23 +59,17 @@ internal fun getFindingDisplayName(type: ProtoFinding.Type, data: ProtoFindingDa
     ProtoFinding.Type.DRM_APP_COMPAT -> "Bad version of your app protection service"
     ProtoFinding.Type.EDGE_TO_EDGE_COMPAT -> "Edge-to-edge display not supported"
     ProtoFinding.Type.VITALS_ANOMALY -> {
-      val metric = data?.takeIf { it.hasVitalsAnomaly() }?.vitalsAnomaly?.metric?.let(::formatVitalsMetric)?.takeIf { it.isNotBlank() }
-      if (metric != null) "Vitals anomaly detected: $metric" else "Vitals anomaly detected"
+      val metric = if (data?.hasVitalsAnomaly() == true) formatVitalsMetric(data.vitalsAnomaly.metric) else null
+      if (metric != null) "Spike in $metric" else "Unexpected vitals spike"
     }
     ProtoFinding.Type.VITALS_BAD_BEHAVIOR -> {
-      val metric =
-        data?.takeIf { it.hasVitalsBadBehavior() }?.vitalsBadBehavior?.metric?.let(::formatVitalsMetric)?.takeIf { it.isNotBlank() }
-      if (metric != null) "Vitals bad behavior threshold exceeded: $metric" else "Vitals bad behavior threshold exceeded"
+      val metric = if (data?.hasVitalsBadBehavior() == true) formatVitalsMetric(data.vitalsBadBehavior.metric) else null
+      if (metric != null) "$metric exceeds threshold".replaceFirstChar { it.uppercase(Locale.US) } else "Vitals metric exceeds threshold"
     }
     ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR -> {
-      val metric =
-        data
-          ?.takeIf { it.hasVitalsDeviceBadBehavior() }
-          ?.vitalsDeviceBadBehavior
-          ?.metric
-          ?.let(::formatVitalsMetric)
-          ?.takeIf { it.isNotBlank() }
-      if (metric != null) "Per-device vitals bad behavior: $metric" else "Per-device vitals bad behavior"
+      val metric = if (data?.hasVitalsDeviceBadBehavior() == true) formatVitalsMetric(data.vitalsDeviceBadBehavior.metric) else null
+      if (metric != null) "$metric exceeds threshold on some devices".replaceFirstChar { it.uppercase(Locale.US) }
+      else "Vitals metric exceeds threshold on some devices"
     }
     ProtoFinding.Type.SDK_HAS_CRASH_ANNOTATION -> "Some crashes or ANRs have a note from an SDK provider"
     ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY -> "Lab crash detected"
@@ -68,16 +86,20 @@ internal fun getFindingDisplayName(type: ProtoFinding.Type, data: ProtoFindingDa
 internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingData? = null): String? {
   return when (type) {
     ProtoFinding.Type.DRM_APP_COMPAT -> {
-      data
-        ?.takeIf { it.hasDrmAppCompat() }
-        ?.drmAppCompat
-        ?.run { // TODO(b/517599039): update wording
-          val recommended = recommendedDrmVersion.takeIf { it.isNotEmpty() } ?: "N/A"
-          "Version $drmVersion of the $drmPackageName app protection service has" +
-            " compatibility issues that are known to cause your app to crash or become non-responsive" +
-            " (ANR). Protect your app with version $recommended or later, or" +
-            " get in touch with your app protection service provider, $drmDisplayName."
-        }
+      if (data?.hasDrmAppCompat() != true) {
+        "Your app uses a version of an app protection service with known compatibility issues that may cause crashes or ANRs."
+      } else {
+        val drm = data.drmAppCompat
+        val remediation =
+          if (drm.recommendedDrmVersion.isNotEmpty()) {
+            "Protect your app with version ${drm.recommendedDrmVersion} or later, or get in touch with your app protection service provider, ${drm.drmDisplayName}."
+          } else {
+            "Get in touch with your app protection service provider, ${drm.drmDisplayName}, to resolve this issue."
+          }
+        "Version ${drm.drmVersion} of the ${drm.drmPackageName} app protection service has" +
+          " compatibility issues that are known to cause your app to crash or become non-responsive" +
+          " (ANR). $remediation"
+      }
     }
 
     ProtoFinding.Type.EDGE_TO_EDGE_COMPAT -> {
@@ -87,34 +109,47 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
     }
 
     ProtoFinding.Type.VITALS_ANOMALY -> {
-      data
-        ?.takeIf { it.hasVitalsAnomaly() }
-        ?.vitalsAnomaly
-        ?.let { anomaly ->
-          val metricName = formatVitalsMetric(anomaly.metric).takeIf { it.isNotBlank() } ?: return@let null
-          "An anomalous spike in $metricName was detected (${String.format(Locale.US, "%.1f", anomaly.metricValue * 100)}%). Investigate recent releases or configuration changes affecting user experience."
-        } ?: "An anomalous vitals spike was detected for this release."
+      if (data?.hasVitalsAnomaly() != true) {
+        "An anomalous vitals spike was detected. Investigate recent releases or configuration changes affecting user experience."
+      } else {
+        val anomaly = data.vitalsAnomaly
+        val metric = formatVitalsMetric(anomaly.metric)
+        val subject = if (metric != null) "An anomalous spike in $metric" else "An anomalous vitals spike"
+        val rate = if (anomaly.metricValue > 0.0) " (${formatPercent(anomaly.metricValue)})" else ""
+        val whenDetected = formatAnomalyTime(anomaly)?.let { " on $it" } ?: ""
+        "$subject$rate was detected$whenDetected. Investigate recent releases or configuration changes affecting user experience."
+      }
     }
 
     ProtoFinding.Type.VITALS_BAD_BEHAVIOR -> {
-      data
-        ?.takeIf { it.hasVitalsBadBehavior() }
-        ?.vitalsBadBehavior
-        ?.let { badBehavior ->
-          val metricName = formatVitalsMetric(badBehavior.metric).takeIf { it.isNotBlank() } ?: return@let null
-          "The metric $metricName exceeded the bad behavior threshold of ${String.format(Locale.US, "%.2f", badBehavior.threshold * 100)}% (actual: ${String.format(Locale.US, "%.2f", badBehavior.metricValue * 100)}%). This negatively impacts discovery and user ratings on Google Play."
-        } ?: "App vitals exceed the overall bad behavior threshold on Google Play."
+      if (data?.hasVitalsBadBehavior() != true) {
+        "App vitals exceed the overall bad behavior threshold on Google Play."
+      } else {
+        val badBehavior = data.vitalsBadBehavior
+        val metric = formatVitalsMetric(badBehavior.metric) ?: "vitals"
+        val actual = if (badBehavior.metricValue > 0.0) " (actual: ${formatPercent(badBehavior.metricValue)})" else ""
+        "Your app's $metric exceeded the bad behavior threshold of ${formatPercent(badBehavior.threshold)}$actual. This negatively impacts discovery and user ratings on Google Play."
+      }
     }
 
     ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR -> {
-      data
-        ?.takeIf { it.hasVitalsDeviceBadBehavior() }
-        ?.vitalsDeviceBadBehavior
-        ?.let { deviceBadBehavior ->
-          val metricName = formatVitalsMetric(deviceBadBehavior.metric).takeIf { it.isNotBlank() } ?: return@let null
-          val isEmerging = deviceBadBehavior.badBehaviorType == VitalsDeviceBadBehaviorFindingData.Type.EMERGING_BAD_BEHAVIOR
-          "${deviceBadBehavior.affectedDeviceModelCount} device model(s) exceed the ${if (isEmerging) "emerging " else ""}bad behavior threshold for $metricName. Consider testing on affected device configurations."
-        } ?: "App vitals exceed the bad behavior threshold on specific device models."
+      if (data?.hasVitalsDeviceBadBehavior() != true) {
+        "App vitals exceed the bad behavior threshold on specific device models."
+      } else {
+        val device = data.vitalsDeviceBadBehavior
+        val count = device.affectedDeviceModelCount
+        val devices = if (count == 1L) "1 device model exceeds" else "$count device models exceed"
+        val kind =
+          if (device.badBehaviorType == VitalsDeviceBadBehaviorFindingData.Type.EMERGING_BAD_BEHAVIOR) {
+            "emerging bad behavior"
+          } else {
+            "bad behavior"
+          }
+        val metric = formatVitalsMetric(device.metric)?.let { " for $it" } ?: ""
+        val installs =
+          if (device.affectedInstallsRatio > 0.0) ", affecting ${formatPercent(device.affectedInstallsRatio)} of installs" else ""
+        "$devices the $kind threshold of ${formatPercent(device.threshold)}$metric$installs. Consider testing on affected device configurations."
+      }
     }
 
     ProtoFinding.Type.SDK_HAS_CRASH_ANNOTATION -> {

@@ -207,12 +207,14 @@ class StudioFindingsClientTest {
     assertThat(findings).hasSize(2)
 
     assertThat(findings[0].category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
-    assertThat(findings[0].displayName).isEqualTo("Vitals anomaly detected: User-perceived crash rate")
-    assertThat(findings[0].description).contains("4.5%")
+    assertThat(findings[0].displayName).isEqualTo("Spike in user-perceived crash rate")
+    assertThat(findings[0].description).contains("4.50%")
+    assertThat(findings[0].description).contains("on Nov 14, 2023 at 22:13 UTC")
 
     assertThat(findings[1].category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
-    assertThat(findings[1].displayName).isEqualTo("Vitals anomaly detected: User-perceived ANR rate")
-    assertThat(findings[1].description).contains("1.2%")
+    assertThat(findings[1].displayName).isEqualTo("Spike in user-perceived ANR rate")
+    assertThat(findings[1].description).contains("1.20%")
+    assertThat(findings[1].description).contains("on Oct 1, 2026")
   }
 
   @Test
@@ -245,7 +247,7 @@ class StudioFindingsClientTest {
     assertThat(findings).hasSize(1)
     assertThat(findings[0].category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
     assertThat(findings[0].severity).isEqualTo(FindingSeverity.SEVERE)
-    assertThat(findings[0].displayName).isEqualTo("Vitals bad behavior threshold exceeded: User-perceived crash rate")
+    assertThat(findings[0].displayName).isEqualTo("User-perceived crash rate exceeds threshold")
     assertThat(findings[0].description).contains("threshold of 1.09% (actual: 3.20%)")
   }
 
@@ -281,8 +283,11 @@ class StudioFindingsClientTest {
     assertThat(findings).hasSize(1)
     assertThat(findings[0].category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
     assertThat(findings[0].severity).isEqualTo(FindingSeverity.SEVERE)
-    assertThat(findings[0].displayName).isEqualTo("Per-device vitals bad behavior: User-perceived crash rate")
-    assertThat(findings[0].description).contains("4 device model(s) exceed the emerging bad behavior threshold")
+    assertThat(findings[0].displayName).isEqualTo("User-perceived crash rate exceeds threshold on some devices")
+    assertThat(findings[0].description)
+      .contains(
+        "4 device models exceed the emerging bad behavior threshold of 2.00% for user-perceived crash rate, affecting 7.00% of installs."
+      )
   }
 
   @Test

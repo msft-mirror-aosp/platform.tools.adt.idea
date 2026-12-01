@@ -27,6 +27,8 @@ import com.google.play.androidpublisher.v3.LabCrashSixteenKbFindingData
 import com.google.play.androidpublisher.v3.VitalsAnomalyFindingData
 import com.google.play.androidpublisher.v3.VitalsBadBehaviorFindingData
 import com.google.play.androidpublisher.v3.VitalsDeviceBadBehaviorFindingData
+import com.google.protobuf.Timestamp
+import com.google.type.Date
 import org.junit.Test
 
 class FindingMapperTest {
@@ -59,6 +61,19 @@ class FindingMapperTest {
       .isEqualTo(
         "Version 1.0.0 of the com.bad.sdk app protection service has compatibility issues that are known to cause your app to crash or become non-responsive (ANR). Protect your app with version 1.1.0 or later, or get in touch with your app protection service provider, Bad SDK Provider."
       )
+
+    val minimalDrmData =
+      ProtoFindingData.newBuilder()
+        .setDrmAppCompat(
+          DrmAppCompatFindingData.newBuilder().setDrmPackageName("com.bad.sdk").setDrmDisplayName("Bad SDK Provider").setDrmVersion("1.0.0")
+        )
+        .build()
+    assertThat(getFindingDescription(ProtoFinding.Type.DRM_APP_COMPAT, minimalDrmData))
+      .isEqualTo(
+        "Version 1.0.0 of the com.bad.sdk app protection service has compatibility issues that are known to cause your app to crash or become non-responsive (ANR). Get in touch with your app protection service provider, Bad SDK Provider, to resolve this issue."
+      )
+    assertThat(getFindingDescription(ProtoFinding.Type.DRM_APP_COMPAT))
+      .isEqualTo("Your app uses a version of an app protection service with known compatibility issues that may cause crashes or ANRs.")
   }
 
   @Test
@@ -102,27 +117,113 @@ class FindingMapperTest {
         description = getFindingDescription(ProtoFinding.Type.VITALS_BAD_BEHAVIOR, vitalsBadBehaviorData) ?: "",
       )
     assertThat(vitalsFinding.category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
-    assertThat(vitalsFinding.displayName).isEqualTo("Vitals bad behavior threshold exceeded: User-perceived crash rate")
+    assertThat(vitalsFinding.displayName).isEqualTo("User-perceived crash rate exceeds threshold")
     assertThat(vitalsFinding.description)
       .isEqualTo(
-        "The metric User-perceived crash rate exceeded the bad behavior threshold of 1.09% (actual: 2.50%). This negatively impacts discovery and user ratings on Google Play."
+        "Your app's user-perceived crash rate exceeded the bad behavior threshold of 1.09% (actual: 2.50%). This negatively impacts discovery and user ratings on Google Play."
+      )
+    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_BAD_BEHAVIOR)).isEqualTo("Vitals metric exceeds threshold")
+
+    val badBehaviorWithoutValue =
+      ProtoFindingData.newBuilder()
+        .setVitalsBadBehavior(VitalsBadBehaviorFindingData.newBuilder().setMetric("userPerceivedAnrRate").setThreshold(0.0047))
+        .build()
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_BAD_BEHAVIOR, badBehaviorWithoutValue))
+      .isEqualTo(
+        "Your app's user-perceived ANR rate exceeded the bad behavior threshold of 0.47%. This negatively impacts discovery and user ratings on Google Play."
+      )
+
+    val badBehaviorBlankMetric =
+      ProtoFindingData.newBuilder().setVitalsBadBehavior(VitalsBadBehaviorFindingData.newBuilder().setThreshold(0.0109)).build()
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_BAD_BEHAVIOR, badBehaviorBlankMetric))
+      .isEqualTo(
+        "Your app's vitals exceeded the bad behavior threshold of 1.09%. This negatively impacts discovery and user ratings on Google Play."
       )
 
     val vitalsAnomalyData =
       ProtoFindingData.newBuilder()
-        .setVitalsAnomaly(VitalsAnomalyFindingData.newBuilder().setMetric("userPerceivedAnrRate").setMetricValue(0.042))
+        .setVitalsAnomaly(
+          VitalsAnomalyFindingData.newBuilder()
+            .setMetric("userPerceivedAnrRate")
+            .setMetricValue(0.042)
+            .setDailyDate(Date.newBuilder().setYear(2026).setMonth(11).setDay(30))
+        )
         .build()
-    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY, vitalsAnomalyData))
-      .isEqualTo("Vitals anomaly detected: User-perceived ANR rate")
+    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY, vitalsAnomalyData)).isEqualTo("Spike in user-perceived ANR rate")
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY, vitalsAnomalyData))
+      .isEqualTo(
+        "An anomalous spike in user-perceived ANR rate (4.20%) was detected on Nov 30, 2026. Investigate recent releases or configuration changes affecting user experience."
+      )
+
+    val hourlyAnomalyData =
+      ProtoFindingData.newBuilder()
+        .setVitalsAnomaly(
+          VitalsAnomalyFindingData.newBuilder()
+            .setMetric("userPerceivedCrashRate")
+            .setHourlyTime(Timestamp.newBuilder().setSeconds(1700000000L))
+        )
+        .build()
+    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY, hourlyAnomalyData)).isEqualTo("Spike in user-perceived crash rate")
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY, hourlyAnomalyData))
+      .isEqualTo(
+        "An anomalous spike in user-perceived crash rate was detected on Nov 14, 2023 at 22:13 UTC. Investigate recent releases or configuration changes affecting user experience."
+      )
+
+    val invalidTimeAnomalyData =
+      ProtoFindingData.newBuilder()
+        .setVitalsAnomaly(VitalsAnomalyFindingData.newBuilder().setMetric("LMKRate").setDailyDate(Date.getDefaultInstance()))
+        .build()
+    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY, invalidTimeAnomalyData)).isEqualTo("Spike in LMKRate")
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY, invalidTimeAnomalyData))
+      .isEqualTo(
+        "An anomalous spike in LMKRate was detected. Investigate recent releases or configuration changes affecting user experience."
+      )
+
+    val outOfRangeHourlyAnomaly =
+      ProtoFindingData.newBuilder()
+        .setVitalsAnomaly(VitalsAnomalyFindingData.newBuilder().setHourlyTime(Timestamp.newBuilder().setSeconds(Long.MAX_VALUE)))
+        .build()
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY, outOfRangeHourlyAnomaly))
+      .isEqualTo("An anomalous vitals spike was detected. Investigate recent releases or configuration changes affecting user experience.")
+    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY)).isEqualTo("Unexpected vitals spike")
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY))
+      .isEqualTo("An anomalous vitals spike was detected. Investigate recent releases or configuration changes affecting user experience.")
 
     val vitalsDeviceData =
       ProtoFindingData.newBuilder()
         .setVitalsDeviceBadBehavior(
-          VitalsDeviceBadBehaviorFindingData.newBuilder().setMetric("otherVitalsMetric").setThreshold(0.08).setAffectedDeviceModelCount(3)
+          VitalsDeviceBadBehaviorFindingData.newBuilder()
+            .setMetric("otherVitalsMetric")
+            .setThreshold(0.08)
+            .setAffectedDeviceModelCount(3)
+            .setAffectedInstallsRatio(0.05)
         )
         .build()
     assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR, vitalsDeviceData))
-      .isEqualTo("Per-device vitals bad behavior: otherVitalsMetric")
+      .isEqualTo("OtherVitalsMetric exceeds threshold on some devices")
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR, vitalsDeviceData))
+      .isEqualTo(
+        "3 device models exceed the bad behavior threshold of 8.00% for otherVitalsMetric, affecting 5.00% of installs. Consider testing on affected device configurations."
+      )
+
+    val singleDeviceEmergingData =
+      ProtoFindingData.newBuilder()
+        .setVitalsDeviceBadBehavior(
+          VitalsDeviceBadBehaviorFindingData.newBuilder()
+            .setMetric("userPerceivedCrashRate")
+            .setThreshold(0.08)
+            .setAffectedDeviceModelCount(1)
+            .setBadBehaviorType(VitalsDeviceBadBehaviorFindingData.Type.EMERGING_BAD_BEHAVIOR)
+        )
+        .build()
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR, singleDeviceEmergingData))
+      .isEqualTo(
+        "1 device model exceeds the emerging bad behavior threshold of 8.00% for user-perceived crash rate. Consider testing on affected device configurations."
+      )
+    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR))
+      .isEqualTo("Vitals metric exceeds threshold on some devices")
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR))
+      .isEqualTo("App vitals exceed the bad behavior threshold on specific device models.")
 
     val sdkAnnotationFinding =
       AppFinding(
