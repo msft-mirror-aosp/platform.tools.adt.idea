@@ -32,7 +32,6 @@ import com.google.idea.testing.EdtRule;
 import com.google.idea.testing.IntellijTestSetupRule;
 import com.google.idea.testing.ServiceHelper;
 import com.google.idea.testing.VerifyRequiredPluginsEnabled;
-import com.google.idea.testing.runfiles.Runfiles;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.extensions.ExtensionPointName;
@@ -97,8 +96,6 @@ public abstract class BlazeIntegrationTestCase {
   protected TestFileSystem fileSystem;
   protected WorkspaceFileSystem workspace;
 
-  private String ideaPythonHelpersPath;
-
   @Before
   public final void setUp() throws Throwable {
     testFixture = createTestFixture();
@@ -154,12 +151,6 @@ public abstract class BlazeIntegrationTestCase {
     if (requiredPlugins != null) {
       VerifyRequiredPluginsEnabled.runCheck(requiredPlugins.split(","));
     }
-
-    ideaPythonHelpersPath = System.getProperty("idea.python.helpers.path");
-    System.setProperty(
-        "idea.python.helpers.path",
-        Runfiles.runfilesPath("tools/vendor/google/aswb/third_party/java/jetbrains/python/helpers")
-            .toString());
   }
 
   @After
@@ -191,12 +182,6 @@ public abstract class BlazeIntegrationTestCase {
         });
     testFixture.tearDown();
     testFixture = null;
-
-    if (ideaPythonHelpersPath == null) {
-      System.clearProperty("idea.python.helpers.path");
-    } else {
-      System.setProperty("idea.python.helpers.path", ideaPythonHelpersPath);
-    }
   }
 
   private static void runWriteAction(Runnable writeAction) throws Throwable {
