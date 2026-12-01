@@ -22,20 +22,28 @@ import com.android.tools.idea.sdk.wizard.SdkQuickfixUtils.PackageResolutionExcep
 import com.android.tools.idea.util.formatElementListString
 import com.google.common.annotations.VisibleForTesting
 import com.intellij.execution.ui.ConsoleViewContentType
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.progress.ProgressIndicator
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.text.StringUtil
-import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Install or updates SDK components if needed. */
 class InstallSdkComponentsOperation(
-  context: InstallContext,
+  private val context: InstallContext,
   private val sdkHandler: AndroidSdkHandler,
   private val components: Collection<InstallableSdkComponentTreeNode>,
   private val sdkComponentInstaller: SdkComponentInstaller,
-  progressRatio: Double,
-) : InstallOperation<File, File>(context, progressRatio) {
-  @Throws(WizardException::class)
-  override fun perform(indicator: ProgressIndicator, argument: File): File {
+  private val progressRatio: Double,
+) {
+  @Throws(WizardException::class, InstallationCancelledException::class)
+  fun execute() {
+    context.run(::perform, progressRatio)
+  }
+
+  @Throws(WizardException::class, InstallationCancelledException::class)
+  private fun perform(indicator: ProgressIndicator) {
     indicator.text = "Checking for updated SDK components"
     var packages: List<RemotePackage> =
       try {
@@ -56,15 +64,42 @@ class InstallSdkComponentsOperation(
         } catch (e: PackageResolutionException) {
           throw WizardException("Failed to determine required packages", e)
         }
-      getRetryMessage(packages)?.let { message -> promptToRetry(message, logger.errors, null) }
+      getRetryMessage(packages)?.let { message -> promptToRetry(message, logger.errors) }
     }
     context.print("Android SDK is up to date.\n", ConsoleViewContentType.SYSTEM_OUTPUT)
     indicator.fraction = 1.0 // 100%
-    return argument
   }
 
-  override fun cleanup(result: File) {
-    // Nothing here to do
+  /** Shows a retry prompt. Throws an exception to stop the setup process if the user presses cancel or returns normally otherwise. */
+  @Throws(InstallationCancelledException::class)
+  private fun promptToRetry(prompt: String, failureDescription: String) {
+    val response = AtomicBoolean(false)
+    val application = ApplicationManager.getApplication()
+    application.invokeAndWait(
+      {
+        val wrappedPrompt = prompt.replace("(\\p{Print}{30,50}([\\h\\n]|$))".toRegex(), "$1\n")
+        val wrappedFailure =
+          failureDescription.replace("(\\p{Print}{30,50}([\\h\\n]|$))".toRegex(), "$1\n").replace("(\\p{Print}{30,50}/)".toRegex(), "$1\n")
+        val i =
+          Messages.showDialog(
+            null,
+            wrappedPrompt,
+            "Android Studio Setup",
+            wrappedFailure,
+            arrayOf("Retry", "Cancel"),
+            0,
+            0,
+            Messages.getErrorIcon(),
+          )
+        response.set(i == Messages.YES)
+      },
+      ModalityState.any(),
+    )
+    if (!response.get()) {
+      throw InstallationCancelledException()
+    } else {
+      context.print(failureDescription + "\n", ConsoleViewContentType.ERROR_OUTPUT)
+    }
   }
 
   companion object {

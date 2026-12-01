@@ -31,7 +31,6 @@ import com.android.tools.idea.sdk.wizard.SdkQuickfixUtils
 import com.android.tools.idea.sdk.wizard.SdkQuickfixUtils.PackageResolutionException
 import com.android.tools.idea.ui.ApplicationUtils
 import com.android.tools.idea.welcome.config.AndroidFirstRunPersistentData
-import com.google.common.base.Function
 import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.openapi.application.ModalityState
 import java.io.File
@@ -72,21 +71,29 @@ class SdkComponentInstaller {
     }
 
     val INSTALL_COMPONENTS_OPERATION_PROGRESS_SHARE = 1.0
-    val install =
-      InstallSdkComponentsOperation(
-        installContext,
-        localHandler,
-        installableSdkComponents,
-        this,
-        INSTALL_COMPONENTS_OPERATION_PROGRESS_SHARE,
-      )
-
     try {
-      install
-        .then(SetPreference(installerTimestamp, modalityState))
-        .then(ConfigureComponents(installContext, installableSdkComponents, localHandler))
-        .then(CheckSdkOperation(installContext))
-        .execute(destination)
+      InstallSdkComponentsOperation(
+          installContext,
+          localHandler,
+          installableSdkComponents,
+          this,
+          INSTALL_COMPONENTS_OPERATION_PROGRESS_SHARE,
+        )
+        .execute()
+
+      installContext.checkCanceled()
+      ApplicationUtils.invokeWriteActionAndWait(modalityState) {
+        IdeSdks.getInstance().setAndroidSdkPath(destination)
+        AndroidFirstRunPersistentData.getInstance().markSdkUpToDate(installerTimestamp)
+      }
+
+      installContext.checkCanceled()
+      for (component in installableSdkComponents) {
+        component.configure(installContext, localHandler)
+      }
+
+      installContext.checkCanceled()
+      CheckSdk.check(localHandler)
     } catch (e: InstallationCancelledException) {
       installContext.print("Android Studio setup was canceled", ConsoleViewContentType.ERROR_OUTPUT)
     }
@@ -160,30 +167,5 @@ class SdkComponentInstaller {
       }
     sdkManager.loadSynchronously(RepoManager.DEFAULT_EXPIRATION_PERIOD_MS, progress.createSubProgress(1.0), null, null)
     progress.fraction = 1.0
-  }
-
-  private class SetPreference(private val myInstallerTimestamp: String?, private val myModalityState: ModalityState) :
-    Function<File, File> {
-    override fun apply(input: File): File {
-      ApplicationUtils.invokeWriteActionAndWait(myModalityState) {
-        IdeSdks.getInstance().setAndroidSdkPath(input)
-        AndroidFirstRunPersistentData.getInstance().markSdkUpToDate(myInstallerTimestamp)
-      }
-
-      return input
-    }
-  }
-
-  private class ConfigureComponents(
-    private val myInstallContext: InstallContext,
-    private val mySelectedComponents: Collection<InstallableSdkComponentTreeNode>,
-    private val mySdkHandler: AndroidSdkHandler,
-  ) : Function<File, File> {
-    override fun apply(input: File): File {
-      for (component in mySelectedComponents) {
-        component.configure(myInstallContext, mySdkHandler)
-      }
-      return input
-    }
   }
 }

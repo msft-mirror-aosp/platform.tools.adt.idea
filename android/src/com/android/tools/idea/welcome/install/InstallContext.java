@@ -18,11 +18,12 @@ package com.android.tools.idea.welcome.install;
 import com.android.tools.idea.welcome.wizard.ProgressStep;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.ui.ConsoleViewContentType;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
-import com.intellij.openapi.util.ThrowableComputable;
-import org.jetbrains.annotations.NotNull;
-
+import com.intellij.openapi.progress.ProgressManager;
 import java.io.File;
+import org.jetbrains.annotations.NotNull;
 
 /**
  * Keeps installation process state.
@@ -52,43 +53,59 @@ public class InstallContext {
     myProgressStep.print(message, contentType);
   }
 
-  public <R, E extends Exception> R run(ThrowableComputable<R, E> operation, double progressRatio) throws E {
-    Wrapper<R, E> wrapper = new Wrapper<>(operation);
-    myProgressStep.run(wrapper, progressRatio);
-
-    return wrapper.getResult();
+  public void run(@NotNull Operation operation, double progressRatio)
+      throws WizardException, InstallationCancelledException {
+    checkCanceled();
+    try {
+      if (progressRatio == 0.0) {
+        operation.run(new EmptyProgressIndicator());
+        return;
+      }
+      Wrapper wrapper = new Wrapper(operation);
+      myProgressStep.run(wrapper, progressRatio);
+      wrapper.rethrowIfFailed();
+    }
+    catch (ProcessCanceledException e) {
+      throw new InstallationCancelledException();
+    }
   }
 
-  private static class Wrapper<R, E extends Exception> implements Runnable {
-    private final ThrowableComputable<R, E> myRunnable;
-    private volatile R myResult;
-    private volatile E myException;
+  @FunctionalInterface
+  public interface Operation {
+    void run(@NotNull ProgressIndicator indicator) throws WizardException, InstallationCancelledException;
+  }
 
-    public Wrapper(ThrowableComputable<R, E> runnable) {
-      myRunnable = runnable;
+  private static class Wrapper implements Runnable {
+    private final Operation myOperation;
+    private volatile Exception myException;
+
+    private Wrapper(Operation operation) {
+      myOperation = operation;
     }
 
     @Override
     public void run() {
       try {
-        myResult = myRunnable.compute();
+        ProgressIndicator indicator = ProgressManager.getInstance().getProgressIndicator();
+        myOperation.run(indicator != null ? indicator : new EmptyProgressIndicator());
       }
       catch (RuntimeException e) {
         throw e;
       }
       catch (Exception e) {
-        // We know this is not a runtime exception, hence it is the exception from the callable prototype
-        //noinspection unchecked
-        myException = (E)e;
+        myException = e;
       }
     }
 
-    private R getResult() throws E {
-      if (myException != null) {
-        throw myException;
+    private void rethrowIfFailed() throws WizardException, InstallationCancelledException {
+      if (myException instanceof WizardException) {
+        throw (WizardException)myException;
       }
-      else {
-        return myResult;
+      if (myException instanceof InstallationCancelledException) {
+        throw (InstallationCancelledException)myException;
+      }
+      if (myException != null) {
+        throw new RuntimeException(myException);
       }
     }
   }

@@ -27,8 +27,6 @@ import com.android.tools.idea.sdk.StudioSettingsController
 import com.android.tools.idea.welcome.install.AehdSdkComponentTreeNode
 import com.android.tools.idea.welcome.install.AehdSdkComponentTreeNode.InstallationIntention
 import com.android.tools.idea.welcome.install.InstallContext
-import com.android.tools.idea.welcome.install.InstallOperation
-import com.android.tools.idea.welcome.install.InstallOperation.Companion.wrap
 import com.android.tools.idea.welcome.install.InstallSdkComponentsOperation
 import com.android.tools.idea.welcome.install.InstallableSdkComponentTreeNode
 import com.android.tools.idea.welcome.install.InstallationCancelledException
@@ -48,7 +46,6 @@ import com.intellij.platform.ide.progress.TaskCancellation
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.platform.util.progress.reportRawProgress
 import com.intellij.util.PlatformUtils
-import java.io.File
 
 class AehdWizardController(val sdkComponentInstaller: SdkComponentInstaller = SdkComponentInstaller()) {
 
@@ -84,31 +81,24 @@ class AehdWizardController(val sdkComponentInstaller: SdkComponentInstaller = Sd
 
     val selectedComponents: Collection<InstallableSdkComponentTreeNode> = Lists.newArrayList(aehdSdkComponentTreeNode)
 
-    var configureAehdProgressRatio = 1.0
-    if (aehdSdkComponentTreeNode.installationIntention.isInstall()) {
-      configureAehdProgressRatio = 0.5 // leave the first half of the progress to the updates check & install operation
-    }
+    val isInstall = aehdSdkComponentTreeNode.installationIntention.isInstall()
+    val configureAehdProgressRatio = if (isInstall) 0.5 else 1.0
 
-    val configureAehdOperation =
-      wrap(
-        installContext,
-        { input: File ->
-          aehdSdkComponentTreeNode.configure(installContext, sdkHandler)
-          input
+    try {
+      if (isInstall) {
+        InstallSdkComponentsOperation(installContext, sdkHandler, selectedComponents, sdkComponentInstaller, 0.5).execute()
+      }
+      installContext.run(
+        { indicator ->
+          indicator.start()
+          try {
+            aehdSdkComponentTreeNode.configure(installContext, sdkHandler)
+          } finally {
+            indicator.fraction = 1.0
+          }
         },
         configureAehdProgressRatio,
       )
-
-    val opChain: InstallOperation<File, File>
-    if (aehdSdkComponentTreeNode.installationIntention.isInstall()) {
-      val install = InstallSdkComponentsOperation(installContext, sdkHandler, selectedComponents, sdkComponentInstaller, 0.5)
-      opChain = install.then(configureAehdOperation)
-    } else {
-      opChain = configureAehdOperation
-    }
-
-    try {
-      opChain.execute(sdkHandler.location!!.toFile())
     } catch (e: InstallationCancelledException) {
       installContext.print("Android Studio setup was canceled", ConsoleViewContentType.ERROR_OUTPUT)
     } catch (e: WizardException) {
