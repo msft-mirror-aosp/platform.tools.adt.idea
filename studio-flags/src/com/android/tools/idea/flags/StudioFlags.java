@@ -1432,6 +1432,12 @@ public final class StudioFlags {
     "If enabled, causes the translations editor to reload data when resource files are edited"
   );
 
+  public static final Flag<Boolean> TRANSLATIONS_EDITOR_AI_TRANSLATE = new BooleanFlag(
+    EDITOR, "translations.editor.ai.translate",
+    "Translate missing strings with AI",
+    "If enabled, the Translations Editor and the MissingTranslation lint check offer to generate missing translations with AI."
+  );
+
   public static final Flag<Boolean> RESTRICT_TO_COMPLETION_WEIGHER = new BooleanFlag(
     EDITOR, "restrict.to.completion.weigher",
     "Enable use of the weigher that demotes elements annotated with @RestrictTo.",
