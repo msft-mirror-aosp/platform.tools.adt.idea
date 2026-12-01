@@ -28,6 +28,7 @@ import com.intellij.lang.injection.InjectedLanguageManager
 import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnActionEvent.createEvent
 import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.markup.GutterIconRenderer.Alignment
 import com.intellij.openapi.module.ModuleUtilCore
@@ -105,10 +106,11 @@ internal class RunSqliteStatementAnnotator : LineMarkerProviderDescriptor() {
   }
 
   private fun getNavHandler(pointer: SmartPsiElementPointer<PsiLanguageInjectionHost>): GutterIconNavigationHandler<PsiElement> {
-    return GutterIconNavigationHandler { event, element ->
-      val targetElement = pointer.element ?: return@GutterIconNavigationHandler
+    return GutterIconNavigationHandler { event, _ ->
+      val targetElement = runReadActionBlocking { pointer.element } ?: return@GutterIconNavigationHandler
+      val project = pointer.project
 
-      val sqliteExplorerProjectService = DatabaseInspectorProjectService.getInstance(element.project)
+      val sqliteExplorerProjectService = DatabaseInspectorProjectService.getInstance(project)
       if (!sqliteExplorerProjectService.hasOpenDatabase()) {
         JBPopupFactory.getInstance()
           .createBalloonBuilder(JLabel(message("no.db.in.inspector")))
@@ -119,7 +121,7 @@ internal class RunSqliteStatementAnnotator : LineMarkerProviderDescriptor() {
         return@GutterIconNavigationHandler
       }
 
-      val action = RunSqliteStatementGutterIconAction(element.project, targetElement, DatabaseInspectorViewsFactoryImpl.getInstance())
+      val action = RunSqliteStatementGutterIconAction(project, targetElement, DatabaseInspectorViewsFactoryImpl.getInstance())
       action.actionPerformed(createEvent(action, DataContext.EMPTY_CONTEXT, null, "", ActionUiKind.NONE, event))
     }
   }

@@ -19,6 +19,7 @@ import com.android.tools.idea.run.activity.ActivityLocatorUtils
 import com.android.tools.idea.sqlite.localization.DatabaseInspectorBundle.message
 import com.intellij.ide.util.TreeClassChooserFactory
 import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.editor.event.DocumentListener
@@ -100,15 +101,22 @@ class ClassPicker(private val project: Project, private val base: String, toolTi
       if (name.isEmpty()) {
         return
       }
-      val cls = findClass(name)
-      if (cls == null) {
-        errorLabel.text = message("class.selector.not.found.error")
-        errorLabel.isVisible = true
-        return
+      val error = runReadActionBlocking {
+        val cls = findClass(name)
+        when {
+          cls == null -> message("class.selector.not.found.error")
+          else -> {
+            val baseClass = findClass(base)
+            if (baseClass != null && !cls.isInheritor(baseClass, true)) {
+              message("class.selector.type.error", base.substringAfterLast('.'))
+            } else {
+              null
+            }
+          }
+        }
       }
-      val baseClass = findClass(base) ?: return
-      if (!cls.isInheritor(baseClass, true)) {
-        errorLabel.text = message("class.selector.type.error", base.substringAfterLast('.'))
+      if (error != null) {
+        errorLabel.text = error
         errorLabel.isVisible = true
       }
     }
@@ -131,9 +139,8 @@ class ClassPicker(private val project: Project, private val base: String, toolTi
       if (!project.isInitialized) {
         return
       }
-      val baseClass = findClass(base) ?: return
-
-      val initialClass = findClass(editorTextField.getText())
+      val (baseClass, initialClass) =
+        runReadActionBlocking { findClass(base)?.let { it to findClass(editorTextField.getText()) } } ?: return
 
       // TODO(aalbert): Filter classes we should not track like BundledSQLiteDriver etc
       val chooser =
@@ -147,7 +154,8 @@ class ClassPicker(private val project: Project, private val base: String, toolTi
           )
       chooser.showDialog()
       val selectedClass = chooser.selected ?: return
-      editorTextField.setText(ActivityLocatorUtils.getQualifiedActivityName(selectedClass))
+      val qualifiedName = runReadActionBlocking { ActivityLocatorUtils.getQualifiedActivityName(selectedClass) }
+      editorTextField.setText(qualifiedName)
     }
   }
 

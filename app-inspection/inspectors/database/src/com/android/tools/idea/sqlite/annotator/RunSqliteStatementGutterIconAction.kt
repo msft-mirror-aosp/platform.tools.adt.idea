@@ -69,11 +69,13 @@ class RunSqliteStatementGutterIconAction(
     if (openDatabases.isEmpty()) return
 
     val injectedPsiFile =
-      InjectedLanguageManager.getInstance(project)
-        .getInjectedPsiFiles(element)
-        .orEmpty()
-        .firstOrNull { it.first.language == AndroidSqlLanguage.INSTANCE }
-        ?.first ?: return
+      runReadActionBlocking {
+        InjectedLanguageManager.getInstance(project)
+          .getInjectedPsiFiles(element)
+          .orEmpty()
+          .firstOrNull { it.first.language == AndroidSqlLanguage.INSTANCE }
+          ?.first
+      } ?: return
 
     if (openDatabases.size == 1) {
       runSqliteStatement(openDatabases.first(), injectedPsiFile)

@@ -31,7 +31,8 @@ import com.android.tools.idea.sqlite.ui.notifyError
 import com.android.tools.idea.sqlite.ui.tableView.TableView
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.CustomShortcutSet
-import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.invokeLater
+import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.editor.event.DocumentListener
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -71,7 +72,11 @@ class SqliteEvaluatorViewImpl(
   override val tableView: TableView,
   private val schemaProvider: SchemaProvider,
   private val dropPsiCaches: () -> Unit = {
-    ApplicationManager.getApplication().invokeLaterOnWriteThread { PsiManager.getInstance(project).dropPsiCaches() }
+    invokeLater {
+      if (!project.isDisposed) {
+        runWriteAction { PsiManager.getInstance(project).dropPsiCaches() }
+      }
+    }
   },
 ) : SqliteEvaluatorView {
 

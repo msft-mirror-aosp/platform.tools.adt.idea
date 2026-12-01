@@ -20,6 +20,7 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.google.common.truth.Truth.assertThat
 import com.intellij.ide.util.TreeClassChooser
 import com.intellij.ide.util.TreeClassChooserFactory
+import com.intellij.openapi.application.impl.TestOnlyThreading
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiClass
 import com.intellij.psi.search.ProjectScope
@@ -121,6 +122,31 @@ class ClassPickerTest {
     val picker = ClassPicker(project, "androidx.sqlite.SQLiteDriver")
 
     picker.browseButton().doClick()
+
+    verify(mockChooser).showDialog()
+    assertThat(picker.text).isEqualTo("com.app.SQLiteDriver")
+  }
+
+  @Test
+  fun clickBrowseOnEdtWithoutWriteIntentLock() {
+    val mockChooserFactory = mock<TreeClassChooserFactory>()
+    val mockChooser = mock<TreeClassChooser>()
+    project.replaceService(TreeClassChooserFactory::class.java, mockChooserFactory, disposable)
+    whenever(
+        mockChooserFactory.createInheritanceClassChooser(
+          eq("Select SQLiteDriver Class"),
+          eq(ProjectScope.getAllScope(project)),
+          eq(findClass("androidx.sqlite.SQLiteDriver")),
+          anyOrNull(),
+        )
+      )
+      .thenReturn(mockChooser)
+    whenever(mockChooser.selected).thenReturn(findClass("com.app.SQLiteDriver"))
+    val picker = ClassPicker(project, "androidx.sqlite.SQLiteDriver")
+
+    TestOnlyThreading.releaseTheAcquiredWriteIntentLockThenExecuteActionAndTakeWriteIntentLockBack {
+      picker.browseButton().doClick()
+    }
 
     verify(mockChooser).showDialog()
     assertThat(picker.text).isEqualTo("com.app.SQLiteDriver")
