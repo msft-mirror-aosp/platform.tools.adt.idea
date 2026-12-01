@@ -213,3 +213,23 @@ internal fun createEmptyGradleSettingsFile(projectRootPath: File) {
   Truth.assertAbout(FileSubject.file()).that(settingsFilePath).isFile()
   AndroidTestBase.refreshProjectFiles()
 }
+
+/**
+ * Clones [sourceModule] into a new sibling module directory [newModule] under [projectRoot], updating its `applicationId` and `namespace`
+ * to [newNamespace] and including it in `settings.gradle`.
+ */
+internal fun addClonedSiblingModule(
+  projectRoot: File,
+  sourceModule: String,
+  newModule: String,
+  newNamespace: String,
+) {
+  val targetDir = projectRoot.resolve(newModule)
+  projectRoot.resolve(sourceModule).copyRecursively(targetDir, overwrite = true)
+  targetDir.resolve("build.gradle").replaceContent { content ->
+    content
+      .replace(Regex("""(applicationId\s*=?\s*)["'][^"']+["']""")) { "${it.groupValues[1]}\"$newNamespace\"" }
+      .replace(Regex("""(namespace\s*=?\s*)["'][^"']+["']""")) { "${it.groupValues[1]}\"$newNamespace\"" }
+  }
+  projectRoot.resolve("settings.gradle").appendText("\ninclude ':$newModule'\n")
+}

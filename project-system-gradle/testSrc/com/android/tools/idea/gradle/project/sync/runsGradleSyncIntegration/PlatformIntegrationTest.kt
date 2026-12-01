@@ -16,11 +16,13 @@
 package com.android.tools.idea.gradle.project.sync.runsGradleSyncIntegration
 
 import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.idea.gradle.project.model.GradleAndroidModel
 import com.android.tools.idea.gradle.project.sync.CapturePlatformModelsProjectResolverExtension
 import com.android.tools.idea.gradle.project.sync.GRADLE_SYNC_TOPIC
 import com.android.tools.idea.gradle.project.sync.GradleSyncInvoker
 import com.android.tools.idea.gradle.project.sync.GradleSyncListenerWithRoot
 import com.android.tools.idea.gradle.project.sync.GradleSyncState
+import com.android.tools.idea.gradle.project.sync.GradleSyncStateHolder
 import com.android.tools.idea.gradle.project.sync.TestExceptionModel
 import com.android.tools.idea.gradle.project.sync.TestGradleModel
 import com.android.tools.idea.gradle.project.sync.TestParameterizedGradleModel
@@ -28,6 +30,7 @@ import com.android.tools.idea.gradle.project.sync.idea.isResilientSyncEnabled
 import com.android.tools.idea.gradle.project.sync.snapshots.PreparedTestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProjectDefinition.Companion.prepareTestProject
+import com.android.tools.idea.gradle.project.sync.snapshots.addClonedSiblingModule
 import com.android.tools.idea.gradle.util.GradleVersions
 import com.android.tools.idea.projectsystem.PROJECT_SYSTEM_SYNC_TOPIC
 import com.android.tools.idea.projectsystem.ProjectSystemSyncManager
@@ -37,9 +40,11 @@ import com.android.tools.idea.startup.GradleSpecificInitializer
 import com.android.tools.idea.testing.AndroidGradleTests
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.IntegrationTestEnvironmentRule
+import com.android.tools.idea.testing.gradleModule
 import com.android.tools.idea.testing.verifySyncSuccessful
 import com.google.common.truth.Expect
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.extensions.impl.ExtensionsAreaImpl
 import com.intellij.openapi.externalSystem.model.DataNode
@@ -47,6 +52,7 @@ import com.intellij.openapi.externalSystem.model.Key
 import com.intellij.openapi.externalSystem.model.ProjectKeys
 import com.intellij.openapi.externalSystem.model.project.ModuleData
 import com.intellij.openapi.externalSystem.model.project.ProjectData
+import com.intellij.openapi.externalSystem.service.internal.ExternalSystemPartialResolutionException
 import com.intellij.openapi.externalSystem.service.project.IdeModifiableModelsProvider
 import com.intellij.openapi.externalSystem.service.project.manage.AbstractModuleDataService
 import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataService
@@ -60,6 +66,7 @@ import com.intellij.openapi.progress.util.ProgressWindow
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.registry.Registry
+import com.intellij.openapi.util.registry.RegistryManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.NewVirtualFile
@@ -74,6 +81,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import org.jetbrains.annotations.SystemIndependent
+import org.jetbrains.plugins.gradle.service.project.AbstractProjectResolverExtension
+import org.jetbrains.plugins.gradle.service.project.DefaultProjectResolverContext
+import org.jetbrains.plugins.gradle.service.project.GradleProjectResolverExtension
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -556,6 +566,165 @@ class PlatformIntegrationTest {
         """
           .trimMargin()
       )
+  }
+
+  @Suppress("UnstableApiUsage")
+  @Test
+  fun testCorrectSyncEventsPublished_partialDataImporterCancelledAfterSuccessfulOpen() {
+    val simpleApplication = projectRule.prepareTestProject(TestProject.SIMPLE_APPLICATION, "project")
+    val root = simpleApplication.root
+
+    val log =
+      try {
+        StudioFlags.PHASED_SYNC_ENABLED.override(true)
+        StudioFlags.RESILIENT_MODEL_FETCH_ENABLED.override(true)
+        GradleSpecificInitializer.initializePhasedSync()
+
+        simpleApplication.openProjectWithEventLogging { project ->
+          expect.that(GradleSyncState.getInstance(project).lastSyncFailed()).isFalse()
+          expect.that(project.getProjectSystem().getSyncManager().getLastSyncResult()).isEqualTo(SyncResult.SUCCESS)
+
+          addClonedSiblingModule(root, sourceModule = "app", newModule = "broken", newNamespace = "google.simpleapplication.broken")
+          root
+            .resolve("broken/build.gradle")
+            .appendText(
+              "\n" +
+                """
+                android {
+                  sourceSets.main.java.srcDir({ throw new RuntimeException("Broken model builder in :broken") })
+                }
+                """
+                  .trimIndent()
+            )
+
+          (ApplicationManager.getApplication().extensionArea as ExtensionsAreaImpl)
+            .getExtensionPoint(ProjectDataService.EP_NAME)
+            .registerExtension(CancellingService(), projectRule.testRootDisposable)
+
+          AndroidGradleTests.syncProject(project, GradleSyncInvoker.Request.testRequest()) {
+            // Do not check status.
+          }
+
+          // Cancelling partial data import reports cancelled (preserving the prior SUCCESS state) rather than the deferred resilient
+          // failure.
+          expect.that(GradleSyncState.getInstance(project).isSyncInProgress).isFalse()
+          expect.that(GradleSyncState.getInstance(project).externalSystemTaskId).isNull()
+          expect.that(GradleSyncState.getInstance(project).lastSyncFailed()).isFalse()
+          expect.that(project.getProjectSystem().getSyncManager().getLastSyncResult()).isEqualTo(SyncResult.SUCCESS)
+          expect.that(project.getService(GradleSyncStateHolder.SyncStateUpdaterService::class.java).runningTasks).isEmpty()
+        }
+      } finally {
+        StudioFlags.RESILIENT_MODEL_FETCH_ENABLED.clearOverride()
+        StudioFlags.PHASED_SYNC_ENABLED.clearOverride()
+        GradleSpecificInitializer.initializePhasedSync()
+      }
+
+    assertThat(log)
+      .isEqualTo(
+        """
+        |started(.)
+        |succeeded(.)
+        |ended: SUCCESS
+        |started(.)
+        |cancelled(.)
+        |ended: SUCCESS
+        """
+          .trimMargin()
+      )
+  }
+
+  private data class ObservedResolverFlags(
+    val phasedSyncEnabled: Boolean,
+    val streamingModelFetchingEnabled: Boolean,
+    val resilientSyncEnabled: Boolean,
+  )
+
+  private class ResolverFlagsRecorderExtension : AbstractProjectResolverExtension() {
+    override fun preImportCheck() {
+      val context = resolverCtx as? DefaultProjectResolverContext ?: return
+      lastObserved.set(
+        ObservedResolverFlags(
+          phasedSyncEnabled = context.isPhasedSyncEnabled,
+          streamingModelFetchingEnabled = context.isStreamingModelFetchingEnabled,
+          resilientSyncEnabled = context.isResilientSyncEnabled(),
+        )
+      )
+    }
+
+    companion object {
+      val lastObserved = AtomicReference<ObservedResolverFlags?>()
+    }
+  }
+
+  @Suppress("UnstableApiUsage")
+  @Test
+  fun `disabling phased sync disables streaming model fetching and resilient sync`() {
+    try {
+      StudioFlags.PHASED_SYNC_ENABLED.override(false)
+      StudioFlags.RESILIENT_MODEL_FETCH_ENABLED.override(true)
+      GradleSpecificInitializer.initializePhasedSync()
+
+      assertThat(RegistryManager.getInstance().get("gradle.phased.sync.enabled").asBoolean()).isFalse()
+      assertThat(RegistryManager.getInstance().get("gradle.use.resilient.model.fetch").asBoolean()).isFalse()
+
+      ResolverFlagsRecorderExtension.lastObserved.set(null)
+      (ApplicationManager.getApplication().extensionArea as ExtensionsAreaImpl)
+        .getExtensionPoint(GradleProjectResolverExtension.EP_NAME)
+        .registerExtension(ResolverFlagsRecorderExtension(), projectRule.testRootDisposable)
+
+      val preparedProject = projectRule.prepareTestProject(TestProject.SIMPLE_APPLICATION)
+      addClonedSiblingModule(
+        preparedProject.root,
+        sourceModule = "app",
+        newModule = "broken",
+        newNamespace = "google.simpleapplication.broken",
+      )
+      preparedProject.root
+        .resolve("broken/build.gradle")
+        .appendText(
+          "\n" +
+            """
+            android {
+              sourceSets.main.java.srcDir({ throw new RuntimeException("Broken model builder in :broken") })
+            }
+            """
+              .trimIndent()
+        )
+
+      val capturedException = AtomicReference<Exception?>()
+      preparedProject.open(
+        updateOptions = {
+          it.copy(
+            verifyOpened = { project ->
+              expect.that(project.getProjectSystem().getSyncManager().getLastSyncResult()).isEqualTo(SyncResult.FAILURE)
+            },
+            syncExceptionHandler = { e -> capturedException.set(e) },
+          )
+        }
+      ) { project ->
+        val observed = ResolverFlagsRecorderExtension.lastObserved.get()
+        assertThat(observed).isNotNull()
+        expect.that(observed!!.phasedSyncEnabled).isFalse()
+        assertWithMessage(
+            "IntelliJ enabled streaming model fetching with gradle.phased.sync.enabled=false; " +
+              "re-evaluate removing the phased-sync gate on resilient sync"
+          )
+          .that(observed.streamingModelFetchingEnabled)
+          .isFalse()
+        expect.that(observed.resilientSyncEnabled).isFalse()
+
+        // Non-resilient sync must abort on :broken without importing partial models for healthy sibling :app.
+        val exception = capturedException.get()
+        assertThat(exception).isNotNull()
+        expect.that(exception).isNotInstanceOf(ExternalSystemPartialResolutionException::class.java)
+        expect.that(exception!!.message).contains("Broken model builder in :broken")
+        expect.that(project.gradleModule(":app")?.let { GradleAndroidModel.get(it) }).isNull()
+      }
+    } finally {
+      StudioFlags.RESILIENT_MODEL_FETCH_ENABLED.clearOverride()
+      StudioFlags.PHASED_SYNC_ENABLED.clearOverride()
+      GradleSpecificInitializer.initializePhasedSync()
+    }
   }
 
   @Test

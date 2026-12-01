@@ -387,17 +387,17 @@ class SyncScenariosIntegrationTest {
       preparedProject.root.resolve("settings.gradle").appendText("\ninclude ':broken'\n")
       val brokenDir = preparedProject.root.resolve("broken")
       preparedProject.root.resolve("app").copyRecursively(brokenDir, overwrite = true)
-      brokenDir
-        .resolve("build.gradle")
-        .appendText(
-          """
+      val brokenBuildFile = brokenDir.resolve("build.gradle")
+      val originalBrokenBuildContent = brokenBuildFile.readText()
+      brokenBuildFile.appendText(
+        """
 
-          android {
-            sourceSets.main.java.srcDir({ throw new RuntimeException("Broken model builder in :broken") })
-          }
-          """
-            .trimIndent()
-        )
+        android {
+          sourceSets.main.java.srcDir({ throw new RuntimeException("Broken model builder in :broken") })
+        }
+        """
+          .trimIndent()
+      )
 
       val buildEvents = ContainerUtil.createConcurrentList<BuildEvent>()
       val allBuildEventsProcessedLatch = CountDownLatch(1)
@@ -452,6 +452,15 @@ class SyncScenariosIntegrationTest {
           .that(project.gradleModule(":app")?.let { GradleAndroidModel.get(it)?.applicationId })
           .isEqualTo("com.example.dependentmodules.app.updated")
         expect.that(project.gradleModule(":broken")?.let { GradleAndroidModel.get(it) }).isNull()
+
+        // Fixing :broken and running a recovery sync must succeed and import :broken cleanly.
+        brokenBuildFile.writeText(originalBrokenBuildContent)
+        project.requestSyncAndWait()
+        expect.that(project.getProjectSystem().getSyncManager().getLastSyncResult()).isEqualTo(ProjectSystemSyncManager.SyncResult.SUCCESS)
+        expect
+          .that(project.gradleModule(":app")?.let { GradleAndroidModel.get(it)?.applicationId })
+          .isEqualTo("com.example.dependentmodules.app.updated")
+        expect.that(project.gradleModule(":broken")?.let { GradleAndroidModel.get(it) }).isNotNull()
       }
     } finally {
       StudioFlags.RESILIENT_MODEL_FETCH_ENABLED.clearOverride()
