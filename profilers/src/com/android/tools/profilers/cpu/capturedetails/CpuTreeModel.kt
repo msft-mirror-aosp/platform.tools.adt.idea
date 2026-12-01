@@ -49,7 +49,7 @@ class CpuTreeModel<T : Aggregate<T>>(val clockType: ClockType, private val range
   private val rangeChanged =
     AsyncUpdater.by(
       ApplicationManager.getApplication()::invokeAndWait,
-      backgroundExecutor::execute,
+      backgroundExecutor,
       { root },
       { it.withRange(clockType, range, treeRange, order) },
       { newRoot ->

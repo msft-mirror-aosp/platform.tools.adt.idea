@@ -156,7 +156,7 @@ sealed class CaptureDetails(val clockType: ClockType, val capture: CpuCapture) {
         val selectionRangeChanged =
           AsyncUpdater.by(
             ApplicationManager.getApplication()::invokeAndWait,
-            backgroundExecutor::execute,
+            backgroundExecutor,
             { node to topDownNode },
             { (_, oldTopDownNode) ->
               // This range needs to account for the multiple children,
