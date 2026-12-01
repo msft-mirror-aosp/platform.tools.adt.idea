@@ -29,10 +29,12 @@ import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.StudioProfilersView
 import com.android.tools.profilers.TaskProfilersView
 import com.android.tools.profilers.Utils
+import com.android.tools.profilers.cpu.CaptureNode
 import com.android.tools.profilers.cpu.CpuCapture
 import com.android.tools.profilers.cpu.CpuThreadInfo
 import com.android.tools.profilers.cpu.CpuThreadTrackModel
 import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType
+import com.android.tools.profilers.cpu.nodemodel.SingleNameModel
 import com.android.tools.profilers.cpu.systemtrace.CpuSystemTraceData
 import com.google.common.truth.Truth.assertThat
 import com.intellij.testFramework.ApplicationRule
@@ -42,6 +44,7 @@ import com.intellij.testFramework.RunsInEdt
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import javax.swing.JTable
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -157,6 +160,163 @@ class CpuThreadSummaryDetailsViewTest {
   }
 
   @Test
+  fun attachingTwiceFollowsRangeWithOneListener() {
+    val services = QueuedExecutorServices()
+    val timeline = DefaultTimeline().apply { viewRange.set(10.0, 50.0) }
+    val view = createViewWithTwoEvents(services, timeline)
+
+    // Each attach refreshes once.
+    view.addNotify()
+    view.addNotify()
+    assertThat(services.poolTasks).hasSize(2)
+
+    // A range change then starts exactly one search, not one per attach.
+    timeline.viewRange.set(100.0, 180.0)
+    assertThat(services.poolTasks).hasSize(3)
+
+    // Of the three searches only the latest one updates the table.
+    while (services.poolTasks.isNotEmpty()) services.poolTasks.removeFirst().run()
+    assertThat(services.mainTasks).hasSize(1)
+    services.mainTasks.removeFirst().run()
+    assertThat(shownEventNames(view)).containsExactly("SecondEvent")
+  }
+
+  @Test
+  fun newerRangeSupersedesSearchThatHasNotStarted() {
+    val services = QueuedExecutorServices()
+    val timeline = DefaultTimeline().apply { viewRange.set(10.0, 50.0) }
+    val view = createViewWithTwoEvents(services, timeline)
+
+    // Two searches are queued: one from attaching and one from the range change.
+    view.addNotify()
+    timeline.viewRange.set(100.0, 180.0)
+    assertThat(services.poolTasks).hasSize(2)
+
+    // The older search does no work: it posts nothing to the UI thread.
+    services.poolTasks.removeFirst().run()
+    assertThat(services.mainTasks).isEmpty()
+
+    // The latest search runs and its result is shown.
+    services.poolTasks.removeFirst().run()
+    services.mainTasks.removeFirst().run()
+    assertThat(shownEventNames(view)).containsExactly("SecondEvent")
+  }
+
+  @Test
+  fun newerRangeDiscardsResultOfSearchThatHasFinished() {
+    val services = QueuedExecutorServices()
+    val timeline = DefaultTimeline().apply { viewRange.set(10.0, 50.0) }
+    val view = createViewWithTwoEvents(services, timeline)
+
+    // The first search finds "FirstEvent", but its UI update is still pending when the range changes.
+    view.addNotify()
+    services.poolTasks.removeFirst().run()
+    val olderUiUpdate = services.mainTasks.removeFirst()
+    timeline.viewRange.set(100.0, 180.0)
+
+    // The older result is not shown, whether it arrives before the latest result...
+    olderUiUpdate.run()
+    assertThat(shownEventNames(view)).isEmpty()
+
+    // ...or after it.
+    services.poolTasks.removeFirst().run()
+    services.mainTasks.removeFirst().run()
+    assertThat(shownEventNames(view)).containsExactly("SecondEvent")
+    olderUiUpdate.run()
+    assertThat(shownEventNames(view)).containsExactly("SecondEvent")
+  }
+
+  @Test
+  fun detachedViewIgnoresPendingSearches() {
+    val services = QueuedExecutorServices()
+    val timeline = DefaultTimeline().apply { viewRange.set(10.0, 50.0) }
+    val view = createViewWithTwoEvents(services, timeline)
+
+    // A search that is still queued when the view is detached does no work: it posts nothing to the UI thread.
+    view.addNotify()
+    assertThat(services.poolTasks).hasSize(1)
+    view.removeNotify()
+    services.poolTasks.removeFirst().run()
+    assertThat(services.mainTasks).isEmpty()
+
+    // A search that finished before the view was detached does not update the table afterwards.
+    view.addNotify()
+    services.poolTasks.removeFirst().run()
+    assertThat(services.mainTasks).hasSize(1)
+    view.removeNotify()
+    services.mainTasks.removeFirst().run()
+    assertThat(shownEventNames(view)).isEmpty()
+
+    // Attaching the view again searches and shows the result, so the checks above are not passing just because nothing is ever shown.
+    view.addNotify()
+    services.poolTasks.removeFirst().run()
+    services.mainTasks.removeFirst().run()
+    assertThat(shownEventNames(view)).containsExactly("FirstEvent")
+  }
+
+  @Test
+  fun olderSearchDoesNotOverwriteResultAfterReattach() {
+    val services = QueuedExecutorServices()
+    val timeline = DefaultTimeline().apply { viewRange.set(10.0, 50.0) }
+    val view = createViewWithTwoEvents(services, timeline)
+
+    // The first search finds "FirstEvent", but its UI update is still pending.
+    view.addNotify()
+    services.poolTasks.removeFirst().run()
+    val olderUiUpdate = services.mainTasks.removeFirst()
+
+    // The view is detached, the range changes, and the view is attached again: the catch-up search completes and fills the table.
+    view.removeNotify()
+    timeline.viewRange.set(100.0, 180.0)
+    view.addNotify()
+    services.poolTasks.removeFirst().run()
+    services.mainTasks.removeFirst().run()
+    assertThat(shownEventNames(view)).containsExactly("SecondEvent")
+
+    // The older UI update arrives last and must not replace the newer table.
+    olderUiUpdate.run()
+    assertThat(shownEventNames(view)).containsExactly("SecondEvent")
+  }
+
+  @Test
+  fun latestSearchWithoutEventsRemovesTable() {
+    val services = QueuedExecutorServices()
+    val timeline = DefaultTimeline().apply { viewRange.set(10.0, 50.0) }
+    val view = createViewWithTwoEvents(services, timeline)
+
+    view.addNotify()
+    services.poolTasks.removeFirst().run()
+    services.mainTasks.removeFirst().run()
+    assertThat(shownEventNames(view)).containsExactly("FirstEvent")
+
+    // No event overlaps the new range, so the rows of the previous range are removed.
+    timeline.viewRange.set(60.0, 90.0)
+    services.poolTasks.removeFirst().run()
+    services.mainTasks.removeFirst().run()
+    assertThat(shownEventNames(view)).isEmpty()
+  }
+
+  @Test
+  fun failedSearchDoesNotBlockLaterSearches() {
+    val services = QueuedExecutorServices()
+    val timeline = DefaultTimeline().apply { viewRange.set(10.0, 50.0) }
+    var failSearch = true
+    val view = createViewWithTwoEvents(services, timeline) { failSearch }
+
+    // The first search fails, so it has no result to show.
+    view.addNotify()
+    assertThrows(IllegalStateException::class.java) { services.poolTasks.removeFirst().run() }
+    assertThat(services.mainTasks).isEmpty()
+
+    // The next range change still searches and shows its result.
+    failSearch = false
+    timeline.viewRange.set(100.0, 180.0)
+    services.poolTasks.removeFirst().run()
+    services.mainTasks.removeFirst().run()
+    assertThat(shownEventNames(view)).containsExactly("SecondEvent")
+  }
+
+  @Test
   fun threadStatesArePopulatedForSysTrace() {
     val timeline = DefaultTimeline().apply { viewRange.set(0.0, 0.0) }
     val sysTraceData = Mockito.mock(CpuSystemTraceData::class.java).apply { whenever(getThreadStatesForThread(123)).thenReturn(listOf()) }
@@ -180,4 +340,67 @@ class CpuThreadSummaryDetailsViewTest {
     val view = CpuThreadSummaryDetailsView(profilersView, model)
     assertThat(TreeWalker(view).descendants().filterIsInstance<JTable>()).isEmpty()
   }
+
+  /** Queues background and UI work instead of running it, so a test controls when each search and each UI update runs. */
+  private class QueuedExecutorServices : FakeIdeProfilerServices() {
+    val poolTasks = ArrayDeque<Runnable>()
+    val mainTasks = ArrayDeque<Runnable>()
+    override val poolExecutor: Executor = Executor { poolTasks.addLast(it) }
+    override val mainExecutor: Executor = Executor { mainTasks.addLast(it) }
+  }
+
+  /**
+   * Creates a view for a thread with "FirstEvent" at 10-50 and "SecondEvent" at 100-180, which follows the timeline's view range.
+   *
+   * @param failSearch a search throws [IllegalStateException] while this returns true
+   */
+  private fun createViewWithTwoEvents(
+    services: FakeIdeProfilerServices,
+    timeline: DefaultTimeline,
+    failSearch: () -> Boolean = { false },
+  ): CpuThreadSummaryDetailsView {
+    val customView =
+      TaskProfilersView(
+        StudioProfilers(ProfilerClient(grpcServer.channel), services),
+        FakeIdeProfilerComponents(),
+        disposableRule.disposable,
+      )
+    val root =
+      CaptureNode(SingleNameModel("Root")).apply {
+        startGlobal = 0
+        endGlobal = 300
+        depth = 0
+        addChild(
+          CaptureNode(SingleNameModel("FirstEvent")).apply {
+            startGlobal = 10
+            endGlobal = 50
+            depth = 1
+          }
+        )
+        addChild(
+          CaptureNode(SingleNameModel("SecondEvent")).apply {
+            startGlobal = 100
+            endGlobal = 180
+            depth = 1
+          }
+        )
+      }
+    val capture = Mockito.mock(CpuCapture::class.java).apply { whenever(getCaptureNode(123)).thenReturn(root) }
+    val cpuThreadTrackModel = CpuThreadTrackModel(capture, CpuThreadInfo(123, "foo"), timeline, MultiSelectionModel(), Utils::runOnUi)
+    val model =
+      object : CpuThreadAnalysisSummaryTabModel(CAPTURE_RANGE, timeline.viewRange) {
+        override fun getTopNodesInSelectionRange(k: Int): List<CaptureNode> {
+          check(!failSearch()) { "Search failed" }
+          return super.getTopNodesInSelectionRange(k)
+        }
+      }
+    model.dataSeries.add(cpuThreadTrackModel)
+    return CpuThreadSummaryDetailsView(customView, model)
+  }
+
+  /** The names in the "Longest running events" table, or an empty list if the table is not shown. */
+  private fun shownEventNames(view: CpuThreadSummaryDetailsView): List<String> =
+    TreeWalker(view).descendants().filterIsInstance<JTable>().flatMap { table ->
+      (0 until table.rowCount).map { table.model.getValueAt(it, 1).toString() }
+    }
 }

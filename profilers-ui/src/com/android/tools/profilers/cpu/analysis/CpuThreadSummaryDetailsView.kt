@@ -24,6 +24,7 @@ import com.android.tools.profilers.StudioProfilersView
 import com.google.common.annotations.VisibleForTesting
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JLabel
 import javax.swing.JPanel
 
@@ -38,6 +39,13 @@ class CpuThreadSummaryDetailsView(parentView: StudioProfilersView, tabModel: Cpu
   @get:VisibleForTesting val threadIdLabel = JLabel()
 
   private val nodesTablePanel = JPanel(BorderLayout())
+
+  /**
+   * Incremented for every new search and when this view is detached, so that only the latest search updates the table. An out-of-date
+   * search is skipped if it has not started, and its result is discarded if it has. Incremented and finally checked on the UI thread; the
+   * earlier check on the background thread only avoids starting a search that is already out of date.
+   */
+  private val searchGeneration = AtomicInteger()
 
   init {
     // Common section
@@ -73,6 +81,7 @@ class CpuThreadSummaryDetailsView(parentView: StudioProfilersView, tabModel: Cpu
   }
 
   override fun removeNotify() {
+    searchGeneration.incrementAndGet()
     tabModel.selectionRange.removeDependencies(observer)
     super.removeNotify()
   }
@@ -86,9 +95,12 @@ class CpuThreadSummaryDetailsView(parentView: StudioProfilersView, tabModel: Cpu
   }
 
   private fun populateNodesTable() {
+    val generation = searchGeneration.incrementAndGet()
     profilersView.studioProfilers.ideServices.poolExecutor.execute {
+      if (searchGeneration.get() != generation) return@execute
       val nodesInRange = tabModel.getTopNodesInSelectionRange(NUMBER_OF_TABLE_NODES)
       profilersView.studioProfilers.ideServices.mainExecutor.execute {
+        if (searchGeneration.get() != generation) return@execute
         nodesTablePanel.removeAll()
         if (nodesInRange.isNotEmpty()) {
           val nodesTable =
