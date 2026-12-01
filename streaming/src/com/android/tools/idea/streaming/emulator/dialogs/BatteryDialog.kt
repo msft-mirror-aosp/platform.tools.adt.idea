@@ -29,11 +29,13 @@ import com.intellij.ui.dsl.builder.RowLayout
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.gridLayout.UnscaledGaps
 import com.intellij.ui.scale.JBUIScale
+import com.intellij.util.ui.UIUtil
 import java.awt.Dimension
 import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
 import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
+import javax.swing.JSlider
 import javax.swing.SwingConstants
 import javax.swing.event.DocumentEvent
 
@@ -100,18 +102,15 @@ internal class BatteryDialog(emulator: EmulatorController) :
               row {
                 val label = message("battery.dialog.label.charge.level")
                 val accessibleLabel = label.removeSuffix(":")
-                slider(0, 100, 0, 0)
+                cell(SliderWithMinWidth(0, 100, SLIDER_WIDTH))
                   .label(label, LabelPosition.TOP)
                   .accessibleName(accessibleLabel)
                   .align(AlignX.FILL)
                   .resizableColumn()
                   .applyToComponent {
                     name = "chargeLevelSlider"
-                    paintLabels = false
-                    paintTicks = false
                     value = chargeLevel
                     isEnabled = stateInitialized
-                    preferredSize = Dimension(JBUIScale.scale(SLIDER_WIDTH), preferredSize.height)
                     // JSlider is rendered with some internal margins that make it appear misaligned compared to other widgets.
                     // Setting this property fixes that.
                     putClientProperty(DslComponentProperty.VISUAL_PADDINGS, UnscaledGaps(left = 11, right = 11))
@@ -309,4 +308,15 @@ internal class BatteryDialog(emulator: EmulatorController) :
     val health: BatteryHealth = BatteryHealth.GOOD,
     val status: BatteryStatus = BatteryStatus.NOT_CHARGING,
   )
+
+  /** A [JSlider] with a minimum width. */
+  private class SliderWithMinWidth(min: Int, max: Int, private val unscaledMinWidth: Int) : JSlider(min, max) {
+    init {
+      UIUtil.setSliderIsFilled(this, true)
+    }
+
+    override fun getPreferredSize(): Dimension = Dimension(JBUIScale.scale(unscaledMinWidth), super.getPreferredSize().height)
+
+    override fun getMinimumSize(): Dimension = Dimension(JBUIScale.scale(unscaledMinWidth), super.getMinimumSize().height)
+  }
 }
