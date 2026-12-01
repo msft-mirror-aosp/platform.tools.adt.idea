@@ -14,7 +14,6 @@ iml_module(
         "@intellij//:intellij-sdk",
         "//tools/adt/idea/as-driver:as-driver.utils",
         "//tools/base/testutils:studio.android.sdktools.testutils",
-        "//tools/base/common:studio.android.sdktools.common",
         "//tools/adt/idea/.idea/libraries:truth",
         "//tools/base/perf-logger:studio.perf-logger",
         "//tools/adt/idea/android:intellij.android.core",

@@ -53,10 +53,8 @@
     <orderEntry type="module" module-name="intellij.android.buildCommon" exported="" />
     <orderEntry type="module" module-name="intellij.android.common" />
     <orderEntry type="module" module-name="intellij.android.jps.model" />
-    <orderEntry type="module" module-name="intellij.android.rt" />
     <orderEntry type="module" module-name="android.sdktools.draw9patch" />
     <orderEntry type="module" module-name="android.sdktools.manifest-merger" />
-    <orderEntry type="module" module-name="android.sdktools.perflib" />
     <orderEntry type="module" module-name="intellij.android.adt.ui" />
     <orderEntry type="module" module-name="intellij.android.adt.ui.model" />
     <orderEntry type="module" module-name="android.sdktools.repository" />
@@ -69,7 +67,6 @@
     <orderEntry type="library" name="google-dexlib2" level="project" />
     <orderEntry type="library" name="libbinary-resources" level="project" />
     <orderEntry type="module" module-name="android.sdktools.analyzer" />
-    <orderEntry type="module" module-name="android.sdktools.pixelprobe" />
     <orderEntry type="module" module-name="analytics-tracker" />
     <orderEntry type="module" module-name="analytics-shared" />
     <orderEntry type="module" module-name="android.sdktools.common" />
@@ -97,22 +94,17 @@
       </library>
     </orderEntry>
     <orderEntry type="module" module-name="analytics-crash" />
-    <orderEntry type="library" name="aapt-proto" level="project" />
     <orderEntry type="library" name="emulator-proto" level="project" />
     <orderEntry type="library" name="studio-analytics-proto" level="project" />
     <orderEntry type="module" module-name="intellij.android.deploy" />
     <orderEntry type="module" module-name="android.sdktools.deployer" />
     <orderEntry type="module" module-name="android.sdktools.resource-repository" />
-    <orderEntry type="module" module-name="android.sdktools.tracer" />
     <orderEntry type="library" name="studio-proto" level="project" />
-    <orderEntry type="library" name="perfetto-proto" level="project" />
     <orderEntry type="module" module-name="intellij.android.wizardTemplate.plugin" />
     <orderEntry type="module" module-name="intellij.lint" />
     <orderEntry type="library" name="test-result-proto" level="project" />
     <orderEntry type="library" name="android-core-proto" level="project" />
     <orderEntry type="module" module-name="android.sdktools.zipflinger" />
-    <orderEntry type="module" module-name="intellij.android.projectSystem.gradle.models" />
-    <orderEntry type="module" module-name="intellij.android.projectSystem.gradle.sync" />
     <orderEntry type="module" module-name="intellij.android.compose-common" />
     <orderEntry type="module" module-name="intellij.android.server-flags" />
     <orderEntry type="library" name="studio-plugin-org.jetbrains.kotlin" level="project" />
@@ -132,15 +124,12 @@
     <orderEntry type="module" module-name="android.sdktools.adblib" />
     <orderEntry type="module" module-name="android.sdktools.device-provisioner" />
     <orderEntry type="module" module-name="intellij.android.execution.common" />
-    <orderEntry type="module" module-name="android.sdktools.process-monitor" />
     <orderEntry type="module" module-name="intellij.android.render-resources" />
     <orderEntry type="library" name="r8" level="project" />
     <orderEntry type="module" module-name="intellij.android.rendering" />
     <orderEntry type="module" module-name="intellij.android.preview-elements" />
     <orderEntry type="module" module-name="intellij.android.environment-services" />
-    <orderEntry type="library" name="libadb-server-proto" level="project" />
     <orderEntry type="module" module-name="intellij.android.preview-fast-compile" />
-    <orderEntry type="module" module-name="intellij.android.completion" />
     <orderEntry type="module" module-name="android.sdktools.backup" />
     <orderEntry type="library" name="studio-plugin-com.intellij.modules.json" level="project" />
     <orderEntry type="module" module-name="intellij.android.testartifacts" />

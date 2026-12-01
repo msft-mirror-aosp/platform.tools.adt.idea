@@ -19,7 +19,6 @@ iml_module(
         "//tools/adt/idea/android-test-framework:intellij.android.testFramework",
         "//tools/adt/idea/android:intellij.android.core.tests",
         "//tools/adt/idea/adt-ui:intellij.android.adt.ui",
-        "//tools/adt/idea/render-resources:intellij.android.render-resources",
     ],
     test_jvm_flags = [
         "-Djdk.attach.allowAttachSelf=true",

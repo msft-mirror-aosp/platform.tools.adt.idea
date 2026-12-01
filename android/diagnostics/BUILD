@@ -31,7 +31,6 @@ iml_module(
         "//tools/adt/idea/server-flags:intellij.android.server-flags",
         "@intellij//:org.jetbrains.kotlin",
         "//tools/adt/idea/.idea/libraries:jetbrains.kotlinx.coroutines.test",
-        "//tools/base/flags:studio.android.sdktools.flags",
         "//tools/adt/idea/.idea/libraries:mockito-kotlin",
     ],
     test_friends = ["//tools/adt/idea/android:intellij.android.core"],
