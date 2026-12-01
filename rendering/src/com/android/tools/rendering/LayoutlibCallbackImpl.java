@@ -718,10 +718,9 @@ class LayoutlibCallbackImpl extends LayoutlibCallbackEx {
       return null;
     }
 
-    // Is this a ListView or ExpandableListView? If so, return its fully qualified
-    // class name, otherwise return null. This is used to filter out other types
-    // of AdapterViews (such as Spinners) where we don't want to use the list item
-    // binding.
+    // Is this a ListView, ExpandableListView, GridView, or Spinner? If so, return its
+    // fully qualified class name, otherwise return null. This filters out other types
+    // of AdapterViews where we don't want to apply a default item binding.
     String listFqcn = LayoutMetadata.getListAdapterViewFqcn(viewObject.getClass());
     if (listFqcn == null) {
       return null;
