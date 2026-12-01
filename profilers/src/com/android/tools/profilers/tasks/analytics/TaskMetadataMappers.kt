@@ -128,6 +128,9 @@ fun LeakCanaryProcessingErrorCode.toStatsProto(): LeakCanaryProcessingStatus {
       LeakCanaryProcessingErrorCode.SHARK_ANALYSIS_OOM -> LeakCanaryProcessingStatus.ErrorCode.SHARK_ANALYSIS_OOM
       LeakCanaryProcessingErrorCode.SHARK_ANALYSIS_EXCEPTION -> LeakCanaryProcessingStatus.ErrorCode.SHARK_ANALYSIS_EXCEPTION
       LeakCanaryProcessingErrorCode.PARSING_FAILURE -> LeakCanaryProcessingStatus.ErrorCode.PARSING_FAILURE
+      LeakCanaryProcessingErrorCode.UNSUPPORTED_LEAKCANARY_VERSION -> LeakCanaryProcessingStatus.ErrorCode.UNSUPPORTED_LEAKCANARY_VERSION
+      LeakCanaryProcessingErrorCode.ON_DEVICE_SAVE_FAILED -> LeakCanaryProcessingStatus.ErrorCode.ON_DEVICE_SAVE_FAILED
+      LeakCanaryProcessingErrorCode.ON_DEVICE_RESULT_READ_FAILED -> LeakCanaryProcessingStatus.ErrorCode.ON_DEVICE_RESULT_READ_FAILED
     }
   return LeakCanaryProcessingStatus.newBuilder().setErrorCode(statsProtoStatus).build()
 }

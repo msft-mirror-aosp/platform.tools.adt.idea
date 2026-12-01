@@ -635,7 +635,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     assertDeviceErrorStops(
       Common.LeakCanaryDeviceError.ErrorType.LEAKCANARY_ERROR_UNSUPPORTED_VERSION,
       "Android Studio doesn't support this LeakCanary version. If you added LeakCanary yourself, use the version from studio-leakcanary instead.",
-      LeakCanaryProcessingErrorCode.UNKNOWN_ERROR,
+      LeakCanaryProcessingErrorCode.UNSUPPORTED_LEAKCANARY_VERSION,
     )
   }
 
@@ -653,7 +653,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     assertDeviceWarningKeepsRecording(
       Common.LeakCanaryDeviceError.ErrorType.LEAKCANARY_ERROR_ON_DEVICE_SAVE_FAILED,
       "Couldn't save the LeakCanary analysis result on the device. Check that the device has enough free storage.",
-      LeakCanaryProcessingErrorCode.UNKNOWN_ERROR,
+      LeakCanaryProcessingErrorCode.ON_DEVICE_SAVE_FAILED,
     )
   }
 
@@ -662,7 +662,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     assertDeviceWarningKeepsRecording(
       Common.LeakCanaryDeviceError.ErrorType.LEAKCANARY_ERROR_ON_DEVICE_RESULT_READ_FAILED,
       "Couldn't get the LeakCanary analysis result from the device, so this heap dump has no leak results.",
-      LeakCanaryProcessingErrorCode.UNKNOWN_ERROR,
+      LeakCanaryProcessingErrorCode.ON_DEVICE_RESULT_READ_FAILED,
     )
   }
 

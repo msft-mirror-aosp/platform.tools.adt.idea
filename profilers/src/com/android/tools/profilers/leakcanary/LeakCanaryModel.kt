@@ -737,8 +737,7 @@ class LeakCanaryModel(
             }
             LEAKCANARY_ERROR_UNSUPPORTED_VERSION -> {
               if (usesOnDeviceEvents) {
-                // TODO(b/585456083): Use a dedicated error code once studio_stats.proto has one.
-                handleLeakCanaryFatalError(LeakCanaryProcessingErrorCode.UNKNOWN_ERROR, UNSUPPORTED_VERSION_MESSAGE)
+                handleLeakCanaryFatalError(LeakCanaryProcessingErrorCode.UNSUPPORTED_LEAKCANARY_VERSION, UNSUPPORTED_VERSION_MESSAGE)
               }
             }
             LEAKCANARY_ERROR_ON_DEVICE_HEAP_DUMP_FAILED -> {
@@ -752,14 +751,16 @@ class LeakCanaryModel(
             }
             LEAKCANARY_ERROR_ON_DEVICE_SAVE_FAILED -> {
               if (usesOnDeviceEvents) {
-                // TODO(b/585456083): Use a dedicated error code once studio_stats.proto has one.
-                handleOnDeviceWarning(LeakCanaryProcessingErrorCode.UNKNOWN_ERROR, ON_DEVICE_SAVE_FAILED_MESSAGE, event.timestamp)
+                handleOnDeviceWarning(LeakCanaryProcessingErrorCode.ON_DEVICE_SAVE_FAILED, ON_DEVICE_SAVE_FAILED_MESSAGE, event.timestamp)
               }
             }
             LEAKCANARY_ERROR_ON_DEVICE_RESULT_READ_FAILED -> {
               if (usesOnDeviceEvents) {
-                // TODO(b/585456083): Use a dedicated error code once studio_stats.proto has one.
-                handleOnDeviceWarning(LeakCanaryProcessingErrorCode.UNKNOWN_ERROR, ON_DEVICE_RESULT_READ_FAILED_MESSAGE, event.timestamp)
+                handleOnDeviceWarning(
+                  LeakCanaryProcessingErrorCode.ON_DEVICE_RESULT_READ_FAILED,
+                  ON_DEVICE_RESULT_READ_FAILED_MESSAGE,
+                  event.timestamp,
+                )
               }
             }
             else -> {}
