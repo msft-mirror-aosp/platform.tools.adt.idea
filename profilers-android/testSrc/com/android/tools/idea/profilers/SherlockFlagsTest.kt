@@ -32,6 +32,7 @@ class SherlockFlagsTest {
   fun tearDown() {
     StudioFlags.PROFILER_PERFETTO_QUERY_GENERATION.clearOverride()
     StudioFlags.PROFILER_PERFETTO_AI_TRACE_ANALYSIS.clearOverride()
+    StudioFlags.PROFILER_TRACE_PROCESSOR_SHELL.clearOverride()
   }
 
   @Test
@@ -58,5 +59,18 @@ class SherlockFlagsTest {
 
     StudioFlags.PROFILER_PERFETTO_AI_TRACE_ANALYSIS.override(false)
     assertThat(FeatureFlags.aiTraceAnalysisEnabled.get()).isFalse()
+  }
+
+  @Test
+  fun testTraceProcessorShellFlag() {
+    // Verify the default value.
+    assertThat(FeatureFlags.traceProcessorShellEnabled.get()).isEqualTo(StudioFlags.PROFILER_TRACE_PROCESSOR_SHELL.get())
+
+    // Verify we can override the value, and can read properly.
+    StudioFlags.PROFILER_TRACE_PROCESSOR_SHELL.override(true)
+    assertThat(FeatureFlags.traceProcessorShellEnabled.get()).isTrue()
+
+    StudioFlags.PROFILER_TRACE_PROCESSOR_SHELL.override(false)
+    assertThat(FeatureFlags.traceProcessorShellEnabled.get()).isFalse()
   }
 }

@@ -165,6 +165,7 @@ profiler.perfetto.ai.trace.analysis=COMPLETE:2026
 profiler.perfetto.heap.dump=PREVIEW
 profiler.perfetto.query.generation=COMPLETE:2026
 profiler.system.trace.in.editor=COMPLETE:2026
+profiler.trace.processor.shell=INTERNAL
 profiler.use.traceprocessor.for.hprof=COMPLETE:2026
 project.tool.window.default.project.view=COMPLETE:2025
 project.tool.window.gradle.files.in.module=COMPLETE:2025
