@@ -18,7 +18,6 @@ package com.android.tools.idea.gradle.project.upgrade
 import com.android.ide.common.repository.AgpVersion
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel
 import com.android.tools.idea.gradle.dsl.model.android.android
-import com.android.tools.idea.projectsystem.SourceProviderManager
 import com.android.tools.idea.projectsystem.gradle.isMainModule
 import com.android.tools.idea.util.androidFacet
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo
@@ -57,11 +56,10 @@ class ShadersDefaultRefactoringProcessor : AgpUpgradeComponentRefactoringProcess
       if (shadersEnabled != null) return@module
 
       val facet = module.androidFacet ?: return@module
-      // Note: This only finds the shaders directories for the main artifact.  This is probably OK.
-      val shadersDirectories = SourceProviderManager.getInstance(facet).sources.shadersDirectories
       // Note: This test is conservative in that any content (even e.g. empty subdirectories) under the shaders
       // roots will cause this processor to be active.
-      val isShadersUsed = shadersDirectories.any { it.exists() && it.children.isNotEmpty() }
+      val isShadersUsed =
+        facet.mainAndAndroidTestSourceProviders().any { provider -> provider.shadersDirectoryUrls.any(::isNonEmptySourceDirectoryUrl) }
       if (!isShadersUsed) return@module
 
       val buildFeaturesOrHigherPsiElement =

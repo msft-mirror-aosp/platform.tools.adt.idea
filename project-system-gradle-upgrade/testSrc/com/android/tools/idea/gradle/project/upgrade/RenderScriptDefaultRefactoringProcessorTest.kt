@@ -16,14 +16,26 @@
 package com.android.tools.idea.gradle.project.upgrade
 
 import com.android.ide.common.repository.AgpVersion
+import com.android.tools.idea.projectsystem.ScopeType
+import com.android.tools.idea.projectsystem.SourceProviderManager
+import com.android.tools.idea.projectsystem.gradle.isMainModule
 import com.android.tools.idea.testing.AndroidProjectBuilder
 import com.android.tools.idea.testing.AndroidProjectRule
+import com.android.tools.idea.testing.buildDefaultConfigStub
 import com.android.tools.idea.testing.buildMainSourceProviderStub
+import com.android.tools.idea.testing.buildScreenshotTestSourceProviderContainerStub
+import com.android.tools.idea.testing.buildTestFixturesSourceProviderContainerStub
+import com.android.tools.idea.util.androidFacet
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.writeText
 import com.intellij.testFramework.RunsInEdt
+import java.nio.file.Files
+import java.nio.file.Path
 import org.jetbrains.kotlin.idea.util.application.runWriteAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -36,7 +48,20 @@ class RenderScriptDefaultRefactoringProcessorTest : UpgradeGradleFileModelTestCa
 
   override val projectRule =
     AndroidProjectRule.withAndroidModel(
-      AndroidProjectBuilder(includeRenderScriptSources = { true }).withMainSourceProvider { buildMainSourceProviderStub() }
+      AndroidProjectBuilder(includeRenderScriptSources = { true })
+        .withMainSourceProvider { buildMainSourceProviderStub() }
+        .withDefaultConfig {
+          buildDefaultConfigStub()
+            .copy(
+              extraSourceProviders =
+                listOfNotNull(
+                  androidTestSourceProviderContainer,
+                  unitTestSourceProviderContainer,
+                  buildScreenshotTestSourceProviderContainerStub(),
+                  buildTestFixturesSourceProviderContainerStub(),
+                )
+            )
+        }
     )
 
   @Before
@@ -79,6 +104,76 @@ class RenderScriptDefaultRefactoringProcessorTest : UpgradeGradleFileModelTestCa
       projectRule.fixture.tempDirFixture.findOrCreateDir("src/main/rs")
       projectRule.fixture.tempDirFixture.createFile("src/main/rs/script.rs", "#pragma version(1)\n")
     }
+    val processor = RenderScriptDefaultRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("8.0.0"))
+    processor.run()
+    verifyFileContents(buildFile, TestFileName("RenderScriptDefault/RenderScriptDeclarationAdded"))
+    assertThat(gradlePropertiesFile.load()).doesNotContain("android.defaults.buildfeatures.renderscript")
+  }
+
+  @Test
+  fun testNonEmptyReleaseRenderScriptDirectory() {
+    writeToBuildFile(TestFileName("RenderScriptDefault/NoRenderScriptDeclaration"))
+    runWriteAction {
+      projectRule.fixture.tempDirFixture.findOrCreateDir("src/release/rs")
+      projectRule.fixture.tempDirFixture.createFile("src/release/rs/script.rs", "#pragma version(1)\n")
+    }
+    val processor = RenderScriptDefaultRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("8.0.0"))
+    processor.run()
+    verifyFileContents(buildFile, TestFileName("RenderScriptDefault/RenderScriptDeclarationAdded"))
+    assertThat(gradlePropertiesFile.load()).doesNotContain("android.defaults.buildfeatures.renderscript")
+  }
+
+  @Test
+  fun testNonEmptyNonCompiledTestAndFixturesRenderScriptDirectoriesIgnored() {
+    writeToBuildFile(TestFileName("RenderScriptDefault/NoRenderScriptDeclaration"))
+    val facet = ModuleManager.getInstance(project).modules.first { it.isMainModule() }.androidFacet!!
+    assertThat(SourceProviderManager.getInstance(facet).allVariantAllArtifactsSourceProviders.map { it.scopeType })
+      .containsAllOf(
+        ScopeType.MAIN,
+        ScopeType.ANDROID_TEST,
+        ScopeType.UNIT_TEST,
+        ScopeType.SCREENSHOT_TEST,
+        ScopeType.TEST_FIXTURES,
+      )
+    runWriteAction {
+      projectRule.fixture.tempDirFixture.findOrCreateDir("src/test/rs")
+      projectRule.fixture.tempDirFixture.createFile("src/test/rs/script.rs", "#pragma version(1)\n")
+      projectRule.fixture.tempDirFixture.findOrCreateDir("src/screenshotTest/rs")
+      projectRule.fixture.tempDirFixture.createFile("src/screenshotTest/rs/script.rs", "#pragma version(1)\n")
+      projectRule.fixture.tempDirFixture.findOrCreateDir("src/testFixtures/rs")
+      projectRule.fixture.tempDirFixture.createFile("src/testFixtures/rs/script.rs", "#pragma version(1)\n")
+    }
+    val processor = RenderScriptDefaultRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("8.0.0"))
+    processor.run()
+    verifyFileContents(buildFile, TestFileName("RenderScriptDefault/NoRenderScriptDeclaration"))
+    assertThat(gradlePropertiesFile.load()).doesNotContain("android.defaults.buildfeatures.renderscript")
+  }
+
+  @Test
+  fun testNonEmptyAndroidTestRenderScriptDirectory() {
+    writeToBuildFile(TestFileName("RenderScriptDefault/NoRenderScriptDeclaration"))
+    runWriteAction {
+      projectRule.fixture.tempDirFixture.findOrCreateDir("src/androidTest/rs")
+      projectRule.fixture.tempDirFixture.createFile("src/androidTest/rs/script.rs", "#pragma version(1)\n")
+    }
+    val processor = RenderScriptDefaultRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("8.0.0"))
+    processor.run()
+    verifyFileContents(buildFile, TestFileName("RenderScriptDefault/RenderScriptDeclarationAdded"))
+    assertThat(gradlePropertiesFile.load()).doesNotContain("android.defaults.buildfeatures.renderscript")
+  }
+
+  @Test
+  fun testNonEmptyReleaseRenderScriptDirectoryCreatedOnDiskWithoutVfsRefresh() {
+    writeToBuildFile(TestFileName("RenderScriptDefault/NoRenderScriptDeclaration"))
+    val srcDir = runWriteAction { projectRule.fixture.tempDirFixture.findOrCreateDir("src") }
+    project.guessProjectDir()!!.children
+    srcDir.children
+
+    val releaseRsDir = Path.of(project.basePath!!, "src", "release", "rs")
+    Files.createDirectories(releaseRsDir)
+    Files.writeString(releaseRsDir.resolve("script.rs"), "#pragma version(1)\n")
+    assertThat(VirtualFileManager.getInstance().findFileByUrl(VfsUtilCore.pathToUrl(releaseRsDir.toString()))).isNull()
+
     val processor = RenderScriptDefaultRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("8.0.0"))
     processor.run()
     verifyFileContents(buildFile, TestFileName("RenderScriptDefault/RenderScriptDeclarationAdded"))
