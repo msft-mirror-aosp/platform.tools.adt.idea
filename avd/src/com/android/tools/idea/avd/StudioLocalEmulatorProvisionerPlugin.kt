@@ -32,6 +32,7 @@ import com.android.sdklib.deviceprovisioner.DeviceActionException
 import com.android.sdklib.deviceprovisioner.DeviceError
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceId
+import com.android.sdklib.deviceprovisioner.DeviceProperties
 import com.android.sdklib.deviceprovisioner.DeviceProvisionerPlugin
 import com.android.sdklib.deviceprovisioner.DeviceState
 import com.android.sdklib.deviceprovisioner.DeviceState.Connected
@@ -46,6 +47,7 @@ import com.android.sdklib.deviceprovisioner.LocalEmulatorSnapshot
 import com.android.sdklib.deviceprovisioner.LocalEmulatorSnapshotReader
 import com.android.sdklib.deviceprovisioner.Snapshot
 import com.android.sdklib.deviceprovisioner.awaitReady
+import com.android.sdklib.deviceprovisioner.pairWithNestedState
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.sdklib.internal.avd.AvdInfo.AvdStatus
 import com.android.sdklib.internal.avd.BootMode
@@ -53,6 +55,7 @@ import com.android.sdklib.internal.avd.BootSnapshot
 import com.android.sdklib.internal.avd.ColdBoot
 import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.tools.idea.avd.EditVirtualDeviceDialog.Mode
+import com.android.tools.idea.avd.glassespairing.DeviceTrulyBonded
 import com.android.tools.idea.avd.glassespairing.GlassesPairingLockService
 import com.android.tools.idea.avd.glassespairing.GlassesPairingResult
 import com.android.tools.idea.avd.glassespairing.GlassesPairingUsageTracker
@@ -119,6 +122,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.awaitClose
@@ -147,6 +152,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.annotations.TestOnly
+import org.jetbrains.annotations.VisibleForTesting
 
 private val STOP_WAIT_TIMEOUT = 30.seconds
 private val BOND_PROBE_TIMEOUT = 2.seconds
@@ -183,6 +189,19 @@ class StudioLocalEmulatorProvisionerPlugin(
   private val _devices = MutableStateFlow<List<StudioLocalEmulatorDeviceHandle>>(emptyList())
   override val devices: StateFlow<List<StudioLocalEmulatorDeviceHandle>> = _devices.asStateFlow()
 
+  @VisibleForTesting
+  internal val pairedGlassesIdsFlow: StateFlow<Set<DeviceId>> =
+    basePlugin.devices
+      .pairWithNestedState { handle ->
+        handle.stateFlow.map { pairedGlassesIds(handle.id, it.properties) }.distinctUntilChanged()
+      }
+      .map { entries -> buildSet { for ((_, ids) in entries) addAll(ids) } }
+      .stateIn(
+        scope,
+        SharingStarted.Eagerly,
+        buildSet { for (handle in basePlugin.devices.value) addAll(pairedGlassesIds(handle.id, handle.state.properties)) },
+      )
+
   init {
     scope.launch {
       val handles = mutableMapOf<LocalEmulatorDeviceHandle, StudioLocalEmulatorDeviceHandle>()
@@ -191,7 +210,7 @@ class StudioLocalEmulatorProvisionerPlugin(
         for (baseHandle in baseHandles) {
           wrappedHandles.add(
             handles.computeIfAbsent(baseHandle as LocalEmulatorDeviceHandle) {
-              StudioLocalEmulatorDeviceHandle(project, baseHandle, devices, ioDispatcher)
+              StudioLocalEmulatorDeviceHandle(project, baseHandle, devices, pairedGlassesIdsFlow, ioDispatcher)
             }
           )
         }
@@ -262,6 +281,22 @@ class StudioLocalEmulatorProvisionerPlugin(
       }
     }
   }
+
+  companion object {
+    /** Returns glasses IDs paired according to [deviceId]'s AVD settings (either deviceId itself or its paired glasses). */
+    @VisibleForTesting
+    internal fun pairedGlassesIds(deviceId: DeviceId, properties: DeviceProperties): Set<DeviceId> {
+      if (properties.pairedGlassesInfos.isEmpty()) {
+        return if (properties.pairedPhoneId != null) setOf(deviceId) else emptySet()
+      }
+      return buildSet {
+        if (properties.pairedPhoneId != null) add(deviceId)
+        for (glassesInfo in properties.pairedGlassesInfos) {
+          if (glassesInfo.id != deviceId) add(glassesInfo.id)
+        }
+      }
+    }
+  }
 }
 
 @Service(Service.Level.APP)
@@ -284,6 +319,7 @@ class StudioLocalEmulatorDeviceHandle(
   private val project: Project?,
   private val baseDeviceHandle: LocalEmulatorDeviceHandle,
   private val deviceHandleFlow: StateFlow<List<StudioLocalEmulatorDeviceHandle>>,
+  private val pairedGlassesIdsFlow: StateFlow<Set<DeviceId>>,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val edtDispatcher: CoroutineContext = Dispatchers.EDT,
 ) :
@@ -325,6 +361,8 @@ class StudioLocalEmulatorDeviceHandle(
     get() = lockService.isUnpairing(id)
 
   private val isUnpairingFlow: Flow<Boolean> = lockService.unpairingDevices.map { id in it }.distinctUntilChanged()
+
+  private val isPairedFlow: Flow<Boolean> = pairedGlassesIdsFlow.map { id in it }.distinctUntilChanged()
 
   private fun currentDeviceState(): DeviceState =
     computeDeviceState(baseDeviceHandle.state, downloadTracker.downloadStates.value, isUnpairingActive)
@@ -665,8 +703,7 @@ class StudioLocalEmulatorDeviceHandle(
       throw DeviceActionException("Unable to wipe data on ${state.properties.title}: unpair is in progress.")
     }
     withContext(ioDispatcher) {
-      val properties = state.properties
-      val hasCompanions = properties.pairedPhoneId != null || properties.pairedGlassesInfos.isNotEmpty()
+      val hasCompanions = hasPairedCompanions()
       if (avdManagerConnection.wipeUserData(avdInfo)) {
         if (hasCompanions) {
           GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.CASCADING_WIPE_INITIATED)
@@ -695,8 +732,7 @@ class StudioLocalEmulatorDeviceHandle(
       throw DeviceActionException("Unable to delete ${state.properties.title}: unpair is in progress.")
     }
     withContext(ioDispatcher) {
-      val properties = state.properties
-      val hasCompanions = properties.pairedPhoneId != null || properties.pairedGlassesInfos.isNotEmpty()
+      val hasCompanions = hasPairedCompanions()
       if (avdManagerConnection.deleteAvd(avdInfo)) {
         if (hasCompanions) {
           GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.CASCADING_WIPE_INITIATED)
@@ -723,27 +759,66 @@ class StudioLocalEmulatorDeviceHandle(
     }
   }
 
-  private fun unpairFromCompanions(): Boolean {
+  private fun pairedPhones(): List<StudioLocalEmulatorDeviceHandle> {
+    val glassesId = id
+    val pairedPhoneId = state.properties.pairedPhoneId
+    return deviceHandleFlow.value.filter { phone ->
+      phone.id != glassesId && (phone.id == pairedPhoneId || phone.state.properties.pairedGlassesInfos.any { it.id == glassesId })
+    }
+  }
+
+  private fun pairedGlasses(): List<StudioLocalEmulatorDeviceHandle> {
+    val phoneId = id
+    return deviceHandleFlow.value.filter { glasses ->
+      glasses.id != phoneId && glasses.state.properties.pairedPhoneId == phoneId
+    }
+  }
+
+  private fun cachedGlassesMac(phones: List<StudioLocalEmulatorDeviceHandle>): String? {
+    val glassesId = id
+    return phones.firstNotNullOfOrNull { phone ->
+      phone.state.properties.pairedGlassesInfos.find { it.id == glassesId }?.mac?.trim()?.ifBlank { null }
+    }
+  }
+
+  private fun hasPairedCompanions(): Boolean {
     val properties = state.properties
-    logger.info("Unpairing companions for device $id")
-    try {
-      val phoneId = properties.pairedPhoneId
-      if (phoneId != null) {
-        val phoneHandle = deviceHandleFlow.value.find { it.id == phoneId }
-        phoneHandle?.removePairedGlasses(id)
-      } else {
-        // Unpair from all paired glasses. For glasses devices, pairedGlassesInfos is empty,
-        // so this is a no-op.
-        properties.pairedGlassesInfos.forEach { glassesInfo ->
-          val glassesHandle = deviceHandleFlow.value.find { it.id == glassesInfo.id }
-          glassesHandle?.takeUnless { it.isUnpairingActive }?.updatePairedPhone(null)
+    return properties.pairedPhoneId != null ||
+      properties.pairedGlassesInfos.isNotEmpty() ||
+      (if (properties.deviceType == DeviceType.AI_GLASSES) pairedPhones() else pairedGlasses()).isNotEmpty()
+  }
+
+  private fun removeGlassesFromPhones(phones: List<StudioLocalEmulatorDeviceHandle>): String? {
+    val glassesId = id
+    var failedTitle: String? = null
+    for (phoneHandle in phones) {
+      try {
+        phoneHandle.removePairedGlasses(glassesId)
+      } catch (e: Exception) {
+        e.throwIfCancellation()
+        logger.warn("Failed to clear pairing configuration on ${phoneHandle.state.properties.title} for $glassesId", e)
+        if (failedTitle == null) failedTitle = phoneHandle.state.properties.title
+      }
+    }
+    return failedTitle
+  }
+
+  private fun unpairFromCompanions() {
+    val properties = state.properties
+    val deviceId = id
+    logger.info("Unpairing companions for device $deviceId")
+    if (properties.deviceType == DeviceType.AI_GLASSES) {
+      removeGlassesFromPhones(pairedPhones())
+    } else {
+      for (glassesHandle in pairedGlasses()) {
+        if (glassesHandle.isUnpairingActive) continue
+        try {
+          glassesHandle.updatePairedPhone(null)
+        } catch (e: Exception) {
+          e.throwIfCancellation()
+          logger.warn("Failed to unpair companion glasses ${glassesHandle.id} from $deviceId", e)
         }
       }
-      return true
-    } catch (e: Exception) {
-      e.throwIfCancellation()
-      logger.warn("Failed to unpair companions from $id", e)
-      return false
     }
   }
 
@@ -861,16 +936,45 @@ class StudioLocalEmulatorDeviceHandle(
     return false
   }
 
-  private fun computeUnpairGlassesEnabled(deviceState: DeviceState, isWizardOpen: Boolean, isUnpairing: Boolean): Boolean =
-    !isUnpairing &&
-      !isWizardOpen &&
-      deviceState.properties.deviceType == DeviceType.AI_GLASSES &&
-      deviceState.properties.pairedPhoneId != null &&
-      !deviceState.isTransitioning
+  private fun computeUnpairGlassesEnabled(
+    deviceState: DeviceState,
+    isWizardOpen: Boolean,
+    isUnpairing: Boolean,
+    isPaired: Boolean,
+  ): Boolean =
+    !isUnpairing && !isWizardOpen && deviceState.properties.deviceType == DeviceType.AI_GLASSES && isPaired && !deviceState.isTransitioning
 
   override val isUnpairGlassesEnabled: StateFlow<Boolean> =
-    combine(stateFlow, lockService.isWizardOpen, isUnpairingFlow, ::computeUnpairGlassesEnabled)
-      .stateIn(scope, SharingStarted.Eagerly, computeUnpairGlassesEnabled(state, lockService.isWizardOpen.value, isUnpairingActive))
+    combine(stateFlow, lockService.isWizardOpen, isUnpairingFlow, isPairedFlow, ::computeUnpairGlassesEnabled)
+      .stateIn(
+        scope,
+        SharingStarted.Eagerly,
+        computeUnpairGlassesEnabled(state, lockService.isWizardOpen.value, isUnpairingActive, id in pairedGlassesIdsFlow.value),
+      )
+
+  private suspend fun probeTrulyBondedPhones(glassesMac: String): List<StudioLocalEmulatorDeviceHandle> {
+    val candidatePhones =
+      deviceHandleFlow.value.filter { phone ->
+        phone.state.isReady &&
+          phone.state.properties.deviceType == DeviceType.HANDHELD &&
+          (phone.state.properties as? LocalEmulatorProperties)?.isAiGlassesCompatible == true
+      }
+    if (candidatePhones.isEmpty()) return emptyList()
+    return coroutineScope {
+      candidatePhones
+        .map { phone ->
+          async(ioDispatcher) {
+            val dev = phone.state.connectedDevice ?: return@async null
+            runBestEffort("Failed to probe bond state on ${phone.state.properties.title}") {
+              val raw = withTimeoutOrNull(bondProbeTimeout) { with(AiGlassesPairing(dev.session)) { dev.checkBondState(glassesMac) } }
+              phone.takeIf { DeviceTrulyBonded.fromString(raw) == DeviceTrulyBonded.TRULY_BONDED }
+            }
+          }
+        }
+        .awaitAll()
+        .filterNotNull()
+    }
+  }
 
   private suspend inline fun <T> runBestEffort(failureMessage: String, block: () -> T): T? =
     try {
@@ -923,12 +1027,11 @@ class StudioLocalEmulatorDeviceHandle(
     try {
       GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.UNPAIR_ACTION_CLICKED)
       val properties = state.properties
-      val glassesId = id
-      val phoneHandle = properties.pairedPhoneId?.let { phoneId -> deviceHandleFlow.value.find { it.id == phoneId } }
+      val initialPairedPhones = pairedPhones()
 
-      // Resolve the glasses MAC while the glasses AVD may still be online.
+      // Resolve the glasses MAC and target companion phones while the glasses AVD may still be online.
       val glassesMac =
-        phoneHandle?.state?.properties?.pairedGlassesInfos?.find { it.id == glassesId }?.mac?.trim()?.ifBlank { null }
+        cachedGlassesMac(initialPairedPhones)
           ?: state.connectedDevice?.let { dev ->
             runBestEffort("Failed to read Bluetooth address from ${properties.title}") {
                 withTimeoutOrNull(bondProbeTimeout) { with(AiGlassesPairing(dev.session)) { dev.getBluetoothAddress() } }
@@ -936,6 +1039,12 @@ class StudioLocalEmulatorDeviceHandle(
               ?.trim()
               ?.ifBlank { null }
           }
+      val probedPhones: List<StudioLocalEmulatorDeviceHandle> =
+        if (initialPairedPhones.isEmpty() && glassesMac != null) {
+          probeTrulyBondedPhones(glassesMac)
+        } else {
+          emptyList()
+        }
 
       stopForUnpair(properties.title)
 
@@ -957,26 +1066,25 @@ class StudioLocalEmulatorDeviceHandle(
             return@withContext "Failed to wipe data on ${properties.title}."
           }
 
-          if (phoneHandle != null && phoneHandle.state.isReady && glassesMac != null) {
+          // Re-read paired phones once after wipe in case background reconciliation imported a bond before stop.
+          val allPairedPhones = (initialPairedPhones + pairedPhones()).distinctBy { it.id }
+          val effectiveGlassesMac = glassesMac ?: cachedGlassesMac(allPairedPhones)
+          val phonesToUnpair = (allPairedPhones + probedPhones).distinctBy { it.id }.filter { it.state.isReady }
+          if (effectiveGlassesMac != null && phonesToUnpair.isNotEmpty()) {
             withTimeoutOrNull(phoneUnpairTimeout) {
-              runBestEffort("Failed to send unpair command to companion phone ${phoneHandle.state.properties.title}") {
-                phoneHandle.state.connectedDevice?.let { dev ->
-                  with(AiGlassesPairing(dev.session)) { dev.sendUnpairCommand(glassesMac) }
+              for (phone in phonesToUnpair) {
+                launch {
+                  runBestEffort("Failed to send unpair command to companion phone ${phone.state.properties.title}") {
+                    phone.state.connectedDevice?.let { dev ->
+                      with(AiGlassesPairing(dev.session)) { dev.sendUnpairCommand(effectiveGlassesMac) }
+                    }
+                  }
                 }
               }
             }
           }
 
-          var failedTitle: String? = null
-          if (phoneHandle != null) {
-            try {
-              phoneHandle.removePairedGlasses(glassesId)
-            } catch (e: Exception) {
-              e.throwIfCancellation()
-              logger.warn("Failed to clear pairing configuration on ${phoneHandle.state.properties.title} for $glassesId", e)
-              failedTitle = phoneHandle.state.properties.title
-            }
-          }
+          var failedTitle: String? = removeGlassesFromPhones(allPairedPhones)
           try {
             updatePairedPhone(null)
           } catch (e: Exception) {

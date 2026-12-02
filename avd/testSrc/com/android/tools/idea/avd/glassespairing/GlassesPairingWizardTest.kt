@@ -29,6 +29,7 @@ import com.android.adblib.DeviceList
 import com.android.adblib.DeviceSelector
 import com.android.adblib.DeviceState as AdbDeviceState
 import com.android.adblib.connectedDevicesTracker
+import com.android.adblib.serialNumber
 import com.android.adblib.testing.FakeAdbSession
 import com.android.adblib.testingutils.CoroutineTestUtils.runBlockingWithTimeout
 import com.android.adblib.testingutils.CoroutineTestUtils.yieldUntil
@@ -43,9 +44,12 @@ import com.android.sdklib.deviceprovisioner.ActivationAction
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceProperties
+import com.android.sdklib.deviceprovisioner.DeviceProvisioner
 import com.android.sdklib.deviceprovisioner.DeviceState
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.EmptyIcon
+import com.android.sdklib.deviceprovisioner.FakeAvdManager
+import com.android.sdklib.deviceprovisioner.FakeAvdScanner
 import com.android.sdklib.deviceprovisioner.LocalEmulatorDeviceHandle
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProvisionerPlugin
@@ -54,13 +58,16 @@ import com.android.sdklib.deviceprovisioner.testContext
 import com.android.sdklib.deviceprovisioner.testing.FakeDeviceProvisionerPlugin
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.sdklib.internal.avd.ConfigKey
+import com.android.sdklib.internal.avd.QuickBoot
 import com.android.sdklib.internal.avd.UserSettingsKey
 import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.tools.adtui.compose.TestComposeWizard
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule.Companion.createStudioComposeTestRule
 import com.android.tools.analytics.UsageTracker
 import com.android.tools.analytics.UsageTrackerWriter
+import com.android.tools.idea.avd.LocalEmulatorProvisionerFactory
 import com.android.tools.idea.avd.StudioLocalEmulatorDeviceHandle
+import com.android.tools.idea.avd.StudioLocalEmulatorProvisionerPlugin
 import com.android.tools.idea.avd.glassespairing.LaunchState.Booting
 import com.android.tools.idea.avd.glassespairing.LaunchState.Launching
 import com.android.tools.idea.avd.glassespairing.LaunchState.Ready
@@ -88,10 +95,12 @@ import com.intellij.testFramework.runInEdtAndWait
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.assertFailsWith
 import kotlin.time.Duration
@@ -131,6 +140,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
@@ -3111,6 +3122,116 @@ class GlassesPairingWizardTest {
     }
   }
 
+  @OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
+  @Test
+  fun testPairPage_unpairAndRetry_tier3TrulyBondedLookupUnpairsOnlyBondedPhone() = runBlockingWithTimeout {
+    val adbSession = FakeAdbSession()
+    val avdRoot = temporaryDirectoryRule.newPath()
+    val avdManager = FakeAvdManager(adbSession, avdRoot)
+    val wizardScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher())
+    mockAndroidSdks(avdRoot)
+    var ui: TestComposeWizard? = null
+
+    try {
+      val infos =
+        (1..3).map { i ->
+          makeAvdInfo(avdRoot, i, tag = if (i == 3) SystemImageTags.AI_GLASSES_TAG else SystemImageTags.AI_GLASSES_COMPATIBLE_TAG)
+        }
+      for (info in infos) {
+        Files.createDirectories(info.dataFolderPath)
+        Files.write(info.dataFolderPath.resolve("user-settings.ini"), emptyList())
+        avdManager.createAvd(info)
+        avdManager.startAvd(info, QuickBoot)
+      }
+      val plugin =
+        LocalEmulatorProvisionerFactory()
+          .create(adbSession.scope, adbSession, null, avdScanner = FakeAvdScanner(avdManager, adbSession.scope))
+          as StudioLocalEmulatorProvisionerPlugin
+      DeviceProvisioner.create(adbSession.scope, adbSession, listOf(plugin))
+      plugin.refreshDevices()
+      yieldUntil { plugin.devices.value.size == 3 && plugin.devices.value.all { it.state.isReady } }
+      val (phone1, phone2, glasses) = (1..3).map { i -> plugin.devices.value.first { it.state.properties.title.endsWith("$i") } }
+      val phone1Serial = checkNotNull(phone1.state.connectedDevice).serialNumber
+      val phone2Serial = checkNotNull(phone2.state.connectedDevice).serialNumber
+      val initialGlassesSerial = checkNotNull(glasses.state.connectedDevice).serialNumber
+
+      fun configureGlasses(serial: String, bondedCount: Int) {
+        val sel = DeviceSelector.fromSerialNumber(serial)
+        listOf(
+            "cmd location set-location-enabled true" to "",
+            "cmd bluetooth_manager enable" to "",
+            "cmd bluetooth_manager wait-for-state:STATE_ON" to "",
+            "dumpsys bluetooth_manager | grep 'Bonded devices:'" to "Bonded devices: $bondedCount\n",
+            "settings get secure bluetooth_address" to "$GLASSES_MAC\n",
+          )
+          .forEach { (cmd, out) -> adbSession.deviceServices.configureShellCommand(sel, cmd, out) }
+      }
+      configureGlasses(initialGlassesSerial, bondedCount = 1)
+      val checkCmd = "am broadcast -a $COMPANION_PKG.CHECK_BOND_STATE --es address \"$GLASSES_MAC\" -p $COMPANION_PKG"
+      val phone1Sel = DeviceSelector.fromSerialNumber(phone1Serial)
+      adbSession.deviceServices.configureShellCommand(phone1Sel, checkCmd, "Broadcast completed: result=-1, data=\"TRULY_BONDED\"\n")
+      adbSession.deviceServices.configureShellCommand(phone1Sel, UNPAIR_COMMAND, "")
+      val phone2Sel = DeviceSelector.fromSerialNumber(phone2Serial)
+      listOf(
+          checkCmd to "Broadcast completed: result=-1, data=\"NOT_TRULY_BONDED\"\n",
+          UNPAIR_COMMAND to "",
+          "pm list packages com.google.android.glasses" to "package:$COMPANION_PKG\npackage:com.google.android.glasses.core\n",
+          "settings get secure bluetooth_address" to "11:22:33:44:55:66\n",
+          "pm grant $COMPANION_PKG android.permission.NEARBY_WIFI_DEVICES" to "",
+          "pm grant $COMPANION_PKG android.permission.BLUETOOTH_CONNECT" to "",
+          "pm grant com.google.android.glasses.core android.permission.ACCESS_FINE_LOCATION" to "",
+          "cmd location set-location-enabled true" to "",
+          "cmd bluetooth_manager enable" to "",
+          "cmd bluetooth_manager wait-for-state:STATE_ON" to "",
+          "monkey -p $COMPANION_PKG -c android.intent.category.LAUNCHER 1" to "",
+          "cmd companiondevice disassociate 0 $COMPANION_PKG --mac-address $GLASSES_MAC" to "",
+          "cmd companiondevice associate 0 $COMPANION_PKG --mac-address $GLASSES_MAC --profile android.app.role.COMPANION_DEVICE_GLASSES" to
+            "",
+          ASSISTED_PAIR_COMMAND to "",
+          "dumpsys window displays" to "  mCurrentFocus=Window{1 u0 $COMPANION_PKG/$COMPANION_PKG.MainActivity}\n",
+          "am broadcast -a $COMPANION_PKG.GET_PAIRING_STATE -p $COMPANION_PKG" to "Broadcast completed: result=-1, data=\"state=PAIRED\"\n",
+        )
+        .forEach { (cmd, out) -> adbSession.deviceServices.configureShellCommand(phone2Sel, cmd, out) }
+
+      val postUnpairPhone1Cmds = AtomicReference<List<String>>(emptyList())
+      val postUnpairPhone2Cmds = AtomicReference<List<String>>(emptyList())
+      val fakeProcess = mock<Process> { on { onExit() } doReturn CompletableFuture<Process>() }
+      val fakeConn =
+        mock<AvdManagerConnection> {
+          on { wipeUserData(any()) } doReturn true
+          onBlocking { startAvdProcess(anyOrNull(), any(), any(), any()) } doAnswer
+            { inv ->
+              postUnpairPhone1Cmds.set(adbSession.shellCommandsSentTo(phone1Serial))
+              postUnpairPhone2Cmds.set(adbSession.shellCommandsSentTo(phone2Serial))
+              avdManager.startAvd(inv.getArgument(1), inv.getArgument(3))
+              configureGlasses("emulator-${avdManager.runningDevices.last().port}", bondedCount = 0)
+              fakeProcess
+            }
+        }
+      AvdManagerConnection.setConnectionFactory { _, _ -> fakeConn }
+
+      val wizard = GlassesPairingWizard(null, wizardScope, plugin.devices, null, DefaultGlassesPairer, initialPhoneHandle = phone2)
+      val createdUi = TestComposeWizard { with(wizard) { SelectGlassesPage() } }.also { ui = it }
+      composeTestRule.setContent { createdUi.Content() }
+
+      composeTestRule.onNodeWithText("Fake Device 3").performClick()
+      composeTestRule.onNodeWithText("Next").performClick()
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Fake Device 3 is already paired"), 10_000)
+
+      composeTestRule.onNodeWithText("Unpair and Retry").assertIsEnabled().performClick()
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Successfully paired Fake Device 2 with Fake Device 3"), 15_000)
+      assertThat(postUnpairPhone1Cmds.get()).contains(UNPAIR_COMMAND)
+      assertThat(postUnpairPhone2Cmds.get()).contains(checkCmd)
+      assertThat(postUnpairPhone2Cmds.get()).doesNotContain(UNPAIR_COMMAND)
+    } finally {
+      ui?.close()
+      AvdManagerConnection.resetConnectionFactory()
+      avdManager.close()
+      adbSession.closeAndJoin()
+      wizardScope.cancel()
+    }
+  }
+
   private fun createRepairAvdInfos(
     avdRoot: Path,
     extraOldPhoneSettings: Map<String, String> = emptyMap(),
@@ -3164,6 +3285,7 @@ class GlassesPairingWizardTest {
         null,
         LocalEmulatorDeviceHandle(testContext(this), scanner, handleScope, info),
         handlesFlow,
+        MutableStateFlow(emptySet()),
         ioDispatcher,
         Dispatchers.EDT,
       )
