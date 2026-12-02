@@ -65,6 +65,7 @@ import com.android.tools.adtui.compose.TestComposeWizard
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule.Companion.createStudioComposeTestRule
 import com.android.tools.analytics.UsageTracker
 import com.android.tools.analytics.UsageTrackerWriter
+import com.android.tools.idea.avd.AvdBundle
 import com.android.tools.idea.avd.LocalEmulatorProvisionerFactory
 import com.android.tools.idea.avd.StudioLocalEmulatorDeviceHandle
 import com.android.tools.idea.avd.StudioLocalEmulatorProvisionerPlugin
@@ -95,6 +96,7 @@ import com.intellij.testFramework.runInEdtAndWait
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Properties
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -252,7 +254,7 @@ class GlassesPairingWizardTest {
 
       composeTestRule.setContent { wizard.Content() }
 
-      composeTestRule.onNodeWithText("Select a device", substring = true).assertIsDisplayed()
+      composeTestRule.onNodeWithText("Select a phone to pair").assertIsDisplayed()
       assertThat(glassesWizard.phoneHandle).isEqualTo(mediumPhone)
       composeTestRule.onNodeWithText("Next").assertIsEnabled()
       assertThat(tracker.events).doesNotContain(GlassesPairingEvent.EventKind.PAIRING_DEVICE_SELECTED)
@@ -1230,7 +1232,7 @@ class GlassesPairingWizardTest {
       composeTestRule.setContent { wizard.Content() }
 
       // Nothing is wiped until a phone is chosen, so cancelling here leaves the glasses as they were.
-      composeTestRule.onNodeWithText("Select a device to pair").assertIsDisplayed()
+      composeTestRule.onNodeWithText("Select a phone to pair").assertIsDisplayed()
       composeTestRule.onNodeWithText("Cancel").assertIsEnabled()
       assertThat(events).isEmpty()
 
@@ -1639,7 +1641,7 @@ class GlassesPairingWizardTest {
       composeTestRule.onNodeWithText("Previous").assertIsEnabled().performClick()
 
       // Going back shows the phone list again without unpairing or wiping the glasses a second time.
-      composeTestRule.waitUntilAtLeastOneExists(hasText("Select a device to pair"), 10_000)
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Select a phone to pair"), 10_000)
       assertThat(events).containsExactly("unpair", "pair").inOrder()
       assertThat(tracker.events.count { it == GlassesPairingEvent.EventKind.PAIRING_INITIATED }).isEqualTo(1)
       composeTestRule.onNodeWithText("Unpairing...").assertDoesNotExist()
@@ -1753,7 +1755,7 @@ class GlassesPairingWizardTest {
       composeTestRule.onNodeWithText("Previous").assertIsEnabled().performClick()
 
       // Previous does not stop the first attempt, which completes while the phone list shows.
-      composeTestRule.waitUntilAtLeastOneExists(hasText("Select a device to pair"), 10_000)
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Select a phone to pair"), 10_000)
       firstAttempt.value = PairingState.Complete("Pixel 9", "Audio glasses")
       composeTestRule.waitUntil(10_000) { GlassesPairingEvent.EventKind.SHOW_SUCCESSFUL_PAIRING in tracker.events }
       composeTestRule.onNodeWithText("Google Pixel 8").performClick()
@@ -1921,7 +1923,7 @@ class GlassesPairingWizardTest {
       composeTestRule.onNodeWithText("Previous").assertIsEnabled().performClick()
 
       // After Previous the user selects phone B while phone A's attempt still runs; it completes, and the window is closed without Next.
-      composeTestRule.waitUntilAtLeastOneExists(hasText("Select a device to pair"), 10_000)
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Select a phone to pair"), 10_000)
       composeTestRule.onNodeWithText("Google Pixel 8").performClick()
       composeTestRule.waitForIdle()
       attempt.value = PairingState.Complete("Pixel 9", "Audio glasses")
@@ -1997,7 +1999,7 @@ class GlassesPairingWizardTest {
       composeTestRule.onNodeWithText("Previous").assertIsEnabled().performClick()
 
       // After Previous the user selects phone B while phone A's attempt still runs; that attempt then waits for authorization on phone A.
-      composeTestRule.waitUntilAtLeastOneExists(hasText("Select a device to pair"), 10_000)
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Select a phone to pair"), 10_000)
       composeTestRule.onNodeWithText("Google Pixel 8").performClick()
       composeTestRule.waitForIdle()
       repeat(2) { attempt.emit(PairingState.AwaitingAuthorization("Pixel 9")) }
@@ -2075,7 +2077,7 @@ class GlassesPairingWizardTest {
 
       // Even if the user navigates back and selects phone B on the list, repeated GlassesCoreConnecting polls bring up phone A once.
       composeTestRule.onNodeWithText("Previous").assertIsEnabled().performClick()
-      composeTestRule.waitUntilAtLeastOneExists(hasText("Select a device to pair"), 10_000)
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Select a phone to pair"), 10_000)
       composeTestRule.onNodeWithText("Google Pixel 8").performClick()
       composeTestRule.waitForIdle()
       repeat(2) { attempt.emit(PairingState.GlassesCoreConnecting("Pixel 9")) }
@@ -3068,6 +3070,104 @@ class GlassesPairingWizardTest {
     } finally {
       ui?.close()
       fixture.close()
+      coroutineScope.cancel()
+    }
+  }
+
+  @Test
+  fun testSelectDevicePage_resolvesAllPickerStringsFromAvdBundle() {
+    val coroutineScope = CoroutineScope(UnconfinedTestDispatcher())
+    var wizard: TestComposeWizard? = null
+    try {
+      val phone = makePickerPhone(coroutineScope, "p1", "Pixel 9", connected = false)
+      val glasses = FakeDeviceProvisionerPlugin.FakeDeviceHandle("g1", coroutineScope, makeGlassesState())
+      val devicesFlow = MutableStateFlow<List<DeviceHandle>>(listOf(glasses))
+      val glassesWizard =
+        GlassesPairingWizard(
+          project = null,
+          coroutineScope = coroutineScope,
+          devicesFlow = devicesFlow,
+          initialGlassesHandle = glasses,
+          pairer = mock<GlassesPairer>(),
+          isCompatible = { true },
+        )
+      val createdWizard = TestComposeWizard { with(glassesWizard) { SelectDevicePage() } }.also { wizard = it }
+
+      composeTestRule.setContent { createdWizard.Content() }
+
+      composeTestRule.onNodeWithText(AvdBundle.message("glasses.pairing.no.phones.title")).assertIsDisplayed()
+      composeTestRule.onNodeWithText(AvdBundle.message("glasses.pairing.no.phones.message")).assertIsDisplayed()
+      composeTestRule.onNodeWithText(AvdBundle.message("glasses.pairing.create.phone.link")).assertIsDisplayed()
+
+      devicesFlow.value = listOf(phone, glasses)
+      composeTestRule.waitForIdle()
+
+      assertThat(AvdBundle.message("glasses.pairing.select.phone.title")).isEqualTo("Select a phone to pair")
+      composeTestRule.onNodeWithText("Select a phone to pair").assertIsDisplayed()
+      composeTestRule.onNodeWithText("Select a device to pair").assertDoesNotExist()
+      composeTestRule.onNodeWithText(AvdBundle.message("glasses.pairing.create.phone.new.link")).assertIsDisplayed()
+    } finally {
+      wizard?.close()
+      coroutineScope.cancel()
+    }
+  }
+
+  @Test
+  fun testSelectGlassesPage_resolvesAllPickerStringsFromAvdBundle() {
+    val coroutineScope = CoroutineScope(UnconfinedTestDispatcher())
+    var wizard: TestComposeWizard? = null
+    try {
+      val phone = makePickerPhone(coroutineScope, "p1", "Pixel 9", connected = false)
+      val glasses =
+        FakeGlassesInteractivePairableDeviceHandle(FakeDeviceProvisionerPlugin.FakeDeviceHandle("g1", coroutineScope, makeGlassesState()))
+      val devicesFlow = MutableStateFlow<List<DeviceHandle>>(listOf(phone))
+      val glassesWizard =
+        GlassesPairingWizard(
+          project = null,
+          coroutineScope = coroutineScope,
+          devicesFlow = devicesFlow,
+          initialGlassesHandle = null,
+          pairer = mock<GlassesPairer>(),
+          isCompatible = { true },
+          initialPhoneHandle = phone,
+        )
+      val createdWizard = TestComposeWizard { with(glassesWizard) { SelectGlassesPage() } }.also { wizard = it }
+
+      composeTestRule.setContent { createdWizard.Content() }
+
+      composeTestRule.onNodeWithText(AvdBundle.message("glasses.pairing.no.glasses.title")).assertIsDisplayed()
+      composeTestRule.onNodeWithText(AvdBundle.message("glasses.pairing.no.glasses.message")).assertIsDisplayed()
+      composeTestRule.onNodeWithText(AvdBundle.message("glasses.pairing.create.glasses.link")).assertIsDisplayed()
+
+      devicesFlow.value = listOf(phone, glasses)
+      composeTestRule.waitForIdle()
+
+      val createNewGlassesLink = AvdBundle.message("glasses.pairing.create.glasses.new.link")
+      assertThat(createNewGlassesLink).isEqualTo("Create a new compatible Glasses device")
+      composeTestRule.onNodeWithText(AvdBundle.message("glasses.pairing.select.glasses.title")).assertIsDisplayed()
+      composeTestRule.onNodeWithText(createNewGlassesLink).assertIsDisplayed()
+
+      val props = Properties()
+      checkNotNull(AvdBundle::class.java.getResourceAsStream("/messages/AvdBundle.properties")) {
+          "AvdBundle.properties resource must be packaged in module resources"
+        }
+        .use { props.load(it) }
+      val expectedPickerKeys =
+        listOf(
+          "glasses.pairing.select.phone.title",
+          "glasses.pairing.no.phones.title",
+          "glasses.pairing.no.phones.message",
+          "glasses.pairing.create.phone.link",
+          "glasses.pairing.create.phone.new.link",
+          "glasses.pairing.select.glasses.title",
+          "glasses.pairing.no.glasses.title",
+          "glasses.pairing.no.glasses.message",
+          "glasses.pairing.create.glasses.link",
+          "glasses.pairing.create.glasses.new.link",
+        )
+      assertThat(props.stringPropertyNames()).containsAllIn(expectedPickerKeys)
+    } finally {
+      wizard?.close()
       coroutineScope.cancel()
     }
   }

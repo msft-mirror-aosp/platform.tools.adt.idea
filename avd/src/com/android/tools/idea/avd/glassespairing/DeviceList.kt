@@ -61,6 +61,7 @@ internal data class DeviceRow(
   val state: DeviceState,
   val subtitle: String? = null,
   val isEnabled: Boolean = true,
+  val isPaired: Boolean = false,
 ) {
   val name: String = state.properties.title
   val icon: IconKey = state.properties.deviceType.toIcon()

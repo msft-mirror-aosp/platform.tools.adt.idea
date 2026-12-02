@@ -33,7 +33,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +58,7 @@ import com.android.sdklib.deviceprovisioner.pairWithNestedState
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.tools.adtui.compose.ComposeWizard
 import com.android.tools.adtui.compose.WizardAction
+import com.android.tools.adtui.compose.WizardDialogScope
 import com.android.tools.adtui.compose.WizardPageScope
 import com.android.tools.idea.adddevicedialog.FormFactors
 import com.android.tools.idea.avd.AvdBundle
@@ -330,7 +330,7 @@ internal constructor(
       .pairWithNestedState { it.stateFlow }
       .mapChangedState { handle, state ->
         if (isGlassesFirst) {
-          DeviceRow(handle, state)
+          DeviceRow(handle, state, isPaired = state.properties.pairedGlassesInfos.isNotEmpty())
         } else {
           val phoneId = checkNotNull(initialPhoneHandle).id
           val pairedPhoneId = state.properties.pairedPhoneId
@@ -350,9 +350,10 @@ internal constructor(
             } else {
               null
             }
-          DeviceRow(handle, state, subtitle, isEnabled)
+          DeviceRow(handle, state, subtitle, isEnabled = isEnabled, isPaired = pairedPhoneId != null)
         }
       }
+      .map { rows -> rows.sortedWith(compareBy(Collator.getInstance()) { it.name }).toImmutableList() }
       .stateIn(coroutineScope, SharingStarted.Eagerly, persistentListOf())
 
   private data class PairingArgs(val glasses: DeviceHandle, val phone: DeviceHandle, val unpairFirst: Boolean)
@@ -463,7 +464,7 @@ internal constructor(
   }
 
   /** Unified device creation helper for both Handheld Phone and AI Glasses form factors. */
-  fun WizardPageScope.launchCreateCompatibleDevice(
+  private fun WizardPageScope.launchCreateCompatibleDevice(
     component: JComponent,
     state: SingleSelectionLazyListState,
     deviceType: DeviceType = DeviceType.HANDHELD,
@@ -496,10 +497,7 @@ internal constructor(
             }
 
           if (createdRow != null) {
-            withContext(Dispatchers.UI) {
-              val currentSorted = deviceRowFlow.value.sortedWith(compareBy(Collator.getInstance()) { it.name })
-              selectAndScrollTo(createdRow, currentSorted, state)
-            }
+            withContext(Dispatchers.UI) { selectAndScrollTo(createdRow, deviceRowFlow.value, state) }
           }
         }
       }
@@ -510,11 +508,8 @@ internal constructor(
   private fun SyncDefaultDeviceSelection(sortedDevices: ImmutableList<DeviceRow>, state: SingleSelectionLazyListState) {
     LaunchedEffect(sortedDevices) {
       val current = selectedDevice?.let { cur -> sortedDevices.find { it.handle.id == cur.handle.id && it.isEnabled } }
-      val target =
-        current
-          ?: sortedDevices
-            .filter { it.isEnabled }
-            .minWithOrNull(compareByDescending<DeviceRow> { it.isConnected }.thenByDescending { it.state.properties.pairedPhoneId == null })
+      val order = compareByDescending<DeviceRow> { it.isConnected }.thenBy { it.isPaired }
+      val target = current ?: sortedDevices.filter { it.isEnabled }.minWithOrNull(order)
       selectAndScrollTo(target, sortedDevices, state)
     }
   }
@@ -537,65 +532,27 @@ internal constructor(
 
   @Composable
   internal fun WizardPageScope.SelectDevicePage() {
-    prevButtonEnabled = false
-    val devices: ImmutableList<DeviceRow> by deviceRowFlow.collectAsState()
-    val sortedDevices = remember(devices) { devices.sortedWith(compareBy(Collator.getInstance()) { it.name }).toImmutableList() }
-
-    val component = LocalComponent.current
-    val state = getOrCreateState { SingleSelectionLazyListState(LazyListState()) }
-    SyncDefaultDeviceSelection(sortedDevices, state)
-    Column(Modifier.padding(20.dp)) {
-      if (sortedDevices.isEmpty()) {
-        LargeText(text = "No compatible AVDs found.")
-        Text(
-          "Glasses pairing requires a Phone AVD with a system image that includes Intelligent Eyewear support.",
-          Modifier.padding(top = 20.dp),
-        )
-        ExternalLink(
-          "Create a compatible device",
-          onClick = { launchCreateCompatibleDevice(component, state, DeviceType.HANDHELD) },
-          Modifier.padding(top = 10.dp),
-        )
-      } else {
-        LargeText("Select a device to pair", Modifier.padding(bottom = 8.dp))
-        DeviceList(
-          sortedDevices,
-          onSelectedDeviceChange = {
-            if (selectedDevice?.handle?.id != it.handle.id) {
-              GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.PAIRING_DEVICE_SELECTED)
-            }
-            selectedDevice = it
-          },
-          state,
-          Modifier.weight(1f),
-        )
-        ExternalLink(
-          "Create a new compatible device",
-          onClick = { launchCreateCompatibleDevice(component, state, DeviceType.HANDHELD) },
-          Modifier.padding(top = 10.dp),
-        )
-      }
+    DevicePickerPage(
+      deviceType = DeviceType.HANDHELD,
+      title = AvdBundle.message("glasses.pairing.select.phone.title"),
+      emptyTitle = AvdBundle.message("glasses.pairing.no.phones.title"),
+      emptyMessage = AvdBundle.message("glasses.pairing.no.phones.message"),
+      emptyCreateLinkText = AvdBundle.message("glasses.pairing.create.phone.link"),
+      createNewLinkText = AvdBundle.message("glasses.pairing.create.phone.new.link"),
+    ) { _, selectedPhone ->
+      val glassesDev = initialGlassesHandle ?: error("No glasses device available for pairing")
+      // showCore already asked before re-pairing glasses that are still paired to a phone.
+      startPairing(glasses = glassesDev, phone = selectedPhone, unpairFirst = glassesDev.state.properties.pairedPhoneId != null)
+      pushPage { PairPage(selectedPhone.state.properties.title) }
     }
-
-    nextAction =
-      when (val phoneRow = selectedDevice) {
-        null -> WizardAction.Disabled
-        else ->
-          WizardAction {
-            val glassesDev = glassesHandle ?: error("No glasses device available for pairing")
-            // showCore already asked before re-pairing glasses that are still paired to a phone.
-            startPairing(glasses = glassesDev, phone = phoneRow.handle, unpairFirst = glassesDev.state.properties.pairedPhoneId != null)
-            pushPage { PairPage(phoneRow) }
-          }
-      }
   }
 
   @Composable
-  internal fun WizardPageScope.PairPage(phone: DeviceRow) {
+  private fun WizardPageScope.PairPage(phoneName: String) {
     val pairingState: PairingState by pairingFlow.collectAsState()
 
     val showUnpairAndRetry = (pairingState as? PairingState.Error)?.offerUnpairAndRetry == true && canRetryWithUnpair
-    PairingState(pairingState, phone, onUnpairAndRetry = if (showUnpairAndRetry) ::retryWithUnpair else null)
+    PairingState(pairingState, phoneName, onUnpairAndRetry = if (showUnpairAndRetry) ::retryWithUnpair else null)
 
     if (pairingState is PairingState.Complete) {
       enterTerminalState()
@@ -612,27 +569,60 @@ internal constructor(
 
   @Composable
   internal fun WizardPageScope.SelectGlassesPage() {
+    DevicePickerPage(
+      deviceType = DeviceType.AI_GLASSES,
+      title = AvdBundle.message("glasses.pairing.select.glasses.title"),
+      emptyTitle = AvdBundle.message("glasses.pairing.no.glasses.title"),
+      emptyMessage = AvdBundle.message("glasses.pairing.no.glasses.message"),
+      emptyCreateLinkText = AvdBundle.message("glasses.pairing.create.glasses.link"),
+      createNewLinkText = AvdBundle.message("glasses.pairing.create.glasses.new.link"),
+    ) { component, selectedGlasses ->
+      val phoneDev = initialPhoneHandle ?: error("initialPhoneHandle must not be null in Phone-First flow")
+      val phoneName = phoneDev.state.properties.title
+      if (selectedGlasses.state.properties.pairedPhoneId != null) {
+        coroutineScope.launch(Dispatchers.EDT) {
+          if (showRepairWarningDialog(component)) {
+            startPairing(glasses = selectedGlasses, phone = phoneDev, unpairFirst = true)
+            pushPage { PairPage(phoneName) }
+          }
+        }
+      } else {
+        startPairing(glasses = selectedGlasses, phone = phoneDev, unpairFirst = false)
+        pushPage { PairPage(phoneName) }
+      }
+    }
+  }
+
+  @Composable
+  private fun WizardPageScope.DevicePickerPage(
+    deviceType: DeviceType,
+    title: String,
+    emptyTitle: String,
+    emptyMessage: String,
+    emptyCreateLinkText: String,
+    createNewLinkText: String,
+    onConfirm: WizardDialogScope.(Component, DeviceHandle) -> Unit,
+  ) {
     prevButtonEnabled = false
     val devices: ImmutableList<DeviceRow> by deviceRowFlow.collectAsState()
-    val sortedDevices = remember(devices) { devices.sortedWith(compareBy(Collator.getInstance()) { it.name }).toImmutableList() }
 
     val component = LocalComponent.current
     val state = getOrCreateState { SingleSelectionLazyListState(LazyListState()) }
-    SyncDefaultDeviceSelection(sortedDevices, state)
+    SyncDefaultDeviceSelection(devices, state)
 
     Column(Modifier.padding(20.dp)) {
-      if (sortedDevices.isEmpty()) {
-        LargeText(text = "No compatible Glasses found.")
-        Text("Glasses pairing requires a compatible Glasses device.", Modifier.padding(top = 20.dp))
+      if (devices.isEmpty()) {
+        LargeText(text = emptyTitle)
+        Text(emptyMessage, Modifier.padding(top = 20.dp))
         ExternalLink(
-          "Create a compatible Glasses device",
-          onClick = { launchCreateCompatibleDevice(component, state, DeviceType.AI_GLASSES) },
+          emptyCreateLinkText,
+          onClick = { launchCreateCompatibleDevice(component, state, deviceType) },
           Modifier.padding(top = 10.dp),
         )
       } else {
-        LargeText("Select a Glasses device to pair", Modifier.padding(bottom = 8.dp))
+        LargeText(title, Modifier.padding(bottom = 8.dp))
         DeviceList(
-          sortedDevices,
+          devices,
           onSelectedDeviceChange = {
             if (selectedDevice?.handle?.id != it.handle.id) {
               GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.PAIRING_DEVICE_SELECTED)
@@ -643,33 +633,17 @@ internal constructor(
           Modifier.weight(1f),
         )
         ExternalLink(
-          "Create a new compatible Glasses device",
-          onClick = { launchCreateCompatibleDevice(component, state, DeviceType.AI_GLASSES) },
+          createNewLinkText,
+          onClick = { launchCreateCompatibleDevice(component, state, deviceType) },
           Modifier.padding(top = 10.dp),
         )
       }
     }
 
     nextAction =
-      when (val glassesRow = selectedDevice) {
+      when (val selectedRow = selectedDevice) {
         null -> WizardAction.Disabled
-        else ->
-          WizardAction {
-            val glassesDev = glassesRow.handle
-            val phoneDev = initialPhoneHandle ?: error("initialPhoneHandle must not be null in Phone-First flow")
-
-            if (glassesDev.state.properties.pairedPhoneId != null) {
-              coroutineScope.launch(Dispatchers.EDT) {
-                if (showRepairWarningDialog(component)) {
-                  startPairing(glasses = glassesDev, phone = phoneDev, unpairFirst = true)
-                  pushPage { PairPage(DeviceRow(phoneDev, phoneDev.state)) }
-                }
-              }
-            } else {
-              startPairing(glasses = glassesDev, phone = phoneDev, unpairFirst = false)
-              pushPage { PairPage(DeviceRow(phoneDev, phoneDev.state)) }
-            }
-          }
+        else -> WizardAction { onConfirm(component, selectedRow.handle) }
       }
   }
 
@@ -688,7 +662,7 @@ internal constructor(
 }
 
 @Composable
-private fun PairingState(pairingState: PairingState, phone: DeviceRow, onUnpairAndRetry: (() -> Unit)?) {
+private fun PairingState(pairingState: PairingState, phoneName: String, onUnpairAndRetry: (() -> Unit)?) {
   Column(Modifier.padding(vertical = 20.dp, horizontal = 20.dp)) {
     when (pairingState) {
       is PairingState.AwaitingAuthorization -> {
@@ -699,7 +673,7 @@ private fun PairingState(pairingState: PairingState, phone: DeviceRow, onUnpairA
             Row(Modifier.padding(40.dp)) {
               CircularProgressIndicator()
               Spacer(Modifier.size(5.dp))
-              Text(pairingState.detailText ?: "Grant Companion app permissions on ${phone.name} to continue...")
+              Text(pairingState.detailText ?: "Grant Companion app permissions on $phoneName to continue...")
             }
           }
 
@@ -722,7 +696,7 @@ private fun PairingState(pairingState: PairingState, phone: DeviceRow, onUnpairA
             Row(Modifier.padding(40.dp)) {
               CircularProgressIndicator()
               Spacer(Modifier.size(5.dp))
-              Text(pairingState.detailText ?: "Allow XR Services permissions on ${phone.name} to complete pairing")
+              Text(pairingState.detailText ?: "Allow XR Services permissions on $phoneName to complete pairing")
             }
           }
 
