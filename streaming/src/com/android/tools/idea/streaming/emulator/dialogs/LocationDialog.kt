@@ -32,14 +32,23 @@ import com.intellij.ide.ActivityTracker
 import com.intellij.ide.setToolTipText
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.actionSystem.ActionToolbarPosition
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonShortcuts
+import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.fileChooser.FileChooserDialog
 import com.intellij.openapi.fileChooser.universal.UniversalFileChooser
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogPanel
+import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.text.HtmlChunk
+import com.intellij.ui.CommonActionsPanel
+import com.intellij.ui.LayeredIcon
 import com.intellij.ui.TableUtil
 import com.intellij.ui.ToolbarDecorator
 import com.intellij.ui.components.JBCheckBox
@@ -125,6 +134,7 @@ internal data class SavedRouteItem(
 private class SavedRoutesTableModel : ListTableModel<SavedRouteItem>(NAME_COLUMN, POINTS_COLUMN, DURATION_COLUMN) {
 
   companion object {
+    private const val EM_DASH = "\u2014"
     private val collator = Collator.getInstance()
 
     private val NAME_COLUMN =
@@ -149,9 +159,11 @@ private class SavedRoutesTableModel : ListTableModel<SavedRouteItem>(NAME_COLUMN
 
     private val DURATION_COLUMN =
       object : TextColumnInfo<SavedRouteItem>(message("location.dialog.column.duration")) {
-        private val comparator = compareBy(SavedRouteItem::durationSeconds).thenBy(collator, SavedRouteItem::name)
+        private val comparator =
+          compareBy<SavedRouteItem> { if (it.points.size <= 1) -1 else it.durationSeconds }.thenBy(collator, SavedRouteItem::name)
 
-        override fun valueOf(item: SavedRouteItem): String = GeoMath.formatDuration(item.durationSeconds)
+        override fun valueOf(item: SavedRouteItem): String =
+          if (item.points.size <= 1) EM_DASH else GeoMath.formatDuration(item.durationSeconds)
 
         override fun getComparator(): Comparator<SavedRouteItem> = comparator
       }
@@ -430,15 +442,86 @@ internal class LocationDialog(emulator: EmulatorController) :
       name = "savedRoutesTablePanel"
       add(
         ToolbarDecorator.createDecorator(routesTable)
-          .setAddAction { chooseAndImportGpxKmlFile() }
+          .setAddAction(null)
           .setRemoveAction { removeSelectedRoutes() }
           .setMoveDownAction(null)
           .setMoveUpAction(null)
-          .setAddActionUpdater { !isPlaying }
+          .addExtraAction(AddAction())
           .setRemoveActionUpdater { !isPlaying && routesTable.selectedObjects.isNotEmpty() }
           .setToolbarPosition(ActionToolbarPosition.BOTTOM)
+          .setButtonComparator(CommonActionsPanel.Buttons.ADD.text, CommonActionsPanel.Buttons.REMOVE.text)
           .createPanel()
       )
+    }
+  }
+
+  private fun showAddPopup(action: AnAction, e: AnActionEvent) {
+    if (isPlaying) return
+    val actionGroup =
+      DefaultActionGroup(
+        DumbAwareAction.create(message("location.dialog.action.add.location")) { addLocationViaDialog() },
+        DumbAwareAction.create(message("location.dialog.action.import.file")) { chooseAndImportGpxKmlFile() },
+      )
+    val popupFactory = JBPopupFactory.getInstance()
+    val popup =
+      popupFactory.createActionGroupPopup(
+        null,
+        actionGroup,
+        e.dataContext,
+        JBPopupFactory.ActionSelectionAid.MNEMONICS,
+        true,
+      )
+    popup.show(popupFactory.guessBestPopupLocation(action, e))
+  }
+
+  private inner class AddAction : DumbAwareAction(CommonActionsPanel.Buttons.ADD.text, null, LayeredIcon.ADD_WITH_DROPDOWN) {
+
+    init {
+      shortcutSet = CommonShortcuts.getNewForDialogs()
+    }
+
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+
+    override fun update(e: AnActionEvent) {
+      e.presentation.isEnabled = !isPlaying
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      showAddPopup(this, e)
+    }
+  }
+
+  private fun addLocationViaDialog() {
+    if (isPlaying) return
+    clearError()
+    val loadedCities = OfflineWorldMap.loadedMapDataOrNull?.cities
+    val dialog = AddLocationDialog(loadedCities.orEmpty())
+    val loadJob =
+      if (loadedCities == null) {
+        dialogScope.launch(Dispatchers.IO) {
+          val cities = OfflineWorldMap.loadedMapData.cities
+          withContext(Dispatchers.EdtAnyModality) {
+            dialog.setCities(cities)
+          }
+        }
+      } else {
+        null
+      }
+    val parentComponent =
+      (parent ?: dialogWrapper?.window ?: KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow)?.takeIf { it.isShowing }
+    val confirmed =
+      try {
+        dialog.createWrapper(project = project, parent = parentComponent).showAndGet()
+      } finally {
+        loadJob?.cancel()
+      }
+    if (confirmed && dialogWrapper != null) {
+      val item = dialog.toSavedRouteItem()
+      if (item in savedRoutes) {
+        showError(message("location.dialog.error.duplicate.location", item.name))
+        return
+      }
+      addSavedRoute(item)
     }
   }
 

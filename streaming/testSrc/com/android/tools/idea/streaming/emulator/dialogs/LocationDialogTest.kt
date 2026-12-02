@@ -20,6 +20,8 @@ import com.android.testutils.waitForCondition
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.adtui.swing.HeadlessDialogRule
 import com.android.tools.adtui.swing.PortableUiFontRule
+import com.android.tools.adtui.swing.createModalDialogAndInteractWithIt
+import com.android.tools.adtui.swing.popup.JBPopupRule
 import com.android.tools.idea.streaming.core.ClipboardSynchronizationDisablementRule
 import com.android.tools.idea.streaming.core.ProgressSlider
 import com.android.tools.idea.streaming.emulator.EmulatorController
@@ -48,6 +50,9 @@ import com.intellij.testFramework.RuleChain
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBList
+import com.intellij.ui.components.JBTextField
+import com.intellij.ui.popup.PopupFactoryImpl
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.ui.table.TableView
 import java.awt.Cursor
@@ -79,6 +84,7 @@ class LocationDialogTest {
   private val projectRule = ProjectRule()
   private val emulatorRule = FakeEmulatorRule()
   private val tempFolder = TemporaryFolder()
+  private val popupRule = JBPopupRule()
 
   @get:Rule
   val ruleChain =
@@ -90,6 +96,7 @@ class LocationDialogTest {
       EdtRule(),
       PortableUiFontRule(),
       HeadlessDialogRule(),
+      popupRule,
     )
 
   private lateinit var fakeEmulator: FakeEmulator
@@ -265,7 +272,8 @@ class LocationDialogTest {
     assertThat(speedLabel.isEnabled).isFalse()
     assertThat(speedComboBox.isEnabled).isFalse()
     val emptyFragments = routesTable.emptyText.wrappedFragmentsIterable.toList()
-    assertThat(emptyFragments.joinToString(" ") { it.toString() }).isEqualTo("Click the plus button below to import a GPX or KML file")
+    assertThat(emptyFragments.joinToString(" ") { it.toString() })
+      .isEqualTo("Click the plus button below to add a location or import a GPX/KML file")
 
     // 1. Import via ToolbarDecorator's Add action and verify file chooser descriptor filters GPX/KML files.
     val routeGpx = tempFolder.newFile("track_route.gpx").toPath()
@@ -314,7 +322,7 @@ class LocationDialogTest {
       }
       FileChooserDialog { _, _ -> FileChooserUtil.getChosenFiles(descriptor, listOf(notesTxtVf, routeGpxVf)).toTypedArray() }
     }
-    performToolbarAction(ui, "Add")
+    performAddPopupAction(ui, "Import GPX or KML File...")
     waitForCondition(5.seconds) { routesTable.rowCount == 1 }
 
     val descriptor = checkNotNull(capturedDescriptor)
@@ -357,7 +365,7 @@ class LocationDialogTest {
     waitForCondition(5.seconds) { routesTable.rowCount == 2 }
     assertThat(routesTable.items[1].name).isEqualTo("Redwood City")
     assertThat(routesTable.getValueAt(1, 1)).isEqualTo("1")
-    assertThat(routesTable.getValueAt(1, 2)).isEqualTo("0s")
+    assertThat(routesTable.getValueAt(1, 2)).isEqualTo("\u2014")
     assertThat(slider.isEnabled).isFalse()
     assertThat(timeLabel.isEnabled).isFalse()
     assertThat(playPauseButton.isEnabled).isFalse()
@@ -517,7 +525,7 @@ class LocationDialogTest {
       )
     assertThrows(UnsupportedOperationException::class.java) { nonLocalVf.toNioPath() }
     locationDialog.fileChooserCreator = { _, _, _ -> FileChooserDialog { _, _ -> arrayOf(nonLocalVf) } }
-    performToolbarAction(ui, "Add")
+    performAddPopupAction(ui, "Import GPX or KML File...")
     waitForCondition(5.seconds) { routesTable.rowCount == 6 }
 
     val nanGpx = tempFolder.newFile("nan_lat.gpx").toPath()
@@ -593,6 +601,13 @@ class LocationDialogTest {
         durationSeconds = 30,
         points = List(10) { RoutePoint(37.4 + it * 0.001, -122.0, 0.0, if (it == 0) 0.0 else 3.0) },
       )
+    val zeroDurationRoute =
+      SavedRouteItem(
+        name = "alpha zero route",
+        description = "Zero-duration 2-point route",
+        durationSeconds = 0,
+        points = listOf(RoutePoint(37.45, -122.05, 0.0, 0.0), RoutePoint(37.45, -122.05, 0.0, 0.0)),
+      )
     val pointB =
       SavedRouteItem(
         name = "Beta Point",
@@ -608,7 +623,7 @@ class LocationDialogTest {
         points = listOf(RoutePoint(37.6, -122.2, 0.0, 0.0), RoutePoint(37.7, -122.3, 0.0, 120.0)),
       )
     PropertiesComponent.getInstance()
-      .setValue(LocationDialog.SAVED_ROUTES_STORAGE_KEY, com.google.gson.Gson().toJson(listOf(routeC, routeA, pointB)))
+      .setValue(LocationDialog.SAVED_ROUTES_STORAGE_KEY, com.google.gson.Gson().toJson(listOf(routeC, routeA, zeroDurationRoute, pointB)))
 
     val locationDialog = LocationDialog(emulatorController)
     val dialogWrapper = locationDialog.show(projectRule.project)
@@ -617,10 +632,10 @@ class LocationDialogTest {
 
     val routesTable = ui.getComponent<TableView<SavedRouteItem>> { it.name == "savedRoutesTable" }
     val routesMap = ui.getComponent<MapPanel> { it.name == "routesMap" }
-    assertThat(routesTable.rowCount).isEqualTo(3)
+    assertThat(routesTable.rowCount).isEqualTo(4)
     // Sorted by Name ascending by default, with the first visible item selected.
     assertThat((0 until routesTable.rowCount).map { routesTable.getRow(it).name })
-      .containsExactly("alpha route", "Beta Point", "gamma route")
+      .containsExactly("alpha route", "alpha zero route", "Beta Point", "gamma route")
       .inOrder()
     assertThat(routesTable.selectedObject?.name).isEqualTo("alpha route")
 
@@ -643,28 +658,28 @@ class LocationDialogTest {
     // Click Name column header -> toggles from default ascending to descending, then back to ascending.
     clickTableHeader(ui, routesTable, 0)
     assertThat((0 until routesTable.rowCount).map { routesTable.getRow(it).name })
-      .containsExactly("gamma route", "Beta Point", "alpha route")
+      .containsExactly("gamma route", "Beta Point", "alpha zero route", "alpha route")
       .inOrder()
     assertThat(routesTable.selectedObject?.name).isEqualTo("alpha route")
     clickTableHeader(ui, routesTable, 0)
     assertThat((0 until routesTable.rowCount).map { routesTable.getRow(it).name })
-      .containsExactly("alpha route", "Beta Point", "gamma route")
+      .containsExactly("alpha route", "alpha zero route", "Beta Point", "gamma route")
       .inOrder()
 
     // Click Points column header -> numeric sort (1, 2, 10, not lexicographic "1", "10", "2").
     clickTableHeader(ui, routesTable, 1)
     assertThat((0 until routesTable.rowCount).map { routesTable.getRow(it).name })
-      .containsExactly("Beta Point", "gamma route", "alpha route")
+      .containsExactly("Beta Point", "alpha zero route", "gamma route", "alpha route")
       .inOrder()
     clickTableHeader(ui, routesTable, 1)
     assertThat((0 until routesTable.rowCount).map { routesTable.getRow(it).name })
-      .containsExactly("alpha route", "gamma route", "Beta Point")
+      .containsExactly("alpha route", "gamma route", "alpha zero route", "Beta Point")
       .inOrder()
 
-    // Click Duration column header -> numeric duration sort (0s, 30s, 2m 0s).
+    // Click Duration column header -> single points ("—") sort before 0s routes, followed by 30s and 2m 0s.
     clickTableHeader(ui, routesTable, 2)
     assertThat((0 until routesTable.rowCount).map { routesTable.getRow(it).name })
-      .containsExactly("Beta Point", "alpha route", "gamma route")
+      .containsExactly("Beta Point", "alpha zero route", "alpha route", "gamma route")
       .inOrder()
 
     // Select "Beta Point" (view row 0), verify it sends GPS to emulator, close dialog, and verify both sort order and selection are
@@ -684,7 +699,7 @@ class LocationDialogTest {
     val reopenedTable = reopenedUi.getComponent<TableView<SavedRouteItem>> { it.name == "savedRoutesTable" }
     val reopenedMap = reopenedUi.getComponent<MapPanel> { it.name == "routesMap" }
     assertThat((0 until reopenedTable.rowCount).map { reopenedTable.getRow(it).name })
-      .containsExactly("Beta Point", "alpha route", "gamma route")
+      .containsExactly("Beta Point", "alpha zero route", "alpha route", "gamma route")
       .inOrder()
     assertThat(reopenedTable.selectedObject?.name).isEqualTo("Beta Point")
     assertThat(reopenedMap.routeOrigin).isEqualTo(GeoPoint(37.5, -122.1, 0.0))
@@ -692,7 +707,7 @@ class LocationDialogTest {
     // Reverse Duration sort order to descending, reopen again, and verify descending sort order is preserved.
     clickTableHeader(reopenedUi, reopenedTable, 2)
     assertThat((0 until reopenedTable.rowCount).map { reopenedTable.getRow(it).name })
-      .containsExactly("gamma route", "alpha route", "Beta Point")
+      .containsExactly("gamma route", "alpha route", "alpha zero route", "Beta Point")
       .inOrder()
     reopenedWrapper.close(DialogWrapper.CLOSE_EXIT_CODE)
 
@@ -702,7 +717,7 @@ class LocationDialogTest {
     thirdUi.layoutAndDispatchEvents()
     val thirdTable = thirdUi.getComponent<TableView<SavedRouteItem>> { it.name == "savedRoutesTable" }
     assertThat((0 until thirdTable.rowCount).map { thirdTable.getRow(it).name })
-      .containsExactly("gamma route", "alpha route", "Beta Point")
+      .containsExactly("gamma route", "alpha route", "alpha zero route", "Beta Point")
       .inOrder()
     assertThat(thirdTable.selectedObject?.name).isEqualTo("Beta Point")
 
@@ -977,6 +992,83 @@ class LocationDialogTest {
         }
       }
     }
+  }
+
+  @Test
+  fun testAddLocation() {
+    val locationDialog = LocationDialog(emulatorController)
+    val dialogWrapper = locationDialog.show(projectRule.project)
+    val ui = FakeUi(dialogWrapper.rootPane, dialogWrapper.disposable)
+    ui.layoutAndDispatchEvents()
+
+    val routesTable = ui.getComponent<TableView<SavedRouteItem>> { it.name == "savedRoutesTable" }
+    val routesMap = ui.getComponent<MapPanel> { it.name == "routesMap" }
+    val playPauseButton = ui.getComponent<JButton> { it.name == "playPauseButton" }
+
+    // 1. Add a location by coordinates via the "+" popup menu.
+    createModalDialogAndInteractWithIt({ performAddPopupAction(ui, "Add Location...") }) { addDlg ->
+      val addUi = FakeUi(addDlg.rootPane, addDlg.disposable)
+      addUi.layoutAndDispatchEvents()
+      addUi.getComponent<JBTextField> { it.name == "latitudeField" }.text = "37.4220"
+      addUi.getComponent<JBTextField> { it.name == "longitudeField" }.text = "-122.0840"
+      addUi.getComponent<JBTextField> { it.name == "elevationField" }.text = "12.5"
+      addUi.clickOn(addUi.getComponent<JButton> { it.text == "OK" })
+    }
+
+    assertThat(routesTable.rowCount).isEqualTo(1)
+    assertThat(routesTable.items[0].name).isEqualTo("37.4220, -122.0840")
+    assertThat(routesTable.items[0].points).containsExactly(RoutePoint(37.4220, -122.0840, 12.5))
+    assertThat(routesTable.getValueAt(0, 1)).isEqualTo("1")
+    assertThat(routesTable.getValueAt(0, 2)).isEqualTo("\u2014")
+    assertThat(playPauseButton.isEnabled).isFalse()
+    assertThat(routesMap.routeOrigin).isEqualTo(GeoPoint(37.4220, -122.0840, 12.5))
+    assertThat(routesMap.routeDestination).isNull()
+    waitForCondition(5.seconds) {
+      abs(fakeEmulator.gpsLocation.latitude - 37.4220) < 1e-4 &&
+        abs(fakeEmulator.gpsLocation.longitude - (-122.0840)) < 1e-4 &&
+        abs(fakeEmulator.gpsLocation.altitude - 12.5) < 1e-4
+    }
+
+    // 2. Add a location by searching for a city.
+    createModalDialogAndInteractWithIt({ performAddPopupAction(ui, "Add Location...") }) { addDlg ->
+      val addUi = FakeUi(addDlg.rootPane, addDlg.disposable)
+      addUi.layoutAndDispatchEvents()
+      addUi.getComponent<JBTextField> { it.name == "citySearchField" }.text = "Mountain View"
+      @Suppress("UNCHECKED_CAST") val cityList = addUi.getComponent<JBList<OfflineWorldMap.WorldCity>> { it.name == "cityList" }
+      waitForCondition(5.seconds) { cityList.model.size > 0 }
+      cityList.selectedIndex = 0
+      addUi.clickOn(addUi.getComponent<JButton> { it.text == "OK" })
+    }
+
+    assertThat(routesTable.rowCount).isEqualTo(2)
+    assertThat(routesTable.items[1].name).isEqualTo("Mountain View, CA, USA")
+    assertThat(routesTable.items[1].points).containsExactly(RoutePoint(37.3861, -122.0839, 0.0))
+    waitForCondition(5.seconds) {
+      abs(fakeEmulator.gpsLocation.latitude - 37.3861) < 1e-4 && abs(fakeEmulator.gpsLocation.longitude - (-122.0839)) < 1e-4
+    }
+
+    // 3. Adding an identical location shows a duplicate error and does not add a new row.
+    createModalDialogAndInteractWithIt({ performAddPopupAction(ui, "Add Location...") }) { addDlg ->
+      val addUi = FakeUi(addDlg.rootPane, addDlg.disposable)
+      addUi.layoutAndDispatchEvents()
+      addUi.getComponent<JBTextField> { it.name == "citySearchField" }.text = "Mountain View"
+      @Suppress("UNCHECKED_CAST") val cityList = addUi.getComponent<JBList<OfflineWorldMap.WorldCity>> { it.name == "cityList" }
+      cityList.selectedIndex = 0
+      addUi.clickOn(addUi.getComponent<JButton> { it.text == "OK" })
+    }
+
+    assertThat(routesTable.rowCount).isEqualTo(2)
+    assertThat(hasValidationError(ui, "already exists")).isTrue()
+
+    dialogWrapper.close(DialogWrapper.CANCEL_EXIT_CODE)
+  }
+
+  private fun performAddPopupAction(ui: FakeUi, actionText: String) {
+    performToolbarAction(ui, "Add")
+    val popup = popupRule.fakePopupFactory.getNextListPopup<PopupFactoryImpl.ActionItem>(5.seconds)
+    val item = popup.items.first { it.text == actionText }
+    popup.listStep.onChosen(item, true)
+    popup.listStep.finalRunnable?.run()
   }
 
   private fun performToolbarAction(ui: FakeUi, actionName: String) {

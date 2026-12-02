@@ -31,13 +31,15 @@ internal data class GeoPoint(
         latitude in MIN_LATITUDE..MAX_LATITUDE &&
         longitude in MIN_LONGITUDE..MAX_LONGITUDE
 
-  fun formatCoordinates(): String = String.format(Locale.US, "%.4f, %.4f", latitude, longitude)
+  fun formatCoordinates(): String = String.format(Locale.ROOT, "%.4f, %.4f", latitude, longitude)
 
   companion object {
     const val MIN_LATITUDE = -90.0
     const val MAX_LATITUDE = 90.0
     const val MIN_LONGITUDE = -180.0
     const val MAX_LONGITUDE = 180.0
+    const val MIN_ELEVATION = -12_000.0
+    const val MAX_ELEVATION = 400_000_000.0
     const val WEB_MERCATOR_MAX_LATITUDE = 85.05112878
 
     /** Default location (Googleplex, Mountain View, CA). */
