@@ -16,12 +16,16 @@
 package com.android.tools.idea.publishing.play.wizard.page
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import com.android.mockito.kotlin.whenever
 import com.android.tools.adtui.compose.LocalProject
@@ -155,6 +159,31 @@ class CreateReleasePageTest {
     // For new apps, ONLY "internal" should be available
     composeTestRule.onNodeWithText("Internal Test Track").performClick()
     composeTestRule.onNodeWithText("Alpha Track").assertDoesNotExist()
+  }
+
+  @Test
+  fun testScrollableTracksList() {
+    val manyTracks = listOf(Track("internal")) + (1..20).map { Track("track$it") }
+    fakeClient.config = FakePlayPublishingClient.Config(listEditTracksCall = { _, _ -> manyTracks })
+    val state = PlayPublishingWizardState(packageName = "com.example.app")
+    createWizard(state)
+
+    composeTestRule.onNodeWithText("Internal Test Track").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Internal Test Track").performClick()
+
+    val comboBoxList = composeTestRule.onNodeWithTag("Jewel.ComboBox.List")
+    comboBoxList.assertIsDisplayed()
+    comboBoxList.assert(hasScrollAction())
+    composeTestRule.onNodeWithText("Track20 Track").assertDoesNotExist()
+
+    comboBoxList.performScrollToNode(hasText("Track20 Track"))
+    composeTestRule.onNodeWithText("Track20 Track").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Track20 Track").performClick()
+
+    composeTestRule.onNodeWithText("Track20 Track").assertIsDisplayed()
+    composeTestRule
+      .onNodeWithText("Publishing to this track requires a store listing and completed app setup in Play Console.", substring = true)
+      .assertIsDisplayed()
   }
 
   @Test

@@ -77,13 +77,12 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import org.jetbrains.jewel.foundation.ExperimentalJewelApi
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.Outline
 import org.jetbrains.jewel.ui.component.CircularProgressIndicator
-import org.jetbrains.jewel.ui.component.Dropdown
 import org.jetbrains.jewel.ui.component.InlineErrorBanner
 import org.jetbrains.jewel.ui.component.InlineInformationBanner
+import org.jetbrains.jewel.ui.component.ListComboBox
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextArea
 import org.jetbrains.jewel.ui.component.TextField
@@ -111,7 +110,6 @@ private val WRONG_KEY_REGEX = Regex("The Android App Bundle was signed with the 
 
 private fun String.displayTrackName() = trackNameMap[this] ?: (replaceFirstChar { it.uppercase() } + " Track")
 
-@OptIn(ExperimentalJewelApi::class)
 @Composable
 fun WizardPageScope.CreateReleasePage() {
   val state = getOrCreateState<PlayPublishingWizardState> { error("State not initialized") }
@@ -203,19 +201,16 @@ fun WizardPageScope.CreateReleasePage() {
             } else if (tracks.isEmpty()) {
               Text("No tracks found.", color = JewelTheme.globalColors.text.disabled, modifier = Modifier.padding(top = 8.dp))
             } else {
+              val trackLabels = remember(tracks) { tracks.map { it.track.displayTrackName() } }
+              val selectedTrackIndex = remember(tracks, selectedTrack) { tracks.indexOfFirst { it.track == selectedTrack } }
               Column {
-                Dropdown(
+                ListComboBox(
+                  items = trackLabels,
+                  selectedIndex = selectedTrackIndex,
+                  onSelectedItemChange = { index -> selectedTrack = tracks[index].track },
                   modifier = Modifier.fillMaxWidth(),
-                  menuContent = {
-                    tracks.forEach { track ->
-                      selectableItem(selected = (track.track == selectedTrack), onClick = { selectedTrack = track.track }) {
-                        Text(track.track.displayTrackName())
-                      }
-                    }
-                  },
-                ) {
-                  selectedTrack?.let { Text(it.displayTrackName()) }
-                }
+                  itemKeys = { index, _ -> tracks[index].track },
+                )
                 if (showTrackRequirementsBanner) {
                   Spacer(modifier = Modifier.height(8.dp))
                   InlineInformationBanner(modifier = Modifier.fillMaxWidth()) {

@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.LocalProject
 import com.android.tools.adtui.compose.WizardAction
@@ -55,17 +56,19 @@ import com.intellij.openapi.updateSettings.impl.UpdateCheckerFacade
 import icons.StudioIllustrationsCompose
 import org.jetbrains.jewel.foundation.ExperimentalJewelApi
 import org.jetbrains.jewel.foundation.theme.JewelTheme
-import org.jetbrains.jewel.ui.component.Dropdown
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.InlineErrorBanner
 import org.jetbrains.jewel.ui.component.InlineInformationBanner
 import org.jetbrains.jewel.ui.component.InlineWarningBanner
+import org.jetbrains.jewel.ui.component.MenuComboBox
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.banner.BannerLinkActionScope
 import org.jetbrains.jewel.ui.component.separator
 import org.jetbrains.jewel.ui.icon.IconKey
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
+import org.jetbrains.jewel.ui.theme.comboBoxStyle
 import org.jetbrains.jewel.ui.theme.editorTabStyle
+import org.jetbrains.jewel.ui.theme.menuStyle
 
 private const val PLAY_PUBLISHING_SERVICE_ID = "play/publishing"
 private const val PLAY_PUBLISHING_SERVICE_NAME = "Google Play Publishing"
@@ -127,27 +130,41 @@ fun WizardPageScope.AccountChooserPage() {
 
         if (loggedInUsers.isNotEmpty() && !deprecationData.isUnsupported()) {
           FormField(label = "Google account:") {
-            Dropdown(
-              menuContent = {
-                loggedInUsers.keys.forEach { email ->
-                  selectableItem(
-                    selected = (!isSignInWithNewAccount && email == selectedUserEmail),
-                    onClick = {
-                      selectedUserEmail = email
-                      isSignInWithNewAccount = false
-                    },
-                  ) {
-                    Text(email)
-                  }
-                }
-                separator()
-                selectableItem(selected = isSignInWithNewAccount, onClick = { isSignInWithNewAccount = true }) {
-                  Text("Sign in with a new account")
+            val comboBoxMetrics = JewelTheme.comboBoxStyle.metrics
+            val menuContentPadding = JewelTheme.menuStyle.metrics.contentPadding
+            val maxPopupHeight =
+              JewelTheme.globalMetrics.rowHeight * comboBoxMetrics.maxPopupRowCount +
+                menuContentPadding.calculateTopPadding() +
+                menuContentPadding.calculateBottomPadding()
+            val dropdownText = if (isSignInWithNewAccount) "Sign in with a new account" else (selectedUserEmail ?: "Select account")
+            @OptIn(ExperimentalJewelApi::class)
+            MenuComboBox(
+              labelContent = {
+                Text(
+                  text = dropdownText,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.padding(comboBoxMetrics.contentPadding),
+                )
+              },
+              modifier = Modifier.fillMaxWidth(),
+              maxPopupHeight = maxPopupHeight,
+            ) {
+              loggedInUsers.keys.forEach { email ->
+                selectableItem(
+                  selected = (!isSignInWithNewAccount && email == selectedUserEmail),
+                  onClick = {
+                    selectedUserEmail = email
+                    isSignInWithNewAccount = false
+                  },
+                ) {
+                  Text(email)
                 }
               }
-            ) {
-              val dropdownText = if (isSignInWithNewAccount) "Sign in with a new account" else (selectedUserEmail ?: "Select account")
-              Text(dropdownText)
+              separator()
+              selectableItem(selected = isSignInWithNewAccount, onClick = { isSignInWithNewAccount = true }) {
+                Text("Sign in with a new account")
+              }
             }
           }
         }

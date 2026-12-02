@@ -17,12 +17,16 @@ package com.android.tools.idea.publishing.play.wizard.page
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.android.tools.adtui.compose.LocalProject
 import com.android.tools.adtui.compose.TestComposeWizard
@@ -135,17 +139,37 @@ class CreateAppRecordPageTest {
   }
 
   @Test
-  fun testLanguageSelection() {
-    fakeClient.config = FakePlayPublishingClient.Config(listDeveloperCall = { listOf(Developer(1, "Account 1")) })
-    createWizard()
+  fun testScrollableLanguagesList() {
+    val createAppRecordCalls = mutableListOf<Pair<Long, AppConfig>>()
+    fakeClient.config =
+      FakePlayPublishingClient.Config(
+        listDeveloperCall = { listOf(Developer(1, "Account 1")) },
+        createAppRecordCall = { id, cfg ->
+          createAppRecordCalls.add(id to cfg)
+          cfg
+        },
+      )
+    val state = PlayPublishingWizardState(packageName = "com.example.app", appName = "My App")
+    createWizard(state)
 
     composeTestRule.onNodeWithText("English (United States) - en-US").assertIsDisplayed()
-
-    // Open dropdown
     composeTestRule.onNodeWithText("English (United States) - en-US").performClick()
-    composeTestRule.onNodeWithText("French (France) - fr-FR").performClick()
 
-    composeTestRule.onNodeWithText("French (France) - fr-FR").assertIsDisplayed()
+    val comboBoxList = composeTestRule.onNodeWithTag("Jewel.ComboBox.List")
+    comboBoxList.assertIsDisplayed()
+    comboBoxList.assert(hasScrollAction())
+    composeTestRule.onNodeWithText("Zulu - zu").assertDoesNotExist()
+
+    comboBoxList.performScrollToNode(hasText("Zulu - zu"))
+    composeTestRule.onNodeWithText("Zulu - zu").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Zulu - zu").performClick()
+
+    composeTestRule.onNodeWithText("Zulu - zu").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Next").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.waitUntil(5000) { createAppRecordCalls.isNotEmpty() }
+
+    assertThat(createAppRecordCalls.single().second.defaultLanguageCode).isEqualTo("zu")
   }
 
   @Test
