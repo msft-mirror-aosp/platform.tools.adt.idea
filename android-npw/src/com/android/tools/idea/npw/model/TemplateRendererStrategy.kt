@@ -19,6 +19,7 @@ import com.android.annotations.concurrency.WorkerThread
 import com.android.tools.idea.templates.recipe.RenderingContext
 import com.android.tools.idea.wizard.template.RecipeExecutor
 import com.android.tools.idea.wizard.template.Template
+import com.google.wireless.android.sdk.stats.AndroidStudioEvent.TemplatesUsage
 import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.project.Project
 import com.intellij.ui.components.JBLabel
@@ -62,6 +63,9 @@ interface TemplateRendererStrategy<AdditionalUserSettingsT : TemplateRendererStr
 
   /** Returns true if files should be opened immediately in the editor before indexing completes. */
   fun isOpenImmediate(): Boolean = false
+
+  /** Populates build-system-specific fields on [TemplatesUsage.TemplateProject.Builder] when logging template metrics. */
+  fun configureTemplateProjectMetrics(builder: TemplatesUsage.TemplateProject.Builder) {}
 
   /** Stateful additional settings that will be shown in the configure android project step when this render strategy is used. */
   interface AdditionalUserSettings {

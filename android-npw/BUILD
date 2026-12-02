@@ -189,6 +189,8 @@ iml_module(
         "//tools/adt/idea/wizard-model:intellij.android.wizard.model",
         "//tools/base/wizard/template-plugin:studio.intellij.android.wizardTemplate.plugin",
         "//tools/adt/idea/android-common:intellij.android.common",
+        "//tools/analytics-library/tracker:analytics-tracker",
+        "//tools/analytics-library/testing:android.sdktools.analytics-testing",
         "//tools/adt/idea/.idea/libraries:studio-analytics-proto",
         "//tools/adt/idea/.idea/libraries:mockito",
         "//tools/adt/idea/adt-ui:intellij.android.adt.ui",
