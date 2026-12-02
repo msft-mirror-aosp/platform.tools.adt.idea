@@ -49,7 +49,6 @@ import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
-import java.awt.Rectangle
 import java.awt.event.MouseEvent
 import javax.swing.JComponent
 import javax.swing.JPanel
@@ -171,13 +170,6 @@ class ToolWindowSizeOptimizerTest {
     assertThat(toolWindow.decorator.width).isLessThan(500)
     assertThat(toolWindow.decorator.height).isEqualTo(500)
     assertMatchesAspectRatio(phoneView)
-
-    // Calling resizeToolWindowToRemoveEmptySpace when no size change occurs leaves toolbarPanel.bounds identical.
-    val devicePanel = phoneView.findAncestor<AbstractDevicePanel<*>>()!!
-    val toolbarPanel = (devicePanel.layout as BorderLayout).getLayoutComponent(BorderLayout.NORTH)
-    val toolbarBoundsBefore = Rectangle(toolbarPanel.bounds)
-    ToolWindowSizeOptimizer(phoneView).resizeToolWindowToRemoveEmptySpace()
-    assertThat(toolbarPanel.bounds).isEqualTo(toolbarBoundsBefore)
 
     // Docked RIGHT: when shrinking is not possible, expand width to remove vertical empty space.
     toolWindow.decorator.size = Dimension(150, 500)
@@ -570,262 +562,6 @@ class ToolWindowSizeOptimizerTest {
   }
 
   @Test
-  fun testToolbarWrapping() {
-    val (_, phoneView, ui) = startPhone(Dimension(500, 500))
-    val devicePanel = phoneView.findAncestor<AbstractDevicePanel<*>>()!!
-
-    // Create a toolbar whose height wraps from 25 to 60 when width <= wrapThreshold,
-    // and from 60 to 85 when width <= wrapThreshold2.
-    var wrapThreshold = 300
-    var wrapThreshold2 = 0
-    var lastChildLayoutWidth = 0
-    val childToolbar =
-      object : JPanel() {
-        override fun doLayout() {
-          super.doLayout()
-          lastChildLayoutWidth = width
-        }
-      }
-    val wrappingToolbar =
-      object : JPanel(BorderLayout()) {
-        override fun getPreferredSize(): Dimension {
-          val h =
-            when (width) {
-              in 1..wrapThreshold2 -> 85
-              in 1..wrapThreshold -> 60
-              else -> 25
-            }
-          return Dimension(width, h)
-        }
-      }
-    wrappingToolbar.add(childToolbar, BorderLayout.CENTER)
-    wrappingToolbar.size = Dimension(500, 25)
-    devicePanel.add(wrappingToolbar, BorderLayout.NORTH)
-
-    // In WINDOWED mode with toolbar wrapping: window height expands rather than downscaling the display image.
-    toolWindow.setType(ToolWindowType.WINDOWED, null)
-    dispatchAllEventsInIdeEventQueue()
-    toolWindow.decorator.size = Dimension(500, 500)
-    ui.layoutAndDispatchEvents()
-    renderAndGetFrameNumber(ui, phoneView)
-
-    val initialHeight = toolWindow.decorator.height
-    doubleClickInView(ui, phoneView, 2, phoneView.height / 2)
-
-    // The width shrinks to fit the phone display image (width <= 300).
-    assertThat(toolWindow.decorator.width).isLessThan(500)
-    // The height expands to accommodate the wrapped toolbar without downscaling the display image.
-    assertThat(toolWindow.decorator.height).isGreaterThan(initialHeight)
-    assertThat(lastChildLayoutWidth).isEqualTo(wrappingToolbar.width)
-
-    // In WINDOWED mode when window.minimumSize clamps width above wrapThreshold so the toolbar stays unwrapped (25px),
-    // the tentative toolbar-wrap height expansion (+35px) must be rolled back on the window.
-    val window = SwingUtilities.getWindowAncestor(toolWindow.decorator)!!
-    window.size = Dimension(500, 500)
-    toolWindow.decorator.size = Dimension(500, 500)
-    wrappingToolbar.size = Dimension(500, 25)
-    window.minimumSize = Dimension(wrapThreshold + 50, 100)
-    ui.layoutAndDispatchEvents()
-    renderAndGetFrameNumber(ui, phoneView)
-    doubleClickInView(ui, phoneView, 2, phoneView.height / 2)
-    assertThat(toolWindow.decorator.width).isEqualTo(wrapThreshold + 50)
-    assertThat(wrappingToolbar.height).isEqualTo(25)
-    assertThat(toolWindow.decorator.height).isEqualTo(500)
-    window.minimumSize = null
-
-    // In DOCKED mode with a vertical splitter: display image downscales to preserve the split pane boundary.
-    val phoneContent = contentManager.contents.first()
-    toolWindow.setType(ToolWindowType.DOCKED, null)
-    toolWindow.setAnchor(ToolWindowAnchor.RIGHT, null)
-    FakeToolWindow.split(phoneContent, SwingConstants.TOP)
-    dispatchAllEventsInIdeEventQueue()
-
-    toolWindow.decorator.size = Dimension(500, 800)
-    ui.layoutAndDispatchEvents()
-    renderAndGetFrameNumber(ui, phoneView)
-
-    val splitter = phoneView.findAncestor<Splitter>()!!
-    val initialProportion = splitter.proportion
-    val initialImageWidth = phoneView.width
-    doubleClickInView(ui, phoneView, 2, phoneView.height / 2)
-
-    // Display image downscales to preserve the split pane boundary.
-    assertThat(phoneView.width).isLessThan(initialImageWidth)
-    assertThat(splitter.proportion).isEqualTo(initialProportion)
-    assertMatchesAspectRatio(phoneView)
-
-    // In DOCKED mode with a vertical splitter and small vertical slack (0 < availableHeight - imageHeight < toolbarHeightDelta):
-    // Display image still downscales to fit effectiveHeight and preserve the split pane boundary.
-    val naturalSize = phoneView.naturalContentSize
-    wrapThreshold = naturalSize.width
-    val topPaneTargetHeight = naturalSize.height + 25 + 10 // 10px of vertical slack (< 35px toolbarHeightDelta)
-    toolWindow.decorator.size = Dimension(naturalSize.width + 100, topPaneTargetHeight * 2 + splitter.dividerWidth)
-    ui.layoutAndDispatchEvents()
-    renderAndGetFrameNumber(ui, phoneView)
-    assertThat(phoneView.height).isEqualTo(naturalSize.height + 10)
-
-    doubleClickInView(ui, phoneView, 2, phoneView.height / 2)
-    val singleWrapWidth = phoneView.width
-    assertThat(singleWrapWidth).isLessThan(naturalSize.width)
-    assertThat(splitter.proportion).isEqualTo(initialProportion)
-    assertMatchesAspectRatio(phoneView)
-
-    // Cascading toolbar wrapping: narrowing to singleWrapWidth triggers a second wrap (to 95px),
-    // which further reduces effectiveHeight and narrows phoneView again.
-    wrapThreshold2 = singleWrapWidth
-    wrappingToolbar.size = Dimension(naturalSize.width + 100, 25)
-    toolWindow.decorator.size = Dimension(naturalSize.width + 100, topPaneTargetHeight * 2 + splitter.dividerWidth)
-    ui.layoutAndDispatchEvents()
-    renderAndGetFrameNumber(ui, phoneView)
-    assertThat(phoneView.height).isEqualTo(naturalSize.height + 10)
-
-    doubleClickInView(ui, phoneView, 2, phoneView.height / 2)
-    assertThat(phoneView.width).isLessThan(singleWrapWidth)
-    assertThat(splitter.proportion).isEqualTo(initialProportion)
-    assertMatchesAspectRatio(phoneView)
-    assertThat(lastChildLayoutWidth).isEqualTo(wrappingToolbar.width)
-
-    // Zoomed view (2x) in a vertical split when widening unwraps the toolbar (toolbarHeightDelta < 0):
-    // 1) Freed toolbar height (35px) covers a 20px vertical deficit, eliminating vBarPrefWidth padding and vertical scrollbar.
-    wrapThreshold2 = 0
-    val zoomedWidth = naturalSize.width * 2
-    val zoomedHeight = naturalSize.height * 2
-    wrapThreshold = zoomedWidth - 50
-    val scrollPane = (phoneView.parent as JViewport).parent as JScrollPane
-    splitter.proportion = 0.5f
-    val topPaneHeightEliminateVBar = zoomedHeight - 20 + 60
-    wrappingToolbar.size = Dimension(naturalSize.width, 60)
-    toolWindow.decorator.size = Dimension(naturalSize.width, topPaneHeightEliminateVBar * 2 + splitter.dividerWidth)
-    ui.layoutAndDispatchEvents()
-    phoneView.zoom(ZoomType.ACTUAL)
-    phoneView.zoom(ZoomType.IN)
-    ui.layoutAndDispatchEvents()
-    assertThat(phoneView.scale).isEqualTo(2.0)
-    assertThat(scrollPane.verticalScrollBar.isVisible).isTrue()
-
-    ToolWindowSizeOptimizer(phoneView).resizeToolWindowToRemoveEmptySpace()
-    ui.layoutAndDispatchEvents()
-    assertThat(toolWindow.decorator.width).isEqualTo(zoomedWidth)
-    assertThat(scrollPane.height).isEqualTo(zoomedHeight)
-    assertThat(scrollPane.verticalScrollBar.isVisible).isFalse()
-
-    // 2) Freed toolbar height (35px) partially reduces a 50px vertical deficit: zoomed view grows into all 35px
-    // without shrinking devicePanel's share of the vertical splitter.
-    splitter.proportion = 0.5f
-    val topPaneHeightPartial = zoomedHeight - 50 + 60
-    wrappingToolbar.size = Dimension(naturalSize.width, 60)
-    toolWindow.decorator.size = Dimension(naturalSize.width, topPaneHeightPartial * 2 + splitter.dividerWidth)
-    ui.layoutAndDispatchEvents()
-    phoneView.zoom(ZoomType.ACTUAL)
-    phoneView.zoom(ZoomType.IN)
-    ui.layoutAndDispatchEvents()
-    assertThat(phoneView.scale).isEqualTo(2.0)
-    val devicePanelHeightBefore = devicePanel.height
-
-    ToolWindowSizeOptimizer(phoneView).resizeToolWindowToRemoveEmptySpace()
-    ui.layoutAndDispatchEvents()
-    assertThat(devicePanel.height).isEqualTo(devicePanelHeightBefore)
-    assertThat(scrollPane.height).isEqualTo(zoomedHeight - 15)
-    assertThat(toolWindow.decorator.width).isEqualTo(zoomedWidth + scrollPane.verticalScrollBar.width)
-
-    // 3) If stretchWidth is clamped at <= wrapThreshold so the toolbar stays wrapped at 60px instead of unwrapping to 25px,
-    // effectiveToolbarHeightDelta must be recomputed against the pre-stretch toolbar height (60px -> delta 0),
-    // preserving devicePanel's vertical splitter share and scrollPane height instead of shrinking devicePanel by 15px.
-    splitter.proportion = 0.5f
-    wrappingToolbar.size = Dimension(naturalSize.width, 60)
-    toolWindow.decorator.size = Dimension(naturalSize.width, topPaneHeightEliminateVBar * 2 + splitter.dividerWidth)
-    toolWindow.decorator.maximumSize = Dimension(wrapThreshold, topPaneHeightEliminateVBar * 2 + splitter.dividerWidth)
-    ui.layoutAndDispatchEvents()
-    assertThat(phoneView.scale).isEqualTo(2.0)
-    val clampedDevicePanelHeightBefore = devicePanel.height
-    val clampedScrollPaneHeightBefore = scrollPane.height
-
-    ToolWindowSizeOptimizer(phoneView).resizeToolWindowToRemoveEmptySpace()
-    ui.layoutAndDispatchEvents()
-    assertThat(toolWindow.decorator.width).isEqualTo(wrapThreshold)
-    assertThat(wrappingToolbar.height).isEqualTo(60)
-    assertThat(devicePanel.height).isEqualTo(clampedDevicePanelHeightBefore)
-    assertThat(scrollPane.height).isEqualTo(clampedScrollPaneHeightBefore)
-    toolWindow.decorator.maximumSize = null
-
-    // 4) Nested vertical splitters above devicePanel when docked RIGHT width stretch is clamped above wrapThreshold:
-    // rolling back a planned toolbar wrap (toolbarHeightDelta > 0 -> effectiveToolbarHeightDelta = 0) must not shrink the
-    // inner vertical splitter inside the outer vertical splitter when the inner splitter's height was capped.
-    phoneView.resetZoom()
-    val midContent = ContentFactory.getInstance().createContent(JPanel(), "Mid", false)
-    phoneContent.manager!!.addContent(midContent)
-    FakeToolWindow.split(midContent, SwingConstants.BOTTOM)
-    dispatchAllEventsInIdeEventQueue()
-
-    wrapThreshold = naturalSize.width + 20
-    wrappingToolbar.size = Dimension(naturalSize.width + 100, 25)
-    val nestedTotalHeight = (naturalSize.height + 25) * 3 + splitter.dividerWidth * 2
-    toolWindow.decorator.size = Dimension(naturalSize.width + 100, nestedTotalHeight)
-    val vInnerNested = phoneView.findAncestor<Splitter>()!!
-    val vOuterNested = vInnerNested.findAncestor<Splitter>()!!
-    vOuterNested.proportion = 2f / 3f
-    vInnerNested.proportion = 0.5f
-    whenever(toolWindow.decorator.minimumSize).thenReturn(Dimension(naturalSize.width + 100, 100))
-    ui.layoutAndDispatchEvents()
-    renderAndGetFrameNumber(ui, phoneView)
-    val vOuterProportionBefore = vOuterNested.proportion
-    val vInnerHeightBefore = vInnerNested.height
-
-    ToolWindowSizeOptimizer(phoneView).resizeToolWindowToRemoveEmptySpace()
-    ui.layoutAndDispatchEvents()
-    assertThat(toolWindow.decorator.width).isEqualTo(naturalSize.width + 100)
-    assertThat(wrappingToolbar.height).isEqualTo(25)
-    assertThat(vInnerNested.height).isEqualTo(vInnerHeightBefore)
-    assertThat(vOuterNested.proportion).isEqualTo(vOuterProportionBefore)
-    whenever(toolWindow.decorator.minimumSize).thenReturn(Dimension(0, 0))
-
-    val midManager = midContent.manager!!
-    FakeToolWindow.unsplit(midManager, phoneContent)
-    dispatchAllEventsInIdeEventQueue()
-    phoneContent.manager!!.removeContent(midContent, true)
-    dispatchAllEventsInIdeEventQueue()
-
-    // 5) Docked RIGHT vertical split when a planned toolbar wrap (toolbarHeightDelta > 0) rolls back to unwrapped on a clamped stretch:
-    // a) Early break (initialImageHeight <= effectiveHeight): scrollPane shrinks to exact naturalSize.height without +35px inflation.
-    wrapThreshold = naturalSize.width + 20
-    wrappingToolbar.size = Dimension(naturalSize.width + 100, 25)
-    val slackStartTopHeight = naturalSize.height + 200 + 25
-    toolWindow.decorator.size = Dimension(naturalSize.width + 100, slackStartTopHeight * 2 + splitter.dividerWidth)
-    splitter.proportion = 0.5f
-    whenever(toolWindow.decorator.minimumSize).thenReturn(Dimension(naturalSize.width + 100, 100))
-    ui.layoutAndDispatchEvents()
-    renderAndGetFrameNumber(ui, phoneView)
-
-    ToolWindowSizeOptimizer(phoneView).resizeToolWindowToRemoveEmptySpace()
-    ui.layoutAndDispatchEvents()
-    assertThat(wrappingToolbar.height).isEqualTo(25)
-    assertThat(scrollPane.height).isEqualTo(naturalSize.height)
-
-    // b) Partial clamping against effectiveHeight (zoomed 2x with 20px vertical slack < 35px planned wrap):
-    // scrollPane shrinks to exact zoomedHeight rather than inflating back to zoomedHeight + 20.
-    wrapThreshold = zoomedWidth + 20
-    wrappingToolbar.size = Dimension(zoomedWidth + 100, 25)
-    val partialSlackTopHeight = zoomedHeight + 20 + 25
-    toolWindow.decorator.size = Dimension(zoomedWidth + 100, partialSlackTopHeight * 2 + splitter.dividerWidth)
-    splitter.proportion = 0.5f
-    whenever(toolWindow.decorator.minimumSize).thenReturn(Dimension(zoomedWidth + 100, 100))
-    ui.layoutAndDispatchEvents()
-    phoneView.zoom(ZoomType.ACTUAL)
-    phoneView.zoom(ZoomType.IN)
-    ui.layoutAndDispatchEvents()
-    assertThat(phoneView.scale).isEqualTo(2.0)
-
-    ToolWindowSizeOptimizer(phoneView).resizeToolWindowToRemoveEmptySpace()
-    ui.layoutAndDispatchEvents()
-    assertThat(wrappingToolbar.height).isEqualTo(25)
-    assertThat(scrollPane.height).isEqualTo(zoomedHeight)
-    whenever(toolWindow.decorator.minimumSize).thenReturn(Dimension(0, 0))
-
-    FakeToolWindow.unsplit(phoneContent.manager!!, phoneContent)
-    dispatchAllEventsInIdeEventQueue()
-  }
-
-  @Test
   fun testZoomedWithScrollbars() {
     val (_, phoneView, ui) = startPhone(Dimension(500, 500))
     toolWindow.setAnchor(ToolWindowAnchor.RIGHT, null)
@@ -874,10 +610,6 @@ class ToolWindowSizeOptimizerTest {
     ui.layoutAndDispatchEvents()
     assertThat(toolWindow.decorator.size).isEqualTo(Dimension(500, 500))
 
-    val devicePanel = phoneView.findAncestor<AbstractDevicePanel<*>>()!!
-    val toolbarPanel = (devicePanel.layout as BorderLayout).getLayoutComponent(BorderLayout.NORTH)
-    val singleRowToolbarHeight = toolbarPanel.height
-
     // Re-docking and transitioning to FLOATING removes vertical empty space.
     toolWindow.setType(ToolWindowType.DOCKED, null)
     dispatchAllEventsInIdeEventQueue()
@@ -890,7 +622,6 @@ class ToolWindowSizeOptimizerTest {
     renderAndGetFrameNumber(ui, phoneView)
     assertThat(toolWindow.decorator.height).isLessThan(600)
     assertThat(toolWindow.decorator.width).isEqualTo(150)
-    assertThat(toolbarPanel.height).isEqualTo(singleRowToolbarHeight)
     assertMatchesAspectRatio(phoneView)
   }
 
@@ -1016,9 +747,9 @@ class ToolWindowSizeOptimizerTest {
   @Test
   fun testResizeOnTransitionToDetachedSplitPhones() {
     // Horizontal split between two phones where one is width-constrained (with vertical empty space) and the other is
-    // height-constrained (with horizontal empty space and a wrapping toolbar), and stale floatingBounds crushes the window before
+    // height-constrained (with horizontal empty space), and stale floatingBounds crushes the window before
     // optimization: both devices preserve their zoom levels and horizontal empty space is eliminated.
-    val dockedSize = Dimension(959, 992)
+    val dockedSize = Dimension(959, 932)
     val (_, phoneView, ui) = startPhone(dockedSize)
     val phoneContent = contentManager.contentsRecursively.find { it.displayName?.startsWith("Pixel") == true }!!
 
@@ -1039,14 +770,6 @@ class ToolWindowSizeOptimizerTest {
       ui.layoutAndDispatchEvents()
       renderAndGetFrameNumber(ui, foldableView) > 0u && foldableView.deviceDisplaySize == Dimension(1080, 2092)
     }
-
-    val foldablePanel = foldableView.findAncestor<AbstractDevicePanel<*>>()!!
-    val wrappingFoldableToolbar =
-      object : JPanel(BorderLayout()) {
-        override fun getPreferredSize(): Dimension = Dimension(width, if (width in 1..450) 112 else 85)
-      }
-    wrappingFoldableToolbar.size = Dimension(577, 85)
-    foldablePanel.add(wrappingFoldableToolbar, BorderLayout.NORTH)
 
     val horizontalSplitter = foldableView.findAncestor<Splitter>()!!
     horizontalSplitter.proportion = 0.39f
@@ -1646,11 +1369,61 @@ class ToolWindowSizeOptimizerTest {
     FakeToolWindow.unsplit(watch2Content.manager!!, watch1Content)
     dispatchAllEventsInIdeEventQueue()
 
-    // 3. Nested 3-way split (outer horizontal Splitter -> inner vertical Splitter containing watch1 above watch2):
-    // when watch1 narrows its branch via the outer horizontal Splitter, watch2's toolbar wraps taller in that narrowed branch;
-    // both ToolWindowSizeOptimizer and applyDesiredViewportSize must evaluate watch2's zoom-preserving height at the narrowed width.
+    // 3. Nested vertical splitters (outer vertical Splitter containing inner vertical Splitter [watch1 above watch2] and a dummy pane):
+    // docked RIGHT cannot shrink root height, so vInner shrinks inside vOuter (hasOuterSplitter == true) while watch2 keeps 1x.
     val dummyContent = ContentFactory.getInstance().createContent(JPanel(), "Dummy", false)
     contentManager.addContent(dummyContent)
+    FakeToolWindow.split(dummyContent, SwingConstants.BOTTOM)
+    dispatchAllEventsInIdeEventQueue()
+    FakeToolWindow.split(watch2Content, SwingConstants.BOTTOM)
+    dispatchAllEventsInIdeEventQueue()
+
+    toolWindow.setAnchor(ToolWindowAnchor.RIGHT, null)
+    toolWindow.decorator.size = Dimension(700, 1600)
+    ui.layoutAndDispatchEvents()
+    val vInnerNested = watch1Content.component.findAncestor<Splitter>()!!
+    val vOuterNested = vInnerNested.findAncestor<Splitter>()!!
+    assertThat(vOuterNested.isVertical).isTrue()
+    val nestedWatch1View = ui.getComponent<EmulatorView> { vInnerNested.firstComponent.isAncestorOf(it) }
+    val nestedWatch2View = ui.getComponent<EmulatorView> { vInnerNested.secondComponent.isAncestorOf(it) }
+    waitForCondition(5.seconds) {
+      renderAndGetFrameNumber(ui, nestedWatch1View) > 0u && renderAndGetFrameNumber(ui, nestedWatch2View) > 0u
+    }
+    val nestedWatch1ScrollPane = (nestedWatch1View.parent as JViewport).parent as JScrollPane
+    val nestedWatch1Chrome = vInnerNested.firstComponent.height - nestedWatch1ScrollPane.height
+    val nestedWatch2Chrome = vInnerNested.secondComponent.height - nestedWatch2View.height
+    val nestedInnerTargetHeight = 760 + nestedWatch1Chrome + 320 + nestedWatch2Chrome + vInnerNested.dividerWidth
+    vOuterNested.proportion = nestedInnerTargetHeight.toFloat() / (vOuterNested.height - vOuterNested.dividerWidth)
+    val nestedInnerSplitTotal = nestedInnerTargetHeight - vInnerNested.dividerWidth
+    vInnerNested.proportion = (nestedInnerSplitTotal - (320 + nestedWatch2Chrome)).toFloat() / nestedInnerSplitTotal
+    ui.layoutAndDispatchEvents()
+    if (nestedWatch1View.scale < 2.0) {
+      nestedWatch1View.zoom(ZoomType.IN)
+      ui.layoutAndDispatchEvents()
+    }
+    renderAndGetFrameNumber(ui, nestedWatch2View)
+    assertThat(nestedWatch1View.scale).isEqualTo(2.0)
+    assertThat(nestedWatch1ScrollPane.height).isEqualTo(760)
+    assertThat(nestedWatch2View.height).isEqualTo(320)
+    assertThat(nestedWatch2View.scale).isEqualTo(1.0)
+    val vOuterProportionBefore = vOuterNested.proportion
+
+    ToolWindowSizeOptimizer(nestedWatch1View).resizeToolWindowToRemoveEmptySpace()
+    ui.layoutAndDispatchEvents()
+    renderAndGetFrameNumber(ui, nestedWatch2View)
+    assertThat(vOuterNested.proportion).isLessThan(vOuterProportionBefore)
+    assertThat(nestedWatch1ScrollPane.height).isEqualTo(640)
+    assertThat(nestedWatch1ScrollPane.verticalScrollBar.isVisible).isFalse()
+    assertThat(nestedWatch2View.height).isEqualTo(320)
+    assertThat(nestedWatch2View.scale).isEqualTo(1.0)
+
+    FakeToolWindow.unsplit(watch2Content.manager!!, watch1Content)
+    dispatchAllEventsInIdeEventQueue()
+    FakeToolWindow.unsplit(dummyContent.manager!!, watch1Content)
+    dispatchAllEventsInIdeEventQueue()
+
+    // 4. Nested 3-way split (outer horizontal Splitter -> inner vertical Splitter containing watch1 above watch2):
+    // docked BOTTOM shrinks vInner width via hOuter while expanding root height (both unclamped and clamped via maximumSize).
     FakeToolWindow.split(dummyContent, SwingConstants.RIGHT)
     dispatchAllEventsInIdeEventQueue()
     FakeToolWindow.split(watch2Content, SwingConstants.BOTTOM)
@@ -1666,40 +1439,18 @@ class ToolWindowSizeOptimizerTest {
     val nWatch2View = ui.getComponent<EmulatorView> { vInner.secondComponent.isAncestorOf(it) }
     waitForCondition(5.seconds) { renderAndGetFrameNumber(ui, nWatch1View) > 0u && renderAndGetFrameNumber(ui, nWatch2View) > 0u }
     val nWatch1ScrollPane = (nWatch1View.parent as JViewport).parent as JScrollPane
-    val nWatch2ScrollPane = (nWatch2View.parent as JViewport).parent as JScrollPane
-    val watch2DevicePanel = nWatch2View.findAncestor<AbstractDevicePanel<*>>()!!
-    (watch2DevicePanel.layout as BorderLayout).getLayoutComponent(BorderLayout.NORTH)?.let { watch2DevicePanel.remove(it) }
-    var watch2WrapThreshold = 700
-    val wrappingToolbar =
-      object : JPanel(BorderLayout()) {
-        override fun getPreferredSize(): Dimension {
-          val h = if (width in 1..watch2WrapThreshold) 60 else 25
-          return Dimension(width, h)
-        }
-      }
-    wrappingToolbar.size = Dimension(1000, 25)
-    watch2DevicePanel.add(wrappingToolbar, BorderLayout.NORTH)
-
-    // Measure watch1/watch2 chrome heights at 650px width (wrapped toolbar: 60px) vs 1000px width (unwrapped toolbar: 25px).
-    hOuter.proportion = 650f / (1250 - hOuter.dividerWidth)
-    vInner.proportion = 0.35f
-    ui.layoutAndDispatchEvents()
     val decoratorChrome = toolWindow.decorator.height - vInner.height
     val watch1Chrome = vInner.firstComponent.height - nWatch1ScrollPane.height
-    val watch2NarrowChrome = vInner.secondComponent.height - nWatch2ScrollPane.height
-
-    hOuter.proportion = 1000f / (1250 - hOuter.dividerWidth)
-    ui.layoutAndDispatchEvents()
-    val watch2WideChrome = vInner.secondComponent.height - nWatch2ScrollPane.height
-    assertThat(watch2NarrowChrome - watch2WideChrome).isEqualTo(35)
-
-    // Size vInner so watch2 has exact 2x height (640px) once narrowed (640 + watch2NarrowChrome), and watch1 (< 640px) is at 2x.
-    val vInnerTotal = 480 + watch1Chrome + 640 + watch2NarrowChrome + vInner.dividerWidth
+    val watch2Chrome = vInner.secondComponent.height - nWatch2View.height
+    val vInnerTotal = 480 + watch1Chrome + 320 + watch2Chrome + vInner.dividerWidth
     val startHeight3Way = vInnerTotal + decoratorChrome
-    toolWindow.decorator.size = Dimension(1250, startHeight3Way)
     val vInnerSplitTotal = vInnerTotal - vInner.dividerWidth
-    vInner.proportion = (vInnerSplitTotal - (640 + watch2NarrowChrome)).toFloat() / vInnerSplitTotal
-    toolWindow.decorator.maximumSize = Dimension(1250, startHeight3Way + 40)
+
+    // a) Clamped root-height expansion (+60px): watch1 grows by +60px, hOuter narrows vInner, and watch2 keeps 320px (1x).
+    toolWindow.decorator.size = Dimension(1250, startHeight3Way)
+    hOuter.proportion = 800f / (1250 - hOuter.dividerWidth)
+    vInner.proportion = (vInnerSplitTotal - (320 + watch2Chrome)).toFloat() / vInnerSplitTotal
+    toolWindow.decorator.maximumSize = Dimension(1250, startHeight3Way + 60)
     ui.layoutAndDispatchEvents()
     if (nWatch1View.scale < 2.0) {
       nWatch1View.zoom(ZoomType.IN)
@@ -1707,151 +1458,36 @@ class ToolWindowSizeOptimizerTest {
     }
     renderAndGetFrameNumber(ui, nWatch2View)
     assertThat(nWatch1View.scale).isEqualTo(2.0)
-    assertThat(nWatch2View.scale).isEqualTo(2.0)
+    assertThat(nWatch2View.scale).isEqualTo(1.0)
     ToolWindowSizeOptimizer(nWatch1View).resizeToolWindowToRemoveEmptySpace()
     ui.layoutAndDispatchEvents()
     renderAndGetFrameNumber(ui, nWatch2View)
-    assertThat(toolWindow.decorator.height).isEqualTo(startHeight3Way + 40)
-    assertThat(nWatch2ScrollPane.height).isEqualTo(640)
-    assertThat(nWatch2View.height).isEqualTo(640)
-    assertThat(nWatch2View.scale).isEqualTo(2.0)
+    assertThat(toolWindow.decorator.height).isEqualTo(startHeight3Way + 60)
+    assertThat(nWatch1ScrollPane.height).isEqualTo(480 + 60)
+    assertThat(nWatch2View.height).isEqualTo(320)
+    assertThat(nWatch2View.scale).isEqualTo(1.0)
     toolWindow.decorator.maximumSize = null
 
-    // When watch2 starts with zero pre-wrap slack (640 + watch2WideChrome, so required + delta = 640 + watch2NarrowChrome > currentSize):
-    // a) Partial clamped expansion (+100px): reconcileSplitterChildSize reserves +35px of the expansion for watch2's wrapped toolbar
-    //    (keeping watch2 at 640px = 2x) and gives the remaining +65px to watch1.
-    val zeroSlackVInnerTotal = 480 + watch1Chrome + (640 + watch2WideChrome) + vInner.dividerWidth
-    val zeroSlackStartHeight = zeroSlackVInnerTotal + decoratorChrome
-    val zeroSlackVSplitTotal = zeroSlackVInnerTotal - vInner.dividerWidth
-    toolWindow.decorator.size = Dimension(1250, zeroSlackStartHeight)
-    hOuter.proportion = 1000f / (1250 - hOuter.dividerWidth)
-    vInner.proportion = (zeroSlackVSplitTotal - (640 + watch2WideChrome)).toFloat() / zeroSlackVSplitTotal
-    toolWindow.decorator.maximumSize = Dimension(1250, zeroSlackStartHeight + 100)
+    // b) Unclamped expansion: root expands by +160px and hOuter narrows vInner to 640px so watch1 reaches 640x640 while watch2 keeps 1x.
+    toolWindow.decorator.size = Dimension(1250, startHeight3Way)
+    hOuter.proportion = 800f / (1250 - hOuter.dividerWidth)
+    vInner.proportion = (vInnerSplitTotal - (320 + watch2Chrome)).toFloat() / vInnerSplitTotal
     ui.layoutAndDispatchEvents()
     if (nWatch1View.scale < 2.0) {
       nWatch1View.zoom(ZoomType.IN)
       ui.layoutAndDispatchEvents()
     }
     renderAndGetFrameNumber(ui, nWatch2View)
-    assertThat(nWatch1View.scale).isEqualTo(2.0)
-    assertThat(nWatch2ScrollPane.height).isEqualTo(640)
-    assertThat(nWatch2View.scale).isEqualTo(2.0)
     ToolWindowSizeOptimizer(nWatch1View).resizeToolWindowToRemoveEmptySpace()
     ui.layoutAndDispatchEvents()
     renderAndGetFrameNumber(ui, nWatch2View)
-    assertThat(toolWindow.decorator.height).isEqualTo(zeroSlackStartHeight + 100)
-    assertThat(nWatch1ScrollPane.height).isEqualTo(480 + 65)
-    assertThat(nWatch2ScrollPane.height).isEqualTo(640)
-    assertThat(nWatch2View.height).isEqualTo(640)
-    assertThat(nWatch2View.scale).isEqualTo(2.0)
-    toolWindow.decorator.maximumSize = null
-
-    // b) Unclamped expansion: root expands by +160px (for watch1) + +35px (for watch2's wrapped toolbar) so both reach/keep full 2x.
-    toolWindow.decorator.size = Dimension(1250, zeroSlackStartHeight)
-    hOuter.proportion = 1000f / (1250 - hOuter.dividerWidth)
-    vInner.proportion = (zeroSlackVSplitTotal - (640 + watch2WideChrome)).toFloat() / zeroSlackVSplitTotal
-    ui.layoutAndDispatchEvents()
-    if (nWatch1View.scale < 2.0) {
-      nWatch1View.zoom(ZoomType.IN)
-      ui.layoutAndDispatchEvents()
-    }
-    renderAndGetFrameNumber(ui, nWatch2View)
-    assertThat(nWatch1View.scale).isEqualTo(2.0)
-    assertThat(nWatch2ScrollPane.height).isEqualTo(640)
-    assertThat(nWatch2View.scale).isEqualTo(2.0)
-    ToolWindowSizeOptimizer(nWatch1View).resizeToolWindowToRemoveEmptySpace()
-    ui.layoutAndDispatchEvents()
-    renderAndGetFrameNumber(ui, nWatch2View)
-    assertThat(toolWindow.decorator.height).isEqualTo(zeroSlackStartHeight + 160 + 35)
-    assertThat(nWatch1ScrollPane.height).isEqualTo(640)
-    assertThat(nWatch2ScrollPane.height).isEqualTo(640)
-    assertThat(nWatch2View.height).isEqualTo(640)
-    assertThat(nWatch2View.scale).isEqualTo(2.0)
-
-    // Also verify docked RIGHT (canExpandHeight = false): watch1 starts at 620px height (20px short of 640px) and watch2 starts
-    // with 45px pre-wrap slack (only 10px post-wrap slack once hOuter narrows vInner from 1000px to <= 700px).
-    // ToolWindowSizeOptimizer must evaluate adjustedMaxHeight at the narrowed vInner width (630 < 640) and reserve vBarPrefWidth.
-    val rightVInnerTotal = 620 + watch1Chrome + (640 + watch2NarrowChrome + 10) + vInner.dividerWidth
-    val rightHeight3Way = rightVInnerTotal + decoratorChrome
-    val rightVInnerSplitTotal = rightVInnerTotal - vInner.dividerWidth
-    toolWindow.setAnchor(ToolWindowAnchor.RIGHT, null)
-    toolWindow.decorator.size = Dimension(1250, rightHeight3Way)
-    whenever(toolWindow.decorator.minimumSize).thenReturn(Dimension(1250, 100))
-    hOuter.proportion = 1000f / (1250 - hOuter.dividerWidth)
-    vInner.proportion = (rightVInnerSplitTotal - (640 + watch2NarrowChrome + 10)).toFloat() / rightVInnerSplitTotal
-    ui.layoutAndDispatchEvents()
-    if (nWatch1View.scale < 2.0) {
-      nWatch1View.zoom(ZoomType.IN)
-      ui.layoutAndDispatchEvents()
-    }
-    renderAndGetFrameNumber(ui, nWatch2View)
-    assertThat(nWatch1View.scale).isEqualTo(2.0)
-    assertThat(nWatch2View.scale).isEqualTo(2.0)
-    ToolWindowSizeOptimizer(nWatch1View).resizeToolWindowToRemoveEmptySpace()
-    ui.layoutAndDispatchEvents()
-    renderAndGetFrameNumber(ui, nWatch2View)
-    assertThat(toolWindow.decorator.width).isEqualTo(1250)
-    assertThat(nWatch1ScrollPane.height).isEqualTo(630)
-    assertThat(nWatch2ScrollPane.height).isEqualTo(640)
-    assertThat(nWatch2View.height).isEqualTo(640)
-    assertThat(nWatch2View.scale).isEqualTo(2.0)
-    assertThat(nWatch1ScrollPane.verticalScrollBar.isVisible).isTrue()
-    assertThat(nWatch1ScrollPane.horizontalScrollBar.isVisible).isFalse()
-    whenever(toolWindow.decorator.minimumSize).thenReturn(Dimension(0, 0))
-
-    // Docked RIGHT when adjustedMaxHeight flips needVBar and widens desiredSize.width across watch1's own toolbar unwrap threshold:
-    // convergence re-runs so watch1 uses the freed toolbar height (reaching full 640px without a vertical scrollbar) while watch2 keeps 2x.
-    val vBarPrefWidth = nWatch1ScrollPane.verticalScrollBar.preferredSize.width
-    val watch1WrapThreshold = 640 + vBarPrefWidth - 2
-    val startInnerWidth = 640 + vBarPrefWidth / 2
-    val watch1DevicePanel = nWatch1View.findAncestor<AbstractDevicePanel<*>>()!!
-    val originalWatch1Toolbar = (watch1DevicePanel.layout as BorderLayout).getLayoutComponent(BorderLayout.NORTH)
-    if (originalWatch1Toolbar != null) {
-      watch1DevicePanel.remove(originalWatch1Toolbar)
-    }
-    val wrappingToolbar1 =
-      object : JPanel(BorderLayout()) {
-        override fun getPreferredSize(): Dimension {
-          val h = if (width in 1..watch1WrapThreshold) 60 else 25
-          return Dimension(width, h)
-        }
-      }
-    wrappingToolbar1.size = Dimension(startInnerWidth, 60)
-    watch1DevicePanel.add(wrappingToolbar1, BorderLayout.NORTH)
-    watch2WrapThreshold = startInnerWidth - 2
-
-    hOuter.proportion = startInnerWidth.toFloat() / (1250 - hOuter.dividerWidth)
-    vInner.proportion = 0.5f
-    ui.layoutAndDispatchEvents()
-    val watch1WrappedChrome = vInner.firstComponent.height - nWatch1ScrollPane.height
-    val cycleVInnerTotal = 620 + watch1WrappedChrome + (640 + watch2WideChrome + 25) + vInner.dividerWidth
-    val cycleVInnerSplitTotal = cycleVInnerTotal - vInner.dividerWidth
-    toolWindow.decorator.size = Dimension(1250, cycleVInnerTotal + decoratorChrome)
-    hOuter.proportion = startInnerWidth.toFloat() / (1250 - hOuter.dividerWidth)
-    vInner.proportion = (cycleVInnerSplitTotal - (640 + watch2WideChrome + 25)).toFloat() / cycleVInnerSplitTotal
-    ui.layoutAndDispatchEvents()
-    if (nWatch1View.scale < 2.0) {
-      nWatch1View.zoom(ZoomType.IN)
-      ui.layoutAndDispatchEvents()
-    }
-    renderAndGetFrameNumber(ui, nWatch2View)
-    assertThat(wrappingToolbar1.height).isEqualTo(60)
-    assertThat(wrappingToolbar.height).isEqualTo(25)
-    assertThat(nWatch1View.scale).isEqualTo(2.0)
-    assertThat(nWatch2View.scale).isEqualTo(2.0)
-    ToolWindowSizeOptimizer(nWatch1View).resizeToolWindowToRemoveEmptySpace()
-    ui.layoutAndDispatchEvents()
-    renderAndGetFrameNumber(ui, nWatch2View)
-    assertThat(wrappingToolbar1.height).isEqualTo(25)
+    assertThat(toolWindow.decorator.height).isEqualTo(startHeight3Way + 160)
+    assertThat(nWatch1ScrollPane.width).isEqualTo(640)
     assertThat(nWatch1ScrollPane.height).isEqualTo(640)
     assertThat(nWatch1ScrollPane.verticalScrollBar.isVisible).isFalse()
-    assertThat(nWatch2ScrollPane.height).isAtLeast(640)
-    assertThat(nWatch2View.scale).isEqualTo(2.0)
-
-    watch1DevicePanel.remove(wrappingToolbar1)
-    if (originalWatch1Toolbar != null) {
-      watch1DevicePanel.add(originalWatch1Toolbar, BorderLayout.NORTH)
-    }
+    assertThat(nWatch1ScrollPane.horizontalScrollBar.isVisible).isFalse()
+    assertThat(nWatch2View.height).isEqualTo(320)
+    assertThat(nWatch2View.scale).isEqualTo(1.0)
 
     FakeToolWindow.unsplit(watch2Content.manager!!, watch1Content)
     dispatchAllEventsInIdeEventQueue()
@@ -1859,12 +1495,10 @@ class ToolWindowSizeOptimizerTest {
     dispatchAllEventsInIdeEventQueue()
     contentManager.removeContent(dummyContent, true)
     dispatchAllEventsInIdeEventQueue()
+
+    // 5. Detached WINDOWED mode through the real Window (window.minimumSize clamping + Stage 4 vertical re-plan on clamped width):
     FakeToolWindow.split(watch2Content, SwingConstants.BOTTOM)
     dispatchAllEventsInIdeEventQueue()
-
-    // 4. Detached WINDOWED mode with an internal vertical splitter when window clamping restricts BOTH width and height:
-    // minOtherHeights must still be refreshed at the actual clamped width (keeping watch2's toolbar wrapped at 60px) so watch2 keeps 1x.
-    watch2WrapThreshold = 620
     toolWindow.setType(ToolWindowType.WINDOWED, null)
     dispatchAllEventsInIdeEventQueue()
     val window = SwingUtilities.getWindowAncestor(toolWindow.decorator)!!
@@ -1889,40 +1523,59 @@ class ToolWindowSizeOptimizerTest {
     val wWatch2View = ui.getComponent<EmulatorView> { vWindowed.secondComponent.isAncestorOf(it) }
     val wWatch1ScrollPane = (wWatch1View.parent as JViewport).parent as JScrollPane
     val wWatch2ScrollPane = (wWatch2View.parent as JViewport).parent as JScrollPane
-    window.setSize(580, 1200)
+    window.setSize(800, 1200)
     vWindowed.proportion = 0.5f
     ui.layoutAndDispatchEvents()
     val windowedDecoratorChrome = toolWindow.decorator.height - vWindowed.height
     val wWatch1Chrome = vWindowed.firstComponent.height - wWatch1ScrollPane.height
-    val wWatch2NarrowChrome = vWindowed.secondComponent.height - wWatch2ScrollPane.height
-    val windowedVTotal = 480 + wWatch1Chrome + 320 + wWatch2NarrowChrome + vWindowed.dividerWidth
+    val wWatch2Chrome = vWindowed.secondComponent.height - wWatch2ScrollPane.height
+
+    // a) window.minimumSize clamps width shrink.
+    val minClampedWidth = 700
+    window.minimumSize = Dimension(minClampedWidth, 100)
+    if (wWatch1View.scale < 2.0) {
+      wWatch1View.zoom(ZoomType.IN)
+      ui.layoutAndDispatchEvents()
+    }
+    ToolWindowSizeOptimizer(wWatch1View).resizeToolWindowToRemoveEmptySpace()
+    ui.layoutAndDispatchEvents()
+    assertThat(toolWindow.decorator.width).isEqualTo(minClampedWidth)
+    window.minimumSize = null
+
+    // b) Zoomed-in width expansion clamped below 640px triggers Stage 4 vertical re-plan to add hBarPrefHeight without shrinking watch2.
+    val windowedVTotal = 640 + wWatch1Chrome + 320 + wWatch2Chrome + vWindowed.dividerWidth
     val windowedStartHeight = windowedVTotal + windowedDecoratorChrome
-    window.setSize(580, windowedStartHeight)
     val windowedVSplitTotal = windowedVTotal - vWindowed.dividerWidth
-    vWindowed.proportion = (windowedVSplitTotal - (320 + wWatch2NarrowChrome)).toFloat() / windowedVSplitTotal
+    window.setSize(500, windowedStartHeight)
+    vWindowed.proportion = (windowedVSplitTotal - (320 + wWatch2Chrome)).toFloat() / windowedVSplitTotal
     ui.layoutAndDispatchEvents()
     if (wWatch1View.scale < 2.0) {
       wWatch1View.zoom(ZoomType.IN)
       ui.layoutAndDispatchEvents()
     }
     renderAndGetFrameNumber(ui, wWatch2View)
+    val hBarPrefHeight = wWatch1ScrollPane.horizontalScrollBar.preferredSize.height
+    assertThat(hBarPrefHeight).isGreaterThan(0)
     assertThat(wWatch1View.scale).isEqualTo(2.0)
-    assertThat(wWatch2ScrollPane.height).isEqualTo(320)
+    assertThat(wWatch1ScrollPane.height).isEqualTo(640)
+    assertThat(wWatch2View.height).isEqualTo(320)
     assertThat(wWatch2View.scale).isEqualTo(1.0)
 
-    windowMaxSize = Dimension(600, windowedStartHeight + 40)
+    windowMaxSize = Dimension(550, 2000)
     ToolWindowSizeOptimizer(wWatch1View).resizeToolWindowToRemoveEmptySpace()
     ui.layoutAndDispatchEvents()
     renderAndGetFrameNumber(ui, wWatch2View)
-    assertThat(toolWindow.decorator.width).isEqualTo(600)
-    assertThat(toolWindow.decorator.height).isEqualTo(windowedStartHeight + 40)
-    assertThat(wWatch2ScrollPane.height).isEqualTo(320)
+    assertThat(toolWindow.decorator.width).isEqualTo(550)
+    assertThat(toolWindow.decorator.height).isEqualTo(windowedStartHeight + hBarPrefHeight)
+    assertThat(wWatch1ScrollPane.height).isEqualTo(640 + hBarPrefHeight)
+    assertThat(wWatch1ScrollPane.horizontalScrollBar.isVisible).isTrue()
+    assertThat(wWatch1ScrollPane.verticalScrollBar.isVisible).isFalse()
     assertThat(wWatch2View.height).isEqualTo(320)
     assertThat(wWatch2View.scale).isEqualTo(1.0)
     windowMaxSize = null
+
     toolWindow.setType(ToolWindowType.DOCKED, null)
     dispatchAllEventsInIdeEventQueue()
-
     FakeToolWindow.unsplit(watch2Content.manager!!, watch1Content)
     dispatchAllEventsInIdeEventQueue()
   }

@@ -22,7 +22,6 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ex.ToolWindowEx
 import com.intellij.openapi.wm.impl.InternalDecorator
 import com.intellij.ui.ClientProperty
-import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
@@ -47,11 +46,12 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
    * bounds or violating [capabilities].
    *
    * Because platform or window bounds can clamp the requested root stretch, sizing proceeds in five stages:
-   * 1. Plan desired and capability-clamped widths along the path ([planHorizontalPath]) and snapshot pre-stretch vertical geometry.
-   * 2. Plan desired heights and sibling zoom-preserving minimum heights for the planned widths ([planVerticalPath]).
+   * 1. Plan desired and capability-clamped widths along the path ([planHorizontalPath]) and snapshot pre-stretch vertical geometry if
+   *    [recomputeDesiredHeight] is provided.
+   * 2. Plan desired heights and sibling zoom-preserving minimum heights ([planVerticalPath]).
    * 3. Stretch [rootContainer] ([applyTargetRootSize]) and reconcile horizontal splitters top-down from the actual post-stretch width.
-   * 4. If width clamping changed any path width or [AbstractDevicePanel] toolbar wrap height, re-plan the vertical path against the actual
-   *    widths and updated toolbar height delta (re-applying root height when adjustable).
+   * 4. If width clamping changed the viewport width and [recomputeDesiredHeight] produces a different height, re-plan the vertical path
+   *    against the pre-stretch vertical geometry (re-applying root height when adjustable).
    * 5. Reconcile vertical splitters top-down from the actual post-stretch root height.
    */
   protected fun applyDesiredViewportSize(
@@ -59,37 +59,17 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
     viewport: Component,
     rootContainer: Component,
     desiredSize: Dimension,
-    toolbarHeightDelta: Int,
     isDetached: Boolean,
     capabilities: ResizeCapabilities,
-    recomputeDesiredHeight: ((actualViewportWidth: Int, effectiveToolbarDelta: Int, actualViewportMaxHeight: Int) -> Int)? = null,
+    recomputeDesiredHeight: ((actualViewportWidth: Int) -> Int)? = null,
   ) {
     val widthPlan = planHorizontalPath(viewport, rootContainer, desiredSize.width, capabilities)
     val path = widthPlan.path
-    val preStretchState = PreStretchVerticalState.capture(rootContainer)
-    val oldHeights = IntArray(path.size) { preStretchState.height(path[it]) }
-    val devicePanelIndex = path.indexOfFirst { it is AbstractDevicePanel<*> }
-    val preStretchToolbarHeight =
-      if (devicePanelIndex >= 0) {
-        val devicePanel = path[devicePanelIndex] as AbstractDevicePanel<*>
-        val toolbarPanel = (devicePanel.layout as? BorderLayout)?.getLayoutComponent(BorderLayout.NORTH)
-        if (toolbarPanel != null && toolbarPanel.isVisible) preStretchState.height(toolbarPanel) - toolbarHeightDelta else 0
-      } else {
-        0
-      }
-    val plannedOrthogonalWidths = widthPlan.plannedWidths
+    val oldHeights = IntArray(path.size) { path[it].height }
+    val preStretchState = if (recomputeDesiredHeight != null) PreStretchVerticalState.capture(rootContainer) else null
     val targetRootWidth = widthPlan.desiredWidths[path.lastIndex]
 
-    var verticalPlan =
-      planVerticalPath(
-        path,
-        rootContainer,
-        { desiredSize.height },
-        toolbarHeightDelta,
-        capabilities,
-        widthPlan.toWidthMap(),
-        preStretchState,
-      )
+    var verticalPlan = planVerticalPath(path, rootContainer, desiredSize.height, capabilities)
     val initialRootTargetHeight = verticalPlan.desiredHeights[path.lastIndex]
 
     applyTargetRootSize(
@@ -104,63 +84,33 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
     val (actualWidths, updatedHorizontalSplitter) = reconcileHorizontalPath(widthPlan)
     var updatedAnySplitter = updatedHorizontalSplitter
 
-    var effectiveToolbarHeightDelta = toolbarHeightDelta
-    if (devicePanelIndex >= 1 && actualWidths[devicePanelIndex] != plannedOrthogonalWidths[devicePanelIndex]) {
-      val devicePanel = path[devicePanelIndex] as AbstractDevicePanel<*>
-      val toolbarPanel = (devicePanel.layout as? BorderLayout)?.getLayoutComponent(BorderLayout.NORTH)
-      if (toolbarPanel != null && toolbarPanel.isVisible) {
-        effectiveToolbarHeightDelta =
-          updateDevicePanelToolbarHeightForWidth(devicePanel, actualWidths[devicePanelIndex], preStretchToolbarHeight, null)
-      }
-    }
-
-    if (effectiveToolbarHeightDelta != toolbarHeightDelta || !actualWidths.contentEquals(plannedOrthogonalWidths)) {
-      val actualWidthMap = IdentityHashMap<Component, Int>(path.size)
-      for (i in path.indices) {
-        actualWidthMap[path[i]] = actualWidths[i]
-      }
-      verticalPlan =
-        planVerticalPath(
-          path,
-          rootContainer,
-          { viewportMaxHeight ->
-            recomputeDesiredHeight?.invoke(actualWidths[0], effectiveToolbarHeightDelta, viewportMaxHeight) ?: desiredSize.height
-          },
-          effectiveToolbarHeightDelta,
-          capabilities,
-          actualWidthMap,
-          preStretchState,
-        )
-      val replannedRootTargetHeight = verticalPlan.desiredHeights[path.lastIndex]
-      if ((isDetached || toolWindow.anchor.isHorizontal) && replannedRootTargetHeight != initialRootTargetHeight) {
-        val adjustedRootHeight =
-          if (capabilities.canShrinkHeight) replannedRootTargetHeight else max(replannedRootTargetHeight, oldHeights.last())
-        if (adjustedRootHeight != rootContainer.height) {
-          applyTargetRootSize(
-            toolWindow,
-            rootContainer,
-            Dimension(rootContainer.width, adjustedRootHeight),
-            isDetached,
-            canShrinkWidth = false,
-            canShrinkHeight = true,
-          )
+    if (recomputeDesiredHeight != null && actualWidths[0] != widthPlan.plannedWidths[0]) {
+      val replannedDesiredHeight = recomputeDesiredHeight(actualWidths[0])
+      if (replannedDesiredHeight != desiredSize.height) {
+        verticalPlan = planVerticalPath(path, rootContainer, replannedDesiredHeight, capabilities, preStretchState)
+        val replannedRootTargetHeight = verticalPlan.desiredHeights[path.lastIndex]
+        if ((isDetached || toolWindow.anchor.isHorizontal) && replannedRootTargetHeight != initialRootTargetHeight) {
+          val adjustedRootHeight =
+            if (capabilities.canShrinkHeight) replannedRootTargetHeight else max(replannedRootTargetHeight, oldHeights.last())
+          if (adjustedRootHeight != rootContainer.height) {
+            applyTargetRootSize(
+              toolWindow,
+              rootContainer,
+              Dimension(rootContainer.width, adjustedRootHeight),
+              isDetached,
+              canShrinkWidth = false,
+              canShrinkHeight = true,
+            )
+          }
         }
       }
     }
 
-    updatedAnySplitter =
-      reconcileVerticalPath(path, oldHeights, widthPlan.oldProportions, verticalPlan, effectiveToolbarHeightDelta) || updatedAnySplitter
-    if (updatedAnySplitter || effectiveToolbarHeightDelta != toolbarHeightDelta) {
+    updatedAnySplitter = reconcileVerticalPath(path, oldHeights, widthPlan.oldProportions, verticalPlan) || updatedAnySplitter
+    if (updatedAnySplitter) {
       rootContainer.validate()
     }
   }
-
-  protected fun computePlannedPathWidths(
-    startComponent: Component,
-    stopAncestor: Component,
-    startWidth: Int,
-    capabilities: ResizeCapabilities,
-  ): Map<Component, Int> = planHorizontalPath(startComponent, stopAncestor, startWidth, capabilities).toWidthMap()
 
   /**
    * Plans desired widths bottom-up from [startComponent] to [stopAncestor] and then reconciles capability-clamped widths top-down without
@@ -243,53 +193,35 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
   }
 
   /**
-   * Plans desired heights and sibling zoom-preserving minimum heights along [path] for the given [orthogonalWidths] and
-   * [toolbarHeightDelta], reading pre-stretch component heights from [preStretchState] so it remains accurate even if called after
-   * [applyTargetRootSize].
+   * Plans desired heights and sibling zoom-preserving minimum heights along [path], reading pre-stretch component heights from
+   * [preStretchState] when provided so it remains accurate even if called after [applyTargetRootSize].
    */
   private fun planVerticalPath(
     path: List<Component>,
     rootContainer: Component,
-    computeStartHeight: (viewportMaxHeight: Int) -> Int,
-    toolbarHeightDelta: Int,
+    startHeight: Int,
     capabilities: ResizeCapabilities,
-    orthogonalWidths: Map<Component, Int>,
-    preStretchState: PreStretchVerticalState,
+    preStretchState: PreStretchVerticalState? = null,
   ): VerticalPathPlan {
     val viewport = path.first()
     val minOtherHeights = IntArray(path.size)
     val desiredHeights = IntArray(path.size)
-    val maxHeightSizes =
-      computeMaxComponentSizes(
-        viewport,
-        rootContainer,
-        capabilities.canExpandHeight,
-        isVertical = true,
-        toolbarHeightDelta,
-        orthogonalWidths,
-        preStretchState,
-      )
-    desiredHeights[0] = computeStartHeight(maxHeightSizes.getValue(viewport))
+    val maxHeightSizes = computeMaxComponentSizes(viewport, rootContainer, capabilities.canExpandHeight, isVertical = true, preStretchState)
+    desiredHeights[0] = startHeight
     for (i in 1..path.lastIndex) {
       val c = path[i - 1]
       val p = path[i]
-      val oldChildHeight = preStretchState.height(c)
-      val oldParentHeight = preStretchState.height(p)
-      val parentWidth = orthogonalWidths[p] ?: preStretchState.width(p)
+      val oldChildHeight = preStretchState?.height(c) ?: c.height
+      val oldParentHeight = preStretchState?.height(p) ?: p.height
       var oldOtherHeight = 0
       if (p is Splitter && p.isVertical) {
         val other = if (c === p.firstComponent) p.secondComponent else p.firstComponent
         if (other != null && other.isVisible) {
-          oldOtherHeight = preStretchState.height(other)
-          val otherOrthogonalWidth = computeChildOrthogonalSize(p, other, parentWidth, isVertical = true, preStretchState)
-          minOtherHeights[i] =
-            max(
-              computeMinZoomPreservingSize(other, isVertical = true, otherOrthogonalWidth, preStretchState),
-              getMinimumChildSize(p, other),
-            )
+          oldOtherHeight = preStretchState?.height(other) ?: other.height
+          minOtherHeights[i] = max(computeMinZoomPreservingSize(other, isVertical = true, preStretchState), getMinimumChildSize(p, other))
         }
       }
-      var h =
+      desiredHeights[i] =
         if (desiredHeights[i - 1] == oldChildHeight && minOtherHeights[i] <= oldOtherHeight) {
           oldParentHeight
         } else if (p is Splitter && p.isVertical) {
@@ -302,7 +234,6 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
             updateSplitter = false,
             canExpandRoot = maxSplitterHeight == Int.MAX_VALUE,
             canShrinkRoot = capabilities.canShrinkHeight || hasOuterSplitter,
-            toolbarHeightDelta = toolbarHeightDelta,
             maxSplitterSize = maxSplitterHeight,
             minOtherZoomSize = minOtherHeights[i],
             preStretchState = preStretchState,
@@ -310,10 +241,6 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
         } else {
           desiredHeights[i - 1] + (oldParentHeight - oldChildHeight)
         }
-      if (p is AbstractDevicePanel<*>) {
-        h += toolbarHeightDelta
-      }
-      desiredHeights[i] = h
     }
     return VerticalPathPlan(desiredHeights, minOtherHeights)
   }
@@ -353,7 +280,6 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
     oldHeights: IntArray,
     oldProportions: FloatArray,
     verticalPlan: VerticalPathPlan,
-    effectiveToolbarHeightDelta: Int,
   ): Boolean {
     var updatedAnySplitter = false
     var actualHeight = path.last().height
@@ -374,11 +300,7 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
         actualHeight = childHeight
         updatedAnySplitter = updatedAnySplitter || updated
       } else {
-        var delta = oldHeights[i] - oldHeights[i - 1]
-        if (p is AbstractDevicePanel<*>) {
-          delta += effectiveToolbarHeightDelta
-        }
-        actualHeight = (actualHeight - delta).coerceAtLeast(0)
+        actualHeight = (actualHeight - (oldHeights[i] - oldHeights[i - 1])).coerceAtLeast(0)
       }
     }
     return updatedAnySplitter
@@ -391,20 +313,7 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
     val minOtherWidths: IntArray,
     val desiredWidths: IntArray,
     val plannedWidths: IntArray,
-  ) {
-    fun plannedWidthOf(component: Component): Int? {
-      val index = path.indexOfFirst { it === component }
-      return if (index >= 0) plannedWidths[index] else null
-    }
-
-    fun toWidthMap(): Map<Component, Int> {
-      val map = IdentityHashMap<Component, Int>(path.size)
-      for (i in path.indices) {
-        map[path[i]] = plannedWidths[i]
-      }
-      return map
-    }
-  }
+  )
 
   private class VerticalPathPlan(val desiredHeights: IntArray, val minOtherHeights: IntArray)
 
@@ -563,82 +472,6 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
     return false
   }
 
-  protected fun updateToolbarHeightForWidth(
-    viewport: Component,
-    newViewportWidth: Int,
-    originalToolbarHeight: Int,
-    originalToolbarBounds: Rectangle?,
-    capabilities: ResizeCapabilities,
-  ): Int {
-    val devicePanel = displayView.findAncestor<AbstractDevicePanel<*>>() ?: return 0
-    val newDevicePanelWidth = computeAncestorWidth(viewport, devicePanel, newViewportWidth, capabilities).coerceAtLeast(0)
-    return updateDevicePanelToolbarHeightForWidth(devicePanel, newDevicePanelWidth, originalToolbarHeight, originalToolbarBounds)
-  }
-
-  protected fun updateDevicePanelToolbarHeightForWidth(
-    devicePanel: AbstractDevicePanel<*>,
-    newDevicePanelWidth: Int,
-    originalToolbarHeight: Int,
-    originalToolbarBounds: Rectangle?,
-  ): Int {
-    val layout = devicePanel.layout as? BorderLayout ?: return 0
-    val toolbarPanel = layout.getLayoutComponent(BorderLayout.NORTH) ?: return 0
-    toolbarPanel.setSize(newDevicePanelWidth.coerceAtLeast(0), originalToolbarHeight)
-    layoutToolbarPanel(toolbarPanel)
-    val newToolbarHeight = toolbarPanel.preferredSize.height
-    val heightDelta = newToolbarHeight - originalToolbarHeight
-    if (heightDelta != 0) {
-      toolbarPanel.setSize(newDevicePanelWidth.coerceAtLeast(0), newToolbarHeight)
-      layoutToolbarPanel(toolbarPanel)
-    } else if (originalToolbarBounds != null) {
-      toolbarPanel.bounds = Rectangle(originalToolbarBounds)
-      layoutToolbarPanel(toolbarPanel)
-    }
-    return heightDelta
-  }
-
-  protected fun layoutToolbarPanel(toolbarPanel: Component) {
-    toolbarPanel.doLayout()
-    for (child in (toolbarPanel as? Container)?.components.orEmpty()) {
-      child.doLayout()
-    }
-  }
-
-  protected fun computeVerticalShareRatio(startComponent: Component, stopAncestor: Component): Double =
-    computeVerticalShareRatio(startComponent, stopAncestor, preStretchState = null)
-
-  private fun computeVerticalShareRatio(
-    startComponent: Component,
-    stopAncestor: Component,
-    preStretchState: PreStretchVerticalState?,
-  ): Double {
-    var ratio = 1.0
-    var c: Component = startComponent
-    while (c !== stopAncestor) {
-      val p = c.parent ?: break
-      if (p is Splitter && p.isVertical) {
-        val other = if (c === p.firstComponent) p.secondComponent else p.firstComponent
-        if (other != null && other.isVisible) {
-          val prop = (preStretchState?.proportion(p) ?: p.proportion).toDouble()
-          ratio *= if (c === p.firstComponent) prop else (1.0 - prop)
-        }
-      }
-      c = p
-    }
-    return ratio
-  }
-
-  protected fun computeAncestorWidth(
-    startComponent: Component,
-    stopAncestor: Component,
-    startWidth: Int,
-    capabilities: ResizeCapabilities,
-  ): Int {
-    val rootContainer = findRootContainer()
-    val widthPlan = planHorizontalPath(startComponent, rootContainer, startWidth, capabilities)
-    return widthPlan.plannedWidthOf(stopAncestor) ?: stopAncestor.width
-  }
-
   protected fun computeSplitterSizeAndUpdateProportion(
     splitter: Splitter,
     isFirstComponent: Boolean,
@@ -646,7 +479,6 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
     updateSplitter: Boolean,
     canExpandRoot: Boolean,
     canShrinkRoot: Boolean = canExpandRoot,
-    toolbarHeightDelta: Int = 0,
     maxSplitterSize: Int = if (canExpandRoot) Int.MAX_VALUE else -1,
   ): Int =
     computeSplitterSizeAndUpdateProportion(
@@ -656,7 +488,6 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
       updateSplitter = updateSplitter,
       canExpandRoot = canExpandRoot,
       canShrinkRoot = canShrinkRoot,
-      toolbarHeightDelta = toolbarHeightDelta,
       maxSplitterSize = maxSplitterSize,
       preStretchState = null,
     )
@@ -668,22 +499,11 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
     updateSplitter: Boolean,
     canExpandRoot: Boolean,
     canShrinkRoot: Boolean = canExpandRoot,
-    toolbarHeightDelta: Int = 0,
     maxSplitterSize: Int = if (canExpandRoot) Int.MAX_VALUE else -1,
     minOtherZoomSize: Int = 0,
     preStretchState: PreStretchVerticalState? = null,
   ): Int {
-    val canAbsorbToolbarDelta = if (toolbarHeightDelta > 0) canExpandRoot else canShrinkRoot
-    val heightAdjustment =
-      if (splitter.isVertical && !canAbsorbToolbarDelta && toolbarHeightDelta != 0) {
-        splitter.findAncestor<AbstractDevicePanel<*>>()?.let {
-          -(toolbarHeightDelta * computeVerticalShareRatio(splitter, it, preStretchState)).roundToInt()
-        } ?: 0
-      } else {
-        0
-      }
-    val splitterCurrentDim = if (splitter.isVertical) (preStretchState?.height(splitter) ?: splitter.height) else splitter.width
-    val currentSplitterSize = splitterCurrentDim + heightAdjustment
+    val currentSplitterSize = if (splitter.isVertical) (preStretchState?.height(splitter) ?: splitter.height) else splitter.width
     val effectiveMaxSplitterSize = if (maxSplitterSize < 0) currentSplitterSize else maxSplitterSize
     val child = if (isFirstComponent) splitter.firstComponent else splitter.secondComponent
     val other = if (isFirstComponent) splitter.secondComponent else splitter.firstComponent
@@ -756,16 +576,12 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
     stopAncestor: Component,
     canExpandRoot: Boolean,
     isVertical: Boolean,
-    toolbarHeightDelta: Int = 0,
-    plannedOrthogonalSizes: Map<Component, Int>? = null,
   ): Map<Component, Int> =
     computeMaxComponentSizes(
       startComponent = startComponent,
       stopAncestor = stopAncestor,
       canExpandRoot = canExpandRoot,
       isVertical = isVertical,
-      toolbarHeightDelta = toolbarHeightDelta,
-      plannedOrthogonalSizes = plannedOrthogonalSizes,
       preStretchState = null,
     )
 
@@ -774,8 +590,6 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
     stopAncestor: Component,
     canExpandRoot: Boolean,
     isVertical: Boolean,
-    toolbarHeightDelta: Int = 0,
-    plannedOrthogonalSizes: Map<Component, Int>? = null,
     preStretchState: PreStretchVerticalState? = null,
   ): Map<Component, Int> {
     val path = ArrayList<Component>()
@@ -787,21 +601,13 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
       curr = p
     }
     val state = if (isVertical) preStretchState else null
-    fun primaryDim(comp: Component): Int = if (isVertical) (state?.height(comp) ?: comp.height) else comp.width
-    fun orthDim(comp: Component): Int = if (isVertical) (state?.width(comp) ?: comp.width) else comp.height
-
     val maxSizes = IdentityHashMap<Component, Int>(path.size)
-    val orthogonalSizes = IdentityHashMap<Component, Int>(path.size)
     val top = path.last()
-    maxSizes[top] = if (canExpandRoot) Int.MAX_VALUE else primaryDim(top)
-    orthogonalSizes[top] = plannedOrthogonalSizes?.get(top)?.takeIf { it >= 0 } ?: orthDim(top)
+    maxSizes[top] = if (canExpandRoot) Int.MAX_VALUE else if (isVertical) (state?.height(top) ?: top.height) else top.width
     for (i in path.lastIndex downTo 1) {
       val p = path[i]
       val c = path[i - 1]
       val maxP = maxSizes.getValue(p)
-      val parentOrthogonalSize = orthogonalSizes.getValue(p)
-      orthogonalSizes[c] =
-        plannedOrthogonalSizes?.get(c)?.takeIf { it >= 0 } ?: computeChildOrthogonalSize(p, c, parentOrthogonalSize, isVertical, state)
       if (maxP == Int.MAX_VALUE) {
         maxSizes[c] = Int.MAX_VALUE
       } else if (p is Splitter && p.isVertical == isVertical) {
@@ -810,8 +616,7 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
           maxSizes[c] = maxP.coerceAtLeast(0)
         } else {
           val total = (maxP - p.dividerWidth).coerceAtLeast(0)
-          val otherOrthogonalSize = computeChildOrthogonalSize(p, other, parentOrthogonalSize, isVertical, state)
-          val minOther = max(computeMinZoomPreservingSize(other, isVertical, otherOrthogonalSize, state), getMinimumChildSize(p, other))
+          val minOther = max(computeMinZoomPreservingSize(other, isVertical, state), getMinimumChildSize(p, other))
           val maxByOther = total - minOther
           val maxByProportion =
             if (c === p.firstComponent) (total * p.maximumProportion.toDouble()).roundToInt()
@@ -819,57 +624,28 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
           maxSizes[c] = min(maxByOther, maxByProportion).coerceAtLeast(0)
         }
       } else {
-        var delta = primaryDim(p) - primaryDim(c)
-        if (isVertical && p is AbstractDevicePanel<*>) {
-          delta += toolbarHeightDelta
-        }
-        maxSizes[c] = (maxP - delta).coerceAtLeast(0)
+        val parentDim = if (isVertical) (state?.height(p) ?: p.height) else p.width
+        val childDim = if (isVertical) (state?.height(c) ?: c.height) else c.width
+        maxSizes[c] = (maxP - (parentDim - childDim)).coerceAtLeast(0)
       }
     }
     return maxSizes
   }
 
-  private fun computeChildOrthogonalSize(
-    parent: Component,
-    child: Component,
-    parentOrthogonalSize: Int,
-    isVertical: Boolean,
-    preStretchState: PreStretchVerticalState? = null,
-  ): Int {
-    if (parentOrthogonalSize <= 0) {
-      return -1
-    }
-    if (parent is Splitter && parent.isVertical != isVertical) {
-      val other = if (child === parent.firstComponent) parent.secondComponent else parent.firstComponent
-      if (other == null || !other.isVisible) {
-        return parentOrthogonalSize
-      }
-      val total = (parentOrthogonalSize - parent.dividerWidth).coerceAtLeast(0)
-      val prop = (if (isVertical) preStretchState?.proportion(parent) else null) ?: parent.proportion
-      val firstSize = (total * prop.toDouble()).roundToInt()
-      return if (child === parent.firstComponent) firstSize else (total - firstSize).coerceAtLeast(0)
-    }
-    val parentOrthogonalCurrent = if (isVertical) (preStretchState?.width(parent) ?: parent.width) else parent.height
-    val childOrthogonalCurrent = if (isVertical) (preStretchState?.width(child) ?: child.width) else child.height
-    return (parentOrthogonalSize - (parentOrthogonalCurrent - childOrthogonalCurrent)).coerceAtLeast(0)
-  }
-
   private fun computeMinZoomPreservingSize(
     component: Component,
     isVertical: Boolean,
-    orthogonalSize: Int = -1,
     preStretchState: PreStretchVerticalState? = null,
   ): Int {
     val state = if (isVertical) preStretchState else null
-    return computeMinZoomPreservingSizeOrNull(component, isVertical, orthogonalSize, state)
+    return computeMinZoomPreservingSizeOrNull(component, isVertical, state)
       ?: if (isVertical) (state?.height(component) ?: component.height) else component.width
   }
 
   private fun computeMinZoomPreservingSizeOrNull(
     comp: Component,
     isVertical: Boolean,
-    orthogonalSize: Int = -1,
-    preStretchState: PreStretchVerticalState? = null,
+    preStretchState: PreStretchVerticalState?,
   ): Int? {
     if (!comp.isVisible) {
       return null
@@ -888,27 +664,19 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
       }
       val first = comp.firstComponent?.takeIf { it.isVisible }
       val second = comp.secondComponent?.takeIf { it.isVisible }
-      val firstMinOrNull = first?.let {
-        computeMinZoomPreservingSizeOrNull(it, isVertical, computeChildOrthogonalSize(comp, it, orthogonalSize, isVertical, state), state)
-      }
-      val secondMinOrNull = second?.let {
-        computeMinZoomPreservingSizeOrNull(it, isVertical, computeChildOrthogonalSize(comp, it, orthogonalSize, isVertical, state), state)
-      }
+      val firstMinOrNull = first?.let { computeMinZoomPreservingSizeOrNull(it, isVertical, state) }
+      val secondMinOrNull = second?.let { computeMinZoomPreservingSizeOrNull(it, isVertical, state) }
       if (firstMinOrNull == null && secondMinOrNull == null) {
         return null
       }
       if (first == null) {
-        val onlyChild = checkNotNull(second)
-        val secondDim = if (isVertical) (state?.height(onlyChild) ?: onlyChild.height) else onlyChild.width
-        return if (secondMinOrNull!! > secondDim) secondMinOrNull.coerceAtLeast(0) else secondMinOrNull.coerceAtMost(currentSize)
+        return secondMinOrNull!!.coerceAtMost(currentSize)
       }
       if (second == null) {
-        val firstDim = if (isVertical) (state?.height(first) ?: first.height) else first.width
-        return if (firstMinOrNull!! > firstDim) firstMinOrNull.coerceAtLeast(0) else firstMinOrNull.coerceAtMost(currentSize)
+        return firstMinOrNull!!.coerceAtMost(currentSize)
       }
       val firstDim = if (isVertical) (state?.height(first) ?: first.height) else first.width
       val secondDim = if (isVertical) (state?.height(second) ?: second.height) else second.width
-      val grewBeyondCurrent = (firstMinOrNull ?: 0) > firstDim || (secondMinOrNull ?: 0) > secondDim
       val minFirst =
         max(
           firstMinOrNull ?: firstDim,
@@ -920,30 +688,13 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
           if (comp.isVertical == isVertical) getMinimumChildSize(comp, second) else 0,
         )
       if (comp.isVertical != isVertical) {
-        val raw = max(minFirst, minSecond).coerceAtLeast(0)
-        return if (grewBeyondCurrent) raw else raw.coerceAtMost(currentSize)
+        return max(minFirst, minSecond).coerceIn(0, currentSize)
       }
       val currentTotal = (currentSize - comp.dividerWidth).coerceAtLeast(0)
-      val prop = ((if (isVertical) state?.proportion(comp) else null) ?: comp.proportion).toDouble()
-      if (grewBeyondCurrent) {
-        if (prop <= 0.0 || prop >= 1.0) {
-          val fallbackTotal = max(currentTotal.toLong(), minFirst.toLong() + minSecond.toLong())
-          return (fallbackTotal + comp.dividerWidth).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        }
-        var subTotal =
-          max(ceil((minFirst - 0.5) / prop).toInt(), ceil((minSecond - 0.5) / (1.0 - prop)).toInt()).coerceAtLeast(minFirst + minSecond)
-        while (true) {
-          val firstAllocated = (prop * subTotal).roundToInt()
-          if (firstAllocated >= minFirst && subTotal - firstAllocated >= minSecond) {
-            break
-          }
-          subTotal++
-        }
-        return subTotal + comp.dividerWidth
-      }
       if (minFirst.toLong() + minSecond.toLong() >= currentTotal) {
         return currentSize
       }
+      val prop = ((if (isVertical) state?.proportion(comp) else null) ?: comp.proportion).toDouble()
       var subTotal =
         max(
             if (prop > 0.0) ceil(minFirst / prop).toInt() else currentTotal,
@@ -962,54 +713,17 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
     if (comp is Container) {
       var required: Int? = null
       for (child in comp.components) {
-        val childWidth = state?.width(child) ?: child.width
         val childHeight = state?.height(child) ?: child.height
-        if (!child.isVisible || childWidth <= 0 || childHeight <= 0) {
+        if (!child.isVisible || child.width <= 0 || childHeight <= 0) {
           continue
         }
-        val childOrthogonalSize = computeChildOrthogonalSize(comp, child, orthogonalSize, isVertical, state)
-        val childMin = computeMinZoomPreservingSizeOrNull(child, isVertical, childOrthogonalSize, state) ?: continue
+        val childMin = computeMinZoomPreservingSizeOrNull(child, isVertical, state) ?: continue
         if (currentSize <= 0) {
           return 0
         }
-        val childCurrent = if (isVertical) childHeight else childWidth
+        val childCurrent = if (isVertical) childHeight else child.width
         val needed = (childMin + (currentSize - childCurrent)).coerceAtLeast(0)
         required = if (required == null) needed else max(required, needed)
-      }
-      if (required == null) {
-        return null
-      }
-      val toolbarPanel = (comp.layout as? BorderLayout)?.getLayoutComponent(BorderLayout.NORTH)
-      if (comp is AbstractDevicePanel<*> && toolbarPanel != null && toolbarPanel.isVisible) {
-        val compWidth = state?.width(comp) ?: comp.width
-        val toolbarHeight = state?.height(toolbarPanel) ?: toolbarPanel.height
-        if (isVertical && orthogonalSize > 0 && orthogonalSize != compWidth) {
-          val originalBounds = Rectangle(toolbarPanel.bounds)
-          val delta = probeToolbarHeightDelta(toolbarPanel, orthogonalSize, toolbarHeight)
-          toolbarPanel.bounds = originalBounds
-          layoutToolbarPanel(toolbarPanel)
-          required = (required + delta).coerceAtLeast(0)
-        } else if (!isVertical && required < currentSize) {
-          val minVertical = computeMinZoomPreservingSizeOrNull(comp, isVertical = true) ?: comp.height
-          val verticalSlack = (comp.height - minVertical).coerceAtLeast(0)
-          val originalBounds = Rectangle(toolbarPanel.bounds)
-          val originalHeight = toolbarPanel.height
-          if (probeToolbarHeightDelta(toolbarPanel, required, originalHeight) > verticalSlack) {
-            var low: Int = required
-            var high = currentSize
-            while (low < high) {
-              val mid = (low + high) ushr 1
-              if (probeToolbarHeightDelta(toolbarPanel, mid, originalHeight) <= verticalSlack) {
-                high = mid
-              } else {
-                low = mid + 1
-              }
-            }
-            required = low
-          }
-          toolbarPanel.bounds = originalBounds
-          layoutToolbarPanel(toolbarPanel)
-        }
       }
       return required
     }
@@ -1017,17 +731,14 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
   }
 
   /**
-   * Snapshot of component dimensions, splitter proportions, and leaf [ZoomablePanel] zoom-preserving vertical minimums captured prior to
+   * Snapshot of component heights, splitter proportions, and leaf [ZoomablePanel] zoom-preserving vertical minimums captured prior to
    * [applyTargetRootSize] so vertical constraints can be re-evaluated accurately if root stretching is clamped.
    */
   private class PreStretchVerticalState(
-    private val widths: IdentityHashMap<Component, Int>,
     private val heights: IdentityHashMap<Component, Int>,
     private val proportions: IdentityHashMap<Splitter, Float>,
     private val leafMinHeights: IdentityHashMap<Component, Int>,
   ) {
-    fun width(component: Component): Int = widths[component] ?: component.width
-
     fun height(component: Component): Int = heights[component] ?: component.height
 
     fun proportion(splitter: Splitter): Float = proportions[splitter] ?: splitter.proportion
@@ -1038,35 +749,33 @@ internal abstract class ToolWindowResizer(protected val displayView: ZoomablePan
 
     companion object {
       fun capture(root: Component): PreStretchVerticalState {
-        val widths = IdentityHashMap<Component, Int>()
         val heights = IdentityHashMap<Component, Int>()
         val proportions = IdentityHashMap<Splitter, Float>()
         val leafMinHeights = IdentityHashMap<Component, Int>()
-        fun visit(comp: Component) {
-          widths[comp] = comp.width
-          heights[comp] = comp.height
-          if (comp is Splitter) {
-            proportions[comp] = comp.proportion
-          }
-          if (isZoomableLeaf(comp)) {
-            leafMinHeights[comp] = computeLeafMinZoomPreservingSizeOrNull(comp, isVertical = true) ?: -1
-          }
-          if (comp is Container) {
-            for (child in comp.components) {
-              visit(child)
-            }
+        captureSubtree(root, heights, proportions, leafMinHeights)
+        return PreStretchVerticalState(heights, proportions, leafMinHeights)
+      }
+
+      private fun captureSubtree(
+        comp: Component,
+        heights: IdentityHashMap<Component, Int>,
+        proportions: IdentityHashMap<Splitter, Float>,
+        leafMinHeights: IdentityHashMap<Component, Int>,
+      ) {
+        heights[comp] = comp.height
+        if (comp is Splitter) {
+          proportions[comp] = comp.proportion
+        }
+        if (isZoomableLeaf(comp)) {
+          leafMinHeights[comp] = computeLeafMinZoomPreservingSizeOrNull(comp, isVertical = true) ?: -1
+        }
+        if (comp is Container) {
+          for (child in comp.components) {
+            captureSubtree(child, heights, proportions, leafMinHeights)
           }
         }
-        visit(root)
-        return PreStretchVerticalState(widths, heights, proportions, leafMinHeights)
       }
     }
-  }
-
-  private fun probeToolbarHeightDelta(toolbarPanel: Component, width: Int, originalHeight: Int): Int {
-    toolbarPanel.setSize(width.coerceAtLeast(0), originalHeight)
-    layoutToolbarPanel(toolbarPanel)
-    return toolbarPanel.preferredSize.height - originalHeight
   }
 
   protected fun computeTwoChildSplitterSizeAndUpdateProportion(

@@ -97,19 +97,7 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
 
   internal val mainToolbar: ActionToolbar
   internal val secondaryToolbar: ActionToolbar
-  internal val toolbarPanel =
-    object : BorderLayoutPanel() {
-      override fun getPreferredSize(): Dimension {
-        if (width > 0 && toolbarPlacement == ToolbarPlacement.HORIZONTAL) {
-          // When AbstractDevicePanel's BorderLayout lays out this panel, it calls setSize(newWidth, oldHeight)
-          // followed immediately by getPreferredSize(). Without calling doLayout() here, mainToolbar.component.width
-          // would still hold its previous width, causing WrapLayoutStrategy.calcPreferredSize to compute the toolbar
-          // height for the stale width and leaving the toolbar at the wrong height after resizing.
-          doLayout()
-        }
-        return super.getPreferredSize()
-      }
-    }
+  internal val toolbarPanel = BorderLayoutPanel()
   protected val centerPanel = BorderLayoutPanel()
   protected val notificationHolderPanel = NotificationHolderPanel(centerPanel)
 
