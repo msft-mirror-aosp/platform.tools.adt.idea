@@ -18,7 +18,10 @@ pkg_files(
     name = "template_files",
     srcs = glob(
         ["**"],
-        exclude = ["BUILD", "OWNERS"],
+        exclude = [
+            "BUILD",
+            "OWNERS",
+        ],
     ),
     strip_prefix = strip_prefix.from_pkg(),
 )
