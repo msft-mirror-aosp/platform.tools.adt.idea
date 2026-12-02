@@ -15,9 +15,20 @@
  */
 package com.android.tools.idea.avd
 
+import com.android.adblib.AdbDeviceServices
+import com.android.adblib.AdbInputChannel
+import com.android.adblib.AdbSession
+import com.android.adblib.CoroutineScopeCache
+import com.android.adblib.DeviceSelector
+import com.android.adblib.ShellOptions
+import com.android.adblib.ShellV2Collector
+import com.android.adblib.ShellWindowSize
+import com.android.adblib.connectedDevicesTracker
+import com.android.adblib.serialNumber
 import com.android.adblib.testing.FakeAdbSession
 import com.android.adblib.testingutils.CoroutineTestUtils.runBlockingWithTimeout
 import com.android.adblib.testingutils.CoroutineTestUtils.yieldUntil
+import com.android.adblib.tools.EmulatorConsole
 import com.android.adblib.utils.createChildScope
 import com.android.repository.api.PackageOperation
 import com.android.repository.testframework.FakePackage.FakeLocalPackage
@@ -33,6 +44,7 @@ import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceProvisioner
 import com.android.sdklib.deviceprovisioner.DeviceState
+import com.android.sdklib.deviceprovisioner.DeviceState.Disconnected
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.FakeAvdManager
 import com.android.sdklib.deviceprovisioner.FakeAvdScanner
@@ -50,22 +62,36 @@ import com.android.sdklib.internal.avd.QuickBoot
 import com.android.sdklib.internal.avd.UserSettingsKey
 import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.testutils.file.createInMemoryFileSystemAndFolder
+import com.android.tools.analytics.UsageTracker
+import com.android.tools.analytics.UsageTrackerWriter
+import com.android.tools.idea.avd.glassespairing.AdbProber
+import com.android.tools.idea.avd.glassespairing.DeviceTrulyBonded
 import com.android.tools.idea.avd.glassespairing.GlassesPairingLockService
 import com.android.tools.idea.avd.glassespairing.GlassesPairingResult
+import com.android.tools.idea.avd.glassespairing.GlassesPairingStateManager
 import com.android.tools.idea.avd.glassespairing.GlassesPairingWizard
 import com.android.tools.idea.avd.glassespairing.WizardController
 import com.android.tools.idea.avdmanager.AvdManagerConnection
 import com.android.tools.idea.avdmanager.RunningAvdTracker
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
+import com.android.tools.idea.deviceprovisioner.runCatchingDeviceActionException
 import com.android.tools.idea.sdk.AndroidSdks
 import com.android.tools.idea.sdk.SdkDownloadState
 import com.android.tools.idea.sdk.SdkDownloadTracker
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import com.google.protobuf.Message.Builder
+import com.google.wireless.android.play.playlog.proto.ClientAnalytics
+import com.google.wireless.android.sdk.stats.AndroidStudioEvent
+import com.google.wireless.android.sdk.stats.GlassesPairingEvent
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.ControlFlowException
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialog
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.TemporaryDirectory
@@ -74,29 +100,44 @@ import com.intellij.testFramework.runInEdtAndWait
 import icons.StudioIcons
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration as JavaDuration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.Icon
 import kotlin.reflect.KClass
 import kotlin.reflect.full.isSubclassOf
 import kotlin.reflect.full.memberProperties
 import kotlin.test.assertFailsWith
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
@@ -107,18 +148,22 @@ class StudioLocalEmulatorProvisionerPluginTest {
   @get:Rule val temporaryDirectoryRule = TemporaryDirectory()
 
   private val session = FakeAdbSession()
+  private var onShellCommand: suspend (DeviceSelector, String) -> Unit = { _, _ -> }
+  private val adbSession = SuspendingAdbSession(session) { dev, cmd -> onShellCommand(dev, cmd) }
+  private val tracker = UnpairUsageTracker()
   private lateinit var avdManager: FakeAvdManager
   private lateinit var plugin: StudioLocalEmulatorProvisionerPlugin
   private lateinit var provisioner: DeviceProvisioner
 
   @Before
   fun setUp() {
+    UsageTracker.setWriterForTest(tracker)
     avdManager = FakeAvdManager(session, temporaryDirectoryRule.newPath())
     plugin =
       LocalEmulatorProvisionerFactory()
-        .create(session.scope, session, projectRule.project, avdScanner = FakeAvdScanner(avdManager, session.scope))
+        .create(session.scope, adbSession, projectRule.project, avdScanner = FakeAvdScanner(avdManager, session.scope))
         as StudioLocalEmulatorProvisionerPlugin
-    provisioner = DeviceProvisioner.create(session.scope, session, listOf(plugin))
+    provisioner = DeviceProvisioner.create(session.scope, adbSession, listOf(plugin))
 
     val mockService: DeviceProvisionerService = mock()
     whenever(mockService.deviceProvisioner).thenReturn(provisioner)
@@ -138,7 +183,9 @@ class StudioLocalEmulatorProvisionerPluginTest {
 
   @After
   fun tearDown() {
+    UsageTracker.cleanAfterTesting()
     avdManager.close()
+    adbSession.close()
     runBlockingWithTimeout { session.closeAndJoin() }
     runInEdtAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
     AvdManagerConnection.resetConnectionFactory()
@@ -956,6 +1003,937 @@ class StudioLocalEmulatorProvisionerPluginTest {
 
   private fun getPairedGlassesInfos(handle: StudioLocalEmulatorDeviceHandle) =
     (handle.state.properties as LocalEmulatorProperties).pairedGlassesInfos
+
+  @Test
+  fun testUnpairGlasses_cancelDuringPrepare_abortsWithoutMutations(): Unit = runBlockingWithTimeout {
+    val macProbeStarted = CompletableDeferred<Unit>()
+    onShellCommand = { _, cmd ->
+      if (cmd == "settings get secure bluetooth_address") {
+        macProbeStarted.complete(Unit)
+        awaitCancellation()
+      }
+    }
+    val mockConn = mock<AvdManagerConnection> { on { wipeUserData(any()) } doReturn true }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+    val (phone, glasses) = setupPairedAvds(includePhoneMac = false, startGlasses = true)
+
+    val job = launch { glasses.unpairGlasses(null) }
+    macProbeStarted.await()
+    job.cancel()
+    job.join()
+
+    verify(mockConn, never()).wipeUserData(any())
+    val phoneSel = phone.selector().toString()
+    val phoneCmds = session.deviceServices.shellV2Requests.filter { it.deviceSelector == phoneSel }.map { it.command }
+    assertThat(phoneCmds.any { it.contains(".UNPAIR") }).isFalse()
+    assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isTrue()
+    assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isTrue()
+    assertThat(tracker.events).containsExactly(GlassesPairingEvent.EventKind.UNPAIR_ACTION_CLICKED)
+  }
+
+  @Test
+  fun testUnpairGlasses_wedgedMacRead_timesOutAndCompletesUnpair(): Unit = runBlockingWithTimeout {
+    onShellCommand = { _, cmd -> if (cmd == "settings get secure bluetooth_address") awaitCancellation() }
+    val mockConn = mock<AvdManagerConnection> { on { wipeUserData(any()) } doReturn true }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+    val (_, glasses) = setupPairedAvds(includePhoneMac = false, startGlasses = true, fastTimeouts = true)
+
+    glasses.unpairGlasses(null)
+    verify(mockConn).wipeUserData(any())
+    assertThat(tracker.events).contains(GlassesPairingEvent.EventKind.UNPAIR_SUCCESSFUL)
+  }
+
+  @Test
+  fun testUnpairGlasses_stopTimeout_throwsDeviceActionExceptionWithoutModalDialog(): Unit = runBlockingWithTimeout {
+    val stuckInfo = missingImageAvdInfo(avdManager.avdRoot, AvdStatus.OK)
+    val stuckBase = LocalEmulatorDeviceHandle(plugin.context, NullAvdScanner(session.scope), session.scope, emptyList(), stuckInfo)
+    val stuckActivate = launch { stuckBase.activate { awaitCancellation() } }
+    val stuckHandle =
+      StudioLocalEmulatorDeviceHandle(projectRule.project, stuckBase, plugin.context, plugin.devices).apply {
+        setUnpairTimeoutsForTest(stopWaitTimeout = 200.milliseconds)
+      }
+    yieldUntil { stuckHandle.state.isTransitioning }
+
+    val shownDialogs = AtomicInteger(0)
+    val prevDialog = TestDialogManager.setTestDialog(TestDialog { shownDialogs.incrementAndGet().let { Messages.OK } })
+    try {
+      var cancelCaught: Throwable? = null
+      val cancelJob = launch { runCatching { stuckHandle.unpairGlasses(null) }.onFailure { cancelCaught = it } }
+      yield()
+      cancelJob.cancel()
+      cancelJob.join()
+      assertThat(cancelCaught).isInstanceOf(CancellationException::class.java)
+      assertThat(shownDialogs.get()).isEqualTo(0)
+      assertThat(tracker.events).doesNotContain(GlassesPairingEvent.EventKind.UNPAIR_FAILED)
+
+      assertFailsWith<DeviceActionException> { stuckHandle.unpairGlasses(null) }
+      assertThat(shownDialogs.get()).isEqualTo(0)
+      runCatchingDeviceActionException(projectRule.project, "Unpair") { stuckHandle.unpairGlasses(null) }
+      assertThat(shownDialogs.get()).isEqualTo(1)
+      assertThat(tracker.events.count { it == GlassesPairingEvent.EventKind.UNPAIR_FAILED }).isEqualTo(2)
+    } finally {
+      stuckActivate.cancel()
+      TestDialogManager.setTestDialog(prevDialog)
+    }
+  }
+
+  @Test
+  fun testUnpairGlasses_midActivationTransition_awaitsBootOrAbortThenWipes(): Unit = runBlockingWithTimeout {
+    assertMidActivationUnpairWipes { throw DeviceActionException("boot aborted") }
+  }
+
+  @Test
+  fun testUnpairGlasses_midActivationBoot_deactivatesAndWipes(): Unit = runBlockingWithTimeout {
+    assertMidActivationUnpairWipes { info -> avdManager.startAvd(info, QuickBoot) }
+  }
+
+  private suspend fun CoroutineScope.assertMidActivationUnpairWipes(onBoot: suspend (AvdInfo) -> Unit) {
+    val activating = CompletableDeferred<Unit>()
+    val releaseBoot = CompletableDeferred<Unit>()
+    val fakeProcess = mock<Process> { on { onExit() } doReturn CompletableFuture<Process>() }
+    val mockConn =
+      mock<AvdManagerConnection> {
+        on { wipeUserData(any()) } doReturn true
+        onBlocking { startAvdProcess(anyOrNull(), any(), any(), any()) } doSuspendableAnswer
+          { inv ->
+            activating.complete(Unit)
+            releaseBoot.await()
+            onBoot(inv.getArgument(1))
+            fakeProcess
+          }
+      }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+    val (phone, glasses) = setupPairedAvds(includePhoneMac = true, startGlasses = false, fastTimeouts = true)
+
+    val activateJob = launch { runCatching { glasses.activationAction.activate() } }
+    activating.await()
+    yieldUntil { glasses.state is Disconnected && glasses.state.isTransitioning }
+
+    val unpairJob = async { glasses.unpairGlasses(null) }
+    yield()
+    releaseBoot.complete(Unit)
+    activateJob.join()
+    unpairJob.await()
+
+    yieldUntil { glasses.state is Disconnected && !glasses.state.isTransitioning }
+    verify(mockConn).wipeUserData(any())
+    assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isFalse()
+    assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isFalse()
+  }
+
+  @Test
+  fun testUnpairGlasses_cancelMidCommit_finishesCommitAndRethrowsCancellation() {
+    for (shareDispatcher in listOf(true, false)) {
+      for (wipeSucceeds in listOf(true, false)) {
+        runTest {
+          val callerDispatcher = StandardTestDispatcher(testScheduler)
+          val commitDispatcher = if (shareDispatcher) callerDispatcher else UnconfinedTestDispatcher(testScheduler)
+          val (phoneInfo, glassesInfo) = createPairedAvdFiles(temporaryDirectoryRule.newPath(), includePhoneMac = false)
+          val handleScope = backgroundScope.createChildScope()
+          val handlesFlow = MutableStateFlow<List<StudioLocalEmulatorDeviceHandle>>(emptyList())
+          val ctx = testContext(this)
+          fun wrap(info: AvdInfo) =
+            StudioLocalEmulatorDeviceHandle(
+              null,
+              LocalEmulatorDeviceHandle(ctx, NullAvdScanner(handleScope), handleScope, emptyList(), info),
+              ctx,
+              handlesFlow,
+              commitDispatcher,
+              UnconfinedTestDispatcher(testScheduler),
+            )
+          val phone = wrap(phoneInfo)
+          val glasses = wrap(glassesInfo)
+          handlesFlow.value = listOf(phone, glasses)
+
+          lateinit var callerJob: Job
+          val mockConn =
+            mock<AvdManagerConnection>().apply {
+              whenever(wipeUserData(any())).thenAnswer {
+                callerJob.cancel()
+                wipeSucceeds
+              }
+            }
+          AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+
+          var caught: Throwable? = null
+          callerJob = launch(callerDispatcher) { runCatching { glasses.unpairGlasses(null) }.onFailure { caught = it } }
+          testScheduler.advanceUntilIdle()
+          callerJob.join()
+
+          assertThat(caught).isInstanceOf(CancellationException::class.java)
+          assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isEqualTo(!wipeSucceeds)
+          assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isEqualTo(!wipeSucceeds)
+        }
+      }
+    }
+  }
+
+  @Test
+  fun testUnpairGlasses_wipeFailurePreservesStateForRetryAndRunsWipeFirst(): Unit = runBlockingWithTimeout {
+    val steps = CopyOnWriteArrayList<String>()
+    onShellCommand = { _, cmd -> if (cmd.contains(".UNPAIR")) steps.add("unpair_broadcast") }
+    var attempt = 0
+    val mockConn =
+      mock<AvdManagerConnection>().apply {
+        whenever(wipeUserData(any())).thenAnswer {
+          steps.add("wipe_${++attempt}")
+          when (attempt) {
+            1 -> throw IllegalStateException("sdk missing")
+            2 -> false
+            else -> true
+          }
+        }
+      }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+    val (phone, glasses) = setupPairedAvds(includePhoneMac = true, startGlasses = true)
+
+    assertFailsWith<DeviceActionException> { glasses.unpairGlasses(null) }
+    assertFailsWith<DeviceActionException> { glasses.unpairGlasses(null) }
+    assertThat(steps).containsExactly("wipe_1", "wipe_2").inOrder()
+    assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isTrue()
+    assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isTrue()
+
+    steps.clear()
+    glasses.unpairGlasses(null)
+    assertThat(steps).containsExactly("wipe_3", "unpair_broadcast").inOrder()
+    assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isFalse()
+    assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isFalse()
+    assertThat(tracker.events).contains(GlassesPairingEvent.EventKind.UNPAIR_SUCCESSFUL)
+  }
+
+  @Test
+  fun testUnpairGlasses_nonWritablePhoneIni_cleansGlassesIniAndThrows(): Unit = runBlockingWithTimeout {
+    val mockConn = mock<AvdManagerConnection> { on { wipeUserData(any()) } doReturn true }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+    val (phone, glasses) = setupPairedAvds(includePhoneMac = true, startGlasses = false, fastTimeouts = true)
+    val phoneIni = (phone.state.properties as LocalEmulatorProperties).avdPath.resolve("user-settings.ini").toFile()
+    phoneIni.setWritable(false)
+    try {
+      val ex = assertFailsWith<DeviceActionException> { glasses.unpairGlasses(null) }
+      assertThat(ex.message).contains(phone.state.properties.title)
+      assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isFalse()
+      assertThat(tracker.events).contains(GlassesPairingEvent.EventKind.UNPAIR_FAILED)
+    } finally {
+      phoneIni.setWritable(true)
+    }
+  }
+
+  @Test
+  fun testUnpairGlasses_nonWritableGlassesIni_cleansPhoneIniAndThrows(): Unit = runBlockingWithTimeout {
+    val mockConn = mock<AvdManagerConnection> { on { wipeUserData(any()) } doReturn true }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+    val (phone, glasses) = setupPairedAvds(includePhoneMac = true, startGlasses = false, fastTimeouts = true)
+    val glassesIni = (glasses.state.properties as LocalEmulatorProperties).avdPath.resolve("user-settings.ini").toFile()
+    glassesIni.setWritable(false)
+    try {
+      val ex = assertFailsWith<DeviceActionException> { glasses.unpairGlasses(null) }
+      assertThat(ex.message).contains(glasses.state.properties.title)
+      assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isFalse()
+      assertThat(tracker.events).contains(GlassesPairingEvent.EventKind.UNPAIR_FAILED)
+    } finally {
+      glassesIni.setWritable(true)
+    }
+  }
+
+  @Test
+  fun testUnpairGlasses_inFlightExclusion_blocksActionsAndAllowsImmediateActivateAfter(): Unit = runBlockingWithTimeout {
+    val broadcastStarted = CompletableDeferred<Unit>()
+    val releaseBroadcast = CompletableDeferred<Unit>()
+    onShellCommand = { _, cmd ->
+      if (cmd.contains(".UNPAIR")) {
+        broadcastStarted.complete(Unit)
+        releaseBroadcast.await()
+      }
+    }
+    val fakeProcess = mock<Process> { on { onExit() } doReturn CompletableFuture<Process>() }
+    val mockConn =
+      mock<AvdManagerConnection> {
+        on { wipeUserData(any()) } doReturn true
+        onBlocking { startAvdProcess(anyOrNull(), any(), any(), any()) } doSuspendableAnswer
+          { inv ->
+            avdManager.startAvd(inv.getArgument(1), QuickBoot)
+            fakeProcess
+          }
+      }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+    val (phone, glasses) = setupPairedAvds(includePhoneMac = true, startGlasses = false)
+    var wizardLaunched = false
+    glasses.wizardProvider = { _, _, _, _, _ ->
+      wizardLaunched = true
+      null
+    }
+
+    val unpairJob = launch { glasses.unpairGlasses(null) }
+    broadcastStarted.await()
+    yieldUntil { glasses.state.isTransitioning && glasses.state.status == "Unpairing..." }
+    yieldUntil { !glasses.wipeDataAction.presentation.value.enabled && !glasses.activationAction.presentation.value.enabled }
+    assertThat(glasses.isUnpairGlassesEnabled()).isFalse()
+    assertThat(glasses.isPairGlassesEnabled()).isFalse()
+    assertThat(glasses.pairGlasses(null, null)).isFalse()
+    assertThat(wizardLaunched).isFalse()
+    assertThat(glasses.isDeleteEnabled()).isFalse()
+    assertThat(glasses.isDuplicateEnabled()).isFalse()
+    assertFailsWith<DeviceActionException> { glasses.unpairGlasses(null) }
+    assertFailsWith<DeviceActionException> { glasses.activate() }
+    assertFailsWith<DeviceActionException> { glasses.wipeDataAction.wipeData() }
+    assertFailsWith<DeviceActionException> { glasses.delete(null) }
+
+    releaseBroadcast.complete(Unit)
+    unpairJob.join()
+    // Calling activate() immediately after unpairGlasses() returns must not fail on stale stateIn presentation.
+    glasses.activate(projectRule.project)
+    yieldUntil { glasses.state is DeviceState.Connected }
+    assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isFalse()
+    assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isFalse()
+    assertThat(tracker.events).contains(GlassesPairingEvent.EventKind.UNPAIR_SUCCESSFUL)
+  }
+
+  @Test
+  fun testUnpairGlasses_crossProjectStateFlowAndMidUnpairHandle_blocksDeactivateAndWipe(): Unit = runBlockingWithTimeout {
+    val probeEntered = CompletableDeferred<Unit>()
+    val releaseProbe = CompletableDeferred<Unit>()
+    onShellCommand = { _, cmd ->
+      if (cmd == "settings get secure bluetooth_address") {
+        probeEntered.complete(Unit)
+        releaseProbe.await()
+      }
+    }
+    val mockConn = mock<AvdManagerConnection> { on { wipeUserData(any()) } doReturn true }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+    val (phoneA, glassesA) = setupPairedAvds(includePhoneMac = false, startGlasses = true)
+
+    // Second independent handle simulates another open project observing the same AVD.
+    val projectBScope = session.scope.createChildScope()
+    val glassesAvdInfo = avdManager.avds.first { deviceId(it.dataFolderPath.toString()) == glassesA.id }
+    val baseGlassesB =
+      LocalEmulatorDeviceHandle(
+        context = plugin.context,
+        avdScanner = NullAvdScanner(projectBScope),
+        scope = projectBScope,
+        extensions = emptyList(),
+        initialAvdInfo = glassesAvdInfo,
+      )
+    val glassesB =
+      StudioLocalEmulatorDeviceHandle(
+        projectRule.project,
+        baseDeviceHandle = baseGlassesB,
+        context = plugin.context,
+        deviceHandleFlow = MutableStateFlow(emptyList()),
+      )
+    var consoleBKilled = false
+    val consoleB = mock<EmulatorConsole> { onBlocking { kill() } doSuspendableAnswer { consoleBKilled = true } }
+    try {
+      baseGlassesB.updateConnectedDevice(checkNotNull(glassesA.state.connectedDevice), consoleB, 5554)
+      yieldUntil { glassesB.state.isReady && glassesB.deactivationAction.presentation.value.enabled }
+
+      val unpairJob = async { glassesA.unpairGlasses(null) }
+      try {
+        probeEntered.await()
+        yieldUntil { glassesB.state.status == "Unpairing..." }
+        assertThat(glassesB.state).isInstanceOf(DeviceState.Connected::class.java)
+        assertThat(glassesB.state.isTransitioning).isTrue()
+        assertThat(glassesB.state.isReady).isFalse()
+        yieldUntil {
+          !glassesB.deactivationAction.presentation.value.enabled &&
+            !glassesB.wipeDataAction.presentation.value.enabled &&
+            !glassesB.activationAction.presentation.value.enabled
+        }
+        // Unrelated AVDs must not inherit the unpairing state; the lock service tracks devices independently.
+        assertThat(phoneA.state.status).isNotEqualTo("Unpairing...")
+        assertThat(phoneA.state.isTransitioning).isFalse()
+        val lockService = service<GlassesPairingLockService>()
+        assertThat(lockService.unpairingDevices.value).containsExactly(glassesA.id)
+        assertThat(lockService.tryStartUnpair(glassesA.id)).isFalse()
+        val unrelatedId = deviceId("unrelated-glasses")
+        assertThat(lockService.tryStartUnpair(unrelatedId)).isTrue()
+        assertThat(lockService.unpairingDevices.value).containsExactly(glassesA.id, unrelatedId)
+        lockService.finishUnpair(unrelatedId)
+        assertThat(lockService.unpairingDevices.value).containsExactly(glassesA.id)
+
+        assertThat(glassesB.isUnpairGlassesEnabled()).isFalse()
+        assertThat(glassesB.isPairGlassesEnabled()).isFalse()
+        assertThat(glassesB.isDeleteEnabled()).isFalse()
+        assertThat(glassesB.isDuplicateEnabled()).isFalse()
+        assertFailsWith<DeviceActionException> { glassesB.deactivationAction.deactivate() }
+        assertFailsWith<DeviceActionException> { glassesB.wipeDataAction.wipeData() }
+        assertFailsWith<DeviceActionException> { glassesB.activate() }
+        // Project B's blocked deactivate() must not invoke emulator shutdown while Project A is still probing it.
+        assertThat(consoleBKilled).isFalse()
+        verify(mockConn, never()).stopAvd(any(), any())
+        assertThat(glassesA.state).isInstanceOf(DeviceState.Connected::class.java)
+
+        // Handles created mid-unpair (e.g. a newly opened project) must initialize as unpairing
+        // with disabled actions even before their stateIn coroutines run, whether Disconnected or Connected.
+        val pausedDispatcher = StandardTestDispatcher()
+        val pausedScope = CoroutineScope(Job() + pausedDispatcher)
+        try {
+          val glassesCDisconnected =
+            StudioLocalEmulatorDeviceHandle(
+              projectRule.project,
+              baseDeviceHandle =
+                LocalEmulatorDeviceHandle(
+                  context = plugin.context,
+                  avdScanner = NullAvdScanner(pausedScope),
+                  scope = pausedScope,
+                  extensions = emptyList(),
+                  initialAvdInfo = glassesAvdInfo,
+                ),
+              context = plugin.context,
+              deviceHandleFlow = MutableStateFlow(emptyList()),
+            )
+          assertThat(glassesCDisconnected.state).isInstanceOf(Disconnected::class.java)
+          assertThat(glassesCDisconnected.state.isTransitioning).isTrue()
+          assertThat(glassesCDisconnected.state.status).isEqualTo("Unpairing...")
+          assertThat(glassesCDisconnected.deactivationAction.presentation.value.enabled).isFalse()
+          assertThat(glassesCDisconnected.wipeDataAction.presentation.value.enabled).isFalse()
+          assertThat(glassesCDisconnected.activationAction.presentation.value.enabled).isFalse()
+          assertThat(glassesCDisconnected.coldBootAction.presentation.value.enabled).isFalse()
+          assertThat(glassesCDisconnected.bootSnapshotAction.presentation.value.enabled).isFalse()
+
+          val connectedBaseState = baseGlassesB.state
+          assertThat(connectedBaseState).isInstanceOf(DeviceState.Connected::class.java)
+          assertThat(connectedBaseState.isTransitioning).isFalse()
+          val baseConnectedC =
+            mock<LocalEmulatorDeviceHandle> {
+              on { id } doReturn glassesA.id
+              on { scope } doReturn pausedScope
+              on { avdInfo } doReturn glassesAvdInfo
+              on { stateFlow } doReturn MutableStateFlow(connectedBaseState)
+              on { state } doReturn connectedBaseState
+            }
+          val glassesCConnected =
+            StudioLocalEmulatorDeviceHandle(
+              projectRule.project,
+              baseDeviceHandle = baseConnectedC,
+              context = plugin.context,
+              deviceHandleFlow = MutableStateFlow(emptyList()),
+            )
+          assertThat(glassesCConnected.state).isInstanceOf(DeviceState.Connected::class.java)
+          assertThat(glassesCConnected.state.isTransitioning).isTrue()
+          assertThat(glassesCConnected.state.isReady).isFalse()
+          assertThat(glassesCConnected.state.status).isEqualTo("Unpairing...")
+          assertThat(glassesCConnected.deactivationAction.presentation.value.enabled).isFalse()
+          assertThat(glassesCConnected.wipeDataAction.presentation.value.enabled).isFalse()
+          assertThat(glassesCConnected.activationAction.presentation.value.enabled).isFalse()
+        } finally {
+          pausedScope.cancel()
+          pausedDispatcher.scheduler.advanceUntilIdle()
+        }
+
+        releaseProbe.complete(Unit)
+        unpairJob.await()
+      } finally {
+        unpairJob.cancel()
+        releaseProbe.complete(Unit)
+      }
+
+      yieldUntil {
+        glassesB.state is Disconnected &&
+          !glassesB.state.isTransitioning &&
+          glassesB.activationAction.presentation.value.enabled &&
+          glassesB.wipeDataAction.presentation.value.enabled
+      }
+      assertThat(service<GlassesPairingLockService>().unpairingDevices.value).isEmpty()
+    } finally {
+      projectBScope.cancel()
+    }
+  }
+
+  @Test
+  fun testActivate_usesCurrentStatePropertiesWhenStateFlowIsStale(): Unit = runBlockingWithTimeout {
+    val (phoneInfo, glassesInfo) = createPairedAvdFiles(avdManager.avdRoot, includePhoneMac = false)
+    val unpairedGlassesInfo = makeAvdInfo(avdManager.avdRoot, 2, tag = SystemImageTags.AI_GLASSES_TAG)
+    val phoneScope = session.scope.createChildScope()
+    val pausedDispatcher = StandardTestDispatcher()
+    val pausedScope = CoroutineScope(Job() + pausedDispatcher)
+    val handlesFlow = MutableStateFlow<List<StudioLocalEmulatorDeviceHandle>>(emptyList())
+    val basePhone = LocalEmulatorDeviceHandle(plugin.context, NullAvdScanner(phoneScope), phoneScope, emptyList(), phoneInfo)
+    val phone =
+      StudioLocalEmulatorDeviceHandle(
+        project = null,
+        baseDeviceHandle = basePhone,
+        context = plugin.context,
+        deviceHandleFlow = handlesFlow,
+        edtDispatcher = Dispatchers.Unconfined,
+      )
+
+    avdManager.startAvd(unpairedGlassesInfo, QuickBoot)
+    val connectedDevice = adbSession.connectedDevicesTracker.connectedDevices.first { it.isNotEmpty() }.first()
+    session.deviceServices.configureShellCommand(
+      DeviceSelector.fromSerialNumber(connectedDevice.serialNumber),
+      "dumpsys bluetooth_manager | grep 'Bonded devices:'",
+      "Bonded devices: 0\n",
+    )
+
+    val pairedGlassesProps = plugin.context.disconnectedDeviceProperties(glassesInfo)
+    val unpairedGlassesProps = plugin.context.disconnectedDeviceProperties(unpairedGlassesInfo)
+    val baseGlassesStateFlow = MutableStateFlow<DeviceState>(Disconnected(pairedGlassesProps))
+    var currentAvdInfo = glassesInfo
+    val baseGlasses =
+      mock<LocalEmulatorDeviceHandle> {
+        on { id } doReturn deviceId(glassesInfo.dataFolderPath.toString())
+        on { scope } doReturn pausedScope
+        on { stateFlow } doReturn baseGlassesStateFlow
+        onBlocking { activate(any()) } doSuspendableAnswer
+          { inv ->
+            inv.getArgument<suspend () -> Unit>(0)()
+            baseGlassesStateFlow.value =
+              DeviceState.Connected(
+                unpairedGlassesProps,
+                isTransitioning = false,
+                isReady = true,
+                status = "Connected",
+                connectedDevice = connectedDevice,
+              )
+          }
+      }
+    whenever(baseGlasses.avdInfo).thenAnswer { currentAvdInfo }
+    whenever(baseGlasses.state).thenAnswer { baseGlassesStateFlow.value }
+
+    val glasses =
+      StudioLocalEmulatorDeviceHandle(
+        project = null,
+        baseDeviceHandle = baseGlasses,
+        context = plugin.context,
+        deviceHandleFlow = handlesFlow,
+        edtDispatcher = Dispatchers.Unconfined,
+      )
+    handlesFlow.value = listOf(phone, glasses)
+    assertThat(glasses.state.properties.pairedPhoneId).isEqualTo(phone.id)
+    assertThat(phone.activationAction.presentation.value.enabled).isTrue()
+
+    val launchedAvdPaths = CopyOnWriteArrayList<Path>()
+    val wizardLaunched = CompletableDeferred<Unit>()
+    val fakeProcess = mock<Process> { on { onExit() } doReturn CompletableFuture<Process>() }
+    val mockConn =
+      mock<AvdManagerConnection> {
+        onBlocking { startAvdProcess(anyOrNull(), any(), any(), any()) } doSuspendableAnswer
+          { inv ->
+            launchedAvdPaths.add(inv.getArgument<AvdInfo>(1).dataFolderPath)
+            fakeProcess
+          }
+      }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+    glasses.wizardProvider = { _, _, _, _, _ ->
+      wizardLaunched.complete(Unit)
+      null
+    }
+    val prevDialog = TestDialogManager.setTestDialog(TestDialog { Messages.OK })
+
+    try {
+      // Advance baseDeviceHandle.state to unpaired without pumping pausedDispatcher so glasses.stateFlow stays stale.
+      currentAvdInfo = unpairedGlassesInfo
+      baseGlassesStateFlow.value = Disconnected(unpairedGlassesProps)
+      assertThat(baseGlasses.state.properties.pairedPhoneId).isNull()
+      assertThat(glasses.state.properties.pairedPhoneId).isEqualTo(phone.id)
+
+      glasses.activate(project = null)
+
+      // glasses.stateFlow is still stale after activate() returns, proving both the companion-launch check
+      // and the post-activate auto-pairing check read currentState.properties rather than state.properties.
+      assertThat(glasses.state.properties.pairedPhoneId).isEqualTo(phone.id)
+      assertThat(launchedAvdPaths).containsExactly(unpairedGlassesInfo.dataFolderPath)
+
+      // Pumping pausedDispatcher lets glasses.stateFlow reach Connected(isReady=true) and run the scheduled auto-pairing check.
+      yieldUntil {
+        pausedDispatcher.scheduler.runCurrent()
+        wizardLaunched.isCompleted
+      }
+      assertThat(launchedAvdPaths).containsExactly(unpairedGlassesInfo.dataFolderPath)
+    } finally {
+      phoneScope.cancel()
+      pausedScope.cancel()
+      pausedDispatcher.scheduler.advanceUntilIdle()
+      TestDialogManager.setTestDialog(prevDialog)
+    }
+  }
+
+  @Test
+  fun testUnpairGlasses_foreignCancellationDuringMacProbe_proceedsToWipe(): Unit = runBlockingWithTimeout {
+    onShellCommand = { _, cmd ->
+      if (cmd == "settings get secure bluetooth_address") throw CancellationException("glasses closed")
+    }
+    val mockConn = mock<AvdManagerConnection> { on { wipeUserData(any()) } doReturn true }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+    val (phone, glasses) = setupPairedAvds(includePhoneMac = false, startGlasses = true, fastTimeouts = true)
+
+    val warnings = assertNoControlFlowWarnThrowables { glasses.unpairGlasses(null) }
+    assertThat(warnings.any { it.contains("Failed to read Bluetooth address") && it.contains("glasses closed") }).isTrue()
+    assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isFalse()
+    assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isFalse()
+    assertThat(tracker.events).contains(GlassesPairingEvent.EventKind.UNPAIR_SUCCESSFUL)
+  }
+
+  @Test
+  fun testUnpairGlasses_hungUnpairBroadcastWithTeardownCancellation_timesOutAndCleansIni(): Unit = runBlockingWithTimeout {
+    onShellCommand = { _, cmd ->
+      if (cmd.contains(".UNPAIR")) {
+        try {
+          awaitCancellation()
+        } catch (_: CancellationException) {
+          throw CancellationException("phone closed during timeout")
+        }
+      }
+    }
+    val mockConn = mock<AvdManagerConnection> { on { wipeUserData(any()) } doReturn true }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+    val (phone, glasses) = setupPairedAvds(includePhoneMac = true, startGlasses = false, fastTimeouts = true)
+
+    assertNoControlFlowWarnThrowables { glasses.unpairGlasses(null) }
+    assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isFalse()
+    assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isFalse()
+    assertThat(tracker.events).contains(GlassesPairingEvent.EventKind.UNPAIR_SUCCESSFUL)
+  }
+
+  @Test
+  fun testUnpairGlasses_unpairingStateSkipsReconciliation(): Unit = runBlockingWithTimeout {
+    val probeEntered = CompletableDeferred<Unit>()
+    val releaseProbe = CompletableDeferred<Unit>()
+    onShellCommand = { _, cmd ->
+      if (cmd == "settings get secure bluetooth_address") {
+        probeEntered.complete(Unit)
+        releaseProbe.await()
+      }
+    }
+    val mockConn = mock<AvdManagerConnection> { on { wipeUserData(any()) } doReturn false }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+    val (phone, glasses) = setupPairedAvds(includePhoneMac = false, startGlasses = true)
+    assertThat(glasses.state.isReady).isTrue()
+
+    val proberCalls = AtomicInteger(0)
+    val stateManagerScope = CoroutineScope(Dispatchers.IO)
+    val stateManager =
+      GlassesPairingStateManager(
+        project = projectRule.project,
+        scope = stateManagerScope,
+        ioDispatcher = Dispatchers.IO,
+        adbProber =
+          object : AdbProber {
+            override suspend fun getBluetoothAddress(glasses: DeviceHandle): String? {
+              proberCalls.incrementAndGet()
+              return null
+            }
+
+            override suspend fun checkBondState(phone: DeviceHandle, mac: String): DeviceTrulyBonded {
+              proberCalls.incrementAndGet()
+              return DeviceTrulyBonded.NOT_TRULY_BONDED
+            }
+
+            override suspend fun getPairedDeviceCount(device: DeviceHandle): Int {
+              proberCalls.incrementAndGet()
+              return 0
+            }
+          },
+      )
+
+    val unpairResult = async { runCatching { glasses.unpairGlasses(null) } }
+    try {
+      probeEntered.await()
+      yieldUntil { glasses.state.status == "Unpairing..." }
+
+      // Connected glasses during unpair report isReady = false and isTransitioning = true so reconciliation skips probes.
+      assertThat(glasses.state).isInstanceOf(DeviceState.Connected::class.java)
+      assertThat(glasses.state.isTransitioning).isTrue()
+      assertThat(glasses.state.isReady).isFalse()
+      assertThat(stateManager.reconcileState()).isFalse()
+      assertThat(proberCalls.get()).isEqualTo(0)
+
+      releaseProbe.complete(Unit)
+      assertThat(unpairResult.await().exceptionOrNull()).isInstanceOf(DeviceActionException::class.java)
+      // Wipe failed, so host pairing records stay intact for retry.
+      assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isTrue()
+      assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isTrue()
+    } finally {
+      unpairResult.cancel()
+      releaseProbe.complete(Unit)
+      stateManagerScope.cancel()
+    }
+  }
+
+  @Test
+  fun testCompanionPhoneWipeAndDelete_skipsActivelyUnpairingGlasses(): Unit = runBlockingWithTimeout {
+    val avdRoot = avdManager.avdRoot
+    fun createTriple(baseIndex: Int): Triple<AvdInfo, AvdInfo, AvdInfo> {
+      val phoneId = deviceId(avdRoot.resolve("fake_avd_$baseIndex.avd").toString()).toString()
+      val unpairingId = deviceId(avdRoot.resolve("fake_avd_${baseIndex + 1}.avd").toString()).toString()
+      val idleId = deviceId(avdRoot.resolve("fake_avd_${baseIndex + 2}.avd").toString()).toString()
+      val phoneInfo =
+        makeAvdInfo(
+          avdRoot,
+          baseIndex,
+          tag = SystemImageTags.AI_GLASSES_COMPATIBLE_TAG,
+          userSettings =
+            mapOf(
+              "${UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX}1" to unpairingId,
+              "${UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX}2" to idleId,
+            ),
+        )
+      val unpairingInfo =
+        makeAvdInfo(
+          avdRoot,
+          baseIndex + 1,
+          tag = SystemImageTags.AI_GLASSES_TAG,
+          userSettings = mapOf("${UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX}1" to phoneId),
+        )
+      val idleInfo =
+        makeAvdInfo(
+          avdRoot,
+          baseIndex + 2,
+          tag = SystemImageTags.AI_GLASSES_TAG,
+          userSettings = mapOf("${UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX}1" to phoneId),
+        )
+      writeAndCreateAvds(avdManager, phoneInfo, unpairingInfo, idleInfo)
+      return Triple(phoneInfo, unpairingInfo, idleInfo)
+    }
+
+    val (wipePhoneInfo, wipeUnpairingInfo, wipeIdleInfo) = createTriple(1)
+    val (deletePhoneInfo, deleteUnpairingInfo, deleteIdleInfo) = createTriple(4)
+    avdManager.startAvd(wipeUnpairingInfo, QuickBoot)
+
+    val probeEntered = CompletableDeferred<Unit>()
+    val releaseProbe = CompletableDeferred<Unit>()
+    onShellCommand = { _, cmd ->
+      if (cmd == "settings get secure bluetooth_address") {
+        probeEntered.complete(Unit)
+        releaseProbe.await()
+      }
+    }
+    val mockConn =
+      mock<AvdManagerConnection>().apply {
+        whenever(wipeUserData(any())).thenAnswer { inv -> inv.getArgument<AvdInfo>(0).dataFolderPath != wipeUnpairingInfo.dataFolderPath }
+        whenever(deleteAvd(any())).thenReturn(true)
+      }
+    AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+
+    plugin.refreshDevices()
+    yieldUntil {
+      plugin.devices.value.size == 6 &&
+        plugin.devices.value.first { it.id == deviceId(wipeUnpairingInfo.dataFolderPath.toString()) }.state.isReady
+    }
+    fun handleFor(info: AvdInfo) = plugin.devices.value.first { it.id == deviceId(info.dataFolderPath.toString()) }
+    val wipePhone = handleFor(wipePhoneInfo)
+    val wipeUnpairing = handleFor(wipeUnpairingInfo)
+    val wipeIdle = handleFor(wipeIdleInfo)
+    val deletePhone = handleFor(deletePhoneInfo)
+    val deleteUnpairing = handleFor(deleteUnpairingInfo)
+    val deleteIdle = handleFor(deleteIdleInfo)
+    session.deviceServices.configureShellCommand(wipeUnpairing.selector(), "settings get secure bluetooth_address", "AA:BB:CC:DD:EE:FF\n")
+
+    // 1. Companion phone wipe during an active unpairGlasses() clears idle glasses and phone INI,
+    //    while leaving the unpairing glasses' pairing record intact if its wipe fails.
+    val unpairResult = async { runCatching { wipeUnpairing.unpairGlasses(null) } }
+    try {
+      probeEntered.await()
+      yieldUntil { wipeUnpairing.state.status == "Unpairing..." }
+
+      wipePhone.wipeDataAction.wipeData()
+      assertThat(hasIniKey(wipePhone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isFalse()
+      assertThat(hasIniKey(wipeIdle, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isFalse()
+      assertThat(hasIniKey(wipeUnpairing, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isTrue()
+
+      releaseProbe.complete(Unit)
+      assertThat(unpairResult.await().exceptionOrNull()).isInstanceOf(DeviceActionException::class.java)
+      assertThat(hasIniKey(wipeUnpairing, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isTrue()
+    } finally {
+      unpairResult.cancel()
+      releaseProbe.complete(Unit)
+    }
+
+    // 2. Companion phone delete on a fresh paired phone clears idle glasses while skipping glasses
+    //    marked unpairing in the application-scoped lock service (e.g. from another project).
+    val lockService = service<GlassesPairingLockService>()
+    assertThat(lockService.tryStartUnpair(deleteUnpairing.id)).isTrue()
+    try {
+      deletePhone.delete(null)
+      assertThat(hasIniKey(deleteIdle, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isFalse()
+      assertThat(hasIniKey(deleteUnpairing, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isTrue()
+    } finally {
+      lockService.finishUnpair(deleteUnpairing.id)
+    }
+  }
+
+  @Test
+  fun testPhoneInitiatedPairGlasses_skipsWritesWhenGlassesOrPhoneIsUnpairing(): Unit = runBlockingWithTimeout {
+    val avdRoot = avdManager.avdRoot
+    val phoneInfo = makeAvdInfo(avdRoot, 1, tag = SystemImageTags.AI_GLASSES_COMPATIBLE_TAG)
+    val glassesInfo = makeAvdInfo(avdRoot, 2, tag = SystemImageTags.AI_GLASSES_TAG)
+    writeAndCreateAvds(avdManager, phoneInfo, glassesInfo)
+
+    plugin.refreshDevices()
+    yieldUntil { plugin.devices.value.size == 2 }
+    val phone = plugin.devices.value.first { it.state.properties.deviceType == DeviceType.HANDHELD }
+    val glasses = plugin.devices.value.first { it.state.properties.deviceType == DeviceType.AI_GLASSES }
+    val lockService = service<GlassesPairingLockService>()
+
+    // 1. Pairing initiated from the phone must not persist settings if the selected glasses is already unpairing.
+    phone.wizardProvider = { _, _, _, _, _ -> GlassesPairingResult(glasses, phone, "AA:BB:CC:DD:EE:FF") }
+    assertThat(lockService.tryStartUnpair(glasses.id)).isTrue()
+    try {
+      assertThat(phone.pairGlasses(null, projectRule.project)).isFalse()
+      assertThat(lockService.isWizardOpen.value).isFalse()
+      assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isFalse()
+      assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isFalse()
+    } finally {
+      lockService.finishUnpair(glasses.id)
+    }
+
+    // 2. Skip persistence if the selected glasses enters unpairing while the phone-initiated wizard is open.
+    phone.wizardProvider = { _, _, _, _, _ ->
+      assertThat(lockService.tryStartUnpair(glasses.id)).isTrue()
+      GlassesPairingResult(glasses, phone, "AA:BB:CC:DD:EE:FF")
+    }
+    try {
+      assertThat(phone.pairGlasses(null, projectRule.project)).isFalse()
+      assertThat(lockService.isWizardOpen.value).isFalse()
+      assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isFalse()
+      assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isFalse()
+    } finally {
+      lockService.finishUnpair(glasses.id)
+    }
+
+    // 3. Also skip persistence if the phone itself enters unpairing while the wizard is open.
+    phone.wizardProvider = { _, _, _, _, _ ->
+      assertThat(lockService.tryStartUnpair(phone.id)).isTrue()
+      GlassesPairingResult(glasses, phone, "AA:BB:CC:DD:EE:FF")
+    }
+    try {
+      assertThat(phone.pairGlasses(null, projectRule.project)).isFalse()
+      assertThat(lockService.isWizardOpen.value).isFalse()
+      assertThat(hasIniKey(phone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isFalse()
+      assertThat(hasIniKey(glasses, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isFalse()
+    } finally {
+      lockService.finishUnpair(phone.id)
+    }
+  }
+
+  private fun hasIniKey(handle: StudioLocalEmulatorDeviceHandle, prefix: String): Boolean {
+    val settingsFile = (handle.state.properties as LocalEmulatorProperties).avdPath.resolve("user-settings.ini")
+    return Files.exists(settingsFile) && Files.readAllLines(settingsFile).any { it.startsWith(prefix) }
+  }
+
+  private fun writeAndCreateAvds(mgr: FakeAvdManager, vararg infos: AvdInfo) {
+    for (info in infos) {
+      Files.createDirectories(info.dataFolderPath)
+      Files.write(info.dataFolderPath.resolve("user-settings.ini"), info.userSettings.map { "${it.key}=${it.value}" })
+      mgr.createAvd(info)
+    }
+  }
+
+  private fun createPairedAvdFiles(avdRoot: Path, includePhoneMac: Boolean): Pair<AvdInfo, AvdInfo> {
+    val glassesIdStr = deviceId(avdRoot.resolve("fake_avd_2.avd").toString()).toString()
+    val phoneSettings = buildMap {
+      put("${UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX}1", glassesIdStr)
+      if (includePhoneMac) put("${UserSettingsKey.PAIRED_GLASSES_AVD_MAC_PREFIX}1", "AA:BB:CC:DD:EE:FF")
+    }
+    val phoneInfo = makeAvdInfo(avdRoot, 1, tag = SystemImageTags.AI_GLASSES_COMPATIBLE_TAG, userSettings = phoneSettings)
+    val glassesInfo =
+      makeAvdInfo(
+        avdRoot,
+        2,
+        tag = SystemImageTags.AI_GLASSES_TAG,
+        userSettings = mapOf("${UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX}1" to deviceId(phoneInfo.dataFolderPath.toString()).toString()),
+      )
+    for (info in listOf(phoneInfo, glassesInfo)) {
+      Files.createDirectories(info.dataFolderPath)
+      Files.write(info.dataFolderPath.resolve("user-settings.ini"), info.userSettings.map { "${it.key}=${it.value}" })
+    }
+    return phoneInfo to glassesInfo
+  }
+
+  private suspend fun setupPairedAvds(
+    includePhoneMac: Boolean,
+    startGlasses: Boolean,
+    fastTimeouts: Boolean = false,
+  ): Pair<StudioLocalEmulatorDeviceHandle, StudioLocalEmulatorDeviceHandle> {
+    val (phoneInfo, glassesInfo) = createPairedAvdFiles(avdManager.avdRoot, includePhoneMac)
+    writeAndCreateAvds(avdManager, phoneInfo, glassesInfo)
+    avdManager.startAvd(phoneInfo, QuickBoot)
+    if (startGlasses) avdManager.startAvd(glassesInfo, QuickBoot)
+    plugin.refreshDevices()
+    yieldUntil {
+      plugin.devices.value.size == 2 &&
+        plugin.devices.value.first { it.state.properties.deviceType == DeviceType.HANDHELD }.state.isReady &&
+        (!startGlasses || plugin.devices.value.first { it.state.properties.deviceType == DeviceType.AI_GLASSES }.state.isReady)
+    }
+    val phone = plugin.devices.value.first { it.state.properties.deviceType == DeviceType.HANDHELD }
+    val glasses = plugin.devices.value.first { it.state.properties.deviceType == DeviceType.AI_GLASSES }
+    if (fastTimeouts) {
+      glasses.setUnpairTimeoutsForTest(bondProbeTimeout = 50.milliseconds, phoneUnpairTimeout = 50.milliseconds)
+    }
+    val unpairCmd =
+      """am broadcast -a com.google.android.glasses.companion.UNPAIR --es address "AA:BB:CC:DD:EE:FF" -p com.google.android.glasses.companion"""
+    session.deviceServices.configureShellCommand(phone.selector(), unpairCmd, "")
+    if (startGlasses) {
+      session.deviceServices.configureShellCommand(glasses.selector(), "settings get secure bluetooth_address", "AA:BB:CC:DD:EE:FF\n")
+    }
+    return phone to glasses
+  }
+
+  private fun DeviceHandle.selector(): DeviceSelector = DeviceSelector.fromSerialNumber(checkNotNull(state.connectedDevice).serialNumber)
+
+  private inline fun assertNoControlFlowWarnThrowables(block: () -> Any?): List<String> {
+    val warnings = CopyOnWriteArrayList<String>()
+    val controlFlowWarnings = CopyOnWriteArrayList<Pair<String, Throwable>>()
+    val processor =
+      object : LoggedErrorProcessor() {
+        override fun processWarn(category: String, message: String, t: Throwable?): Boolean {
+          if (category.removePrefix("#").startsWith("com.android.tools.idea.avd.")) {
+            warnings.add(message)
+            if (t is CancellationException || t is ControlFlowException) {
+              controlFlowWarnings.add(message to t)
+            }
+          }
+          return super.processWarn(category, message, t)
+        }
+      }
+    val outcome = LoggedErrorProcessor.executeWith(processor).use { runCatching { block() } }
+    assertWithMessage("Unexpected control-flow throwable passed to logger.warn").that(controlFlowWarnings).isEmpty()
+    outcome.getOrThrow()
+    return warnings
+  }
+}
+
+private class SuspendingAdbSession(
+  private val delegate: FakeAdbSession,
+  private val onShellCommand: suspend (DeviceSelector, String) -> Unit,
+) : AdbSession by delegate {
+  override val cache: CoroutineScopeCache = CoroutineScopeCache.create(delegate.scope, "suspending-session")
+  override val deviceServices: AdbDeviceServices =
+    object : AdbDeviceServices by delegate.deviceServices {
+      override val session: AdbSession
+        get() = this@SuspendingAdbSession
+
+      override fun <T> shellV2(
+        device: DeviceSelector,
+        command: String,
+        s: ShellV2Collector<T>,
+        o: ShellOptions?,
+        i: AdbInputChannel?,
+        w: Flow<ShellWindowSize>?,
+        t: JavaDuration,
+        b: Int,
+      ): Flow<T> = flow {
+        onShellCommand(device, command)
+        emitAll(delegate.deviceServices.shellV2(device, command, s, o, i, w, t, b))
+      }
+    }
+
+  override fun close() = cache.close()
+}
+
+private class UnpairUsageTracker : UsageTrackerWriter() {
+  val events = CopyOnWriteArrayList<GlassesPairingEvent.EventKind>()
+
+  override fun logDetails(logEvent: ClientAnalytics.LogEvent.Builder) {}
+
+  override fun processEvent(studioEvent: AndroidStudioEvent.Builder): Builder {
+    if (studioEvent.kind == AndroidStudioEvent.EventKind.GLASSES_PAIRING_EVENT) events.add(studioEvent.glassesPairingEvent.kind)
+    return studioEvent
+  }
+
+  override fun close() {}
+
+  override fun flush() {}
 }
 
 private class NullAvdScanner(coroutineScope: CoroutineScope) : AbstractAvdScanner(coroutineScope) {

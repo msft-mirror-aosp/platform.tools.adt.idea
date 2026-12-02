@@ -41,6 +41,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -63,7 +64,7 @@ class GlassesPairingStateManagerTest {
     if (lockService.discoveryLock.isLocked) {
       lockService.discoveryLock.unlock()
     }
-    lockService.setWizardOpen(false)
+    lockService.resetForTesting()
   }
 
   @Test
@@ -1164,5 +1165,226 @@ class GlassesPairingStateManagerTest {
     verify(glassesHandle).updatePairedPhone(null)
 
     scope.cancel()
+  }
+
+  private fun mockGlassesProperties(pairedPhoneId: DeviceId? = null): DeviceProperties = DeviceProperties.buildForTest {
+    icon = EmptyIcon.DEFAULT
+    manufacturer = "Google"
+    model = "Audio glasses"
+    deviceType = DeviceType.AI_GLASSES
+    androidVersion = AndroidVersion(36, 1)
+    this.pairedPhoneId = pairedPhoneId
+  }
+
+  private fun mockPhoneState(pairedGlasses: List<PairedGlassesInfo>): DeviceState =
+    DeviceState.Connected(
+      properties =
+        DeviceProperties.buildForTest {
+          icon = EmptyIcon.DEFAULT
+          manufacturer = "Google"
+          model = "Pixel 9"
+          deviceType = DeviceType.HANDHELD
+          androidVersion = AndroidVersion(36, 1)
+          pairedGlassesInfos = pairedGlasses
+        },
+      isTransitioning = false,
+      isReady = true,
+      status = "Connected",
+      connectedDevice = mock(),
+    )
+
+  private fun setupMockPairHandles(
+    glassesId: DeviceId = DeviceId("Fake", false, "glasses1"),
+    phoneId: DeviceId = DeviceId("Fake", false, "phone1"),
+    glassesState: DeviceState =
+      DeviceState.Connected(
+        mockGlassesProperties(phoneId),
+        isTransitioning = false,
+        isReady = true,
+        status = "Connected",
+        connectedDevice = mock(),
+      ),
+    phonePairedGlasses: List<PairedGlassesInfo> = listOf(PairedGlassesInfo(glassesId, "00:11:22:33:44:55")),
+  ): Pair<StudioLocalEmulatorDeviceHandle, StudioLocalEmulatorDeviceHandle> {
+    val mockService: DeviceProvisionerService = mock()
+    val mockProvisioner: DeviceProvisioner = mock()
+    whenever(mockService.deviceProvisioner).thenReturn(mockProvisioner)
+    projectRule.project.replaceService(DeviceProvisionerService::class.java, mockService, projectRule.project)
+
+    val glassesHandle = mock<StudioLocalEmulatorDeviceHandle>()
+    whenever(glassesHandle.id).thenReturn(glassesId)
+    whenever(glassesHandle.state).thenReturn(glassesState)
+
+    val phoneHandle = mock<StudioLocalEmulatorDeviceHandle>()
+    whenever(phoneHandle.id).thenReturn(phoneId)
+    whenever(phoneHandle.state).thenReturn(mockPhoneState(phonePairedGlasses))
+
+    whenever(mockProvisioner.devices).thenReturn(MutableStateFlow(listOf(glassesHandle, phoneHandle)))
+    return glassesHandle to phoneHandle
+  }
+
+  @Test
+  fun testReconcileStateSkipsPhase3aWhenGlassesTransitioningOrUnpairing() = runTest {
+    val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+    val scope = CoroutineScope(testDispatcher)
+    val glassesId = DeviceId("Fake", false, "glasses1")
+    val phoneId = DeviceId("Fake", false, "phone1")
+    val glassesProps = mockGlassesProperties(phoneId)
+    val (glassesHandle, phoneHandle) = setupMockPairHandles(glassesId, phoneId)
+    var checkBondCalls = 0
+    val stateManager =
+      GlassesPairingStateManager(
+        project = projectRule.project,
+        scope = scope,
+        ioDispatcher = testDispatcher,
+        adbProber =
+          object : AdbProber {
+            override suspend fun getBluetoothAddress(glasses: DeviceHandle): String? = null
+
+            override suspend fun checkBondState(phone: DeviceHandle, mac: String): DeviceTrulyBonded {
+              checkBondCalls++
+              return DeviceTrulyBonded.NOT_TRULY_BONDED
+            }
+          },
+      )
+    val lockService = service<GlassesPairingLockService>()
+    try {
+      // Connected transitioning, disconnected transitioning, and cross-project unpairing lock all skip Phase 3a.
+      whenever(glassesHandle.state)
+        .thenReturn(
+          DeviceState.Connected(glassesProps, isTransitioning = true, isReady = false, status = "Unpairing...", connectedDevice = mock())
+        )
+      assertFalse(stateManager.reconcileState())
+
+      whenever(glassesHandle.state)
+        .thenReturn(
+          DeviceState.Disconnected(glassesProps, isTransitioning = true, status = "Unpairing...", reservation = null, error = null)
+        )
+      assertFalse(stateManager.reconcileState())
+
+      whenever(glassesHandle.state)
+        .thenReturn(DeviceState.Disconnected(glassesProps, isTransitioning = false, status = "Offline", reservation = null, error = null))
+      assertTrue(lockService.tryStartUnpair(glassesId))
+      assertFalse(stateManager.reconcileState())
+      assertEquals(0, checkBondCalls)
+      verify(phoneHandle, never()).removePairedGlasses(any())
+
+      // Once unpairing finishes, offline non-transitioning glasses prune broken bonds normally.
+      lockService.finishUnpair(glassesId)
+      assertTrue(stateManager.reconcileState())
+      assertEquals(1, checkBondCalls)
+      verify(phoneHandle).removePairedGlasses(glassesId)
+      verify(glassesHandle).updatePairedPhone(null)
+    } finally {
+      lockService.resetForTesting()
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun testReconcileStateAbortsMutationsWhenGlassesStartUnpairingMidProbe() = runTest {
+    val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+    val scope = CoroutineScope(testDispatcher)
+    val glassesId = DeviceId("Fake", false, "glasses1")
+    val phoneId = DeviceId("Fake", false, "phone1")
+    val glassesProps = mockGlassesProperties(phoneId)
+    val offlineGlasses =
+      DeviceState.Disconnected(glassesProps, isTransitioning = false, status = "Offline", reservation = null, error = null)
+    val readyGlasses =
+      DeviceState.Connected(glassesProps, isTransitioning = false, isReady = true, status = "Connected", connectedDevice = mock())
+    val unpairingGlasses =
+      DeviceState.Disconnected(glassesProps, isTransitioning = true, status = "Unpairing...", reservation = null, error = null)
+    val (glassesHandle, phoneHandle) = setupMockPairHandles(glassesId, phoneId, glassesState = offlineGlasses)
+    val lockService = service<GlassesPairingLockService>()
+    try {
+      // 1. Mid-probe transition during Phase 3a checkBondState skips pruning.
+      val midCheckBond =
+        GlassesPairingStateManager(
+          projectRule.project,
+          scope,
+          testDispatcher,
+          adbProber =
+            object : AdbProber {
+              override suspend fun getBluetoothAddress(glasses: DeviceHandle): String? = null
+
+              override suspend fun checkBondState(phone: DeviceHandle, mac: String): DeviceTrulyBonded {
+                whenever(glassesHandle.state).thenReturn(unpairingGlasses)
+                return DeviceTrulyBonded.NOT_TRULY_BONDED
+              }
+            },
+        )
+      assertFalse(midCheckBond.reconcileState())
+      verify(phoneHandle, never()).removePairedGlasses(any())
+
+      // 2. Mid-probe transition during Phase 3a getPairedDeviceCount == 0 skips pruning.
+      whenever(glassesHandle.state).thenReturn(readyGlasses)
+      val midBondCount =
+        GlassesPairingStateManager(
+          projectRule.project,
+          scope,
+          testDispatcher,
+          adbProber =
+            object : AdbProber {
+              override suspend fun getBluetoothAddress(glasses: DeviceHandle): String? = null
+
+              override suspend fun checkBondState(phone: DeviceHandle, mac: String): DeviceTrulyBonded = DeviceTrulyBonded.UNKNOWN
+
+              override suspend fun getPairedDeviceCount(device: DeviceHandle): Int {
+                whenever(glassesHandle.state).thenReturn(unpairingGlasses)
+                return 0
+              }
+            },
+        )
+      assertFalse(midBondCount.reconcileState())
+      verify(phoneHandle, never()).removePairedGlasses(any())
+
+      // 3. Mid-probe transition during Phase 2 orphan auto-import skips writing both handles.
+      whenever(phoneHandle.state).thenReturn(mockPhoneState(emptyList()))
+      whenever(glassesHandle.state).thenReturn(readyGlasses)
+      val midAutoImport =
+        GlassesPairingStateManager(
+          projectRule.project,
+          scope,
+          testDispatcher,
+          adbProber =
+            object : AdbProber {
+              override suspend fun getBluetoothAddress(glasses: DeviceHandle): String = "00:11:22:33:44:55"
+
+              override suspend fun checkBondState(phone: DeviceHandle, mac: String): DeviceTrulyBonded {
+                whenever(glassesHandle.state).thenReturn(unpairingGlasses)
+                return DeviceTrulyBonded.TRULY_BONDED
+              }
+            },
+        )
+      assertFalse(midAutoImport.reconcileState())
+      verify(phoneHandle, never()).addPairedGlasses(any(), any())
+      verify(glassesHandle, never()).updatePairedPhone(any())
+
+      // 4. Unpair starting during phoneHandle.removePairedGlasses avoids writing glassesHandle.updatePairedPhone(null).
+      whenever(phoneHandle.state).thenReturn(mockPhoneState(listOf(PairedGlassesInfo(glassesId, "00:11:22:33:44:55"))))
+      whenever(glassesHandle.state).thenReturn(offlineGlasses)
+      whenever(phoneHandle.removePairedGlasses(glassesId)).thenAnswer {
+        lockService.tryStartUnpair(glassesId)
+        Unit
+      }
+      val midRemove =
+        GlassesPairingStateManager(
+          projectRule.project,
+          scope,
+          testDispatcher,
+          adbProber =
+            object : AdbProber {
+              override suspend fun getBluetoothAddress(glasses: DeviceHandle): String? = null
+
+              override suspend fun checkBondState(phone: DeviceHandle, mac: String): DeviceTrulyBonded = DeviceTrulyBonded.NOT_TRULY_BONDED
+            },
+        )
+      assertTrue(midRemove.reconcileState())
+      verify(phoneHandle).removePairedGlasses(glassesId)
+      verify(glassesHandle, never()).updatePairedPhone(any())
+    } finally {
+      lockService.resetForTesting()
+      scope.cancel()
+    }
   }
 }

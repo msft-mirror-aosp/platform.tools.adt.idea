@@ -183,7 +183,7 @@ internal constructor(
   companion object {
     @VisibleForTesting
     fun resetForTesting() {
-      service<GlassesPairingLockService>().setWizardOpen(false)
+      service<GlassesPairingLockService>().resetForTesting()
     }
 
     /**
