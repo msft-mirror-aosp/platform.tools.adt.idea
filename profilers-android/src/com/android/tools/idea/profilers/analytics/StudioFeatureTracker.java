@@ -1154,7 +1154,8 @@ public final class StudioFeatureTracker implements FeatureTracker {
         case TPD_QUERY_LOAD_TRACE: // Fallthrough
         case TPD_QUERY_PROCESS_METADATA: // Fallthrough
         case TPD_QUERY_LOAD_CPU_DATA: // Fallthrough
-        case TPD_QUERY_LOAD_MEMORY_DATA:
+        case TPD_QUERY_LOAD_MEMORY_DATA: // Fallthrough
+        case TPD_QUERY_LOAD_HEAP_DUMP_DATA:
           profilerEvent.setTpdQueryStats(myTraceProcessorDaemonQueryStats);
           break;
         case TRACK_GROUP_ACTION:
