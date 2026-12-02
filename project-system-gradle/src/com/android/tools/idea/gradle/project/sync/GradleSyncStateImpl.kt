@@ -34,7 +34,9 @@ import com.intellij.build.SyncViewManager
 import com.intellij.build.events.BuildEvent
 import com.intellij.build.events.FailureResult
 import com.intellij.build.events.FinishBuildEvent
+import com.intellij.build.events.OutputBuildEvent
 import com.intellij.build.events.SuccessResult
+import com.intellij.execution.process.ProcessOutputType
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.notification.NotificationGroup
 import com.intellij.notification.NotificationGroupManager
@@ -59,6 +61,7 @@ import com.intellij.util.PathUtil.toSystemIndependentName
 import com.intellij.util.ThreeState
 import com.intellij.util.messages.MessageBusConnection
 import com.intellij.util.messages.Topic
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentMap
 import java.util.concurrent.locks.ReentrantLock
@@ -195,13 +198,22 @@ class GradleSyncStateHolder constructor(private val project: Project) {
   private val state: Holder = Holder()
 
   /** Triggered at the start of a sync. */
-  private fun syncStarted(trigger: GradleSyncStats.Trigger, rootProjectPath: @SystemIndependent String): Boolean {
+  private fun syncStarted(
+    trigger: GradleSyncStats.Trigger,
+    rootProjectPath: @SystemIndependent String,
+    taskId: ExternalSystemTaskId,
+  ): Boolean {
     state.set {
       if (state.isInProgress) {
         LOG.warnWithDebug("Sync already in progress for project '${project.name}'.", Throwable())
         return@syncStarted false
       }
-      copy(stateBeforeSyncStarted = state, state = LastSyncState.IN_PROGRESS, isGradleJvmConfigurationModified = false)
+      copy(
+        stateBeforeSyncStarted = state,
+        state = LastSyncState.IN_PROGRESS,
+        externalSystemTaskId = taskId,
+        isGradleJvmConfigurationModified = false,
+      )
     }
 
     LOG.info("Started ($trigger) sync with Gradle for project '${project.name}'.")
@@ -411,11 +423,11 @@ class GradleSyncStateHolder constructor(private val project: Project) {
       return info.first
     }
 
-    fun stopTrackingTask(projectDir: String): @SystemIndependent String? {
+    fun stopTrackingTask(projectDir: String): ExternalSystemTaskId? {
       LOG.info("stopTrackingTask($projectDir)")
       val normalizedProjectPath = normalizePath(projectDir)
       val task = runningTasks.entries.find { it.value.first == normalizedProjectPath }?.key ?: return null
-      return stopTrackingTask(task)
+      return stopTrackingTask(task)?.let { task }
     }
 
     override fun dispose() {
@@ -431,27 +443,40 @@ class GradleSyncStateHolder constructor(private val project: Project) {
   class DataImportListener(val project: Project) : ProjectDataImportListener {
     override fun onImportFinished(projectPath: String?) {
       LOG.info("onImportFinished($projectPath)")
+      val path = projectPath ?: return
+      if (project.isDisposed) return
       val syncStateUpdaterService = project.getService(SyncStateUpdaterService::class.java)
-      if (syncStateUpdaterService.stopTrackingTask(projectPath!!) != null) {
-        GradleSyncStateHolder.getInstance(project).syncSucceeded(projectPath)
+      if (syncStateUpdaterService.stopTrackingTask(path) != null && !project.isDisposed) {
+        GradleSyncStateHolder.getInstance(project).syncSucceeded(path)
       }
     }
 
     override fun onImportFailed(projectPath: String?, t: Throwable) {
       LOG.info("onImportFailed($projectPath)")
+      val path = projectPath ?: return
+      if (project.isDisposed) return
       val syncStateUpdaterService = project.getService(SyncStateUpdaterService::class.java)
-      if (syncStateUpdaterService.stopTrackingTask(projectPath!!) != null) {
-        // If `onImportFailed` is called because of `ProcessCanceledException`, it results in `isCancelled == true`, and this is the way
-        // we detect this case since we don't have access to the exception instance itself here.
-        if (ProgressManager.getGlobalProgressIndicator()?.isCanceled == true) {
-          ProgressManager.getInstance().executeNonCancelableSection {
-            GradleSyncStateHolder.getInstance(project).syncCancelled(projectPath)
+      val taskId = syncStateUpdaterService.stopTrackingTask(path) ?: return
+      // ProjectDataManagerImpl routes all import exceptions (including user cancellation via ProcessCanceledException or a
+      // cancelled ProgressIndicator) through onImportFailed() rather than a separate cancellation callback.
+      if (t is CancellationException || ProgressManager.getGlobalProgressIndicator()?.isCanceled == true) {
+        ProgressManager.getInstance().executeNonCancelableSection {
+          if (!project.isDisposed) {
+            GradleSyncStateHolder.getInstance(project).syncCancelled(path)
           }
-        } else {
-          // Unfortunately, the exact exception is not passed but this is an unexpected error indicating a bug in the code, and it is logged
-          // as an error by the handler calling this callback in the IntelliJ platform. The error message below is used for logging and in
-          // tests only, while the user still sees the actual exception in the build output window.
-          GradleSyncStateHolder.getInstance(project).syncFailed("Failed to import project structure", null, projectPath)
+        }
+      } else {
+        if (!project.isDisposed) {
+          val exceptionMessage = t.message?.takeIf { it.isNotBlank() } ?: t.toString()
+          val outputEvent =
+            OutputBuildEvent.builder("\nFailed to import project structure: $exceptionMessage\n")
+              .withParentId(taskId)
+              .withOutputType(ProcessOutputType.STDERR)
+              .build()
+          project.getService(SyncViewManager::class.java)?.onEvent(taskId, outputEvent)
+          // Listeners on GRADLE_SYNC_TOPIC expect the summary message below, while the actual exception message is emitted to the Sync
+          // console above.
+          GradleSyncStateHolder.getInstance(project).syncFailed("Failed to import project structure", null, path)
         }
       }
     }
@@ -470,16 +495,15 @@ class GradleSyncStateHolder constructor(private val project: Project) {
     override fun onStart(projectPath: String, id: ExternalSystemTaskId) {
       if (!id.isGradleResolveProjectTask()) return
       val project = id.findProjectOrLog() ?: return
-      val syncStateImpl = getInstance(project)
-      syncStateImpl.state.set { copy(externalSystemTaskId = id) }
       LOG.info("onStart($id, $projectPath)")
       val syncStateUpdaterService = project.getService(SyncStateUpdaterService::class.java)
       val disposable = syncStateUpdaterService.trackTask(id, projectPath) ?: return
       val trigger = project.getProjectSyncRequest(projectPath)?.trigger
       if (
         !GradleSyncStateHolder.getInstance(project)
-          .syncStarted(trigger ?: GradleSyncStats.Trigger.TRIGGER_UNKNOWN, rootProjectPath = projectPath)
+          .syncStarted(trigger ?: GradleSyncStats.Trigger.TRIGGER_UNKNOWN, rootProjectPath = projectPath, taskId = id)
       ) {
+        syncStateUpdaterService.stopTrackingTask(id)
         return
       }
       project.getService(SyncViewManager::class.java).addListener(this, disposable)

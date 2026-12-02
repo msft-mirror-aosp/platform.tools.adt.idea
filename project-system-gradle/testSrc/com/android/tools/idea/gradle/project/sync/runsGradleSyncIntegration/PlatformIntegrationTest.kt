@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.gradle.project.sync.runsGradleSyncIntegration
 
+import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.gradle.project.sync.CapturePlatformModelsProjectResolverExtension
 import com.android.tools.idea.gradle.project.sync.GRADLE_SYNC_TOPIC
 import com.android.tools.idea.gradle.project.sync.GradleSyncInvoker
@@ -30,6 +31,7 @@ import com.android.tools.idea.projectsystem.PROJECT_SYSTEM_SYNC_TOPIC
 import com.android.tools.idea.projectsystem.ProjectSystemSyncManager
 import com.android.tools.idea.projectsystem.ProjectSystemSyncManager.SyncResult
 import com.android.tools.idea.projectsystem.getProjectSystem
+import com.android.tools.idea.startup.GradleSpecificInitializer
 import com.android.tools.idea.testing.AndroidGradleTests
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.IntegrationTestEnvironmentRule
@@ -54,14 +56,21 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.impl.CoreProgressManager
 import com.intellij.openapi.progress.util.ProgressWindow
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.NewVirtualFile
+import com.intellij.platform.testFramework.assertion.BuildViewAssertions
+import com.intellij.platform.testFramework.assertion.consoleText
+import com.intellij.platform.testFramework.assertion.isNodeSelected
 import com.intellij.task.ProjectTaskManager
+import com.intellij.testFramework.fixtures.BuildViewTestFixture
 import com.intellij.workspaceModel.ide.impl.WorkspaceModelCacheImpl
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.jetbrains.annotations.SystemIndependent
 import org.junit.Before
 import org.junit.Rule
@@ -259,8 +268,12 @@ class PlatformIntegrationTest {
       .registerExtension(FailingService(), projectRule.testRootDisposable)
     val simpleApplication = projectRule.prepareTestProject(TestProject.SIMPLE_APPLICATION, "project")
 
-    val log = simpleApplication.openProjectWithEventLogging { project ->
+    val log = simpleApplication.openProjectWithBuildViewAndEventLogging { project, buildViewTestFixture ->
       expect.that(project.getProjectSystem().getSyncManager().getLastSyncResult()).isEqualTo(SyncResult.FAILURE)
+      BuildViewAssertions.assertBuildViewNode(buildViewTestFixture.syncView, "failed") { node ->
+        assertThat(node.consoleText).contains("BUILD SUCCESSFUL")
+        assertThat(node.consoleText).contains("Failed to import project structure: Failed!")
+      }
     }
 
     assertThat(log)
@@ -282,15 +295,25 @@ class PlatformIntegrationTest {
     val log = simpleApplication.openProjectWithEventLogging { project ->
       expect.that(project.getProjectSystem().getSyncManager().getLastSyncResult()).isEqualTo(SyncResult.SUCCESS)
 
-      (ApplicationManager.getApplication().extensionArea as ExtensionsAreaImpl)
-        .getExtensionPoint(ProjectDataService.EP_NAME)
-        .registerExtension(FailingService(), projectRule.testRootDisposable)
-      AndroidGradleTests.syncProject(project, GradleSyncInvoker.Request.testRequest()) {
-        // Do not check status.
-      }
+      val buildViewTestFixture = BuildViewTestFixture(project)
+      buildViewTestFixture.setUp()
+      try {
+        (ApplicationManager.getApplication().extensionArea as ExtensionsAreaImpl)
+          .getExtensionPoint(ProjectDataService.EP_NAME)
+          .registerExtension(FailingService(), projectRule.testRootDisposable)
+        AndroidGradleTests.syncProject(project, GradleSyncInvoker.Request.testRequest()) {
+          // Do not check status.
+        }
 
-      expect.that(GradleSyncState.getInstance(project).lastSyncFailed()).isTrue()
-      expect.that(project.getProjectSystem().getSyncManager().getLastSyncResult()).isEqualTo(SyncResult.FAILURE)
+        expect.that(GradleSyncState.getInstance(project).lastSyncFailed()).isTrue()
+        expect.that(project.getProjectSystem().getSyncManager().getLastSyncResult()).isEqualTo(SyncResult.FAILURE)
+        BuildViewAssertions.assertBuildViewNode(buildViewTestFixture.syncView, "failed") { node ->
+          assertThat(node.consoleText).contains("BUILD SUCCESSFUL")
+          assertThat(node.consoleText).contains("Failed to import project structure: Failed!")
+        }
+      } finally {
+        buildViewTestFixture.tearDown()
+      }
     }
 
     assertThat(log)
@@ -299,6 +322,54 @@ class PlatformIntegrationTest {
         |started(.)
         |succeeded(.)
         |ended: SUCCESS
+        |started(.)
+        |failed(.): Failed to import project structure
+        |ended: FAILURE
+        """
+          .trimMargin()
+      )
+  }
+
+  @Test
+  @Suppress("UnstableApiUsage")
+  fun testCorrectSyncEventsPublished_dataImporterCrashesWithResilientSync() {
+    (ApplicationManager.getApplication().extensionArea as ExtensionsAreaImpl)
+      .getExtensionPoint(ProjectDataService.EP_NAME)
+      .registerExtension(FailingService(), projectRule.testRootDisposable)
+    val simpleApplication = projectRule.prepareTestProject(TestProject.SIMPLE_APPLICATION, "project")
+
+    val resilientFetchRegistry = Registry.get("gradle.use.resilient.model.fetch")
+    val resilientFetchUnstableRegistry = Registry.get("gradle.use.resilient.model.fetch.unstable")
+    val prevResilientFetch = resilientFetchRegistry.asBoolean()
+    val prevResilientFetchUnstable = resilientFetchUnstableRegistry.asBoolean()
+    val log =
+      try {
+        StudioFlags.PHASED_SYNC_ENABLED.override(true)
+        GradleSpecificInitializer.initializePhasedSync()
+        resilientFetchRegistry.setValue(true)
+        resilientFetchUnstableRegistry.setValue(true)
+
+        simpleApplication.openProjectWithBuildViewAndEventLogging { project, buildViewTestFixture ->
+          expect.that(project.getProjectSystem().getSyncManager().getLastSyncResult()).isEqualTo(SyncResult.FAILURE)
+          val syncView = buildViewTestFixture.syncView
+          BuildViewAssertions.assertBuildViewNode(syncView, "Failed!") { node ->
+            assertThat(node.isNodeSelected).isTrue()
+          }
+          BuildViewAssertions.assertBuildViewNode(syncView, "failed") { node ->
+            assertThat(node.consoleText).contains("BUILD SUCCESSFUL")
+            assertThat(node.consoleText).contains("Failed to import project structure: Failed!")
+          }
+        }
+      } finally {
+        resilientFetchRegistry.setValue(prevResilientFetch)
+        resilientFetchUnstableRegistry.setValue(prevResilientFetchUnstable)
+        StudioFlags.PHASED_SYNC_ENABLED.clearOverride()
+        GradleSpecificInitializer.initializePhasedSync()
+      }
+
+    assertThat(log)
+      .isEqualTo(
+        """
         |started(.)
         |failed(.): Failed to import project structure
         |ended: FAILURE
@@ -604,7 +675,32 @@ class PlatformIntegrationTest {
     }
   }
 
+  private fun PreparedTestProject.openProjectWithBuildViewAndEventLogging(body: (Project, BuildViewTestFixture) -> Unit): String {
+    val fixtureRef = AtomicReference<BuildViewTestFixture?>(null)
+    // Safety net tied to testRootDisposable (never Project) if openPreparedProject aborts before entering action;
+    // suppress waitForPendingBuilds assertions in that aborted-open path while still disposing fixtureDisposable.
+    Disposer.register(projectRule.testRootDisposable) {
+      val leakedFixture = fixtureRef.getAndSet(null)
+      if (leakedFixture != null) {
+        runCatching { leakedFixture.tearDown() }
+      }
+    }
+    return openProjectWithEventLogging(
+      onProjectCreated = {
+        val fixture = BuildViewTestFixture(this).also { it.setUp() }
+        check(fixtureRef.compareAndSet(null, fixture)) { "onProjectCreated invoked more than once" }
+      },
+      afterOpenFinally = {
+        fixtureRef.getAndSet(null)?.tearDown()
+      },
+    ) { project ->
+      body(project, checkNotNull(fixtureRef.get()))
+    }
+  }
+
   private fun PreparedTestProject.openProjectWithEventLogging(
+    onProjectCreated: Project.() -> Unit = {},
+    afterOpenFinally: () -> Unit = {},
     outputHandler: (Project.(String) -> Unit)? = null,
     body: (Project) -> Unit = {},
   ): String {
@@ -618,6 +714,7 @@ class PlatformIntegrationTest {
         updateOptions = {
           it.copy(
             verifyOpened = { /* do nothing */ },
+            onProjectCreated = onProjectCreated,
             outputHandler = outputHandler,
             subscribe = {
               it.subscribe(
@@ -657,12 +754,28 @@ class PlatformIntegrationTest {
           )
         }
       ) { project ->
-        // When sync is cancelled, and it is detected by handling `FinishBuildEvent` with `SuccessResult` the `syncCancelled` event
-        // might be
-        // delivered after we reach this point.
-        completedChanged.awaitSecondsOrThrow(10)
-        expect.that(GradleSyncState.getInstance(project).isSyncInProgress).isFalse()
-        body(project)
+        var actionError: Throwable? = null
+        try {
+          // When sync is cancelled, and it is detected by handling `FinishBuildEvent` with `SuccessResult` the `syncCancelled` event
+          // might be
+          // delivered after we reach this point.
+          completedChanged.awaitSecondsOrThrow(10)
+          expect.that(GradleSyncState.getInstance(project).isSyncInProgress).isFalse()
+          body(project)
+        } catch (t: Throwable) {
+          actionError = t
+          throw t
+        } finally {
+          try {
+            afterOpenFinally()
+          } catch (cleanupError: Throwable) {
+            if (actionError != null) {
+              actionError.addSuppressed(cleanupError)
+            } else {
+              throw cleanupError
+            }
+          }
+        }
       }
     }
       .trim()
