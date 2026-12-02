@@ -95,25 +95,23 @@ public class IssueModel implements Disposable {
     return new IssueModel(parentDisposable, project, MoreExecutors.directExecutor(), MAX_ISSUE_NUMBER_LIMIT);
   }
 
+  /**
+   * Returns the issue with the highest severity for the given {@link NlComponent}, or null if there are none.
+   *
+   * <p>This is called while painting the component tree, where read actions are not allowed. Issues are therefore
+   * matched by their component reference instead of by creating a new {@link NlComponentIssueSource}, since that
+   * reads the component id from PSI.
+   */
   @Nullable
   public Issue getHighestSeverityIssue(@NotNull NlComponent component) {
-    IssueSource componentSource = new NlComponentIssueSource(component);
-    Issue[] filtered = myIssues.stream()
-      .filter((it) -> componentSource.equals(it.getSource()))
-      .toArray(size -> new Issue[size]);
-
-    if (filtered.length == 0) {
-      return null;
-    }
-
-    Issue max = filtered[0];
-    for (int i = 1; i < filtered.length; i++) {
-      Issue it = filtered[i];
-      if (max.getSeverity().compareTo(it.getSeverity()) < 0) {
-        max = it;
+    Issue max = null;
+    for (Issue issue : myIssues) {
+      if (issue.getSource() instanceof NlComponentIssueSource source && source.getComponent() == component) {
+        if (max == null || max.getSeverity().compareTo(issue.getSeverity()) < 0) {
+          max = issue;
+        }
       }
     }
-
     return max;
   }
 
