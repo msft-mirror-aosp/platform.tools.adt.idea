@@ -148,6 +148,7 @@ import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 
+@OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
 class GlassesPairingWizardTest {
   @get:Rule val temporaryDirectoryRule = TemporaryDirectory()
   @get:Rule val composeTestRule = createStudioComposeTestRule()
@@ -781,6 +782,16 @@ class GlassesPairingWizardTest {
         )
         .inOrder()
       assertThat(adbSession.shellCommandsSentTo(PHONE_SERIAL)).isEmpty()
+      val pairedProps = makePickerPhone(adbSession.scope, "p1", "Pixel 9", true, listOf(glasses.id)).state.properties
+      (phone as FakeDeviceProvisionerPlugin.FakeDeviceHandle).stateFlow.value =
+        DeviceState.Connected(pairedProps, false, true, "Connected", checkNotNull(phone.state.connectedDevice))
+      val glassesDev = checkNotNull(glasses.state.connectedDevice)
+      (glasses as FakeDeviceProvisionerPlugin.FakeDeviceHandle).stateFlow.value =
+        DeviceState.Connected(makeGlassesState(DeviceId("Test", false, "other")).properties, false, true, "Connected", glassesDev)
+      assertThat(pairGlassesToPhone(glasses, phone, { emptyFlow() }, {}).toList().last()).isEqualTo(states.single())
+      glasses.stateFlow.value = DeviceState.Connected(makeGlassesState().properties, false, true, "Connected", glassesDev)
+      assertThat(pairGlassesToPhone(glasses, phone, { emptyFlow() }, {}).toList().last())
+        .isEqualTo(PairingState.Complete("Google Pixel 9", "Google Audio glasses"))
     } finally {
       adbSession.closeAndJoin()
       UsageTracker.cleanAfterTesting()
@@ -1171,12 +1182,21 @@ class GlassesPairingWizardTest {
     }
   }
 
-  @OptIn(ExperimentalTestApi::class)
   @Test
   fun testSelectDevicePage_pairedGlasses_unpairsAfterPhoneIsChosen() {
     val coroutineScope = CoroutineScope(UnconfinedTestDispatcher())
     val tracker = TestTracker()
     UsageTracker.setWriterForTest(tracker)
+    val events = CopyOnWriteArrayList<String>()
+    val dialogAnswers = ArrayDeque(listOf(Messages.NO, Messages.YES))
+    val prevDialog =
+      TestDialogManager.setTestDialog(
+        TestDialog {
+          events.add("asked")
+          dialogAnswers.removeFirst()
+        }
+      )
+    var toClose: TestComposeWizard? = null
 
     try {
       val phone =
@@ -1193,7 +1213,6 @@ class GlassesPairingWizardTest {
             }
           ),
         )
-      val events = CopyOnWriteArrayList<String>()
       val unpairGate = CompletableDeferred<Unit>()
       val glasses =
         FakeGlassesInteractivePairableDeviceHandle(
@@ -1227,16 +1246,23 @@ class GlassesPairingWizardTest {
         }
 
       val glassesWizard = GlassesPairingWizard(null, coroutineScope, devicesFlow, glasses, pairer, { true })
-      val wizard = TestComposeWizard { with(glassesWizard) { SelectDevicePage() } }
+      val wizard = TestComposeWizard { with(glassesWizard) { SelectDevicePage() } }.also { toClose = it }
 
       composeTestRule.setContent { wizard.Content() }
 
-      // Nothing is wiped until a phone is chosen, so cancelling here leaves the glasses as they were.
+      // Nothing is wiped until a phone is chosen and confirmed, so declining the warning leaves the glasses untouched.
       composeTestRule.onNodeWithText("Select a phone to pair").assertIsDisplayed()
       composeTestRule.onNodeWithText("Cancel").assertIsEnabled()
       assertThat(events).isEmpty()
 
       composeTestRule.onNodeWithText("Google Pixel 9").performClick()
+      composeTestRule.onNodeWithText("Next").performClick()
+      composeTestRule.waitUntil(10_000) { "asked" in events }
+      runInEdtAndWait {}
+      composeTestRule.waitForIdle()
+      assertThat(events).containsExactly("asked")
+      composeTestRule.onNodeWithText("Select a phone to pair").assertIsDisplayed()
+
       composeTestRule.onNodeWithText("Next").performClick()
       // Pairing states reach the page asynchronously, so wait for the UI, not for the fake's events.
       composeTestRule.waitUntilAtLeastOneExists(hasText("Unpairing..."), 10_000)
@@ -1246,7 +1272,7 @@ class GlassesPairingWizardTest {
 
       unpairGate.complete(Unit)
       composeTestRule.waitUntilDoesNotExist(hasText("Unpairing..."), 10_000)
-      assertThat(events).containsExactly("unpair started", "unpaired", "pair").inOrder()
+      assertThat(events).containsExactly("asked", "asked", "unpair started", "unpaired", "pair").inOrder()
       assertThat(tracker.events.count { it == GlassesPairingEvent.EventKind.PAIRING_INITIATED }).isEqualTo(1)
       composeTestRule.onNodeWithText("Preparing").assertIsDisplayed()
       composeTestRule.onNodeWithText("Previous").assertIsEnabled()
@@ -1257,6 +1283,8 @@ class GlassesPairingWizardTest {
       composeTestRule.onNodeWithText("Finish").assertIsEnabled().performClick()
       wizard.awaitClose()
     } finally {
+      toClose?.close()
+      TestDialogManager.setTestDialog(prevDialog)
       coroutineScope.cancel()
       UsageTracker.cleanAfterTesting()
     }
@@ -1344,6 +1372,7 @@ class GlassesPairingWizardTest {
       composeTestRule.onNodeWithText("Google Audio glasses").performClick()
       composeTestRule.onNodeWithText("Next").performClick()
       composeTestRule.waitUntil(10_000) { "asked" in events }
+      runInEdtAndWait {}
       composeTestRule.waitForIdle()
       assertThat(events).containsExactly("asked")
       composeTestRule.onNodeWithText("Select a Glasses device to pair").assertIsDisplayed()
@@ -1376,12 +1405,13 @@ class GlassesPairingWizardTest {
     }
   }
 
-  @OptIn(ExperimentalTestApi::class)
   @Test
   fun testPairPage_unpairTimesOut_showsErrorAndEnablesPrevious() = runTest {
     val coroutineScope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
     val tracker = TestTracker()
     UsageTracker.setWriterForTest(tracker)
+    val prevDialog = TestDialogManager.setTestDialog(TestDialog { Messages.YES })
+    var toClose: TestComposeWizard? = null
 
     try {
       val phone =
@@ -1430,7 +1460,7 @@ class GlassesPairingWizardTest {
         }
 
       val glassesWizard = GlassesPairingWizard(null, coroutineScope, devicesFlow, glasses, pairer, { true })
-      val wizard = TestComposeWizard { with(glassesWizard) { SelectDevicePage() } }
+      val wizard = TestComposeWizard { with(glassesWizard) { SelectDevicePage() } }.also { toClose = it }
 
       composeTestRule.setContent { wizard.Content() }
 
@@ -1461,20 +1491,22 @@ class GlassesPairingWizardTest {
       composeTestRule.onNodeWithText("Cancel").assertIsEnabled().performClick()
       wizard.awaitClose()
     } finally {
+      toClose?.close()
+      TestDialogManager.setTestDialog(prevDialog)
       coroutineScope.cancel()
       UsageTracker.cleanAfterTesting()
     }
   }
 
-  @OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
   @Test
   fun testShowCore_cancelWhileUnpairing_stopsUnpairAndReturnsNull() = runTest {
     val coroutineScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
     val tracker = TestTracker()
     UsageTracker.setWriterForTest(tracker)
     val events = CopyOnWriteArrayList<String>()
-    // showCore asks before re-pairing glasses that are still paired to a phone.
-    TestDialogManager.setTestDialog(TestDialog { Messages.YES })
+    // Selecting Next asks before re-pairing glasses that are still paired to another phone.
+    val prevDialog = TestDialogManager.setTestDialog(TestDialog { Messages.YES })
+    var toClose: TestComposeWizard? = null
 
     try {
       val phone = connectedTestDevice("p1", "emulator-5554", "Pixel 9", DeviceType.HANDHELD, coroutineScope)
@@ -1528,7 +1560,11 @@ class GlassesPairingWizardTest {
             pairer = pairer,
             isCompatible = { true },
           ) { _, _, _, _, _, content ->
-            testWizard.complete(TestComposeWizard { content() })
+            TestComposeWizard { content() }
+              .also {
+                toClose = it
+                testWizard.complete(it)
+              }
             controller
           }
         }
@@ -1563,18 +1599,20 @@ class GlassesPairingWizardTest {
           GlassesPairingEvent.EventKind.UNSPECIFIED,
         )
     } finally {
-      TestDialogManager.setTestDialog(null)
+      toClose?.close()
+      TestDialogManager.setTestDialog(prevDialog)
       coroutineScope.cancel()
       UsageTracker.cleanAfterTesting()
     }
   }
 
-  @OptIn(ExperimentalTestApi::class)
   @Test
   fun testPairPage_previousAfterFailedUnpair_doesNotUnpairAgain() {
     val coroutineScope = CoroutineScope(UnconfinedTestDispatcher())
     val tracker = TestTracker()
     UsageTracker.setWriterForTest(tracker)
+    val prevDialog = TestDialogManager.setTestDialog(TestDialog { Messages.YES })
+    var toClose: TestComposeWizard? = null
 
     try {
       val phone =
@@ -1623,7 +1661,7 @@ class GlassesPairingWizardTest {
         }
 
       val glassesWizard = GlassesPairingWizard(null, coroutineScope, devicesFlow, glasses, pairer, { true })
-      val wizard = TestComposeWizard { with(glassesWizard) { SelectDevicePage() } }
+      val wizard = TestComposeWizard { with(glassesWizard) { SelectDevicePage() } }.also { toClose = it }
 
       composeTestRule.setContent { wizard.Content() }
 
@@ -1648,6 +1686,8 @@ class GlassesPairingWizardTest {
       composeTestRule.onNodeWithText("Cancel").assertIsEnabled().performClick()
       wizard.awaitClose()
     } finally {
+      toClose?.close()
+      TestDialogManager.setTestDialog(prevDialog)
       coroutineScope.cancel()
       UsageTracker.cleanAfterTesting()
     }
@@ -3169,6 +3209,300 @@ class GlassesPairingWizardTest {
     } finally {
       wizard?.close()
       coroutineScope.cancel()
+    }
+  }
+
+  private inner class PickerTestEnv(val testScope: TestScope, val scope: CoroutineScope) {
+    private val dialogCountRef = AtomicInteger(0)
+    private val unpairCountRef = AtomicInteger(0)
+
+    val dialogCount: Int
+      get() = dialogCountRef.get()
+
+    val unpairCount: Int
+      get() = unpairCountRef.get()
+
+    @Volatile var onDialog: () -> Unit = {}
+    val dialogAnswers = ArrayDeque<Int>()
+    val wizards = mutableListOf<TestComposeWizard>()
+    val completePairer = pairerEmitting { g, p, onMac ->
+      onMac("AA:BB:CC:DD:EE:FF")
+      PairingState.Complete(p.state.properties.title, g.state.properties.title)
+    }
+
+    fun nextDialog(): Int {
+      dialogCountRef.incrementAndGet()
+      onDialog()
+      return dialogAnswers.removeFirstOrNull() ?: Messages.NO
+    }
+
+    fun phone(id: String, model: String, connected: Boolean = true, paired: List<DeviceId> = emptyList()) =
+      makePickerPhone(scope, id, model, connected, paired)
+
+    fun rawGlasses(id: String, paired: DeviceId? = null, model: String = "Audio glasses") =
+      FakeDeviceProvisionerPlugin.FakeDeviceHandle(id, scope, makeGlassesState(paired, model))
+
+    fun glasses(raw: DeviceHandle) = FakeGlassesInteractivePairableDeviceHandle(raw) { unpairCountRef.incrementAndGet() }
+
+    fun glasses(id: String, paired: DeviceId? = null, model: String = "Audio glasses") = glasses(rawGlasses(id, paired, model))
+
+    fun wizard(d: Flow<List<DeviceHandle>>, g: DeviceHandle? = null, p: DeviceHandle? = null, pairer: GlassesPairer = completePairer) =
+      GlassesPairingWizard(null, scope, d, g, pairer, { true }, initialPhoneHandle = p)
+
+    fun showPicker(w: GlassesPairingWizard, glassesPage: Boolean = false): TestComposeWizard {
+      val ui = TestComposeWizard { with(w) { if (glassesPage) SelectGlassesPage() else SelectDevicePage() } }
+      wizards.add(ui)
+      composeTestRule.setContent { ui.Content() }
+      return ui
+    }
+  }
+
+  private fun runPickerTest(block: suspend PickerTestEnv.() -> Unit) = runTest {
+    val env = PickerTestEnv(this, CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler)))
+    val prev = TestDialogManager.setTestDialog(TestDialog { env.nextDialog() })
+    try {
+      env.block()
+    } finally {
+      env.wizards.forEach { it.close() }
+      TestDialogManager.setTestDialog(prev)
+      env.scope.cancel()
+    }
+  }
+
+  @Test
+  fun testSelectDevicePage_reactivePairedSubtitleAndUnpairedSkipsWarning() = runPickerTest {
+    // Current companion phone is disabled until pairedPhoneId clears; unpaired glasses then pair with another phone without warning.
+    val pairedPhone = phone("p_paired", "Pixel Alpha")
+    val busyPhone = phone("p_busy", "Pixel Beta", paired = listOf(DeviceId("Test", false, "id=other_g")))
+    val raw = rawGlasses("g1", pairedPhone.id)
+    val interactive = glasses(raw)
+    val devicesFlow = MutableStateFlow<List<DeviceHandle>>(listOf(pairedPhone, interactive))
+    showPicker(wizard(devicesFlow, interactive))
+    composeTestRule.waitUntilAtLeastOneExists(hasText("Already paired to these glasses"), 10_000)
+    composeTestRule.onNodeWithText("Google Pixel Alpha").performClick()
+    composeTestRule.onNodeWithText("Next").assertIsNotEnabled()
+    raw.stateFlow.value = makeGlassesState()
+    composeTestRule.waitUntilDoesNotExist(hasText("Already paired to these glasses"), 10_000)
+    composeTestRule.onNodeWithText("Next").assertIsEnabled()
+    devicesFlow.value = listOf(busyPhone, interactive)
+    composeTestRule.waitUntilAtLeastOneExists(hasText("Google Pixel Beta"), 10_000)
+    composeTestRule.onNodeWithText("Google Pixel Beta").performClick()
+    composeTestRule.onNodeWithText("Next").performClick()
+    composeTestRule.waitUntilAtLeastOneExists(hasText("Successfully paired Google Pixel Beta with Google Audio glasses"), 10_000)
+    assertThat(dialogCount).isEqualTo(0)
+    assertThat(unpairCount).isEqualTo(0)
+  }
+
+  @Test
+  fun testSelectDevicePage_pairedNonInteractiveGlasses_skipsWarningAndHidesRetry() = runPickerTest {
+    // Non-interactive paired glasses cannot be wiped by Studio, so Next skips the pre-wipe prompt and PairPage hides Unpair and Retry.
+    val nonInteractive = rawGlasses("g2", DeviceId("Test", false, "p_old"))
+    val errPairer = pairerEmitting { g, _, _ ->
+      PairingState.Error("${g.state.properties.title} is already paired", "Wipe data first.", offerUnpairAndRetry = true)
+    }
+    showPicker(wizard(MutableStateFlow(listOf(phone("p1", "Pixel Beta"), nonInteractive)), nonInteractive, pairer = errPairer))
+    composeTestRule.onNodeWithText("Google Pixel Beta").performClick()
+    composeTestRule.onNodeWithText("Next").performClick()
+    composeTestRule.waitUntilAtLeastOneExists(hasText("Google Audio glasses is already paired"), 10_000)
+    assertThat(dialogCount).isEqualTo(0)
+    composeTestRule.onNodeWithText("Unpair and Retry").assertDoesNotExist()
+  }
+
+  @Test
+  fun testSelectDevicePage_defaultSelectionAndRepairConfirmationReentrancy() = runPickerTest {
+    // Default selection prefers connected unpaired phones; double-Next shows one dialog, page change aborts unpair, confirm unpairs once.
+    val pairedPhone = phone("p_paired", "Pixel Alpha")
+    val busyPhone = phone("p_busy", "Pixel Beta", paired = listOf(DeviceId("Test", false, "id=other_g")))
+    val freeConnected = phone("p_free", "Pixel Gamma")
+    val pairedGlasses = glasses("g1", pairedPhone.id)
+    val devices = listOf(pairedPhone, busyPhone, freeConnected, phone("p_off", "Pixel Delta", connected = false), pairedGlasses)
+    val w = wizard(MutableStateFlow(devices), pairedGlasses)
+    val ui = showPicker(w)
+    composeTestRule.waitForIdle()
+    assertThat(w.phoneHandle).isEqualTo(freeConnected)
+
+    dialogAnswers.addAll(listOf(Messages.NO, Messages.YES, Messages.YES))
+    composeTestRule.onNodeWithText("Google Pixel Beta").performClick()
+    composeTestRule.waitForIdle()
+    withContext(Dispatchers.EDT) {
+      ui.performAction(ui.nextAction)
+      ui.performAction(ui.nextAction)
+    }
+    composeTestRule.waitUntil(10_000) { dialogCount >= 1 }
+    withContext(Dispatchers.EDT) {}
+    assertThat(dialogCount).isEqualTo(1)
+    assertThat(unpairCount).isEqualTo(0)
+
+    onDialog = { ui.pushPage {} }
+    withContext(Dispatchers.EDT) { ui.performAction(ui.nextAction) }
+    composeTestRule.waitUntil(10_000) { dialogCount >= 2 }
+    withContext(Dispatchers.EDT) {}
+    assertThat(unpairCount).isEqualTo(0)
+    assertThat(ui.pageStackSize()).isEqualTo(2)
+
+    withContext(Dispatchers.EDT) { ui.popPage() }
+    onDialog = {}
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Next").performClick()
+    composeTestRule.waitUntilAtLeastOneExists(hasText("Successfully paired Google Pixel Beta with Google Audio glasses"), 10_000)
+    assertThat(dialogCount).isEqualTo(3)
+    assertThat(unpairCount).isEqualTo(1)
+
+    // Closing the wizard while the confirmation dialog is open cancels the pending unpair even if the user clicks YES.
+    dialogAnswers.addLast(Messages.YES)
+    val closingWizard = showPicker(wizard(MutableStateFlow(devices), pairedGlasses))
+    composeTestRule.waitForIdle()
+    onDialog = { closingWizard.close() }
+    withContext(Dispatchers.EDT) { closingWizard.performAction(closingWizard.nextAction) }
+    composeTestRule.waitUntil(10_000) { dialogCount >= 4 }
+    withContext(Dispatchers.EDT) {}
+    assertThat(unpairCount).isEqualTo(1)
+    assertThat(closingWizard.pageStackSize()).isEqualTo(1)
+  }
+
+  @Test
+  fun testSelectDevicePage_phoneOnlyPairing_disablesOwnerReactsAndUnpairsOnSwitch() = runPickerTest {
+    // When only phoneA's pairedGlassesInfos lists glasses, SelectDevicePage disables phoneA, reacts to state updates, and warns.
+    dialogAnswers.addLast(Messages.YES)
+    val asymGlasses = glasses("g_asym")
+    val phoneA = phone("p_a", "Pixel Alpha", paired = listOf(asymGlasses.id))
+    val phoneB = phone("p_b", "Pixel Beta")
+    val devicesFlow = MutableStateFlow<List<DeviceHandle>>(listOf(phoneA, asymGlasses))
+    val w = wizard(devicesFlow, asymGlasses).also(::showPicker)
+    composeTestRule.waitUntilAtLeastOneExists(hasText("Already paired to these glasses"), 10_000)
+    composeTestRule.onNodeWithText("Next").assertIsNotEnabled()
+    phoneA.stateFlow.value = phone("p_a", "Pixel Alpha").state
+    composeTestRule.waitUntilDoesNotExist(hasText("Already paired to these glasses"), 10_000)
+    composeTestRule.onNodeWithText("Next").assertIsEnabled()
+    phoneA.stateFlow.value = phone("p_a", "Pixel Alpha", paired = listOf(asymGlasses.id)).state
+    devicesFlow.value = listOf(phoneA, phoneB, asymGlasses)
+    composeTestRule.waitUntilAtLeastOneExists(hasText("Google Pixel Beta"), 10_000)
+    assertThat(w.phoneHandle).isEqualTo(phoneB)
+    composeTestRule.onNodeWithText("Next").performClick()
+    composeTestRule.waitUntilAtLeastOneExists(hasText("Successfully paired Google Pixel Beta with Google Audio glasses"), 10_000)
+    assertThat(dialogCount).isEqualTo(1)
+    assertThat(unpairCount).isEqualTo(1)
+  }
+
+  @Test
+  fun testSelectGlassesPage_phoneOnlyPairing_disablesSamePhoneReactsAndWarnsOtherPhone() = runPickerTest {
+    // When only phoneA's pairedGlassesInfos lists glasses, SelectGlassesPage disables them, reacts to updates, and shows the owner title.
+    dialogAnswers.addLast(Messages.YES)
+    val rawAsym = rawGlasses("g_asym")
+    val asymGlasses = glasses(rawAsym)
+    val freeGlasses = glasses("g_free", model = "Display glasses")
+    val phoneA = phone("p_a", "Pixel Alpha", paired = listOf(asymGlasses.id))
+    val phoneB = phone("p_b", "Pixel Beta")
+    showPicker(wizard(MutableStateFlow(listOf(asymGlasses, phoneA)), p = phoneA), glassesPage = true)
+    composeTestRule.waitUntilAtLeastOneExists(hasText("Already paired to this phone"), 10_000)
+    composeTestRule.onNodeWithText("Next").assertIsNotEnabled()
+    phoneA.stateFlow.value = phone("p_a", "Pixel Alpha").state
+    composeTestRule.waitUntilDoesNotExist(hasText("Already paired to this phone"), 10_000)
+    composeTestRule.onNodeWithText("Next").assertIsEnabled()
+    phoneA.stateFlow.value = phone("p_a", "Pixel Alpha", paired = listOf(asymGlasses.id)).state
+    rawAsym.stateFlow.value = makeGlassesState(DeviceId("Test", false, "deleted_phone"))
+    val otherWizard =
+      wizard(MutableStateFlow(listOf(asymGlasses, freeGlasses, phoneA, phoneB)), p = phoneB).also { showPicker(it, glassesPage = true) }
+    composeTestRule.waitUntilAtLeastOneExists(hasText("Paired to Google Pixel Alpha"), 10_000)
+    assertThat(otherWizard.glassesHandle).isEqualTo(freeGlasses)
+    composeTestRule.onNodeWithText("Google Audio glasses").performClick()
+    composeTestRule.onNodeWithText("Next").performClick()
+    composeTestRule.waitUntilAtLeastOneExists(hasText("Successfully paired Google Pixel Beta with Google Audio glasses"), 10_000)
+    assertThat(dialogCount).isEqualTo(1)
+    assertThat(unpairCount).isEqualTo(1)
+  }
+
+  @Test
+  fun testSelectDevicePage_glassesOnlyPairingOnSibling_deprioritizesPhoneAndReactsToState() = runPickerTest {
+    // Phones paired only via a sibling glasses' pairedPhoneId have isPaired = true and react to sibling stateFlow updates.
+    val phoneAlpha = phone("p_alpha", "Pixel Alpha")
+    val phoneBeta = phone("p_beta", "Pixel Beta")
+    val phoneGamma = phone("p_gamma", "Pixel Gamma")
+    val rawTarget = rawGlasses("g_target")
+    val targetGlasses = glasses(rawTarget)
+    val rawSibling1 = rawGlasses("g_sib1", model = "Display glasses")
+    val sibling1 = glasses(rawSibling1)
+    val rawSibling2 = rawGlasses("g_sib2", paired = phoneBeta.id, model = "Pro glasses")
+    val sibling2 = glasses(rawSibling2)
+    val devicesFlow = MutableStateFlow<List<DeviceHandle>>(listOf(phoneBeta, phoneGamma, targetGlasses, sibling1, sibling2))
+    val w = wizard(devicesFlow, targetGlasses).also(::showPicker)
+    composeTestRule.waitForIdle()
+    assertThat(w.phoneHandle).isEqualTo(phoneGamma)
+
+    // Sibling1 pairs to Alpha (false -> true), sibling2 clears Beta (true -> false), and targetGlasses pairs to Gamma.
+    rawSibling1.stateFlow.value = makeGlassesState(paired = phoneAlpha.id, model = "Display glasses")
+    rawSibling2.stateFlow.value = makeGlassesState(paired = null, model = "Pro glasses")
+    rawTarget.stateFlow.value = makeGlassesState(paired = phoneGamma.id)
+    devicesFlow.value = listOf(phoneAlpha, phoneBeta, phoneGamma, targetGlasses, sibling1, sibling2)
+    composeTestRule.waitForIdle()
+    assertThat(w.phoneHandle).isEqualTo(phoneBeta)
+  }
+
+  @Test
+  fun testSelectGlassesPage_phoneOnlyPairingOnOtherPhone_deprioritizesGlassesAndReactsToState() = runPickerTest {
+    // Glasses paired only via another phone's pairedGlassesInfos have isPaired = true and react to phone stateFlow updates.
+    val glassesAlpha = glasses("g_alpha", model = "Audio glasses")
+    val glassesBeta = glasses("g_beta", model = "Display glasses")
+    val glassesGamma = glasses("g_gamma", model = "Pro glasses")
+    val targetPhone = phone("p_target", "Pixel Target")
+    val otherPhone1 = phone("p_other1", "Pixel 1")
+    val otherPhone2 = phone("p_other2", "Pixel 2", paired = listOf(glassesBeta.id))
+    val devicesFlow = MutableStateFlow<List<DeviceHandle>>(listOf(glassesBeta, glassesGamma, targetPhone, otherPhone1, otherPhone2))
+    val w = wizard(devicesFlow, p = targetPhone).also { showPicker(it, glassesPage = true) }
+    composeTestRule.waitForIdle()
+    assertThat(w.glassesHandle).isEqualTo(glassesGamma)
+
+    otherPhone1.stateFlow.value = phone("p_other1", "Pixel 1", paired = listOf(glassesAlpha.id)).state
+    otherPhone2.stateFlow.value = phone("p_other2", "Pixel 2").state
+    targetPhone.stateFlow.value = phone("p_target", "Pixel Target", paired = listOf(glassesGamma.id)).state
+    devicesFlow.value = listOf(glassesAlpha, glassesBeta, glassesGamma, targetPhone, otherPhone1, otherPhone2)
+    composeTestRule.waitForIdle()
+    assertThat(w.glassesHandle).isEqualTo(glassesBeta)
+  }
+
+  @Test
+  fun testGlassesFirstEndToEndRepair_updatesNewPhoneAndClearsOldPhoneIni() = runPickerTest {
+    dialogAnswers.addLast(Messages.YES)
+    val avdRoot = temporaryDirectoryRule.newPath()
+    val siblingIdStr = DeviceId(LocalEmulatorProvisionerPlugin.PLUGIN_ID, false, "path=${avdRoot.resolve("fake_avd_4.avd")}").toString()
+    val idKey2 = "${UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX}2"
+    val macKey2 = "${UserSettingsKey.PAIRED_GLASSES_AVD_MAC_PREFIX}2"
+    val (oldPhoneInfo, glassesInfo, newPhoneInfo) =
+      createRepairAvdInfos(avdRoot, mapOf(idKey2 to siblingIdStr, macKey2 to "11:22:33:44:55:66"))
+    val fixture = testScope.createProvisionerHandlesFixture(avdRoot, Dispatchers.IO, oldPhoneInfo, glassesInfo, newPhoneInfo)
+    try {
+      AvdManagerConnection.setConnectionFactory { _, _ -> mock { on { wipeUserData(any()) } doReturn true } }
+      val (_, glasses, newPhone) = fixture.handles
+      val controller = TestWizardController()
+      val testWizard = CompletableDeferred<TestComposeWizard>()
+      glasses.wizardProvider = { parent, proj, devices, g, p ->
+        GlassesPairingWizard.showCore(parent, proj, devices, g, p, completePairer, { true }) { _, _, _, _, _, content ->
+          TestComposeWizard { content() }.also(wizards::add).also(testWizard::complete)
+          controller
+        }
+      }
+      val pairJob = scope.async { glasses.pairGlasses(null, null) }
+      val createdUi = testWizard.await()
+      composeTestRule.setContent { createdUi.Content() }
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Already paired to these glasses"), 10_000)
+      assertThat(dialogCount).isEqualTo(0)
+      composeTestRule.onNodeWithText("Fake Device 3").performClick()
+      composeTestRule.onNodeWithText("Next").performClick()
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Successfully paired Fake Device 3 with Fake Device 2"), 10_000)
+      assertThat(dialogCount).isEqualTo(1)
+      composeTestRule.onNodeWithText("Finish").assertIsEnabled().performClick()
+      wizards.single().awaitClose()
+      controller.close(true)
+      assertThat(pairJob.await()).isTrue()
+      fun iniLines(info: AvdInfo) = Files.readAllLines(info.dataFolderPath.resolve("user-settings.ini"))
+      assertThat(iniLines(oldPhoneInfo).none { it.contains(glasses.id.toString()) }).isTrue()
+      assertThat(iniLines(oldPhoneInfo)).contains("${UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX}1=$siblingIdStr")
+      assertThat(iniLines(oldPhoneInfo)).contains("${UserSettingsKey.PAIRED_GLASSES_AVD_MAC_PREFIX}1=11:22:33:44:55:66")
+      assertThat(iniLines(newPhoneInfo)).contains("${UserSettingsKey.PAIRED_GLASSES_AVD_MAC_PREFIX}1=AA:BB:CC:DD:EE:FF")
+      assertThat(iniLines(glassesInfo)).contains("${UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX}1=${newPhone.id}")
+    } finally {
+      fixture.close()
+      AvdManagerConnection.resetConnectionFactory()
     }
   }
 

@@ -49,11 +49,11 @@ import com.android.sdklib.SystemImageTags
 import com.android.sdklib.deviceprovisioner.AbstractAvdScanner
 import com.android.sdklib.deviceprovisioner.DeviceActionException
 import com.android.sdklib.deviceprovisioner.DeviceHandle
+import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceState
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
 import com.android.sdklib.deviceprovisioner.awaitReady
-import com.android.sdklib.deviceprovisioner.mapChangedState
 import com.android.sdklib.deviceprovisioner.pairWithNestedState
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.tools.adtui.compose.ComposeWizard
@@ -116,6 +116,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -236,27 +237,6 @@ internal constructor(
         return null
       }
 
-      // Glasses-First Repair Flow: Intercept immediately on wizard launch if glasses are already paired.
-      if (glassesHandle != null) {
-        val pairedPhoneId = glassesHandle.state.properties.pairedPhoneId
-        if (pairedPhoneId != null) {
-          val proceed =
-            withContext(Dispatchers.EDT) {
-              MessageDialogBuilder.yesNo(
-                  AvdBundle.message("glasses.pairing.repair.warning.title"),
-                  AvdBundle.message("glasses.pairing.repair.warning.message"),
-                )
-                .asWarning()
-                .yesText(AvdBundle.message("glasses.pairing.selection.dialog.ok"))
-                .noText(AvdBundle.message("glasses.pairing.selection.dialog.cancel"))
-                .ask(parent)
-            }
-          if (!proceed) {
-            return null
-          }
-        }
-      }
-
       val wizardScope = CoroutineScope(SupervisorJob(currentCoroutineContext().job))
       lockService.setWizardOpen(true)
       try {
@@ -304,6 +284,7 @@ internal constructor(
   }
 
   private var selectedDevice: DeviceRow? by mutableStateOf(null)
+  private var isConfirmingRepair = false
 
   /** The result of the latest attempt that completed. Attempts keep running after Previous, so the selection may have changed since. */
   @Volatile private var completedPairing: GlassesPairingResult? = null
@@ -320,40 +301,51 @@ internal constructor(
 
   private val deviceRowFlow: StateFlow<ImmutableList<DeviceRow>> =
     allDevicesFlow
-      .map { devices ->
-        if (isGlassesFirst) {
-          devices.filter { it != initialGlassesHandle && it.state.properties.deviceType == DeviceType.HANDHELD && isCompatible(it) }
-        } else {
-          devices.filter { it.state.properties.deviceType == DeviceType.AI_GLASSES && it is GlassesInteractivePairableDeviceHandle }
-        }
-      }
       .pairWithNestedState { it.stateFlow }
-      .mapChangedState { handle, state ->
-        if (isGlassesFirst) {
-          DeviceRow(handle, state, isPaired = state.properties.pairedGlassesInfos.isNotEmpty())
-        } else {
-          val phoneId = checkNotNull(initialPhoneHandle).id
-          val pairedPhoneId = state.properties.pairedPhoneId
-          val isEnabled = pairedPhoneId != phoneId
-          val subtitle =
-            if (pairedPhoneId != null) {
-              if (pairedPhoneId == phoneId) {
-                AvdBundle.message("glasses.pairing.subtitle.paired.to.this.phone")
-              } else {
-                val pairedPhone = allDevicesFlow.value.find { it.id == pairedPhoneId }
-                if (pairedPhone != null) {
-                  AvdBundle.message("glasses.pairing.subtitle.paired.to.device", pairedPhone.state.properties.title)
-                } else {
-                  AvdBundle.message("glasses.pairing.subtitle.already.paired")
-                }
-              }
-            } else {
-              null
-            }
-          DeviceRow(handle, state, subtitle, isEnabled = isEnabled, isPaired = pairedPhoneId != null)
+      .map { devicesWithState ->
+        val statesById = buildMap(devicesWithState.size) { for ((handle, state) in devicesWithState) put(handle.id, state) }
+        // Reverse index: glasses ID -> all phone IDs paired with it (from either side of the pairing).
+        val phonesByGlassesId = mutableMapOf<DeviceId, MutableSet<DeviceId>>()
+        for ((id, state) in statesById) {
+          state.properties.pairedPhoneId?.let { phoneId -> phonesByGlassesId.getOrPut(id) { linkedSetOf() }.add(phoneId) }
+          for (info in state.properties.pairedGlassesInfos) {
+            phonesByGlassesId.getOrPut(info.id) { linkedSetOf() }.add(id)
+          }
         }
+        val rows =
+          if (isGlassesFirst) {
+            val glasses = checkNotNull(initialGlassesHandle)
+            val pairedPhones = phonesByGlassesId[glasses.id].orEmpty()
+            val allPairedPhones = buildSet { phonesByGlassesId.values.forEach(::addAll) }
+            devicesWithState
+              .filter { (h, s) -> h != glasses && s.properties.deviceType == DeviceType.HANDHELD && isCompatible(h) }
+              .map { (handle, state) ->
+                val isPairedToThisGlasses = handle.id in pairedPhones
+                val subtitle = if (isPairedToThisGlasses) AvdBundle.message("glasses.pairing.subtitle.paired.to.this.glasses") else null
+                DeviceRow(handle, state, subtitle, isEnabled = !isPairedToThisGlasses, isPaired = handle.id in allPairedPhones)
+              }
+          } else {
+            val phoneId = checkNotNull(initialPhoneHandle).id
+            devicesWithState
+              .filter { (h, s) -> s.properties.deviceType == DeviceType.AI_GLASSES && h is GlassesInteractivePairableDeviceHandle }
+              .map { (handle, state) ->
+                val pairedPhones = phonesByGlassesId[handle.id].orEmpty()
+                val isEnabled = phoneId !in pairedPhones
+                val subtitle =
+                  when {
+                    pairedPhones.isEmpty() -> null
+                    !isEnabled -> AvdBundle.message("glasses.pairing.subtitle.paired.to.this.phone")
+                    else -> {
+                      val ownerTitle = pairedPhones.firstNotNullOfOrNull { id -> statesById[id]?.properties?.title }
+                      if (ownerTitle != null) AvdBundle.message("glasses.pairing.subtitle.paired.to.device", ownerTitle)
+                      else AvdBundle.message("glasses.pairing.subtitle.already.paired")
+                    }
+                  }
+                DeviceRow(handle, state, subtitle, isEnabled = isEnabled, isPaired = pairedPhones.isNotEmpty())
+              }
+          }
+        rows.sortedWith(compareBy(Collator.getInstance()) { it.name }).toImmutableList()
       }
-      .map { rows -> rows.sortedWith(compareBy(Collator.getInstance()) { it.name }).toImmutableList() }
       .stateIn(coroutineScope, SharingStarted.Eagerly, persistentListOf())
 
   private data class PairingArgs(val glasses: DeviceHandle, val phone: DeviceHandle, val unpairFirst: Boolean)
@@ -487,7 +479,7 @@ internal constructor(
           },
         )
       // Force focus back to this panel after the dialog closes; because this dialog is non-modal, it doesn't happen on its own
-      withContext(Dispatchers.UI) { ((component as? Window) ?: SwingUtilities.getWindowAncestor(component))?.toFront() }
+      withContext(Dispatchers.UI) { restoreWizardFocus(component) }
       if (createdAvd != null) {
         avdScanner().rescan()
         coroutineScope.launch {
@@ -530,6 +522,37 @@ internal constructor(
     }
   }
 
+  private fun needsRepairUnpair(glasses: DeviceHandle, phone: DeviceHandle): Boolean {
+    if (glasses !is GlassesInteractivePairableDeviceHandle) return false
+    val glassesPairedPhoneId = glasses.state.properties.pairedPhoneId
+    if (glassesPairedPhoneId != null && glassesPairedPhoneId != phone.id) return true
+    return allDevicesFlow.value.any { d ->
+      d.id != phone.id && d.state.properties.pairedGlassesInfos.any { it.id == glasses.id }
+    }
+  }
+
+  private fun WizardDialogScope.onPickerNext(glasses: DeviceHandle, phone: DeviceHandle) {
+    if (isConfirmingRepair || pageStackSize() != 1) return
+    val phoneName = phone.state.properties.title
+    if (needsRepairUnpair(glasses, phone)) {
+      isConfirmingRepair = true
+      // Launch on WizardDialogScope so closing the wizard cancels a pending repair confirmation.
+      this@onPickerNext.coroutineScope.launch(Dispatchers.EDT) {
+        try {
+          if (showRepairWarningDialog(component) && isActive && pageStackSize() == 1) {
+            startPairing(glasses = glasses, phone = phone, unpairFirst = true)
+            pushPage { PairPage(phoneName) }
+          }
+        } finally {
+          isConfirmingRepair = false
+        }
+      }
+    } else {
+      startPairing(glasses = glasses, phone = phone, unpairFirst = false)
+      pushPage { PairPage(phoneName) }
+    }
+  }
+
   @Composable
   internal fun WizardPageScope.SelectDevicePage() {
     DevicePickerPage(
@@ -539,11 +562,9 @@ internal constructor(
       emptyMessage = AvdBundle.message("glasses.pairing.no.phones.message"),
       emptyCreateLinkText = AvdBundle.message("glasses.pairing.create.phone.link"),
       createNewLinkText = AvdBundle.message("glasses.pairing.create.phone.new.link"),
-    ) { _, selectedPhone ->
+    ) { selectedPhone ->
       val glassesDev = initialGlassesHandle ?: error("No glasses device available for pairing")
-      // showCore already asked before re-pairing glasses that are still paired to a phone.
-      startPairing(glasses = glassesDev, phone = selectedPhone, unpairFirst = glassesDev.state.properties.pairedPhoneId != null)
-      pushPage { PairPage(selectedPhone.state.properties.title) }
+      onPickerNext(glasses = glassesDev, phone = selectedPhone)
     }
   }
 
@@ -576,20 +597,9 @@ internal constructor(
       emptyMessage = AvdBundle.message("glasses.pairing.no.glasses.message"),
       emptyCreateLinkText = AvdBundle.message("glasses.pairing.create.glasses.link"),
       createNewLinkText = AvdBundle.message("glasses.pairing.create.glasses.new.link"),
-    ) { component, selectedGlasses ->
+    ) { selectedGlasses ->
       val phoneDev = initialPhoneHandle ?: error("initialPhoneHandle must not be null in Phone-First flow")
-      val phoneName = phoneDev.state.properties.title
-      if (selectedGlasses.state.properties.pairedPhoneId != null) {
-        coroutineScope.launch(Dispatchers.EDT) {
-          if (showRepairWarningDialog(component)) {
-            startPairing(glasses = selectedGlasses, phone = phoneDev, unpairFirst = true)
-            pushPage { PairPage(phoneName) }
-          }
-        }
-      } else {
-        startPairing(glasses = selectedGlasses, phone = phoneDev, unpairFirst = false)
-        pushPage { PairPage(phoneName) }
-      }
+      onPickerNext(glasses = selectedGlasses, phone = phoneDev)
     }
   }
 
@@ -601,7 +611,7 @@ internal constructor(
     emptyMessage: String,
     emptyCreateLinkText: String,
     createNewLinkText: String,
-    onConfirm: WizardDialogScope.(Component, DeviceHandle) -> Unit,
+    onConfirm: WizardDialogScope.(DeviceHandle) -> Unit,
   ) {
     prevButtonEnabled = false
     val devices: ImmutableList<DeviceRow> by deviceRowFlow.collectAsState()
@@ -643,12 +653,17 @@ internal constructor(
     nextAction =
       when (val selectedRow = selectedDevice) {
         null -> WizardAction.Disabled
-        else -> WizardAction { onConfirm(component, selectedRow.handle) }
+        else -> WizardAction { onConfirm(selectedRow.handle) }
       }
   }
 
-  private suspend fun showRepairWarningDialog(parent: Component): Boolean {
-    return withContext(Dispatchers.EDT) {
+  @UiThread
+  private fun restoreWizardFocus(parent: Component) {
+    ((parent as? Window) ?: SwingUtilities.getWindowAncestor(parent))?.toFront()
+  }
+
+  private suspend fun showRepairWarningDialog(parent: Component): Boolean =
+    withContext(Dispatchers.EDT) {
       MessageDialogBuilder.yesNo(
           AvdBundle.message("glasses.pairing.repair.warning.title"),
           AvdBundle.message("glasses.pairing.repair.warning.message"),
@@ -657,8 +672,12 @@ internal constructor(
         .yesText(AvdBundle.message("glasses.pairing.selection.dialog.ok"))
         .noText(AvdBundle.message("glasses.pairing.selection.dialog.cancel"))
         .ask(parent)
+        .also {
+          if (currentCoroutineContext().isActive) {
+            restoreWizardFocus(parent)
+          }
+        }
     }
-  }
 }
 
 @Composable
@@ -948,7 +967,9 @@ internal fun pairGlassesToPhone(
       }
 
       try {
-        val isAlreadyPairedToThisPhone = glasses.state.properties.pairedPhoneId == phone.id
+        val pairedPhoneId = glasses.state.properties.pairedPhoneId
+        val isAlreadyPairedToThisPhone =
+          if (pairedPhoneId != null) pairedPhoneId == phone.id else phone.state.properties.pairedGlassesInfos.any { it.id == glasses.id }
         runPairingSequence(phoneDevice, glassesDevice, phoneName, glassesName, logger, isAlreadyPairedToThisPhone, onMacRetrieved)
       } catch (cause: ShellCommandException) {
         GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.PAIRING_ERROR_SHELL_COMMAND)
