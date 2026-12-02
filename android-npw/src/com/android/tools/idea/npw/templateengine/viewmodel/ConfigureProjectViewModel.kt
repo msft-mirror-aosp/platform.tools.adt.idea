@@ -88,6 +88,8 @@ class ConfigureProjectViewModel(
   initialFormFactor: FormFactor = FormFactor.MOBILE,
   private val versionsInfo: AndroidVersionsInfo = AndroidVersionsInfo(),
   private val scope: CoroutineScope = CoroutineScope(SupervisorJob()),
+  /** All the configuration steps known by the wizard, see [steps]. */
+  private val allSteps: List<ConfigurationStep> = emptyList(),
 ) {
   val nameState = TextFieldState(WizardConstants.DEFAULT_APPLICATION_NAME)
   val packageNameState = TextFieldState("${WizardConstants.DEFAULT_PACKAGE_PREFIX}myapplication")
@@ -197,6 +199,8 @@ class ConfigureProjectViewModel(
     if (formFactor != newFormFactor) {
       formFactor = newFormFactor
     }
+    // Like the legacy wizard, the values of the template-specific steps are not carried over from a previously selected template
+    allSteps.forEach { it.reset() }
     selectTemplateDefaultMinSdk()
   }
 
@@ -247,6 +251,14 @@ class ConfigureProjectViewModel(
       else -> AndroidBundle.message("android.wizard.action.new.component", shortName)
     }
   }
+
+  /** The configuration steps shown, in order, for the selected template (e.g. the Configure step, then the C++ Standard step). */
+  val steps: List<ConfigurationStep>
+    get() = allSteps.filter { it.appliesTo(effectiveTemplate) }
+
+  /** The template arguments provided by the [steps]. */
+  val stepArguments: Map<String, String>
+    get() = steps.fold(emptyMap()) { arguments, step -> arguments + step.arguments() }
 
   var validationMessage by mutableStateOf<ValidationMessage?>(null)
     private set

@@ -17,6 +17,7 @@ package com.android.tools.idea.npw.templateengine.services
 
 import com.android.template.engine.DependencyInstaller
 import com.android.template.engine.TemplateEngineFactory
+import com.android.template.engine.TemplateMessageSink
 import com.android.testutils.TestUtils
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.npw.templateengine.api.ExternalTemplateSpec
@@ -248,6 +249,64 @@ class TemplateRegistryServiceTest {
     engine.processTemplate(template, emptyMap(), emptyMap())
 
     assertThat(destination.resolve("app/README.md").readText()).isEqualTo("Generated from renderable-template")
+  }
+
+  @Test
+  fun testCppTemplatesRenderCppFlagsAndDeclareNativeDependencies() {
+    val zipFile = TestUtils.resolveWorkspacePath(BUNDLED_TEMPLATES_ZIP_WORKSPACE_PATH)
+    val service = TemplateRegistryService.createForTest(coroutineScope = inactiveScope(), zipPathProvider = { zipFile })
+    service.loadTemplatesAndResources()
+
+    for (shortName in listOf("cpp-empty-activity", "cpp-game-activity")) {
+      val template = service.getTemplateDefinitions().single { it.shortName == shortName }
+      for (cppFlags in listOf("", "-std=c++17")) {
+        val destination = tempFolder.root.toPath().resolve("$shortName${cppFlags.ifEmpty { "-default" }}")
+        val installedPackages = mutableListOf<String>()
+        val messageSink = TemplateMessageSink.createDefault(TemplateMessageSink.Severity.Warn)
+        TemplateEngineFactory.createDefault()
+          .createDefaultEngine(
+            messageSink = messageSink,
+            dependencyInstaller =
+              object : DependencyInstaller {
+                override fun installAndroidSdkPackage(packagePath: String) {
+                  installedPackages.add(packagePath)
+                }
+              },
+            destinationPathProvider = { destination },
+          )
+          .processTemplate(
+            template,
+            mapOf("sdkPath" to "/sdk"),
+            mapOf("name" to "My \"Game\"", "namespace" to "com.example.mygame", "compileSdk" to "36", "cppFlags" to cppFlags),
+          )
+
+        assertThat(messageSink.hasErrors()).isFalse()
+        assertThat(installedPackages).containsExactly("platforms/android-36", "ndk/28.2.13676358", "cmake/3.22.1")
+
+        val appBuildGradle = destination.resolve("app/build.gradle.kts").readText()
+        assertThat(appBuildGradle).contains("targetSdk = 36")
+        if (cppFlags.isEmpty()) {
+          // Like the legacy wizard, the "Toolchain Default" C++ standard doesn't add any compiler flag
+          assertThat(appBuildGradle).doesNotContain("cppFlags")
+          assertThat(appBuildGradle).contains("    testInstrumentationRunner = \"androidx.test.runner.AndroidJUnitRunner\"\n  }\n")
+        } else {
+          assertThat(appBuildGradle)
+            .contains(
+              "    testInstrumentationRunner = \"androidx.test.runner.AndroidJUnitRunner\"\n" +
+                "\n" +
+                "    externalNativeBuild {\n" +
+                "      cmake {\n" +
+                "        cppFlags += \"-std=c++17\"\n" +
+                "      }\n" +
+                "    }\n" +
+                "  }\n"
+            )
+        }
+        assertThat(destination.resolve("settings.gradle.kts").readText()).contains("rootProject.name = \"My \\\"Game\\\"\"")
+        assertThat(destination.resolve("app/src/main/kotlin/com/example/mygame/MainActivity.kt").readText())
+          .contains("System.loadLibrary(\"mygame\")")
+      }
+    }
   }
 
   private fun createServiceWithoutSdkTemplates(): TemplateRegistryService =

@@ -27,11 +27,24 @@
       "id" : "compileSdk",
       "description" : "The 'compileSdk' used to compile this application",
       "default-value" : "37"
+    },
+    {
+      "id" : "cppFlags",
+      "description" : "The C++ compiler flags selecting the C++ standard (e.g. '-std=c++17'), or empty to use the toolchain default",
+      "default-value" : ""
     }
   ],
   "dependencies" : [
     {
       "sdk-package" : "platforms/android-${compileSdk}"
+    },
+    {
+      "description" : "The NDK version used by default by the Android Gradle Plugin of this template",
+      "sdk-package" : "ndk/28.2.13676358"
+    },
+    {
+      "description" : "The CMake version declared in the app module gradle file",
+      "sdk-package" : "cmake/3.22.1"
     }
   ],
   "transformations" : [
@@ -42,7 +55,7 @@
           "glob" : "/settings.gradle.kts"
         },
         "from" : "My Application",
-        "to" : "${name}"
+        "to" : "${name.replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"').replace('$', '\\\\$')}"
       }
     },
     {
@@ -52,7 +65,7 @@
           "glob" : "/app/src/main/res/values/strings.xml"
         },
         "from" : "My Application",
-        "to" : "${name}"
+        "to" : "${name.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('\\\\', '\\\\\\\\').replace(\"'\", \"\\\\'\").replace('\"', '\\\\\"')}"
       }
     },
     {
@@ -83,6 +96,37 @@
         },
         "from" : "compileSdk = 37",
         "to" : "compileSdk = ${compileSdk}"
+      }
+    },
+    {
+      "string-replace" : {
+        "description" : "Replace the 'targetSdk' in the app module gradle file",
+        "selector" : {
+          "glob" : "/app/build.gradle.kts"
+        },
+        "from" : "targetSdk = 37",
+        "to" : "targetSdk = ${compileSdk}"
+      }
+    },
+    {
+      "comment" : "Note: The 'cppFlags' argument is handled by this transformation and the next one",
+      "string-replace" : {
+        "description" : "Add the C++ compiler flags to the default config of the app module gradle file",
+        "selector" : {
+          "glob" : "/app/build.gradle.kts"
+        },
+        "from" : "    testInstrumentationRunner = \"androidx.test.runner.AndroidJUnitRunner\"\n",
+        "to" : "    testInstrumentationRunner = \"androidx.test.runner.AndroidJUnitRunner\"\n\n    externalNativeBuild {\n      cmake {\n        cppFlags += \"${cppFlags}\"\n      }\n    }\n"
+      }
+    },
+    {
+      "string-replace" : {
+        "description" : "Remove the C++ compiler flags added above when 'cppFlags' is empty, i.e. when using the toolchain default C++ standard",
+        "selector" : {
+          "glob" : "/app/build.gradle.kts"
+        },
+        "from" : "\n    externalNativeBuild {\n      cmake {\n        cppFlags += \"\"\n      }\n    }\n",
+        "to" : ""
       }
     },
     {

@@ -19,8 +19,11 @@ import androidx.compose.runtime.snapshots.Snapshot
 import com.android.tools.adtui.device.FormFactor
 import com.android.tools.idea.npw.model.TemplateRendererStrategy
 import com.android.tools.idea.npw.templateengine.WizardConstants
+import com.android.tools.idea.npw.templateengine.ui.CppStandardConfigurationStep
+import com.android.tools.idea.npw.templateengine.ui.ProjectConfigurationStep
 import com.android.tools.idea.npw.templateengine.ui.TemplateEngineTestUtils
 import com.android.tools.idea.wizard.template.BuildConfigurationLanguageForNewProject
+import com.android.tools.idea.wizard.template.CppStandardType
 import com.android.tools.idea.wizard.template.KOTLIN_DSL_LINK
 import com.google.common.truth.Truth.assertThat
 import com.intellij.ide.util.PropertiesComponent
@@ -121,6 +124,7 @@ class ConfigureProjectViewModelTest {
     testDispatcher.scheduler.advanceUntilIdle()
     assertThat(viewModel.validationError).isEqualTo(AndroidBundle.message("android.wizard.validate.empty.application.name"))
     assertThat(viewModel.isFinishEnabled).isFalse()
+    assertThat(ProjectConfigurationStep().canGoForward(viewModel)).isFalse()
   }
 
   @Test
@@ -339,6 +343,39 @@ class ConfigureProjectViewModelTest {
     // API 24 is no longer available, so the default of the new variant is selected
     assertThat(viewModel.selectedMinSdk).isIn(viewModel.availableMinSdks)
     assertThat(viewModel.minSdk).isEqualTo("30")
+  }
+
+  @Test
+  fun testStepsOnlyForTemplatesTheyApplyTo() {
+    val projectStep = ProjectConfigurationStep()
+    val cppStep = CppStandardConfigurationStep()
+    val viewModel = ConfigureProjectViewModel(defaultParentDir, listOf(defaultTemplate), allSteps = listOf(projectStep, cppStep))
+    assertThat(viewModel.steps).containsExactly(projectStep)
+    assertThat(viewModel.stepArguments).isEmpty()
+
+    val cppTemplate =
+      TemplateEngineTestUtils.createTestTemplateDefinition(
+        name = "Native C++",
+        shortName = "cpp-empty-activity",
+        additionalArguments = mapOf("cppFlags" to ""),
+      )
+    viewModel.updateTemplate(cppTemplate, FormFactor.MOBILE)
+    assertThat(viewModel.steps).containsExactly(projectStep, cppStep).inOrder()
+    // "Toolchain Default" is selected by default, and doesn't add any compiler flag
+    assertThat(cppStep.cppStandard).isEqualTo(CppStandardType.`Toolchain Default`)
+    assertThat(viewModel.stepArguments).containsExactly("cppFlags", "")
+
+    cppStep.updateCppStandard(CppStandardType.`C++17`)
+    assertThat(viewModel.stepArguments).containsExactly("cppFlags", "-std=c++17")
+
+    viewModel.updateTemplate(defaultTemplate, FormFactor.MOBILE)
+    assertThat(viewModel.steps).containsExactly(projectStep)
+    assertThat(viewModel.stepArguments).isEmpty()
+
+    // Like the legacy wizard, the C++ standard selected for a previous template is not carried over
+    viewModel.updateTemplate(cppTemplate, FormFactor.MOBILE)
+    assertThat(cppStep.cppStandard).isEqualTo(CppStandardType.`Toolchain Default`)
+    assertThat(viewModel.stepArguments).containsExactly("cppFlags", "")
   }
 
   @Test

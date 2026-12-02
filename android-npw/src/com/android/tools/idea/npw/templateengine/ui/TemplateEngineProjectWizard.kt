@@ -45,6 +45,7 @@ import com.android.tools.idea.npw.templateengine.services.ProjectGenerationServi
 import com.android.tools.idea.npw.templateengine.services.TemplateEngineProjectParameters
 import com.android.tools.idea.npw.templateengine.services.TemplateRegistryService
 import com.android.tools.idea.npw.templateengine.viewmodel.ChooseProjectViewModel
+import com.android.tools.idea.npw.templateengine.viewmodel.ConfigurationStep
 import com.android.tools.idea.npw.templateengine.viewmodel.ConfigureProjectViewModel
 import com.android.tools.idea.wizard.ui.WizardUtils
 import com.intellij.ide.IdeCoreBundle
@@ -154,50 +155,75 @@ private fun WizardPageScope.createConfigurePageAction(
       templates = templates,
       initialFormFactor = formFactor,
       scope = coroutineScope,
+      allSteps = createConfigurationSteps(),
     )
   }
   configureProjectViewModel.updateTemplate(templates, formFactor)
 
-  pushPage { TemplateEngineConfigureProjectPage(project, selectedEntry, configureProjectViewModel) }
+  pushPage { ConfigurationStepPage(project, selectedEntry, configureProjectViewModel, configureProjectViewModel.steps.first()) }
 }
 
+/** Creates all the configuration steps of the wizard, shown in this order for the templates they apply to. */
+private fun createConfigurationSteps(): List<ConfigurationStep> = listOf(ProjectConfigurationStep(), CppStandardConfigurationStep())
+
+/** Shows [step], then goes to the next step of the selected template, or creates the project when [step] is the last one. */
 @Composable
-fun WizardPageScope.TemplateEngineConfigureProjectPage(
+private fun WizardPageScope.ConfigurationStepPage(
   project: Project?,
   entry: ChooseAndroidProjectEntry,
   configureProjectViewModel: ConfigureProjectViewModel,
+  step: ConfigurationStep,
 ) {
-  TemplateEngineConfigureProjectStep(configureProjectViewModel)
+  step.Content(configureProjectViewModel)
 
-  nextActionName = "Finish"
+  val steps = configureProjectViewModel.steps
+  val nextStep = steps.getOrNull(steps.indexOf(step) + 1)
+  if (nextStep == null) {
+    nextActionName = "Finish"
+    nextAction = createFinishAction(project, entry, configureProjectViewModel)
+    return
+  }
+  nextActionName = "Next"
   nextAction =
-    if (configureProjectViewModel.isFinishEnabled) {
-      WizardAction {
-        val projectModel = NewProjectModel()
-        val projectModuleModel = NewProjectModuleModel(projectModel)
-        entry.onProceeding(projectModuleModel, projectModel)
-
-        val prompt = projectModel.prompt.get()
-
-        val params =
-          TemplateEngineProjectParameters(
-            name = configureProjectViewModel.name,
-            packageName = configureProjectViewModel.packageName,
-            location = configureProjectViewModel.location,
-            minSdk = configureProjectViewModel.minSdk,
-          )
-        val templateToGenerate = configureProjectViewModel.effectiveTemplate
-        val importer = ProjectImporter.createImporter(templateToGenerate.metadata)
-        close()
-        ProjectGenerationService.getInstance().generateProject(project, params, templateToGenerate, importer) { createdProject ->
-          if (createdProject != null && StudioFlags.GEMINI_NEW_PROJECT_AGENT.get() && prompt.isNotBlank()) {
-            ToolWindowManager.getInstance(createdProject).invokeLater {
-              projectModel.launchNewProjectAgent(createdProject)
-            }
-          }
-        }
-      }
+    if (step.canGoForward(configureProjectViewModel)) {
+      WizardAction { pushPage { ConfigurationStepPage(project, entry, configureProjectViewModel, nextStep) } }
     } else {
       WizardAction.Disabled
     }
 }
+
+private fun createFinishAction(
+  project: Project?,
+  entry: ChooseAndroidProjectEntry,
+  configureProjectViewModel: ConfigureProjectViewModel,
+): WizardAction =
+  if (configureProjectViewModel.steps.all { it.canGoForward(configureProjectViewModel) }) {
+    WizardAction {
+      val projectModel = NewProjectModel()
+      val projectModuleModel = NewProjectModuleModel(projectModel)
+      entry.onProceeding(projectModuleModel, projectModel)
+
+      val prompt = projectModel.prompt.get()
+
+      val params =
+        TemplateEngineProjectParameters(
+          name = configureProjectViewModel.name,
+          packageName = configureProjectViewModel.packageName,
+          location = configureProjectViewModel.location,
+          minSdk = configureProjectViewModel.minSdk,
+          extraArguments = configureProjectViewModel.stepArguments,
+        )
+      val templateToGenerate = configureProjectViewModel.effectiveTemplate
+      val importer = ProjectImporter.createImporter(templateToGenerate.metadata)
+      close()
+      ProjectGenerationService.getInstance().generateProject(project, params, templateToGenerate, importer) { createdProject ->
+        if (createdProject != null && StudioFlags.GEMINI_NEW_PROJECT_AGENT.get() && prompt.isNotBlank()) {
+          ToolWindowManager.getInstance(createdProject).invokeLater {
+            projectModel.launchNewProjectAgent(createdProject)
+          }
+        }
+      }
+    }
+  } else {
+    WizardAction.Disabled
+  }

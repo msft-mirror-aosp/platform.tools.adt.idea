@@ -39,10 +39,14 @@ object TemplateEngineTestUtils {
     shortName: String = "test-template",
     tags: List<String> = emptyList(),
     minSdkDefault: String? = null,
+    additionalArguments: Map<String, String> = emptyMap(),
   ): TemplateMetadata {
+    val arguments = listOfNotNull(minSdkDefault?.let { "minSdk" to it }) + additionalArguments.toList()
     val argumentsJson =
-      if (minSdkDefault != null) {
-        """, "arguments": [{"id": "minSdk", "description": "minSdk", "default-value": "$minSdkDefault"}]"""
+      if (arguments.isNotEmpty()) {
+        val argumentList =
+          arguments.joinToString(",") { (id, defaultValue) -> """{"id": "$id", "description": "$id", "default-value": "$defaultValue"}""" }
+        """, "arguments": [$argumentList]"""
       } else {
         ""
       }
@@ -67,8 +71,9 @@ object TemplateEngineTestUtils {
     minSdkDefault: String? = null,
     files: List<TemplateFileEntry> = emptyList(),
     extraFiles: List<TemplateFileEntry> = emptyList(),
+    additionalArguments: Map<String, String> = emptyMap(),
   ): TemplateDefinition {
-    val metadata = createTestTemplateMetadata(name, shortName, tags, minSdkDefault)
+    val metadata = createTestTemplateMetadata(name, shortName, tags, minSdkDefault, additionalArguments)
     val dummyLoader =
       object : TemplateFileLoader {
         override val storage: TemplateDefinitionStorage =

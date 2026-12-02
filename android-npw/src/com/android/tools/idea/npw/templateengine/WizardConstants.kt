@@ -24,6 +24,9 @@ object WizardConstants {
     const val EMPTY_ACTIVITY = "empty-activity"
   }
 
+  /** Documentation of the C++ standards supported by the NDK, linked from the C++ configuration step. */
+  const val CPP_DOCUMENTATION_URL = "https://developer.android.com/ndk/guides/cpp-support.html"
+
   object ConfigureStepConstants {
     val LabelColumnWidth = 240.dp
     val ValueColumnWidth = 450.dp
@@ -51,6 +54,11 @@ object WizardConstants {
   const val KEY_MIN_SDK = "minSdk"
   const val KEY_COMPILE_SDK = "compileSdk"
   const val KEY_COMPILE_SDK_MINOR = "compileSdkMinor"
+
+  /**
+   * Templates declaring this argument get an extra wizard step to select the C++ standard, passed as compiler flags (e.g. `-std=c++17`).
+   */
+  const val KEY_CPP_FLAGS = "cppFlags"
 
   // Template Tags & Category Titles
   const val TAG_WEAR = "wear"

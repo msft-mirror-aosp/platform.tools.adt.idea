@@ -197,6 +197,22 @@ class TemplateEngineProjectWizardTest {
   }
 
   @Test
+  fun testBuildExplicitArgumentsWithExtraArguments() {
+    val parameters =
+      TemplateEngineProjectParameters(name = "TestApp", packageName = "com.example.test", location = "/tmp/test", minSdk = "24")
+    assertThat(buildExplicitArguments(parameters)).doesNotContainKey(WizardConstants.KEY_CPP_FLAGS)
+
+    // Arguments of the extra configuration steps, e.g. the C++ Standard step
+    val args =
+      buildExplicitArguments(
+        parameters.copy(extraArguments = mapOf(WizardConstants.KEY_CPP_FLAGS to "-std=c++17", WizardConstants.KEY_MIN_SDK to "21"))
+      )
+    assertThat(args).containsEntry(WizardConstants.KEY_CPP_FLAGS, "-std=c++17")
+    // Extra arguments can't override the arguments entered in the Configure step
+    assertThat(args).containsEntry(WizardConstants.KEY_MIN_SDK, "24")
+  }
+
+  @Test
   fun testDynamicFormFactorGrouping() {
     val t1 = createTemplate("Template Mobile", listOf("project"))
     val t2 = createTemplate("Template Wear", listOf("wear"))

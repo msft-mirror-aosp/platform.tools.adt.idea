@@ -22,7 +22,7 @@ class MainActivity : AppCompatActivity() {
   external fun stringFromJNI(): String
 
   companion object {
-    // Used to load the 'in' library on application startup.
+    // Used to load the 'myapplication' library on application startup.
     init {
       System.loadLibrary("myapplication")
     }

@@ -36,9 +36,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.android.ide.common.sdk.LoadStatus
+import com.android.template.engine.TemplateDefinition
 import com.android.tools.adtui.compose.LingeringTooltip
 import com.android.tools.adtui.device.FormFactor
 import com.android.tools.idea.npw.templateengine.WizardConstants
+import com.android.tools.idea.npw.templateengine.viewmodel.ConfigurationStep
 import com.android.tools.idea.npw.templateengine.viewmodel.ConfigureProjectViewModel
 import com.android.tools.idea.npw.templateengine.viewmodel.ValidationMessage
 import com.android.tools.idea.stats.Distribution
@@ -63,6 +65,27 @@ import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
+
+/**
+ * The Configure step of the New Project Wizard, shown for all templates, to set the project name, package name, location and minimum SDK.
+ *
+ * Its values are stored in the [ConfigureProjectViewModel] and passed to the template as typed project parameters, so it doesn't add any
+ * [arguments].
+ */
+class ProjectConfigurationStep : ConfigurationStep {
+  override fun appliesTo(template: TemplateDefinition): Boolean = true
+
+  override fun arguments(): Map<String, String> = emptyMap()
+
+  override fun reset() {}
+
+  override fun canGoForward(viewModel: ConfigureProjectViewModel): Boolean = viewModel.isFinishEnabled
+
+  @Composable
+  override fun Content(viewModel: ConfigureProjectViewModel) {
+    TemplateEngineConfigureProjectStep(viewModel)
+  }
+}
 
 @OptIn(ExperimentalJewelApi::class, ExperimentalFoundationApi::class)
 @Composable
