@@ -15,6 +15,11 @@
  */
 package com.android.tools.idea.streaming.core
 
+import com.android.sdklib.deviceprovisioner.DeactivationAction
+import com.android.sdklib.deviceprovisioner.DeviceAction
+import com.android.sdklib.deviceprovisioner.DeviceActionDisabledException
+import com.android.sdklib.deviceprovisioner.DeviceHandle
+import com.android.sdklib.deviceprovisioner.DeviceProvisioner
 import com.android.testutils.waitForCondition
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
 import com.android.tools.idea.streaming.DeviceMirroringSettings
@@ -23,6 +28,8 @@ import com.android.tools.idea.streaming.MirroringState
 import com.android.tools.idea.streaming.RUNNING_DEVICES_TOOL_WINDOW_ID
 import com.android.tools.idea.streaming.device.FakeScreenSharingAgentRule
 import com.android.tools.idea.testing.AndroidExecutorsRule
+import com.android.tools.idea.testing.DisposerExplorer
+import com.android.tools.idea.testing.override
 import com.android.tools.idea.testing.ui.createFakeToolWindow
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.components.service
@@ -34,16 +41,21 @@ import com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQu
 import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.RuleChain
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.testFramework.replaceService
 import com.intellij.ui.content.ContentManager
 import icons.StudioIcons
 import java.awt.Dimension
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
 /** Tests for [StreamingToolWindowManager] involving two projects. */
 @RunsInEdt
@@ -314,6 +326,55 @@ class StreamingToolWindowManagerMultiProjectTest {
     waitForCondition(2.seconds) { deviceClientRegistry.isEmpty() }
     waitForCondition(2.seconds) { mirroringManager2.mirroringHandles.value[pixel4Handle2]?.mirroringState == MirroringState.INACTIVE }
     waitForCondition(2.seconds) { toolWindow2.icon == INACTIVE_ICON }
+  }
+
+  @Test
+  fun testPanelClosedInOneProjectDoesNotTriggerDuplicateDeactivationInOtherProject() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateCalls = AtomicInteger()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateCalls.incrementAndGet()
+              throw DeviceActionDisabledException("Stop disabled")
+            }
+          }
+      }
+    replaceDeviceProvisioner(project1, handle)
+    replaceDeviceProvisioner(project2, handle)
+
+    toolWindow1.show()
+    toolWindow2.show()
+    waitForCondition(15.seconds) { contentManager1.contents.size == 1 && contentManager1.contents[0].displayName != null }
+    waitForCondition(15.seconds) { contentManager2.contents.size == 1 && contentManager2.contents[0].displayName != null }
+    waitForCondition(2.seconds) { mirroringManager1.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+    waitForCondition(2.seconds) { mirroringManager2.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    // Closing the tab in project1 triggers deactivate() once, falls back to stopMirroring(), and closes project2's tab
+    // without triggering a duplicate deactivate() call.
+    contentManager1.removeContent(contentManager1.contents[0], true)
+
+    waitForCondition(2.seconds) { mirroringManager1.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    waitForCondition(2.seconds) { mirroringManager2.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    waitForCondition(2.seconds) { contentManager2.contents.size == 1 && contentManager2.contents[0].displayName == null }
+    val managers = DisposerExplorer.findAll { it is StreamingToolWindowManager }.map { it as StreamingToolWindowManager }
+    waitForCondition(2.seconds) { managers.all { it.deactivatingClients.isEmpty() } }
+    assertThat(deactivateCalls.get()).isEqualTo(1)
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+  }
+
+  private fun replaceDeviceProvisioner(project: Project, vararg deviceHandles: DeviceHandle) {
+    val provisioner = mock<DeviceProvisioner>()
+    whenever(provisioner.devices).thenReturn(MutableStateFlow(deviceHandles.toList()))
+    whenever(provisioner.templates).thenReturn(MutableStateFlow(emptyList()))
+    val provisionerService = mock<DeviceProvisionerService>()
+    whenever(provisionerService.deviceProvisioner).thenReturn(provisioner)
+    project.replaceService(DeviceProvisionerService::class.java, provisionerService, testRootDisposable)
   }
 
   private fun createToolWindow(project: Project): ToolWindow =

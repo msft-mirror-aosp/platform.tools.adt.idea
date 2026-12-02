@@ -18,7 +18,10 @@ package com.android.tools.idea.streaming.core
 import com.android.adblib.DevicePropertyNames
 import com.android.emulator.control.PaneEntry
 import com.android.emulator.control.PaneEntry.PaneIndex
+import com.android.sdklib.deviceprovisioner.DeactivationAction
 import com.android.sdklib.deviceprovisioner.DeviceAction
+import com.android.sdklib.deviceprovisioner.DeviceActionCanceledException
+import com.android.sdklib.deviceprovisioner.DeviceActionDisabledException
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceProperties
@@ -128,9 +131,11 @@ import java.awt.Point
 import java.awt.Rectangle
 import java.awt.event.ActionEvent
 import java.awt.event.MouseEvent
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JList
@@ -140,6 +145,8 @@ import javax.swing.ListCellRenderer
 import javax.swing.SwingConstants
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
@@ -1543,6 +1550,288 @@ class StreamingToolWindowManagerTest {
     assertThat(panel.mainToolbar.orientation).isEqualTo(SwingConstants.HORIZONTAL)
     assertThat(panel.secondaryToolbar.orientation).isEqualTo(SwingConstants.HORIZONTAL)
     assertThat(panel.toolbarPanel.isVisible).isTrue()
+  }
+
+  @Test
+  fun testPanelClosedWithDisabledDeactivationActionStopsMirroring() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateCalls = AtomicInteger()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = false))
+
+            override suspend fun deactivate() {
+              deactivateCalls.incrementAndGet()
+              throw DeviceActionDisabledException("Stop is disabled")
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    contentManager.removeContent(contentManager.contents[0], true)
+
+    assertThat(deactivateCalls.get()).isEqualTo(0)
+    assertThat(mirroringManager.mirroringHandles.value[handle]?.mirroringState).isEqualTo(MirroringState.INACTIVE)
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+
+    // The device can be re-mirrored via the Add Device popup.
+    val addDeviceAction = getAddDeviceAction("Pixel 4 API 30")
+    executeAction(addDeviceAction, toolWindow.component, project)
+    waitForCondition(5.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+  }
+
+  @Test
+  fun testPanelClosedWhenDeactivationThrowsDisabledExceptionStopsMirroring() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateCalls = AtomicInteger()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateCalls.incrementAndGet()
+              throw DeviceActionDisabledException("Stop became disabled")
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    contentManager.removeContent(contentManager.contents[0], true)
+
+    waitForCondition(2.seconds) { deactivateCalls.get() == 1 }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+
+    // The device can be re-mirrored via the Add Device popup.
+    val addDeviceAction = getAddDeviceAction("Pixel 4 API 30")
+    executeAction(addDeviceAction, toolWindow.component, project)
+    waitForCondition(5.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+  }
+
+  @Test
+  fun testPanelClosedWhenDeactivationThrowsUnexpectedExceptionStopsMirroring() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateCalls = AtomicInteger()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateCalls.incrementAndGet()
+              throw IOException("Connection lost")
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    contentManager.removeContent(contentManager.contents[0], true)
+
+    waitForCondition(2.seconds) { deactivateCalls.get() == 1 }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+
+    // The device can be re-mirrored via the Add Device popup.
+    val addDeviceAction = getAddDeviceAction("Pixel 4 API 30")
+    executeAction(addDeviceAction, toolWindow.component, project)
+    waitForCondition(5.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+  }
+
+  @Test
+  fun testPanelClosedHidingAndShowingToolWindowDoesNotResurrectDeactivatingTab() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateStarted = CompletableDeferred<Unit>()
+    val finishDeactivate = CompletableDeferred<Unit>()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateStarted.complete(Unit)
+              finishDeactivate.await()
+              throw DeviceActionCanceledException("Stop failed")
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    // Close the tab; deactivate() starts and suspends.
+    contentManager.removeContent(contentManager.contents[0], true)
+    waitForCondition(2.seconds) { deactivateStarted.isCompleted }
+
+    // Hiding and re-showing the tool window while deactivation is in flight must not recreate the closed tab.
+    toolWindow.hide()
+    dispatchAllEventsInIdeEventQueue() // Allow the tool window hidden event to propagate.
+    toolWindow.show()
+    dispatchAllEventsInIdeEventQueue() // Allow the tool window shown event to propagate.
+    assertThat(contentManager.contents).hasLength(1)
+    assertThat(contentManager.contents[0].displayName).isNull()
+
+    // Once deactivation fails, mirroring stops cleanly and the device can be re-mirrored.
+    finishDeactivate.complete(Unit)
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+
+    val addDeviceAction = getAddDeviceAction("Pixel 4 API 30")
+    executeAction(addDeviceAction, toolWindow.component, project)
+    waitForCondition(5.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+  }
+
+  @Test
+  fun testPanelClosedWhenDeactivationThrowsCancellationExceptionStopsMirroring() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateCalls = AtomicInteger()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateCalls.incrementAndGet()
+              throw CancellationException("Deactivation cancelled")
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    contentManager.removeContent(contentManager.contents[0], true)
+
+    waitForCondition(2.seconds) { deactivateCalls.get() == 1 }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+
+    // The device can be re-mirrored via the Add Device popup.
+    val addDeviceAction = getAddDeviceAction("Pixel 4 API 30")
+    executeAction(addDeviceAction, toolWindow.component, project)
+    waitForCondition(5.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+  }
+
+  @Test
+  fun testPanelClosedWhenDeactivationCompletesWithoutDisconnectStopsMirroring() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateCalls = AtomicInteger()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateCalls.incrementAndGet()
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    contentManager.removeContent(contentManager.contents[0], true)
+
+    waitForCondition(2.seconds) { deactivateCalls.get() == 1 }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+
+    // Hiding and re-showing the tool window after deactivate() returns must not resurrect the closed tab.
+    toolWindow.hide()
+    dispatchAllEventsInIdeEventQueue()
+    toolWindow.show()
+    dispatchAllEventsInIdeEventQueue()
+    assertThat(contentManager.contents).hasLength(1)
+    assertThat(contentManager.contents[0].displayName).isNull()
+  }
+
+  @Test
+  fun testPanelClosedLateDeactivationFailureDoesNotStopReopenedTab() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val connectedState = device.handle.stateFlow.value
+    val handleStateFlow = MutableStateFlow<DeviceState>(connectedState)
+    val deactivateStarted = CompletableDeferred<Unit>()
+    val finishDeactivate = CompletableDeferred<Unit>()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val stateFlow = handleStateFlow
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateStarted.complete(Unit)
+              finishDeactivate.await()
+              throw DeviceActionCanceledException("Late deactivation failure")
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val manager = DisposerExplorer.findAll { it is StreamingToolWindowManager }.single() as StreamingToolWindowManager
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    // Close the tab; deactivate() starts and suspends.
+    contentManager.removeContent(contentManager.contents[0], true)
+    waitForCondition(2.seconds) { deactivateStarted.isCompleted }
+    assertThat(manager.deactivatingClients).hasSize(1)
+
+    // Device disconnects and reconnects before deactivate() fails, creating a new client and tab.
+    handleStateFlow.value = DeviceState.Disconnected(device.configuration.deviceProperties)
+    waitForCondition(2.seconds) { !service<DeviceClientRegistry>().containsClientFor(device.serialNumber) }
+    handleStateFlow.value = connectedState
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    // Complete the stale deactivate() with an exception and wait for its EDT finally block to run.
+    finishDeactivate.complete(Unit)
+    waitForCondition(2.seconds) { manager.deactivatingClients.isEmpty() }
+
+    assertThat(contentManager.contents).hasLength(1)
+    assertThat(contentManager.contents[0].displayName).isEqualTo("Pixel 4 API 30")
+    assertThat(mirroringManager.mirroringHandles.value[handle]?.mirroringState).isEqualTo(MirroringState.ACTIVE)
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isTrue()
   }
 
   private fun renderAndGetFrameNumber(fakeUi: FakeUi, displayView: AbstractDisplayView): UInt {

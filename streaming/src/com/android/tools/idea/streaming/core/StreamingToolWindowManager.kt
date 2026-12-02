@@ -20,6 +20,8 @@ import com.android.adblib.serialNumber
 import com.android.annotations.concurrency.AnyThread
 import com.android.annotations.concurrency.UiThread
 import com.android.sdklib.SdkVersionInfo
+import com.android.sdklib.deviceprovisioner.DeviceActionCanceledException
+import com.android.sdklib.deviceprovisioner.DeviceActionDisabledException
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceProvisioner
 import com.android.sdklib.deviceprovisioner.DeviceState
@@ -116,6 +118,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -178,6 +181,8 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
   private val disconnectedStaleDevices = hashMapOf<String, AdbConnectedDevice>()
   /** Clients and handles of mirrorable devices keyed by serial numbers. */
   private var deviceClients = mutableMapOf<String, DeviceClientWithHandle>()
+  /** Clients whose tabs were closed and whose [DeviceHandle.deactivationAction] is currently running. */
+  @VisibleForTesting internal val deactivatingClients = hashSetOf<DeviceClient>()
   /** Handles of devices excluded from mirroring keyed by serial numbers. */
   private var devicesExcludedFromMirroring = mutableMapOf<String, DeviceDescription>()
 
@@ -345,6 +350,7 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
   override fun dispose() {
     deviceClientRegistry.removeListener(this)
     contentManagers.clear()
+    deactivatingClients.clear()
     onToolWindowHidden()
     RunningEmulatorCatalog.getInstance().removeListener(this)
   }
@@ -475,7 +481,7 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
     }
 
     for ((client, handle) in deviceClients.values) {
-      if (findContentBySerialNumberOfPhysicalDevice(client.deviceSerialNumber) == null) {
+      if (client !in deactivatingClients && findContentBySerialNumberOfPhysicalDevice(client.deviceSerialNumber) == null) {
         addPanel(DeviceToolWindowPanel(toolWindow.disposable, project, handle, client, toolbarPlacement))
       }
     }
@@ -916,25 +922,67 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
   }
 
   private fun panelClosed(panel: DeviceToolWindowPanel) {
+    val serialNumber = panel.deviceSerialNumber
+    val client = panel.deviceClient
+    if (deviceClients[serialNumber]?.client !== client) {
+      return
+    }
     val deactivationAction =
       when {
-        isLocalEmulator(panel.deviceSerialNumber) -> null // Don't stop the mirrored standalone emulator.
-        else -> panel.deviceHandle.deactivationAction
+        isLocalEmulator(serialNumber) -> null // Don't stop the mirrored standalone emulator.
+        else -> panel.deviceHandle.deactivationAction?.takeIf { it.presentation.value.enabled }
       }
-    deactivationAction?.let { CoroutineScope(Dispatchers.IO).launch { it.deactivate() } } ?: stopMirroring(panel.deviceSerialNumber)
+    if (deactivationAction == null) {
+      stopMirroring(serialNumber)
+      return
+    }
+    deactivatingClients.add(client)
+    // Keep a detached scope so in-flight Firebase/DirectAccess reservation teardown is not cancelled on tool window/project disposal.
+    CoroutineScope(Dispatchers.IO).launch {
+      try {
+        deactivationAction.deactivate()
+      } catch (e: Exception) {
+        when (e) {
+          is DeviceActionDisabledException,
+          is DeviceActionCanceledException -> logger.info("Unable to deactivate $serialNumber after closing its tab: ${e.message}")
+          is CancellationException -> {
+            logger.info("Deactivation of $serialNumber was cancelled after closing its tab: ${e.message}")
+            throw e
+          }
+          else -> logger.warn("Failed to deactivate $serialNumber after closing its tab", e)
+        }
+      } finally {
+        invokeLater {
+          deactivatingClients.remove(client)
+          if (deviceClients[serialNumber]?.client === client && findContentBySerialNumberOfPhysicalDevice(serialNumber) == null) {
+            stopMirroring(serialNumber)
+          }
+        }
+      }
+    }
   }
 
   private fun deactivateMirroring(serialNumber: String) {
+    // Remove from deviceClients before disposing the tab so panelClosed() does not trigger a duplicate deactivate().
+    val removedClient = deviceClients.remove(serialNumber)
     findContentBySerialNumberOfPhysicalDevice(serialNumber)?.removeAndDispose()
-    stopMirroring(serialNumber)
+    removedClient?.let { finishStopMirroring(serialNumber, it) }
   }
 
   private fun stopMirroring(serialNumber: String) {
-    deviceClients.remove(serialNumber)?.let {
-      devicesExcludedFromMirroring[serialNumber] = DeviceDescription(it.client.deviceName, serialNumber, it.handle, it.client.deviceConfig)
-      deviceClientRegistry.removeDeviceClient(serialNumber, this@StreamingToolWindowManager)
-      updateMirroringHandlesFlow()
-    }
+    deviceClients.remove(serialNumber)?.let { finishStopMirroring(serialNumber, it) }
+  }
+
+  private fun finishStopMirroring(serialNumber: String, clientWithHandle: DeviceClientWithHandle) {
+    devicesExcludedFromMirroring[serialNumber] =
+      DeviceDescription(
+        clientWithHandle.client.deviceName,
+        serialNumber,
+        clientWithHandle.handle,
+        clientWithHandle.client.deviceConfig,
+      )
+    deviceClientRegistry.removeDeviceClient(serialNumber, this@StreamingToolWindowManager)
+    updateMirroringHandlesFlow()
   }
 
   private fun ToolWindow.activate(activation: ActivationLevel) {
