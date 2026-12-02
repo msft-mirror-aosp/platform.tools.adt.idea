@@ -244,21 +244,27 @@ class BuildOutputParsersIntegrationTest {
     }
   }
 
-  private fun List<BuildErrorMessage>.checkSentMetricsData(assertions: List<(BuildErrorMessage) -> Unit>) {
-    assertThat(this).hasSize(assertions.size)
-    this.zip(assertions).forEach { it.second.invoke(it.first) }
-  }
+  private data class ExpectedBuildErrorMessage(
+    val errorType: BuildErrorMessage.ErrorType,
+    val fileType: BuildErrorMessage.FileType,
+    val fileIncluded: Boolean,
+    val lineIncluded: Boolean,
+  )
 
-  private fun BuildErrorMessage.checkBuildErrorMessage(
-    errorType: BuildErrorMessage.ErrorType,
-    fileType: BuildErrorMessage.FileType,
-    fileIncluded: Boolean,
-    lineIncluded: Boolean,
-  ) {
-    assertThat(errorShownType).isEquivalentAccordingToCompareTo(errorType)
-    assertThat(fileIncludedType).isEquivalentAccordingToCompareTo(fileType)
-    assertThat(fileLocationIncluded).isEqualTo(fileIncluded)
-    assertThat(lineLocationIncluded).isEqualTo(lineIncluded)
+  private fun List<BuildErrorMessage>.checkSentMetricsData(expected: List<ExpectedBuildErrorMessage>) {
+    // GradleOutputMessageDispatcher parses task output and top-level FAILURE blocks on separate
+    // reader coroutines, so BuildOutputErrorsListener may record error events in any order.
+    assertThat(
+        map {
+          ExpectedBuildErrorMessage(
+            errorType = it.errorShownType,
+            fileType = it.fileIncludedType,
+            fileIncluded = it.fileLocationIncluded,
+            lineIncluded = it.lineLocationIncluded,
+          )
+        }
+      )
+      .containsExactlyElementsIn(expected)
   }
 
   private fun getMatchingNodesConsoleContent(nameFilter: Predicate<String>): String {
@@ -374,7 +380,7 @@ class BuildOutputParsersIntegrationTest {
   private fun runChecks(
     expectedTreeStructure: String,
     consoleContentCheckers: List<Pair<Predicate<String>, String>>,
-    buildErrorMessageAssertions: List<(BuildErrorMessage) -> Unit>?,
+    expectedBuildErrorMessages: List<ExpectedBuildErrorMessage>?,
   ) {
     // Check BuildOutputWindow messages
     buildViewTestFixture.assertBuildViewTreeEquals(expectedTreeStructure)
@@ -386,7 +392,7 @@ class BuildOutputParsersIntegrationTest {
 
     val buildOutputWindowEvents = myTracker.usages.filter { it.studioEvent.hasBuildOutputWindowStats() }
 
-    if (buildErrorMessageAssertions == null) {
+    if (expectedBuildErrorMessages == null) {
       assertThat(buildOutputWindowEvents).isEmpty()
     } else {
       assertThat(buildOutputWindowEvents).hasSize(1)
@@ -395,7 +401,7 @@ class BuildOutputParsersIntegrationTest {
         .studioEvent
         .buildOutputWindowStats
         .buildErrorMessagesList
-        .checkSentMetricsData(buildErrorMessageAssertions)
+        .checkSentMetricsData(expectedBuildErrorMessages)
     }
   }
 
@@ -424,13 +430,13 @@ class BuildOutputParsersIntegrationTest {
     runChecks(
       expectedTreeStructure = expectedTreeStructure,
       consoleContentCheckers = listOf(Predicate<String> { it == "Android resource linking failed" } to expectedConsoleContent),
-      buildErrorMessageAssertions =
+      expectedBuildErrorMessages =
         listOf(
-          { it.checkBuildErrorMessage(AAPT, PROJECT_FILE, fileIncluded = true, lineIncluded = true) },
-          { it.checkBuildErrorMessage(AAPT, PROJECT_FILE, fileIncluded = true, lineIncluded = true) },
-          { it.checkBuildErrorMessage(AAPT, PROJECT_FILE, fileIncluded = true, lineIncluded = true) },
-          { it.checkBuildErrorMessage(AAPT, PROJECT_FILE, fileIncluded = true, lineIncluded = true) },
-          { it.checkBuildErrorMessage(UNKNOWN_ERROR_TYPE, UNKNOWN_FILE_TYPE, fileIncluded = false, lineIncluded = false) },
+          ExpectedBuildErrorMessage(AAPT, PROJECT_FILE, fileIncluded = true, lineIncluded = true),
+          ExpectedBuildErrorMessage(AAPT, PROJECT_FILE, fileIncluded = true, lineIncluded = true),
+          ExpectedBuildErrorMessage(AAPT, PROJECT_FILE, fileIncluded = true, lineIncluded = true),
+          ExpectedBuildErrorMessage(AAPT, PROJECT_FILE, fileIncluded = true, lineIncluded = true),
+          ExpectedBuildErrorMessage(UNKNOWN_ERROR_TYPE, UNKNOWN_FILE_TYPE, fileIncluded = false, lineIncluded = false),
         ),
     )
   }
@@ -457,8 +463,8 @@ class BuildOutputParsersIntegrationTest {
     runChecks(
       expectedTreeStructure = expectedTreeStructure,
       consoleContentCheckers = listOf(Predicate<String> { it.startsWith("Attribute name ") } to expectedConsoleContent),
-      buildErrorMessageAssertions =
-        listOf({ it.checkBuildErrorMessage(XML_PARSER, UNKNOWN_FILE_TYPE, fileIncluded = false, lineIncluded = false) }),
+      expectedBuildErrorMessages =
+        listOf(ExpectedBuildErrorMessage(XML_PARSER, UNKNOWN_FILE_TYPE, fileIncluded = false, lineIncluded = false)),
     )
   }
 
@@ -479,7 +485,7 @@ class BuildOutputParsersIntegrationTest {
     runChecks(
       expectedTreeStructure = expectedTreeStructure,
       consoleContentCheckers = listOf(Predicate<String> { it.startsWith("cvc-complex-type.2.4.") } to expectedConsoleContent),
-      buildErrorMessageAssertions = null, // We don't report anything if it is not a failure
+      expectedBuildErrorMessages = null, // We don't report anything if it is not a failure
     )
   }
 
@@ -572,7 +578,7 @@ class BuildOutputParsersIntegrationTest {
           Predicate<String> { it.startsWith("use of undeclared identifier") } to expectedClangErrorConsole,
           Predicate<String> { it.startsWith("[options] bootstrap class path") } to expectedJavaWarningConsole,
         ),
-      buildErrorMessageAssertions = listOf({ it.checkBuildErrorMessage(CLANG, PROJECT_FILE, fileIncluded = true, lineIncluded = true) }),
+      expectedBuildErrorMessages = listOf(ExpectedBuildErrorMessage(CLANG, PROJECT_FILE, fileIncluded = true, lineIncluded = true)),
     )
   }
 }
