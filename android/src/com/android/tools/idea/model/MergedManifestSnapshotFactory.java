@@ -50,6 +50,7 @@ import com.android.ide.common.rendering.api.ResourceReference;
 import com.android.ide.common.rendering.api.ResourceValue;
 import com.android.ide.common.rendering.api.ResourceValueImpl;
 import com.android.manifmerger.Actions;
+import com.android.manifmerger.MergingReport;
 import com.android.resources.ResourceType;
 import com.android.resources.ResourceUrl;
 import com.android.sdklib.AndroidVersion;
@@ -152,12 +153,20 @@ public class MergedManifestSnapshotFactory {
     @Nullable AndroidFacet facet,
     @Nullable Exception exception
   ) {
+    MergedManifestInfo mergedManifestInfo = null;
+    if (facet != null) {
+      // If the merge completed but its result was invalid (e.g. a missing package), keep the merger's logging records so
+      // that its errors can still be shown in the Merged Manifest editor.
+      ImmutableList<MergingReport.Record> loggingRecords =
+        exception instanceof MergedManifestException mergedManifestException ? mergedManifestException.getLoggingRecords() : null;
+      mergedManifestInfo = MergedManifestInfo.createEmpty(facet, loggingRecords);
+    }
     return new MergedManifestSnapshot(module,
                                       null,
                                       null,
                                       null,
                                       ImmutableMap.of(),
-                                      (facet != null) ? MergedManifestInfo.createEmpty(facet) : null,
+                                      mergedManifestInfo,
                                       AndroidVersion.DEFAULT,
                                       AndroidVersion.DEFAULT,
                                       null,

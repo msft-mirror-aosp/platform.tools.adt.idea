@@ -21,6 +21,9 @@ import static com.android.resources.ScreenSize.NORMAL;
 import static com.android.resources.ScreenSize.XLARGE;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.CoreMatchers.containsString;
+import static org.hamcrest.CoreMatchers.hasItem;
+import static org.hamcrest.CoreMatchers.instanceOf;
+import static org.hamcrest.CoreMatchers.not;
 
 import com.android.ide.common.rendering.api.ResourceValue;
 import com.android.ide.common.xml.XmlFormatPreferences;
@@ -42,6 +45,7 @@ import com.android.utils.concurrency.AsyncSupplier;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.util.concurrent.Futures;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.util.Clock;
 import com.intellij.openapi.vfs.VirtualFile;
 import java.io.IOException;
@@ -57,6 +61,10 @@ import org.w3c.dom.Document;
 
 @SuppressWarnings("javadoc")
 public class MergedManifestManagerTest extends AndroidTestCase {
+  private static final String MISSING_PACKAGE_ERROR = "manifest:package attribute is not declared";
+  private static final String MISSING_EXPORTED_ERROR = "android:exported needs to be explicitly specified for element <activity#";
+  private static final String MISSING_NAME_ERROR = "Missing 'name' key attribute on element activity";
+
   @Override
   protected void setUp() throws Exception {
     super.setUp();
@@ -400,11 +408,122 @@ public class MergedManifestManagerTest extends AndroidTestCase {
 
     MergedManifestSnapshot snapshot = supplier.get().get();
     assertNotNull(snapshot);
-    assertNotNull(snapshot.getException());
-    assertThat(snapshot.getException().getClass().getName(), containsString("MergedManifestException$MissingAttribute"));
+    assertThat(snapshot.getException(), instanceOf(MergedManifestException.MissingAttribute.class));
 
     assertNull(snapshot.getPackage());
     assertNull(snapshot.getDocument());
+    assertFalse(snapshot.isValid());
+    // The manifest merger's error for the missing package is preserved so that it can be shown in the Merged Manifest editor.
+    List<String> errors = getErrorMessages(snapshot);
+    assertThat(errors.toString(), errors, hasItem(containsString(MISSING_PACKAGE_ERROR)));
+  }
+
+  public void testMissingAttributeApplicationManifestPreservesMergeErrors() throws Exception {
+    @Language("xml") final String contentWithoutPackage = "<manifest xmlns:android='http://schemas.android.com/apk/res/android'>\n" +
+                                                          // missing package
+                                                          "    <uses-sdk android:minSdkVersion='21' android:targetSdkVersion='31' />\n" +
+                                                          "    <application android:label='MinApp'>\n" +
+                                                          // missing android:exported
+                                                          "        <activity android:name='.MainActivity'>\n" +
+                                                          "            <intent-filter>\n" +
+                                                          "                <action android:name='android.intent.action.MAIN' />\n" +
+                                                          "                <category android:name='android.intent.category.LAUNCHER' />\n" +
+                                                          "            </intent-filter>\n" +
+                                                          "        </activity>\n" +
+                                                          // missing android:name
+                                                          "        <activity />\n" +
+                                                          "    </application>\n" +
+                                                          "</manifest>\n";
+    updateManifestContents(contentWithoutPackage);
+    AsyncSupplier<MergedManifestSnapshot> supplier = MergedManifestManager.getMergedManifestSupplier(myModule);
+
+    MergedManifestSnapshot snapshot = supplier.get().get();
+    assertThat(snapshot.getException(), instanceOf(MergedManifestException.MissingAttribute.class));
+    assertNull(snapshot.getPackage());
+    assertNull(snapshot.getDocument());
+    assertFalse(snapshot.isValid());
+    // The manifest merger's errors are preserved so that they can be shown in the Merged Manifest editor.
+    List<String> errors = getErrorMessages(snapshot);
+    assertThat(errors.toString(), errors, hasItem(containsString(MISSING_PACKAGE_ERROR)));
+    assertThat(errors.toString(), errors, hasItem(containsString(MISSING_EXPORTED_ERROR)));
+    assertThat(errors.toString(), errors, hasItem(containsString(MISSING_NAME_ERROR)));
+
+    // Once the package is added back, a new valid snapshot is computed with the remaining merger errors.
+    updateManifestContents(contentWithoutPackage.replace("<manifest ", "<manifest package='com.android.unittest' "));
+    MergedManifestSnapshot fixedSnapshot = supplier.get().get();
+    assertNotSame(snapshot, fixedSnapshot);
+    assertSame(fixedSnapshot, supplier.getNow());
+    assertNull(fixedSnapshot.getException());
+    assertTrue(fixedSnapshot.isValid());
+    assertEquals("com.android.unittest", fixedSnapshot.getPackage());
+    assertNotNull(fixedSnapshot.getDocument());
+    errors = getErrorMessages(fixedSnapshot);
+    assertThat(errors.toString(), errors, not(hasItem(containsString(MISSING_PACKAGE_ERROR))));
+    assertThat(errors.toString(), errors, hasItem(containsString(MISSING_EXPORTED_ERROR)));
+    assertThat(errors.toString(), errors, hasItem(containsString(MISSING_NAME_ERROR)));
+  }
+
+  public void testEmptySnapshotForMissingElementPreservesMergeErrors() throws Exception {
+    updateManifestContents("<manifest xmlns:android='http://schemas.android.com/apk/res/android'>\n" +
+                           "    <application android:label='MinApp'>\n" +
+                           "        <activity />\n" +
+                           "    </application>\n" +
+                           "</manifest>\n");
+    MergedManifestInfo info = ReadAction.compute(
+      () -> MergedManifestInfo.create(myFacet, module -> { throw new IllegalStateException("recursively called"); }));
+    assertNotNull(info.getXmlDocument());
+
+    MergedManifestException exception = new MergedManifestException.MissingElement("manifest", info);
+    // The exception keeps only the merger's logging records, not the MergedManifestInfo.
+    assertEquals(info.getLoggingRecords(), exception.getLoggingRecords());
+
+    MergedManifestSnapshot snapshot = MergedManifestSnapshotFactory.createEmptyMergedManifestSnapshot(myModule, myFacet, exception);
+
+    assertSame(exception, snapshot.getException());
+    assertNull(snapshot.getPackage());
+    assertNull(snapshot.getDocument());
+    assertFalse(snapshot.isValid());
+    assertEquals(info.getLoggingRecords(), snapshot.getLoggingRecords());
+    List<String> errors = getErrorMessages(snapshot);
+    assertThat(errors.toString(), errors, hasItem(containsString(MISSING_NAME_ERROR)));
+    // Like other empty snapshots, it is never considered up to date, so it is recomputed on the next request.
+    assertFalse(ReadAction.compute(() -> MergedManifestManager.getInstance(myModule).getSupplier().snapshotUpToDate(snapshot)));
+
+    // Without a facet there is no MergedManifestInfo to hold the records, as for any other empty snapshot.
+    MergedManifestSnapshot snapshotWithoutFacet = MergedManifestSnapshotFactory.createEmptyMergedManifestSnapshot(myModule, null, exception);
+    assertSame(exception, snapshotWithoutFacet.getException());
+    assertNull(snapshotWithoutFacet.getDocument());
+    assertFalse(snapshotWithoutFacet.isValid());
+    assertEmpty(snapshotWithoutFacet.getLoggingRecords());
+  }
+
+  public void testEmptySnapshotWithoutMergeResultHasNoLoggingRecords() throws Exception {
+    updateManifestContents("<manifest xmlns:android='http://schemas.android.com/apk/res/android' package='com.android.unittest' />\n");
+    List<Exception> exceptions = new ArrayList<>();
+    exceptions.add(null);
+    exceptions.add(new IllegalStateException("not a MergedManifestException"));
+    exceptions.add(new MergedManifestException.MergingError(myModule, new IllegalStateException("merge failed")));
+    exceptions.add(new MergedManifestException.ParsingError(new IllegalStateException("parsing failed")));
+
+    for (Exception exception : exceptions) {
+      MergedManifestSnapshot snapshot = MergedManifestSnapshotFactory.createEmptyMergedManifestSnapshot(myModule, myFacet, exception);
+      assertSame(exception, snapshot.getException());
+      assertNull(snapshot.getPackage());
+      assertNull(snapshot.getDocument());
+      assertFalse(snapshot.isValid());
+      assertEmpty(snapshot.getLoggingRecords());
+    }
+  }
+
+  @NotNull
+  private static List<String> getErrorMessages(@NotNull MergedManifestSnapshot snapshot) {
+    List<String> errors = new ArrayList<>();
+    for (MergingReport.Record record : snapshot.getLoggingRecords()) {
+      if (record.getSeverity() == MergingReport.Record.Severity.ERROR) {
+        errors.add(record.getMessage());
+      }
+    }
+    return errors;
   }
 
   public void testActivityWithMissingName() throws Exception {
