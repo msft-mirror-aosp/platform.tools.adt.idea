@@ -17,6 +17,7 @@ package com.android.tools.idea.devicemanagerv2.details
 
 import com.android.adblib.ConnectedDevice
 import com.android.adblib.DeviceInfo
+import com.android.adblib.testingutils.CoroutineTestUtils.yieldUntil
 import com.android.adblib.utils.createChildScope
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceId
@@ -32,6 +33,9 @@ import com.android.tools.idea.wearpairing.WearPairingManager
 import com.google.common.truth.Truth.assertThat
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.util.IconLoader
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.TestActionEvent
@@ -47,9 +51,12 @@ import kotlinx.coroutines.channels.Channel.Factory.UNLIMITED
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -175,7 +182,7 @@ class PairedDevicesPanelTest {
     assertThat(panel.selectedPairedDevice).isEqualTo(handle2)
     assertThat(panel.removeButton.isEnabled).isTrue()
 
-    val presentation = pairingDelegate.getRemovePresentation(mainHandle, handle2)
+    val presentation = pairingDelegate.removePresentation(mainHandle, handle2).first()
     assertThat(presentation.isEnabled).isTrue()
     assertThat(presentation.confirmationTitle).isEqualTo("Title")
     assertThat(presentation.confirmationMessage).isEqualTo("Message")
@@ -184,10 +191,11 @@ class PairedDevicesPanelTest {
   @Test
   fun testSingleDelegateAddButtonInvokesDirectly() = runTest {
     withContext(Dispatchers.EDT) {
+      val dispatcher = UnconfinedTestDispatcher(testScheduler)
       val delegate = TestPairingDelegate()
-      val testScope = createChildScope()
+      val testScope = createChildScope(context = dispatcher)
       val handle = FakeDeviceHandle(testScope, "phone1", deviceType = DeviceType.HANDHELD)
-      val panel = PairedDevicesPanel.create(listOf(delegate), testScope, Dispatchers.EDT, handle, emptyFlow())
+      val panel = PairedDevicesPanel.create(listOf(delegate), testScope, dispatcher, handle, emptyFlow())
       assertThat(panel.addButton.isEnabled).isTrue()
 
       panel.addButton.doClick()
@@ -202,11 +210,12 @@ class PairedDevicesPanelTest {
   @Test
   fun testMultiDelegateAddButtonPopup() = runTest {
     withContext(Dispatchers.EDT) {
+      val dispatcher = UnconfinedTestDispatcher(testScheduler)
       val delegate1 = TestPairingDelegate()
       val delegate2 = TestGlassesPairingDelegate()
-      val testScope = createChildScope()
+      val testScope = createChildScope(context = dispatcher)
       val handle = FakeDeviceHandle(testScope, "phone1", deviceType = DeviceType.HANDHELD)
-      val panel = PairedDevicesPanel.create(listOf(delegate1, delegate2), testScope, Dispatchers.EDT, handle, emptyFlow())
+      val panel = PairedDevicesPanel.create(listOf(delegate1, delegate2), testScope, dispatcher, handle, emptyFlow())
       assertThat(panel.addButton.isEnabled).isTrue()
 
       panel.addButton.doClick()
@@ -463,12 +472,14 @@ class PairedDevicesPanelTest {
       val statusMap = mapOf("1" to listOf(handle2.pairingStatus(WearPairingManager.PairingState.CONNECTED)))
       val delegate =
         object : TestPairingDelegate(flowOf(statusMap)) {
-          override fun getRemovePresentation(handle: DeviceHandle, pairedDevice: DeviceHandle): RemovePresentation =
-            RemovePresentation(
-              isEnabled = handle.state.isOnline() && !handle.state.isTransitioning && !pairedDevice.state.isTransitioning,
-              confirmationTitle = "Title",
-              confirmationMessage = "Message",
-            )
+          override fun removePresentation(handle: DeviceHandle, pairedDevice: DeviceHandle): Flow<RemovePresentation> =
+            combine(handle.stateFlow, pairedDevice.stateFlow) { mainState, pairedState ->
+              RemovePresentation(
+                isEnabled = mainState.isOnline() && !mainState.isTransitioning && !pairedState.isTransitioning,
+                confirmationTitle = "Title",
+                confirmationMessage = "Message",
+              )
+            }
         }
       val devicesFlow = MutableStateFlow(listOf(mainHandle, handle2))
       val panel = PairedDevicesPanel.create(listOf(delegate), testScope, dispatcher, mainHandle, devicesFlow)
@@ -524,6 +535,127 @@ class PairedDevicesPanelTest {
         if (!wasAlreadyActivated) {
           IconLoader.deactivate()
         }
+      }
+    }
+  }
+
+  @Test
+  fun buttonsRefreshWhenDelegateAvailabilityChanges() = runTest {
+    withContext(Dispatchers.EDT) {
+      val dispatcher = UnconfinedTestDispatcher(testScheduler)
+      val testScope = createChildScope(context = dispatcher)
+      val mainHandle = FakeDeviceHandle(testScope, "1")
+      val handle2 = FakeDeviceHandle(testScope, "2")
+      val wizardOpen = MutableStateFlow(false)
+      val statusMap = mapOf("1" to listOf(handle2.pairingStatus(WearPairingManager.PairingState.CONNECTED)))
+      val delegate =
+        object : TestPairingDelegate(flowOf(statusMap)) {
+          override fun isPairDeviceWizardSupported(handle: DeviceHandle): Flow<Boolean> = wizardOpen.map { !it }
+
+          override fun removePresentation(handle: DeviceHandle, pairedDevice: DeviceHandle): Flow<RemovePresentation> = wizardOpen.map {
+            RemovePresentation(isEnabled = !it, confirmationTitle = "Title", confirmationMessage = "Message")
+          }
+        }
+      val devicesFlow = MutableStateFlow(listOf(mainHandle, handle2))
+      val panel = PairedDevicesPanel.create(listOf(delegate), testScope, dispatcher, mainHandle, devicesFlow)
+
+      yield()
+      assertThat(panel.addButton.isEnabled).isTrue()
+      assertThat(panel.removeButton.isEnabled).isTrue()
+
+      wizardOpen.value = true
+      yield()
+      assertThat(panel.addButton.isEnabled).isFalse()
+      assertThat(panel.removeButton.isEnabled).isFalse()
+
+      wizardOpen.value = false
+      yield()
+      assertThat(panel.addButton.isEnabled).isTrue()
+      assertThat(panel.removeButton.isEnabled).isTrue()
+
+      testScope.cancel()
+    }
+  }
+
+  @Test
+  fun removeSelectedPairingAbortsWhenDisabledDuringConfirmationDialog() = runTest {
+    withContext(Dispatchers.EDT) {
+      val testScope = createChildScope()
+      val mainHandle = FakeDeviceHandle(testScope, "1")
+      val handle2 = FakeDeviceHandle(testScope, "2")
+      val wizardOpen = MutableStateFlow(false)
+      val statusMap = mapOf("1" to listOf(handle2.pairingStatus(WearPairingManager.PairingState.CONNECTED)))
+      var removeCalls = 0
+      val delegate =
+        object : TestPairingDelegate(flowOf(statusMap)) {
+          override fun removePresentation(handle: DeviceHandle, pairedDevice: DeviceHandle): Flow<RemovePresentation> = wizardOpen.map {
+            RemovePresentation(isEnabled = !it, confirmationTitle = "Title", confirmationMessage = "Message")
+          }
+
+          override suspend fun removeDevice(parent: Component?, handle: DeviceHandle, pairedDevice: DeviceHandle) {
+            removeCalls++
+          }
+        }
+      val devicesFlow = MutableStateFlow(listOf(mainHandle, handle2))
+      // Use real Dispatchers.EDT so queued UI collectors do not drain synchronously inside the modal dialog.
+      val panel = PairedDevicesPanel.create(listOf(delegate), testScope, Dispatchers.EDT, mainHandle, devicesFlow)
+
+      var dialogAction: () -> Unit = { wizardOpen.value = true }
+      val prevDialog =
+        TestDialogManager.setTestDialog(
+          TestDialog {
+            dialogAction()
+            Messages.OK
+          }
+        )
+      try {
+        yieldUntil { panel.removeButton.isEnabled }
+
+        // Disabling removal while the modal dialog is open must abort removeDevice even before EDT collectors drain.
+        panel.removeSelectedPairing()
+        testScheduler.advanceUntilIdle()
+        yieldUntil { !panel.removeButton.isEnabled }
+        assertThat(removeCalls).isEqualTo(0)
+
+        // Confirming when removal stays enabled still invokes removeDevice.
+        dialogAction = {}
+        wizardOpen.value = false
+        yieldUntil { panel.removeButton.isEnabled }
+
+        panel.removeSelectedPairing()
+        testScheduler.advanceUntilIdle()
+        yieldUntil { removeCalls == 1 }
+
+        // Removing the selected row during the dialog must also abort removeDevice.
+        dialogAction = { panel.removeDevice(handle2) }
+        panel.removeSelectedPairing()
+        testScheduler.advanceUntilIdle()
+        yieldUntil { !panel.removeButton.isEnabled }
+        assertThat(removeCalls).isEqualTo(1)
+      } finally {
+        TestDialogManager.setTestDialog(prevDialog)
+        testScope.cancel()
+      }
+    }
+  }
+
+  @Test
+  fun emptyPairingDelegatesKeepsButtonsDisabled() = runTest {
+    withContext(Dispatchers.EDT) {
+      val dispatcher = UnconfinedTestDispatcher(testScheduler)
+      val testScope = createChildScope(context = dispatcher)
+      val mainHandle = FakeDeviceHandle(testScope, "1")
+      val panel = PairedDevicesPanel.create(emptyList(), testScope, dispatcher, mainHandle, emptyFlow())
+      try {
+        yield()
+        assertThat(panel.addButton.isEnabled).isFalse()
+        assertThat(panel.removeButton.isEnabled).isFalse()
+        panel.addButton.doClick()
+        panel.removeSelectedPairing()
+        yield()
+        assertThat(popupRule.fakePopupFactory.popupCount).isEqualTo(0)
+      } finally {
+        testScope.cancel()
       }
     }
   }
@@ -605,14 +737,14 @@ class PairedDevicesPanelTest {
       pairedDevice.state.properties.wearPairingId != null ||
         pairedDevice.state.properties.deviceType == com.android.sdklib.deviceprovisioner.DeviceType.WEAR
 
-    override fun isPairDeviceWizardSupported(handle: DeviceHandle): Boolean = true
+    override fun isPairDeviceWizardSupported(handle: DeviceHandle): Flow<Boolean> = flowOf(true)
 
     override suspend fun showPairDeviceWizard(parent: Component, handle: DeviceHandle) {
       wizardShown = true
     }
 
-    override fun getRemovePresentation(handle: DeviceHandle, pairedDevice: DeviceHandle): RemovePresentation =
-      RemovePresentation(isEnabled = true, confirmationTitle = "Title", confirmationMessage = "Message")
+    override fun removePresentation(handle: DeviceHandle, pairedDevice: DeviceHandle): Flow<RemovePresentation> =
+      flowOf(RemovePresentation(isEnabled = true, confirmationTitle = "Title", confirmationMessage = "Message"))
 
     override suspend fun removeDevice(parent: Component?, handle: DeviceHandle, pairedDevice: DeviceHandle) {}
 

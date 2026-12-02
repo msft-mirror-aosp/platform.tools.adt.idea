@@ -33,9 +33,11 @@ import com.android.adblib.testing.FakeAdbSession
 import com.android.adblib.testingutils.CoroutineTestUtils.runBlockingWithTimeout
 import com.android.adblib.testingutils.CoroutineTestUtils.yieldUntil
 import com.android.adblib.tools.aiglasses.AiGlassesPairing
+import com.android.adblib.utils.createChildScope
 import com.android.adblib.waitForDevice
 import com.android.sdklib.AndroidTargetHash
 import com.android.sdklib.AndroidVersion
+import com.android.sdklib.SystemImageTags
 import com.android.sdklib.deviceprovisioner.AbstractAvdScanner
 import com.android.sdklib.deviceprovisioner.ActivationAction
 import com.android.sdklib.deviceprovisioner.DeviceHandle
@@ -44,18 +46,27 @@ import com.android.sdklib.deviceprovisioner.DeviceProperties
 import com.android.sdklib.deviceprovisioner.DeviceState
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.EmptyIcon
+import com.android.sdklib.deviceprovisioner.LocalEmulatorDeviceHandle
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
+import com.android.sdklib.deviceprovisioner.LocalEmulatorProvisionerPlugin
+import com.android.sdklib.deviceprovisioner.makeAvdInfo
+import com.android.sdklib.deviceprovisioner.testContext
 import com.android.sdklib.deviceprovisioner.testing.FakeDeviceProvisionerPlugin
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.sdklib.internal.avd.ConfigKey
+import com.android.sdklib.internal.avd.UserSettingsKey
+import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.tools.adtui.compose.TestComposeWizard
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule.Companion.createStudioComposeTestRule
 import com.android.tools.analytics.UsageTracker
 import com.android.tools.analytics.UsageTrackerWriter
+import com.android.tools.idea.avd.StudioLocalEmulatorDeviceHandle
 import com.android.tools.idea.avd.glassespairing.LaunchState.Booting
 import com.android.tools.idea.avd.glassespairing.LaunchState.Launching
 import com.android.tools.idea.avd.glassespairing.LaunchState.Ready
+import com.android.tools.idea.avdmanager.AvdManagerConnection
 import com.android.tools.idea.deviceprovisioner.GlassesInteractivePairableDeviceHandle
+import com.android.tools.idea.sdk.AndroidSdks
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.protobuf.Message.Builder
@@ -70,10 +81,18 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialog
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.testFramework.ApplicationRule
+import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.TemporaryDirectory
+import com.intellij.testFramework.replaceService
 import com.intellij.testFramework.runInEdtAndWait
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.assertFailsWith
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -82,11 +101,15 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 import kotlin.time.measureTime
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -96,20 +119,27 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.testTimeSource
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
 class GlassesPairingWizardTest {
   @get:Rule val temporaryDirectoryRule = TemporaryDirectory()
   @get:Rule val composeTestRule = createStudioComposeTestRule()
   @get:Rule val applicationRule = ApplicationRule()
+  @get:Rule val disposableRule = DisposableRule()
 
   /** [GlassesPairingWizard.showCore] is @UiThread and production calls it on the EDT, so run the test body there. */
   private fun runTestOnEdt(testBody: suspend TestScope.() -> Unit) = runInEdtAndWait { runTest(testBody = testBody) }
@@ -2788,6 +2818,369 @@ class GlassesPairingWizardTest {
       UsageTracker.cleanAfterTesting()
     }
   }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  @Test
+  fun testShowCore_holdsWizardLockUntilScopeFinishesOrTimesOut() = runTestOnEdt {
+    val lockService = service<GlassesPairingLockService>()
+    val handleScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+    val phone = connectedTestDevice("p1", "emulator-5554", "Pixel 9", DeviceType.HANDHELD, handleScope)
+
+    fun flowWithNonCancellableCleanup(
+      subscribed: CountDownLatch,
+      enteredCleanup: CountDownLatch,
+      releaseCleanup: CompletableDeferred<Unit>,
+    ): Flow<List<DeviceHandle>> = flow {
+      emit(listOf(phone))
+      subscribed.countDown()
+      try {
+        awaitCancellation()
+      } finally {
+        withContext(NonCancellable) {
+          enteredCleanup.countDown()
+          releaseCleanup.await()
+        }
+      }
+    }
+
+    val gateNormal = CompletableDeferred<Unit>()
+    val gateStuck = CompletableDeferred<Unit>()
+    try {
+      // Normal NonCancellable cleanup holds lock until cleanup finishes, then releases before timeout.
+      val sub0 = CountDownLatch(1)
+      val entered0 = CountDownLatch(1)
+      val controller0 = TestWizardController()
+      val job0 = launch {
+        GlassesPairingWizard.showCore(
+          null,
+          null,
+          flowWithNonCancellableCleanup(sub0, entered0, gateNormal),
+          null,
+          phone,
+          scopeJoinTimeout = 15.seconds,
+        ) { _, _, _, _, _, _ ->
+          controller0
+        }
+      }
+      testScheduler.runCurrent()
+      assertThat(sub0.await(5, TimeUnit.SECONDS)).isTrue()
+      controller0.close(false)
+      testScheduler.runCurrent()
+      assertThat(entered0.await(5, TimeUnit.SECONDS)).isTrue()
+
+      testScheduler.advanceTimeBy(5_000)
+      testScheduler.runCurrent()
+      assertThat(lockService.isWizardOpen.value).isTrue()
+      gateNormal.complete(Unit)
+      job0.join()
+      assertThat(lockService.isWizardOpen.value).isFalse()
+
+      // Stuck NonCancellable child holds lock through 14,999ms (rejecting second wizard), then releases at 15,000ms.
+      val sub1 = CountDownLatch(1)
+      val entered1 = CountDownLatch(1)
+      val controller1 = TestWizardController()
+      var showCoreReturned = false
+      val job1 = launch {
+        GlassesPairingWizard.showCore(
+          null,
+          null,
+          flowWithNonCancellableCleanup(sub1, entered1, gateStuck),
+          null,
+          phone,
+          scopeJoinTimeout = 15.seconds,
+        ) { _, _, _, _, _, _ ->
+          controller1
+        }
+        showCoreReturned = true
+      }
+      testScheduler.runCurrent()
+      assertThat(sub1.await(5, TimeUnit.SECONDS)).isTrue()
+      controller1.close(false)
+      testScheduler.runCurrent()
+      assertThat(entered1.await(5, TimeUnit.SECONDS)).isTrue()
+
+      testScheduler.advanceTimeBy(14_999)
+      testScheduler.runCurrent()
+      assertThat(showCoreReturned).isFalse()
+      assertThat(lockService.isWizardOpen.value).isTrue()
+      val rejected = TestWizardController()
+      assertThat(GlassesPairingWizard.showCore(null, null, MutableStateFlow(emptyList()), null, phone) { _, _, _, _, _, _ -> rejected })
+        .isNull()
+      assertThat(rejected.showCalled).isFalse()
+
+      testScheduler.advanceTimeBy(2)
+      testScheduler.runCurrent()
+      assertThat(showCoreReturned).isTrue()
+      assertThat(lockService.isWizardOpen.value).isFalse()
+      gateStuck.complete(Unit)
+      job1.join()
+    } finally {
+      gateNormal.complete(Unit)
+      gateStuck.complete(Unit)
+      handleScope.cancel()
+    }
+  }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  @Test
+  fun testShowCore_releasesWizardLockAndCancelsScopeOnFailureOrCancellation() = runTestOnEdt {
+    val lockService = service<GlassesPairingLockService>()
+    val handleScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+    val phone = connectedTestDevice("p1", "emulator-5554", "Pixel 9", DeviceType.HANDHELD, handleScope)
+    try {
+      // Factory exception cancels the created wizard scope and releases the lock.
+      val subscribed = CountDownLatch(1)
+      val scopeCancelled = CountDownLatch(1)
+      val cancellableFlow = flow {
+        emit(listOf(phone))
+        subscribed.countDown()
+        try {
+          awaitCancellation()
+        } finally {
+          scopeCancelled.countDown()
+        }
+      }
+      assertFailsWith<IllegalStateException> {
+        GlassesPairingWizard.showCore(null, null, cancellableFlow, null, phone) { _, _, _, _, _, _ ->
+          assertThat(subscribed.await(5, TimeUnit.SECONDS)).isTrue()
+          error("factory boom")
+        }
+      }
+      assertThat(scopeCancelled.await(5, TimeUnit.SECONDS)).isTrue()
+      assertThat(lockService.isWizardOpen.value).isFalse()
+
+      // Controller.show() exception releases lock cleanly.
+      assertFailsWith<IllegalStateException> {
+        GlassesPairingWizard.showCore(null, null, MutableStateFlow(emptyList()), null, phone) { _, _, _, _, _, _ ->
+          object : WizardController {
+            override suspend fun show(): Boolean = error("boom")
+          }
+        }
+      }
+      assertThat(lockService.isWizardOpen.value).isFalse()
+
+      // Caller cancellation also releases lock cleanly.
+      val cancelController = TestWizardController()
+      val cancelledJob = launch {
+        GlassesPairingWizard.showCore(null, null, MutableStateFlow(emptyList()), null, phone) { _, _, _, _, _, _ -> cancelController }
+      }
+      testScheduler.runCurrent()
+      assertThat(cancelController.showCalled).isTrue()
+      cancelledJob.cancel()
+      cancelledJob.join()
+      assertThat(lockService.isWizardOpen.value).isFalse()
+    } finally {
+      handleScope.cancel()
+    }
+  }
+
+  @OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
+  @Test
+  fun testSelectGlassesPage_wipeFailureSurfacesRetryAndRecovers() = runTest {
+    val prevDialog = TestDialogManager.setTestDialog(TestDialog { Messages.YES })
+    val coroutineScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+    val avdRoot = temporaryDirectoryRule.newPath()
+    val (oldPhoneInfo, glassesInfo, newPhoneInfo) = createRepairAvdInfos(avdRoot)
+    val fixture = createProvisionerHandlesFixture(avdRoot, Dispatchers.IO, oldPhoneInfo, glassesInfo, newPhoneInfo)
+    var ui: TestComposeWizard? = null
+    try {
+      val mockConn = mock<AvdManagerConnection>().apply { whenever(wipeUserData(any())).thenReturn(false, true) }
+      AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+
+      val pairInvocations = AtomicInteger(0)
+      val pairer =
+        object : GlassesPairer {
+          override fun pair(g: DeviceHandle, p: DeviceHandle, project: Project?, onMacRetrieved: (String) -> Unit): Flow<PairingState> =
+            flow {
+              pairInvocations.incrementAndGet()
+              onMacRetrieved("00:11:22:33:44:55")
+              emit(PairingState.Complete(p.state.properties.title, g.state.properties.title))
+            }
+        }
+      val newPhone = fixture.handles[2]
+      val wizard = GlassesPairingWizard(null, coroutineScope, fixture.devicesFlow, null, pairer, { true }, initialPhoneHandle = newPhone)
+      val createdUi = TestComposeWizard { with(wizard) { SelectGlassesPage() } }.also { ui = it }
+      composeTestRule.setContent { createdUi.Content() }
+
+      // Wipe failure surfaces "Failed to unpair ..." with "Unpair and Retry" without calling pairer, then recovers once fixed.
+      composeTestRule.onNodeWithText("Fake Device 2").performClick()
+      composeTestRule.onNodeWithText("Next").performClick()
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Failed to unpair Fake Device 2"), 10_000)
+      assertThat(pairInvocations.get()).isEqualTo(0)
+      assertThat(
+          Files.readAllLines(oldPhoneInfo.dataFolderPath.resolve("user-settings.ini")).any {
+            it.startsWith(UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)
+          }
+        )
+        .isTrue()
+
+      composeTestRule.onNodeWithText("Unpair and Retry").assertIsEnabled().performClick()
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Successfully paired Fake Device 3 with Fake Device 2"), 10_000)
+      assertThat(pairInvocations.get()).isEqualTo(1)
+    } finally {
+      ui?.close()
+      fixture.close()
+      AvdManagerConnection.resetConnectionFactory()
+      TestDialogManager.setTestDialog(prevDialog)
+      coroutineScope.cancel()
+    }
+  }
+
+  @OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
+  @Test
+  fun testShowCore_cancelMidUnpairCommit_holdsLockUntilIniCleaned() = runTest {
+    val prevDialog = TestDialogManager.setTestDialog(TestDialog { Messages.YES })
+    val coroutineScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+    val avdRoot = temporaryDirectoryRule.newPath()
+    val (oldPhoneInfo, glassesInfo, newPhoneInfo) = createRepairAvdInfos(avdRoot)
+    val commitQueued = CompletableDeferred<Unit>()
+    val ioScheduler = TestCoroutineScheduler()
+    val gatedIo =
+      object : CoroutineDispatcher() {
+        private val delegate = StandardTestDispatcher(ioScheduler)
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+          commitQueued.complete(Unit)
+          delegate.dispatch(context, block)
+        }
+      }
+    val fixture = createProvisionerHandlesFixture(avdRoot, gatedIo, oldPhoneInfo, glassesInfo, newPhoneInfo)
+    var ui: TestComposeWizard? = null
+    try {
+      val mockConn = mock<AvdManagerConnection> { on { wipeUserData(any()) } doReturn true }
+      AvdManagerConnection.setConnectionFactory { _, _ -> mockConn }
+
+      val lockService = service<GlassesPairingLockService>()
+      val controller = TestWizardController()
+      val testWizard = CompletableDeferred<TestComposeWizard>()
+      val pairer =
+        object : GlassesPairer {
+          override fun pair(g: DeviceHandle, p: DeviceHandle, project: Project?, onMacRetrieved: (String) -> Unit): Flow<PairingState> =
+            emptyFlow()
+        }
+      val showJob =
+        coroutineScope.async(Dispatchers.EDT) {
+          GlassesPairingWizard.showCore(null, null, fixture.devicesFlow, null, fixture.handles[2], pairer, { true }) {
+            _,
+            _,
+            _,
+            _,
+            _,
+            content ->
+            TestComposeWizard { content() }
+              .also {
+                ui = it
+                testWizard.complete(it)
+              }
+            controller
+          }
+        }
+      val createdUi = testWizard.await()
+      composeTestRule.setContent { createdUi.Content() }
+      composeTestRule.onNodeWithText("Fake Device 2").performClick()
+      composeTestRule.onNodeWithText("Next").performClick()
+      commitQueued.await()
+
+      // Closing showCore while NonCancellable commit is queued holds the wizard lock until commit finishes cleaning both .ini files.
+      controller.close(false)
+      // Flush the EDT so showCore enters its finally block and suspends on job.join() before releasing gatedIo.
+      withContext(Dispatchers.EDT) {}
+      assertThat(showJob.isCompleted).isFalse()
+      assertThat(lockService.isWizardOpen.value).isTrue()
+      ioScheduler.runCurrent()
+      assertThat(showJob.await()).isNull()
+      assertThat(lockService.isWizardOpen.value).isFalse()
+      assertThat(
+          Files.readAllLines(oldPhoneInfo.dataFolderPath.resolve("user-settings.ini")).any {
+            it.startsWith(UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)
+          }
+        )
+        .isFalse()
+      assertThat(
+          Files.readAllLines(glassesInfo.dataFolderPath.resolve("user-settings.ini")).any {
+            it.startsWith(UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)
+          }
+        )
+        .isFalse()
+    } finally {
+      ui?.close()
+      fixture.close()
+      AvdManagerConnection.resetConnectionFactory()
+      TestDialogManager.setTestDialog(prevDialog)
+      coroutineScope.cancel()
+    }
+  }
+
+  private fun createRepairAvdInfos(
+    avdRoot: Path,
+    extraOldPhoneSettings: Map<String, String> = emptyMap(),
+  ): Triple<AvdInfo, AvdInfo, AvdInfo> {
+    fun idStr(index: Int) =
+      DeviceId(LocalEmulatorProvisionerPlugin.PLUGIN_ID, false, "path=${avdRoot.resolve("fake_avd_$index.avd")}").toString()
+    val oldPhoneInfo =
+      makeAvdInfo(
+        avdRoot,
+        1,
+        tag = SystemImageTags.AI_GLASSES_COMPATIBLE_TAG,
+        userSettings = mapOf("${UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX}1" to idStr(2)) + extraOldPhoneSettings,
+      )
+    val glassesInfo =
+      makeAvdInfo(
+        avdRoot,
+        2,
+        tag = SystemImageTags.AI_GLASSES_TAG,
+        userSettings = mapOf("${UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX}1" to idStr(1)),
+      )
+    val newPhoneInfo = makeAvdInfo(avdRoot, 3, tag = SystemImageTags.AI_GLASSES_COMPATIBLE_TAG)
+    return Triple(oldPhoneInfo, glassesInfo, newPhoneInfo)
+  }
+
+  private fun mockAndroidSdks(avdRoot: Path) {
+    val mockSdkHandler = mock<AndroidSdkHandler> { on { location } doReturn avdRoot }
+    val mockSdks = mock<AndroidSdks> { on { tryToChooseSdkHandler() } doReturn mockSdkHandler }
+    ApplicationManager.getApplication().replaceService(AndroidSdks::class.java, mockSdks, disposableRule.disposable)
+  }
+
+  private fun TestScope.createProvisionerHandlesFixture(
+    avdRoot: Path = temporaryDirectoryRule.newPath(),
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    vararg infos: AvdInfo,
+  ): ProvisionerHandlesFixture {
+    mockAndroidSdks(avdRoot)
+    for (info in infos) {
+      Files.createDirectories(info.dataFolderPath)
+      Files.write(info.dataFolderPath.resolve("user-settings.ini"), info.userSettings.map { "${it.key}=${it.value}" })
+    }
+    val handleScope = backgroundScope.createChildScope()
+    val handlesFlow = MutableStateFlow<List<StudioLocalEmulatorDeviceHandle>>(emptyList())
+    val scanner =
+      object : AbstractAvdScanner(handleScope) {
+        override fun scanAvds(): List<AvdInfo> = emptyList()
+
+        override fun logError(message: String, exception: Throwable) = throw exception
+      }
+    val handles = infos.map { info ->
+      StudioLocalEmulatorDeviceHandle(
+        null,
+        LocalEmulatorDeviceHandle(testContext(this), scanner, handleScope, emptyList(), info),
+        testContext(this),
+        handlesFlow,
+        ioDispatcher,
+        Dispatchers.EDT,
+      )
+    }
+    handlesFlow.value = handles
+    return ProvisionerHandlesFixture(handleScope, handles, handlesFlow, MutableStateFlow(handles))
+  }
+}
+
+private class ProvisionerHandlesFixture(
+  private val handleScope: CoroutineScope,
+  val handles: List<StudioLocalEmulatorDeviceHandle>,
+  val handlesFlow: MutableStateFlow<List<StudioLocalEmulatorDeviceHandle>>,
+  val devicesFlow: MutableStateFlow<List<DeviceHandle>>,
+) {
+  fun close() = handleScope.cancel()
 }
 
 private class TestWizardController : WizardController {
@@ -2871,15 +3264,15 @@ private fun createLaunchingState(phone: LaunchState, glasses: LaunchState) =
 
 private class FakeGlassesInteractivePairableDeviceHandle(
   val delegate: DeviceHandle,
-  var pairEnabled: Boolean = true,
-  var unpairEnabled: Boolean = true,
+  pairEnabled: Boolean = true,
+  unpairEnabled: Boolean = true,
   private val onUnpair: suspend () -> Unit = {},
 ) : GlassesInteractivePairableDeviceHandle, DeviceHandle by delegate {
-  override fun isPairGlassesEnabled() = pairEnabled
+  override val isPairGlassesEnabled = MutableStateFlow(pairEnabled)
 
   override suspend fun pairGlasses(parent: java.awt.Component?, project: com.intellij.openapi.project.Project?) = true
 
-  override fun isUnpairGlassesEnabled() = unpairEnabled
+  override val isUnpairGlassesEnabled = MutableStateFlow(unpairEnabled)
 
   override suspend fun unpairGlasses(parent: java.awt.Component?) {
     onUnpair()

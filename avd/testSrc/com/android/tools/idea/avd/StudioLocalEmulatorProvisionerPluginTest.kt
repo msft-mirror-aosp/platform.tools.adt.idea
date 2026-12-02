@@ -267,7 +267,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
       )
 
     // Wait for it to become enabled
-    yieldUntil { handle.isPairGlassesEnabled() }
+    yieldUntil { handle.isPairGlassesEnabled.value }
 
     val completion = CompletableDeferred<Boolean>()
     val job = launch {
@@ -280,12 +280,12 @@ class StudioLocalEmulatorProvisionerPluginTest {
 
     val lockService = ApplicationManager.getApplication().getService(GlassesPairingLockService::class.java)
     yieldUntil { lockService.isWizardOpen.value }
-    yieldUntil { !handle.isPairGlassesEnabled() }
+    yieldUntil { !handle.isPairGlassesEnabled.value }
 
     completion.complete(false)
     job.join()
 
-    yieldUntil { handle.isPairGlassesEnabled() }
+    yieldUntil { handle.isPairGlassesEnabled.value }
 
     handleScope.cancel()
   }
@@ -697,13 +697,17 @@ class StudioLocalEmulatorProvisionerPluginTest {
       provisioner.devices.value.first { (it.state.properties as? LocalEmulatorProperties)?.isAiGlassesCompatible == false }
         as StudioLocalEmulatorDeviceHandle
 
-    assertThat(compatibleHandle.isPairGlassesEnabled()).isTrue()
-    assertThat(standardHandle.isPairGlassesEnabled()).isFalse()
+    assertThat(compatibleHandle.isPairGlassesEnabled.value).isTrue()
+    assertThat(standardHandle.isPairGlassesEnabled.value).isFalse()
 
     val lockService = ApplicationManager.getApplication().getService(GlassesPairingLockService::class.java)
     lockService.setWizardOpen(true)
-    assertThat(compatibleHandle.isPairGlassesEnabled()).isFalse()
-    lockService.setWizardOpen(false)
+    try {
+      yieldUntil { !compatibleHandle.isPairGlassesEnabled.value }
+    } finally {
+      lockService.setWizardOpen(false)
+    }
+    yieldUntil { compatibleHandle.isPairGlassesEnabled.value }
   }
 
   @Test
@@ -750,9 +754,17 @@ class StudioLocalEmulatorProvisionerPluginTest {
     yieldUntil { getPairedGlassesInfos(phoneHandle).isNotEmpty() }
     assertThat((glassesHandle.state.properties as LocalEmulatorProperties).pairedPhoneId).isEqualTo(phoneHandle.id)
 
-    // Verify the unpair action is strictly enabled on glasses and disabled/absent on phone handles
-    assertThat(glassesHandle.isUnpairGlassesEnabled()).isTrue()
-    assertThat(phoneHandle.isUnpairGlassesEnabled()).isFalse()
+    // Verify the unpair action is enabled on glasses, disabled on phone handles, and gated by isWizardOpen
+    yieldUntil { glassesHandle.isUnpairGlassesEnabled.value }
+    assertThat(phoneHandle.isUnpairGlassesEnabled.value).isFalse()
+    val lockService = service<GlassesPairingLockService>()
+    lockService.setWizardOpen(true)
+    try {
+      yieldUntil { !glassesHandle.isUnpairGlassesEnabled.value }
+    } finally {
+      lockService.setWizardOpen(false)
+    }
+    yieldUntil { glassesHandle.isUnpairGlassesEnabled.value }
 
     // Invoke unpair
     glassesHandle.unpairGlasses(null)
@@ -1267,8 +1279,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
     broadcastStarted.await()
     yieldUntil { glasses.state.isTransitioning && glasses.state.status == "Unpairing..." }
     yieldUntil { !glasses.wipeDataAction.presentation.value.enabled && !glasses.activationAction.presentation.value.enabled }
-    assertThat(glasses.isUnpairGlassesEnabled()).isFalse()
-    assertThat(glasses.isPairGlassesEnabled()).isFalse()
+    yieldUntil { !glasses.isUnpairGlassesEnabled.value && !glasses.isPairGlassesEnabled.value }
     assertThat(glasses.pairGlasses(null, null)).isFalse()
     assertThat(wizardLaunched).isFalse()
     assertThat(glasses.isDeleteEnabled()).isFalse()
@@ -1350,8 +1361,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
         lockService.finishUnpair(unrelatedId)
         assertThat(lockService.unpairingDevices.value).containsExactly(glassesA.id)
 
-        assertThat(glassesB.isUnpairGlassesEnabled()).isFalse()
-        assertThat(glassesB.isPairGlassesEnabled()).isFalse()
+        yieldUntil { !glassesB.isUnpairGlassesEnabled.value && !glassesB.isPairGlassesEnabled.value }
         assertThat(glassesB.isDeleteEnabled()).isFalse()
         assertThat(glassesB.isDuplicateEnabled()).isFalse()
         assertFailsWith<DeviceActionException> { glassesB.deactivationAction.deactivate() }
@@ -1389,6 +1399,8 @@ class StudioLocalEmulatorProvisionerPluginTest {
           assertThat(glassesCDisconnected.activationAction.presentation.value.enabled).isFalse()
           assertThat(glassesCDisconnected.coldBootAction.presentation.value.enabled).isFalse()
           assertThat(glassesCDisconnected.bootSnapshotAction.presentation.value.enabled).isFalse()
+          assertThat(glassesCDisconnected.isPairGlassesEnabled.value).isFalse()
+          assertThat(glassesCDisconnected.isUnpairGlassesEnabled.value).isFalse()
 
           val connectedBaseState = baseGlassesB.state
           assertThat(connectedBaseState).isInstanceOf(DeviceState.Connected::class.java)
@@ -1415,6 +1427,8 @@ class StudioLocalEmulatorProvisionerPluginTest {
           assertThat(glassesCConnected.deactivationAction.presentation.value.enabled).isFalse()
           assertThat(glassesCConnected.wipeDataAction.presentation.value.enabled).isFalse()
           assertThat(glassesCConnected.activationAction.presentation.value.enabled).isFalse()
+          assertThat(glassesCConnected.isPairGlassesEnabled.value).isFalse()
+          assertThat(glassesCConnected.isUnpairGlassesEnabled.value).isFalse()
         } finally {
           pausedScope.cancel()
           pausedDispatcher.scheduler.advanceUntilIdle()

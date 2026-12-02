@@ -85,6 +85,7 @@ import java.io.IOException
 import java.text.Collator
 import javax.swing.JComponent
 import javax.swing.SwingUtilities
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.collections.immutable.ImmutableList
@@ -92,9 +93,11 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -113,6 +116,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -133,6 +137,7 @@ private const val GLASSES_CORE_CONNECTING_IMAGE_PATH = "/screens/glasses_core.pn
 private const val GLASSES_PAIRING_BRIDGE_IMAGE_PATH = "/screens/glasses_pairing_bridge.svg"
 private const val GLASSES_PAIRING_SUCCESS_IMAGE_PATH = "/screens/glasses_pairing_success.svg"
 private const val GLASSES_PAIRING_ERROR_IMAGE_PATH = "/screens/glasses_pairing_error.svg"
+private val WIZARD_SCOPE_JOIN_TIMEOUT = 15.seconds
 
 internal interface WizardController {
   suspend fun show(): Boolean
@@ -212,6 +217,7 @@ internal constructor(
       phoneHandle: DeviceHandle? = null,
       pairer: GlassesPairer = DefaultGlassesPairer,
       isCompatible: (DeviceHandle) -> Boolean = ::isAiGlassesCompatible,
+      scopeJoinTimeout: Duration = WIZARD_SCOPE_JOIN_TIMEOUT,
       factory: (Project?, String, Component?, Dimension, Dimension, @Composable WizardPageScope.() -> Unit) -> WizardController,
     ): GlassesPairingResult? {
       val lockService = service<GlassesPairingLockService>()
@@ -241,44 +247,52 @@ internal constructor(
         }
       }
 
-      GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.PAIRING_ASSISTANT_LAUNCHED)
-      val coroutineScope = CoroutineScope(SupervisorJob())
-      val wizard =
-        GlassesPairingWizard(
-          project,
-          coroutineScope,
-          devicesFlow,
-          initialGlassesHandle = glassesHandle,
-          pairer = pairer,
-          isCompatible = isCompatible,
-          initialPhoneHandle = phoneHandle,
-        )
-      val controller =
-        factory(project, "Glasses Pairing Assistant", parent, JBUI.size(400, 200), JBUI.size(800, 500)) {
-          with(wizard) {
-            if (glassesHandle != null) {
-              if (phoneHandle != null) {
-                PreselectedPairingPage(glassesHandle = glassesHandle, phoneHandle = phoneHandle)
-              } else {
-                SelectDevicePage()
-              }
-            } else {
-              SelectGlassesPage()
-            }
-          }
-        }
-
+      val wizardScope = CoroutineScope(SupervisorJob(currentCoroutineContext().job))
       lockService.setWizardOpen(true)
       try {
+        GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.PAIRING_ASSISTANT_LAUNCHED)
+        val wizard =
+          GlassesPairingWizard(
+            project,
+            wizardScope,
+            devicesFlow,
+            initialGlassesHandle = glassesHandle,
+            pairer = pairer,
+            isCompatible = isCompatible,
+            initialPhoneHandle = phoneHandle,
+          )
+        val controller =
+          factory(project, "Glasses Pairing Assistant", parent, JBUI.size(400, 200), JBUI.size(800, 500)) {
+            with(wizard) {
+              if (glassesHandle != null) {
+                if (phoneHandle != null) {
+                  PreselectedPairingPage(glassesHandle = glassesHandle, phoneHandle = phoneHandle)
+                } else {
+                  SelectDevicePage()
+                }
+              } else {
+                SelectGlassesPage()
+              }
+            }
+          }
         if (controller.show() || wizard.pairingFlow.value is PairingState.Complete) {
           return wizard.completedPairing
         }
         return null
       } finally {
-        // Ensure we cancel the wizard's scope and reset the global open state when it closes
-        // (either normally or via exception).
-        wizard.coroutineScope.cancel()
-        lockService.setWizardOpen(false)
+        try {
+          // Cancel the wizard's scope and wait up to scopeJoinTimeout for any post-stop unpair commit
+          // to finish before releasing the open-wizard lock.
+          wizardScope.cancel()
+          withContext(NonCancellable) {
+            if (withTimeoutOrNull(scopeJoinTimeout) { wizardScope.coroutineContext.job.join() } == null) {
+              logger<GlassesPairingWizard>()
+                .warn("Timed out waiting $scopeJoinTimeout for wizard coroutine scope to finish before releasing lock")
+            }
+          }
+        } finally {
+          lockService.setWizardOpen(false)
+        }
       }
     }
   }
@@ -415,17 +429,16 @@ internal constructor(
   }
 
   /**
-   * Unpairs and wipes [glasses] while showing [PairingState.Unpairing]. Returns false after emitting an error if unpairing throws or is
-   * still running after 2 minutes. That bound is soft, and so is closing the wizard during the step: cancellation cannot interrupt the
-   * blocking wipe, the host-record write or the provisioner's modal error dialogs, so one of those that has already started still finishes.
-   * The provisioner reports its own failures in a dialog and returns normally, so pairing proceeds and stops at the "already paired" check
-   * only if the glasses still hold their bond.
+   * Unpairs and wipes [glasses] while showing [PairingState.Unpairing]. Returns false after emitting an error if unpairing throws
+   * [DeviceActionException] or is still running after 2 minutes. Closing the wizard cancels the emulator stop wait immediately; once the
+   * emulator has stopped, the userdata wipe, phone unpair broadcast, and host settings cleanup finish together under [NonCancellable]
+   * before [showCore] releases [GlassesPairingLockService] (up to [WIZARD_SCOPE_JOIN_TIMEOUT]).
    */
   private suspend fun FlowCollector<PairingState>.unpair(glasses: GlassesInteractivePairableDeviceHandle): Boolean {
     val glassesName = glasses.state.properties.title
     emit(PairingState.Unpairing)
     try {
-      // Previous is disabled while unpairing, so bound the step; stopping the glasses alone can take up to 90 seconds.
+      // Previous is disabled while unpairing, so bound the step; stopping the glasses alone can take up to 30 seconds.
       if (withTimeoutOrNull(2.minutes) { glasses.unpairGlasses(parent = null) } != null) return true
       logger.warn("Timed out unpairing $glassesName")
     } catch (e: Exception) {

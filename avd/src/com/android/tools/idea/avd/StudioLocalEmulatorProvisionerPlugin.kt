@@ -257,19 +257,19 @@ class StudioLocalEmulatorDeviceHandle(
     this.phoneUnpairTimeout = phoneUnpairTimeout
   }
 
+  private val lockService
+    get() = service<GlassesPairingLockService>()
+
   private val isUnpairingActive: Boolean
-    get() = service<GlassesPairingLockService>().isUnpairing(id)
+    get() = lockService.isUnpairing(id)
+
+  private val isUnpairingFlow: Flow<Boolean> = lockService.unpairingDevices.map { id in it }.distinctUntilChanged()
 
   private fun currentDeviceState(): DeviceState =
     computeDeviceState(baseDeviceHandle.state, downloadTracker.downloadStates.value, isUnpairingActive)
 
   override val stateFlow: StateFlow<DeviceState> =
-    combine(
-        baseDeviceHandle.stateFlow,
-        downloadTracker.downloadStates,
-        service<GlassesPairingLockService>().unpairingDevices.map { id in it }.distinctUntilChanged(),
-        ::computeDeviceState,
-      )
+    combine(baseDeviceHandle.stateFlow, downloadTracker.downloadStates, isUnpairingFlow, ::computeDeviceState)
       .stateIn(scope, SharingStarted.Eagerly, currentDeviceState())
 
   private fun computeDeviceState(
@@ -729,15 +729,19 @@ class StudioLocalEmulatorDeviceHandle(
       )
       .ask(project)
 
-  override fun isPairGlassesEnabled(): Boolean =
-    !isUnpairingActive &&
-      !service<GlassesPairingLockService>().isWizardOpen.value &&
-      when (val properties = state.properties) {
+  private fun computePairGlassesEnabled(deviceState: DeviceState, isWizardOpen: Boolean, isUnpairing: Boolean): Boolean =
+    !isUnpairing &&
+      !isWizardOpen &&
+      when (val properties = deviceState.properties) {
         is LocalEmulatorProperties ->
           properties.deviceType == DeviceType.AI_GLASSES ||
             (properties.deviceType == DeviceType.HANDHELD && properties.isAiGlassesCompatible)
         else -> false
       }
+
+  override val isPairGlassesEnabled: StateFlow<Boolean> =
+    combine(stateFlow, lockService.isWizardOpen, isUnpairingFlow, ::computePairGlassesEnabled)
+      .stateIn(scope, SharingStarted.Eagerly, computePairGlassesEnabled(state, lockService.isWizardOpen.value, isUnpairingActive))
 
   override suspend fun pairGlasses(parent: Component?, project: Project?): Boolean {
     if (isUnpairingActive) return false
@@ -803,11 +807,16 @@ class StudioLocalEmulatorDeviceHandle(
     return false
   }
 
-  override fun isUnpairGlassesEnabled(): Boolean =
-    !isUnpairingActive &&
-      state.properties.deviceType == DeviceType.AI_GLASSES &&
-      state.properties.pairedPhoneId != null &&
-      !state.isTransitioning
+  private fun computeUnpairGlassesEnabled(deviceState: DeviceState, isWizardOpen: Boolean, isUnpairing: Boolean): Boolean =
+    !isUnpairing &&
+      !isWizardOpen &&
+      deviceState.properties.deviceType == DeviceType.AI_GLASSES &&
+      deviceState.properties.pairedPhoneId != null &&
+      !deviceState.isTransitioning
+
+  override val isUnpairGlassesEnabled: StateFlow<Boolean> =
+    combine(stateFlow, lockService.isWizardOpen, isUnpairingFlow, ::computeUnpairGlassesEnabled)
+      .stateIn(scope, SharingStarted.Eagerly, computeUnpairGlassesEnabled(state, lockService.isWizardOpen.value, isUnpairingActive))
 
   private suspend inline fun <T> runBestEffort(failureMessage: String, block: () -> T): T? =
     try {

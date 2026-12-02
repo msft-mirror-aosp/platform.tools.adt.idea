@@ -43,6 +43,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,15 +71,28 @@ private constructor(
   val handle: DeviceHandle,
 ) : JPanel() {
 
+  private data class SelectedRemoveState(
+    val pairedDevice: DeviceHandle,
+    val delegate: PairingDelegate,
+    val presentation: RemovePresentation,
+  )
+
+  private var supportedAddDelegates: List<PairingDelegate> = emptyList()
+  private var selectedRemoveState: SelectedRemoveState? = null
+
   val addButton =
     CommonButton(AllIcons.General.Add).also { button ->
       button.disabledIcon = IconLoader.getDisabledIcon(AllIcons.General.Add)
       button.toolTipText = "Add"
+      button.isEnabled = false
       button.addActionListener {
-        val supportedDelegates = pairingDelegates.filter { it.isPairDeviceWizardSupported(handle) }
+        val supportedDelegates = supportedAddDelegates
         when (supportedDelegates.size) {
           0 -> {}
-          1 -> scope.launch(uiContext) { supportedDelegates.single().showPairDeviceWizard(this@PairedDevicesPanel, handle) }
+          1 -> {
+            val delegate = supportedDelegates.single()
+            scope.launch(uiContext) { delegate.showPairDeviceWizard(this@PairedDevicesPanel, handle) }
+          }
           else -> {
             val actions =
               DefaultActionGroup(
@@ -121,20 +136,33 @@ private constructor(
     add(scrollPane)
 
     scope.launch(uiContext) {
-      handle.stateFlow.collect {
-        val supportedCount = pairingDelegates.count { delegate -> delegate.isPairDeviceWizardSupported(handle) }
-        addButton.isEnabled = supportedCount > 0
-        updateRemoveButtonState()
+      val supportedDelegatesFlow =
+        if (pairingDelegates.isEmpty()) {
+          flowOf(emptyList())
+        } else {
+          combine(
+            pairingDelegates.map { delegate ->
+              delegate.isPairDeviceWizardSupported(handle).map { isSupported -> delegate.takeIf { isSupported } }
+            }
+          ) { delegates ->
+            delegates.filterNotNull()
+          }
+        }
+      supportedDelegatesFlow.collect { delegates ->
+        supportedAddDelegates = delegates
+        addButton.isEnabled = delegates.isNotEmpty()
       }
     }
 
     scope.launch(uiContext) {
       pairingsTable.selection.asFlow().collectLatest {
-        val pairedDevice = selectedPairedDevice
-        if (pairedDevice != null) {
-          pairedDevice.stateFlow.collect { updateRemoveButtonState() }
-        } else {
-          updateRemoveButtonState()
+        selectedRemoveState = null
+        removeButton.isEnabled = false
+        val pairedDevice = selectedPairedDevice ?: return@collectLatest
+        val delegate = getDelegateForPairedDevice(pairedDevice) ?: return@collectLatest
+        delegate.removePresentation(handle, pairedDevice).collect { presentation ->
+          selectedRemoveState = SelectedRemoveState(pairedDevice, delegate, presentation)
+          removeButton.isEnabled = presentation.isEnabled
         }
       }
     }
@@ -179,18 +207,9 @@ private constructor(
     }
   }
 
-  private fun updateRemoveButtonState() {
-    val pairedDevice = selectedPairedDevice
-    val presentation = pairedDevice?.let { device -> getDelegateForPairedDevice(device)?.getRemovePresentation(handle, device) }
-    removeButton.isEnabled = presentation?.isEnabled == true
-  }
-
   fun removeSelectedPairing() {
-    val pairedDevice = selectedPairedDevice ?: return
-    val delegate = getDelegateForPairedDevice(pairedDevice) ?: return
-
-    val presentation = delegate.getRemovePresentation(handle, pairedDevice)
-    if (!presentation.isEnabled) return
+    val (pairedDevice, delegate, presentation) = selectedRemoveState ?: return
+    if (pairedDevice != selectedPairedDevice || !presentation.isEnabled) return
 
     val disconnect =
       MessageDialogBuilder.okCancel(presentation.confirmationTitle, presentation.confirmationMessage)
@@ -198,8 +217,12 @@ private constructor(
         .yesText("Disconnect")
         .ask(this)
 
-    if (disconnect) {
-      handle.scope.launch { delegate.removeDevice(this@PairedDevicesPanel, handle, pairedDevice) }
+    if (disconnect && selectedPairedDevice == pairedDevice) {
+      handle.scope.launch {
+        if (delegate.removePresentation(handle, pairedDevice).first().isEnabled) {
+          delegate.removeDevice(this@PairedDevicesPanel, handle, pairedDevice)
+        }
+      }
     }
   }
 

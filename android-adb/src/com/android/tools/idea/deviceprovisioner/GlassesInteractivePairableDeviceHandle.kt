@@ -18,10 +18,11 @@ package com.android.tools.idea.deviceprovisioner
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.intellij.openapi.project.Project
 import java.awt.Component
+import kotlinx.coroutines.flow.StateFlow
 
 /** A DeviceHandle that supports a UI for setting up glasses pairing. */
 interface GlassesInteractivePairableDeviceHandle : DeviceHandle {
-  fun isPairGlassesEnabled(): Boolean
+  val isPairGlassesEnabled: StateFlow<Boolean>
 
   /**
    * Launches a UI for pairing this glasses device.
@@ -32,7 +33,7 @@ interface GlassesInteractivePairableDeviceHandle : DeviceHandle {
    */
   suspend fun pairGlasses(parent: Component?, project: Project?): Boolean
 
-  fun isUnpairGlassesEnabled(): Boolean
+  val isUnpairGlassesEnabled: StateFlow<Boolean>
 
   suspend fun unpairGlasses(parent: Component?)
 }

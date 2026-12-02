@@ -45,6 +45,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
@@ -63,18 +64,18 @@ class GlassesPairingTest {
 
   private class FakeGlassesInteractivePairableDeviceHandle(
     val delegate: FakeDeviceHandle,
-    var pairGlassesEnabled: Boolean = true,
-    var unpairGlassesEnabled: Boolean = true,
+    pairGlassesEnabled: Boolean = true,
+    unpairGlassesEnabled: Boolean = true,
     private val onUnpair: suspend () -> Unit = {},
   ) : GlassesInteractivePairableDeviceHandle, DeviceHandle by delegate {
 
-    override fun isPairGlassesEnabled(): Boolean = pairGlassesEnabled
+    override val isPairGlassesEnabled = MutableStateFlow(pairGlassesEnabled)
 
     override suspend fun pairGlasses(parent: Component?, project: Project?): Boolean {
       return true
     }
 
-    override fun isUnpairGlassesEnabled(): Boolean = unpairGlassesEnabled
+    override val isUnpairGlassesEnabled = MutableStateFlow(unpairGlassesEnabled)
 
     override suspend fun unpairGlasses(parent: Component?) = onUnpair()
   }
