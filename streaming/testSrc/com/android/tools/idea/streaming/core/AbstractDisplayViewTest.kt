@@ -405,6 +405,108 @@ class AbstractDisplayViewTest {
   }
 
   @Test
+  fun testParallelSwipeCoordinatesAndRotation() {
+    createView()
+    setPointer(30, 30)
+    fakeUi.keyboard.press(VK_CONTROL)
+    view.beginDrag(parallelSwipe = true)
+    assertThat(view.isParallelSwipe).isTrue()
+
+    // Rotation 0: offset along +X / -X by 10% of width (108 px).
+    view.displayOrientationQuadrants = 0
+    assertThat(view.multiTouchPoints(540, 1000)).isEqualTo(Point(648, 1000) to Point(432, 1000))
+    // Unclamped near edges when clampBounds is null; clamped when clampBounds is provided.
+    assertThat(view.multiTouchPoints(40, 1000)).isEqualTo(Point(148, 1000) to Point(-68, 1000))
+    assertThat(view.multiTouchPoints(40, 1000, clampBounds = view.deviceDisplaySize)).isEqualTo(Point(148, 1000) to Point(0, 1000))
+    assertThat(view.multiTouchPoints(1040, 1000)).isEqualTo(Point(1148, 1000) to Point(932, 1000))
+    assertThat(view.multiTouchPoints(1040, 1000, clampBounds = view.deviceDisplaySize)).isEqualTo(Point(1079, 1000) to Point(932, 1000))
+
+    // Rotation 1 (90° CCW): visual horizontal maps to device +Y / -Y by 10% of height (234 px).
+    view.displayOrientationQuadrants = 1
+    assertThat(view.multiTouchPoints(540, 1000)).isEqualTo(Point(540, 1234) to Point(540, 766))
+    assertThat(view.multiTouchPoints(540, 100, clampBounds = view.deviceDisplaySize)).isEqualTo(Point(540, 334) to Point(540, 0))
+
+    // Rotation 2 (180°): visual horizontal maps to device -X / +X, regardless of orientation correction.
+    view.displayOrientationQuadrants = 2
+    assertThat(view.multiTouchPoints(540, 1000)).isEqualTo(Point(432, 1000) to Point(648, 1000))
+    view.setOrientationCorrection(2)
+    assertThat(view.multiTouchPoints(540, 1000)).isEqualTo(Point(432, 1000) to Point(648, 1000))
+    view.setOrientationCorrection(0)
+
+    // Rotation 3 (270° CCW): visual horizontal maps to device -Y / +Y, including with correction = 2 (180° orientation-locked app).
+    view.displayOrientationQuadrants = 3
+    assertThat(view.multiTouchPoints(540, 1000)).isEqualTo(Point(540, 766) to Point(540, 1234))
+    view.setOrientationCorrection(2)
+    assertThat(view.multiTouchPoints(540, 1000)).isEqualTo(Point(540, 766) to Point(540, 1234))
+    view.setOrientationCorrection(0)
+
+    view.endDrag()
+    assertThat(view.isParallelSwipe).isFalse()
+    fakeUi.keyboard.release(VK_CONTROL)
+  }
+
+  @Test
+  fun testDrawMultiTouchFeedbackParallelSwipe() {
+    val displayRect = Rectangle(0, 0, 100, 200)
+    createView(width = 100, height = 200, displayRect = displayRect, scale = 1.0f)
+
+    // Cursor at (50, 80) -> parallel swipe fingers at (60, 80) and (40, 80); no center pivot at (50, 100) and no connector line at (50,
+    // 80).
+    setPointer(50, 80)
+    fakeUi.keyboard.press(VK_CONTROL)
+    view.beginDrag(parallelSwipe = true)
+
+    val swipeImage = BufferedImage(100, 200, BufferedImage.TYPE_INT_ARGB)
+    val g1 = swipeImage.createGraphics()
+    try {
+      view.drawFeedback(g1, displayRect, dragging = true)
+    } finally {
+      g1.dispose()
+    }
+    assertThat(swipeImage.getRGB(60, 80)).isNotEqualTo(0)
+    assertThat(swipeImage.getRGB(40, 80)).isNotEqualTo(0)
+    assertThat(swipeImage.getRGB(50, 80)).isEqualTo(0) // No connecting line between the two fingers.
+    assertThat(swipeImage.getRGB(50, 100)).isEqualTo(0) // No center pivot.
+
+    // Preserves incoming clip.
+    val viewportClip = Rectangle(0, 0, 50, 100)
+    val clippedImage = BufferedImage(100, 200, BufferedImage.TYPE_INT_ARGB)
+    val g2 = clippedImage.createGraphics()
+    try {
+      g2.clip = viewportClip
+      view.drawFeedback(g2, displayRect, dragging = true)
+    } finally {
+      g2.dispose()
+    }
+    assertThat(hasNonTransparentPixelOutside(clippedImage, viewportClip)).isFalse()
+    assertThat(clippedImage.getRGB(40, 80)).isNotEqualTo(0)
+
+    // Draws nothing when either finger is outside the display (cursor at x = 5 is within 10% of the left edge).
+    setPointer(5, 80)
+    val edgeImage = BufferedImage(100, 200, BufferedImage.TYPE_INT_ARGB)
+    val g3 = edgeImage.createGraphics()
+    try {
+      view.drawFeedback(g3, displayRect, dragging = false)
+    } finally {
+      g3.dispose()
+    }
+    assertThat(hasNonTransparentPixelOutside(edgeImage, Rectangle(0, 0, 0, 0))).isFalse()
+
+    // Draws nothing when cursor is outside the display.
+    setPointer(110, 80)
+    val outsideImage = BufferedImage(100, 200, BufferedImage.TYPE_INT_ARGB)
+    val g4 = outsideImage.createGraphics()
+    try {
+      view.drawFeedback(g4, displayRect, dragging = false)
+    } finally {
+      g4.dispose()
+      view.endDrag()
+      fakeUi.keyboard.release(VK_CONTROL)
+    }
+    assertThat(hasNonTransparentPixelOutside(outsideImage, Rectangle(0, 0, 0, 0))).isFalse()
+  }
+
+  @Test
   fun testEmptyProjectionRectangleReturnsNullCoordinates() {
     createView()
     setPointer(30, 30)
@@ -443,6 +545,9 @@ class AbstractDisplayViewTest {
     val canResumeDrag: Boolean
       get() = multiTouchDragCanResume
 
+    val isParallelSwipe: Boolean
+      get() = multiTouchParallelSwipe
+
     val multiTouchModeEvents = mutableListOf<Pair<Boolean, Point>>()
 
     private var mousePoint: Point? = null
@@ -478,9 +583,9 @@ class AbstractDisplayViewTest {
       updateMultiTouch(lastModifiers, anchorAllowed = false)
     }
 
-    fun beginDrag() {
+    fun beginDrag(parallelSwipe: Boolean = false) {
       dragging = true
-      startMultiTouchDrag()
+      startMultiTouchDrag(if (parallelSwipe) MultiTouchDragMode.PARALLEL_SWIPE else MultiTouchDragMode.PINCH)
       updateMultiTouch(lastModifiers, anchorAllowed = false)
     }
 
@@ -496,6 +601,9 @@ class AbstractDisplayViewTest {
 
     fun mirror(x: Int, y: Int, clampBounds: Dimension? = null): Point =
       computeMirroredTouchPoint(x, y, deviceDisplaySize.width, deviceDisplaySize.height, clampBounds)
+
+    fun multiTouchPoints(x: Int, y: Int, clampBounds: Dimension? = null): Pair<Point, Point> =
+      computeMultiTouchPoints(x, y, deviceDisplaySize.width, deviceDisplaySize.height, clampBounds)
 
     fun drawFeedback(graphics: Graphics2D, displayRectangle: Rectangle, dragging: Boolean) {
       drawMultiTouchFeedback(graphics, displayRectangle, dragging)
@@ -530,9 +638,12 @@ class AbstractDisplayViewTest {
       if (!isMultiTouchPointerInsideDisplay(point)) {
         return false
       }
-      val first = toDeviceDisplayCoordinates(point) ?: return false
-      return first in deviceDisplaySize &&
-        computeMirroredTouchPoint(first.x, first.y, deviceDisplaySize.width, deviceDisplaySize.height) in deviceDisplaySize
+      val center = toDeviceDisplayCoordinates(point) ?: return false
+      if (center !in deviceDisplaySize) {
+        return false
+      }
+      val (first, second) = computeMultiTouchPoints(center.x, center.y, deviceDisplaySize.width, deviceDisplaySize.height)
+      return first in deviceDisplaySize && second in deviceDisplaySize
     }
 
     private fun updateMultiTouch(modifiers: Int, anchorAllowed: Boolean) {

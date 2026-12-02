@@ -175,24 +175,47 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
     get() = multiTouchPivot != null
 
   /**
-   * True when a 2-finger drag can start or resume as soon as both fingers are inside the display.
+   * Active multi-touch drag mode, or [MultiTouchDragMode.NONE] when no multi-touch drag is active or resumable.
    *
-   * Remains true while the primary mouse button and required modifiers (Ctrl, plus Shift if started with a custom pivot) stay held without
-   * being invalidated.
+   * Remains non-[MultiTouchDragMode.NONE] while the active multi-touch mouse button and required modifiers (Ctrl, plus Shift if started
+   * with a custom pivot) stay held without being invalidated.
    */
-  protected var multiTouchDragCanResume: Boolean = false
+  protected var multiTouchDragMode: MultiTouchDragMode = MultiTouchDragMode.NONE
     private set
+
+  protected val multiTouchDragCanResume: Boolean
+    get() = multiTouchDragMode != MultiTouchDragMode.NONE
 
   private var multiTouchDragRequiresShift: Boolean = false
 
-  protected fun startMultiTouchDrag() {
-    multiTouchDragCanResume = true
-    multiTouchDragRequiresShift = multiTouchPivot != null
+  /** True when the active multi-touch drag is a two-finger parallel swipe (Ctrl+Right-Click drag). */
+  protected val multiTouchParallelSwipe: Boolean
+    get() = multiTouchDragMode == MultiTouchDragMode.PARALLEL_SWIPE
+
+  protected val multiTouchDragButtonMask: Int
+    get() = if (multiTouchDragMode != MultiTouchDragMode.NONE) multiTouchDragMode.buttonMask else BUTTON1_DOWN_MASK
+
+  protected val disallowedMultiTouchButtonMask: Int
+    get() = if (multiTouchParallelSwipe) BUTTON2_DOWN_MASK else BUTTON2_DOWN_MASK or BUTTON3_DOWN_MASK
+
+  protected fun startMultiTouchDrag(mode: MultiTouchDragMode = MultiTouchDragMode.PINCH) {
+    require(mode != MultiTouchDragMode.NONE)
+    multiTouchDragMode = mode
+    multiTouchDragRequiresShift = mode == MultiTouchDragMode.PINCH && multiTouchPivot != null
   }
 
   protected fun clearMultiTouchDrag() {
-    multiTouchDragCanResume = false
+    multiTouchDragMode = MultiTouchDragMode.NONE
     multiTouchDragRequiresShift = false
+  }
+
+  /** Executes [beforeClear] while the current multi-touch drag mode is still active, then clears the drag state. */
+  protected inline fun finishMultiTouchDrag(beforeClear: () -> Unit) {
+    try {
+      beforeClear()
+    } finally {
+      clearMultiTouchDrag()
+    }
   }
 
   /**
@@ -329,7 +352,7 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
     mousePoint: Point?,
     anchorAllowed: Boolean,
   ) {
-    if (multiTouchDragCanResume && (!eligible || (multiTouchDragRequiresShift && (modifiers and SHIFT_DOWN_MASK) == 0))) {
+    if (eligible && multiTouchDragCanResume && multiTouchDragRequiresShift && (modifiers and SHIFT_DOWN_MASK) == 0) {
       clearMultiTouchDrag()
     }
     val mirroredInsideForHoverCustomPivot =
@@ -346,8 +369,7 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
       updateMultiTouchPivot(dragging = effectiveDragging, modifiers = modifiers, mousePoint = mousePoint, anchorAllowed = anchorAllowed)
       setMultiTouchMode(true)
     } else {
-      clearMultiTouchDrag()
-      setMultiTouchMode(false)
+      finishMultiTouchDrag { setMultiTouchMode(false) }
       updateMultiTouchPivotWhenInactive(modifiers = modifiers, canPreserveOutsideDisplay = eligible)
     }
   }
@@ -408,6 +430,46 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
   }
 
   /**
+   * Computes the device-coordinate offset `(dx, dy)` corresponding to +10% of the visual display width for two-finger parallel swipe,
+   * accounting for display rotation.
+   */
+  protected fun computeParallelSwipeDeviceOffset(displayWidth: Int, displayHeight: Int): Pair<Int, Int> {
+    return when (displayOrientationQuadrants) {
+      0 -> (displayWidth * PARALLEL_SWIPE_FINGER_OFFSET_RATIO).roundToInt() to 0
+      1 -> 0 to (displayHeight * PARALLEL_SWIPE_FINGER_OFFSET_RATIO).roundToInt()
+      2 -> -(displayWidth * PARALLEL_SWIPE_FINGER_OFFSET_RATIO).roundToInt() to 0
+      else -> 0 to -(displayHeight * PARALLEL_SWIPE_FINGER_OFFSET_RATIO).roundToInt()
+    }
+  }
+
+  /**
+   * Computes the primary and secondary multi-touch pointer coordinates for ([x], [y]) in device display coordinates.
+   *
+   * In parallel swipe mode, both pointers are offset horizontally on screen by [PARALLEL_SWIPE_FINGER_OFFSET_RATIO] of the visual display
+   * width around ([x], [y]), optionally clamped to [clampBounds]. Otherwise, the primary pointer is ([x], [y]) and the secondary pointer is
+   * reflected across the active custom pivot or across the display center.
+   */
+  protected fun computeMultiTouchPoints(
+    x: Int,
+    y: Int,
+    displayWidth: Int,
+    displayHeight: Int,
+    clampBounds: Dimension? = null,
+  ): Pair<Point, Point> {
+    if (multiTouchParallelSwipe) {
+      val (dx, dy) = computeParallelSwipeDeviceOffset(displayWidth, displayHeight)
+      val rawFirst = Point(x + dx, y + dy)
+      val rawSecond = Point(x - dx, y - dy)
+      val first = if (clampBounds != null) rawFirst.constrainInside(clampBounds) else rawFirst
+      val second = if (clampBounds != null) rawSecond.constrainInside(clampBounds) else rawSecond
+      return first to second
+    }
+    val first = if (clampBounds != null) Point(x, y).constrainInside(clampBounds) else Point(x, y)
+    val second = computeMirroredTouchPoint(x, y, displayWidth, displayHeight, clampBounds)
+    return first to second
+  }
+
+  /**
    * Computes the secondary multi-touch pointer coordinates by reflecting ([x], [y]) across the active custom pivot or across the display
    * center when no custom pivot is active, optionally clamping the result to [clampBounds].
    */
@@ -443,6 +505,9 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
     ) {
       return
     }
+    if (multiTouchParallelSwipe && !bothInside) {
+      return
+    }
 
     val pivot = multiTouchPivot
     val pivotPoint =
@@ -476,7 +541,18 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
       val r2 = r1 / 4
       val darkColor = Color(0, 154, 133, 157)
       val lightColor = Color(255, 255, 255, 157)
-      if (bothInside) {
+      if (multiTouchParallelSwipe) {
+        val touchPoint = (mouseLocation ?: return).scaled(screenScalingFactor)
+        val offsetX = (displayRectangle.width * PARALLEL_SWIPE_FINGER_OFFSET_RATIO).roundToInt()
+        val firstPoint = Point(touchPoint.x + offsetX, touchPoint.y)
+        val secondPoint = Point(touchPoint.x - offsetX, touchPoint.y)
+        val backgroundIntensity = if (dragging) 0.8 else 0.3
+        paintTouchBackground(g, firstPoint, r1, darkColor, backgroundIntensity)
+        paintTouchBackground(g, secondPoint, r1, darkColor, backgroundIntensity)
+        g.color = lightColor
+        g.drawCircle(firstPoint, r1)
+        g.drawCircle(secondPoint, r1)
+      } else if (bothInside) {
         val touchPoint = mouseLocation.scaled(screenScalingFactor)
         val mirrorPoint = Point(pivotPoint.x * 2 - touchPoint.x, pivotPoint.y * 2 - touchPoint.y)
         val touchCircle = createCircle(touchPoint, r1)
@@ -711,6 +787,12 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
     }
 
     return super.zoom(zoomType)
+  }
+
+  protected enum class MultiTouchDragMode(val button: Int, val buttonMask: Int) {
+    NONE(MouseEvent.NOBUTTON, 0),
+    PINCH(MouseEvent.BUTTON1, BUTTON1_DOWN_MASK),
+    PARALLEL_SWIPE(MouseEvent.BUTTON3, BUTTON3_DOWN_MASK),
   }
 
   private data class MultiTouchPivot(val normalizedX: Double, val normalizedY: Double, val deviceX: Int, val deviceY: Int)
@@ -991,3 +1073,4 @@ internal const val CTRL_SHIFT_DOWN_MASK = CTRL_DOWN_MASK or SHIFT_DOWN_MASK
 internal const val PROJECTION_RECTANGLE_PROPERTY = "projectionRectangle"
 
 private const val KEY_MODIFIERS_MASK = SHIFT_DOWN_MASK or CTRL_DOWN_MASK or META_DOWN_MASK or ALT_DOWN_MASK or ALT_GRAPH_DOWN_MASK
+private const val PARALLEL_SWIPE_FINGER_OFFSET_RATIO = 0.1
