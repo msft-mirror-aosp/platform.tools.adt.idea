@@ -35,7 +35,7 @@ java_test(
     name = "tools.memory-usage_tests",
     size = "small",
     data = ["//tools/adt/idea/memory-usage/src/main/native:liblightweight_heap_traverse"],
-    jvm_flags = ["-agentpath:$(location //tools/adt/idea/memory-usage/src/main/native:liblightweight_heap_traverse)"],
+    jvm_flags = ["-agentpath:$(rootpath //tools/adt/idea/memory-usage/src/main/native:liblightweight_heap_traverse)"],
     test_class = "com.android.tools.memory.usage.LightweightHeapTraverseTest",
     runtime_deps = [
         ":memory-usage.tests_testlib",

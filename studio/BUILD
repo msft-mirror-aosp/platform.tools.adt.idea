@@ -1309,7 +1309,7 @@ py_test(
     # Executing the script standalone, pass as data not as unit test library.
     data = [":update_sdk_files"],
     env = {
-        "update_sdk_files": "$(locations :update_sdk_files)",
+        "update_sdk_files": "$(rootpaths :update_sdk_files)",
     },
     tags = [
         "noci:studio-win",
@@ -1335,7 +1335,7 @@ py_test(
     ],
     data = [":update_sherlock_sdk_files"],
     env = {
-        "update_sherlock_sdk_files": "$(locations :update_sherlock_sdk_files)",
+        "update_sherlock_sdk_files": "$(rootpaths :update_sherlock_sdk_files)",
     },
     tags = [
         "noci:studio-win",
@@ -1361,7 +1361,7 @@ py_test(
     # Executing the script standalone, pass as data not as unit test library.
     data = [":mkspec_files"],
     env = {
-        "mkspec_files": "$(locations :mkspec_files)",
+        "mkspec_files": "$(rootpaths :mkspec_files)",
     },
     visibility = ["//visibility:public"],
 )
@@ -1422,7 +1422,7 @@ genrule(
     name = "required_jvm_args",
     srcs = ["@intellij//:product-info"],
     outs = ["required_jvm_args.txt"],
-    cmd = "$(location :jvm_args_extractor) $< $@",
+    cmd = "$(execpath :jvm_args_extractor) $< $@",
     tools = [":jvm_args_extractor"],
     visibility = ["//visibility:public"],
 )
