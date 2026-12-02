@@ -619,7 +619,7 @@ object EnvironmentFileAnalyzer {
   }
 
   private fun is360XmlPayload(channel: SeekableByteChannel, start: Long, length: Long, checkGpano: Boolean): Boolean {
-    if (length <= 0 || length > MAX_METADATA_BYTES) return false
+    if (length !in 1..MAX_METADATA_BYTES) return false
     val rawBytes = readChannelBytes(channel, start, length.toInt()) ?: return false
     var trimmedLen = rawBytes.size
     while (trimmedLen > 0 && rawBytes[trimmedLen - 1] == 0.toByte()) {
@@ -725,7 +725,7 @@ object EnvironmentFileAnalyzer {
       }
       val payloadStart = pos + headerSize
       val boxEnd = pos + boxSize
-      if (boxEnd < payloadStart || boxEnd > end) break
+      if (boxEnd !in payloadStart..end) break
       if (stopIfTrue(type, payloadStart, boxEnd)) return
       pos = boxEnd
     }
@@ -812,17 +812,19 @@ object EnvironmentFileAnalyzer {
       val size = element.elementEnd - element.payloadStart
       when (element.id) {
         EBML_ID_PROJECTION_TYPE -> {
-          if (size in 1..8) {
-            val bytes = readChannelBytes(channel, element.payloadStart, size.toInt()) ?: return false
-            var v = 0L
-            for (b in bytes) {
-              v = (v shl 8) or (b.toLong() and 0xFF)
+          when (size) {
+            in 1..8 -> {
+              val bytes = readChannelBytes(channel, element.payloadStart, size.toInt()) ?: return false
+              var v = 0L
+              for (b in bytes) {
+                v = (v shl 8) or (b.toLong() and 0xFF)
+              }
+              projectionType = v
             }
-            projectionType = v
-          } else if (size == 0L) {
-            projectionType = 0L
-          } else {
-            return false
+
+            0L -> projectionType = 0L
+
+            else -> return false
           }
         }
         EBML_ID_PROJECTION_PRIVATE -> {
@@ -836,11 +838,10 @@ object EnvironmentFileAnalyzer {
       pos = element.elementEnd
     }
     if (projectionType != WEBM_PROJECTION_TYPE_EQUIRECTANGULAR || projectionPrivateInvalid) return false
-    val priv = projectionPrivate
-    if (priv == null || priv.isEmpty()) return true
+    if (projectionPrivate == null || projectionPrivate.isEmpty()) return true
     // Spherical Video V2 EquirectangularProjectionPrivate: 1-byte version (0), 3-byte flags, and four 32-bit crop bounds (top, bottom,
     // left, right).
-    return priv.size == 20 && priv[0].toInt() == 0 && (4 until 20).all { priv[it].toInt() == 0 }
+    return projectionPrivate.size == 20 && projectionPrivate[0].toInt() == 0 && (4 until 20).all { projectionPrivate[it].toInt() == 0 }
   }
 
   private class EbmlElement(val id: Long, val payloadStart: Long, val elementEnd: Long, val unknownSize: Boolean)
@@ -882,7 +883,7 @@ object EnvironmentFileAnalyzer {
 
     val payloadStart = pos + idLen + sizeLen
     val elementEnd = if (allOnes) limit else payloadStart + dataSize
-    if (!allOnes && (elementEnd < payloadStart || elementEnd > limit)) return null
+    if (!allOnes && (elementEnd !in payloadStart..limit)) return null
     return EbmlElement(id, payloadStart, elementEnd, allOnes)
   }
 
