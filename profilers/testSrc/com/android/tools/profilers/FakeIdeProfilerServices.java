@@ -128,7 +128,7 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
    */
   private boolean myLeakCanaryEnabled = true;
 
-  private boolean myLeakCanaryOccurrencesEnabled = false;
+  private boolean myLeakCanaryOccurrencesEnabled = true;
 
   private boolean myUseTraceProcessorForHprofEnabled = true;
 

@@ -1587,6 +1587,7 @@ class LeakCanaryModelTest : WithFakeTimer {
 
   @Test
   fun `requestStopRecording with retained objects triggers dump and waits`() {
+    ideProfilerServices.enableLeakCanaryOccurrences(false)
     // Setup command handlers to avoid errors
     transportService.setCommandHandler(
       Commands.Command.CommandType.START_LEAKCANARY_TASK,
