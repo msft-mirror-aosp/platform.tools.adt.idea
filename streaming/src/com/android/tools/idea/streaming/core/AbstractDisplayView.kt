@@ -611,12 +611,7 @@ internal abstract class AbstractDisplayView(protected val project: Project, over
     val imageSize = displayRectangle.size.rotatedByQuadrants(displayOrientationQuadrants)
     // Mouse pointer coordinates compensated for the device display rotation.
     val normalized = Point()
-    val rotation =
-      when {
-        displayOrientationCorrectionQuadrants % 2 == 0 -> displayOrientationQuadrants + displayOrientationCorrectionQuadrants % 4
-        else -> displayOrientationQuadrants
-      }
-    when (rotation) {
+    when (displayOrientationQuadrants) {
       0 -> {
         normalized.x = p.x.scaled(screenScalingFactor) - displayRectangle.x
         normalized.y = p.y.scaled(screenScalingFactor) - displayRectangle.y

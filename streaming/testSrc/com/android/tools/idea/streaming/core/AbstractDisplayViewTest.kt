@@ -387,6 +387,24 @@ class AbstractDisplayViewTest {
   }
 
   @Test
+  fun testToDeviceDisplayCoordinatesWithOrientationCorrection() {
+    createView()
+    val probe = Point(15, 25)
+
+    // displayOrientationCorrectionQuadrants is already applied when rendering the display image, so toDeviceDisplayCoordinates
+    // depends only on displayOrientationQuadrants for all orientations and corrections.
+    for (orientation in 0..3) {
+      view.displayOrientationQuadrants = orientation
+      view.setOrientationCorrection(0)
+      val expected = view.toDeviceDisplayCoordinates(probe)
+      for (correction in 1..3) {
+        view.setOrientationCorrection(correction)
+        assertThat(view.toDeviceDisplayCoordinates(probe)).isEqualTo(expected)
+      }
+    }
+  }
+
+  @Test
   fun testEmptyProjectionRectangleReturnsNullCoordinates() {
     createView()
     setPointer(30, 30)
@@ -448,6 +466,10 @@ class AbstractDisplayViewTest {
 
     fun setDisplayRect(rect: Rectangle) {
       projectionRectangle = rect
+    }
+
+    fun setOrientationCorrection(quadrants: Int) {
+      displayOrientationCorrectionQuadrants = quadrants
     }
 
     fun updatePointer(point: Point?, inside: Boolean = point != null && isMultiTouchPointerInsideDisplay(point)) {

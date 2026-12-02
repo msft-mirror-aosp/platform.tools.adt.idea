@@ -279,12 +279,6 @@ void DisplayStreamer::Run() {
       }
       display_info_ = display_info;
       int32_t rotation_correction = video_orientation_ >= 0 ? NormalizeRotation(video_orientation_ - display_info.rotation) : 0;
-      if (display_info.rotation == 2 && rotation_correction == 0 && Agent::device_type() != DeviceType::WATCH) {
-        // Simulated rotation is not capable of distinguishing between regular and upside down
-        // display orientation. Compensate for that using rotation_correction.
-        display_info.rotation = 0;
-        rotation_correction = 2;
-      }
       CreateCodec();
       Size video_size = ConfigureCodec(
           codec_, *codec_info_, max_video_resolution_.Rotated(rotation_correction), bit_rate_, media_format, display_info, display_id_);

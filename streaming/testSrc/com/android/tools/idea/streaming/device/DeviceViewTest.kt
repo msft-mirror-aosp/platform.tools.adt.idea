@@ -421,10 +421,10 @@ internal class DeviceViewTest {
     assertThat(view.displayOrientationCorrectionQuadrants).isEqualTo(2)
     fakeUi.mouse.press(40, 30)
     assertThat(getNextControlMessageAndWaitForFrame())
-      .isEqualTo(MotionEventMessage(listOf(MotionEventMessage.Pointer(236, 1009, 0)), MotionEventMessage.ACTION_DOWN, 0, 0, 0, false))
+      .isEqualTo(MotionEventMessage(listOf(MotionEventMessage.Pointer(1011, 2107, 0)), MotionEventMessage.ACTION_DOWN, 0, 0, 0, false))
     fakeUi.mouse.release()
     assertThat(getNextControlMessageAndWaitForFrame())
-      .isEqualTo(MotionEventMessage(listOf(MotionEventMessage.Pointer(236, 1009, 0)), MotionEventMessage.ACTION_UP, 0, 0, 0, false))
+      .isEqualTo(MotionEventMessage(listOf(MotionEventMessage.Pointer(1011, 2107, 0)), MotionEventMessage.ACTION_UP, 0, 0, 0, false))
   }
 
   @Test
