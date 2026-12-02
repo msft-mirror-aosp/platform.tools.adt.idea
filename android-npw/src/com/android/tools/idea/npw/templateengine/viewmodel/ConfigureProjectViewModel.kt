@@ -18,6 +18,7 @@ package com.android.tools.idea.npw.templateengine.viewmodel
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -38,6 +39,7 @@ import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.name
+import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -105,11 +107,22 @@ class ConfigureProjectViewModel(
   var formFactor by mutableStateOf(initialFormFactor)
     private set
 
+  /**
+   * The minimum API level required by the selected template, see [requiredMinSdk]. Set by [updateTemplateVariant] (it can't be computed
+   * from [selectedTemplateVariant], which is initialized after [selectedMinSdk]).
+   */
+  private var templateRequiredMinSdk by mutableIntStateOf(0)
+
   val availableMinSdks: List<AndroidVersionsInfo.VersionItem>
     get() {
-      val minSdkLimit = if (formFactor == FormFactor.MOBILE) 23 else formFactor.minOfflineApiLevel
-      return versionsInfo.getKnownTargetVersions(formFactor, minSdkLimit).filter { !it.isPreview }
+      // Like the legacy wizard, never offer less than the lowest minimum SDK of the templates
+      val formFactorMinSdk = max(formFactor.minOfflineApiLevel, WizardConstants.MIN_SDK_LIMIT)
+      // The required API level may not be selectable (e.g. above the form factor maximum), keep the form factor range in that case
+      return knownMinSdks(max(formFactorMinSdk, templateRequiredMinSdk)).ifEmpty { knownMinSdks(formFactorMinSdk) }
     }
+
+  private fun knownMinSdks(minSdkLimit: Int): List<AndroidVersionsInfo.VersionItem> =
+    versionsInfo.getKnownTargetVersions(formFactor, minSdkLimit).filter { !it.isPreview }
 
   var selectedMinSdk by mutableStateOf<AndroidVersionsInfo.VersionItem>(initSelectedMinSdk())
     private set
@@ -162,6 +175,11 @@ class ConfigureProjectViewModel(
 
   fun updateTemplateVariant(variant: TemplateVariant) {
     selectedTemplateVariant = variant
+    templateRequiredMinSdk = variant.template.requiredMinSdk()
+    // The new variant may require a higher minimum SDK than the current selection
+    if (selectedMinSdk !in availableMinSdks) {
+      selectTemplateDefaultMinSdk()
+    }
   }
 
   val templateName: String
@@ -179,6 +197,11 @@ class ConfigureProjectViewModel(
     if (formFactor != newFormFactor) {
       formFactor = newFormFactor
     }
+    selectTemplateDefaultMinSdk()
+  }
+
+  /** Selects the default minimum SDK of the selected template, or the default of the form factor if it is not available. */
+  private fun selectTemplateDefaultMinSdk() {
     val effectiveMinSdkDefault = selectedTemplateVariant.template.metadata.arguments.find { it.id == "minSdk" }?.defaultValue
     val found = effectiveMinSdkDefault?.let { sdk ->
       availableMinSdks.find { it.minSdk.apiStringWithExtension == sdk || it.minApiLevel.toString() == sdk }
@@ -214,7 +237,7 @@ class ConfigureProjectViewModel(
     buildConfigurationHelpUrl = applicableStrategy?.helpUrl ?: BuildSystem.GRADLE.helpUrl!!
 
     availableTemplateVariants = variants
-    selectedTemplateVariant = variants.find { it.buildSystem == BuildSystem.GRADLE } ?: variants.first()
+    updateTemplateVariant(variants.find { it.buildSystem == BuildSystem.GRADLE } ?: variants.first())
   }
 
   private fun getTemplateDescription(shortName: String): String {
@@ -368,4 +391,16 @@ class ConfigureProjectViewModel(
     }
     return null
   }
+}
+
+/**
+ * Returns the minimum API level required by this template, or `0` if the template has no specific requirement.
+ *
+ * A template that sets its default `minSdk` above the wizard default ([WizardConstants.DEFAULT_MIN_SDK]) does so because its sources need
+ * that API level (e.g. the "Game Activity (C++)" template uses `AImageDecoder`, which is only available from API 30), so lower values must
+ * not be offered. This mirrors the `minApi` of the corresponding legacy wizard templates.
+ */
+private fun TemplateDefinition.requiredMinSdk(): Int {
+  val defaultMinSdk = metadata.arguments.find { it.id == WizardConstants.KEY_MIN_SDK }?.defaultValue?.toIntOrNull() ?: return 0
+  return if (defaultMinSdk > WizardConstants.DEFAULT_MIN_SDK.toInt()) defaultMinSdk else 0
 }

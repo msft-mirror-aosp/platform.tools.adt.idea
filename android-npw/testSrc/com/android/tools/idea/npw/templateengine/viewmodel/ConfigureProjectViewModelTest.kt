@@ -18,6 +18,7 @@ package com.android.tools.idea.npw.templateengine.viewmodel
 import androidx.compose.runtime.snapshots.Snapshot
 import com.android.tools.adtui.device.FormFactor
 import com.android.tools.idea.npw.model.TemplateRendererStrategy
+import com.android.tools.idea.npw.templateengine.WizardConstants
 import com.android.tools.idea.npw.templateengine.ui.TemplateEngineTestUtils
 import com.android.tools.idea.wizard.template.BuildConfigurationLanguageForNewProject
 import com.android.tools.idea.wizard.template.KOTLIN_DSL_LINK
@@ -219,6 +220,125 @@ class ConfigureProjectViewModelTest {
     )
     assertThat(viewModel.minSdk).isEqualTo("30")
     assertThat(viewModel.selectedMinSdk.minApiLevel).isEqualTo(30)
+  }
+
+  @Test
+  fun testTemplateRequiredMinSdkLimitsAvailableMinSdks() {
+    // A phone template with a default minSdk above the wizard default requires that API level (e.g. "Game Activity (C++)")
+    viewModel.updateTemplate(
+      TemplateEngineTestUtils.createTestTemplateDefinition(name = "Game Template", shortName = "game-template", minSdkDefault = "30"),
+      FormFactor.MOBILE,
+    )
+    assertThat(viewModel.availableMinSdks).isNotEmpty()
+    assertThat(viewModel.availableMinSdks.all { it.minApiLevel >= 30 }).isTrue()
+    assertThat(viewModel.selectedMinSdk.minApiLevel).isEqualTo(30)
+
+    // Lower API levels can't be selected from the "Help me choose" dialog either
+    viewModel.updateSelectedMinSdk(24)
+    assertThat(viewModel.minSdk).isEqualTo("30")
+
+    // Templates using the wizard default minSdk still offer the lowest phone API level
+    viewModel.updateTemplate(
+      TemplateEngineTestUtils.createTestTemplateDefinition(name = "Native Template", shortName = "native-template", minSdkDefault = "24"),
+      FormFactor.MOBILE,
+    )
+    assertThat(viewModel.availableMinSdks.any { it.minApiLevel == 23 }).isTrue()
+    assertThat(viewModel.minSdk).isEqualTo("24")
+  }
+
+  @Test
+  fun testTemplateRequiredMinSdkLimitsWearMinSdks() {
+    // Wear templates require API 30 (like the legacy wizard), although the Wear minimum is lower
+    viewModel.updateTemplate(
+      TemplateEngineTestUtils.createTestTemplateDefinition(name = "Wear Template", shortName = "wear-template", minSdkDefault = "30"),
+      FormFactor.WEAR,
+    )
+    assertThat(viewModel.availableMinSdks).isNotEmpty()
+    assertThat(viewModel.availableMinSdks.all { it.minApiLevel >= 30 }).isTrue()
+    assertThat(viewModel.minSdk).isEqualTo("30")
+  }
+
+  @Test
+  fun testTvMinSdksStartAtLowestTemplateMinSdk() {
+    // TV allows lower API levels, but AndroidX (used by all templates) requires API 23
+    viewModel.updateTemplate(
+      TemplateEngineTestUtils.createTestTemplateDefinition(name = "TV Template", shortName = "tv-template", minSdkDefault = "24"),
+      FormFactor.TV,
+    )
+    assertThat(viewModel.availableMinSdks.minOf { it.minApiLevel }).isEqualTo(WizardConstants.MIN_SDK_LIMIT)
+    assertThat(viewModel.minSdk).isEqualTo("24")
+  }
+
+  @Test
+  fun testTemplateMinSdkBelowXrMinimum() {
+    // e.g. "Basic XR Activity" (minSdk 30) while XR starts at a higher API level
+    viewModel.updateTemplate(
+      TemplateEngineTestUtils.createTestTemplateDefinition(name = "XR Template", shortName = "xr-template", minSdkDefault = "30"),
+      FormFactor.XR,
+    )
+    assertThat(viewModel.availableMinSdks).isNotEmpty()
+    assertThat(viewModel.availableMinSdks.all { it.minApiLevel >= FormFactor.XR.minOfflineApiLevel }).isTrue()
+    assertThat(viewModel.selectedMinSdk).isIn(viewModel.availableMinSdks)
+  }
+
+  @Test
+  fun testTemplateRequiredMinSdkLimitsAutomotiveMinSdks() {
+    // e.g. "Empty Car App Library App" requires API 29 (androidx.car.app:app-automotive), above the Automotive minimum
+    viewModel.updateTemplate(
+      TemplateEngineTestUtils.createTestTemplateDefinition(name = "Car Template", shortName = "car-template", minSdkDefault = "29"),
+      FormFactor.AUTOMOTIVE,
+    )
+    assertThat(viewModel.availableMinSdks).isNotEmpty()
+    assertThat(viewModel.availableMinSdks.all { it.minApiLevel >= 29 }).isTrue()
+    assertThat(viewModel.minSdk).isEqualTo("29")
+  }
+
+  @Test
+  fun testUnavailableTemplateRequiredMinSdkKeepsFormFactorMinSdks() {
+    // A required API level above the highest known one can't be selected: the form factor range is kept
+    viewModel.updateTemplate(
+      TemplateEngineTestUtils.createTestTemplateDefinition(name = "Future Template", shortName = "future-template", minSdkDefault = "999"),
+      FormFactor.MOBILE,
+    )
+    assertThat(viewModel.availableMinSdks.any { it.minApiLevel == WizardConstants.MIN_SDK_LIMIT }).isTrue()
+    assertThat(viewModel.selectedMinSdk).isIn(viewModel.availableMinSdks)
+  }
+
+  @Test
+  fun testTemplateRequiredMinSdkAboveFormFactorMaximumKeepsFormFactorMinSdks() {
+    // e.g. "Basic Display Glasses Activity" (XR, default minSdk 36) while XR offers API levels up to its maximum only
+    viewModel.updateTemplate(
+      TemplateEngineTestUtils.createTestTemplateDefinition(name = "Glasses Template", shortName = "glasses-template", minSdkDefault = "36"),
+      FormFactor.XR,
+    )
+    assertThat(viewModel.availableMinSdks).isNotEmpty()
+    assertThat(viewModel.selectedMinSdk).isIn(viewModel.availableMinSdks)
+  }
+
+  @Test
+  fun testUpdateTemplateVariantWithHigherRequiredMinSdkUpdatesSelection() {
+    val mockStrategy =
+      mock<TemplateRendererStrategy<*>>().apply {
+        whenever(id).thenReturn("lightbuild")
+        whenever(displayName).thenReturn("Lightbuild (Experimental)")
+      }
+    ExtensionTestUtil.maskExtensions(TemplateRendererStrategy.EP_NAME, listOf(mockStrategy), disposable)
+    val gradleTemplate =
+      TemplateEngineTestUtils.createTestTemplateDefinition(shortName = "variant-gradle", tags = listOf("agp-9"), minSdkDefault = "24")
+    val lightbuildTemplate =
+      TemplateEngineTestUtils.createTestTemplateDefinition(
+        shortName = "variant-lightbuild",
+        tags = listOf("lightbuild"),
+        minSdkDefault = "30",
+      )
+    viewModel.updateTemplate(listOf(gradleTemplate, lightbuildTemplate), FormFactor.MOBILE)
+    assertThat(viewModel.minSdk).isEqualTo("24")
+
+    viewModel.updateTemplateVariant(viewModel.availableTemplateVariants[1])
+
+    // API 24 is no longer available, so the default of the new variant is selected
+    assertThat(viewModel.selectedMinSdk).isIn(viewModel.availableMinSdks)
+    assertThat(viewModel.minSdk).isEqualTo("30")
   }
 
   @Test

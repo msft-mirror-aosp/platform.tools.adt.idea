@@ -39,6 +39,8 @@ object WizardConstants {
   const val DEFAULT_APPLICATION_NAME = "My Application"
   const val DEFAULT_PACKAGE_PREFIX = "com.example."
   const val DEFAULT_MIN_SDK = "24"
+  /** The lowest minimum SDK offered by the wizard (required by AndroidX, matches the legacy wizard templates `MIN_API`). */
+  const val MIN_SDK_LIMIT = 23
   const val DEFAULT_COMPILE_SDK = "36"
 
   // Engine Replacement Parameter Keys
