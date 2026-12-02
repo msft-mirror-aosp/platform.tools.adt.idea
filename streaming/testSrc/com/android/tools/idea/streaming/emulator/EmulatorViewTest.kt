@@ -1743,6 +1743,332 @@ class EmulatorViewTest {
   }
 
   @Test
+  fun testMultiTouchParallelSwipe() {
+    StudioFlags.RUNNING_DEVICES_CONTEXT_MENU.overrideForTest(true, testRootDisposable)
+    hiDpiRule.setRetinaMode()
+    hiDpiRule.setSysScale(2.0f)
+    fakeUi = FakeUi(createEmulatorDisplayPanel())
+    fakeUi.root.size = Dimension(100, 150)
+    fakeUi.layoutAndDispatchEvents()
+    getStreamScreenshotCallAndWaitForFrame()
+    fakeUi.render()
+
+    val mousePosition = Point(50, 60)
+    mockMouseInfo(mousePosition)
+    fakeUi.keyboard.setFocus(view)
+    fakeUi.mouse.moveTo(mousePosition)
+    val startDevice = deviceCoordinates(mousePosition)
+    val call = getNextGrpcCallIgnoringStreamScreenshot()
+    assertThat(call.methodName).isEqualTo("android.emulation.control.EmulatorController/streamInputEvent")
+    assertMouseEvent(call, startDevice.x, startDevice.y)
+
+    fakeUi.keyboard.press(VK_CONTROL)
+    fakeUi.layoutAndDispatchEvents()
+    val pinchPreview = renderAndScaleDown()
+
+    // 1. Ctrl+Right-Click (with Linux/macOS isPopupTrigger=true on press) starts parallel swipe without opening context menu.
+    val now = System.currentTimeMillis()
+    val startViewPoint = SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_PRESSED,
+        now,
+        CTRL_DOWN_MASK or BUTTON3_DOWN_MASK,
+        startViewPoint.x,
+        startViewPoint.y,
+        1,
+        true,
+        MouseEvent.BUTTON3,
+      )
+    )
+    assertThat(actionPopupRule.popup?.isVisible).isNotEqualTo(true)
+    assertTouchEvent(call, startDevice.x + 144, startDevice.y, startDevice.x - 144, startDevice.y, pressed = true)
+    assertAppearance("MultiTouchParallelSwipe1")
+
+    // Drag vertically: both fingers move in parallel keeping +/- 10% horizontal offset (144 px).
+    mousePosition.setLocation(50, 100)
+    val endDevice = deviceCoordinates(mousePosition)
+    val endViewPoint = SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_DRAGGED,
+        now,
+        CTRL_DOWN_MASK or BUTTON3_DOWN_MASK,
+        endViewPoint.x,
+        endViewPoint.y,
+        0,
+        false,
+        MouseEvent.NOBUTTON,
+      )
+    )
+    assertTouchEvent(call, endDevice.x + 144, endDevice.y, endDevice.x - 144, endDevice.y, pressed = true)
+
+    // Drag within 10% of left edge: second finger leaves display, terminating the swipe at boundary; dragging back inside resumes it.
+    val displayRect = checkNotNull(view.projectionRectangle)
+    val nearLeftX = (displayRect.x / 2.0).toInt() + 2
+    mousePosition.setLocation(nearLeftX, 100)
+    val leftEdgeDevice = deviceCoordinates(mousePosition)
+    val leftEdgeViewPoint = SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_DRAGGED,
+        now,
+        CTRL_DOWN_MASK or BUTTON3_DOWN_MASK,
+        leftEdgeViewPoint.x,
+        leftEdgeViewPoint.y,
+        0,
+        false,
+        MouseEvent.NOBUTTON,
+      )
+    )
+    assertTouchEvent(call, leftEdgeDevice.x + 144, leftEdgeDevice.y, 0, leftEdgeDevice.y, pressed = false)
+
+    mousePosition.setLocation(50, 60)
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_DRAGGED,
+        now,
+        CTRL_DOWN_MASK or BUTTON3_DOWN_MASK,
+        startViewPoint.x,
+        startViewPoint.y,
+        0,
+        false,
+        MouseEvent.NOBUTTON,
+      )
+    )
+    assertTouchEvent(call, startDevice.x + 144, startDevice.y, startDevice.x - 144, startDevice.y, pressed = true)
+
+    // Drag within 10% of right edge: first finger leaves display, terminating the swipe at boundary; dragging back inside resumes it.
+    val nearRightX = ((displayRect.x + displayRect.width) / 2.0).toInt() - 2
+    mousePosition.setLocation(nearRightX, 100)
+    val rightEdgeDevice = deviceCoordinates(mousePosition)
+    val rightEdgeViewPoint = SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_DRAGGED,
+        now,
+        CTRL_DOWN_MASK or BUTTON3_DOWN_MASK,
+        rightEdgeViewPoint.x,
+        rightEdgeViewPoint.y,
+        0,
+        false,
+        MouseEvent.NOBUTTON,
+      )
+    )
+    assertTouchEvent(call, 1439, rightEdgeDevice.y, rightEdgeDevice.x - 144, rightEdgeDevice.y, pressed = false)
+
+    mousePosition.setLocation(50, 60)
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_DRAGGED,
+        now,
+        CTRL_DOWN_MASK or BUTTON3_DOWN_MASK,
+        startViewPoint.x,
+        startViewPoint.y,
+        0,
+        false,
+        MouseEvent.NOBUTTON,
+      )
+    )
+    assertTouchEvent(call, startDevice.x + 144, startDevice.y, startDevice.x - 144, startDevice.y, pressed = true)
+
+    // Release Right-Click (with Windows-style isPopupTrigger=true on release): emits release, no popup, restores pinch preview.
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_RELEASED,
+        now,
+        CTRL_DOWN_MASK,
+        startViewPoint.x,
+        startViewPoint.y,
+        1,
+        true,
+        MouseEvent.BUTTON3,
+      )
+    )
+    assertThat(actionPopupRule.popup?.isVisible).isNotEqualTo(true)
+    assertTouchEvent(call, startDevice.x + 144, startDevice.y, startDevice.x - 144, startDevice.y, pressed = false)
+    ImageDiffUtil.assertImageSimilar("PinchPreviewRestoredAfterParallelSwipe", pinchPreview, renderAndScaleDown(), 0.0)
+
+    // 2. Releasing Ctrl mid-swipe terminates both fingers cleanly and suppresses subsequent BUTTON3 drag and Windows release popup.
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_PRESSED,
+        now,
+        CTRL_DOWN_MASK or BUTTON3_DOWN_MASK,
+        startViewPoint.x,
+        startViewPoint.y,
+        1,
+        false,
+        MouseEvent.BUTTON3,
+      )
+    )
+    assertTouchEvent(call, startDevice.x + 144, startDevice.y, startDevice.x - 144, startDevice.y, pressed = true)
+    fakeUi.keyboard.release(VK_CONTROL)
+    assertTouchEvent(call, startDevice.x + 144, startDevice.y, startDevice.x - 144, startDevice.y, pressed = false)
+
+    // Subsequent drag and release of BUTTON3 without Ctrl must not emit mouse events or open context menu.
+    view.dispatchEvent(
+      MouseEvent(view, MouseEvent.MOUSE_DRAGGED, now, BUTTON3_DOWN_MASK, endViewPoint.x, endViewPoint.y, 0, false, MouseEvent.NOBUTTON)
+    )
+    view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_RELEASED, now, 0, endViewPoint.x, endViewPoint.y, 1, true, MouseEvent.BUTTON3))
+    assertThat(actionPopupRule.popup?.isVisible).isNotEqualTo(true)
+    assertThat(runCatching { call.getNextRequest(0.1.seconds) }.isFailure).isTrue()
+
+    // 3. Lost BUTTON3 release after early termination does not suppress a subsequent plain right-click popup on Windows.
+    fakeUi.keyboard.press(VK_CONTROL)
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_PRESSED,
+        now,
+        CTRL_DOWN_MASK or BUTTON3_DOWN_MASK,
+        startViewPoint.x,
+        startViewPoint.y,
+        1,
+        false,
+        MouseEvent.BUTTON3,
+      )
+    )
+    assertTouchEvent(call, startDevice.x + 144, startDevice.y, startDevice.x - 144, startDevice.y, pressed = true)
+    fakeUi.keyboard.release(VK_CONTROL)
+    assertTouchEvent(call, startDevice.x + 144, startDevice.y, startDevice.x - 144, startDevice.y, pressed = false)
+    view.dispatchEvent(
+      MouseEvent(view, MouseEvent.MOUSE_PRESSED, now, BUTTON3_DOWN_MASK, startViewPoint.x, startViewPoint.y, 1, false, MouseEvent.BUTTON3)
+    )
+    assertMouseEvent(call, startDevice.x, startDevice.y, buttons = 2)
+    view.dispatchEvent(MouseEvent(view, MouseEvent.MOUSE_RELEASED, now, 0, startViewPoint.x, startViewPoint.y, 1, true, MouseEvent.BUTTON3))
+    assertThat(actionPopupRule.popup?.isVisible).isTrue()
+    actionPopupRule.popup?.isVisible = false
+    assertMouseEvent(call, startDevice.x, startDevice.y)
+
+    // 4. Chorded Ctrl+Right-Click during an active BUTTON1 pinch suppresses context menu on both press and release (Windows/Linux/macOS).
+    fakeUi.keyboard.press(VK_CONTROL)
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_PRESSED,
+        now,
+        CTRL_DOWN_MASK or BUTTON1_DOWN_MASK,
+        startViewPoint.x,
+        startViewPoint.y,
+        1,
+        false,
+        MouseEvent.BUTTON1,
+      )
+    )
+    assertTouchEvent(call, startDevice.x, startDevice.y, 1439 - startDevice.x, 2959 - startDevice.y, pressed = true)
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_PRESSED,
+        now,
+        CTRL_DOWN_MASK or BUTTON1_DOWN_MASK or BUTTON3_DOWN_MASK,
+        startViewPoint.x,
+        startViewPoint.y,
+        1,
+        true,
+        MouseEvent.BUTTON3,
+      )
+    )
+    assertThat(actionPopupRule.popup?.isVisible).isNotEqualTo(true)
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_RELEASED,
+        now,
+        CTRL_DOWN_MASK or BUTTON1_DOWN_MASK,
+        startViewPoint.x,
+        startViewPoint.y,
+        1,
+        true,
+        MouseEvent.BUTTON3,
+      )
+    )
+    assertThat(actionPopupRule.popup?.isVisible).isNotEqualTo(true)
+    view.dispatchEvent(
+      MouseEvent(view, MouseEvent.MOUSE_RELEASED, now, CTRL_DOWN_MASK, startViewPoint.x, startViewPoint.y, 1, false, MouseEvent.BUTTON1)
+    )
+    assertTouchEvent(call, startDevice.x, startDevice.y, 1439 - startDevice.x, 2959 - startDevice.y, pressed = false)
+
+    // 5. Parallel swipe is disabled when rightClicksAreSentToDevice is true.
+    view.rightClicksAreSentToDevice = true
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_PRESSED,
+        now,
+        CTRL_DOWN_MASK or BUTTON3_DOWN_MASK,
+        startViewPoint.x,
+        startViewPoint.y,
+        1,
+        true,
+        MouseEvent.BUTTON3,
+      )
+    )
+    view.dispatchEvent(
+      MouseEvent(view, MouseEvent.MOUSE_RELEASED, now, CTRL_DOWN_MASK, startViewPoint.x, startViewPoint.y, 1, false, MouseEvent.BUTTON3)
+    )
+    assertThat(runCatching { call.getNextRequest(0.1.seconds) }.isFailure).isTrue()
+    view.rightClicksAreSentToDevice = false
+
+    // 6. Ctrl+Right-Click outside display opens context menu and does not start swipe.
+    val outViewPoint = SwingUtilities.convertPoint(fakeUi.root, Point(0, 100), view)
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_PRESSED,
+        now,
+        CTRL_DOWN_MASK or BUTTON3_DOWN_MASK,
+        outViewPoint.x,
+        outViewPoint.y,
+        1,
+        true,
+        MouseEvent.BUTTON3,
+      )
+    )
+    assertThat(actionPopupRule.popup?.isVisible).isTrue()
+    actionPopupRule.popup?.isVisible = false
+    fakeUi.keyboard.release(VK_CONTROL)
+
+    // 7. Rotated 90° CCW: visual horizontal offset maps to +/- 10% of device height (296 px) along device Y.
+    rotateDisplay("android.device.rotate.left")
+    fakeUi.layoutAndDispatchEvents()
+    assertThat(view.displayOrientationQuadrants).isEqualTo(1)
+
+    mousePosition.setLocation(50, 75)
+    val rotDevice = deviceCoordinates(mousePosition)
+    val rotViewPoint = SwingUtilities.convertPoint(fakeUi.root, mousePosition, view)
+    fakeUi.keyboard.press(VK_CONTROL)
+    view.dispatchEvent(
+      MouseEvent(
+        view,
+        MouseEvent.MOUSE_PRESSED,
+        now,
+        CTRL_DOWN_MASK or BUTTON3_DOWN_MASK,
+        rotViewPoint.x,
+        rotViewPoint.y,
+        1,
+        true,
+        MouseEvent.BUTTON3,
+      )
+    )
+    assertTouchEvent(call, rotDevice.x, rotDevice.y + 296, rotDevice.x, rotDevice.y - 296, pressed = true)
+    view.dispatchEvent(
+      MouseEvent(view, MouseEvent.MOUSE_RELEASED, now, CTRL_DOWN_MASK, rotViewPoint.x, rotViewPoint.y, 1, false, MouseEvent.BUTTON3)
+    )
+    assertTouchEvent(call, rotDevice.x, rotDevice.y + 296, rotDevice.x, rotDevice.y - 296, pressed = false)
+    fakeUi.keyboard.release(VK_CONTROL)
+  }
+
+  @Test
   fun testDeviceButtonActions() {
     createEmulatorDisplayPanel()
 
