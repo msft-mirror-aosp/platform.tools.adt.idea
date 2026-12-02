@@ -2,10 +2,10 @@
 # Description: A Skylark debugging client for IntelliJ.
 #
 
+load("@rules_java//java:defs.bzl", "java_library")
 load(
     "//tools/adt/idea/aswb:build-visibility.bzl",
     "PLUGIN_PACKAGES_VISIBILITY",
-    "SKYLARK_PACKAGES_VISIBILITY",
 )
 load("//tools/adt/idea/aswb/build_defs:build_defs.bzl", "intellij_plugin_library")
 

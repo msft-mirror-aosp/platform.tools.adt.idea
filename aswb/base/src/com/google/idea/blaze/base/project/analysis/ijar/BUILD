@@ -1,7 +1,3 @@
-load(
-    "//tools/adt/idea/aswb:build-visibility.bzl",
-    "G3PLUGINS_VISIBILITY",
-)
 load("//tools/adt/idea/aswb/build_defs:build_defs.bzl", "aswb_library")
 
 aswb_library(
