@@ -43,7 +43,7 @@ internal data class XmpMetadata(val title: String, val isDefault: Boolean)
 object EnvironmentFileAnalyzer {
 
   val IMAGE_FILE_EXTENSIONS: List<String> = listOf("jpeg", "jpg", "png")
-  val VIDEO_FILE_EXTENSIONS: List<String> = listOf("mkv", "mp4", "mpeg", "mpg", "webm")
+  val VIDEO_FILE_EXTENSIONS: List<String> = listOf("mkv", "mov", "mp4", "webm")
 
   /**
    * Scans the specified directory for image files, parses their XMP metadata, and returns a list of [EnvironmentImage] records for files
