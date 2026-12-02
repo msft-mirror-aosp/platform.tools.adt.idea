@@ -28,6 +28,7 @@ import com.android.tools.idea.protobuf.Empty
 import com.android.tools.idea.streaming.actions.HardwareInputStateStorage
 import com.android.tools.idea.streaming.core.getNormalizedScrollAmount
 import com.android.tools.idea.streaming.emulator.EmptyStreamObserver
+import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.Feature
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.tools.idea.streaming.emulator.NotificationTracker
 import com.android.tools.idea.streaming.xr.AbstractXrInputController
@@ -51,7 +52,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** Orchestrates mouse and keyboard input for XR devices. Keeps track of XR environment and passthrough. Thread safe. */
 internal class EmulatorXrInputController(private val emulator: EmulatorController, hardwareInputStateStorage: HardwareInputStateStorage) :
-  AbstractXrInputController(emulator.emulatorConfig.handAndEyeInputSupported, hardwareInputStateStorage, emulator.deviceId) {
+  AbstractXrInputController(Feature.HAND_AND_EYE_INPUT in emulator.emulatorConfig.features, hardwareInputStateStorage, emulator.deviceId) {
 
   private val inputEvent = InputEvent.newBuilder()
   private val rotation = RotationRadian.newBuilder()

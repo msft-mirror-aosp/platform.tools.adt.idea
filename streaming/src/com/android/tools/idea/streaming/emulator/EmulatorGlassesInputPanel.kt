@@ -16,6 +16,7 @@
 package com.android.tools.idea.streaming.emulator
 
 import com.android.tools.idea.streaming.core.AbstractGlassesInputPanel
+import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.Feature
 import com.intellij.openapi.Disposable
 
 /** The panel containing controls specific to AI glasses AVD. */
@@ -25,7 +26,7 @@ class EmulatorGlassesInputPanel(
 ) : AbstractGlassesInputPanel(emulator.emulatorConfig.touchpadSize?.let { EmulatorTouchpadPanel(emulator, it) }) {
 
   init {
-    if (emulator.emulatorConfig.hasLedIndicators) {
+    if (Feature.LED_INDICATORS in emulator.emulatorConfig.features) {
       add(createHorizontalGlue())
       add(LedIndicatorPanel(emulator, parentDisposable))
     }

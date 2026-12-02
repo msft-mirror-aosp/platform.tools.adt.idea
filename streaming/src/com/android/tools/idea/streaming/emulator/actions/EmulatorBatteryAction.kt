@@ -16,13 +16,14 @@
 package com.android.tools.idea.streaming.emulator.actions
 
 import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.Feature
 import com.android.tools.idea.streaming.emulator.dialogs.AbstractExtendedControlsDialog.Companion.showDialog
 import com.android.tools.idea.streaming.emulator.dialogs.BatteryDialog
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 
 /** Opens the battery settings dialog. */
-internal class EmulatorBatteryAction : AbstractEmulatorAction(configFilter = { it.hasBattery }) {
+internal class EmulatorBatteryAction : AbstractEmulatorAction(configFilter = { Feature.BATTERY in it.features }) {
 
   override fun update(event: AnActionEvent) {
     if (!StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) {

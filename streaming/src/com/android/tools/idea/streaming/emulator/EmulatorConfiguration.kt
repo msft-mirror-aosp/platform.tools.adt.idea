@@ -35,6 +35,7 @@ import com.android.sdklib.internal.avd.ConfigKey
 import com.android.sdklib.internal.avd.HardwareProperties.HW_DIMMING_LEVELS
 import com.android.sdklib.internal.avd.HardwareProperties.HW_LED_INDICATORS
 import com.android.tools.idea.streaming.core.FOLDING_STATE_ICONS
+import com.android.tools.idea.streaming.core.enumSetOf
 import com.android.utils.asSeparatedListContains
 import com.google.common.base.Splitter
 import com.google.common.collect.ImmutableMap
@@ -57,18 +58,12 @@ private constructor(
   val environmentSize: Dimension? = null,
   val additionalDisplays: Map<Int, Dimension> = emptyMap(),
   val skinFolder: Path? = null,
-  val hasOrientationSensors: Boolean = false,
-  val hasTransparentDisplay: Boolean = false,
-  val hasTouchScreen: Boolean = false,
-  val hasBattery: Boolean = false,
-  val hasHeartRateSensor: Boolean = false,
   val initialOrientationQuadrants: Int = 0,
   val displayModes: List<DisplayMode> = emptyList(),
   val postures: List<PostureDescriptor> = emptyList(),
   val touchpadSize: Dimension? = null,
   val dimmingLevels: FloatArray = floatArrayOf(),
-  val hasLedIndicators: Boolean = false,
-  val handAndEyeInputSupported: Boolean = false,
+  val features: Set<Feature> = emptySet(),
 ) {
 
   val displayWidth: Int
@@ -103,9 +98,14 @@ private constructor(
       val h = parseInt(configIni["environment.height"], 0)
       val environmentSize = if (w > 0 && h > 0) Dimension(w, h) else null
 
+      val features = enumSetOf<Feature>()
+      if (getConfigBoolean(configIni["hw.lcd.transparent"], false)) {
+        features.add(Feature.TRANSPARENT_DISPLAY)
+      }
+
       val displayWidth = parseInt(configIni["hw.lcd.width"], 0)
       val displayHeight = parseInt(configIni["hw.lcd.height"], 0)
-      if ((displayWidth <= 0 || displayHeight <= 0) && !getConfigBoolean(configIni["hw.lcd.transparent"], false)) {
+      if ((displayWidth <= 0 || displayHeight <= 0) && Feature.TRANSPARENT_DISPLAY !in features) {
         throw RuntimeException("Invalid display size: $displayWidth x $displayHeight")
       }
       val density = parseInt(configIni["hw.lcd.density"], 0)
@@ -133,10 +133,15 @@ private constructor(
           else -> 0
         }
 
-      val hasOrientationSensors = getConfigBoolean(configIni["hw.sensors.orientation"], true)
-      val hasTransparentDisplay = getConfigBoolean(configIni["hw.lcd.transparent"], false)
-      val hasTouchScreen = "no-touch" != configIni["hw.screen"]
-      val hasBattery = getConfigBoolean(configIni["hw.battery"], true)
+      if (getConfigBoolean(configIni["hw.sensors.orientation"], true)) {
+        features.add(Feature.ORIENTATION_SENSORS)
+      }
+      if ("no-touch" != configIni["hw.screen"]) {
+        features.add(Feature.TOUCH_SCREEN)
+      }
+      if (getConfigBoolean(configIni["hw.battery"], true)) {
+        features.add(Feature.BATTERY)
+      }
       val postureMode = parseInt(hardwareIni["hw.sensor.hinge.resizable.config"], -1)
       val displayModes =
         try {
@@ -191,7 +196,9 @@ private constructor(
       val isBaseSdk = sourceProperties["AndroidVersion.IsBaseSdk"]?.toBoolean() ?: true
       val androidVersion = AndroidVersion(api, codeName, extensionLevel, isBaseSdk)
       // The emulator enables the heart rate sensor by default on Wear OS API 28+ even when "hw.sensors.heart_rate" is omitted.
-      val hasHeartRateSensor = getConfigBoolean(configIni["hw.sensors.heart_rate"], deviceType == DeviceType.WEAR && api.majorVersion >= 28)
+      if (getConfigBoolean(configIni["hw.sensors.heart_rate"], deviceType == DeviceType.WEAR && api.majorVersion >= 28)) {
+        features.add(Feature.HEART_RATE_SENSOR)
+      }
 
       // Extract parameters of secondary displays from lines like "hw.display6.width=400" and "hw.display6.height=600".
       val additionalDisplays = mutableMapOf<Int, Dimension>()
@@ -232,32 +239,28 @@ private constructor(
         when (val dimmingLevelsValue = configIni[HW_DIMMING_LEVELS]) {
           null -> floatArrayOf()
           else -> {
-            val features = systemImageFeatures ?: readSystemImageFeatures(systemImageDir).also { systemImageFeatures = it }
+            val advancedFeatures = readSystemImageFeatures(systemImageDir).also { systemImageFeatures = it }
             try {
-              val xrDimming = features["XrDimming"]
+              val xrDimming = advancedFeatures["XrDimming"]
               if (xrDimming == "on") dimmingLevelsValue.split(',').map(String::toFloat).toFloatArray() else floatArrayOf()
             } catch (_: NumberFormatException) {
               throw RuntimeException("Unrecognized value of the $HW_DIMMING_LEVELS property, \"$dimmingLevelsValue\", in $configIniFile")
             }
           }
         }
-      val hasLedIndicators =
-        when {
-          configIni[HW_LED_INDICATORS] == "yes" -> {
-            val features = systemImageFeatures ?: readSystemImageFeatures(systemImageDir).also { systemImageFeatures = it }
-            features["XrStatusLed"] == "on"
-          }
-          else -> false
+      if (configIni[HW_LED_INDICATORS] == "yes") {
+        val advancedFeatures = systemImageFeatures ?: readSystemImageFeatures(systemImageDir).also { systemImageFeatures = it }
+        if (advancedFeatures["XrStatusLed"] == "on") {
+          features.add(Feature.LED_INDICATORS)
         }
+      }
 
-      val handAndEyeInputSupported =
-        when (deviceType) {
-          DeviceType.XR_HEADSET -> {
-            val features = systemImageFeatures ?: readSystemImageFeatures(systemImageDir).also { systemImageFeatures = it }
-            features["XrHandAndEyePointers"] == "on"
-          }
-          else -> false
+      if (deviceType == DeviceType.XR_HEADSET) {
+        val advancedFeatures = systemImageFeatures ?: readSystemImageFeatures(systemImageDir)
+        if (advancedFeatures["XrHandAndEyePointers"] == "on") {
+          features.add(Feature.HAND_AND_EYE_INPUT)
         }
+      }
 
       return EmulatorConfiguration(
         avdFolder = avdFolder,
@@ -270,18 +273,12 @@ private constructor(
         environmentSize = environmentSize,
         additionalDisplays = ImmutableMap.copyOf(additionalDisplays),
         skinFolder = skinPath,
-        hasOrientationSensors = hasOrientationSensors,
-        hasTransparentDisplay = hasTransparentDisplay,
-        hasTouchScreen = hasTouchScreen,
-        hasBattery = hasBattery,
-        hasHeartRateSensor = hasHeartRateSensor,
         initialOrientationQuadrants = initialOrientation,
         displayModes = displayModes,
         postures = postures,
         touchpadSize = touchpadSize,
         dimmingLevels = dimmingLevels,
-        hasLedIndicators = hasLedIndicators,
-        handAndEyeInputSupported = handAndEyeInputSupported,
+        features = features,
       )
     }
 
@@ -384,5 +381,15 @@ private constructor(
       HINGE_ANGLE,
       ROLL_PERCENTAGE,
     }
+  }
+
+  enum class Feature {
+    BATTERY,
+    HAND_AND_EYE_INPUT,
+    HEART_RATE_SENSOR,
+    LED_INDICATORS,
+    ORIENTATION_SENSORS,
+    TOUCH_SCREEN,
+    TRANSPARENT_DISPLAY,
   }
 }

@@ -21,6 +21,7 @@ import com.android.emulator.control.PhysicalModelValue.PhysicalType
 import com.android.tools.idea.streaming.StreamingBundle.message
 import com.android.tools.idea.streaming.core.EdtAnyModality
 import com.android.tools.idea.streaming.core.cleanNegativeZero
+import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.Feature
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.utils.throwIfCancellation
 import com.intellij.openapi.ui.DialogPanel
@@ -57,7 +58,7 @@ import kotlinx.coroutines.withContext
 internal class SensorsDialog(emulator: EmulatorController) :
   AbstractExtendedControlsDialog(emulator, message("sensors.dialog.title", emulator.emulatorId.avdName)) {
 
-  private val hasHeartRateSensor = emulator.emulatorConfig.hasHeartRateSensor
+  private val hasHeartRateSensor = Feature.HEART_RATE_SENSOR in emulator.emulatorConfig.features
 
   override val dimensionServiceKey: String
     get() = if (hasHeartRateSensor) "${super.dimensionServiceKey}.heartRate" else super.dimensionServiceKey

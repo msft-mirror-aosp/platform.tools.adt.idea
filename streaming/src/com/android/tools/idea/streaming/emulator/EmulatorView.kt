@@ -63,6 +63,7 @@ import com.android.tools.idea.streaming.core.mouseLocation
 import com.android.tools.idea.streaming.core.scaledDown
 import com.android.tools.idea.streaming.core.scaledUnbiased
 import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.DisplayMode
+import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.Feature
 import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionState
 import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionStateListener
 import com.android.tools.idea.streaming.emulator.actions.EnvironmentTracker
@@ -486,7 +487,7 @@ internal class EmulatorView(
     isCameraEnvironment: Boolean = isVirtualSceneOr3dEnvironment(),
   ): Boolean {
     return isConnected &&
-      emulatorConfig.hasTouchScreen &&
+      Feature.TOUCH_SCREEN in emulatorConfig.features &&
       !isCameraEnvironment &&
       modifiers and CTRL_DOWN_MASK != 0 &&
       (mouseListener.currentButtons and disallowedMultiTouchButtonMask) == 0 &&

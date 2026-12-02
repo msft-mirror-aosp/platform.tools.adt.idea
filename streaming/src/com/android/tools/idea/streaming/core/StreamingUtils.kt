@@ -63,6 +63,7 @@ import java.awt.event.MouseEvent
 import java.awt.geom.Ellipse2D
 import java.nio.ByteBuffer
 import java.nio.file.Path
+import java.util.EnumSet
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JEditorPane
@@ -446,3 +447,6 @@ internal val DeviceHandle.deviceType: DeviceType?
 /** Returns a non-blank error description for [throwable], falling back to its class name. */
 internal fun formatErrorMessage(throwable: Throwable): String =
   throwable.message?.takeIf { it.isNotBlank() } ?: throwable.javaClass.simpleName.ifEmpty { throwable.javaClass.name }
+
+/** Kotlin-friendly wrapper for `EnumSet.noneOf(T::class.java)`. */
+internal inline fun <reified T : Enum<T>> enumSetOf(): EnumSet<T> = EnumSet.noneOf(T::class.java)
