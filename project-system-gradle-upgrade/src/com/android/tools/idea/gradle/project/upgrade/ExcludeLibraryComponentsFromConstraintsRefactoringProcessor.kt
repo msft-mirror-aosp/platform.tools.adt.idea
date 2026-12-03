@@ -39,7 +39,6 @@ class ExcludeLibraryComponentsFromConstraintsRefactoringProcessor : AbstractBool
 
   override val propertyKey = "android.dependency.excludeLibraryComponentsFromConstraints"
   override val oldDefault = false
-  @Suppress("DEPRECATION")
   override val upgradeEventKind =
     UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind.EXCLUDE_LIBRARY_COMPONENTS_FROM_CONSTRAINTS_DEFAULT
   override val insertPropertyText = AgpUpgradeBundle.message("excludeLibraryComponentsFromConstraints.enable.usageType")

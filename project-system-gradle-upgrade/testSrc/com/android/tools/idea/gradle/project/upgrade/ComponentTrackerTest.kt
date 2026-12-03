@@ -936,7 +936,6 @@ class ComponentTrackerTest : UpgradeGradleFileModelTestCase() {
   }
 
   @Test
-  @Suppress("DEPRECATION")
   fun testExcludeLibraryComponentsFromConstraintsDefaultUsageTracker() {
     projectRule.fixture.addFileToProject("gradle.properties", "android.dependency.useConstraints=true\n")
     val processor =
