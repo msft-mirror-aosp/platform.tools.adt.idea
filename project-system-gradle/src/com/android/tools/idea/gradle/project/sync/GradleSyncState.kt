@@ -24,6 +24,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.util.ThreeState
 import com.intellij.util.messages.MessageBusConnection
 import org.gradle.util.GradleVersion
+import org.jetbrains.annotations.SystemIndependent
 
 enum class GradleSyncNeededReason {
   GRADLE_BUILD_FILES_CHANGED,
@@ -46,6 +47,11 @@ interface GradleSyncState {
    * in the file system)
    */
   fun lastSyncFailed(): Boolean
+
+  /** Returns true while a resilient sync with partial DataNodes is importing before its deferred failure transition runs. */
+  fun hasActivePartialFailure(rootProjectPath: @SystemIndependent String?): Boolean = false
+
+  fun hasActivePartialFailure(): Boolean = hasActivePartialFailure(null)
 
   fun isSyncNeeded(): ThreeState
 

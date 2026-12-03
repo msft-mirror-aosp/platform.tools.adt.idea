@@ -46,6 +46,8 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskNotificationListener
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskType
+import com.intellij.openapi.externalSystem.service.ImportCanceledException
+import com.intellij.openapi.externalSystem.service.internal.ExternalSystemPartialResolutionException
 import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.progress.ProgressManager
@@ -55,6 +57,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.UserDataHolderEx
 import com.intellij.openapi.util.text.StringUtil.formatDuration
+import com.intellij.serviceContainer.AlreadyDisposedException
 import com.intellij.ui.AppUIUtil.invokeLaterIfProjectAlive
 import com.intellij.util.PathUtil.toSystemIndependentName
 import com.intellij.util.ThreeState
@@ -104,6 +107,9 @@ class GradleSyncStateImpl(project: Project) : GradleSyncState {
 
   override fun lastSyncFailed(): Boolean = delegate.lastSyncFailed()
 
+  override fun hasActivePartialFailure(rootProjectPath: @SystemIndependent String?): Boolean =
+    delegate.hasActivePartialFailure(rootProjectPath)
+
   override fun isSyncNeeded(): ThreeState = delegate.isSyncNeeded()
 
   override fun getSyncNeededReason(): GradleSyncNeededReason? = delegate.getSyncNeededReason()
@@ -125,6 +131,18 @@ class GradleSyncStateHolder constructor(private val project: Project) {
 
   companion object {
     @JvmStatic fun getInstance(project: Project): GradleSyncStateHolder = project.getService(GradleSyncStateHolder::class.java)
+
+    @JvmStatic
+    fun partialFailureMessage(project: Project, partialFailure: Exception?): String {
+      partialFailure
+        ?.message
+        ?.takeIf { it.isNotBlank() }
+        ?.let {
+          return it
+        }
+      val syncErrors = if (!project.isDisposed) GradleSyncMessages.getInstance(project).errorDescription else ""
+      return syncErrors.ifEmpty { "Gradle sync completed with errors" }
+    }
   }
 
   private enum class LastSyncState(val isInProgress: Boolean = false, val isSuccessful: Boolean = false, val isFailed: Boolean = false) {
@@ -148,6 +166,22 @@ class GradleSyncStateHolder constructor(private val project: Project) {
    * in the file system)
    */
   fun lastSyncFailed(): Boolean = state.get { state.isFailed }
+
+  /** Returns true while a resilient sync with partial DataNodes is importing before its deferred [syncFailed] transition runs. */
+  fun hasActivePartialFailure(rootProjectPath: @SystemIndependent String? = null): Boolean {
+    if (project.isDisposed) return false
+    val service = project.getService(SyncStateUpdaterService::class.java) ?: return false
+    val normalizedPath = rootProjectPath?.let { normalizePath(it) }
+    val activeTrackedTask = externalSystemTaskId?.let { service.runningTasks[it] }
+    if (
+      activeTrackedTask != null &&
+        activeTrackedTask.partialFailureException != null &&
+        (normalizedPath == null || activeTrackedTask.rootProjectPath == normalizedPath)
+    ) {
+      return true
+    }
+    return service.hasPartialFailures(normalizedPath)
+  }
 
   val lastSyncedGradleVersion: GradleVersion?
     get() = state.get { lastSyncedGradleVersion }
@@ -396,43 +430,132 @@ class GradleSyncStateHolder constructor(private val project: Project) {
    */
   @Service(Service.Level.PROJECT)
   class SyncStateUpdaterService : Disposable {
-    val runningTasks: ConcurrentMap<ExternalSystemTaskId, Pair<String, Disposable>> = ConcurrentHashMap()
+    class TrackedTask(
+      val taskId: ExternalSystemTaskId,
+      val rootProjectPath: @SystemIndependent String,
+      val disposable: Disposable,
+      // Set when resilient sync ends with ExternalSystemPartialResolutionException so syncFailed()
+      // can be deferred until partial ProjectDataManager.importData() finishes.
+      @Volatile var partialFailureException: ExternalSystemPartialResolutionException? = null,
+    )
 
-    fun trackTask(id: ExternalSystemTaskId, projectPath: String): Disposable? {
+    private class PartialFailureEntry(
+      val rootProjectPath: @SystemIndependent String,
+      val exception: ExternalSystemPartialResolutionException,
+    )
+
+    val runningTasks: ConcurrentMap<ExternalSystemTaskId, TrackedTask> = ConcurrentHashMap()
+    private val partialFailures: ConcurrentMap<ExternalSystemTaskId, PartialFailureEntry> = ConcurrentHashMap()
+    private val partialFailureCleanupDisposables: ConcurrentMap<ExternalSystemTaskId, Disposable> = ConcurrentHashMap()
+
+    fun recordPartialFailure(
+      project: Project,
+      id: ExternalSystemTaskId,
+      projectPath: String,
+      exception: ExternalSystemPartialResolutionException,
+    ) {
+      if (project.isDisposed) return
+      val entry = PartialFailureEntry(normalizePath(projectPath), exception)
+      // Write partialFailures[id] before checking runningTasks to pair with stopTrackingTask removing from runningTasks before
+      // removePartialFailure(id), preventing concurrent onCancel + onFailure from leaking partialFailures[id].
+      partialFailures[id] = entry
+      if (runningTasks.containsKey(id) || partialFailures[id] !== entry) return
+      val cleanupDisposable = Disposer.newDisposable("SyncStateUpdater.PartialFailureCleanup")
+      if (!Disposer.tryRegister(this, cleanupDisposable)) {
+        Disposer.dispose(cleanupDisposable)
+        partialFailures.remove(id, entry)
+        return
+      }
+      try {
+        project
+          .getService(SyncViewManager::class.java)
+          .addListener(
+            BuildProgressListener { buildId, event ->
+              if (buildId == id && event is FinishBuildEvent) {
+                removePartialFailure(id)
+              }
+            },
+            cleanupDisposable,
+          )
+      } catch (t: Throwable) {
+        Disposer.dispose(cleanupDisposable)
+        partialFailures.remove(id, entry)
+        if (t is AlreadyDisposedException) return
+        throw t
+      }
+      partialFailureCleanupDisposables.put(id, cleanupDisposable)?.let { Disposer.dispose(it) }
+      if (partialFailures[id] !== entry && partialFailureCleanupDisposables.remove(id, cleanupDisposable)) {
+        Disposer.dispose(cleanupDisposable)
+      }
+    }
+
+    fun getPartialFailure(id: ExternalSystemTaskId): ExternalSystemPartialResolutionException? = partialFailures[id]?.exception
+
+    fun removePartialFailure(id: ExternalSystemTaskId) {
+      partialFailures.remove(id)
+      partialFailureCleanupDisposables.remove(id)?.let { Disposer.dispose(it) }
+    }
+
+    fun hasPartialFailures(rootProjectPath: @SystemIndependent String? = null): Boolean {
+      if (rootProjectPath == null) return partialFailures.isNotEmpty()
+      val normalizedPath = normalizePath(rootProjectPath)
+      return partialFailures.values.any { it.rootProjectPath == normalizedPath }
+    }
+
+    fun trackTask(id: ExternalSystemTaskId, projectPath: String): TrackedTask? {
       LOG.info("trackTask($id, $projectPath)")
       val normalizedProjectPath = normalizePath(projectPath)
-      val disposable = Disposer.newDisposable()
-      val old = runningTasks.putIfAbsent(id, normalizedProjectPath to disposable)
+      val disposable = Disposer.newDisposable("SyncStateUpdater")
+      if (!Disposer.tryRegister(this, disposable)) {
+        Disposer.dispose(disposable)
+        return null
+      }
+      val task = TrackedTask(id, normalizedProjectPath, disposable)
+      val old = runningTasks.putIfAbsent(id, task)
       if (old != null) {
         LOG.warn("External task $id has been already started")
         Disposer.dispose(disposable)
         return null
       }
-      return disposable
+      return task
     }
 
-    fun stopTrackingTask(id: ExternalSystemTaskId): @SystemIndependent String? {
+    fun stopTrackingTask(id: ExternalSystemTaskId): TrackedTask? {
       LOG.info("stopTrackingTask($id)")
+      // Remove from runningTasks before removePartialFailure(id) to pair with recordPartialFailure's write-then-check ordering.
       val info = runningTasks.remove(id)
+      removePartialFailure(id)
       if (info == null) {
         LOG.warn("Unknown build $id finished")
         return null
       }
-      Disposer.dispose(info.second) // Unsubscribe from notifications.
-      return info.first
+      Disposer.dispose(info.disposable) // Unsubscribe from notifications.
+      return info
     }
 
-    fun stopTrackingTask(projectDir: String): ExternalSystemTaskId? {
+    fun stopTrackingTask(projectDir: String, activeTaskId: ExternalSystemTaskId? = null): TrackedTask? {
       LOG.info("stopTrackingTask($projectDir)")
       val normalizedProjectPath = normalizePath(projectDir)
-      val task = runningTasks.entries.find { it.value.first == normalizedProjectPath }?.key ?: return null
-      return stopTrackingTask(task)?.let { task }
+      val task =
+        if (activeTaskId != null) {
+          activeTaskId.takeIf { runningTasks[it]?.rootProjectPath == normalizedProjectPath } ?: return null
+        } else {
+          runningTasks.entries.find { it.value.rootProjectPath == normalizedProjectPath }?.key ?: return null
+        }
+      return stopTrackingTask(task)
     }
 
     override fun dispose() {
+      partialFailures.clear()
+      partialFailureCleanupDisposables.toList().forEach { (key, value) ->
+        runCatching {
+          Disposer.dispose(value)
+          partialFailureCleanupDisposables.remove(key)
+        }
+      }
       runningTasks.toList().forEach { (key, value) ->
         runCatching {
-          Disposer.dispose(value.second)
+          Disposer.dispose(value.disposable)
           runningTasks.remove(key)
         }
       }
@@ -445,8 +568,15 @@ class GradleSyncStateHolder constructor(private val project: Project) {
       val path = projectPath ?: return
       if (project.isDisposed) return
       val syncStateUpdaterService = project.getService(SyncStateUpdaterService::class.java)
-      if (syncStateUpdaterService.stopTrackingTask(path) != null && !project.isDisposed) {
-        GradleSyncStateHolder.getInstance(project).syncSucceeded(path)
+      val syncStateHolder = GradleSyncStateHolder.getInstance(project)
+      val trackedTask = syncStateUpdaterService.stopTrackingTask(path, syncStateHolder.externalSystemTaskId) ?: return
+      if (project.isDisposed) return
+      val partialFailure = trackedTask.partialFailureException
+      if (partialFailure != null) {
+        // Resilient sync produced partial DataNodes that just finished importing; report the deferred failure now.
+        syncStateHolder.syncFailed(partialFailureMessage(project, partialFailure), partialFailure, path)
+      } else {
+        syncStateHolder.syncSucceeded(path)
       }
     }
 
@@ -455,13 +585,14 @@ class GradleSyncStateHolder constructor(private val project: Project) {
       val path = projectPath ?: return
       if (project.isDisposed) return
       val syncStateUpdaterService = project.getService(SyncStateUpdaterService::class.java)
-      val taskId = syncStateUpdaterService.stopTrackingTask(path) ?: return
+      val syncStateHolder = GradleSyncStateHolder.getInstance(project)
+      val trackedTask = syncStateUpdaterService.stopTrackingTask(path, syncStateHolder.externalSystemTaskId) ?: return
       // ProjectDataManagerImpl routes all import exceptions (including user cancellation via ProcessCanceledException or a
       // cancelled ProgressIndicator) through onImportFailed() rather than a separate cancellation callback.
       if (t is CancellationException || ProgressManager.getGlobalProgressIndicator()?.isCanceled == true) {
         ProgressManager.getInstance().executeNonCancelableSection {
           if (!project.isDisposed) {
-            GradleSyncStateHolder.getInstance(project).syncCancelled(path)
+            syncStateHolder.syncCancelled(path)
           }
         }
       } else {
@@ -469,13 +600,14 @@ class GradleSyncStateHolder constructor(private val project: Project) {
           val exceptionMessage = t.message?.takeIf { it.isNotBlank() } ?: t.toString()
           val outputEvent =
             OutputBuildEvent.builder("\nFailed to import project structure: $exceptionMessage\n")
-              .withParentId(taskId)
+              .withParentId(trackedTask.taskId)
               .withOutputType(ProcessOutputType.STDERR)
               .build()
-          project.getService(SyncViewManager::class.java)?.onEvent(taskId, outputEvent)
+          project.getService(SyncViewManager::class.java)?.onEvent(trackedTask.taskId, outputEvent)
           // Listeners on GRADLE_SYNC_TOPIC expect the summary message below, while the actual exception message is emitted to the Sync
-          // console above.
-          GradleSyncStateHolder.getInstance(project).syncFailed("Failed to import project structure", null, path)
+          // console above. Preserve the import crash `t` as the primary error so logs and analytics keep its stack trace.
+          trackedTask.partialFailureException?.let { if (it !== t) t.addSuppressed(it) }
+          syncStateHolder.syncFailed("Failed to import project structure", t, path)
         }
       }
     }
@@ -504,11 +636,11 @@ class GradleSyncStateHolder constructor(private val project: Project) {
       val project = id.findProjectOrLog() ?: return
       LOG.info("onStart($id, $projectPath)")
       val syncStateUpdaterService = project.getService(SyncStateUpdaterService::class.java)
-      val disposable = syncStateUpdaterService.trackTask(id, projectPath) ?: return
+      val trackedTask = syncStateUpdaterService.trackTask(id, projectPath) ?: return
       // Register a task-scoped SyncViewManager listener before syncStarted() (which registers BuildOutputErrorsListener
       // via SyncFailureUsageReporter) so on the FinishBuildEvent fallback path, syncFailed() -> collectProcessedError()
       // runs before BuildOutputErrorsListener cleans up and disposes its state.
-      project.getService(SyncViewManager::class.java).addListener(TaskBuildProgressListener(id), disposable)
+      project.getService(SyncViewManager::class.java).addListener(TaskBuildProgressListener(id), trackedTask.disposable)
       val trigger = project.getProjectSyncRequest(projectPath)?.trigger
       if (
         !GradleSyncStateHolder.getInstance(project)
@@ -517,33 +649,56 @@ class GradleSyncStateHolder constructor(private val project: Project) {
         syncStateUpdaterService.stopTrackingTask(id)
         return
       }
-      project.messageBus.connect(disposable).subscribe(PlatformGradleSyncListener.TOPIC, this)
+      project.messageBus.connect(trackedTask.disposable).subscribe(PlatformGradleSyncListener.TOPIC, this)
     }
 
     override fun onSuccess(projectPath: String, id: ExternalSystemTaskId) {
       if (!id.isGradleResolveProjectTask()) return
       LOG.info("onSuccess($id)")
       val project = id.findProjectOrLog() ?: return
-      val runningTasks = project.getService(SyncStateUpdaterService::class.java).runningTasks
-      val (rootProjectPath, _) = runningTasks[id] ?: return
-      GradleSyncStateHolder.getInstance(project).setupStarted(rootProjectPath)
+      val trackedTask = project.getService(SyncStateUpdaterService::class.java).runningTasks[id] ?: return
+      GradleSyncStateHolder.getInstance(project).setupStarted(trackedTask.rootProjectPath)
     }
 
     override fun onFailure(projectPath: String, id: ExternalSystemTaskId, exception: Exception) {
       if (!id.isGradleResolveProjectTask()) return
       LOG.info("onFailure($id, $exception)")
       val project = id.findProjectOrLog() ?: return
-      val rootProjectPath = stopTrackingTask(project, id) ?: return
-      GradleSyncStateHolder.getInstance(project).syncFailed(null, exception, rootProjectPath)
+      // AbstractExternalSystemTask reports ImportCanceledException through onFailure() while ExternalSystemUtil treats it as a
+      // cancellation.
+      if (exception is ImportCanceledException) {
+        val trackedTask = stopTrackingTask(project, id) ?: return
+        GradleSyncStateHolder.getInstance(project).syncCancelled(trackedTask.rootProjectPath)
+        return
+      }
+      if (exception is ExternalSystemPartialResolutionException) {
+        if (exception.partialProjectData != null) {
+          // Defer syncFailed() until partial DataNodes finish importing (via ProjectSetUpTask on warm sync or ExternalSystemUtil on cold
+          // open, with FinishBuildEvent fallback) so externalSystemTaskId stays populated for SyncIssueDataService and listeners see
+          // imported partial models. Record by taskId even for untracked overlapping multi-root tasks so ProjectSetUpTask can import them.
+          val service = project.getService(SyncStateUpdaterService::class.java)
+          // Set TrackedTask.partialFailureException before recordPartialFailure() publishes partialFailures[id] (and potentially attaches
+          // a FinishBuildEvent cleanup listener), so any concurrent import/finish callback already observes partialFailureException.
+          service.runningTasks[id]?.partialFailureException = exception
+          service.recordPartialFailure(project, id, projectPath, exception)
+          return
+        }
+        val trackedTask = stopTrackingTask(project, id) ?: return
+        GradleSyncStateHolder.getInstance(project)
+          .syncFailed(partialFailureMessage(project, exception), exception, trackedTask.rootProjectPath)
+        return
+      }
+      val trackedTask = stopTrackingTask(project, id) ?: return
+      GradleSyncStateHolder.getInstance(project).syncFailed(null, exception, trackedTask.rootProjectPath)
     }
 
     override fun onCancel(projectPath: String, id: ExternalSystemTaskId) {
       if (!id.isGradleResolveProjectTask()) return
       LOG.info("onCancel($id)")
       val project = id.findProjectOrLog() ?: return
-      val rootProjectPath = stopTrackingTask(project, id) ?: return
+      val trackedTask = stopTrackingTask(project, id) ?: return
 
-      GradleSyncStateHolder.getInstance(project).syncCancelled(rootProjectPath)
+      GradleSyncStateHolder.getInstance(project).syncCancelled(trackedTask.rootProjectPath)
     }
 
     override fun onEvent(buildId: Any, event: BuildEvent) {
@@ -553,14 +708,21 @@ class GradleSyncStateHolder constructor(private val project: Project) {
         return
       }
       val project = buildId.findProjectOrLog() ?: return
-      val rootProjectPath = stopTrackingTask(project, buildId) ?: return
+      val trackedTask = stopTrackingTask(project, buildId) ?: return
+      val syncStateHolder = GradleSyncStateHolder.getInstance(project)
+      val rootProjectPath = trackedTask.rootProjectPath
+      val partialFailure = trackedTask.partialFailureException
+      if (partialFailure != null) {
+        // Partial DataNodes were not imported, so DataImportListener did not run; report the deferred resilient-sync failure now.
+        syncStateHolder.syncFailed(partialFailureMessage(project, partialFailure), partialFailure, rootProjectPath)
+        return
+      }
 
       if (event.result is SuccessResult) {
         // A successful result at this point without first reaching `onImportFinished` currently means that data import was cancelled.
         LOG.info("Unreported sync success detected. Sync cancelled?")
-        GradleSyncStateHolder.getInstance(project).syncCancelled(rootProjectPath)
+        syncStateHolder.syncCancelled(rootProjectPath)
       } else {
-
         // Regardless of the result report sync failure. A successful sync would have already removed the task via
         // ProjectDataImportListener.
         val failure = event.result as? FailureResult
@@ -571,11 +733,11 @@ class GradleSyncStateHolder constructor(private val project: Project) {
         // exceptions in data services are reported via `GradleSyncStateHolder.DataImportListener.onImportFailed`.
         LOG.error("Unreported sync failure detected", Throwable())
 
-        GradleSyncStateHolder.getInstance(project).syncFailed(message, throwable, rootProjectPath)
+        syncStateHolder.syncFailed(message, throwable, rootProjectPath)
       }
     }
 
-    private fun stopTrackingTask(project: Project, buildId: ExternalSystemTaskId): @SystemIndependent String? {
+    private fun stopTrackingTask(project: Project, buildId: ExternalSystemTaskId): SyncStateUpdaterService.TrackedTask? {
       val syncStateUpdaterService = project.getService(SyncStateUpdaterService::class.java)
       return syncStateUpdaterService.stopTrackingTask(buildId)
     }

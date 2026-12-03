@@ -38,8 +38,15 @@ public class ProjectCleanup {
   public void cleanUpProject(@NotNull Project project,
                              @NotNull IdeModifiableModelsProvider ideModelsProvider,
                              @Nullable ProgressIndicator indicator) {
+    cleanUpProject(project, ideModelsProvider, indicator, null);
+  }
+
+  public void cleanUpProject(@NotNull Project project,
+                             @NotNull IdeModifiableModelsProvider ideModelsProvider,
+                             @Nullable ProgressIndicator indicator,
+                             @Nullable String rootProjectPath) {
     GradleSyncState syncState = GradleSyncState.getInstance(project);
-    if (syncState.lastSyncFailed()) {
+    if (syncState.lastSyncFailed() || syncState.hasActivePartialFailure(rootProjectPath)) {
       return;
     }
     for (ProjectCleanupStep step : myCleanupSteps) {

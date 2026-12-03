@@ -33,6 +33,7 @@ import com.android.tools.idea.gradle.project.entities.setGradleAndroidModelFromD
 import com.android.tools.idea.gradle.project.model.GradleAndroidModel
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelData
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl
+import com.android.tools.idea.gradle.project.sync.GradleSyncState
 import com.android.tools.idea.gradle.project.sync.getProjectSyncRequest
 import com.android.tools.idea.gradle.project.sync.idea.ModuleUtil.linkAndroidModuleGroup
 import com.android.tools.idea.gradle.project.sync.idea.ModuleUtil.unlinkAndroidModuleGroup
@@ -218,7 +219,9 @@ class AndroidModuleDataService @VisibleForTesting constructor(private val myModu
 
     SupportedModuleChecker.getInstance().checkForSupportedModules(project)
 
-    ProjectSetup(project).setUpProject(false /* sync successful */)
+    val syncState = GradleSyncState.getInstance(project)
+    val syncFailed = syncState.lastSyncFailed() || syncState.hasActivePartialFailure(projectData?.linkedExternalProjectPath)
+    ProjectSetup(project).setUpProject(syncFailed)
 
     ProjectStructure.getInstance(project).analyzeProjectStructure()
 

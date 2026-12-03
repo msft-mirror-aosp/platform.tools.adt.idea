@@ -438,6 +438,20 @@ class SyncScenariosIntegrationTest {
                 it.message.contains("Broken model builder in :broken"))
           }
         expect.that(brokenErrors).isNotEmpty()
+
+        // Subsequent warm sync via GradleSyncExecutor.withCallback() must also import updated partial DataNodes for healthy siblings.
+        val appBuildFile = preparedProject.root.resolve("app/build.gradle")
+        appBuildFile.writeText(
+          appBuildFile.readText().replace("\"com.example.dependentmodules.app\"", "\"com.example.dependentmodules.app.updated\"")
+        )
+        AndroidGradleTests.syncProject(project, testRequest()) { syncListener ->
+          expect.that(syncListener.isSyncFinished).isTrue()
+        }
+        expect.that(project.getProjectSystem().getSyncManager().getLastSyncResult()).isEqualTo(ProjectSystemSyncManager.SyncResult.FAILURE)
+        expect
+          .that(project.gradleModule(":app")?.let { GradleAndroidModel.get(it)?.applicationId })
+          .isEqualTo("com.example.dependentmodules.app.updated")
+        expect.that(project.gradleModule(":broken")?.let { GradleAndroidModel.get(it) }).isNull()
       }
     } finally {
       StudioFlags.RESILIENT_MODEL_FETCH_ENABLED.clearOverride()

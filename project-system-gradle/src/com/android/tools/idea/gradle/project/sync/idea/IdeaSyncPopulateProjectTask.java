@@ -55,6 +55,26 @@ public class IdeaSyncPopulateProjectTask {
       if (myProject.isDisposed()) return;
       GradleSyncMessages.getInstance(myProject).removeAllMessages();
     });
+    importData(projectInfo, syncListener, /* reportToSyncMessages= */ true);
+    if (syncListener != null) {
+      syncListener.syncSucceeded(myProject);
+    }
+  }
+
+  /**
+   * Imports partial {@link DataNode}s produced by a resilient Gradle sync without clearing streamed sync messages or firing
+   * {@link GradleSyncListener#syncSucceeded(Project)} (the caller reports the sync failure once partial import finishes).
+   */
+  @WorkerThread
+  public void populatePartialProject(@NotNull DataNode<ProjectData> projectInfo,
+                                     @Nullable GradleSyncListener syncListener) {
+    importData(projectInfo, syncListener, /* reportToSyncMessages= */ false);
+  }
+
+  @WorkerThread
+  private void importData(@NotNull DataNode<ProjectData> projectInfo,
+                          @Nullable GradleSyncListener syncListener,
+                          boolean reportToSyncMessages) {
     try {
       myDataManager.importData(projectInfo, myProject);
     }
@@ -68,14 +88,13 @@ public class IdeaSyncPopulateProjectTask {
     }
     catch (Throwable ex) {
       @NotNull String exceptionMessage = ex.getMessage() == null ? ex.toString() : ex.getMessage();
-      GradleSyncMessages.getInstance(myProject).report(new SyncMessage(SyncMessage.DEFAULT_GROUP, MessageType.ERROR, exceptionMessage));
+      if (reportToSyncMessages && !myProject.isDisposed()) {
+        GradleSyncMessages.getInstance(myProject).report(new SyncMessage(SyncMessage.DEFAULT_GROUP, MessageType.ERROR, exceptionMessage));
+      }
       if (syncListener != null) {
         syncListener.syncFailed(myProject, exceptionMessage);
       }
       throw ex;
-    }
-    if (syncListener != null) {
-      syncListener.syncSucceeded(myProject);
     }
   }
 }

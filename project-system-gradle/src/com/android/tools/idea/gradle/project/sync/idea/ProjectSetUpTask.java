@@ -21,9 +21,11 @@ import static com.intellij.util.ui.UIUtil.invokeAndWaitIfNeeded;
 
 import com.android.annotations.concurrency.WorkerThread;
 import com.android.tools.idea.gradle.project.sync.GradleSyncListener;
+import com.android.tools.idea.gradle.project.sync.GradleSyncStateHolder;
 import com.intellij.openapi.externalSystem.model.DataNode;
 import com.intellij.openapi.externalSystem.model.project.ProjectData;
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId;
+import com.intellij.openapi.externalSystem.service.internal.ExternalSystemPartialResolutionException;
 import com.intellij.openapi.externalSystem.service.project.ExternalProjectRefreshCallback;
 import com.intellij.openapi.externalSystem.util.ExternalSystemBundle;
 import com.intellij.openapi.project.Project;
@@ -62,6 +64,11 @@ class ProjectSetUpTask implements ExternalProjectRefreshCallback {
       return;
     }
 
+    GradleSyncStateHolder.SyncStateUpdaterService updaterService =
+      !myProject.isDisposed() ? myProject.getService(GradleSyncStateHolder.SyncStateUpdaterService.class) : null;
+    ExternalSystemPartialResolutionException partialFailure =
+      updaterService != null ? updaterService.getPartialFailure(externalTaskId) : null;
+
     // Initialize the "Gradle Sync" tool window, otherwise any sync errors will not be displayed to the user.
     invokeAndWaitIfNeeded((Runnable)() -> {
       if (!myProject.isDisposed()) { // http://b/71799046
@@ -69,9 +76,28 @@ class ProjectSetUpTask implements ExternalProjectRefreshCallback {
       }
     });
 
+    if (partialFailure != null) {
+      try {
+        DataNode<ProjectData> partialData = partialFailure.getPartialProjectData();
+        if (partialData != null && !myProject.isDisposed()) {
+          new IdeaSyncPopulateProjectTask(myProject).populatePartialProject(partialData, mySyncListener);
+        }
+      }
+      finally {
+        updaterService.removePartialFailure(externalTaskId);
+      }
+      if (mySyncListener != null) {
+        mySyncListener.syncFailed(myProject, GradleSyncStateHolder.partialFailureMessage(myProject, partialFailure));
+      }
+      return;
+    }
+
     String exceptionMessage =
       (errorDetails == null || errorMessage.contains(errorDetails)) ? errorMessage : errorMessage + "\n" + errorDetails;
-    String messageWithGuide = ExternalSystemBundle.message("error.resolve.with.reason", exceptionMessage);
+    String messageWithGuide =
+      errorMessage.contains(ExternalSystemPartialResolutionException.class.getName())
+      ? GradleSyncStateHolder.partialFailureMessage(myProject, null)
+      : ExternalSystemBundle.message("error.resolve.with.reason", exceptionMessage);
     if (mySyncListener != null) {
       mySyncListener.syncFailed(myProject, messageWithGuide);
     }
