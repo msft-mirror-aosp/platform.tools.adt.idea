@@ -91,6 +91,28 @@ class QuerySyncNavigationPolicyBaseTest : BlazeIntegrationTestCase() {
         """
           .trimIndent(),
       )
+    val sameSimpleNameDepSource =
+      writeJavaSource(
+        srcRoot,
+        "com/another/TransitiveDep.java",
+        """
+        package com.another;
+
+        public class TransitiveDep {}
+        """
+          .trimIndent(),
+      )
+    val otherInnerASource =
+      writeJavaSource(
+        srcRoot,
+        "com/other/InnerA.java",
+        """
+        package com.other;
+
+        public class InnerA {}
+        """
+          .trimIndent(),
+      )
     val externalTypeSource =
       writeJavaSource(
         srcRoot,
@@ -195,6 +217,18 @@ class QuerySyncNavigationPolicyBaseTest : BlazeIntegrationTestCase() {
           public void withNonStaticInner(NonStaticInner inner) {}
 
           public void withUnresolvedAndNested(TransitiveDep dep, InnerA a) {}
+
+          public void unresolvedOverload(TransitiveDep dep) {}
+
+          public void unresolvedOverload(com.another.TransitiveDep dep) {}
+
+          public void reversedUnresolvedOverload(com.another.TransitiveDep dep) {}
+
+          public void reversedUnresolvedOverload(TransitiveDep dep) {}
+
+          public void nestedVsUnresolvedOverload(com.other.InnerA a) {}
+
+          public void nestedVsUnresolvedOverload(InnerA a) {}
         }
 
         class PackagePrivateHelper {}
@@ -202,7 +236,7 @@ class QuerySyncNavigationPolicyBaseTest : BlazeIntegrationTestCase() {
           .trimIndent(),
       )
 
-    compileJavaSources(classesDir, listOf(transitiveDepSource, externalTypeSource, flagSource))
+    compileJavaSources(classesDir, listOf(transitiveDepSource, sameSimpleNameDepSource, otherInnerASource, externalTypeSource, flagSource))
 
     val jarPath = tempDir.resolve("test-lib.jar")
     createJar(classesDir, jarPath) { relativePath -> relativePath.startsWith("com/example/") }
@@ -226,6 +260,7 @@ class QuerySyncNavigationPolicyBaseTest : BlazeIntegrationTestCase() {
     val allScope = GlobalSearchScope.allScope(project)
     assertThat(JavaPsiFacade.getInstance(project).findClass("java.lang.String", allScope)).isNotNull()
     assertThat(JavaPsiFacade.getInstance(project).findClass("com.other.TransitiveDep", allScope)).isNull()
+    assertThat(JavaPsiFacade.getInstance(project).findClass("com.another.TransitiveDep", allScope)).isNull()
 
     val srcVirtualFile = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(flagSource))
     val clsVirtualFile = checkNotNull(JarFileSystem.getInstance().refreshAndFindFileByPath("${jarPath}!/com/example/Flag.class"))
@@ -294,77 +329,83 @@ class QuerySyncNavigationPolicyBaseTest : BlazeIntegrationTestCase() {
   }
 
   @Test
-  fun sameFileNestedParameterMethodsCurrentlyReturnNull() {
-    val clsOrElseGet = findSingleClsMethod(clsFlagClass, "orElseGet")
-    assertThat(policy.getNavigationElement(clsOrElseGet)).isNull()
-
-    val clsEmitGeneric =
-      clsFlagClass.findMethodsByName("emit", false).single {
-        it.parameterList.parameters[0].type.presentableText == "T"
-      } as ClsMethodImpl
-    assertThat(policy.getNavigationElement(clsEmitGeneric)).isNull()
-
-    val clsEmitString =
-      clsFlagClass.findMethodsByName("emit", false).single {
-        it.parameterList.parameters[0].type.canonicalText == "java.lang.String"
-      } as ClsMethodImpl
-    assertThat(policy.getNavigationElement(clsEmitString)).isNull()
+  fun navigatesToSameFileNestedParameterMethods() {
+    assertNavigatesToSource(clsFlagClass, srcFlagClass, "orElseGet")
+    assertNavigatesToSource(clsFlagClass, srcFlagClass, "emit") { it.parameterList.parameters[0].type.presentableText == "T" }
+    assertNavigatesToSource(clsFlagClass, srcFlagClass, "emit") {
+      it.parameterList.parameters[0].type.canonicalText == "java.lang.String"
+    }
   }
 
   @Test
-  fun selfTypeAndPackagePrivateSameFileParameterMethodsCurrentlyReturnNull() {
+  fun navigatesToSelfTypeAndPackagePrivateSameFileParameterMethods() {
     val clsChecker = clsFlagClass.findInnerClassByName("Checker", false) as ClsClassImpl
-    val clsForConstantValue = findSingleClsMethod(clsChecker, "forConstantValue")
-    assertThat(policy.getNavigationElement(clsForConstantValue)).isNull()
+    val srcChecker = checkNotNull(srcFlagClass.findInnerClassByName("Checker", false))
+    assertNavigatesToSource(clsChecker, srcChecker, "forConstantValue")
 
-    assertThat(policy.getNavigationElement(findSingleClsMethod(clsFlagClass, "acceptSelf"))).isNull()
-    assertThat(policy.getNavigationElement(findSingleClsMethod(clsFlagClass, "withPackagePrivate"))).isNull()
+    assertNavigatesToSource(clsFlagClass, srcFlagClass, "acceptSelf")
+    assertNavigatesToSource(clsFlagClass, srcFlagClass, "withPackagePrivate")
   }
 
   @Test
-  fun sameFileOverloadsArraysVarargsAndConstructorsCurrentlyReturnNull() {
-    val clsOverloadedInnerA = findClsMethodByFirstParam(clsFlagClass, "overloaded", "com.example.Flag.InnerA")
-    val clsOverloadedInnerB = findClsMethodByFirstParam(clsFlagClass, "overloaded", "com.example.Flag.InnerB")
-    val clsOverloadedInnerAArray = findClsMethodByFirstParam(clsFlagClass, "overloaded", "com.example.Flag.InnerA[]")
-    val clsOverloadedInnerBArray = findClsMethodByFirstParam(clsFlagClass, "overloaded", "com.example.Flag.InnerB[]")
-    val clsOverloadedInnerAMatrix = findClsMethodByFirstParam(clsFlagClass, "overloaded", "com.example.Flag.InnerA[][]")
+  fun navigatesToSameFileOverloadsArraysVarargsAndConstructors() {
+    assertNavigatesToSourceByFirstParam(clsFlagClass, srcFlagClass, "overloaded", "com.example.Flag.InnerA")
+    assertNavigatesToSourceByFirstParam(clsFlagClass, srcFlagClass, "overloaded", "com.example.Flag.InnerB")
+    assertNavigatesToSourceByFirstParam(clsFlagClass, srcFlagClass, "overloaded", "com.example.Flag.InnerA[]")
+    assertNavigatesToSourceByFirstParam(clsFlagClass, srcFlagClass, "overloaded", "com.example.Flag.InnerB[]")
+    assertNavigatesToSourceByFirstParam(clsFlagClass, srcFlagClass, "overloaded", "com.example.Flag.InnerA[][]")
 
-    assertThat(policy.getNavigationElement(clsOverloadedInnerA)).isNull()
-    assertThat(policy.getNavigationElement(clsOverloadedInnerB)).isNull()
-    assertThat(policy.getNavigationElement(clsOverloadedInnerAArray)).isNull()
-    assertThat(policy.getNavigationElement(clsOverloadedInnerBArray)).isNull()
-    assertThat(policy.getNavigationElement(clsOverloadedInnerAMatrix)).isNull()
+    assertNavigatesToSource(clsFlagClass, srcFlagClass, "varargsNested")
 
-    assertThat(policy.getNavigationElement(findSingleClsMethod(clsFlagClass, "varargsNested"))).isNull()
-
-    val clsCtorInnerA = findClsMethodByFirstParam(clsFlagClass, "Flag", "com.example.Flag.InnerA")
-    val clsCtorInnerB = findClsMethodByFirstParam(clsFlagClass, "Flag", "com.example.Flag.InnerB")
-    assertThat(policy.getNavigationElement(clsCtorInnerA)).isNull()
-    assertThat(policy.getNavigationElement(clsCtorInnerB)).isNull()
+    assertNavigatesToSourceByFirstParam(clsFlagClass, srcFlagClass, "Flag", "com.example.Flag.InnerA")
+    assertNavigatesToSourceByFirstParam(clsFlagClass, srcFlagClass, "Flag", "com.example.Flag.InnerB")
 
     val clsNonStaticInner = clsFlagClass.findInnerClassByName("NonStaticInner", false) as ClsClassImpl
-    val clsInnerCtor = findSingleClsMethod(clsNonStaticInner, "NonStaticInner")
-    assertThat(policy.getNavigationElement(clsInnerCtor)).isNull()
+    val srcNonStaticInner = checkNotNull(srcFlagClass.findInnerClassByName("NonStaticInner", false))
+    assertNavigatesToSource(clsNonStaticInner, srcNonStaticInner, "NonStaticInner")
   }
 
   @Test
-  fun boundedTypeParamsInheritedNestedNonStaticInnerAndUnresolvedDepsCurrentlyReturnNull() {
-    assertThat(policy.getNavigationElement(findSingleClsMethod(clsFlagClass, "boundedTypeParam"))).isNull()
+  fun navigatesToBoundedTypeParamsInheritedNestedNonStaticInnerAndUnresolvedDeps() {
+    assertNavigatesToSource(clsFlagClass, srcFlagClass, "boundedTypeParam")
+    assertNavigatesToSource(clsFlagClass, srcFlagClass, "boundedOverload") {
+      it.typeParameters[0].extendsListTypes[0].canonicalText == "com.example.Flag.InnerA"
+    }
+    assertNavigatesToSource(clsFlagClass, srcFlagClass, "boundedOverload") {
+      it.typeParameters[0].extendsListTypes[0].canonicalText == "com.example.Flag.InnerB"
+    }
+    assertNavigatesToSource(clsFlagClass, srcFlagClass, "withInheritedNested")
+    assertNavigatesToSource(clsFlagClass, srcFlagClass, "withNonStaticInner")
+    assertNavigatesToSource(clsFlagClass, srcFlagClass, "withUnresolvedAndNested")
+  }
 
-    val clsBoundedA =
-      clsFlagClass.findMethodsByName("boundedOverload", false).single {
-        it.typeParameters[0].extendsListTypes[0].canonicalText == "com.example.Flag.InnerA"
-      } as ClsMethodImpl
-    val clsBoundedB =
-      clsFlagClass.findMethodsByName("boundedOverload", false).single {
-        it.typeParameters[0].extendsListTypes[0].canonicalText == "com.example.Flag.InnerB"
-      } as ClsMethodImpl
-    assertThat(policy.getNavigationElement(clsBoundedA)).isNull()
-    assertThat(policy.getNavigationElement(clsBoundedB)).isNull()
+  @Test
+  fun prefersExactQualifiedNameOverSimpleNameForUnresolvedOverloads() {
+    assertUnresolvedOverloadsNavigateExactly("unresolvedOverload")
+  }
 
-    assertThat(policy.getNavigationElement(findSingleClsMethod(clsFlagClass, "withInheritedNested"))).isNull()
-    assertThat(policy.getNavigationElement(findSingleClsMethod(clsFlagClass, "withNonStaticInner"))).isNull()
-    assertThat(policy.getNavigationElement(findSingleClsMethod(clsFlagClass, "withUnresolvedAndNested"))).isNull()
+  @Test
+  fun prefersExactQualifiedNameOverSimpleNameForReversedUnresolvedOverloads() {
+    assertUnresolvedOverloadsNavigateExactly("reversedUnresolvedOverload")
+  }
+
+  @Test
+  fun prefersSameFileNestedTypeOverUnresolvedTypeWithSameSimpleName() {
+    assertNavigatesToSourceByFirstParam(clsFlagClass, srcFlagClass, "nestedVsUnresolvedOverload", "com.example.Flag.InnerA")
+    assertNavigatesToSourceByFirstParam(clsFlagClass, srcFlagClass, "nestedVsUnresolvedOverload", "com.other.InnerA")
+  }
+
+  private fun assertUnresolvedOverloadsNavigateExactly(name: String) {
+    val clsOverloads = clsFlagClass.findMethodsByName(name, false)
+    val clsOther = clsOverloads.single { it.parameterList.parameters[0].type.canonicalText == "com.other.TransitiveDep" } as ClsMethodImpl
+    val clsAnother =
+      clsOverloads.single { it.parameterList.parameters[0].type.canonicalText == "com.another.TransitiveDep" } as ClsMethodImpl
+    val srcOverloads = srcFlagClass.findMethodsByName(name, false)
+    val srcSimpleName = srcOverloads.single { it.parameterList.parameters[0].type.canonicalText == "TransitiveDep" }
+    val srcQualified = srcOverloads.single { it.parameterList.parameters[0].type.canonicalText == "com.another.TransitiveDep" }
+
+    assertThat(policy.getNavigationElement(clsAnother)).isSameAs(srcQualified)
+    assertThat(policy.getNavigationElement(clsOther)).isSameAs(srcSimpleName)
   }
 
   private fun assertNavigatesToSource(
@@ -378,18 +419,15 @@ class QuerySyncNavigationPolicyBaseTest : BlazeIntegrationTestCase() {
     assertThat(policy.getNavigationElement(clsMethod)).isSameAs(expectedSrcMethod)
   }
 
-  private fun findSingleClsMethod(clsClass: ClsClassImpl, name: String): ClsMethodImpl {
-    return clsClass.findMethodsByName(name, false).single() as ClsMethodImpl
-  }
-
-  private fun findClsMethodByFirstParam(
+  private fun assertNavigatesToSourceByFirstParam(
     clsClass: ClsClassImpl,
+    srcClass: PsiClass,
     name: String,
     firstParamCanonicalText: String,
-  ): ClsMethodImpl {
-    return clsClass.findMethodsByName(name, false).single {
+  ) {
+    assertNavigatesToSource(clsClass, srcClass, name) {
       it.parameterList.parametersCount > 0 && it.parameterList.parameters[0].type.canonicalText == firstParamCanonicalText
-    } as ClsMethodImpl
+    }
   }
 
   private fun writeJavaSource(srcRoot: Path, relativePath: String, content: String): Path {
