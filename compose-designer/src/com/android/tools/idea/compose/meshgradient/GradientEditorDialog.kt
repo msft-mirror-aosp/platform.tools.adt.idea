@@ -15,7 +15,17 @@
  */
 package com.android.tools.idea.compose.meshgradient
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.StudioComposePanel
+import com.android.tools.idea.compose.meshgradient.components.GradientTypeSelector
 import com.android.tools.idea.compose.preview.message
 import com.google.common.annotations.VisibleForTesting
 import com.intellij.openapi.application.smartReadAction
@@ -23,7 +33,6 @@ import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.diagnostic.debug
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.ThrowableComputable
@@ -31,18 +40,18 @@ import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiFile
 import com.intellij.psi.SmartPointerManager
-import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.JBUI
-import java.awt.BorderLayout
 import javax.swing.JComponent
-import javax.swing.JPanel
 import kotlin.coroutines.cancellation.CancellationException
+import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.kotlin.psi.KtCallExpression
 
 private val LOG = logger<GradientEditorDialog>()
 
 private const val DIMENSION_SERVICE_KEY = "#com.android.tools.idea.compose.meshgradient.GradientEditorDialog"
+
+private val BRUSH_GRADIENT_TYPES = listOf(GradientType.LINEAR, GradientType.RADIAL, GradientType.SWEEP)
 
 /**
  * Dialog to edit the gradient described by [input] and write the changes back to the source.
@@ -106,28 +115,9 @@ internal class GradientEditorDialog(private val project: Project, private val in
   }
 
   override fun createCenterPanel(): JComponent {
-    val mainPanel = JPanel(BorderLayout())
-
-    if (input is GradientEditorInput.Brush) {
-      val typeSelector = ComboBox(arrayOf(GradientType.LINEAR, GradientType.RADIAL, GradientType.SWEEP))
-      typeSelector.accessibleContext.accessibleName = message("gradient.editor.type.selector.description")
-      typeSelector.renderer = textListCellRenderer("") { it.displayName }
-      typeSelector.selectedItem = state.currentType
-      typeSelector.addActionListener { state.currentType = typeSelector.item }
-      mainPanel.add(typeSelector, BorderLayout.NORTH)
-    }
-
-    val panel = StudioComposePanel {
-      when (state.currentType) {
-        GradientType.MESH -> MeshGradientEditorScreen(project, state, isEditingExisting = true)
-        GradientType.LINEAR,
-        GradientType.RADIAL,
-        GradientType.SWEEP -> StandardGradientEditorScreen(project, state, isEditingExisting = true)
-      }
-    }
-    panel.preferredSize = JBUI.size(460, 530)
-    mainPanel.add(panel, BorderLayout.CENTER)
-    return mainPanel
+    val panel = StudioComposePanel { GradientEditorContent(project, state, input) }
+    panel.preferredSize = if (input is GradientEditorInput.Brush) JBUI.size(460, 570) else JBUI.size(460, 530)
+    return panel
   }
 
   override fun getDimensionServiceKey(): String = DIMENSION_SERVICE_KEY
@@ -223,6 +213,42 @@ internal class GradientEditorDialog(private val project: Project, private val in
           Messages.showErrorDialog(project, input.reason, message("gradient.editor.title"))
         }
         is GradientEditorInput.Editable -> GradientEditorDialog(project, input).show()
+      }
+    }
+  }
+}
+
+/**
+ * Main content of the gradient editor dialog.
+ *
+ * When [input] is null (playground mode), all gradient types can be selected. For [GradientEditorInput.Brush], only brush gradient types
+ * are selectable. For [GradientEditorInput.Mesh], the type selector is hidden.
+ */
+@Composable
+internal fun GradientEditorContent(project: Project, state: GradientEditorState, input: GradientEditorInput? = null) {
+  val availableTypes =
+    when (input) {
+      null -> GradientType.entries
+      is GradientEditorInput.Brush -> BRUSH_GRADIENT_TYPES
+      is GradientEditorInput.Mesh,
+      is GradientEditorInput.Unsupported -> emptyList()
+    }
+  val isEditingExisting = input != null
+  Column(modifier = Modifier.fillMaxSize().background(JewelTheme.globalColors.panelBackground)) {
+    if (availableTypes.isNotEmpty()) {
+      GradientTypeSelector(
+        availableTypes = availableTypes,
+        selectedType = state.currentType,
+        onTypeSelected = { state.currentType = it },
+        modifier = Modifier.padding(top = 12.dp, start = 12.dp, end = 12.dp),
+      )
+    }
+    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+      when (state.currentType) {
+        GradientType.MESH -> MeshGradientEditorScreen(project, state, isEditingExisting = isEditingExisting)
+        GradientType.LINEAR,
+        GradientType.RADIAL,
+        GradientType.SWEEP -> StandardGradientEditorScreen(project, state, isEditingExisting = isEditingExisting)
       }
     }
   }

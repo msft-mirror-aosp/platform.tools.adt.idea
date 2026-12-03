@@ -44,6 +44,16 @@ enum class GradientType {
         RADIAL -> message("gradient.editor.kind.radial")
         SWEEP -> message("gradient.editor.kind.sweep")
       }
+
+  /** The short localized name of the gradient type, e.g. "Linear". */
+  internal val shortName: String
+    get() =
+      when (this) {
+        MESH -> message("gradient.editor.type.mesh")
+        LINEAR -> message("gradient.editor.type.linear")
+        RADIAL -> message("gradient.editor.type.radial")
+        SWEEP -> message("gradient.editor.type.sweep")
+      }
 }
 
 class GradientEditorState {
