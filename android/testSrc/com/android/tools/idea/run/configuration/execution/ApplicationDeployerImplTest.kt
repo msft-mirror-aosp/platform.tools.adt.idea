@@ -2,7 +2,6 @@ package com.android.tools.idea.run.configuration.execution
 
 import com.android.ddmlib.AndroidDebugBridge
 import com.android.fakeadbserver.DeviceState
-import com.android.flags.junit.FlagRule
 import com.android.sdklib.AndroidApiLevel
 import com.android.testutils.AssumeUtil
 import com.android.testutils.TestUtils
@@ -13,7 +12,6 @@ import com.android.tools.analytics.UsageTracker
 import com.android.tools.idea.execution.common.DeployOptions
 import com.android.tools.idea.execution.common.deploy.toDeviceHolder
 import com.android.tools.idea.execution.common.stats.RunStatsService
-import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.run.ApkInfo
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.TestProjectPaths.TEST_DATA_PATH
@@ -37,7 +35,7 @@ class ApplicationDeployerImplTest {
 
   private val projectRule = AndroidProjectRule.onDisk()
 
-  @get:Rule val rule = RuleChain(projectRule, fakeAdbRule, FlagRule(StudioFlags.DEPLOYER_USE_CONNECTED_DEVICE, true))
+  @get:Rule val rule = RuleChain(projectRule, fakeAdbRule)
 
   @Before
   fun setUp() {
