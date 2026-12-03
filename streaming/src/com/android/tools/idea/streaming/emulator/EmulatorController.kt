@@ -150,7 +150,9 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
   private val emulatorState = AtomicReference(EmulatorState.RUNNING)
   private val connectionStateListeners = DisposableWrapperList<ConnectionStateListener>()
   private val runningAvdTracker = RunningAvdTracker.getInstance()
-  @GuardedBy("this") private var inputEventSender: StreamObserver<InputEvent>? = null
+  private val channelLock = Any()
+  @GuardedBy("channelLock") private var inputEventSender: StreamObserver<InputEvent>? = null
+  @GuardedBy("channelLock") private var isChannelShutDown = false
 
   var emulatorConfig: EmulatorConfiguration
     get() {
@@ -380,8 +382,19 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
         }
       }
 
-    if (connectionReference.compareAndSet(oldConnection, connection)) {
-      inputEventSender = null
+    val oldSender: StreamObserver<InputEvent>?
+    val replaced: Boolean
+    synchronized(channelLock) {
+      replaced = !isChannelShutDown && connectionReference.compareAndSet(oldConnection, connection)
+      if (replaced) {
+        oldSender = inputEventSender
+        inputEventSender = null
+      } else {
+        oldSender = null
+      }
+    }
+    if (replaced) {
+      oldSender?.onCompleted()
       connectivityStateWatcher.run()
       keepAliveJob?.cancel()
       sendKeepAlive()
@@ -402,7 +415,7 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
       emulatorState.compareAndSet(EmulatorState.RUNNING, EmulatorState.SHUTDOWN_REQUESTED) && connectionState == ConnectionState.CONNECTED
     ) {
       sendShutdown()
-      channel?.shutdown()
+      shutdownChannel()
     }
   }
 
@@ -598,8 +611,10 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
     }
     val sender =
       emulatorControllerStub.streamInputEvent(DelegatingStreamObserver(streamObserver, EmulatorControllerGrpc.getStreamInputEventMethod()))
-    return object : EmptyStreamObserver<InputEvent>() {
+    return object : StreamObserver<InputEvent> {
+      @GuardedBy("this") private var delegate: StreamObserver<InputEvent>? = sender
 
+      @Synchronized
       override fun onNext(message: InputEvent) {
         val loggingEnabled =
           when {
@@ -613,14 +628,27 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
         if (loggingEnabled) {
           log.info("streamInputEvent: sending ${shortDebugString(message)})")
         }
-        sender?.onNext(message)
+        delegate?.onNext(message)
+      }
+
+      @Synchronized
+      override fun onError(t: Throwable) {
+        delegate.also { delegate = null }?.onError(t)
+      }
+
+      @Synchronized
+      override fun onCompleted() {
+        delegate.also { delegate = null }?.onCompleted()
       }
     }
   }
 
   /** Returns an existing or creates a new input event sender. */
   fun getOrCreateInputEventSender(): StreamObserver<InputEvent> {
-    synchronized(this) {
+    synchronized(channelLock) {
+      if (isChannelShutDown) {
+        return getEmptyObserver()
+      }
       return inputEventSender ?: streamInputEvent().also { inputEventSender = it }
     }
   }
@@ -1617,9 +1645,23 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
   }
 
   override fun dispose() {
-    inputEventSender?.onCompleted()
-    inputEventSender = null
-    channel?.shutdown()
+    shutdownChannel()
+  }
+
+  private fun shutdownChannel() {
+    val senderToComplete: StreamObserver<InputEvent>?
+    val channelToShutdown: ManagedChannel?
+    synchronized(channelLock) {
+      if (isChannelShutDown) {
+        return
+      }
+      isChannelShutDown = true
+      senderToComplete = inputEventSender
+      inputEventSender = null
+      channelToShutdown = channel
+    }
+    senderToComplete?.onCompleted()
+    channelToShutdown?.shutdown()
   }
 
   override fun equals(other: Any?): Boolean {
