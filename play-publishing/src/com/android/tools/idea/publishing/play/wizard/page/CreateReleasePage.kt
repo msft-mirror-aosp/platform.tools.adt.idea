@@ -15,7 +15,6 @@
  */
 package com.android.tools.idea.publishing.play.wizard.page
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,10 +32,12 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -74,6 +75,7 @@ import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.jewel.foundation.ExperimentalJewelApi
 import org.jetbrains.jewel.foundation.theme.JewelTheme
@@ -88,6 +90,7 @@ import org.jetbrains.jewel.ui.component.TextField
 
 private const val RELEASE_NAME_CHAR_LIMIT = 50
 private const val RELEASE_NOTES_CHAR_LIMIT = 500
+internal const val RELEASE_NOTES_DEBOUNCE_MILLIS = 500L
 private const val INTERNAL_TEST_TRACK_NAME = "internal"
 private const val ALPHA_TRACK_NAME = "alpha"
 private const val BETA_TRACK_NAME = "beta"
@@ -108,20 +111,35 @@ private val WRONG_KEY_REGEX = Regex("The Android App Bundle was signed with the 
 
 private fun String.displayTrackName() = trackNameMap[this] ?: (replaceFirstChar { it.uppercase() } + " Track")
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalJewelApi::class)
+@OptIn(ExperimentalJewelApi::class)
 @Composable
-fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
+fun WizardPageScope.CreateReleasePage() {
   val state = getOrCreateState<PlayPublishingWizardState> { error("State not initialized") }
   val project = LocalProject.current ?: error("Project cannot be null")
 
   val releaseNameState = rememberTextFieldState(state.releaseName ?: "")
   val releaseNotesState = rememberTextFieldState(state.releaseNotes ?: "")
-  var releaseNotesValidation: ReleaseNotesValidation? by remember { mutableStateOf(null) }
+  val currentReleaseNotesValidation by
+    remember(releaseNotesState) {
+      derivedStateOf { validateReleaseNotes(releaseNotesState.text.toString().trim()) }
+    }
+  var displayedReleaseNotesError: String? by
+    remember(releaseNotesState) {
+      mutableStateOf((currentReleaseNotesValidation as? ReleaseNotesValidation.Invalid)?.error)
+    }
 
-  LaunchedEffect(releaseNotesState.text) {
-    // Debounce the validation to avoid performing regex matching and UI state updates on every keystroke.
-    delay(releaseNotesDebounceMillis.milliseconds)
-    releaseNotesValidation = validateReleaseNotes(releaseNotesState.text.toString().trim())
+  LaunchedEffect(releaseNotesState) {
+    // Observe only text content via snapshotFlow so cursor/selection changes don't reset the debounce or recompose the page.
+    snapshotFlow { releaseNotesState.text.toString() }
+      .collectLatest {
+        // Debounce surfacing errors in the UI so users aren't interrupted mid-edit while typing tags.
+        // Valid states apply immediately to clear active errors.
+        val error = (currentReleaseNotesValidation as? ReleaseNotesValidation.Invalid)?.error
+        if (error != null) {
+          delay(RELEASE_NOTES_DEBOUNCE_MILLIS.milliseconds)
+        }
+        displayedReleaseNotesError = error
+      }
   }
 
   var errorMessage: String? by remember { mutableStateOf(null) }
@@ -163,8 +181,8 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
     }
   }
 
-  LaunchedEffect(releaseNameState.text) { state.releaseName = releaseNameState.text.toString() }
-  LaunchedEffect(releaseNotesState.text) { state.releaseNotes = releaseNotesState.text.toString() }
+  LaunchedEffect(releaseNameState) { snapshotFlow { releaseNameState.text.toString() }.collect { state.releaseName = it } }
+  LaunchedEffect(releaseNotesState) { snapshotFlow { releaseNotesState.text.toString() }.collect { state.releaseNotes = it } }
 
   Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -231,7 +249,7 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
           // Release Notes
           FormField(label = "Release notes:") {
             Column {
-              val validationError = (releaseNotesValidation as? ReleaseNotesValidation.Invalid)?.error
+              val validationError = displayedReleaseNotesError
               TextArea(
                 state = releaseNotesState,
                 modifier = Modifier.fillMaxWidth().height(200.dp),
@@ -261,8 +279,7 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
     }
   }
 
-  fun shouldDisableNextAction() =
-    isLoadingTracks || tracks.isEmpty() || releaseNotesValidation !is ReleaseNotesValidation.Valid || selectedTrack == null
+  fun shouldDisableNextAction() = isLoadingTracks || tracks.isEmpty() || displayedReleaseNotesError != null || selectedTrack == null
 
   // If the app is created in this dialog, we shouldn't go back. Coming back to this page will call
   // the create app API again and fail since the package name will already exist.
@@ -277,7 +294,17 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
         val editId = appEdit?.id ?: return@WizardAction
         val artifactPath = state.bundlePath ?: return@WizardAction
         val selectedTrackId = selectedTrack ?: return@WizardAction
-        val tags = (releaseNotesValidation as? ReleaseNotesValidation.Valid)?.tags ?: return@WizardAction
+        val tags =
+          when (val currentValidation = currentReleaseNotesValidation) {
+            is ReleaseNotesValidation.Valid -> {
+              displayedReleaseNotesError = null
+              currentValidation.tags
+            }
+            is ReleaseNotesValidation.Invalid -> {
+              displayedReleaseNotesError = currentValidation.error
+              return@WizardAction
+            }
+          }
         val releaseName = releaseNameState.text.toString()
         val appName = state.appName
 

@@ -54,6 +54,7 @@ import com.intellij.util.application
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -233,6 +234,7 @@ class CreateReleasePageTest {
       .onNode(hasText("<en-US> valid </en-US>", substring = true))
       .performTextReplacement("<en-US> valid </en-US> invalid text between")
 
+    advancePastDebounce()
     composeTestRule.waitForIdle()
 
     // Click on the Release name text field (which has placeholder "First Release") to clear focus from the Release notes text area
@@ -263,6 +265,7 @@ class CreateReleasePageTest {
       .onNode(hasText("<en-US> valid </en-US>", substring = true))
       .performTextReplacement("<unsupported> invalid </unsupported>")
 
+    advancePastDebounce()
     composeTestRule.waitForIdle()
 
     // Click on the Release name text field (which has placeholder "First Release") to clear focus from the Release notes text area
@@ -288,6 +291,7 @@ class CreateReleasePageTest {
       .onNode(hasText("<en-US> valid </en-US>", substring = true))
       .performTextReplacement("<en-US> first </en-US> <en-US> second </en-US>")
 
+    advancePastDebounce()
     composeTestRule.waitForIdle()
 
     // Click on the Release name text field (which has placeholder "First Release") to clear focus from the Release notes text area
@@ -313,6 +317,7 @@ class CreateReleasePageTest {
       .onNode(hasText("<en-US> valid </en-US>", substring = true))
       .performTextReplacement("<en-US> first </en-US> <en-us> second </en-us>")
 
+    advancePastDebounce()
     composeTestRule.waitForIdle()
 
     // Click on the Release name text field (which has placeholder "First Release") to clear focus from the Release notes text area
@@ -337,6 +342,7 @@ class CreateReleasePageTest {
     // Replace text with EN-us tag
     composeTestRule.onNode(hasText("<en-us> valid </en-us>", substring = true)).performTextReplacement("<EN-us> valid </EN-us>")
 
+    advancePastDebounce()
     composeTestRule.waitForIdle()
 
     // Click on the Release name text field (which has placeholder "First Release") to clear focus from the Release notes text area
@@ -375,6 +381,7 @@ class CreateReleasePageTest {
       .onNode(hasText("<en-US> valid </en-US>", substring = true))
       .performTextReplacement("<en-US>\n  ${"a".repeat(499)}\uD83D\uDE80  \n</en-US>")
 
+    advancePastDebounce()
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithText("Publish app").assertIsNotEnabled()
@@ -405,6 +412,7 @@ class CreateReleasePageTest {
       .onNode(hasText("<fr-FR>Notes</fr-FR>", substring = true))
       .performTextReplacement("<en-US>${"a".repeat(500)}</en-US> <fr-FR>${"b".repeat(505)}</fr-FR>")
 
+    advancePastDebounce()
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithText("Publish app").assertIsNotEnabled()
@@ -415,10 +423,103 @@ class CreateReleasePageTest {
       .onNode(hasText("<en-US>", substring = true))
       .performTextReplacement("<en-US>${"a".repeat(501)}</en-US> <fr-FR>${"b".repeat(505)}</fr-FR>")
 
+    advancePastDebounce()
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithText("Publish app").assertIsNotEnabled()
     composeTestRule.onNodeWithText("Release notes exceed 500 characters for: en-US (501/500), fr-FR (505/500)").assertIsDisplayed()
+  }
+
+  @Test
+  fun testPublishDuringDebounceSubmitsLatestValidReleaseNotes() {
+    var submittedReleaseNotes: Map<String, String>? = null
+    fakeClient.config =
+      FakePlayPublishingClient.Config(
+        insertEditCall = { AppEdit("editId123", "expiry") },
+        listEditTracksCall = { _, _ -> listOf(Track("internal")) },
+        uploadArtifactCall = { _, _, _ -> Bundle(1234, "", "") },
+        createReleaseCall = { _, _, _, releaseNotes, _, _ -> submittedReleaseNotes = releaseNotes },
+        commitEditCall = { _, _ -> },
+      )
+
+    val state = PlayPublishingWizardState(packageName = "com.example.app", bundlePath = "/some/path/app.aab")
+    state.releaseName = "My Release"
+    state.releaseNotes = "<en-US>Initial notes</en-US>"
+    createWizard(state)
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Publish app").assertIsEnabled()
+
+    composeTestRule.mainClock.autoAdvance = false
+    composeTestRule.onNode(hasText("<en-US>Initial notes</en-US>", substring = true)).performTextReplacement("<en-US>Updated notes</en-US>")
+    composeTestRule.onNodeWithText("Publish app").performClick()
+    composeTestRule.mainClock.autoAdvance = true
+
+    composeTestRule.waitUntil(5000) { notificationRule.notifications.isNotEmpty() }
+
+    assertThat(submittedReleaseNotes).containsExactly("en-US", "Updated notes")
+  }
+
+  @Test
+  fun testPublishDuringDebounceWithInvalidReleaseNotesBlocksAndShowsError() {
+    var uploadArtifactCalled = false
+    var createReleaseCalled = false
+    fakeClient.config =
+      FakePlayPublishingClient.Config(
+        insertEditCall = { AppEdit("editId123", "expiry") },
+        listEditTracksCall = { _, _ -> listOf(Track("internal")) },
+        uploadArtifactCall = { _, _, _ ->
+          uploadArtifactCalled = true
+          Bundle(1234, "", "")
+        },
+        createReleaseCall = { _, _, _, _, _, _ -> createReleaseCalled = true },
+      )
+
+    val state = PlayPublishingWizardState(packageName = "com.example.app", bundlePath = "/some/path/app.aab")
+    state.releaseName = "My Release"
+    state.releaseNotes = "<en-US>Initial notes</en-US>"
+    val wizard = createWizard(state)
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Publish app").assertIsEnabled()
+
+    composeTestRule.mainClock.autoAdvance = false
+    composeTestRule
+      .onNode(hasText("<en-US>Initial notes</en-US>", substring = true))
+      .performTextReplacement("<en-US>${"a".repeat(501)}</en-US>")
+    composeTestRule.mainClock.advanceTimeBy(100L)
+
+    // Still inside the debounce window: error isn't shown yet and Publish app remains enabled.
+    composeTestRule.onNodeWithText("Release notes exceed 500 characters for: en-US (501/500)").assertDoesNotExist()
+    composeTestRule.onNodeWithText("Publish app").assertIsEnabled()
+
+    // Clicking Publish app validates synchronously, blocks submission, keeps wizard open, and shows the error.
+    composeTestRule.onNodeWithText("Publish app").performClick()
+    composeTestRule.mainClock.advanceTimeByFrame()
+
+    assertThat(uploadArtifactCalled).isFalse()
+    assertThat(createReleaseCalled).isFalse()
+    assertThat(wizard.coroutineScope.isActive).isTrue()
+    composeTestRule.onNodeWithText("Publish app").assertIsNotEnabled()
+    composeTestRule.onNodeWithText("Release notes exceed 500 characters for: en-US (501/500)").assertIsDisplayed()
+  }
+
+  @Test
+  fun testInitialInvalidReleaseNotesShowsErrorImmediately() {
+    fakeClient.config = FakePlayPublishingClient.Config(listEditTracksCall = { _, _ -> listOf(Track("internal")) })
+    val state = PlayPublishingWizardState(packageName = "com.example.app")
+    state.releaseNotes = "invalid release notes"
+
+    composeTestRule.mainClock.autoAdvance = false
+    createWizard(state)
+    composeTestRule.mainClock.advanceTimeBy(100L)
+
+    // Still inside the 500ms debounce window: tracks have loaded, yet error is shown and Publish app is disabled immediately.
+    composeTestRule.onNodeWithText("Internal Test Track").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Publish app").assertIsNotEnabled()
+    composeTestRule
+      .onNodeWithText("Invalid format. Release notes must be enclosed in language tags, e.g., <en-US>Release notes</en-US>")
+      .assertIsDisplayed()
   }
 
   @Test
@@ -661,10 +762,16 @@ class CreateReleasePageTest {
     composeTestRule.onNodeWithText("Publish app").assertIsNotEnabled()
   }
 
+  private fun advancePastDebounce() {
+    composeTestRule.mainClock.advanceTimeByFrame()
+    composeTestRule.mainClock.advanceTimeBy(RELEASE_NOTES_DEBOUNCE_MILLIS)
+    composeTestRule.mainClock.advanceTimeByFrame()
+  }
+
   private fun createWizard(state: PlayPublishingWizardState = PlayPublishingWizardState()): TestComposeWizard {
     val wizard = TestComposeWizard {
       getOrCreateState { state }
-      CreateReleasePage(releaseNotesDebounceMillis = 0L)
+      CreateReleasePage()
     }
     composeTestRule.setContent { CompositionLocalProvider(LocalProject provides projectRule.project) { wizard.Content() } }
     return wizard

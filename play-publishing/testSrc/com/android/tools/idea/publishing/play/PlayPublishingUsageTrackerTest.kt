@@ -593,7 +593,7 @@ class PlayPublishingUsageTrackerTest {
   private fun createCreateReleaseWizard(state: PlayPublishingWizardState = PlayPublishingWizardState()): TestComposeWizard {
     val wizard = TestComposeWizard {
       getOrCreateState { state }
-      CreateReleasePage(releaseNotesDebounceMillis = 0L)
+      CreateReleasePage()
     }
     composeTestRule.setContent { CompositionLocalProvider(LocalProject provides projectRule.project) { wizard.Content() } }
     return wizard
