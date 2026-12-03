@@ -185,10 +185,12 @@ class IncludedBuildSubstitutionsModelBuilderTest {
 
       substitute(module("org.sample:before-using")).because("reason before using").withoutArtifactSelectors().using(project(":b"))
 
-      // Simulate legacy Gradle < 8.0 Substitution.with(ComponentSelector) directly against the proxy's InvocationHandler.
+      // Simulate legacy Gradle < 8.0 void Substitution.with(ComponentSelector) directly against the proxy's InvocationHandler.
       val legacySubstitution = substitute(module("org.sample:legacy-with:1.0"))
       val legacyWithMethod = FakeLegacySubstitution::class.java.getMethod("with", ComponentSelector::class.java)
-      Proxy.getInvocationHandler(legacySubstitution).invoke(legacySubstitution, legacyWithMethod, arrayOf(project(":legacy")))
+      val legacyResult =
+        Proxy.getInvocationHandler(legacySubstitution).invoke(legacySubstitution, legacyWithMethod, arrayOf(project(":legacy")))
+      assertThat(legacyResult).isNull()
     }
 
     val result = builder.buildAll(IncludedBuildSubstitutions::class.java.name, project) as IncludedBuildSubstitutions
@@ -277,6 +279,55 @@ class IncludedBuildSubstitutionsModelBuilderTest {
           hasDynamicRules = true,
         )
       )
+  }
+
+  @Test
+  fun `buildAll falls back safely when substitution action throws LinkageError`() {
+    val project = mockProjectWithIncludedSubstitutions { throw NoSuchMethodError("Simulated Gradle binary mismatch") }
+
+    val result = builder.buildAll(IncludedBuildSubstitutions::class.java.name, project) as IncludedBuildSubstitutions
+
+    assertThat(result).isEqualTo(IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK)
+  }
+
+  @Test
+  fun `buildAll falls back safely when getRegisteredDependencySubstitutions throws`() {
+    val project = mockProjectWithOwner(FakeThrowingIncludedBuildOwner())
+
+    val result = builder.buildAll(IncludedBuildSubstitutions::class.java.name, project) as IncludedBuildSubstitutions
+
+    assertThat(result).isEqualTo(IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK)
+  }
+
+  @Test
+  fun `buildAll falls back safely when getOwner is missing on a nested build`() {
+    val parentGradle = Mockito.mock(Gradle::class.java)
+    val nestedGradle = Mockito.mock(Gradle::class.java)
+    whenever(nestedGradle.parent).thenReturn(parentGradle)
+    val project = Mockito.mock(Project::class.java)
+    whenever(project.gradle).thenReturn(nestedGradle)
+
+    val result = builder.buildAll(IncludedBuildSubstitutions::class.java.name, project) as IncludedBuildSubstitutions
+
+    assertThat(result).isEqualTo(IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK)
+  }
+
+  @Test
+  fun `buildAll falls back safely when getRegisteredDependencySubstitutions returns non-Action`() {
+    val project = mockProjectWithOwner(FakeNonActionIncludedBuildOwner())
+
+    val result = builder.buildAll(IncludedBuildSubstitutions::class.java.name, project) as IncludedBuildSubstitutions
+
+    assertThat(result).isEqualTo(IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK)
+  }
+
+  @Test
+  fun `buildAll falls back safely when getRegisteredDependencySubstitutions is missing on a nested build`() {
+    val project = mockProjectWithOwner(FakeRootBuildOwner(), parentGradle = Mockito.mock(Gradle::class.java))
+
+    val result = builder.buildAll(IncludedBuildSubstitutions::class.java.name, project) as IncludedBuildSubstitutions
+
+    assertThat(result).isEqualTo(IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK)
   }
 
   @Test
@@ -605,9 +656,10 @@ class IncludedBuildSubstitutionsModelBuilderTest {
   private fun mockProjectWithIncludedSubstitutions(block: DependencySubstitutions.() -> Unit): Project =
     mockProjectWithOwner(FakeIncludedBuildOwner(Action { substitutions -> substitutions.block() }))
 
-  private fun mockProjectWithOwner(owner: Any): Project {
+  private fun mockProjectWithOwner(owner: Any, parentGradle: Gradle? = null): Project {
     val gradle = Mockito.mock(FakeGradleWithOwner::class.java)
     whenever(gradle.getOwner()).thenReturn(owner)
+    whenever(gradle.parent).thenReturn(parentGradle)
     val project = Mockito.mock(Project::class.java)
     whenever(project.gradle).thenReturn(gradle)
     return project
@@ -623,8 +675,19 @@ class IncludedBuildSubstitutionsModelBuilderTest {
     @Suppress("unused") fun getRegisteredDependencySubstitutions(): Action<DependencySubstitutions> = action
   }
 
+  internal class FakeThrowingIncludedBuildOwner {
+    @Suppress("unused")
+    fun getRegisteredDependencySubstitutions(): Action<DependencySubstitutions> {
+      throw IllegalStateException("Unexpected Gradle internal state")
+    }
+  }
+
+  internal class FakeNonActionIncludedBuildOwner {
+    @Suppress("unused") fun getRegisteredDependencySubstitutions(): Any = "unexpected-type"
+  }
+
   private interface FakeLegacySubstitution {
-    fun with(notation: ComponentSelector): DependencySubstitutions.Substitution
+    fun with(notation: ComponentSelector)
   }
 }
 

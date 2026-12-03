@@ -38,12 +38,19 @@ class IncludedBuildSubstitutionsModelBuilder : ToolingModelBuilder {
   override fun buildAll(modelName: String, project: Project): Any {
     check(canBuild(modelName)) { "Unexpected model name requested: $modelName" }
 
-    // Only IncludedBuildState exposes getRegisteredDependencySubstitutions(); RootBuildState returns null here.
-    val owner = invokePublicNoArgMethod(project.gradle, "getOwner") ?: return EMPTY_SUBSTITUTIONS
-    val registeredAction =
-      invokePublicNoArgMethod(owner, "getRegisteredDependencySubstitutions") as? Action<*> ?: return EMPTY_SUBSTITUTIONS
+    return try {
+      // Only IncludedBuildState exposes getRegisteredDependencySubstitutions(). On nested/included builds (gradle.parent != null),
+      // fail closed to DYNAMIC_FAILURE_FALLBACK if internal Gradle APIs are missing or return null; on the root build, return empty.
+      val fallback = if (project.gradle.parent != null) IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK else EMPTY_SUBSTITUTIONS
+      val owner = invokePublicNoArgMethod(project.gradle, "getOwner") ?: return fallback
+      val rawAction = invokePublicNoArgMethod(owner, "getRegisteredDependencySubstitutions") ?: return fallback
+      val registeredAction = rawAction as? Action<*> ?: return IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK
 
-    return recordSubstitutions(registeredAction)
+      recordSubstitutions(registeredAction)
+    } catch (_: Throwable) {
+      // Never fail sync on reflection or linkage errors for this optional model; disable cross-build propagation for this build.
+      IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK
+    }
   }
 
   private fun recordSubstitutions(registeredAction: Action<*>): IncludedBuildSubstitutionsImpl {
@@ -54,19 +61,15 @@ class IncludedBuildSubstitutionsModelBuilder : ToolingModelBuilder {
     return try {
       typedAction.execute(proxy)
       recorder.build()
-    } catch (_: Exception) {
-      // Never fail sync if custom imperative code in the substitution block throws against the proxy.
+    } catch (_: Throwable) {
+      // Never fail sync if custom imperative code or binary incompatibility in the substitution block throws against the proxy.
       recorder.buildWithDynamicFailureFallback()
     }
   }
 
   private fun invokePublicNoArgMethod(target: Any, methodName: String): Any? {
     val method = findPublicNoArgMethod(target.javaClass, methodName) ?: return null
-    return try {
-      method.invoke(target)
-    } catch (_: Exception) {
-      null
-    }
+    return method.invoke(target)
   }
 
   // Searches public classes/interfaces to avoid IllegalAccessException on package-private or anonymous runtime types.
@@ -200,7 +203,7 @@ private class DependencySubstitutionsRecorder {
               )
             )
           }
-          proxy
+          if (method.returnType == Void.TYPE) null else proxy
         }
         // Fluent modifiers (can be chained before or after .using(...)).
         "because",
@@ -300,7 +303,21 @@ data class IncludedBuildSubstitutionsImpl(
   override val hasExplicitSubstitutions: Boolean,
   override val explicitSubstitutions: List<ExplicitDependencySubstitution>,
   override val hasDynamicRules: Boolean,
-) : IncludedBuildSubstitutions, Serializable
+) : IncludedBuildSubstitutions, Serializable {
+  companion object {
+    /**
+     * Fallback returned when querying or replaying [IncludedBuildSubstitutions] fails unexpectedly. Marks the included build as having
+     * dynamic explicit substitutions with no static mappings, disabling cross-build variant propagation so its libraries fall back to their
+     * default variants without failing sync.
+     */
+    val DYNAMIC_FAILURE_FALLBACK: IncludedBuildSubstitutions =
+      IncludedBuildSubstitutionsImpl(
+        hasExplicitSubstitutions = true,
+        explicitSubstitutions = emptyList(),
+        hasDynamicRules = true,
+      )
+  }
+}
 
 data class ExplicitDependencySubstitutionImpl(
   override val group: String,

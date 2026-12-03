@@ -253,23 +253,14 @@ internal class VariantDiscovery(
       (inputModules.map { it.gradleProject } + kmpAndroidModules.map { it.gradleProject }).mapTo(mutableSetOf()) {
         BuildId(it.projectIdentifier.buildIdentifier.rootDir)
       }
+    // Short-circuit before accessing buildInfo.rootBuild.buildIdentifier.rootDir, which is unnecessary when all Android modules belong
+    // to a single build (and may be unstubbed in single-build tests).
     if (androidBuildIds.size <= 1) return emptyMap()
-    val buildsToQuery = selectIncludedAndroidBuilds(buildInfo.buildModels, buildInfo.rootBuild.buildIdentifier.rootDir, androidBuildIds)
-    if (buildsToQuery.isEmpty()) return emptyMap()
-    return actionRunner
-      .runActions(
-        buildsToQuery.map { buildModel ->
-          ActionToRun(
-            fun(controller: BuildController): Pair<BuildId, IncludedBuildSubstitutions>? {
-              return controller.findModel(buildModel.rootProject, IncludedBuildSubstitutions::class.java)?.let {
-                BuildId(buildModel.buildIdentifier.rootDir) to it
-              }
-            }
-          )
-        }
-      )
-      .filterNotNull()
-      .toMap()
+    return fetchIncludedBuildSubstitutions(buildInfo.buildModels, buildInfo.rootBuild.buildIdentifier.rootDir, androidBuildIds) {
+      builds,
+      fetch ->
+      actionRunner.runActions(builds.map { buildModel -> ActionToRun({ controller -> fetch(buildModel, controller) }) })
+    }
   }
 
   /**

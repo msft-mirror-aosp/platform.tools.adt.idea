@@ -30,6 +30,7 @@ import com.android.ide.common.gradle.Module as ExternalModule
 import com.android.ide.gradle.model.GradlePluginModel
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginProperties
 import com.android.ide.gradle.model.builder.IncludedBuildSubstitutions
+import com.android.ide.gradle.model.builder.IncludedBuildSubstitutionsImpl
 import com.android.ide.gradle.model.builder.ProjectMavenCoordinates
 import com.android.ide.gradle.model.dependencies.DeclaredDependencies
 import com.android.tools.idea.gradle.model.IdeBasicVariantName
@@ -39,6 +40,7 @@ import com.android.tools.idea.gradle.model.IdeSyncIssue.Companion.TYPE_GENERIC
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.android.tools.idea.gradle.model.impl.IdeBasicVariantNameImpl
 import com.android.tools.idea.gradle.model.impl.IdeSyncIssueImpl
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.util.io.FileUtil
 import java.io.File
 import kotlin.collections.component1
@@ -47,6 +49,7 @@ import kotlin.collections.forEach
 import kotlin.collections.mutableMapOf
 import kotlin.collections.set
 import kotlinx.collections.immutable.toImmutableMap
+import org.gradle.tooling.BuildController
 import org.gradle.tooling.model.gradle.BasicGradleProject
 import org.gradle.tooling.model.gradle.GradleBuild
 import org.jetbrains.plugins.gradle.model.GradleTaskModel
@@ -55,6 +58,8 @@ import org.jetbrains.plugins.gradle.model.ProjectImportModelProvider
 private const val PRIORITY_USER_REQUEST = 0
 private const val PRIORITY_APP_MODULE = 1
 private const val PRIORITY_DEFAULT = 2
+
+private val LOG = logger<VariantResolutionContext>()
 
 /**
  * Base node for projects participating in dependency-aware variant resolution (both classic Android modules and single-variant
@@ -146,6 +151,42 @@ internal fun selectIncludedAndroidBuilds(
     val buildRootDir = buildModel.buildIdentifier.rootDir
     !FileUtil.filesEqual(buildRootDir, rootBuildRootDir) && BuildId(buildRootDir) in androidBuildIds
   }
+}
+
+/**
+ * Fetches [IncludedBuildSubstitutions] for each included Android build in [buildModels], safely falling back to
+ * [IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK] when the model is unavailable (`null`) or any failure occurs (per-build or
+ * batch-level) so sync never crashes and affected included builds fall back to their default variants with no cross-build propagation.
+ */
+internal fun fetchIncludedBuildSubstitutions(
+  buildModels: Collection<GradleBuild>,
+  rootBuildRootDir: File,
+  androidBuildIds: Set<BuildId>,
+  runBatch:
+    (
+      List<GradleBuild>,
+      (GradleBuild, BuildController) -> Pair<BuildId, IncludedBuildSubstitutions>,
+    ) -> List<Pair<BuildId, IncludedBuildSubstitutions>>,
+): Map<BuildId, IncludedBuildSubstitutions> {
+  val buildsToQuery = selectIncludedAndroidBuilds(buildModels, rootBuildRootDir, androidBuildIds)
+  if (buildsToQuery.isEmpty()) return emptyMap()
+  val fetchForBuild: (GradleBuild, BuildController) -> Pair<BuildId, IncludedBuildSubstitutions> = { buildModel, controller ->
+    val buildId = BuildId(buildModel.buildIdentifier.rootDir)
+    val substitutions = runCatching {
+      controller.findModel(buildModel.rootProject, IncludedBuildSubstitutions::class.java)
+        ?: IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK.also {
+          LOG.warn("IncludedBuildSubstitutions model unavailable for ${buildModel.rootProject.name}; disabling cross-build propagation")
+        }
+    }
+      .onFailure { LOG.warn("Failed to fetch IncludedBuildSubstitutions for ${buildModel.rootProject.name}", it) }
+      .getOrElse { IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK }
+    buildId to substitutions
+  }
+  return runCatching { runBatch(buildsToQuery, fetchForBuild).toMap() }
+    .onFailure { LOG.warn("Failed to fetch IncludedBuildSubstitutions; disabling cross-build variant propagation", it) }
+    .getOrElse {
+      buildsToQuery.associate { BuildId(it.buildIdentifier.rootDir) to IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK }
+    }
 }
 
 /**

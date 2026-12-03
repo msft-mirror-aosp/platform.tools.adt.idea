@@ -1949,7 +1949,7 @@ class PhasedSyncVariantNameResolutionTest {
       val queriedBuildDirs: List<File>,
     )
 
-    fun runDiscovery(useNewVariantResolution: Boolean): DiscoveryResult {
+    fun runDiscovery(useNewVariantResolution: Boolean, substitutionsFailure: Throwable? = null): DiscoveryResult {
       val isRootById = mutableMapOf<String, Boolean>()
       val variantFetcher: IdeVariantFetcher = { _, _, _, config ->
         isRootById[config.id] = config.isRoot
@@ -2020,6 +2020,7 @@ class PhasedSyncVariantNameResolutionTest {
           }
           whenever(findModel(libModule.gradleProject, IncludedBuildSubstitutions::class.java)).thenAnswer {
             queriedBuildDirs += includedDir
+            if (substitutionsFailure != null) throw substitutionsFailure
             expectedSubstitutions
           }
           whenever(findModel(buildSrcRootProject, IncludedBuildSubstitutions::class.java)).thenAnswer {
@@ -2069,6 +2070,84 @@ class PhasedSyncVariantNameResolutionTest {
     val legacyRes = runDiscovery(useNewVariantResolution = false)
     assertThat(legacyRes.queriedBuildDirs).isEmpty()
     assertThat(legacyRes.isRootById).containsExactly(appId, true, libId, true, unmentionedLibId, true)
+
+    // When fetching IncludedBuildSubstitutions throws: sync must not crash and must disable cross-build propagation for that build so
+    // its libraries fall back to their default variants (debug, isRoot = true) even when ProjectMavenCoordinates would otherwise match.
+    val failureRes = runDiscovery(useNewVariantResolution = true, substitutionsFailure = RuntimeException("Model fetch failed"))
+    assertThat(failureRes.queriedBuildDirs).containsExactly(includedDir)
+    assertThat(failureRes.variantsById).containsExactly(appId, "release", libId, "debug", unmentionedLibId, "debug")
+    assertThat(failureRes.isRootById).containsExactly(appId, true, libId, true, unmentionedLibId, true)
+  }
+
+  @Test
+  fun `fetchIncludedBuildSubstitutions falls back on per-build failure, null model, and batch failure`() {
+    val rootDir = File("/root")
+    val goodDir = File("/includedGood")
+    val failingDir = File("/includedFailing")
+    val nullModelDir = File("/includedNull")
+    val nonAndroidDir = File("/buildSrc")
+
+    fun mockBuild(dir: File, projectName: String): GradleBuild {
+      val buildIdentifier = Mockito.mock(BuildIdentifier::class.java).apply { whenever(this.rootDir).thenReturn(dir) }
+      val rootProject = Mockito.mock(BasicGradleProject::class.java).apply { whenever(this.name).thenReturn(projectName) }
+      return Mockito.mock(GradleBuild::class.java).apply {
+        whenever(this.buildIdentifier).thenReturn(buildIdentifier)
+        whenever(this.rootProject).thenReturn(rootProject)
+      }
+    }
+
+    val rootBuild = mockBuild(rootDir, "root")
+    val goodBuild = mockBuild(goodDir, "includedGood")
+    val failingBuild = mockBuild(failingDir, "includedFailing")
+    val nullModelBuild = mockBuild(nullModelDir, "includedNull")
+    val nonAndroidBuild = mockBuild(nonAndroidDir, "buildSrc")
+    val allBuilds = listOf(rootBuild, goodBuild, failingBuild, nullModelBuild, nonAndroidBuild)
+    val androidBuildIds = setOf(BuildId(rootDir), BuildId(goodDir), BuildId(failingDir), BuildId(nullModelDir))
+
+    val goodSubstitutions =
+      IncludedBuildSubstitutionsImpl(
+        hasExplicitSubstitutions = true,
+        explicitSubstitutions = listOf(ExplicitDependencySubstitutionImpl("com.alias", "good", null, ":lib")),
+        hasDynamicRules = false,
+      )
+
+    // 1. Per-build failure and null model fail closed for those builds while preserving healthy builds.
+    val perBuildController =
+      Mockito.mock(BuildController::class.java).apply {
+        whenever(findModel(goodBuild.rootProject, IncludedBuildSubstitutions::class.java)).thenReturn(goodSubstitutions)
+        whenever(findModel(failingBuild.rootProject, IncludedBuildSubstitutions::class.java))
+          .thenThrow(NoSuchMethodError("Simulated Gradle mismatch"))
+        whenever(findModel(nullModelBuild.rootProject, IncludedBuildSubstitutions::class.java)).thenReturn(null)
+      }
+    val queriedBuilds = mutableListOf<GradleBuild>()
+    val perBuildResult =
+      fetchIncludedBuildSubstitutions(allBuilds, rootDir, androidBuildIds) { builds, fetch ->
+        queriedBuilds.addAll(builds)
+        builds.map { fetch(it, perBuildController) }
+      }
+    assertThat(queriedBuilds).containsExactly(goodBuild, failingBuild, nullModelBuild)
+    assertThat(perBuildResult)
+      .containsExactly(
+        BuildId(goodDir),
+        goodSubstitutions,
+        BuildId(failingDir),
+        IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK,
+        BuildId(nullModelDir),
+        IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK,
+      )
+
+    // 2. Outer batch failure falls back every queried included Android build.
+    val batchFailureResult =
+      fetchIncludedBuildSubstitutions(allBuilds, rootDir, androidBuildIds) { _, _ -> throw RuntimeException("Batch execution failed") }
+    assertThat(batchFailureResult)
+      .containsExactly(
+        BuildId(goodDir),
+        IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK,
+        BuildId(failingDir),
+        IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK,
+        BuildId(nullModelDir),
+        IncludedBuildSubstitutionsImpl.DYNAMIC_FAILURE_FALLBACK,
+      )
   }
 
   @Test
