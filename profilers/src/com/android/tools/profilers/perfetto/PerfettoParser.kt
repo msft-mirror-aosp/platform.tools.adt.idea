@@ -93,13 +93,20 @@ class PerfettoParser(private val mainProcessSelector: MainProcessSelector, priva
           return false // Valid zip, but no Perfetto entries found
         }
       } catch (e: Exception) {
-        LOGGER.info("File ${file.name} is not a ZIP archive (or threw ${e.javaClass.simpleName}), falling back to raw Perfetto check.")
+        LOGGER.info("File ${file.name} is not a ZIP archive (or threw ${e.javaClass.simpleName}), falling back to TAR/raw Perfetto check.")
       }
 
-      // 2. Fall back to reading it as a raw file
+      // 2. Try to read it as a TAR archive (traceconv bundles symbols and R8 mappings alongside the trace in a TAR), otherwise raw.
       return try {
-        FileInputStream(file).use { isPerfettoStream(it) }
+        FileInputStream(file).use { input ->
+          if (PerfettoTarArchive.isTarHeader(input.channel)) {
+            PerfettoTarArchive.useRegularEntries(input.channel) { entries -> entries.any(::isPerfettoStream) }
+          } else {
+            isPerfettoStream(input)
+          }
+        }
       } catch (e: IOException) {
+        LOGGER.info("Unable to read ${file.name} as a Perfetto trace: ${e.message}")
         false
       }
     }

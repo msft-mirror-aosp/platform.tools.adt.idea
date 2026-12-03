@@ -26,10 +26,14 @@ import com.android.tools.profilers.cpu.systemtrace.SystemTraceCpuCapture
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import perfetto.protos.UiStateOuterClass.UiState
 
 class PerfettoParserTest {
+
+  @get:Rule val temporaryFolder = TemporaryFolder()
 
   @Test
   fun `with useTraceProcessor enabled`() {
@@ -177,5 +181,29 @@ class PerfettoParserTest {
     // Files that don't start with Trace.packet are not Perfetto traces.
     assertThat(PerfettoParser.startsWithTracePacket("*version\n".byteInputStream())).isFalse()
     assertThat(PerfettoParser.startsWithTracePacket(ByteArray(0).inputStream())).isFalse()
+  }
+
+  @Test
+  fun `verifyFileHasPerfettoTraceHeader handles tar archives`() {
+    val traceBytes = CpuProfilerTestUtils.getTraceFile("perfetto.trace").readBytes()
+    val bundled =
+      temporaryFolder.writeTar(
+        listOf("notes.txt" to "not a trace".toByteArray(), "trace.perfetto" to traceBytes),
+        directories = listOf("dir/"),
+      )
+    assertThat(PerfettoParser.verifyFileHasPerfettoTraceHeader(bundled)).isTrue()
+
+    // Non-trace entry, hidden macOS metadata entry holding real trace bytes, and symlink must all be skipped/rejected.
+    val nonTraceTar =
+      temporaryFolder.writeTar(
+        listOf("notes.txt" to "not a trace".toByteArray(), "._trace.perfetto" to traceBytes),
+        symlinks = listOf("link.perfetto" to "trace.perfetto"),
+      )
+    assertThat(PerfettoParser.verifyFileHasPerfettoTraceHeader(nonTraceTar)).isFalse()
+
+    // Truncated TAR (valid 512-byte ustar header cut short inside entry payload) is rejected.
+    val truncatedTar = temporaryFolder.newFile("truncated.perfetto")
+    truncatedTar.writeBytes(bundled.readBytes().copyOf(520))
+    assertThat(PerfettoParser.verifyFileHasPerfettoTraceHeader(truncatedTar)).isFalse()
   }
 }

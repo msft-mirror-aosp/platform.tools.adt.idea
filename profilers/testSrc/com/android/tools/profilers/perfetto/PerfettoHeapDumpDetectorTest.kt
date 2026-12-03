@@ -26,6 +26,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.DeflaterOutputStream
 import kotlin.random.Random
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.archivers.tar.TarConstants
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -203,6 +206,99 @@ class PerfettoHeapDumpDetectorTest {
     assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(1)
   }
 
+  @Test
+  fun `reordered and empty tar-bundled heap dumps`() {
+    // Reordered archive with directory, macOS hidden file holding a System Trace (must be ignored), >64 deobfuscation packets, and symbols.
+    val reordered =
+      temporaryFolder.writeTar(
+        listOf(
+          "._trace.perfetto" to resolveWorkspacePath(SYSTEM_TRACE).toFile().readBytes(),
+          "deobfuscation.pb" to traceBytes(List(100) { deobfuscationPacket() }),
+          "symbols.pb" to traceBytes(listOf(moduleSymbolsPacket())),
+          "trace.perfetto" to resolveWorkspacePath(HEAP_DUMP_TRACE).toFile().readBytes(),
+        ),
+        directories = listOf("bundle/"),
+      )
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(reordered)).isEqualTo(1)
+    assertThat(ProfilerCaptureFileUtils.getFileTaskType(reordered)).isEqualTo(ProfilerTaskType.HEAP_DUMP)
+
+    // Empty (0-dump) deobfuscated heap dump TAR still routes to Heap Dump (CL 1 contract).
+    val emptyHeapDump =
+      temporaryFolder.writeTar(
+        listOf(
+          "trace.perfetto" to traceBytes(listOf(configPacket(listOf("android.java_hprof")))),
+          "deobfuscation.pb" to traceBytes(listOf(deobfuscationPacket())),
+        )
+      )
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(emptyHeapDump)).isEqualTo(0)
+    assertThat(ProfilerCaptureFileUtils.getFileTaskType(emptyHeapDump)).isEqualTo(ProfilerTaskType.HEAP_DUMP)
+  }
+
+  @Test
+  fun `tar with two heap dump traces`() {
+    val bundled =
+      temporaryFolder.writeTar(
+        listOf(
+          "dump1.perfetto" to traceBytes(listOf(configPacket(listOf("android.java_hprof")), heapGraphPacket(PID, 100L))),
+          "dump2.perfetto" to traceBytes(listOf(configPacket(listOf("android.java_hprof")), heapGraphPacket(PID, 200L))),
+          "deobfuscation.pb" to traceBytes(listOf(deobfuscationPacket())),
+        )
+      )
+
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(bundled)).isEqualTo(2)
+    assertThat(ProfilerCaptureFileUtils.getFileTaskType(bundled)).isEqualTo(ProfilerTaskType.SYSTEM_TRACE)
+  }
+
+  @Test
+  fun `tar archive rejects non-heap-dump, mixed, and corrupt bundles`() {
+    val singleHeapDump = traceBytes(listOf(configPacket(listOf("android.java_hprof")), heapGraphPacket(PID, 100L)))
+    val systemTraceBytes = resolveWorkspacePath(SYSTEM_TRACE).toFile().readBytes()
+
+    val bundledSystemTrace =
+      temporaryFolder.writeTar(
+        listOf("trace.perfetto" to systemTraceBytes, "deobfuscation.pb" to traceBytes(listOf(deobfuscationPacket())))
+      )
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(bundledSystemTrace)).isNull()
+    assertThat(ProfilerCaptureFileUtils.getFileTaskType(bundledSystemTrace)).isEqualTo(ProfilerTaskType.SYSTEM_TRACE)
+
+    val mixed = temporaryFolder.writeTar(listOf("dump.perfetto" to singleHeapDump, "sys.perfetto" to systemTraceBytes))
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(mixed)).isNull()
+
+    val sidecarOnly = temporaryFolder.writeTar(listOf("deobfuscation.pb" to traceBytes(listOf(deobfuscationPacket()))))
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(sidecarOnly)).isNull()
+
+    val damagedDeflate =
+      temporaryFolder.writeTar(
+        listOf(
+          "trace.perfetto" to
+            traceBytes(listOf(configPacket(listOf("android.java_hprof")), message { writeByteArray(50, Random(0).nextBytes(256)) }))
+        )
+      )
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(damagedDeflate)).isNull()
+
+    val validTar = temporaryFolder.writeTar(listOf("trace.perfetto" to singleHeapDump))
+    val truncatedTar = File.createTempFile("truncated", ".perfetto", temporaryFolder.root)
+    truncatedTar.writeBytes(validTar.readBytes().copyOf(520))
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(truncatedTar)).isNull()
+  }
+
+  @Test
+  fun `raw trace with ustar magic at offset 257 and non-octal checksum bytes`() {
+    val config =
+      TraceConfig.newBuilder()
+        .addDataSources(TraceConfig.DataSource.newBuilder().setConfig(DataSourceConfig.newBuilder().setName("android.java_hprof")))
+        .setUniqueSessionName("9".repeat(520))
+        .build()
+    val rawBytes = traceBytes(listOf(message { writeByteArray(33, config.toByteArray()) }, heapGraphPacket(PID, 100L)))
+    val ustarMagic = "ustar\u000000".toByteArray(Charsets.US_ASCII)
+    assertThat(rawBytes[148]).isEqualTo('9'.code.toByte())
+    ustarMagic.copyInto(rawBytes, destinationOffset = 257)
+    val trace = temporaryFolder.newFile("raw-ustar.perfetto").apply { writeBytes(rawBytes) }
+
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(1)
+    assertThat(ProfilerCaptureFileUtils.getFileTaskType(trace)).isEqualTo(ProfilerTaskType.HEAP_DUMP)
+  }
+
   /**
    * Writes a trace whose config records [dataSources], or that has no config if it's null, followed by a `heap_graph` packet for each of
    * [heapGraphPackets], given as its process and timestamp.
@@ -215,9 +311,21 @@ class PerfettoHeapDumpDetectorTest {
   /** Writes a trace made of [packets], each the content of a `Trace.packet`. */
   private fun writeTrace(packets: List<ByteArray>): File {
     val file = temporaryFolder.newFile("trace.perfetto")
-    file.outputStream().use { output -> CodedOutputStream.newInstance(output).apply { packets.forEach { writeByteArray(1, it) } }.flush() }
+    file.writeBytes(traceBytes(packets))
     return file
   }
+
+  /** Encodes [packets] as `Trace.packet` messages. */
+  private fun traceBytes(packets: List<ByteArray>): ByteArray =
+    ByteArrayOutputStream()
+      .also { output -> CodedOutputStream.newInstance(output).apply { packets.forEach { writeByteArray(1, it) } }.flush() }
+      .toByteArray()
+
+  /** Returns a `TracePacket` holding a `deobfuscation_mapping` (field 64). */
+  private fun deobfuscationPacket(): ByteArray = message { writeByteArray(64, message { writeString(1, "com.example.app") }) }
+
+  /** Returns a `TracePacket` holding `module_symbols` (field 61). */
+  private fun moduleSymbolsPacket(): ByteArray = message { writeByteArray(61, message { writeString(1, "/data/app/lib.so") }) }
 
   /** Returns a packet holding a config that records [dataSources]. */
   private fun configPacket(dataSources: List<String>): ByteArray {
@@ -275,4 +383,32 @@ class PerfettoHeapDumpDetectorTest {
     /** A System Trace recorded by Perfetto. */
     const val SYSTEM_TRACE = "tools/adt/idea/profilers/testData/cputraces/perfetto.trace"
   }
+}
+
+/** Writes a POSIX TAR archive with a `.perfetto` extension holding [entries] and optional [directories] and [symlinks]. */
+internal fun TemporaryFolder.writeTar(
+  entries: List<Pair<String, ByteArray>>,
+  directories: List<String> = emptyList(),
+  symlinks: List<Pair<String, String>> = emptyList(),
+): File {
+  val file = File.createTempFile("trace", ".perfetto", root)
+  TarArchiveOutputStream(file.outputStream()).use { tar ->
+    tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+    for (dir in directories) {
+      tar.putArchiveEntry(TarArchiveEntry(dir))
+      tar.closeArchiveEntry()
+    }
+    for ((name, bytes) in entries) {
+      val entry = TarArchiveEntry(name).apply { size = bytes.size.toLong() }
+      tar.putArchiveEntry(entry)
+      tar.write(bytes)
+      tar.closeArchiveEntry()
+    }
+    for ((name, target) in symlinks) {
+      val entry = TarArchiveEntry(name, TarConstants.LF_SYMLINK).apply { linkName = target }
+      tar.putArchiveEntry(entry)
+      tar.closeArchiveEntry()
+    }
+  }
+  return file
 }

@@ -44,8 +44,11 @@ import com.intellij.testFramework.ApplicationRule;
 import com.intellij.testFramework.ServiceContainerUtil;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.zip.GZIPInputStream;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -59,6 +62,10 @@ public final class CpuProfilerTest {
   /** A Java heap dump of ProfilerTester recorded by Perfetto. */
   private static final String HEAP_DUMP_TRACE =
     "tools/base/profiler/native/trace_processor_daemon/testdata/profilertester.perfetto-java-heap-dump";
+
+  /** A real `traceconv bundle` TAR archive holding a Perfetto Java heap dump and `deobfuscation.pb`, gzipped. */
+  private static final String DEOBFUSCATED_HEAP_DUMP_TRACE =
+    "tools/base/profiler/native/trace_processor_daemon/testdata/deobfuscated.perfetto-java-heap-dump.gz";
 
   private final FakeTimer myTimer = new FakeTimer();
   private final FakeTransportService myTransportService = new FakeTransportService(myTimer);
@@ -202,6 +209,21 @@ public final class CpuProfilerTest {
     List<SessionArtifact> sessionArtifacts = sessionsManager.getSessionArtifacts();
     assertThat(sessionArtifacts).hasSize(1);
     assertThat(sessionArtifacts.get(0).getSessionMetaData().getType()).isEqualTo(Common.SessionMetaData.SessionType.CPU_CAPTURE);
+  }
+
+  @Test
+  public void testImportTarBundledPerfettoHeapDump() throws IOException {
+    File trace = new File(myTemporaryFolder.getRoot(), "deobfuscated.perfetto");
+    try (InputStream gzip = new GZIPInputStream(Files.newInputStream(TestUtils.resolveWorkspacePath(DEOBFUSCATED_HEAP_DUMP_TRACE)))) {
+      Files.copy(gzip, trace.toPath(), StandardCopyOption.REPLACE_EXISTING);
+    }
+    SessionsManager sessionsManager = myProfilers.getSessionsManager();
+
+    assertThat(sessionsManager.importSessionFromFile(trace)).isTrue();
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    List<SessionArtifact> sessionArtifacts = sessionsManager.getSessionArtifacts();
+    assertThat(sessionArtifacts).hasSize(1);
+    assertThat(sessionArtifacts.get(0).getSessionMetaData().getType()).isEqualTo(Common.SessionMetaData.SessionType.MEMORY_CAPTURE);
   }
 
   /** Copies {@code source} to a {@code .perfetto} file, which only its content tells to import as a heap dump or a System Trace. */

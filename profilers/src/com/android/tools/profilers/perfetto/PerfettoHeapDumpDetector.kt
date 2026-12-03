@@ -24,13 +24,15 @@ import com.google.common.cache.CacheBuilder
 import com.intellij.openapi.diagnostic.Logger
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.zip.InflaterInputStream
 import perfetto.protos.PerfettoConfig.TraceConfig
 
 /**
- * Counts the Java heap dumps in a Perfetto trace without loading it in TraceProcessor, by reading the header of each packet and seeking
- * past its payload. Packets compressed with deflate, which Perfetto UI recordings can turn on, are inflated and read the same way, so a
- * compressed heap dump is inflated in full: about half a second per 256 MB of heap dump. Callers that can should scan off the UI thread.
+ * Counts the Java heap dumps in a Perfetto trace (raw or bundled by `traceconv bundle` in a POSIX/GNU TAR archive) without loading it in
+ * TraceProcessor, by reading the header of each packet and seeking past its payload. Packets compressed with deflate, which Perfetto UI
+ * recordings can turn on, are inflated and read the same way, so a compressed heap dump is inflated in full: about half a second per 256 MB
+ * of heap dump. Callers that can should scan off the UI thread.
  *
  * A heap dump is identified the way TraceProcessor identifies a row of its `heap_graph` table: by the process it was taken from and the
  * timestamp of its packets. Only a trace whose config records nothing but Java heap dumps counts them: any other trace is a System Trace,
@@ -114,7 +116,15 @@ object PerfettoHeapDumpDetector {
       .get(FileVersion(file.absolutePath, file.length(), file.lastModified())) {
         try {
           // FileInputStream skips past the end of a file without error, so a cut in bytes that are skipped isn't noticed.
-          file.inputStream().use { countHeapDumps(CodedInputStream.newInstance(it)) }
+          file.inputStream().use { input ->
+            val count =
+              if (PerfettoTarArchive.isTarHeader(input.channel)) {
+                PerfettoTarArchive.useRegularEntries(input.channel, ::countHeapDumpsInTar)
+              } else {
+                countHeapDumps(CodedInputStream.newInstance(input))
+              }
+            count ?: NOT_A_HEAP_DUMP_TRACE
+          }
         } catch (e: IOException) {
           LOGGER.info("Unable to read ${file.name} as a Perfetto trace: $e")
           NOT_A_HEAP_DUMP_TRACE
@@ -122,28 +132,72 @@ object PerfettoHeapDumpDetector {
       }
       .takeIf { it != NOT_A_HEAP_DUMP_TRACE }
 
-  private fun countHeapDumps(trace: CodedInputStream): Int {
+  /**
+   * Counts heap dumps across the regular entries of a TAR archive bundled by `traceconv bundle`. At least one entry must be a
+   * heap-dump-only Perfetto trace, and no entry may explicitly disqualify the archive (e.g. a System Trace config, zstd compression, or a
+   * corrupt heap-dump trace). Sidecars without a config (`deobfuscation.pb`, `symbols.pb`) are ignored.
+   */
+  private fun countHeapDumpsInTar(entries: Sequence<InputStream>): Int? {
+    val heapDumps = mutableSetOf<Pair<Int, Long>>()
+    var hasHeapDumpTrace = false
+    for (entry in entries) {
+      when (scanTarEntry(entry, heapDumps)) {
+        ScanState.DISQUALIFIED -> return null
+        ScanState.NO_CONFIG -> {}
+        ScanState.HEAP_DUMP_ONLY -> {
+          hasHeapDumpTrace = true
+          if (heapDumps.size >= 2) return heapDumps.size
+        }
+      }
+    }
+    return if (hasHeapDumpTrace) heapDumps.size else null
+  }
+
+  private fun scanTarEntry(entry: InputStream, heapDumps: MutableSet<Pair<Int, Long>>): ScanState {
+    val scan = Scan(heapDumps)
+    val completed =
+      try {
+        addHeapDumps(CodedInputStream.newInstance(entry), scan, inBatch = false)
+      } catch (_: IOException) {
+        return if (scan.state == ScanState.HEAP_DUMP_ONLY) ScanState.DISQUALIFIED else ScanState.NO_CONFIG
+      }
+    return if (scan.state == ScanState.HEAP_DUMP_ONLY && !completed) ScanState.DISQUALIFIED else scan.state
+  }
+
+  private fun countHeapDumps(trace: CodedInputStream): Int? {
     val scan = Scan()
-    return if (addHeapDumps(trace, scan, inBatch = false) && scan.recordsOnlyHeapDumps) scan.heapDumps.size else NOT_A_HEAP_DUMP_TRACE
+    return if (addHeapDumps(trace, scan, inBatch = false) && scan.state == ScanState.HEAP_DUMP_ONLY) scan.heapDumps.size else null
+  }
+
+  /** Classification of a single Perfetto packet stream read by [addHeapDumps]. */
+  private enum class ScanState {
+    /** No `trace_config` seen yet (in a TAR archive, ignored as an auxiliary sidecar such as `deobfuscation.pb` or `symbols.pb`). */
+    NO_CONFIG,
+
+    /** Read a `trace_config` that records only Java heap dumps. */
+    HEAP_DUMP_ONLY,
+
+    /** Explicitly disqualified (non-heap-dump or oversized config, zstd compression, heap graph before config, or corrupt heap dump). */
+    DISQUALIFIED,
   }
 
   /** What the packets of a trace read so far show. */
-  private class Scan {
+  private class Scan(
+    /** Heap dumps found, each as the pid of the process it was taken from and the timestamp of its packets. */
+    val heapDumps: MutableSet<Pair<Int, Long>> = mutableSetOf(),
+  ) {
     /** Packets read before the config, nested ones included. */
     var packetsBeforeConfig = 0
 
-    /** Whether the config of the trace was read, and records only Java heap dumps. */
-    var recordsOnlyHeapDumps = false
-
-    /** Heap dumps found, each as the pid of the process it was taken from and the timestamp of its packets. */
-    val heapDumps = mutableSetOf<Pair<Int, Long>>()
+    /** Current classification of the stream being scanned. */
+    var state = ScanState.NO_CONFIG
   }
 
   /**
    * Adds the heap dumps in the packets of [trace], a whole trace or the content of a compressed batch if [inBatch], to [scan], until it
    * holds 2. Returns false if the trace doesn't record only Java heap dumps: it isn't a Perfetto trace, its config records anything else,
-   * more than [MAX_PACKETS_BEFORE_CONFIG] packets precede a config, or it is compressed with zstd. Callers must still check
-   * [Scan.recordsOnlyHeapDumps] to reject streams that end before any config is seen.
+   * more than [MAX_PACKETS_BEFORE_CONFIG] packets precede a config, or it is compressed with zstd. Callers must still check [Scan.state]
+   * to reject streams that end before any config is seen.
    */
   private fun addHeapDumps(trace: CodedInputStream, scan: Scan, inBatch: Boolean): Boolean {
     while (scan.heapDumps.size < 2) {
@@ -152,7 +206,7 @@ object PerfettoHeapDumpDetector {
         TRACE_PACKET_TAG -> {}
         else -> return false
       }
-      if (!scan.recordsOnlyHeapDumps && ++scan.packetsBeforeConfig > MAX_PACKETS_BEFORE_CONFIG) return false
+      if (scan.state == ScanState.NO_CONFIG && ++scan.packetsBeforeConfig > MAX_PACKETS_BEFORE_CONFIG) return false
       // The size limit of CodedInputStream then applies to each packet rather than to the whole trace, which can be larger than 2 GB.
       trace.resetSizeCounter()
       val packetLimit = trace.pushLimit(trace.readRawVarint32())
@@ -164,15 +218,20 @@ object PerfettoHeapDumpDetector {
           TIMESTAMP_TAG -> timestamp = trace.readUInt64()
           HEAP_GRAPH_TAG -> {
             // Perfetto writes the config before any data, so a heap dump that comes first is from a trace without a config.
-            if (!scan.recordsOnlyHeapDumps) return false
+            if (scan.state != ScanState.HEAP_DUMP_ONLY) {
+              scan.state = ScanState.DISQUALIFIED
+              return false
+            }
             pid = readPid(trace)
           }
           TRACE_CONFIG_TAG -> {
             // Perfetto doesn't write large configs, so such a config isn't from a trace it wrote, and isn't read.
             val size = trace.readRawVarint32()
-            if (size !in 0..MAX_TRACE_CONFIG_SIZE) return false
-            if (!recordsOnlyHeapDumps(TraceConfig.parseFrom(trace.readRawBytes(size)))) return false
-            scan.recordsOnlyHeapDumps = true
+            if (size !in 0..MAX_TRACE_CONFIG_SIZE || !recordsOnlyHeapDumps(TraceConfig.parseFrom(trace.readRawBytes(size)))) {
+              scan.state = ScanState.DISQUALIFIED
+              return false
+            }
+            scan.state = ScanState.HEAP_DUMP_ONLY
           }
           COMPRESSED_PACKETS_TAG -> {
             // Perfetto neither nests batches nor makes them large, so such a batch isn't from a trace it wrote.
@@ -183,7 +242,10 @@ object PerfettoHeapDumpDetector {
               if (!addHeapDumps(CodedInputStream.newInstance(it), scan, inBatch = true)) return false
             }
           }
-          ZSTD_COMPRESSED_PACKETS_TAG -> return false
+          ZSTD_COMPRESSED_PACKETS_TAG -> {
+            scan.state = ScanState.DISQUALIFIED
+            return false
+          }
           else -> trace.skipField(tag)
         }
       }
