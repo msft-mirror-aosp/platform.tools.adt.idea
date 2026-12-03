@@ -52,6 +52,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.annotations.Nls
+import org.jetbrains.annotations.TestOnly
 
 /** Base class for emulator extended controls dialogs. */
 internal abstract class AbstractExtendedControlsDialog(
@@ -70,6 +71,10 @@ internal abstract class AbstractExtendedControlsDialog(
   /** An invisible text field used to trigger clearing of the error messages. See the [clearError] function. */
   private val validationText = JTextField()
   private var pendingErrorMessage: @Nls String? = null
+  @get:TestOnly
+  internal val errorMessage: String?
+    get() = pendingErrorMessage ?: validationText.text.ifEmpty { null }
+
   var dialogWrapper: DialogWrapper? = null
     private set
 

@@ -220,7 +220,13 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   @Volatile private var animationStateStreamObserver: StreamObserver<SceneAnimationState>? = null
   @Volatile private var phoneEventStreamObserver: StreamObserver<PhoneEvent>? = null
   @Volatile private var carEventStreamObserver: StreamObserver<CarEvent>? = null
+  @Volatile private var pendingCarEventStreamObserver: StreamObserver<CarEvent>? = null
   @Volatile var carEventStreamEnabled: Boolean = true
+  @Volatile var deferCarEventStreamRegistration: Boolean = false
+  @Volatile var carEventMessageHandler: ((EmulatorMessage) -> Boolean)? = null
+  val hasCarEventStream: Boolean
+    get() = carEventStreamObserver != null
+
   private val vehicleProperties =
     ConcurrentHashMap<Pair<Int, Int>, VehiclePropValue>().apply {
       if (config.deviceType == DeviceType.AUTOMOTIVE) {
@@ -543,6 +549,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     animationStateStreamObserver = null
     phoneEventStreamObserver = null
     carEventStreamObserver = null
+    pendingCarEventStreamObserver = null
   }
 
   /** Adds, removes, updates secondary displays. */
@@ -1658,6 +1665,33 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       .get()
   }
 
+  /** Completes registration of a deferred car event stream, if any. */
+  fun completePendingCarEventStreamRegistration() {
+    executor
+      .submit {
+        pendingCarEventStreamObserver?.let {
+          carEventStreamObserver = it
+          pendingCarEventStreamObserver = null
+        }
+      }
+      .get()
+  }
+
+  /** Fails the active car event stream with [status], if any. */
+  fun failCarEventStream(status: Status) {
+    executor
+      .submit {
+        carEventStreamObserver?.onError(StatusRuntimeException(status))
+        carEventStreamObserver = null
+      }
+      .get()
+  }
+
+  /** Emits a raw VHAL [EmulatorMessage] on the active car event stream, if any. */
+  fun emitCarEventMessage(emulatorMessage: EmulatorMessage) {
+    executor.execute { sendCarEventMessage(emulatorMessage) }
+  }
+
   private fun sendCarEventMessage(emulatorMessage: EmulatorMessage) {
     if (carEventStreamEnabled) {
       carEventStreamObserver?.sendStreamingResponse(CarEvent.newBuilder().setData(emulatorMessage.toByteString()).build())
@@ -1668,7 +1702,11 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
 
     override fun receiveCarEvents(request: Empty, responseObserver: StreamObserver<CarEvent>) {
       executor.execute {
-        carEventStreamObserver = responseObserver
+        if (deferCarEventStreamRegistration) {
+          pendingCarEventStreamObserver = responseObserver
+        } else {
+          carEventStreamObserver = responseObserver
+        }
       }
     }
 
@@ -1681,7 +1719,31 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     }
 
     private fun handleEmulatorMessage(emulatorMsg: EmulatorMessage) {
+      if (carEventMessageHandler?.invoke(emulatorMsg) == true) {
+        return
+      }
       when (emulatorMsg.msgType) {
+        MsgType.GET_CONFIG_CMD -> {
+          val configs =
+            emulatorMsg.propList.mapNotNull { getReq ->
+              if (vehicleProperties.keys.any { (propId, _) -> propId == getReq.prop }) {
+                VehiclePropConfig.newBuilder()
+                  .setProp(getReq.prop)
+                  .setAccess(3) // READ_WRITE
+                  .setValueType(getReq.prop and 0x00ff0000)
+                  .build()
+              } else {
+                null
+              }
+            }
+          sendCarEventMessage(
+            EmulatorMessage.newBuilder()
+              .setMsgType(MsgType.GET_CONFIG_RESP)
+              .setStatus(if (configs.isNotEmpty()) VhalStatus.RESULT_OK else VhalStatus.ERROR_INVALID_PROPERTY)
+              .addAllConfig(configs)
+              .build()
+          )
+        }
         MsgType.GET_CONFIG_ALL_CMD -> {
           val configs =
             vehicleProperties.keys

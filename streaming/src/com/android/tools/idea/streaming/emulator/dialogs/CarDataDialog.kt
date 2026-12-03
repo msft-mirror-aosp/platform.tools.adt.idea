@@ -45,16 +45,28 @@ import com.intellij.ui.components.JBTabbedPane
 import com.intellij.ui.dsl.builder.Align
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.JBUI
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.jetbrains.annotations.Nls
+import org.jetbrains.annotations.TestOnly
 import org.jetbrains.annotations.VisibleForTesting
 
 /**
@@ -73,7 +85,7 @@ internal class CarDataDialog(emulator: EmulatorController) :
   private val sensorDataTab = CarSensorDataTab(this)
   private val vhalPropertiesTab = VhalPropertiesTab(this)
 
-  private data class PendingUpdate(val propValue: VehiclePropValue, val isOptionalCompanion: Boolean)
+  private class PendingUpdate(val propValue: VehiclePropValue, val isOptionalCompanion: Boolean)
 
   private val userModifiedKeys = HashSet<VhalPropertyKey>()
   private val streamUpdatedKeys = HashSet<VhalPropertyKey>()
@@ -82,10 +94,15 @@ internal class CarDataDialog(emulator: EmulatorController) :
   private val sentUpdatesQueue = ArrayDeque<PendingUpdate>()
   private var inFlightUpdateKey: VhalPropertyKey? = null
   private val sendSignal = Channel<Unit>(Channel.CONFLATED)
+  private val sendMutex = Mutex()
+  private val sendGate = AtomicReference<CompletableDeferred<Unit>?>(null)
 
   private var refreshJob: Job? = null
   private var receiveEventsJob: Job? = null
   @Volatile private var grpcEventsReceived = false
+  private var showingFallbackError = false
+  @Volatile private var streamResumeProbeDelay: Duration = DEFAULT_STREAM_RESUME_PROBE_DELAY
+  @Volatile private var streamResumeTimeout: Duration = DEFAULT_STREAM_RESUME_TIMEOUT
 
   private val adbDeviceServices: AdbDeviceServices
     get() = (project?.let(AdbLibService::getSession) ?: AdbLibApplicationService.instance.session).deviceServices
@@ -108,42 +125,79 @@ internal class CarDataDialog(emulator: EmulatorController) :
     dialogScope.launch {
       while (sendSignal.receiveCatching().isSuccess) {
         while (true) {
-          val next =
-            synchronized(pendingUpdates) {
-              val iterator = pendingUpdates.entries.iterator()
-              if (!iterator.hasNext()) {
-                inFlightUpdateKey = null
-                null
-              } else {
-                val entry = iterator.next()
-                iterator.remove()
-                inFlightUpdateKey = entry.key
-                if (grpcEventsReceived) {
-                  if (sentUpdatesQueue.size >= MAX_SENT_UPDATES_QUEUE_SIZE) {
-                    sentUpdatesQueue.removeFirst()
+          sendGate.get()?.await()
+          var failedUpdate: PendingUpdate? = null
+          var failureMessage: String? = null
+          val shouldContinue = sendMutex.withLock {
+            if (sendGate.get() != null) {
+              return@withLock true
+            }
+            val next =
+              synchronized(pendingUpdates) {
+                val iterator = pendingUpdates.entries.iterator()
+                if (!iterator.hasNext()) {
+                  inFlightUpdateKey = null
+                  null
+                } else {
+                  val entry = iterator.next()
+                  iterator.remove()
+                  inFlightUpdateKey = entry.key
+                  if (grpcEventsReceived) {
+                    if (sentUpdatesQueue.size >= MAX_SENT_UPDATES_QUEUE_SIZE) {
+                      sentUpdatesQueue.removeFirst()
+                    }
+                    sentUpdatesQueue.addLast(entry.value)
                   }
-                  sentUpdatesQueue.addLast(entry.value)
+                  entry.value
                 }
-                entry.value
+              } ?: return@withLock false
+            try {
+              emulator.sendCarEvent(
+                CarEvent.newBuilder()
+                  .setData(
+                    EmulatorMessage.newBuilder()
+                      .setMsgType(MsgType.SET_PROPERTY_CMD)
+                      .setStatus(Status.RESULT_OK)
+                      .addValue(next.propValue)
+                      .build()
+                      .toByteString()
+                  )
+                  .build()
+              )
+            } catch (_: EmulatorController.RetryException) {
+              synchronized(pendingUpdates) {
+                inFlightUpdateKey = null
+                if (sendGate.get() == null && sentUpdatesQueue.lastOrNull() === next) {
+                  sentUpdatesQueue.removeLast()
+                }
+                val key = VhalPropertyKey(next.propValue.prop, next.propValue.areaId)
+                pendingUpdates.putIfAbsent(key, next)
               }
-            } ?: break
-          try {
-            sendEmulatorMessage(
-              EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_CMD).setStatus(Status.RESULT_OK).addValue(next.propValue).build()
-            )
-          } catch (t: Throwable) {
-            t.throwIfCancellation()
-            synchronized(pendingUpdates) {
-              inFlightUpdateKey = null
-              sentUpdatesQueue.remove(next)
+            } catch (t: Throwable) {
+              t.throwIfCancellation()
+              synchronized(pendingUpdates) {
+                inFlightUpdateKey = null
+                if (sentUpdatesQueue.lastOrNull() === next) {
+                  sentUpdatesQueue.removeLast()
+                }
+              }
+              failedUpdate = next
+              failureMessage = t.message
+            } finally {
+              synchronized(pendingUpdates) {
+                inFlightUpdateKey = null
+              }
             }
+            true
+          }
+          val failed = failedUpdate
+          if (failed != null) {
             withContext(Dispatchers.EdtAnyModality) {
-              handleSetPropertyFailure(next, t.message)
+              handleSetPropertyFailure(failed, failureMessage)
             }
-          } finally {
-            synchronized(pendingUpdates) {
-              inFlightUpdateKey = null
-            }
+          }
+          if (!shouldContinue) {
+            break
           }
         }
       }
@@ -180,40 +234,178 @@ internal class CarDataDialog(emulator: EmulatorController) :
   private fun startReceivingCarEvents() {
     receiveEventsJob?.cancel()
     receiveEventsJob = dialogScope.launch {
+      val hadUnackedWrites = AtomicBoolean(false)
       try {
-        emulator
-          .receiveCarEvents(
-            onSubscribed = {
-              withContext(Dispatchers.EdtAnyModality) {
-                refreshVhalProperties(isInitialLoad = true)
+        emulator.callWithRetry {
+          val resumeGate = sendGate.get()
+          val waitingForStreamResume = AtomicBoolean(resumeGate != null)
+          val streamEventReceived = AtomicBoolean(false)
+          val fenceSent = AtomicBoolean(false)
+          try {
+            val resumeWatchdogJob =
+              if (resumeGate != null) {
+                dialogScope.launch {
+                  val probeJob = launch {
+                    delay(streamResumeProbeDelay)
+                    if (waitingForStreamResume.get() && !streamEventReceived.get()) {
+                      try {
+                        sendRefreshCommands()
+                      } catch (t: Throwable) {
+                        t.throwIfCancellation()
+                      }
+                    }
+                  }
+                  try {
+                    delay(streamResumeTimeout)
+                    if (waitingForStreamResume.compareAndSet(true, false) && resumeSendingUpdates(resumeGate)) {
+                      hadUnackedWrites.set(false)
+                    }
+                  } finally {
+                    probeJob.cancel()
+                  }
+                }
+              } else {
+                null
+              }
+            try {
+              receiveCarEvents(
+                  onSubscribed = {
+                    withContext(Dispatchers.EdtAnyModality) {
+                      refreshVhalProperties(isInitialLoad = true)
+                    }
+                  }
+                )
+                .collect { carEvent ->
+                  val emulatorMsg =
+                    try {
+                      EmulatorMessage.parseFrom(carEvent.data)
+                    } catch (_: InvalidProtocolBufferException) {
+                      return@collect
+                    }
+                  grpcEventsReceived = true
+                  streamEventReceived.set(true)
+                  withContext(Dispatchers.EdtAnyModality) {
+                    clearFallbackError()
+                    processEmulatorMessage(emulatorMsg)
+                  }
+                  if (resumeGate != null && waitingForStreamResume.get()) {
+                    if (!hadUnackedWrites.get()) {
+                      if (waitingForStreamResume.compareAndSet(true, false)) {
+                        resumeWatchdogJob?.cancel()
+                        resumeSendingUpdates(resumeGate)
+                      }
+                    } else if (fenceSent.compareAndSet(false, true)) {
+                      try {
+                        sendResumeFence()
+                      } catch (t: Throwable) {
+                        t.throwIfCancellation()
+                        if (waitingForStreamResume.compareAndSet(true, false)) {
+                          resumeWatchdogJob?.cancel()
+                          if (resumeSendingUpdates(resumeGate)) {
+                            hadUnackedWrites.set(false)
+                          }
+                        }
+                      }
+                    } else if (emulatorMsg.msgType == MsgType.GET_CONFIG_RESP && emulatorMsg.configCount == 0) {
+                      if (waitingForStreamResume.compareAndSet(true, false)) {
+                        resumeWatchdogJob?.cancel()
+                        if (resumeSendingUpdates(resumeGate)) {
+                          hadUnackedWrites.set(false)
+                        }
+                      }
+                    }
+                  }
+                }
+            } catch (e: EmulatorController.RetryException) {
+              waitingForStreamResume.set(false)
+              if (grpcEventsReceived) {
+                armSendGate()
+              }
+              throw e
+            } finally {
+              withContext(NonCancellable) {
+                resumeWatchdogJob?.cancelAndJoin()
               }
             }
-          )
-          .collect { carEvent ->
-            val emulatorMsg =
-              try {
-                EmulatorMessage.parseFrom(carEvent.data)
-              } catch (_: InvalidProtocolBufferException) {
-                return@collect
+          } catch (e: EmulatorController.RetryException) {
+            if (grpcEventsReceived) {
+              if (pauseAndDrainSender()) {
+                hadUnackedWrites.set(true)
               }
-            grpcEventsReceived = true
-            withContext(Dispatchers.EdtAnyModality) {
-              processEmulatorMessage(emulatorMsg)
+            } else {
+              synchronized(pendingUpdates) { sentUpdatesQueue.clear() }
             }
+            throw e
           }
+        }
       } catch (t: Throwable) {
         t.throwIfCancellation()
         // Error is already logged by EmulatorController.
+      } finally {
+        synchronized(pendingUpdates) { sentUpdatesQueue.clear() }
+        resumeSendingUpdates()
       }
     }
   }
 
+  private fun armSendGate() {
+    val previousGate = sendGate.getAndSet(CompletableDeferred())
+    previousGate?.complete(Unit)
+  }
+
+  private suspend fun pauseAndDrainSender(): Boolean {
+    if (sendGate.get() == null) {
+      sendGate.compareAndSet(null, CompletableDeferred())
+    }
+    sendMutex.withLock {}
+    return synchronized(pendingUpdates) {
+      val hadUnacked = sentUpdatesQueue.isNotEmpty()
+      sentUpdatesQueue.clear()
+      hadUnacked
+    }
+  }
+
+  private fun resumeSendingUpdates(expectedGate: CompletableDeferred<Unit>): Boolean {
+    if (!sendGate.compareAndSet(expectedGate, null)) {
+      return false
+    }
+    expectedGate.complete(Unit)
+    sendSignal.trySend(Unit)
+    return true
+  }
+
+  private fun resumeSendingUpdates() {
+    val gate = sendGate.getAndSet(null) ?: return
+    gate.complete(Unit)
+    sendSignal.trySend(Unit)
+  }
+
   fun showErrorMessage(@Nls message: String) {
+    showingFallbackError = false
     showError(message)
   }
 
   fun clearErrorMessage() {
+    showingFallbackError = false
     clearError()
+  }
+
+  @TestOnly
+  fun setStreamResumeDelaysForTest(probeDelay: Duration, timeout: Duration) {
+    streamResumeProbeDelay = probeDelay
+    streamResumeTimeout = timeout
+  }
+
+  private fun showFallbackError(throwable: Throwable) {
+    showingFallbackError = true
+    showError(throwable)
+  }
+
+  private fun clearFallbackError() {
+    if (showingFallbackError) {
+      showingFallbackError = false
+      clearError()
+    }
   }
 
   fun sendBooleanProperty(propId: Int, value: Boolean, areaId: Int = 0) {
@@ -247,6 +439,7 @@ internal class CarDataDialog(emulator: EmulatorController) :
     val key = VhalPropertyKey(propValue.prop, propValue.areaId)
     stateModified = true
     userModifiedKeys.add(key)
+    showingFallbackError = false
     clearError()
     if (!fromSensorTab) {
       sensorDataTab.applyPropertyValue(propValue)
@@ -260,16 +453,16 @@ internal class CarDataDialog(emulator: EmulatorController) :
 
   fun refreshVhalProperties(isInitialLoad: Boolean = false) {
     refreshJob?.cancel()
+    streamUpdatedKeys.clear()
     if (!isInitialLoad) {
       userModifiedKeys.clear()
-      streamUpdatedKeys.clear()
+      showingFallbackError = false
       clearError()
     }
     refreshJob = dialogScope.launch {
       var grpcException: Exception? = null
       try {
-        sendEmulatorMessage(EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_CMD).setStatus(Status.RESULT_OK).build())
-        sendEmulatorMessage(EmulatorMessage.newBuilder().setMsgType(MsgType.GET_PROPERTY_ALL_CMD).setStatus(Status.RESULT_OK).build())
+        sendRefreshCommands()
       } catch (e: Exception) {
         e.throwIfCancellation()
         grpcException = e
@@ -279,6 +472,18 @@ internal class CarDataDialog(emulator: EmulatorController) :
         fetchVhalPropertiesViaAdb(grpcException)
       }
     }
+  }
+
+  private suspend fun sendRefreshCommands() {
+    sendEmulatorMessage(EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_CMD).setStatus(Status.RESULT_OK).build())
+    sendEmulatorMessage(EmulatorMessage.newBuilder().setMsgType(MsgType.GET_PROPERTY_ALL_CMD).setStatus(Status.RESULT_OK).build())
+  }
+
+  private suspend fun sendResumeFence() {
+    val fenceProp = VehiclePropGet.newBuilder().setProp(0).build()
+    sendEmulatorMessage(
+      EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_CMD).setStatus(Status.RESULT_OK).addProp(fenceProp).build()
+    )
   }
 
   private fun processEmulatorMessage(emulatorMsg: EmulatorMessage) {
@@ -376,7 +581,7 @@ internal class CarDataDialog(emulator: EmulatorController) :
       thisLogger().warn("Failed to query VHAL properties via ADB", e)
       withContext(Dispatchers.EdtAnyModality) {
         if (!grpcEventsReceived) {
-          showError(grpcException ?: e)
+          showFallbackError(grpcException ?: e)
         }
       }
       return
@@ -388,7 +593,7 @@ internal class CarDataDialog(emulator: EmulatorController) :
       if (grpcException != null) {
         withContext(Dispatchers.EdtAnyModality) {
           if (!grpcEventsReceived) {
-            showError(grpcException)
+            showFallbackError(grpcException)
           }
         }
       }
@@ -399,7 +604,7 @@ internal class CarDataDialog(emulator: EmulatorController) :
       if (grpcException != null) {
         withContext(Dispatchers.EdtAnyModality) {
           if (!grpcEventsReceived) {
-            showError(grpcException)
+            showFallbackError(grpcException)
           }
         }
       }
@@ -407,6 +612,7 @@ internal class CarDataDialog(emulator: EmulatorController) :
     }
     withContext(Dispatchers.EdtAnyModality) {
       if (!grpcEventsReceived) {
+        clearFallbackError()
         if (configs.isNotEmpty()) {
           vhalPropertiesTab.setPropertyConfigs(configs)
         }
@@ -422,7 +628,10 @@ internal class CarDataDialog(emulator: EmulatorController) :
     if (failedUpdate.isOptionalCompanion) {
       sensorDataTab.onSpeedDisplayWriteFailed()
     } else {
-      errorMessage?.let(::showError)
+      errorMessage?.let {
+        showingFallbackError = false
+        showError(it)
+      }
     }
     if (!hasPendingOrInFlightUpdate(key)) {
       userModifiedKeys.remove(key)
@@ -479,6 +688,8 @@ internal class CarDataDialog(emulator: EmulatorController) :
 
   companion object {
     private const val MAX_SENT_UPDATES_QUEUE_SIZE = 64
+    private val DEFAULT_STREAM_RESUME_PROBE_DELAY = 500.milliseconds
+    private val DEFAULT_STREAM_RESUME_TIMEOUT = 5.seconds
 
     @VisibleForTesting const val DUMP_VHAL_COMMAND = "cmd car_service get-carpropertyconfig; cmd car_service get-property-value"
 
