@@ -221,7 +221,9 @@ class CreateReleasePageTest {
 
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithText("Publish app").assertIsEnabled()
-    composeTestRule.onNodeWithText("Enter release notes for each language within the tags.").assertIsDisplayed()
+    composeTestRule
+      .onNodeWithText("Enter release notes for each language within the tags. Up to 500 characters per language.")
+      .assertIsDisplayed()
     composeTestRule
       .onNodeWithText("Invalid format. Release notes must be enclosed in language tags, e.g., <en-US>Release notes</en-US>")
       .assertDoesNotExist()
@@ -241,7 +243,9 @@ class CreateReleasePageTest {
     composeTestRule
       .onNodeWithText("Invalid format. Release notes must be enclosed in language tags, e.g., <en-US>Release notes</en-US>")
       .assertIsDisplayed()
-    composeTestRule.onNodeWithText("Enter release notes for each language within the tags.").assertDoesNotExist()
+    composeTestRule
+      .onNodeWithText("Enter release notes for each language within the tags. Up to 500 characters per language.")
+      .assertDoesNotExist()
   }
 
   @Test
@@ -267,7 +271,6 @@ class CreateReleasePageTest {
 
     composeTestRule.onNodeWithText("Publish app").assertIsNotEnabled()
     composeTestRule.onNodeWithText("Unsupported language tag(s): unsupported").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Enter release notes for each language within the tags.").assertDoesNotExist()
   }
 
   @Test
@@ -342,6 +345,80 @@ class CreateReleasePageTest {
 
     composeTestRule.onNodeWithText("Publish app").assertIsEnabled()
     composeTestRule.onNodeWithText("Unsupported language tag").assertDoesNotExist()
+  }
+
+  @Test
+  fun testReleaseNotesAtMaxCharactersIsValid() {
+    fakeClient.config = FakePlayPublishingClient.Config(listEditTracksCall = { _, _ -> listOf(Track("internal")) })
+    val state = PlayPublishingWizardState(packageName = "com.example.app")
+    // 498 BMP chars + 1 supplementary emoji (2 UTF-16 code units) = 500 UTF-16 chars after trimming.
+    state.releaseNotes = "<en-US>\n  ${"a".repeat(498)}\uD83D\uDE80  \n</en-US>"
+    createWizard(state)
+
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText("Publish app").assertIsEnabled()
+  }
+
+  @Test
+  fun testReleaseNotesExceedingMaxCharactersDisablesPublish() {
+    fakeClient.config = FakePlayPublishingClient.Config(listEditTracksCall = { _, _ -> listOf(Track("internal")) })
+    val state = PlayPublishingWizardState(packageName = "com.example.app")
+    state.releaseNotes = "<en-US> valid </en-US>"
+    createWizard(state)
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Publish app").assertIsEnabled()
+
+    // 499 BMP chars + 1 supplementary emoji (2 UTF-16 code units) = 501 UTF-16 chars after trimming (rejected by Play).
+    composeTestRule
+      .onNode(hasText("<en-US> valid </en-US>", substring = true))
+      .performTextReplacement("<en-US>\n  ${"a".repeat(499)}\uD83D\uDE80  \n</en-US>")
+
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText("Publish app").assertIsNotEnabled()
+    composeTestRule.onNodeWithText("Release notes exceed 500 characters for: en-US (501/500)").assertIsDisplayed()
+
+    // Reducing to 500 restores normal helper text and re-enables Publish app.
+    composeTestRule.onNode(hasText("<en-US>", substring = true)).performTextReplacement("<en-US>${"a".repeat(500)}</en-US>")
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText("Publish app").assertIsEnabled()
+    composeTestRule
+      .onNodeWithText("Enter release notes for each language within the tags. Up to 500 characters per language.")
+      .assertIsDisplayed()
+  }
+
+  @Test
+  fun testReleaseNotesCharacterLimitWithMultipleLanguages() {
+    fakeClient.config = FakePlayPublishingClient.Config(listEditTracksCall = { _, _ -> listOf(Track("internal")) })
+    val state = PlayPublishingWizardState(packageName = "com.example.app")
+    state.releaseNotes = "<en-US>${"a".repeat(500)}</en-US> <fr-FR>Notes</fr-FR>"
+    createWizard(state)
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Publish app").assertIsEnabled()
+
+    // Exceeding on a second language reports only the offending tag and disables Publish app.
+    composeTestRule
+      .onNode(hasText("<fr-FR>Notes</fr-FR>", substring = true))
+      .performTextReplacement("<en-US>${"a".repeat(500)}</en-US> <fr-FR>${"b".repeat(505)}</fr-FR>")
+
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText("Publish app").assertIsNotEnabled()
+    composeTestRule.onNodeWithText("Release notes exceed 500 characters for: fr-FR (505/500)").assertIsDisplayed()
+
+    // Exceeding on multiple languages reports all offending tags.
+    composeTestRule
+      .onNode(hasText("<en-US>", substring = true))
+      .performTextReplacement("<en-US>${"a".repeat(501)}</en-US> <fr-FR>${"b".repeat(505)}</fr-FR>")
+
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText("Publish app").assertIsNotEnabled()
+    composeTestRule.onNodeWithText("Release notes exceed 500 characters for: en-US (501/500), fr-FR (505/500)").assertIsDisplayed()
   }
 
   @Test

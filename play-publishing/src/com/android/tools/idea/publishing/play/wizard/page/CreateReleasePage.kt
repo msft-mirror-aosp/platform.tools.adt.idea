@@ -87,6 +87,7 @@ import org.jetbrains.jewel.ui.component.TextArea
 import org.jetbrains.jewel.ui.component.TextField
 
 private const val RELEASE_NAME_CHAR_LIMIT = 50
+private const val RELEASE_NOTES_CHAR_LIMIT = 500
 private const val INTERNAL_TEST_TRACK_NAME = "internal"
 private const val ALPHA_TRACK_NAME = "alpha"
 private const val BETA_TRACK_NAME = "beta"
@@ -115,34 +116,12 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
 
   val releaseNameState = rememberTextFieldState(state.releaseName ?: "")
   val releaseNotesState = rememberTextFieldState(state.releaseNotes ?: "")
-  var extractedTags: Map<String, String>? by remember { mutableStateOf(null) }
-  var releaseNotesValidationError: String? by remember { mutableStateOf(null) }
+  var releaseNotesValidation: ReleaseNotesValidation? by remember { mutableStateOf(null) }
 
   LaunchedEffect(releaseNotesState.text) {
     // Debounce the validation to avoid performing regex matching and UI state updates on every keystroke.
     delay(releaseNotesDebounceMillis.milliseconds)
-    val text = releaseNotesState.text.toString().trim()
-    when (val validationResult = extractAndValidateTags(text)) {
-      is TagValidationResult.InvalidFormat -> {
-        extractedTags = null
-        releaseNotesValidationError = "Invalid format. Release notes must be enclosed in language tags, e.g., <en-US>Release notes</en-US>"
-      }
-      is TagValidationResult.DuplicateTags -> {
-        extractedTags = null
-        releaseNotesValidationError = "Duplicate language tag(s): ${validationResult.duplicates.joinToString(", ")}"
-      }
-      is TagValidationResult.Success -> {
-        val tags = validationResult.tags
-        val unsupported = tags.keys.filter { it.lowercase(Locale.US) !in playStoreLanguageNamesLower }
-        if (unsupported.isNotEmpty()) {
-          extractedTags = null
-          releaseNotesValidationError = "Unsupported language tag(s): ${unsupported.joinToString(", ")}"
-        } else {
-          extractedTags = tags
-          releaseNotesValidationError = null
-        }
-      }
-    }
+    releaseNotesValidation = validateReleaseNotes(releaseNotesState.text.toString().trim())
   }
 
   var errorMessage: String? by remember { mutableStateOf(null) }
@@ -252,22 +231,22 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
           // Release Notes
           FormField(label = "Release notes:") {
             Column {
-              val showError = releaseNotesValidationError != null
+              val validationError = (releaseNotesValidation as? ReleaseNotesValidation.Invalid)?.error
               TextArea(
                 state = releaseNotesState,
                 modifier = Modifier.fillMaxWidth().height(200.dp),
                 placeholder = { Text(DEFAULT_RELEASE_NOTES) },
-                outline = if (showError) Outline.Error else Outline.None,
+                outline = if (validationError != null) Outline.Error else Outline.None,
               )
               Spacer(modifier = Modifier.height(4.dp))
-              if (showError) {
+              if (validationError != null) {
                 Text(
-                  text = releaseNotesValidationError ?: "",
+                  text = validationError,
                   style = JewelTheme.defaultTextStyle.copy(fontSize = 12.sp, color = JewelTheme.globalColors.text.error),
                 )
               } else {
                 Text(
-                  text = "Enter release notes for each language within the tags.",
+                  text = "Enter release notes for each language within the tags. Up to $RELEASE_NOTES_CHAR_LIMIT characters per language.",
                   style = JewelTheme.defaultTextStyle.copy(fontSize = 12.sp, color = Color.Gray),
                 )
               }
@@ -282,7 +261,8 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
     }
   }
 
-  fun shouldDisableNextAction() = isLoadingTracks || tracks.isEmpty() || extractedTags == null || selectedTrack == null
+  fun shouldDisableNextAction() =
+    isLoadingTracks || tracks.isEmpty() || releaseNotesValidation !is ReleaseNotesValidation.Valid || selectedTrack == null
 
   // If the app is created in this dialog, we shouldn't go back. Coming back to this page will call
   // the create app API again and fail since the package name will already exist.
@@ -297,7 +277,7 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
         val editId = appEdit?.id ?: return@WizardAction
         val artifactPath = state.bundlePath ?: return@WizardAction
         val selectedTrackId = selectedTrack ?: return@WizardAction
-        val tags = extractedTags ?: emptyMap()
+        val tags = (releaseNotesValidation as? ReleaseNotesValidation.Valid)?.tags ?: return@WizardAction
         val releaseName = releaseNameState.text.toString()
         val appName = state.appName
 
@@ -388,6 +368,34 @@ fun playConsoleViaAccountChooserUrl(email: String, continuationUrl: String): Str
 }
 
 private val TAG_REGEX = "<([a-zA-Z0-9_.-]+)>(.*?)</\\1>".toRegex(RegexOption.DOT_MATCHES_ALL)
+
+private sealed interface ReleaseNotesValidation {
+  data class Valid(val tags: Map<String, String>) : ReleaseNotesValidation
+
+  data class Invalid(val error: String) : ReleaseNotesValidation
+}
+
+private fun validateReleaseNotes(text: String): ReleaseNotesValidation {
+  return when (val validationResult = extractAndValidateTags(text)) {
+    is TagValidationResult.InvalidFormat ->
+      ReleaseNotesValidation.Invalid("Invalid format. Release notes must be enclosed in language tags, e.g., <en-US>Release notes</en-US>")
+    is TagValidationResult.DuplicateTags ->
+      ReleaseNotesValidation.Invalid("Duplicate language tag(s): ${validationResult.duplicates.joinToString(", ")}")
+    is TagValidationResult.Success -> {
+      val tags = validationResult.tags
+      val unsupported = tags.keys.filter { it.lowercase(Locale.US) !in playStoreLanguageNamesLower }
+      if (unsupported.isNotEmpty()) {
+        return ReleaseNotesValidation.Invalid("Unsupported language tag(s): ${unsupported.joinToString(", ")}")
+      }
+      val overLimit = tags.entries.filter { (_, note) -> note.length > RELEASE_NOTES_CHAR_LIMIT }
+      if (overLimit.isNotEmpty()) {
+        val details = overLimit.joinToString(", ") { (tag, note) -> "$tag (${note.length}/$RELEASE_NOTES_CHAR_LIMIT)" }
+        return ReleaseNotesValidation.Invalid("Release notes exceed $RELEASE_NOTES_CHAR_LIMIT characters for: $details")
+      }
+      ReleaseNotesValidation.Valid(tags)
+    }
+  }
+}
 
 private sealed class TagValidationResult {
   data class Success(val tags: Map<String, String>) : TagValidationResult()
