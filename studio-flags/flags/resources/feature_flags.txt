@@ -56,6 +56,7 @@ embedded.emulator.extended.controls.in.studio=PREVIEW
 embedded.emulator.video.environment=PREVIEW
 embedded.emulator.xr.hand.and.eye.cursors=COMPLETE:2026
 experimentalui.enabled=COMPLETE:2024
+firebasetestlab.direct.access.cloud.branding=PREVIEW
 firebasetestlab.direct.access.create.project.setup.dialog=COMPLETE:2026
 firebasetestlab.direct.access.create.project=COMPLETE:2024
 firebasetestlab.direct.access.show.oem.lab.devices=COMPLETE:2025
