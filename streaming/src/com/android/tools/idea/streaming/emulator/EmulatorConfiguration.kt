@@ -33,6 +33,7 @@ import com.android.sdklib.SystemImageTags.XR_HEADSET_TAG
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.internal.avd.ConfigKey
 import com.android.sdklib.internal.avd.HardwareProperties.HW_DIMMING_LEVELS
+import com.android.sdklib.internal.avd.HardwareProperties.HW_GPS
 import com.android.sdklib.internal.avd.HardwareProperties.HW_LED_INDICATORS
 import com.android.tools.idea.streaming.core.FOLDING_STATE_ICONS
 import com.android.tools.idea.streaming.core.enumSetOf
@@ -141,6 +142,9 @@ private constructor(
       }
       if (getConfigBoolean(configIni["hw.battery"], true)) {
         features.add(Feature.BATTERY)
+      }
+      if (getConfigBoolean(configIni[HW_GPS], true)) {
+        features.add(Feature.GPS)
       }
       val postureMode = parseInt(hardwareIni["hw.sensor.hinge.resizable.config"], -1)
       val displayModes =
@@ -385,6 +389,7 @@ private constructor(
 
   enum class Feature {
     BATTERY,
+    GPS,
     HAND_AND_EYE_INPUT,
     HEART_RATE_SENSOR,
     LED_INDICATORS,

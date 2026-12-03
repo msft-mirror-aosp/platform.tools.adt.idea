@@ -380,11 +380,14 @@ class EmulatorExtendedControlsActionGroupTest {
     val xrHeadsetView = emulatorViewRule.newEmulatorView(avdCreator = { path -> FakeEmulator.createXrHeadsetAvd(path) })
     val xrGlassesView = emulatorViewRule.newEmulatorView(avdCreator = { path -> FakeEmulator.createXrGlassesAvd(path) })
     for (xrView in listOf(xrHeadsetView, xrGlassesView)) {
-      for (id in listOf(displaysActionId, cellularActionId, phoneActionId, locationActionId, fingerprintActionId)) {
+      for (id in listOf(displaysActionId, cellularActionId, phoneActionId, fingerprintActionId)) {
         val presentation = updateAndGetActionPresentation(id, xrView, emulatorViewRule.project, ActionPlaces.TOOLBAR)
         assertThat(presentation.isVisible).isFalse()
         assertThat(presentation.isEnabled).isFalse()
       }
+      val locationPresentation = updateAndGetActionPresentation(locationActionId, xrView, emulatorViewRule.project, ActionPlaces.TOOLBAR)
+      assertThat(locationPresentation.isVisible).isTrue()
+      assertThat(locationPresentation.isEnabled).isTrue()
     }
   }
 
