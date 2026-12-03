@@ -229,7 +229,7 @@ class CameraDialogTest {
     fakeEmulator.clearGrpcCallLog()
 
     val cameraDialog = CameraDialog(emulatorController)
-    fakeEmulator.getNextGrpcCall(5.seconds) { it.methodName.endsWith("/listPosters") }
+    fakeEmulator.getNextGrpcCall(5.seconds) { it.methodName == VirtualSceneServiceGrpc.getListPostersMethod().fullMethodName }
     PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
     val dialog = cameraDialog.show()
@@ -250,7 +250,7 @@ class CameraDialogTest {
         tableSizeField.text == "0.56 m"
     }
     assertThat(fakeEmulator.posters["table"]?.scale).isEqualTo(0.557f)
-    assertThat(fakeEmulator.grpcCallLog.none { it.methodName.endsWith("/setPoster") }).isTrue()
+    assertThat(fakeEmulator.grpcCallLog.none { it.methodName == VirtualSceneServiceGrpc.getSetPosterMethod().fullMethodName }).isTrue()
 
     tableFileNameField.extensions.first { it.tooltip == "Remove" }.actionOnClick.run()
     assertThat(tablePreview.icon).isNull()
@@ -269,6 +269,7 @@ class CameraDialogTest {
   @Test
   fun testDialogUiInteraction() {
     val wallImagePath = createTestImageFile("wall_poster.png", Color.RED)
+    val wallImagePath2 = createTestImageFile("wall_poster_2.png", Color.GREEN)
     val virtualFile = mock<VirtualFile>()
     whenever(virtualFile.path).thenReturn(wallImagePath.toString())
     projectRule.disposable.registerFakeFileChooserFactory(virtualFile)
@@ -284,6 +285,7 @@ class CameraDialogTest {
     val enableAnimationsCheckBox = ui.getComponent<JBCheckBox> { it.name == "enableAnimationsCheckBox" }
 
     waitForCondition(5.seconds) { wallFileNameField.isEnabled && enableAnimationsCheckBox.isEnabled }
+    fakeEmulator.clearGrpcCallLog()
 
     // Add wall poster image via browse extension.
     wallFileNameField.extensions.first { it.tooltip == "Select an image file" }.actionOnClick.run()
@@ -291,18 +293,54 @@ class CameraDialogTest {
     waitForCondition(5.seconds) { wallPreview.icon != null }
     val initialIcon = wallPreview.icon
     assertThat(wallFileNameField.text).isEqualTo(wallImagePath.fileName.toString())
+    assertThat(wallFileNameField.toolTipText).contains(wallImagePath.toString())
     assertThat(wallFileNameField.extensions).hasSize(2)
     assertThat(wallSizeSlider.isShowing).isTrue()
     assertThat(wallSizeField.text).isEqualTo("2.00 m")
+
+    val addRequest = getNextSetPosterRequest()
+    assertThat(addRequest.name).isEqualTo("wall")
+    assertThat(addRequest.hasFileName()).isTrue()
+    assertThat(addRequest.fileName.value).isEqualTo(wallImagePath.toString())
+    assertThat(addRequest.hasImage()).isFalse()
+    assertThat(addRequest.scale).isEqualTo(1.0f)
 
     waitForCondition(5.seconds) {
       fakeEmulator.posters["wall"]?.fileName?.value == wallImagePath.toString()
     }
 
+    // Replace wall poster image with a different file.
+    whenever(virtualFile.path).thenReturn(wallImagePath2.toString())
+    wallFileNameField.extensions.first { it.tooltip == "Select an image file" }.actionOnClick.run()
+
+    waitForCondition(5.seconds) { wallFileNameField.text == wallImagePath2.fileName.toString() }
+    val replacedIcon = wallPreview.icon
+    assertThat(replacedIcon).isNotNull()
+    assertThat(replacedIcon).isNotSameAs(initialIcon)
+    assertThat(wallFileNameField.toolTipText).contains(wallImagePath2.toString())
+    assertThat(wallFileNameField.extensions).hasSize(2)
+
+    val replaceRequest = getNextSetPosterRequest()
+    assertThat(replaceRequest.name).isEqualTo("wall")
+    assertThat(replaceRequest.hasFileName()).isTrue()
+    assertThat(replaceRequest.fileName.value).isEqualTo(wallImagePath2.toString())
+    assertThat(replaceRequest.hasImage()).isFalse()
+    assertThat(replaceRequest.scale).isEqualTo(1.0f)
+
+    waitForCondition(5.seconds) {
+      fakeEmulator.posters["wall"]?.fileName?.value == wallImagePath2.toString()
+    }
+
     // Adjust wall poster size slider.
     wallSizeSlider.value = 150
     assertThat(wallSizeField.text).isEqualTo("1.50 m")
-    assertThat(wallPreview.icon).isSameAs(initialIcon)
+    assertThat(wallPreview.icon).isSameAs(replacedIcon)
+
+    val scaleRequest = getNextSetPosterRequest()
+    assertThat(scaleRequest.name).isEqualTo("wall")
+    assertThat(scaleRequest.hasFileName()).isFalse()
+    assertThat(scaleRequest.hasImage()).isFalse()
+    assertThat(scaleRequest.scale).isEqualTo(0.75f)
 
     waitForCondition(5.seconds) {
       fakeEmulator.posters["wall"]?.scale == 0.75f
@@ -315,6 +353,13 @@ class CameraDialogTest {
     assertThat(wallFileNameField.text).isEmpty()
     assertThat(wallFileNameField.extensions).hasSize(1)
     assertThat(wallSizeSlider.isShowing).isFalse()
+
+    val removeRequest = getNextSetPosterRequest()
+    assertThat(removeRequest.name).isEqualTo("wall")
+    assertThat(removeRequest.hasFileName()).isTrue()
+    assertThat(removeRequest.fileName.value).isEmpty()
+    assertThat(removeRequest.hasImage()).isFalse()
+    assertThat(removeRequest.scale).isEqualTo(0.75f)
 
     waitForCondition(5.seconds) {
       fakeEmulator.posters["wall"]?.hasFileName() == false
@@ -549,6 +594,11 @@ class CameraDialogTest {
     ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
     assertThat(dialog.isShowing).isFalse()
   }
+
+  private fun getNextSetPosterRequest(): Poster =
+    fakeEmulator
+      .getNextGrpcCall(5.seconds) { it.methodName == VirtualSceneServiceGrpc.getSetPosterMethod().fullMethodName }
+      .getNextRequest(5.seconds) as Poster
 
   private fun createTestImageFile(fileName: String, color: Color): Path {
     val image = BufferedImage(40, 30, BufferedImage.TYPE_INT_ARGB)

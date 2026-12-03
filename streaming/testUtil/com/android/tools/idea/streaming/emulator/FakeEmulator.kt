@@ -1588,20 +1588,22 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
           builder.clearFileName()
           builder.clearImage()
         } else {
-          if (request.hasFileName()) {
+          val filePath = fileName?.takeIf { it.isNotEmpty() }?.let { runCatching { Path.of(it) }.getOrNull() }
+          if (filePath != null && Files.isRegularFile(filePath) && Files.isReadable(filePath)) {
             builder.fileName = request.fileName
-          }
-          if (request.hasImage()) {
-            builder.image = request.image
-          } else if (fileName != null) {
             try {
-              builder.image = BytesValue.of(ByteString.copyFrom(Files.readAllBytes(Path.of(fileName))))
-            } catch (_: Exception) {}
+              builder.image = BytesValue.of(ByteString.copyFrom(Files.readAllBytes(filePath)))
+            } catch (_: Exception) {
+              builder.clearImage()
+            }
+          } else if (request.hasImage()) {
+            builder.clearFileName()
+            builder.image = request.image
           }
         }
         val updated = builder.build()
         posters = posters + (request.name to updated)
-        sendResponse(responseObserver, updated)
+        sendResponse(responseObserver, updated.toBuilder().clearFileName().clearImage().build())
       }
     }
 
