@@ -935,6 +935,44 @@ class ComponentTrackerTest : UpgradeGradleFileModelTestCase() {
     )
   }
 
+  @Test
+  @Suppress("DEPRECATION")
+  fun testExcludeLibraryComponentsFromConstraintsDefaultUsageTracker() {
+    projectRule.fixture.addFileToProject("gradle.properties", "android.dependency.useConstraints=true\n")
+    val processor =
+      ExcludeLibraryComponentsFromConstraintsRefactoringProcessor(
+        project,
+        AgpVersion.parse("9.0.0"),
+        AgpVersion.parse("10.0.0"),
+      )
+    processor.run()
+
+    checkComponentEvents(
+      UpgradeAssistantComponentEvent.newBuilder()
+        .setUpgradeUuid(processor.uuid)
+        .setCurrentAgpVersion("9.0.0")
+        .setNewAgpVersion("10.0.0")
+        .setComponentInfo(
+          UpgradeAssistantComponentInfo.newBuilder()
+            .setKind(UpgradeAssistantComponentKind.EXCLUDE_LIBRARY_COMPONENTS_FROM_CONSTRAINTS_DEFAULT)
+            .setIsEnabled(true)
+        )
+        .setEventInfo(UpgradeAssistantEventInfo.newBuilder().setKind(FIND_USAGES).setUsages(1).setFiles(3))
+        .build(),
+      UpgradeAssistantComponentEvent.newBuilder()
+        .setUpgradeUuid(processor.uuid)
+        .setCurrentAgpVersion("9.0.0")
+        .setNewAgpVersion("10.0.0")
+        .setComponentInfo(
+          UpgradeAssistantComponentInfo.newBuilder()
+            .setKind(UpgradeAssistantComponentKind.EXCLUDE_LIBRARY_COMPONENTS_FROM_CONSTRAINTS_DEFAULT)
+            .setIsEnabled(true)
+        )
+        .setEventInfo(UpgradeAssistantEventInfo.newBuilder().setKind(EXECUTE).setUsages(1).setFiles(3))
+        .build(),
+    )
+  }
+
   private fun checkComponentEvents(vararg expectedEvents: UpgradeAssistantComponentEvent) {
     val events =
       tracker.usages

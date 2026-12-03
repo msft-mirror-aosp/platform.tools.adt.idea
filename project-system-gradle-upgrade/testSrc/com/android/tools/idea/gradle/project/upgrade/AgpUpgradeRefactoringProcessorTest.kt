@@ -24,6 +24,7 @@ import com.android.tools.idea.testing.IdeComponents
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind
+import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.projectRoots.impl.JavaAwareProjectJdkTableImpl
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VfsUtilCore
@@ -345,5 +346,79 @@ class AgpUpgradeRefactoringProcessorTest : UpgradeGradleFileModelTestCase() {
     // ordering by end, then start.
     val comparator = Comparator.comparing(Triple<*, AgpVersion, AgpVersion>::second).thenComparing(Triple<*, AgpVersion, AgpVersion>::third)
     assertThat(processorsWithEndAndStart).isOrdered(comparator)
+  }
+
+  @Test
+  fun testUpgradeFrom9To10InsertsExcludeLibraryComponentsFalseWhenUseConstraintsTrue() {
+    projectRule.fixture.addFileToProject("gradle.properties", "android.dependency.useConstraints=true\n")
+    val processor = AgpUpgradeRefactoringProcessor(project, AgpVersion.parse("9.0.0"), AgpVersion.parse("10.0.0-alpha01"))
+    processor.componentRefactoringProcessors.forEach {
+      it.isEnabled = it is ExcludeLibraryComponentsFromConstraintsRefactoringProcessor
+    }
+    processor.run()
+    val gradleProperties = project.guessProjectDir()!!.findChild("gradle.properties")!!.also { it.refresh(false, false) }
+    val text = VfsUtilCore.loadText(gradleProperties)
+    assertThat(text).contains("android.dependency.useConstraints=true")
+    assertThat(text).contains("android.dependency.excludeLibraryComponentsFromConstraints=false")
+  }
+
+  @Test
+  fun testUpgradeFrom9To10NoOpForExcludeLibraryComponentsWhenUseConstraintsUnset() {
+    projectRule.fixture.addFileToProject("gradle.properties", "android.useAndroidX=true\n")
+    val processor = AgpUpgradeRefactoringProcessor(project, AgpVersion.parse("9.0.0"), AgpVersion.parse("10.0.0-alpha01"))
+    processor.componentRefactoringProcessors.forEach {
+      it.isEnabled = it is ExcludeLibraryComponentsFromConstraintsRefactoringProcessor
+    }
+    processor.run()
+    val gradleProperties = project.guessProjectDir()!!.findChild("gradle.properties")!!.also { it.refresh(false, false) }
+    assertThat(VfsUtilCore.loadText(gradleProperties)).isEqualTo("android.useAndroidX=true\n")
+  }
+
+  @Test
+  fun testUpgradeFromPre9To10InsertsBothConstraintPropertiesWhenNoGradleProperties() {
+    assertThat(project.guessProjectDir()?.findChild("gradle.properties")).isNull()
+    val processor = AgpUpgradeRefactoringProcessor(project, AgpVersion.parse("8.0.0"), AgpVersion.parse("10.0.0-alpha01"))
+    val dependencyConstraints =
+      processor.componentRefactoringProcessors.filterIsInstance<DependencyConstraintsRefactoringProcessor>().single()
+    val excludeLibraries =
+      processor.componentRefactoringProcessors.filterIsInstance<ExcludeLibraryComponentsFromConstraintsRefactoringProcessor>().single()
+    assertThat(dependencyConstraints.isEnabled).isTrue()
+    assertThat(excludeLibraries.isEnabled).isTrue()
+    processor.componentRefactoringProcessors.forEach {
+      it.isEnabled = it is DependencyConstraintsRefactoringProcessor || it is ExcludeLibraryComponentsFromConstraintsRefactoringProcessor
+    }
+    processor.run()
+    val gradleProperties = project.guessProjectDir()!!.findChild("gradle.properties")!!.also { it.refresh(false, false) }
+    val text = VfsUtilCore.loadText(gradleProperties)
+    assertThat(text).contains("android.dependency.useConstraints=true")
+    assertThat(text).contains("android.dependency.excludeLibraryComponentsFromConstraints=false")
+  }
+
+  @Test
+  fun testUpgradeFromPre9To10InsertsBothConstraintPropertiesWhenUseConstraintsUnset() {
+    projectRule.fixture.addFileToProject("gradle.properties", "android.useAndroidX=true\n")
+    val processor = AgpUpgradeRefactoringProcessor(project, AgpVersion.parse("8.0.0"), AgpVersion.parse("10.0.0-alpha01"))
+    processor.componentRefactoringProcessors.forEach {
+      it.isEnabled = it is DependencyConstraintsRefactoringProcessor || it is ExcludeLibraryComponentsFromConstraintsRefactoringProcessor
+    }
+    processor.run()
+    val gradleProperties = project.guessProjectDir()!!.findChild("gradle.properties")!!.also { it.refresh(false, false) }
+    val text = VfsUtilCore.loadText(gradleProperties)
+    assertThat(text).contains("android.useAndroidX=true")
+    assertThat(text).contains("android.dependency.useConstraints=true")
+    assertThat(text).contains("android.dependency.excludeLibraryComponentsFromConstraints=false")
+  }
+
+  @Test
+  fun testUpgradeFromPre9To10NoOpForConstraintPropertiesWhenUseConstraintsFalse() {
+    val initialContent = "android.dependency.useConstraints=false\n"
+    projectRule.fixture.addFileToProject("gradle.properties", initialContent)
+    val processor = AgpUpgradeRefactoringProcessor(project, AgpVersion.parse("8.0.0"), AgpVersion.parse("10.0.0-alpha01"))
+    processor.componentRefactoringProcessors.forEach {
+      it.isEnabled = it is DependencyConstraintsRefactoringProcessor || it is ExcludeLibraryComponentsFromConstraintsRefactoringProcessor
+    }
+    processor.run()
+    val gradleProperties = project.guessProjectDir()!!.findChild("gradle.properties")!!.also { it.refresh(false, false) }
+    assertThat(VfsUtilCore.loadText(gradleProperties)).isEqualTo(initialContent)
   }
 }
