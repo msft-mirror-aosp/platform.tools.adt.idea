@@ -64,10 +64,19 @@ class PerfettoHeapDumpDetectorTest {
 
   @Test
   fun `trace that records heap dumps without holding one`() {
-    // ART writes nothing when it fails to dump the process.
+    // ART writes nothing when it fails to dump the process; it still routes to Heap Dump rather than opening as an empty System Trace.
     val trace = writeTrace(listOf("android.java_hprof"), heapGraphPackets = emptyList())
 
     assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(0)
+    assertThat(ProfilerCaptureFileUtils.getFileTaskType(trace)).isEqualTo(ProfilerTaskType.HEAP_DUMP)
+  }
+
+  @Test
+  fun `empty file`() {
+    val trace = temporaryFolder.newFile("empty.perfetto")
+
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isNull()
+    assertThat(ProfilerCaptureFileUtils.getFileTaskType(trace)).isEqualTo(ProfilerTaskType.SYSTEM_TRACE)
   }
 
   @Test
@@ -75,6 +84,7 @@ class PerfettoHeapDumpDetectorTest {
     val trace = writeTrace(listOf("android.java_hprof"), heapGraphPackets = listOf(PID to 100L, PID to 100L, PID to 200L))
 
     assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(2)
+    assertThat(ProfilerCaptureFileUtils.getFileTaskType(trace)).isEqualTo(ProfilerTaskType.SYSTEM_TRACE)
   }
 
   @Test
@@ -90,7 +100,7 @@ class PerfettoHeapDumpDetectorTest {
     // A System Trace that also took a heap dump stays a System Trace.
     val trace = writeTrace(listOf("linux.ftrace", "android.java_hprof"), heapGraphPackets = listOf(PID to 100L))
 
-    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(0)
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isNull()
   }
 
   @Test
@@ -99,7 +109,7 @@ class PerfettoHeapDumpDetectorTest {
     val trace =
       writeTrace(listOf(compressedPacket(listOf(configPacket(listOf("linux.ftrace", "android.java_hprof")), heapGraphPacket(PID, 100L)))))
 
-    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(0)
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isNull()
   }
 
   @Test
@@ -122,7 +132,7 @@ class PerfettoHeapDumpDetectorTest {
     // Without a config, the trace doesn't say whether it records anything besides the heap dump.
     val trace = writeTrace(dataSources = null, heapGraphPackets = listOf(PID to 100L))
 
-    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(0)
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isNull()
   }
 
   @Test
@@ -131,7 +141,7 @@ class PerfettoHeapDumpDetectorTest {
     val packetsBeforeConfig = List(64) { timestamp -> message { writeUInt64(8, timestamp.toLong()) } }
     val trace = writeTrace(packetsBeforeConfig + configPacket(listOf("android.java_hprof")) + heapGraphPacket(PID, 100L))
 
-    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(0)
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isNull()
   }
 
   @Test
@@ -142,7 +152,7 @@ class PerfettoHeapDumpDetectorTest {
     val oversizedConfigPacket = message { writeByteArray(33, config.toByteArray()) }
     val trace = writeTrace(listOf(oversizedConfigPacket, heapGraphPacket(PID, 100L)))
 
-    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(0)
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isNull()
   }
 
   @Test
@@ -151,7 +161,7 @@ class PerfettoHeapDumpDetectorTest {
     val zstdPacket = message { writeByteArray(133, ByteArray(64)) }
     val trace = writeTrace(listOf(configPacket(listOf("android.java_hprof")), zstdPacket, heapGraphPacket(PID, 100L)))
 
-    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(0)
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isNull()
   }
 
   @Test
@@ -159,7 +169,7 @@ class PerfettoHeapDumpDetectorTest {
     val damagedPacket = message { writeByteArray(50, Random(0).nextBytes(256)) }
     val trace = writeTrace(listOf(configPacket(listOf("android.java_hprof")), damagedPacket))
 
-    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(0)
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isNull()
   }
 
   @Test
@@ -168,7 +178,7 @@ class PerfettoHeapDumpDetectorTest {
     val nestedPacket = compressedPacket(listOf(compressedPacket(listOf(heapGraphPacket(PID, 100L)))))
     val trace = writeTrace(listOf(configPacket(listOf("android.java_hprof")), nestedPacket))
 
-    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(0)
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isNull()
   }
 
   @Test
@@ -180,7 +190,7 @@ class PerfettoHeapDumpDetectorTest {
     }
     val trace = writeTrace(listOf(configPacket(listOf("android.java_hprof")), oversizedPacket))
 
-    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(0)
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isNull()
   }
 
   @Test

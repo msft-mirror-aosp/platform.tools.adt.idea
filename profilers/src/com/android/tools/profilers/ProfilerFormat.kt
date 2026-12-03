@@ -22,7 +22,7 @@ import com.android.tools.profilers.tasks.ProfilerTaskType
 import java.io.File
 
 /**
- * Extensions of a Perfetto trace, which is a System Trace unless it records only Java heap dumps and holds exactly one, see
+ * Extensions of a Perfetto trace, which is a System Trace unless it records only Java heap dumps and holds at most one, see
  * [ProfilerFormat.PerfettoHeapDump].
  */
 @JvmField val PERFETTO_EXTENSIONS = listOf("pftrace", "perfetto-trace", "perfetto")
@@ -31,12 +31,12 @@ import java.io.File
  * What [ProfilerFormat.matches] may need to know about a capture file beyond its extension. Each property reads the file only when a format
  * asks for it, and at most once.
  */
-class ProfilerFileInfo(traceType: () -> TraceType?, isSingleHeapDumpTrace: () -> Boolean) {
+class ProfilerFileInfo(traceType: () -> TraceType?, isHeapDumpTrace: () -> Boolean) {
   /** The type of trace the file holds, from its header. */
   val traceType: TraceType? by lazy(traceType)
 
-  /** Whether the file is a Perfetto trace that records only Java heap dumps and holds exactly one. */
-  val isSingleHeapDumpTrace: Boolean by lazy(isSingleHeapDumpTrace)
+  /** Whether the file is a Perfetto trace that records only Java heap dumps and holds at most one. */
+  val isHeapDumpTrace: Boolean by lazy(isHeapDumpTrace)
 
   companion object {
     /** Returns the info of [file], read lazily through [CpuCaptureParserUtil] and [PerfettoHeapDumpDetector]. */
@@ -44,7 +44,7 @@ class ProfilerFileInfo(traceType: () -> TraceType?, isSingleHeapDumpTrace: () ->
     fun of(file: File) =
       ProfilerFileInfo(
         { CpuCaptureParserUtil.getFileTraceType(file, TraceType.UNSPECIFIED) },
-        { PerfettoHeapDumpDetector.isSingleHeapDumpTrace(file) },
+        { PerfettoHeapDumpDetector.isHeapDumpTrace(file) },
       )
   }
 }
@@ -68,7 +68,7 @@ sealed interface ProfilerFormat {
 
   /**
    * A Java heap dump in a Perfetto trace, which opens in the Heap Dump task: a `.perfetto-java-heap-dump` file by its extension alone, and
-   * a file with another Perfetto extension when it records only Java heap dumps and holds exactly one. A System Trace that also took a heap
+   * a file with another Perfetto extension when it records only Java heap dumps and holds at most one. A System Trace that also took a heap
    * dump stays a System Trace.
    */
   object PerfettoHeapDump : ProfilerFormat {
@@ -81,7 +81,7 @@ sealed interface ProfilerFormat {
     override fun matches(extension: String?, info: ProfilerFileInfo) =
       when (extension?.lowercase()) {
         DEFAULT_EXTENSION -> true
-        in PERFETTO_EXTENSIONS -> info.isSingleHeapDumpTrace
+        in PERFETTO_EXTENSIONS -> info.isHeapDumpTrace
         else -> false
       }
   }
@@ -123,7 +123,7 @@ sealed interface ProfilerFormat {
     override fun matches(extension: String?, info: ProfilerFileInfo): Boolean {
       val ext = extension?.lowercase()
       if (ext in PERFETTO_EXTENSIONS) {
-        return !info.isSingleHeapDumpTrace
+        return !info.isHeapDumpTrace
       }
       return ext in extensions && (info.traceType == TraceType.PERFETTO || info.traceType == TraceType.ATRACE)
     }

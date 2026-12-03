@@ -94,28 +94,37 @@ object PerfettoHeapDumpDetector {
    */
   private val HEAP_DUMP_METADATA_DATA_SOURCES = setOf("android.packages_list")
 
-  /** Returns true if [file] is a Perfetto trace that records only Java heap dumps and holds exactly one. */
-  @JvmStatic fun isSingleHeapDumpTrace(file: File): Boolean = countHeapDumps(file) == 1
+  /** Value stored in [recentCounts] when a file is not a Perfetto trace that records only Java heap dumps. */
+  private const val NOT_A_HEAP_DUMP_TRACE = -1
 
   /**
-   * Returns the number of Java heap dumps in [file], counting up to 2, or 0 if it isn't a Perfetto trace that records only Java heap dumps.
+   * Returns true if [file] is a Perfetto trace that records only Java heap dumps and holds at most one — including an empty one from a
+   * failed capture, so it routes to the Heap Dump task rather than opening as an empty System Trace.
+   */
+  @JvmStatic fun isHeapDumpTrace(file: File): Boolean = countHeapDumps(file) in 0..1
+
+  /**
+   * Returns the number of Java heap dumps in [file], counting up to 2, or null if it isn't a Perfetto trace that records only Java heap
+   * dumps.
    */
   @VisibleForTesting
-  internal fun countHeapDumps(file: File): Int =
+  internal fun countHeapDumps(file: File): Int? =
     // Callers that ask about the same file at the same time share one scan.
-    recentCounts.get(FileVersion(file.absolutePath, file.length(), file.lastModified())) {
-      try {
-        // FileInputStream skips past the end of a file without error, so a cut in bytes that are skipped isn't noticed.
-        file.inputStream().use { countHeapDumps(CodedInputStream.newInstance(it)) }
-      } catch (e: IOException) {
-        LOGGER.info("Unable to read ${file.name} as a Perfetto trace: $e")
-        0
+    recentCounts
+      .get(FileVersion(file.absolutePath, file.length(), file.lastModified())) {
+        try {
+          // FileInputStream skips past the end of a file without error, so a cut in bytes that are skipped isn't noticed.
+          file.inputStream().use { countHeapDumps(CodedInputStream.newInstance(it)) }
+        } catch (e: IOException) {
+          LOGGER.info("Unable to read ${file.name} as a Perfetto trace: $e")
+          NOT_A_HEAP_DUMP_TRACE
+        }
       }
-    }
+      .takeIf { it != NOT_A_HEAP_DUMP_TRACE }
 
   private fun countHeapDumps(trace: CodedInputStream): Int {
     val scan = Scan()
-    return if (addHeapDumps(trace, scan, inBatch = false)) scan.heapDumps.size else 0
+    return if (addHeapDumps(trace, scan, inBatch = false) && scan.recordsOnlyHeapDumps) scan.heapDumps.size else NOT_A_HEAP_DUMP_TRACE
   }
 
   /** What the packets of a trace read so far show. */
@@ -133,7 +142,8 @@ object PerfettoHeapDumpDetector {
   /**
    * Adds the heap dumps in the packets of [trace], a whole trace or the content of a compressed batch if [inBatch], to [scan], until it
    * holds 2. Returns false if the trace doesn't record only Java heap dumps: it isn't a Perfetto trace, its config records anything else,
-   * its first packets hold no config, or it is compressed with zstd.
+   * more than [MAX_PACKETS_BEFORE_CONFIG] packets precede a config, or it is compressed with zstd. Callers must still check
+   * [Scan.recordsOnlyHeapDumps] to reject streams that end before any config is seen.
    */
   private fun addHeapDumps(trace: CodedInputStream, scan: Scan, inBatch: Boolean): Boolean {
     while (scan.heapDumps.size < 2) {

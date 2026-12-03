@@ -75,7 +75,7 @@ public class CpuProfiler implements StudioProfiler {
   /**
    * Registers handlers for importing *.trace files and Perfetto traces. Each creates a
    * {@link Common.SessionMetaData.SessionType#CPU_CAPTURE} {@link Common.Session} and selects it, except that a Perfetto trace that records
-   * only Java heap dumps and holds exactly one is imported as a heap dump. A Perfetto trace is imported once it has been checked off the UI
+   * only Java heap dumps and holds at most one is imported as a heap dump. A Perfetto trace is imported once it has been checked off the UI
    * thread.
    */
   private void registerTraceImportHandler() {

@@ -30,7 +30,7 @@ private val TRACE_TYPE_KEY = Key.create<TraceType>("profilers.unified.trace.type
  * when a format asks for it.
  */
 fun getLazyFileInfo(file: VirtualFile): ProfilerFileInfo =
-  ProfilerFileInfo({ getTraceType(file) }, { toLocalFile(file)?.let(PerfettoHeapDumpDetector::isSingleHeapDumpTrace) ?: false })
+  ProfilerFileInfo({ getTraceType(file) }, { toLocalFile(file)?.let(PerfettoHeapDumpDetector::isHeapDumpTrace) ?: false })
 
 private fun getTraceType(file: VirtualFile): TraceType {
   file.getUserData(TRACE_TYPE_KEY)?.let {
