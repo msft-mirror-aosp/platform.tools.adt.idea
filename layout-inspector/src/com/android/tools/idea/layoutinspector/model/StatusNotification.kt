@@ -24,7 +24,19 @@ class StatusNotification(
   val message: String,
   val sticky: Boolean,
   val actions: List<StatusNotificationAction>,
-)
+) {
+  /**
+   * Returns true if [other] would be displayed identically to this notification.
+   *
+   * The [id] and the [sticky] flag are not displayed and are not compared. Actions are compared by identity since
+   * [StatusNotificationAction] holds a lambda.
+   */
+  fun isDisplayedSameAs(other: StatusNotification): Boolean =
+    status == other.status &&
+      message == other.message &&
+      actions.size == other.actions.size &&
+      actions.indices.all { actions[it] === other.actions[it] }
+}
 
 /** A notification action with a name. */
 class StatusNotificationAction(val name: String, val invoke: (StatusNotification) -> Unit)
