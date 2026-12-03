@@ -19,6 +19,8 @@ import com.android.emulation.control.incubating.Call
 import com.android.emulation.control.incubating.Call.CallState
 import com.android.emulation.control.incubating.SmsMessage
 import com.android.sdklib.deviceprovisioner.DeviceType
+import com.android.tools.idea.io.grpc.Status
+import com.android.tools.idea.io.grpc.StatusRuntimeException
 import com.android.tools.idea.streaming.StreamingBundle.message
 import com.android.tools.idea.streaming.core.EdtAnyModality
 import com.android.tools.idea.streaming.emulator.EmulatorController
@@ -59,7 +61,9 @@ internal class PhoneDialog(emulator: EmulatorController) :
   AbstractExtendedControlsDialog(emulator, message("phone.dialog.title", emulator.emulatorId.avdName)) {
 
   private var activeCall: Call = Call.getDefaultInstance()
+  private var callGeneration: Int = 0
   private var callsInitialized: Boolean = false
+  private var callOperationInProgress: Boolean = false
   private val numberComboBoxModel = DefaultComboBoxModel(getInitialPhoneNumbers())
 
   private lateinit var numberComboBox: Cell<ComboBox<String>>
@@ -82,6 +86,7 @@ internal class PhoneDialog(emulator: EmulatorController) :
           callsInitialized = true
           if (activeCall.state == CallState.CALL_STATE_UNSPECIFIED && activeCalls.callsCount > 0) {
             activeCall = activeCalls.getCalls(0)
+            callGeneration++
           }
           updateUiFromState()
         }
@@ -95,10 +100,13 @@ internal class PhoneDialog(emulator: EmulatorController) :
 
       try {
         emulator.receivePhoneEvents().collect { event ->
-          if (event.hasActive() && event.active.callsCount == 0) {
+          if (event.hasActive()) {
             withContext(Dispatchers.EdtAnyModality) {
-              if (activeCall.state != CallState.CALL_STATE_UNSPECIFIED) {
-                endCall()
+              if (activeCall.state != CallState.CALL_STATE_UNSPECIFIED && event.active.callsList.none { it.number == activeCall.number }) {
+                activeCall = Call.getDefaultInstance()
+                callGeneration++
+                clearError()
+                updateUiFromState()
               }
             }
           }
@@ -222,6 +230,7 @@ internal class PhoneDialog(emulator: EmulatorController) :
   }
 
   private fun startOrEndCall() {
+    if (callOperationInProgress) return
     clearError()
     if (activeCall.state == CallState.CALL_STATE_UNSPECIFIED) {
       val rawNumber = currentPhoneNumberText.trim()
@@ -232,9 +241,8 @@ internal class PhoneDialog(emulator: EmulatorController) :
       recordRecentNumber(rawNumber)
       val cleanNumber = cleanPhoneNumber(rawNumber)
       val call = Call.newBuilder().setNumber(cleanNumber).build()
-      launchGrpcCall({ it.createCall(call) }) { createdCall ->
+      launchCallOperation({ it.createCall(call) }) { createdCall ->
         activeCall = createdCall.toBuilder().setNumber(cleanNumber).setState(CallState.CALL_STATE_ACTIVE).build()
-        updateUiFromState()
       }
     } else {
       endCall()
@@ -243,13 +251,20 @@ internal class PhoneDialog(emulator: EmulatorController) :
 
   private fun endCall() {
     val callToEnd = activeCall
-    launchGrpcCall({ it.deleteCall(callToEnd) }) {
+    launchCallOperation({
+      try {
+        it.deleteCall(callToEnd)
+      } catch (e: StatusRuntimeException) {
+        // The call may have already been ended on the device before the PhoneEvent arrived.
+        if (e.status.code != Status.Code.NOT_FOUND) throw e
+      }
+    }) {
       activeCall = Call.getDefaultInstance()
-      updateUiFromState()
     }
   }
 
   private fun toggleHoldCall() {
+    if (callOperationInProgress) return
     clearError()
     val newState =
       when (activeCall.state) {
@@ -258,9 +273,35 @@ internal class PhoneDialog(emulator: EmulatorController) :
         else -> return
       }
     val updatedRequest = activeCall.toBuilder().setState(newState).build()
-    launchGrpcCall({ it.updateCall(updatedRequest) }) {
-      activeCall = updatedRequest
-      updateUiFromState()
+    launchCallOperation({
+      try {
+        it.updateCall(updatedRequest)
+        updatedRequest
+      } catch (e: StatusRuntimeException) {
+        // The call may have already been ended on the device before the PhoneEvent arrived.
+        if (e.status.code != Status.Code.NOT_FOUND) throw e
+        Call.getDefaultInstance()
+      }
+    }) { resultingCall ->
+      activeCall = resultingCall
+    }
+  }
+
+  private fun <T> launchCallOperation(action: suspend (EmulatorController) -> T, onSuccess: (T) -> Unit) {
+    if (callOperationInProgress) return
+    val generation = ++callGeneration
+    callOperationInProgress = true
+    updateUiFromState()
+    launchGrpcCall(
+      action,
+      onFinally = {
+        callOperationInProgress = false
+        updateUiFromState()
+      },
+    ) { result ->
+      if (callGeneration == generation) {
+        onSuccess(result)
+      }
     }
   }
 
@@ -309,15 +350,17 @@ internal class PhoneDialog(emulator: EmulatorController) :
   private fun updateUiFromState() {
     val state = activeCall.state
     val isNumberValid = isValidPhoneNumber(currentPhoneNumberText.trim())
+    val callControlsEnabled = callsInitialized && !callOperationInProgress
     if (::numberComboBox.isInitialized) {
       val numberComponent = numberComboBox.component
-      numberComponent.isEnabled = callsInitialized && state == CallState.CALL_STATE_UNSPECIFIED
+      numberComponent.isEnabled = callControlsEnabled && state == CallState.CALL_STATE_UNSPECIFIED
       if (state != CallState.CALL_STATE_UNSPECIFIED && activeCall.number.isNotEmpty() && currentPhoneNumberText.isEmpty()) {
         numberComponent.selectedItem = activeCall.number
       }
     }
     if (::holdCallButton.isInitialized) {
-      holdCallButton.component.isEnabled = callsInitialized && (state == CallState.CALL_STATE_ACTIVE || state == CallState.CALL_STATE_HELD)
+      holdCallButton.component.isEnabled =
+        callControlsEnabled && (state == CallState.CALL_STATE_ACTIVE || state == CallState.CALL_STATE_HELD)
       holdCallButton.component.text =
         if (state == CallState.CALL_STATE_HELD) {
           message("phone.dialog.button.resume.call")
@@ -326,7 +369,7 @@ internal class PhoneDialog(emulator: EmulatorController) :
         }
     }
     if (::callButton.isInitialized) {
-      callButton.component.isEnabled = callsInitialized && (state != CallState.CALL_STATE_UNSPECIFIED || isNumberValid)
+      callButton.component.isEnabled = callControlsEnabled && (state != CallState.CALL_STATE_UNSPECIFIED || isNumberValid)
       callButton.component.text =
         if (state == CallState.CALL_STATE_UNSPECIFIED) {
           message("phone.dialog.button.call.device")

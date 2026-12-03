@@ -154,19 +154,32 @@ internal abstract class AbstractExtendedControlsDialog(
 
   /**
    * Launches a coroutine that executes [action] and invokes [onSuccess] on the EDT with the result. If [action] throws a non-cancellation
-   * exception, its message is displayed using [showError].
+   * exception, its message is displayed using [showError]. [onFinally], if provided, is invoked on the EDT after [onSuccess] or [showError]
+   * when the call finishes without cancellation.
    */
-  protected fun <T> launchGrpcCall(action: suspend (EmulatorController) -> T, onSuccess: (T) -> Unit = {}) {
+  protected fun <T> launchGrpcCall(
+    action: suspend (EmulatorController) -> T,
+    onFinally: () -> Unit = {},
+    onSuccess: (T) -> Unit = {},
+  ) {
     coroutineScope.launch {
       try {
         val result = emulator.callWithRetry(action)
         withContext(Dispatchers.EdtAnyModality) {
-          onSuccess(result)
+          try {
+            onSuccess(result)
+          } finally {
+            onFinally()
+          }
         }
       } catch (e: Exception) {
         e.throwIfCancellation()
         withContext(Dispatchers.EdtAnyModality) {
-          showError(e)
+          try {
+            showError(e)
+          } finally {
+            onFinally()
+          }
         }
       }
     }

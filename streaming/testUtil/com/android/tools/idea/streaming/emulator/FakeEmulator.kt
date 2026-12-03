@@ -237,7 +237,10 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   var batteryStatus: BatteryState = BatteryState.newBuilder().setChargeLevel(100).setStatus(BatteryState.BatteryStatus.NOT_CHARGING).build()
   @Volatile var gpsLocation: GpsState = GpsState.newBuilder().setSignalEnabled(true).build()
   @Volatile var cellInfo: CellInfo = CellInfo.getDefaultInstance()
-  @Volatile var activeCalls: List<Call> = emptyList()
+  @Volatile
+  var activeCalls: List<Call> = emptyList()
+    private set
+
   @Volatile var receivedSms: List<ModemSmsMessage> = emptyList()
   @Volatile var fingerprint: Fingerprint = Fingerprint.getDefaultInstance()
   @Volatile
@@ -1525,6 +1528,10 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
 
     override fun deleteCall(request: Call, responseObserver: StreamObserver<Empty>) {
       executor.execute {
+        if (activeCalls.none { it.number == request.number }) {
+          responseObserver.onError(StatusRuntimeException(Status.NOT_FOUND.withDescription("Unable to find call ${request.number}")))
+          return@execute
+        }
         activeCalls = activeCalls.filter { it.number != request.number }
         sendEmptyResponse(responseObserver)
         notifyActiveCallsChanged()
@@ -1559,6 +1566,11 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
         .setActive(ActiveCalls.newBuilder().addAllCalls(activeCalls))
         .build()
     observer.sendStreamingResponse(event)
+  }
+
+  /** Sets the list of active calls without sending a phone event notification. */
+  fun setActiveCalls(calls: List<Call>) {
+    executor.submit { activeCalls = calls }.get()
   }
 
   /** Simulates the device hanging up all active calls. */

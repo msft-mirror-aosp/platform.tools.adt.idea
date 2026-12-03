@@ -114,7 +114,7 @@ class PhoneDialogTest {
 
   @Test
   fun testInitialStateWithExistingActiveCall() {
-    fakeEmulator.activeCalls =
+    fakeEmulator.setActiveCalls(
       listOf(
         Call.newBuilder()
           .setNumber("6505559999")
@@ -122,6 +122,7 @@ class PhoneDialogTest {
           .setState(Call.CallState.CALL_STATE_HELD)
           .build()
       )
+    )
 
     val dialog = PhoneDialog(emulatorController).show()
     val rootPane = dialog.rootPane
@@ -213,6 +214,131 @@ class PhoneDialogTest {
     waitForCondition(5.seconds) {
       numberBox.isEnabled && !holdCallButton.isEnabled && callButton.text == "Call Device"
     }
+    assertThat(fakeEmulator.grpcCallLog.none { it.methodName == ModemGrpc.getDeleteCallMethod().fullMethodName }).isTrue()
+    assertThat(hasValidationError(ui, "Unable to find call")).isFalse()
+
+    ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
+    assertThat(dialog.isShowing).isFalse()
+  }
+
+  @Test
+  fun testEndCallWhenAlreadyEndedOnDevice() {
+    val dialog = PhoneDialog(emulatorController).show()
+    val rootPane = dialog.rootPane
+    val ui = FakeUi(rootPane)
+
+    val numberBox = ui.getComponent<ComboBox<*>> { it.name == "numberComboBox" }
+    val holdCallButton = ui.getComponent<JButton> { it.name == "holdCallButton" }
+    val callButton = ui.getComponent<JButton> { it.name == "callButton" }
+
+    waitForCondition(5.seconds) { callButton.isEnabled }
+    ui.clickOn(callButton)
+
+    waitForCondition(5.seconds) {
+      fakeEmulator.activeCalls.size == 1 && callButton.text == "End Call" && holdCallButton.isEnabled
+    }
+
+    // Simulate the call ending on the device before the PhoneEvent arrives.
+    fakeEmulator.setActiveCalls(emptyList())
+    ui.clickOn(callButton)
+
+    waitForCondition(5.seconds) {
+      numberBox.isEnabled && !holdCallButton.isEnabled && callButton.text == "Call Device"
+    }
+    assertThat(fakeEmulator.grpcCallLog.any { it.methodName == ModemGrpc.getDeleteCallMethod().fullMethodName }).isTrue()
+    assertThat(hasValidationError(ui, "Unable to find call")).isFalse()
+
+    ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
+    assertThat(dialog.isShowing).isFalse()
+  }
+
+  @Test
+  fun testHoldCallWhenAlreadyEndedOnDevice() {
+    val dialog = PhoneDialog(emulatorController).show()
+    val rootPane = dialog.rootPane
+    val ui = FakeUi(rootPane)
+
+    val numberBox = ui.getComponent<ComboBox<*>> { it.name == "numberComboBox" }
+    val holdCallButton = ui.getComponent<JButton> { it.name == "holdCallButton" }
+    val callButton = ui.getComponent<JButton> { it.name == "callButton" }
+
+    waitForCondition(5.seconds) { callButton.isEnabled }
+    ui.clickOn(callButton)
+
+    waitForCondition(5.seconds) {
+      fakeEmulator.activeCalls.size == 1 && callButton.text == "End Call" && holdCallButton.isEnabled
+    }
+
+    // Simulate the call ending on the device before the PhoneEvent arrives.
+    fakeEmulator.setActiveCalls(emptyList())
+    ui.clickOn(holdCallButton)
+
+    waitForCondition(5.seconds) {
+      numberBox.isEnabled && !holdCallButton.isEnabled && callButton.text == "Call Device"
+    }
+    assertThat(fakeEmulator.grpcCallLog.any { it.methodName == ModemGrpc.getUpdateCallMethod().fullMethodName }).isTrue()
+    assertThat(hasValidationError(ui, "Unable to find call")).isFalse()
+
+    ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
+    assertThat(dialog.isShowing).isFalse()
+  }
+
+  @Test
+  fun testDeleteCallInternalErrorShowsError() {
+    val dialog = PhoneDialog(emulatorController).show()
+    val rootPane = dialog.rootPane
+    val ui = FakeUi(rootPane)
+
+    val numberBox = ui.getComponent<ComboBox<*>> { it.name == "numberComboBox" }
+    val holdCallButton = ui.getComponent<JButton> { it.name == "holdCallButton" }
+    val callButton = ui.getComponent<JButton> { it.name == "callButton" }
+
+    waitForCondition(5.seconds) { callButton.isEnabled }
+    ui.clickOn(callButton)
+
+    waitForCondition(5.seconds) {
+      fakeEmulator.activeCalls.size == 1 && callButton.text == "End Call" && holdCallButton.isEnabled
+    }
+
+    fakeEmulator.failGrpcCall(ModemGrpc.getDeleteCallMethod(), Status.INTERNAL.withDescription("deleteCall failed"))
+    ui.clickOn(callButton)
+
+    waitForCondition(5.seconds) { hasValidationError(ui, "deleteCall failed") }
+    assertThat(numberBox.isEnabled).isFalse()
+    assertThat(holdCallButton.isEnabled).isTrue()
+    assertThat(callButton.isEnabled).isTrue()
+    assertThat(callButton.text).isEqualTo("End Call")
+
+    ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
+    assertThat(dialog.isShowing).isFalse()
+  }
+
+  @Test
+  fun testCallControlsDisabledWhileCreateCallInFlight() {
+    val dialog = PhoneDialog(emulatorController).show()
+    val rootPane = dialog.rootPane
+    val ui = FakeUi(rootPane)
+
+    val numberBox = ui.getComponent<ComboBox<*>> { it.name == "numberComboBox" }
+    val holdCallButton = ui.getComponent<JButton> { it.name == "holdCallButton" }
+    val callButton = ui.getComponent<JButton> { it.name == "callButton" }
+
+    waitForCondition(5.seconds) { callButton.isEnabled }
+    fakeEmulator.pauseGrpc()
+    ui.clickOn(callButton)
+
+    assertThat(numberBox.isEnabled).isFalse()
+    assertThat(holdCallButton.isEnabled).isFalse()
+    assertThat(callButton.isEnabled).isFalse()
+
+    // Clicking again while createCall is in flight does not issue a duplicate RPC.
+    ui.clickOn(callButton)
+
+    fakeEmulator.resumeGrpc()
+    waitForCondition(5.seconds) {
+      fakeEmulator.activeCalls.size == 1 && callButton.isEnabled && callButton.text == "End Call" && holdCallButton.isEnabled
+    }
+    assertThat(fakeEmulator.grpcCallLog.count { it.methodName == ModemGrpc.getCreateCallMethod().fullMethodName }).isEqualTo(1)
 
     ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
     assertThat(dialog.isShowing).isFalse()
