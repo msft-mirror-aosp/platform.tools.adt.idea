@@ -18,7 +18,6 @@ package com.android.tools.idea.streaming.emulator.dialogs
 import com.android.tools.idea.io.grpc.StatusException
 import com.android.tools.idea.io.grpc.StatusRuntimeException
 import com.android.tools.idea.streaming.core.EdtAnyModality
-import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.tools.idea.streaming.emulator.dialogs.SensorSessionAccumulator.Companion.formatDuration
 import com.android.tools.idea.streaming.emulator.dialogs.SensorSessionAccumulator.SensorRecordStore.Companion.mergeRecordIntoAggregate
 import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SensorRecord
@@ -204,8 +203,6 @@ internal class SensorSessionPlayer(
           showAsyncError(e.message)
         } catch (e: StatusRuntimeException) {
           showAsyncError(e.message)
-        } catch (e: EmulatorController.RetryException) {
-          showAsyncError(e.message)
         }
       }
     }
@@ -327,8 +324,6 @@ internal class SensorSessionPlayer(
         } catch (e: StatusException) {
           finishPlaybackWithError(job, e.message)
         } catch (e: StatusRuntimeException) {
-          finishPlaybackWithError(job, e.message)
-        } catch (e: EmulatorController.RetryException) {
           finishPlaybackWithError(job, e.message)
         } finally {
           withContext(NonCancellable + Dispatchers.EdtAnyModality) {

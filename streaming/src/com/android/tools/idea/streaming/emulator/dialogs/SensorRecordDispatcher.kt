@@ -26,6 +26,7 @@ import com.android.emulator.control.ParameterValue
 import com.android.emulator.control.SensorValue
 import com.android.emulator.control.SensorValue.SensorType
 import com.android.tools.idea.streaming.emulator.EmulatorController
+import com.android.tools.idea.streaming.emulator.dialogs.AbstractExtendedControlsDialog.Companion.callWithRetry
 import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SensorRecord
 import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SensorRecord.PositionProto
 import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SensorRecord.PositionProto.PositionProvider
@@ -94,22 +95,22 @@ internal suspend fun sendSensorRecordToEmulator(emulator: EmulatorController, re
   if (totalCalls == 0) return
   if (totalCalls == 1) {
     when {
-      carEvents.isNotEmpty() -> emulator.sendCarEvent(carEvents[0])
-      gpsState != null -> emulator.setGps(gpsState)
-      else -> emulator.setSensor(sensorValues[0])
+      carEvents.isNotEmpty() -> emulator.callWithRetry { sendCarEvent(carEvents[0]) }
+      gpsState != null -> emulator.callWithRetry { setGps(gpsState) }
+      else -> emulator.callWithRetry { setSensor(sensorValues[0]) }
     }
     return
   }
 
   coroutineScope {
     for (carEvent in carEvents) {
-      launch { emulator.sendCarEvent(carEvent) }
+      launch { emulator.callWithRetry { sendCarEvent(carEvent) } }
     }
     if (gpsState != null) {
-      launch { emulator.setGps(gpsState) }
+      launch { emulator.callWithRetry { setGps(gpsState) } }
     }
     for (sensorValue in sensorValues) {
-      launch { emulator.setSensor(sensorValue) }
+      launch { emulator.callWithRetry { setSensor(sensorValue) } }
     }
   }
 }
