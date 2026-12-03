@@ -15,21 +15,38 @@
  */
 package com.android.tools.idea.compose.meshgradient
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule
 import com.android.tools.idea.compose.meshgradient.components.AddColorButton
 import com.android.tools.idea.compose.meshgradient.components.colorSwatchDescription
 import com.android.tools.idea.compose.preview.message
-import com.intellij.testFramework.ApplicationRule
+import com.android.tools.idea.testing.AndroidProjectRule
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,9 +59,10 @@ import org.junit.runners.JUnit4
 @OptIn(ExperimentalTestApi::class)
 @RunWith(JUnit4::class)
 class ColorPaletteTest {
+  private val projectRule = AndroidProjectRule.inMemory()
   private val composeTestRule = StudioComposeTestRule.createStudioComposeTestRule()
 
-  @get:Rule val ruleChain: RuleChain = RuleChain.outerRule(ApplicationRule()).around(composeTestRule)
+  @get:Rule val ruleChain: RuleChain = RuleChain.outerRule(projectRule).around(composeTestRule)
 
   private fun setPalette(state: GradientEditorState) {
     composeTestRule.setContent { ColorPalette(state) }
@@ -150,5 +168,121 @@ class ColorPaletteTest {
     button.performSemanticsAction(SemanticsActions.OnClick)
     composeTestRule.waitForIdle()
     button.assertIsFocused()
+  }
+
+  private fun assertBottomFocusOutlineVisible(
+    node: SemanticsNodeInteraction,
+    outlineWidthPx: Float,
+    focusManager: FocusManager,
+    outwardOutlinePx: Float = outlineWidthPx,
+  ): Rect {
+    assertTrue("Expected positive outlineWidthPx, got $outlineWidthPx", outlineWidthPx >= 1f)
+    composeTestRule.waitForIdle()
+
+    node.performSemanticsAction(SemanticsActions.RequestFocus)
+    composeTestRule.waitForIdle()
+    node.assertIsFocused()
+
+    val focused = composeTestRule.onRoot().captureToImage().toPixelMap()
+    val bounds = node.fetchSemanticsNode().boundsInRoot
+
+    composeTestRule.runOnUiThread { focusManager.clearFocus() }
+    composeTestRule.waitForIdle()
+    node.assertIsNotFocused()
+    assertEquals(
+      "Clearing focus should not change scroll offset before capturing unfocused baseline",
+      bounds,
+      node.fetchSemanticsNode().boundsInRoot,
+    )
+    val unfocused = composeTestRule.onRoot().captureToImage().toPixelMap()
+
+    val xStart = bounds.left.roundToInt().coerceIn(0, focused.width - 1)
+    val xEnd = bounds.right.roundToInt().coerceIn(0, focused.width - 1)
+    val yStart = ceil(bounds.bottom.toDouble()).toInt()
+    val outlineOuterBottom = ceil((bounds.bottom + outwardOutlinePx).toDouble()).toInt()
+    assertTrue(
+      "Expected full outward focus outline (${bounds.bottom} + $outwardOutlinePx = $outlineOuterBottom) to fit within image height ${focused.height}",
+      outlineOuterBottom <= focused.height,
+    )
+    val yEnd = (outlineOuterBottom - 1).coerceAtLeast(yStart)
+    assertTrue(
+      "Expected non-empty outward focus outline band strictly below bounds.bottom (${bounds.bottom}) within image height ${focused.height}",
+      yStart <= yEnd,
+    )
+
+    var outerEdgeChangedPixels = 0
+    for (x in xStart..xEnd) {
+      if (unfocused[x, yEnd] != focused[x, yEnd]) {
+        outerEdgeChangedPixels++
+      }
+    }
+    assertTrue(
+      "Expected visible outward focus outline pixels at the outer edge row y=$yEnd below bounds.bottom (${bounds.bottom}) in x=$xStart..$xEnd",
+      outerEdgeChangedPixels > 0,
+    )
+    return bounds
+  }
+
+  @Test
+  fun bottomControlFocusOutlineNotClippedInConstrainedStandardGradientEditorScreen() {
+    val state = GradientEditorState().apply { currentType = GradientType.RADIAL }
+    var outlineWidthPx = 0f
+    lateinit var focusManager: FocusManager
+    composeTestRule.setContent {
+      outlineWidthPx = with(LocalDensity.current) { JewelTheme.globalMetrics.outlineWidth.toPx() }
+      focusManager = LocalFocusManager.current
+      Box(modifier = Modifier.size(320.dp, 340.dp)) {
+        StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+
+    val scrollBounds = composeTestRule.onAllNodes(hasScrollAction()).onFirst().fetchSemanticsNode().boundsInRoot
+    val tileModeControl = composeTestRule.onNodeWithContentDescription(message("gradient.editor.brush.tile.mode"))
+    val initialBottom = tileModeControl.fetchSemanticsNode().let { it.positionInRoot.y + it.size.height }
+    assertTrue(
+      "Expected bottom control ($initialBottom) to start below the constrained scroll viewport (${scrollBounds.bottom}) before focus auto-scrolling",
+      initialBottom > scrollBounds.bottom,
+    )
+
+    // Jewel's ListComboBox draws its focus outline straddling its border (outlineWidth / 2 outside bounds.bottom).
+    val focusedBounds =
+      assertBottomFocusOutlineVisible(
+        tileModeControl,
+        outlineWidthPx,
+        focusManager,
+        outwardOutlinePx = outlineWidthPx / 2f,
+      )
+    assertTrue(
+      "Expected BringIntoViewSpec to keep bottom focus outline (${focusedBounds.bottom} + $outlineWidthPx) within scroll viewport bottom (${scrollBounds.bottom})",
+      focusedBounds.bottom + outlineWidthPx <= scrollBounds.bottom + 0.5f,
+    )
+  }
+
+  @Test
+  fun bottomPaletteAddButtonFocusOutlineNotClippedInConstrainedMeshGradientEditorScreen() {
+    val state = GradientEditorState()
+    var outlineWidthPx = 0f
+    lateinit var focusManager: FocusManager
+    composeTestRule.setContent {
+      outlineWidthPx = with(LocalDensity.current) { JewelTheme.globalMetrics.outlineWidth.toPx() }
+      focusManager = LocalFocusManager.current
+      Box(modifier = Modifier.size(320.dp, 340.dp)) {
+        MeshGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+
+    val scrollBounds = composeTestRule.onAllNodes(hasScrollAction()).onFirst().fetchSemanticsNode().boundsInRoot
+    val addButton = composeTestRule.onNodeWithContentDescription(message("gradient.editor.palette.add"))
+    val initialAddButtonBottom = addButton.fetchSemanticsNode().let { it.positionInRoot.y + it.size.height }
+    assertTrue(
+      "Expected addButton ($initialAddButtonBottom) to start below the constrained scroll viewport (${scrollBounds.bottom}) before focus auto-scrolling",
+      initialAddButtonBottom > scrollBounds.bottom,
+    )
+
+    val focusedBounds = assertBottomFocusOutlineVisible(addButton, outlineWidthPx, focusManager)
+    assertTrue(
+      "Expected BringIntoViewSpec to keep bottom focus outline (${focusedBounds.bottom} + $outlineWidthPx) within scroll viewport bottom (${scrollBounds.bottom})",
+      focusedBounds.bottom + outlineWidthPx <= scrollBounds.bottom + 0.5f,
+    )
   }
 }

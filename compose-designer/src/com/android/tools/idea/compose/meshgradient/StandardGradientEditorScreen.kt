@@ -15,7 +15,9 @@
  */
 package com.android.tools.idea.compose.meshgradient
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -73,44 +76,47 @@ private val FIELD_WIDTH = 100.dp
 private val FRACTION_FIELD_WIDTH = 72.dp
 private val PALETTE_MAX_WIDTH = 220.dp
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun StandardGradientEditorScreen(project: Project, state: GradientEditorState, isEditingExisting: Boolean = false) {
   val scrollState = rememberScrollState()
+  val outlineWidth = JewelTheme.globalMetrics.outlineWidth
+  val bringIntoViewSpec = rememberFocusOutlineBringIntoViewSpec(outlineWidth)
 
   Column(
     modifier = Modifier.fillMaxSize().background(JewelTheme.globalColors.panelBackground).padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Column(
-      modifier =
-        if (isEditingExisting) {
-          Modifier.fillMaxWidth().weight(1f).verticalScroll(scrollState)
-        } else {
-          Modifier.fillMaxWidth().verticalScroll(scrollState)
-        },
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      if (isEditingExisting && state.hasDynamicOrUnresolvedValues) {
-        DynamicValuesWarningBanner(message("gradient.editor.brush.dynamic.values.warning"))
-      }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
+      Column(
+        modifier =
+          (if (isEditingExisting) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth())
+            .verticalScroll(scrollState)
+            .padding(bottom = outlineWidth),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        if (isEditingExisting && state.hasDynamicOrUnresolvedValues) {
+          DynamicValuesWarningBanner(message("gradient.editor.brush.dynamic.values.warning"))
+        }
 
-      // 1. Preview Canvas
-      Box(modifier = Modifier.fillMaxWidth().height(220.dp)) { StandardGradientCanvas(state) }
-      PreviewSizeControl(state)
+        // 1. Preview Canvas
+        Box(modifier = Modifier.fillMaxWidth().height(220.dp)) { StandardGradientCanvas(state) }
+        PreviewSizeControl(state)
 
-      Divider(orientation = Orientation.Horizontal)
+        Divider(orientation = Orientation.Horizontal)
 
-      // 2. Colors List
-      ColorStopsSection(state)
+        // 2. Colors List
+        ColorStopsSection(state)
 
-      Divider(orientation = Orientation.Horizontal)
+        Divider(orientation = Orientation.Horizontal)
 
-      // 3. Specific Parameters
-      when (state.currentType) {
-        GradientType.LINEAR -> LinearControls(state)
-        GradientType.RADIAL -> RadialControls(state)
-        GradientType.SWEEP -> SweepControls(state)
-        else -> {}
+        // 3. Specific Parameters
+        when (state.currentType) {
+          GradientType.LINEAR -> LinearControls(state)
+          GradientType.RADIAL -> RadialControls(state)
+          GradientType.SWEEP -> SweepControls(state)
+          else -> {}
+        }
       }
     }
 

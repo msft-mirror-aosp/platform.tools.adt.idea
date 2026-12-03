@@ -21,6 +21,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +43,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.getValue
@@ -75,6 +78,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -105,6 +109,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import java.awt.datatransfer.StringSelection
 import javax.swing.ScrollPaneConstants
+import kotlin.math.ceil
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -357,9 +362,29 @@ private fun EditorEx.applyColorsScheme(scheme: EditorColorsScheme) {
   contentComponent.background = scheme.defaultBackground
 }
 
+/**
+ * Returns a [BringIntoViewSpec] that expands child bring-into-view bounds by [outlineWidth] on each side so keyboard focus auto-scrolling
+ * keeps Jewel's outward focus ring inside the scroll viewport.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun rememberFocusOutlineBringIntoViewSpec(outlineWidth: Dp): BringIntoViewSpec {
+  val delegate = LocalBringIntoViewSpec.current
+  val marginPx = with(LocalDensity.current) { ceil(outlineWidth.toPx()) }
+  return remember(delegate, marginPx) {
+    object : BringIntoViewSpec {
+      override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+        delegate.calculateScrollDistance(offset = offset - marginPx, size = size + 2f * marginPx, containerSize = containerSize)
+    }
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MeshGradientEditorScreen(project: Project, state: GradientEditorState, isEditingExisting: Boolean = false) {
   val scrollState = rememberScrollState()
+  val outlineWidth = JewelTheme.globalMetrics.outlineWidth
+  val bringIntoViewSpec = rememberFocusOutlineBringIntoViewSpec(outlineWidth)
   var canvasSize by remember { mutableStateOf(IntSize.Zero) }
   var selectedVertex by remember { mutableStateOf<VertexIndex?>(null) }
 
@@ -367,87 +392,87 @@ internal fun MeshGradientEditorScreen(project: Project, state: GradientEditorSta
     modifier = Modifier.fillMaxSize().background(JewelTheme.globalColors.panelBackground).padding(12.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Column(
-      modifier =
-        if (isEditingExisting) {
-          Modifier.fillMaxWidth().weight(1f).verticalScroll(scrollState)
-        } else {
-          Modifier.fillMaxWidth().verticalScroll(scrollState)
-        },
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      if (isEditingExisting && state.hasDynamicOrUnresolvedValues) {
-        DynamicValuesWarningBanner(message("gradient.editor.mesh.dynamic.values.warning"))
-      }
-
-      // 1. Canvas Preview
-      Box(modifier = Modifier.fillMaxWidth().height(220.dp).onGloballyPositioned { canvasSize = it.size }) {
-        GradientCanvas(
-          meshPoints = state.meshPoints,
-          hasBicubicColor = state.hasBicubicColor,
-          showPoints = state.showPoints,
-          constrainEdgePoints = state.constrainEdgePoints,
-          onPointDrag = { row, col, offset -> state.updateMeshPoint(row, col, offset) },
-          onPointClick = { row, col -> selectedVertex = VertexIndex(row, col) },
-        )
-
-        selectedVertex?.let { vertex ->
-          VertexColorPopup(state = state, vertex = vertex, canvasSize = canvasSize, onDismiss = { selectedVertex = null })
-        }
-      }
-
-      Divider(orientation = Orientation.Horizontal)
-
-      // 2. Grid Config
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
+    CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
+      Column(
+        modifier =
+          (if (isEditingExisting) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth())
+            .verticalScroll(scrollState)
+            .padding(bottom = outlineWidth),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        DimensionInputField(
-          value = state.rows,
-          min = MIN_MESH_DIMENSION,
-          max = MAX_MESH_DIMENSION,
-          paramName = message("gradient.editor.mesh.rows"),
-          onUpdate = {
-            selectedVertex = null
-            state.updateRows(it)
-          },
-          modifier = Modifier.width(100.dp),
-        )
-        DimensionInputField(
-          value = state.cols,
-          min = MIN_MESH_DIMENSION,
-          max = MAX_MESH_DIMENSION,
-          paramName = message("gradient.editor.mesh.cols"),
-          onUpdate = {
-            selectedVertex = null
-            state.updateCols(it)
-          },
-          modifier = Modifier.width(100.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        OutlinedButton(onClick = { state.distributeMeshPointsEvenly() }) { Text(message("gradient.editor.mesh.reset.points")) }
+        if (isEditingExisting && state.hasDynamicOrUnresolvedValues) {
+          DynamicValuesWarningBanner(message("gradient.editor.mesh.dynamic.values.warning"))
+        }
+
+        // 1. Canvas Preview
+        Box(modifier = Modifier.fillMaxWidth().height(220.dp).onGloballyPositioned { canvasSize = it.size }) {
+          GradientCanvas(
+            meshPoints = state.meshPoints,
+            hasBicubicColor = state.hasBicubicColor,
+            showPoints = state.showPoints,
+            constrainEdgePoints = state.constrainEdgePoints,
+            onPointDrag = { row, col, offset -> state.updateMeshPoint(row, col, offset) },
+            onPointClick = { row, col -> selectedVertex = VertexIndex(row, col) },
+          )
+
+          selectedVertex?.let { vertex ->
+            VertexColorPopup(state = state, vertex = vertex, canvasSize = canvasSize, onDismiss = { selectedVertex = null })
+          }
+        }
+
+        Divider(orientation = Orientation.Horizontal)
+
+        // 2. Grid Config
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          DimensionInputField(
+            value = state.rows,
+            min = MIN_MESH_DIMENSION,
+            max = MAX_MESH_DIMENSION,
+            paramName = message("gradient.editor.mesh.rows"),
+            onUpdate = {
+              selectedVertex = null
+              state.updateRows(it)
+            },
+            modifier = Modifier.width(100.dp),
+          )
+          DimensionInputField(
+            value = state.cols,
+            min = MIN_MESH_DIMENSION,
+            max = MAX_MESH_DIMENSION,
+            paramName = message("gradient.editor.mesh.cols"),
+            onUpdate = {
+              selectedVertex = null
+              state.updateCols(it)
+            },
+            modifier = Modifier.width(100.dp),
+          )
+          Spacer(Modifier.width(8.dp))
+          OutlinedButton(onClick = { state.distributeMeshPointsEvenly() }) { Text(message("gradient.editor.mesh.reset.points")) }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
+          CheckboxRow(
+            text = message("gradient.editor.mesh.show.points"),
+            checked = state.showPoints,
+            onCheckedChange = { state.showPoints = it },
+          )
+          CheckboxRow(
+            text = message("gradient.editor.mesh.constrain.edge"),
+            checked = state.constrainEdgePoints,
+            onCheckedChange = { state.constrainEdgePoints = it },
+          )
+        }
+
+        Divider(orientation = Orientation.Horizontal)
+
+        // 3. Color Palette
+        Text(message("gradient.editor.palette.title"), style = JewelTheme.typography.h4TextStyle, fontWeight = FontWeight.SemiBold)
+        ColorPalette(state)
       }
-
-      Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
-        CheckboxRow(
-          text = message("gradient.editor.mesh.show.points"),
-          checked = state.showPoints,
-          onCheckedChange = { state.showPoints = it },
-        )
-        CheckboxRow(
-          text = message("gradient.editor.mesh.constrain.edge"),
-          checked = state.constrainEdgePoints,
-          onCheckedChange = { state.constrainEdgePoints = it },
-        )
-      }
-
-      Divider(orientation = Orientation.Horizontal)
-
-      // 3. Color Palette
-      Text(message("gradient.editor.palette.title"), style = JewelTheme.typography.h4TextStyle, fontWeight = FontWeight.SemiBold)
-      ColorPalette(state)
     }
 
     if (!isEditingExisting) {
