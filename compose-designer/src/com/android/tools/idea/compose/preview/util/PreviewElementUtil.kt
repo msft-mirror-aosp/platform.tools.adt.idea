@@ -19,13 +19,25 @@ import com.android.tools.idea.preview.PsiPreviewElement
 import com.android.tools.preview.ComposePreviewElementInstance
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.application.smartReadAction
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.psi.PsiComment
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiImportStatementBase
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
 import com.intellij.psi.SmartPsiElementPointer
+import com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.analysis.api.analyze
+import org.jetbrains.kotlin.analysis.api.symbols.KaPackageSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolOrigin
+import org.jetbrains.kotlin.idea.references.KtReference
+import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtImportDirective
+import org.jetbrains.kotlin.psi.KtPackageDirective
+import org.jetbrains.kotlin.psi.KtReferenceExpression
 
 private const val EDGE_RIGHT = "EDGE_RIGHT"
 private const val EDGE_LEFT = "EDGE_LEFT"
@@ -42,16 +54,84 @@ val PsiPreviewElement.containingFile: PsiFile?
 
 /**
  * Evaluates whether the user's source code explicitly implements edge navigation by checking for usage of `NavigationEvent` edge constants
- * in the file containing this [ComposePreviewElementInstance].
+ * in the file containing this [ComposePreviewElementInstance] or in project source files it directly references.
  *
- * @return true if the source file actively references any back navigation edge event, false otherwise.
+ * @return true if the preview source file or a directly referenced project source file actively references any back navigation edge event,
+ *   false otherwise.
  */
 suspend fun ComposePreviewElementInstance<*>.isEdgeNavigationImplemented(): Boolean {
-  return readAction {
-    val previewSourceFile = findPreviewSourceFile() ?: return@readAction false
-    val isImported = previewSourceFile.isNavigationEventImported()
-    previewSourceFile.hasNavigationEdgeReferences(isImported)
+  val (isImplementedInPreviewFile, previewProject) =
+    readAction {
+      val previewSourceFile = findPreviewSourceFile() ?: return@readAction false to null
+      // Check the preview's own file first so single-file previews do not wait for smart mode or
+      // resolve cross-file references.
+      if (previewSourceFile.isEdgeNavigationImplementedInFile()) {
+        true to null
+      } else {
+        false to previewSourceFile.project.takeUnless { project -> project.isDisposed }
+      }
+    }
+  if (isImplementedInPreviewFile) return true
+  if (previewProject == null) return false
+
+  // Wait for indices via smartReadAction before resolving cross-file Kotlin references.
+  return smartReadAction(previewProject) {
+    (findPreviewSourceFile() as? KtFile)?.hasEdgeNavigationInReferencedFiles() == true
   }
+}
+
+/** Returns true if this [PsiFile] directly uses any `NavigationEvent` edge constants in its code. */
+private fun PsiFile.isEdgeNavigationImplementedInFile(): Boolean {
+  val isImported = isNavigationEventImported()
+  return hasNavigationEdgeReferences(isImported)
+}
+
+/** Returns true if any project source file directly referenced by this file implements edge navigation. */
+private fun KtFile.hasEdgeNavigationInReferencedFiles(): Boolean {
+  val projectFileIndex = ProjectFileIndex.getInstance(project)
+  return analyze(this) {
+    PsiTreeUtil.findChildrenOfType(
+        this@hasEdgeNavigationInReferencedFiles,
+        KtReferenceExpression::class.java,
+      )
+      .asSequence()
+      .filter { referenceExpression ->
+        PsiTreeUtil.getParentOfType(
+          referenceExpression,
+          KtImportDirective::class.java,
+          KtPackageDirective::class.java,
+        ) == null
+      }
+      .flatMap { referenceExpression ->
+        // Resolving many references can be slow, so let pending write actions cancel this read.
+        ProgressManager.checkCanceled()
+        referenceExpression.references.filterIsInstance<KtReference>()
+      }
+      .flatMap { kotlinReference -> kotlinReference.resolveToSymbols() }
+      .mapNotNull { resolvedSymbol ->
+        resolvedSymbol.toProjectSourceFile(
+          this@hasEdgeNavigationInReferencedFiles,
+          projectFileIndex,
+        )
+      }
+      .distinct()
+      .any { referencedFile -> referencedFile.isEdgeNavigationImplementedInFile() }
+  }
+}
+
+/** Resolves a [KaSymbol] to its containing project source [PsiFile], skipping packages and libraries. */
+private fun KaSymbol.toProjectSourceFile(
+  currentFile: PsiFile,
+  projectFileIndex: ProjectFileIndex,
+): PsiFile? {
+  // Skip packages and library symbols before accessing PSI to avoid synthetic elements or
+  // unnecessary bytecode decompilation.
+  if (this is KaPackageSymbol || origin == KaSymbolOrigin.LIBRARY || origin == KaSymbolOrigin.JAVA_LIBRARY) {
+    return null
+  }
+  val declarationFile = psi?.containingFile?.takeIf { containingFile -> containingFile != currentFile } ?: return null
+  val virtualFile = declarationFile.virtualFile ?: return null
+  return declarationFile.takeIf { projectFileIndex.isInSourceContent(virtualFile) }
 }
 
 /** Finds the source file associated with this [ComposePreviewElementInstance]. */
