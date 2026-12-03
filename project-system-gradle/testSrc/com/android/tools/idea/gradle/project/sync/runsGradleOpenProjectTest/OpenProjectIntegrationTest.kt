@@ -25,6 +25,7 @@ import com.android.tools.idea.gradle.util.GradleWrapper
 import com.android.tools.idea.projectsystem.ProjectSystemSyncManager
 import com.android.tools.idea.projectsystem.getProjectSystem
 import com.android.tools.idea.projectsystem.gradle.getMainModule
+import com.android.tools.idea.sdk.AndroidSdks
 import com.android.tools.idea.testartifacts.instrumented.AndroidTestRunConfiguration
 import com.android.tools.idea.testing.AndroidGradleTests
 import com.android.tools.idea.testing.AndroidProjectRule
@@ -43,13 +44,20 @@ import com.intellij.execution.RunManagerEx
 import com.intellij.execution.configurations.ModuleBasedConfiguration
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.application.runWriteActionAndWait
+import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.ExternalStorageConfigurationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.project.doNotEnableExternalStorageByDefaultInTests
 import com.intellij.openapi.project.getExternalConfigurationDir
 import com.intellij.openapi.project.projectsDataDir
+import com.intellij.openapi.projectRoots.JavaSdk
+import com.intellij.openapi.projectRoots.ProjectJdkTable
+import com.intellij.openapi.projectRoots.Sdk
+import com.intellij.openapi.roots.JdkOrderEntry
+import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.roots.ModuleRootManagerEx
+import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
@@ -59,6 +67,7 @@ import com.intellij.workspaceModel.ide.impl.WorkspaceModelCacheImpl
 import java.io.File
 import java.nio.file.Path
 import org.gradle.util.GradleVersion
+import org.jetbrains.android.facet.AndroidFacet
 import org.junit.After
 import org.junit.Before
 import org.junit.Ignore
@@ -370,5 +379,68 @@ class OpenProjectIntegrationTest {
       project.saveAndDump(ignoreModuleFileAndType = true)
     }
     Truth.assertThat(after).isEqualTo(before)
+  }
+
+  /** Regression test for b/539890513. */
+  @Test
+  fun testReopenProjectWithRemovedAndroidSdk() {
+    val preparedProject = projectRule.prepareTestProject(TestProject.SIMPLE_APPLICATION)
+    val removedSdk = preparedProject.open { project ->
+      val appModule = project.gradleModule(":app")!!
+      val sdk = ModuleRootManager.getInstance(appModule).sdk!!
+      Truth.assertThat(AndroidSdks.getInstance().isAndroidSdk(sdk)).isTrue()
+      project.saveAndDump()
+      sdk
+    }
+    val sdkBackup = removedSdk.clone() as Sdk
+    try {
+      // Simulate starting with a clean config (jdk.table.xml wiped) while external project caches remain.
+      runWriteActionAndWait { ProjectJdkTable.getInstance().removeJdk(removedSdk) }
+
+      preparedProject.open { project ->
+        verifySyncSuccessful(project, projectRule.testRootDisposable)
+        val appModule = project.gradleModule(":app")!!
+        val recoveredSdk = ModuleRootManager.getInstance(appModule).sdk
+        Truth.assertThat(recoveredSdk).isNotNull()
+        Truth.assertThat(AndroidSdks.getInstance().isAndroidSdk(recoveredSdk!!)).isTrue()
+        project.saveAndDump()
+      }
+
+      // Second reopen should skip sync now that the SDK has been recovered.
+      preparedProject.open { project -> verifySyncSkipped(project, projectRule.testRootDisposable) }
+    } finally {
+      runWriteActionAndWait {
+        val jdkTable = ProjectJdkTable.getInstance()
+        if (jdkTable.findJdk(sdkBackup.name) == null) {
+          jdkTable.addJdk(sdkBackup)
+        }
+      }
+    }
+  }
+
+  /** Regression test for b/539890513: invalid non-Android KMP module SDKs must not cause a reopen sync loop. */
+  @Test
+  fun testReopenProject_kmpWithInvalidNonAndroidSdk() {
+    val preparedProject = projectRule.prepareTestProject(TestProject.KOTLIN_MULTIPLATFORM_WITHJS)
+    val nonAndroidModuleName = preparedProject.open { project ->
+      val nonAndroidModule =
+        ModuleManager.getInstance(project).modules.first {
+          AndroidFacet.getInstance(it) == null && it.name.endsWith(".commonMain")
+        }
+      ModuleRootModificationUtil.updateModel(nonAndroidModule) {
+        it.setInvalidSdk("nonexistent-jdk", JavaSdk.getInstance().name)
+      }
+      project.saveAndDump()
+      nonAndroidModule.name
+    }
+
+    preparedProject.open { project ->
+      verifySyncSkipped(project, projectRule.testRootDisposable)
+      val reopenedModule = ModuleManager.getInstance(project).findModuleByName(nonAndroidModuleName)!!
+      Truth.assertThat(AndroidFacet.getInstance(reopenedModule)).isNull()
+      val jdkEntry = ModuleRootManager.getInstance(reopenedModule).orderEntries.filterIsInstance<JdkOrderEntry>().single()
+      Truth.assertThat(jdkEntry.jdk).isNull()
+      Truth.assertThat(jdkEntry.jdkName).isEqualTo("nonexistent-jdk")
+    }
   }
 }

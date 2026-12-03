@@ -32,6 +32,7 @@ import com.android.tools.idea.projectsystem.gradle.getMainModule
 import com.android.tools.idea.projectsystem.gradle.getUnitTestModule
 import com.android.tools.idea.projectsystem.gradle.isLinkedAndroidModule
 import com.android.tools.idea.projectsystem.gradle.resolveIn
+import com.android.tools.idea.sdk.AndroidSdks
 import com.android.tools.idea.testing.AndroidGradleProjectRule
 import com.android.tools.idea.testing.TestProjectPaths
 import com.android.tools.idea.testing.gradleModule
@@ -47,6 +48,14 @@ import com.intellij.openapi.externalSystem.service.project.manage.ExternalProjec
 import com.intellij.openapi.externalSystem.service.project.manage.ExternalProjectsManagerImpl
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.projectRoots.JavaSdk
+import com.intellij.openapi.projectRoots.ProjectJdkTable
+import com.intellij.openapi.projectRoots.Sdk
+import com.intellij.openapi.roots.InheritedJdkOrderEntry
+import com.intellij.openapi.roots.JdkOrderEntry
+import com.intellij.openapi.roots.ModuleRootManager
+import com.intellij.openapi.roots.ModuleRootModificationUtil
+import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.platform.backend.workspace.workspaceModel
@@ -210,6 +219,103 @@ class LocalPropertiesScenariosForStartupActivityTest {
     assertThat(appHolder.isLinkedAndroidModule()).isTrue()
     assertThat(GradleAndroidModel.get(appHolder)).isNotNull()
     assertThat(appHolder.gradleModuleModel).isNotNull()
+  }
+
+  @Test
+  fun `test sync for unresolved Android module SDK`() {
+    val appHolder = projectRule.project.gradleModule(":app")!!
+    val originalSdk = ModuleRootManager.getInstance(appHolder).sdk!!
+    val sdkBackup = originalSdk.clone() as Sdk
+    try {
+      runWriteAction { ProjectJdkTable.getInstance().removeJdk(originalSdk) }
+
+      val rootManager = ModuleRootManager.getInstance(appHolder)
+      assertThat(rootManager.sdk).isNull()
+      val jdkOrderEntry = rootManager.orderEntries.filterIsInstance<JdkOrderEntry>().single()
+      assertThat(jdkOrderEntry.jdkName).isEqualTo(originalSdk.name)
+
+      executeMyStartupActivity()
+
+      assertThat(myRequest).isNotNull()
+      assertThat(myRequest!!.trigger).isEqualTo(Trigger.TRIGGER_PROJECT_REOPEN)
+    } finally {
+      runWriteAction {
+        val jdkTable = ProjectJdkTable.getInstance()
+        if (jdkTable.findJdk(sdkBackup.name) == null) {
+          jdkTable.addJdk(sdkBackup)
+        }
+      }
+    }
+  }
+
+  @Test
+  fun `test sync for stale inherited project SDK`() {
+    val project = projectRule.project
+    val rootModule = project.gradleModule(":")!!
+    assertThat(AndroidFacet.getInstance(rootModule)).isNull()
+    val originalProjectSdk = ProjectRootManager.getInstance(project).projectSdk!!
+    val sdkBackup = originalProjectSdk.clone() as Sdk
+    try {
+      runWriteAction { ProjectJdkTable.getInstance().removeJdk(originalProjectSdk) }
+
+      val inheritedEntry = ModuleRootManager.getInstance(rootModule).orderEntries.filterIsInstance<InheritedJdkOrderEntry>().single()
+      assertThat(inheritedEntry.jdk).isNull()
+      assertThat(inheritedEntry.jdkName).isEqualTo(originalProjectSdk.name)
+
+      executeMyStartupActivity()
+
+      assertThat(myRequest).isNotNull()
+      assertThat(myRequest!!.trigger).isEqualTo(Trigger.TRIGGER_PROJECT_REOPEN)
+    } finally {
+      runWriteAction {
+        val jdkTable = ProjectJdkTable.getInstance()
+        if (jdkTable.findJdk(sdkBackup.name) == null) {
+          jdkTable.addJdk(sdkBackup)
+        }
+      }
+    }
+  }
+
+  @Test
+  fun `test sync when Android module uses non-Android SDK`() {
+    val appHolder = projectRule.project.gradleModule(":app")!!
+    ModuleRootModificationUtil.updateModel(appHolder) { it.inheritSdk() }
+
+    val sdk = ModuleRootManager.getInstance(appHolder).sdk
+    assertThat(sdk).isNotNull()
+    assertThat(AndroidSdks.getInstance().isAndroidSdk(sdk!!)).isFalse()
+
+    executeMyStartupActivity()
+
+    assertThat(myRequest).isNotNull()
+    assertThat(myRequest!!.trigger).isEqualTo(Trigger.TRIGGER_PROJECT_REOPEN)
+  }
+
+  @Test
+  fun `test no sync for non-Android Gradle module with explicit unresolved SDK`() {
+    val rootModule = projectRule.project.gradleModule(":")!!
+    assertThat(AndroidFacet.getInstance(rootModule)).isNull()
+    ModuleRootModificationUtil.updateModel(rootModule) { it.setInvalidSdk("missing-jdk", JavaSdk.getInstance().name) }
+
+    executeMyStartupActivity()
+
+    assertThat(myRequest).isNull()
+  }
+
+  @Test
+  fun `test no sync when non-Android Gradle module inherits unset project SDK`() {
+    val project = projectRule.project
+    val rootModule = project.gradleModule(":")!!
+    assertThat(AndroidFacet.getInstance(rootModule)).isNull()
+    runWriteAction { ProjectRootManager.getInstance(project).projectSdk = null }
+
+    val jdkOrderEntry = ModuleRootManager.getInstance(rootModule).orderEntries.filterIsInstance<JdkOrderEntry>().single()
+    assertThat(jdkOrderEntry.jdk).isNull()
+    assertThat(jdkOrderEntry.jdkName).isNull()
+
+    executeMyStartupActivity()
+
+    assertThat(myRequest).isNull()
   }
 
   private fun executeMyStartupActivity() {

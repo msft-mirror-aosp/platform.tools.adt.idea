@@ -49,6 +49,7 @@ import com.android.tools.idea.gradle.util.GradleProjectSystemUtil.GRADLE_SYSTEM_
 import com.android.tools.idea.gradle.util.LocalProperties
 import com.android.tools.idea.projectsystem.gradle.isHolderModule
 import com.android.tools.idea.projectsystem.gradle.isLinkedAndroidModule
+import com.android.tools.idea.sdk.AndroidSdks
 import com.android.tools.idea.sdk.IdeSdks
 import com.google.wireless.android.sdk.stats.GradleSyncStats.Trigger
 import com.intellij.execution.RunConfigurationProducerService
@@ -78,6 +79,8 @@ import com.intellij.openapi.project.ExternalStorageConfigurationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.rootManager
 import com.intellij.openapi.roots.ExternalProjectSystemRegistry
+import com.intellij.openapi.roots.InheritedJdkOrderEntry
+import com.intellij.openapi.roots.JdkOrderEntry
 import com.intellij.openapi.roots.LibraryOrderEntry
 import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.roots.ModuleSourceOrderEntry
@@ -384,6 +387,31 @@ private suspend fun attachCachedModelsOrTriggerSyncBody(project: Project, gradle
         requestSync("Cannot find any of:\n ${expectedUrls.joinToString(separator = ",\n") { it }}\n in ${library.name}")
       }
     }
+
+  if (syncRequest == null) {
+    for (module in existingGradleModules) {
+      val rootManager = ModuleRootManager.getInstance(module)
+      if (AndroidFacet.getInstance(module) != null) {
+        val sdk = rootManager.sdk
+        if (sdk == null) {
+          val unresolvedJdkName = rootManager.orderEntries.filterIsInstance<JdkOrderEntry>().firstOrNull()?.jdkName
+          val detail = unresolvedJdkName?.let { " (unresolved SDK '$it')" }.orEmpty()
+          requestSync("Android SDK is not configured for module ${module.name}$detail.")
+          break
+        } else if (!AndroidSdks.getInstance().isAndroidSdk(sdk)) {
+          requestSync("Non-Android SDK '${sdk.name}' is configured for module ${module.name}.")
+          break
+        }
+      } else {
+        val unresolvedInheritedJdk =
+          rootManager.orderEntries.filterIsInstance<InheritedJdkOrderEntry>().firstOrNull { it.jdk == null && it.jdkName != null }
+        if (unresolvedInheritedJdk != null) {
+          requestSync("Unresolved project SDK '${unresolvedInheritedJdk.jdkName}' inherited by module ${module.name}.")
+          break
+        }
+      }
+    }
+  }
 
   class ModuleSetupData(
     val module: Module,
