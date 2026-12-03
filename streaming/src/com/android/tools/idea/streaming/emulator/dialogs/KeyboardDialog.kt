@@ -22,6 +22,7 @@ import com.android.emulator.control.KeyboardEvent.KeyEventType
 import com.android.tools.idea.streaming.StagingIcons
 import com.android.tools.idea.streaming.StreamingBundle.message
 import com.android.tools.idea.streaming.emulator.EmulatorController
+import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionState
 import com.android.tools.idea.streaming.emulator.EmulatorKeyStroke
 import com.android.tools.idea.streaming.emulator.VK_TO_DOM_KEY_NAME
 import com.android.tools.idea.streaming.emulator.sendKeyStroke
@@ -302,8 +303,10 @@ internal class KeyboardDialog(emulator: EmulatorController) :
   }
 
   private fun releaseAllPressedKeys() {
-    for (evdevCode in pressedKeys.toList()) {
-      sendEvdevKeyEvent(evdevCode, KeyEventType.keyup)
+    if (emulator.connectionState == ConnectionState.CONNECTED) {
+      for (evdevCode in pressedKeys.toList()) {
+        sendEvdevKeyEvent(evdevCode, KeyEventType.keyup)
+      }
     }
     pressedKeys.clear()
   }
