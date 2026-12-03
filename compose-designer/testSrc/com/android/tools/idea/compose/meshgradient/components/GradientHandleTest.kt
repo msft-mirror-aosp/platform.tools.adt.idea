@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
@@ -37,10 +38,12 @@ import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule
 import com.android.tools.idea.compose.meshgradient.PointCursor
 import com.intellij.testFramework.ApplicationRule
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -56,28 +59,33 @@ class GradientHandleTest {
   @get:Rule val ruleChain: RuleChain = RuleChain.outerRule(ApplicationRule()).around(composeTestRule)
 
   @Test
-  fun contrastingHandleTextColorSelectsHigherWcagContrastAcrossColorsAndAlpha() {
-    // Mid-luminance saturated colors (0.179 < luminance <= 0.5) must select Black text for >= 4.5:1 WCAG AA contrast.
-    assertEquals(Color.Black, contrastingHandleTextColor(Color(0xFFFF0000))) // Pure Red
-    assertEquals(Color.Black, contrastingHandleTextColor(Color(0xFFF44336))) // Material Red
-    assertEquals(Color.Black, contrastingHandleTextColor(Color(0xFF00BCD4))) // Material Cyan
-    assertEquals(Color.Black, contrastingHandleTextColor(Color(0xFF4CAF50))) // Material Green
-    assertEquals(Color.Black, contrastingHandleTextColor(Color(0xFF03A9F4))) // Material Light Blue
-    assertEquals(Color.Black, contrastingHandleTextColor(Color(0xFFFF9800))) // Orange
-    assertEquals(Color.Black, contrastingHandleTextColor(Color.White))
-
-    // Low-luminance colors select White text.
+  fun contrastingHandleTextColorSelectsHigherApcaContrastAcrossColorsAndAlpha() {
+    // Dark and mid-dark saturated colors where black glyphs have poor perceptual legibility must select White text.
     assertEquals(Color.White, contrastingHandleTextColor(Color.Black))
     assertEquals(Color.White, contrastingHandleTextColor(Color(0xFF0000FF))) // Pure Blue
-    assertEquals(Color.White, contrastingHandleTextColor(Color(0xFF5D53C6))) // Mid Purple
+    assertEquals(Color.White, contrastingHandleTextColor(Color(0xFFFF0000))) // Pure Red
+    assertEquals(Color.White, contrastingHandleTextColor(Color(0xFFF44336))) // Material Red
+    assertEquals(Color.White, contrastingHandleTextColor(Color(0xFFE91E63))) // Material Pink
+    assertEquals(Color.White, contrastingHandleTextColor(Color(0xFF9C27B0))) // Material Purple
     assertEquals(Color.White, contrastingHandleTextColor(Color(0xFF673AB7))) // Material Deep Purple
     assertEquals(Color.White, contrastingHandleTextColor(Color(0xFF3F51B5))) // Material Indigo
+    assertEquals(Color.White, contrastingHandleTextColor(Color(0xFF2196F3))) // Material Blue
+    assertEquals(Color.White, contrastingHandleTextColor(Color(0xFF03A9F4))) // Material Light Blue
+    assertEquals(Color.White, contrastingHandleTextColor(Color(0xFF009688))) // Material Teal
+    assertEquals(Color.White, contrastingHandleTextColor(Color(0xFF4CAF50))) // Material Green
+    assertEquals(Color.White, contrastingHandleTextColor(Color(0xFF808080))) // 50% Gray
+    assertEquals(Color.White, contrastingHandleTextColor(Color.Black.copy(alpha = 0.9f)))
 
-    // Transparent and low-alpha colors composite over the light checkerboard backing rather than ignoring alpha.
+    // Bright colors and low-alpha/transparent colors over the light checkerboard select Black text.
+    assertEquals(Color.Black, contrastingHandleTextColor(Color.White))
+    assertEquals(Color.Black, contrastingHandleTextColor(Color(0xFFFFEB3B))) // Yellow
+    assertEquals(Color.Black, contrastingHandleTextColor(Color(0xFFFFC107))) // Amber
+    assertEquals(Color.Black, contrastingHandleTextColor(Color(0xFFFF9800))) // Orange
+    assertEquals(Color.Black, contrastingHandleTextColor(Color(0xFF8BC34A))) // Light Green
+    assertEquals(Color.Black, contrastingHandleTextColor(Color(0xFF00BCD4))) // Material Cyan
     assertEquals(Color.Black, contrastingHandleTextColor(Color.Transparent))
     assertEquals(Color.Black, contrastingHandleTextColor(Color(0x00FFFFFF)))
     assertEquals(Color.Black, contrastingHandleTextColor(Color.Black.copy(alpha = 0.2f)))
-    assertEquals(Color.White, contrastingHandleTextColor(Color.Black.copy(alpha = 0.9f)))
 
     val checkerboardBacking = Color(0xFFEEF0F2)
     val channelSteps = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)
@@ -87,15 +95,35 @@ class GradientHandleTest {
           for (a in listOf(0f, 0.4f, 1f)) {
             val color = Color(r, g, b, a)
             val textColor = contrastingHandleTextColor(color)
+            val otherColor = if (textColor == Color.Black) Color.White else Color.Black
             val effectiveBg = if (a < 1f) color.compositeOver(checkerboardBacking) else color
-            val lighter = maxOf(textColor.luminance(), effectiveBg.luminance())
-            val darker = minOf(textColor.luminance(), effectiveBg.luminance())
-            val wcagContrast = (lighter + 0.05f) / (darker + 0.05f)
-            assertTrue("Expected WCAG AA contrast >= 4.5 for $color, got $wcagContrast", wcagContrast >= 4.5f)
+            val chosenLc = abs(apcaContrast(textColor, effectiveBg))
+            val otherLc = abs(apcaContrast(otherColor, effectiveBg))
+            assertTrue("Expected APCA |Lc| >= 54 for $color, got $chosenLc", chosenLc >= 54f)
+            assertTrue("Expected chosen APCA |Lc| ($chosenLc) >= other ($otherLc) for $color", chosenLc >= otherLc)
           }
         }
       }
     }
+  }
+
+  @Test
+  fun apcaContrastMatchesReferenceValues() {
+    assertEquals(63.056f, apcaContrast(Color(0xFF888888), Color.White), 0.01f)
+    assertEquals(-68.541f, apcaContrast(Color.White, Color(0xFF888888)), 0.01f)
+    assertEquals(0f, apcaContrast(Color(0xFFF0F0F0), Color.White), 0f)
+    assertEquals(0f, apcaContrast(Color(0xFF808080), Color(0xFF808080)), 0f)
+  }
+
+  @Test
+  fun contrastingHandleTextColorHandlesWideGamutDisplayP3ColorsSafely() {
+    val p3BrightGreen = Color(red = 0.2f, green = 1f, blue = 0.2f, colorSpace = ColorSpaces.DisplayP3)
+    val p3DeepRed = Color(red = 0.8f, green = 0.05f, blue = 0.05f, colorSpace = ColorSpaces.DisplayP3)
+
+    assertEquals(Color.Black, contrastingHandleTextColor(p3BrightGreen))
+    assertEquals(Color.White, contrastingHandleTextColor(p3DeepRed))
+    assertFalse("Expected finite APCA contrast for Display P3 green", apcaContrast(Color.Black, p3BrightGreen).isNaN())
+    assertFalse("Expected finite APCA contrast for Display P3 red", apcaContrast(Color.White, p3DeepRed).isNaN())
   }
 
   @Test
