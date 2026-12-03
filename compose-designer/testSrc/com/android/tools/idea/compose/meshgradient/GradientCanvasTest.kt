@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -27,17 +29,27 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isNotSelected
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule
+import com.android.tools.idea.compose.meshgradient.components.colorSwatchDescription
 import com.android.tools.idea.compose.meshgradient.components.toHexString
 import com.android.tools.idea.compose.preview.message
-import com.intellij.testFramework.ApplicationRule
+import com.android.tools.idea.testing.AndroidProjectRule
+import com.google.common.truth.Truth.assertThat
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -47,9 +59,10 @@ import org.junit.runners.JUnit4
 
 @RunWith(JUnit4::class)
 class GradientCanvasTest {
+  private val projectRule = AndroidProjectRule.inMemory()
   private val composeTestRule = StudioComposeTestRule.createStudioComposeTestRule()
 
-  @get:Rule val ruleChain: RuleChain = RuleChain.outerRule(ApplicationRule()).around(composeTestRule)
+  @get:Rule val ruleChain: RuleChain = RuleChain.outerRule(projectRule).around(composeTestRule)
 
   private val canvasSize = 232.dp
   private val innerCanvasSize = canvasSize - CANVAS_PADDING * 2
@@ -230,4 +243,206 @@ class GradientCanvasTest {
     composeTestRule.waitForIdle()
     center.assertIsFocused()
   }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun clickingVertexHandleFocusesItAndShowsFocusOutline() {
+    val state = GradientEditorState()
+    setCanvas(state)
+    composeTestRule.waitForIdle()
+
+    val centerVertex = vertexNode(row = 1, col = 1)
+    val otherVertex = vertexNode(row = 1, col = 2)
+
+    // Secondary click does not focus the vertex.
+    centerVertex.performMouseInput {
+      moveTo(center)
+      press(MouseButton.Secondary)
+      release(MouseButton.Secondary)
+    }
+    composeTestRule.waitForIdle()
+    centerVertex.assertIsNotFocused()
+
+    val before = composeTestRule.onRoot().captureToImage().toPixelMap()
+    centerVertex.performMouseInput {
+      moveTo(center)
+      press(MouseButton.Primary)
+      release(MouseButton.Primary)
+      exit()
+    }
+    composeTestRule.waitForIdle()
+    centerVertex.assertIsFocused()
+    val after = composeTestRule.onRoot().captureToImage().toPixelMap()
+
+    val changedOutlinePixels = countChangedOutlinePixels(centerVertex, before, after, with(composeTestRule.density) { 4.dp.toPx() })
+    assertThat(changedOutlinePixels).isGreaterThan(0)
+
+    // Touch tap moves focus to the tapped vertex.
+    otherVertex.performTouchInput {
+      down(center)
+      up()
+    }
+    composeTestRule.waitForIdle()
+    otherVertex.assertIsFocused()
+    centerVertex.assertIsNotFocused()
+  }
+
+  @Test
+  fun draggingOverlappingVertexFocusesTheDraggedVertex() {
+    val red = Color(0xFFF44336)
+    val grid =
+      List(3) { row ->
+        List(3) { col ->
+          val position = if (row == 1 && col == 1) Offset(0.03f, 0.03f) else Offset(col / 2f, row / 2f)
+          MeshGradientPoint(position, red)
+        }
+      }
+    val state = GradientEditorState().apply { loadMesh(grid) }
+    state.constrainEdgePoints = true
+    setCanvas(state)
+
+    dragVertex(row = 0, col = 0, steps = 6, stepPx = 10f)
+
+    vertexNode(row = 1, col = 1).assertIsFocused()
+    vertexNode(row = 0, col = 0).assertIsNotFocused()
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun dismissingVertexColorPopupRestoresFocusToClickedVertex() {
+    val state = GradientEditorState()
+    composeTestRule.setContent { MeshGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true) }
+    composeTestRule.waitForIdle()
+
+    val centerVertex = vertexNode(row = 1, col = 1)
+    centerVertex.performMouseInput {
+      moveTo(center)
+      press(MouseButton.Primary)
+      release(MouseButton.Primary)
+    }
+    composeTestRule.waitForIdle()
+
+    // Popup opens and focuses its selected color swatch; Escape dismisses and restores focus to the vertex.
+    val selectedPopupSwatch = composeTestRule.onNode(isSelected())
+    selectedPopupSwatch.assertIsFocused()
+    selectedPopupSwatch.performKeyInput { pressKey(Key.Escape) }
+    composeTestRule.waitForIdle()
+    centerVertex.assertIsFocused()
+
+    // Reopen by clicking the vertex, pick a different color, and verify focus returns to the vertex.
+    val currentColor = state.meshPoints[1][1].color
+    val nextColor = state.availableColors.first { it != currentColor }
+    centerVertex.performMouseInput {
+      moveTo(center)
+      press(MouseButton.Primary)
+      release(MouseButton.Primary)
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNode(hasContentDescription(colorSwatchDescription(nextColor)) and isNotSelected()).performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(nextColor, state.meshPoints[1][1].color)
+    centerVertex.assertIsFocused()
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun draggingRemovedVertexAfterUncommittedRowShrinkDoesNotCrash() {
+    val state = GradientEditorState()
+    composeTestRule.setContent { MeshGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true) }
+    composeTestRule.waitForIdle()
+    assertEquals(3, state.rows)
+
+    val rowsField = composeTestRule.onNodeWithContentDescription(message("gradient.editor.mesh.rows"))
+    rowsField.performSemanticsAction(SemanticsActions.RequestFocus)
+    rowsField.performTextReplacement("2")
+    composeTestRule.waitForIdle()
+    assertEquals(3, state.rows)
+
+    // Drag bottom-edge movable vertex (2, 1): focusing it commits Rows=2, removing row 2 before touch slop is crossed.
+    vertexNode(row = 2, col = 1).performMouseInput {
+      moveTo(center)
+      press(MouseButton.Primary)
+      repeat(6) { moveBy(Offset(10f, 0f)) }
+      release(MouseButton.Primary)
+    }
+    composeTestRule.waitForIdle()
+
+    assertEquals(2, state.rows)
+    assertEquals(2, state.meshPoints.size)
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun clickingOrDraggingVertexAfterUncommittedRowGrowAbortsGesture() {
+    val state = GradientEditorState()
+    composeTestRule.setContent { MeshGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true) }
+    composeTestRule.waitForIdle()
+    assertEquals(3, state.rows)
+
+    val expectedAfterGrow4 = GradientEditorState().apply { updateRows(4) }.meshPoints[1][1].position
+    val rowsField = composeTestRule.onNodeWithContentDescription(message("gradient.editor.mesh.rows"))
+    rowsField.performSemanticsAction(SemanticsActions.RequestFocus)
+    rowsField.performTextReplacement("4")
+    composeTestRule.waitForIdle()
+    assertEquals(3, state.rows)
+
+    // Drag vertex (1, 1): focusing it commits Rows=4 on the same frame before touch slop is crossed.
+    vertexNode(row = 1, col = 1).performMouseInput {
+      moveTo(center)
+      press(MouseButton.Primary)
+      repeat(6) { moveBy(Offset(10f, 0f)) }
+      release(MouseButton.Primary)
+    }
+    composeTestRule.waitForIdle()
+
+    assertEquals(4, state.rows)
+    assertEquals(expectedAfterGrow4, state.meshPoints[1][1].position)
+    composeTestRule.onNode(isSelected()).assertDoesNotExist()
+
+    // Quick click after uncommitted row grow 4 -> 5 commits Rows=5 and must not open VertexColorPopup.
+    rowsField.performSemanticsAction(SemanticsActions.RequestFocus)
+    rowsField.performTextReplacement("5")
+    composeTestRule.waitForIdle()
+    assertEquals(4, state.rows)
+
+    vertexNode(row = 1, col = 1).performMouseInput {
+      moveTo(center)
+      press(MouseButton.Primary)
+      release(MouseButton.Primary)
+    }
+    composeTestRule.waitForIdle()
+
+    assertEquals(5, state.rows)
+    composeTestRule.onNode(isSelected()).assertDoesNotExist()
+  }
+}
+
+/** Counts pixels that changed between [before] and [after] in an annular ring of width [ringWidthPx] outside [node]'s circular handle. */
+internal fun countChangedOutlinePixels(
+  node: SemanticsNodeInteraction,
+  before: PixelMap,
+  after: PixelMap,
+  ringWidthPx: Float,
+): Int {
+  val bounds = node.fetchSemanticsNode().boundsInRoot
+  val cx = bounds.center.x
+  val cy = bounds.center.y
+  val handleRadius = bounds.width / 2f
+  val ringOuter = handleRadius + ringWidthPx
+  var changedOutlinePixels = 0
+  val minX = (cx - ringOuter).toInt().coerceAtLeast(0)
+  val maxX = (cx + ringOuter).toInt().coerceAtMost(before.width - 1)
+  val minY = (cy - ringOuter).toInt().coerceAtLeast(0)
+  val maxY = (cy + ringOuter).toInt().coerceAtMost(before.height - 1)
+  for (y in minY..maxY) {
+    for (x in minX..maxX) {
+      val dist = Offset(x + 0.5f - cx, y + 0.5f - cy).getDistance()
+      if (dist > handleRadius + 0.5f && dist <= ringOuter && before[x, y] != after[x, y]) {
+        changedOutlinePixels++
+      }
+    }
+  }
+  return changedOutlinePixels
 }

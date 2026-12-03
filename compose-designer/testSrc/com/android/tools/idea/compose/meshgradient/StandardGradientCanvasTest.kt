@@ -28,6 +28,9 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -41,6 +44,7 @@ import com.android.tools.adtui.compose.utils.StudioComposeTestRule
 import com.android.tools.idea.compose.meshgradient.components.GRADIENT_HANDLE_SIZE
 import com.android.tools.idea.compose.meshgradient.components.HANDLE_KEYBOARD_STEP
 import com.android.tools.idea.compose.preview.message
+import com.google.common.truth.Truth.assertThat
 import com.intellij.testFramework.ApplicationRule
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -222,5 +226,95 @@ class StandardGradientCanvasTest {
     assertEquals(400f - HANDLE_KEYBOARD_STEP, testState.end.x)
     assertEquals(Float.POSITIVE_INFINITY, testState.end.y)
     assertEquals("(390, $inf)", end.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun clickingHandleFocusesItAndEnablesKeyboardMovement() {
+    setCanvas()
+    val start = startHandle()
+    val end = composeTestRule.onNodeWithContentDescription(message("gradient.editor.canvas.end"))
+
+    // Clicking empty canvas does not focus any handle.
+    composeTestRule.onRoot().performMouseInput {
+      moveTo(Offset(2f, 2f))
+      press(MouseButton.Primary)
+      release(MouseButton.Primary)
+    }
+    composeTestRule.waitForIdle()
+    start.assertIsNotFocused()
+    end.assertIsNotFocused()
+
+    // Primary mouse click on Start handle focuses it and enables arrow-key movement.
+    start.performMouseInput {
+      moveTo(center)
+      press(MouseButton.Primary)
+      release(MouseButton.Primary)
+    }
+    composeTestRule.waitForIdle()
+    start.assertIsFocused()
+
+    start.performKeyInput { pressKey(Key.DirectionRight) }
+    composeTestRule.waitForIdle()
+    assertEquals(initialStart + Offset(HANDLE_KEYBOARD_STEP, 0f), state.start)
+
+    // Clicking End handle moves focus to End.
+    end.performMouseInput {
+      moveTo(center)
+      press(MouseButton.Primary)
+      release(MouseButton.Primary)
+    }
+    composeTestRule.waitForIdle()
+    end.assertIsFocused()
+    start.assertIsNotFocused()
+
+    // Secondary mouse click on Start does not move focus back.
+    start.performMouseInput {
+      moveTo(center)
+      press(MouseButton.Secondary)
+      release(MouseButton.Secondary)
+    }
+    composeTestRule.waitForIdle()
+    end.assertIsFocused()
+    start.assertIsNotFocused()
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun draggingHandleKeepsFocusOnIt() {
+    setCanvas()
+    val start = startHandle()
+
+    start.performMouseInput {
+      moveTo(center)
+      press(MouseButton.Primary)
+      repeat(6) { moveBy(Offset(10f, 0f)) }
+      release(MouseButton.Primary)
+    }
+    composeTestRule.waitForIdle()
+
+    start.assertIsFocused()
+    assertEquals(draggedPoint(initialStart, initialStart, Offset(60f, 0f), scale()), state.start)
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun clickingHandleShowsVisualFocusOutline() {
+    setCanvas()
+    composeTestRule.waitForIdle()
+    val before = composeTestRule.onRoot().captureToImage().toPixelMap()
+    val start = startHandle()
+
+    start.performMouseInput {
+      moveTo(center)
+      press(MouseButton.Primary)
+      release(MouseButton.Primary)
+    }
+    composeTestRule.waitForIdle()
+    start.assertIsFocused()
+    val after = composeTestRule.onRoot().captureToImage().toPixelMap()
+
+    val changedOutlinePixels = countChangedOutlinePixels(start, before, after, with(composeTestRule.density) { 4.dp.toPx() })
+    assertThat(changedOutlinePixels).isGreaterThan(0)
   }
 }

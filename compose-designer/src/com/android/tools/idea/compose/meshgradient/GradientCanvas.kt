@@ -25,12 +25,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
@@ -39,9 +43,29 @@ import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.dp
+import com.android.tools.idea.compose.meshgradient.components.tryRequestFocus
 
 /** Padding between the bounds of a gradient canvas and the gradient it previews. */
 internal val CANVAS_PADDING = 16.dp
+
+/** Tracks [FocusRequester]s for mesh vertex handles so gestures and popups can focus a specific vertex. */
+internal class MeshVertexFocusState {
+  private val requesters = mutableMapOf<VertexIndex, FocusRequester>()
+
+  internal fun register(vertex: VertexIndex, requester: FocusRequester) {
+    requesters[vertex] = requester
+  }
+
+  internal fun unregister(vertex: VertexIndex, requester: FocusRequester) {
+    if (requesters[vertex] === requester) {
+      requesters.remove(vertex)
+    }
+  }
+
+  internal fun requestFocus(vertex: VertexIndex) {
+    requesters[vertex]?.tryRequestFocus()
+  }
+}
 
 /**
  * Interactive preview of a mesh gradient. While [showPoints] is set, each vertex in [meshPoints] gets a handle that can be clicked and,
@@ -49,6 +73,8 @@ internal val CANVAS_PADDING = 16.dp
  *
  * @param onPointDrag called with the normalized position a vertex is dragged to.
  * @param onPointClick called when a vertex handle is clicked without being dragged.
+ * @param liveMeshPoints optional provider that reads the latest mesh grid directly from snapshot state so gesture checks see resizes
+ *   committed during the current frame before recomposition.
  */
 @Composable
 internal fun GradientCanvas(
@@ -59,12 +85,16 @@ internal fun GradientCanvas(
   hasBicubicColor: Boolean = false,
   constrainEdgePoints: Boolean = true,
   onPointClick: ((row: Int, col: Int) -> Unit)? = null,
+  vertexFocusState: MeshVertexFocusState = remember { MeshVertexFocusState() },
+  liveMeshPoints: (() -> List<List<MeshGradientPoint>>)? = null,
 ) {
   if (meshPoints.isEmpty() || meshPoints[0].isEmpty()) return
 
   val currentMeshPoints by rememberUpdatedState(meshPoints)
+  val currentLiveMeshPoints by rememberUpdatedState(liveMeshPoints)
   val currentOnPointDrag by rememberUpdatedState(onPointDrag)
   val currentOnPointClick by rememberUpdatedState(onPointClick)
+  val currentVertexFocusState by rememberUpdatedState(vertexFocusState)
 
   Box(
     contentAlignment = Alignment.Center,
@@ -75,8 +105,10 @@ internal fun GradientCanvas(
           if (showPoints) {
             Modifier.pointerInput(constrainEdgePoints) {
               detectVertexGestures(
-                meshPoints = { currentMeshPoints },
+                meshPoints = { currentLiveMeshPoints?.invoke() ?: currentMeshPoints },
                 constrainEdgePoints = constrainEdgePoints,
+                onPress = { vertex -> currentVertexFocusState.requestFocus(vertex) },
+                onDragStart = { vertex -> currentVertexFocusState.requestFocus(vertex) },
                 onDrag = { vertex, position -> currentOnPointDrag(vertex.row, vertex.col, position) },
                 onClick = { vertex -> currentOnPointClick?.invoke(vertex.row, vertex.col) },
               )
@@ -103,6 +135,12 @@ internal fun GradientCanvas(
             meshPoints.forEachIndexed { rowIdx, row ->
               row.forEachIndexed { colIdx, point ->
                 key(rowIdx, colIdx) {
+                  val vertex = VertexIndex(rowIdx, colIdx)
+                  val focusRequester = remember { FocusRequester() }
+                  DisposableEffect(vertexFocusState, vertex) {
+                    vertexFocusState.register(vertex, focusRequester)
+                    onDispose { vertexFocusState.unregister(vertex, focusRequester) }
+                  }
                   PointCursor(
                     row = rowIdx,
                     col = colIdx,
@@ -111,6 +149,7 @@ internal fun GradientCanvas(
                     movable = !isPinnedVertex(meshPoints, rowIdx, colIdx, constrainEdgePoints),
                     onSelect = onPointClick?.let { onClick -> { onClick(rowIdx, colIdx) } },
                     onMove = { newOffset -> onPointDrag(rowIdx, colIdx, newOffset) },
+                    modifier = Modifier.focusRequester(focusRequester),
                   )
                 }
               }
@@ -161,12 +200,16 @@ private fun isPinnedVertex(meshPoints: List<List<MeshGradientPoint>>, row: Int, 
  *
  * Only the primary mouse button starts a gesture.
  *
+ * @param onPress called when a vertex handle is pressed with the primary button.
+ * @param onDragStart called when dragging switches to a different vertex than the one initially pressed.
  * @param onDrag called with the dragged vertex and its new normalized position.
  * @param onClick called with the clicked vertex.
  */
 private suspend fun PointerInputScope.detectVertexGestures(
   meshPoints: () -> List<List<MeshGradientPoint>>,
   constrainEdgePoints: Boolean,
+  onPress: (vertex: VertexIndex) -> Unit,
+  onDragStart: (vertex: VertexIndex) -> Unit,
   onDrag: (vertex: VertexIndex, position: Offset) -> Unit,
   onClick: (vertex: VertexIndex) -> Unit,
 ) {
@@ -180,6 +223,13 @@ private suspend fun PointerInputScope.detectVertexGestures(
     if (innerWidth <= 0f || innerHeight <= 0f) return@awaitEachGesture
 
     val points = meshPoints()
+    val initialRows = points.size
+    val initialCols = points.firstOrNull()?.size ?: return@awaitEachGesture
+    fun isGridResized(): Boolean {
+      val latest = meshPoints()
+      return latest.size != initialRows || latest.firstOrNull()?.size != initialCols
+    }
+
     val origin = Offset(paddingPx, paddingPx)
     val hitRadius = POINT_CURSOR_SIZE.toPx() / 2
     var clickedVertex: VertexIndex? = null
@@ -204,6 +254,7 @@ private suspend fun PointerInputScope.detectVertexGestures(
     }
     val vertexToClick = clickedVertex ?: return@awaitEachGesture
     val vertexToDrag = draggedVertex
+    onPress(vertexToClick)
 
     // Movement past the touch slop is only consumed if there is a vertex to drag. Otherwise, the gesture is not a click either.
     var isPastTouchSlop = false
@@ -212,6 +263,7 @@ private suspend fun PointerInputScope.detectVertexGestures(
         isPastTouchSlop = true
         if (vertexToDrag != null) change.consume()
       }
+    if (isGridResized()) return@awaitEachGesture
     if (slopChange == null || vertexToDrag == null) {
       val up = currentEvent.changes.firstOrNull { it.id == down.id }
       if (!isPastTouchSlop && up != null && up.changedToUp()) {
@@ -221,13 +273,17 @@ private suspend fun PointerInputScope.detectVertexGestures(
       return@awaitEachGesture
     }
 
-    val start = points[vertexToDrag.row][vertexToDrag.col].position
+    val start = meshPoints().getOrNull(vertexToDrag.row)?.getOrNull(vertexToDrag.col)?.position ?: return@awaitEachGesture
 
     fun moveTo(pointerPosition: Offset) {
       val total = pointerPosition - down.position
       val x = (start.x + total.x / innerWidth).coerceIn(0f, 1f)
       val y = (start.y + total.y / innerHeight).coerceIn(0f, 1f)
       onDrag(vertexToDrag, Offset(x = x, y = y))
+    }
+
+    if (vertexToDrag != vertexToClick) {
+      onDragStart(vertexToDrag)
     }
 
     moveTo(slopChange.position)

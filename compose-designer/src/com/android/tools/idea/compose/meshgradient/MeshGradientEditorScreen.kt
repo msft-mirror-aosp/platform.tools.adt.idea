@@ -387,6 +387,17 @@ internal fun MeshGradientEditorScreen(project: Project, state: GradientEditorSta
   val bringIntoViewSpec = rememberFocusOutlineBringIntoViewSpec(outlineWidth)
   var canvasSize by remember { mutableStateOf(IntSize.Zero) }
   var selectedVertex by remember { mutableStateOf<VertexIndex?>(null) }
+  val vertexFocusState = remember { MeshVertexFocusState() }
+  var vertexPendingFocusRestore by remember { mutableStateOf<VertexIndex?>(null) }
+
+  LaunchedEffect(selectedVertex, vertexPendingFocusRestore) {
+    if (selectedVertex == null) {
+      vertexPendingFocusRestore?.let { vertex ->
+        vertexPendingFocusRestore = null
+        vertexFocusState.requestFocus(vertex)
+      }
+    }
+  }
 
   Column(
     modifier = Modifier.fillMaxSize().background(JewelTheme.globalColors.panelBackground).padding(12.dp),
@@ -413,10 +424,20 @@ internal fun MeshGradientEditorScreen(project: Project, state: GradientEditorSta
             constrainEdgePoints = state.constrainEdgePoints,
             onPointDrag = { row, col, offset -> state.updateMeshPoint(row, col, offset) },
             onPointClick = { row, col -> selectedVertex = VertexIndex(row, col) },
+            vertexFocusState = vertexFocusState,
+            liveMeshPoints = { state.meshPoints },
           )
 
           selectedVertex?.let { vertex ->
-            VertexColorPopup(state = state, vertex = vertex, canvasSize = canvasSize, onDismiss = { selectedVertex = null })
+            VertexColorPopup(
+              state = state,
+              vertex = vertex,
+              canvasSize = canvasSize,
+              onDismiss = {
+                selectedVertex = null
+                vertexPendingFocusRestore = vertex
+              },
+            )
           }
         }
 

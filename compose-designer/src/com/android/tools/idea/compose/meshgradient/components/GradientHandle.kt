@@ -330,25 +330,28 @@ private fun DrawScope.drawCheckerboard(inset: Float, cellSizePx: Float) {
  * start with the primary button.
  *
  * The gesture is not restarted when the callbacks change, so an ongoing drag survives recompositions (e.g. a resize of the canvas); the
- * latest callbacks are always used.
+ * latest callbacks are always used. [onPress] is invoked on primary pointer press before drag/click resolution.
  */
 internal fun <T : Any> Modifier.handleDrag(
   findHandle: (position: Offset) -> T?,
   onDragStart: (handle: T) -> Unit,
   onDrag: (handle: T, totalDelta: Offset) -> Unit,
-): Modifier = this then HandleDragElement(findHandle, onDragStart, onDrag)
+  onPress: (handle: T) -> Unit,
+): Modifier = this then HandleDragElement(findHandle, onDragStart, onDrag, onPress)
 
 private data class HandleDragElement<T : Any>(
   val findHandle: (Offset) -> T?,
   val onDragStart: (T) -> Unit,
   val onDrag: (T, Offset) -> Unit,
+  val onPress: (T) -> Unit,
 ) : ModifierNodeElement<HandleDragNode<T>>() {
-  override fun create() = HandleDragNode(findHandle, onDragStart, onDrag)
+  override fun create() = HandleDragNode(findHandle, onDragStart, onDrag, onPress)
 
   override fun update(node: HandleDragNode<T>) {
     node.findHandle = findHandle
     node.onDragStart = onDragStart
     node.onDrag = onDrag
+    node.onPress = onPress
   }
 
   override fun InspectorInfo.inspectableProperties() {
@@ -360,6 +363,7 @@ private class HandleDragNode<T : Any>(
   var findHandle: (Offset) -> T?,
   var onDragStart: (T) -> Unit,
   var onDrag: (T, Offset) -> Unit,
+  var onPress: (T) -> Unit,
 ) : DelegatingNode(), PointerInputModifierNode {
   private val pointerInputNode = delegate(SuspendingPointerInputModifierNode { detectHandleDrag() })
 
@@ -384,6 +388,7 @@ private class HandleDragNode<T : Any>(
       val down = awaitFirstDown()
       if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
       val handle = findHandle(down.position) ?: return@awaitEachGesture
+      onPress(handle)
       val downInRoot = toRoot(down.position)
       val dragStart = awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } ?: return@awaitEachGesture
       // The slop detector follows another pointer if the first one is lifted; dragging with it would make the handle jump.
