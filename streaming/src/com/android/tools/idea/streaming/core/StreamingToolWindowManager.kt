@@ -561,8 +561,9 @@ internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) 
         putUserData(ToolWindow.SHOW_CONTENT_ICON, true)
         tabName = panel.title
         description = panel.description
-        icon = panel.icon
-        popupIcon = panel.icon
+        val panelIcon = panel.icon
+        icon = panelIcon
+        popupIcon = panelIcon
         deviceId = panel.id
         setPreferredFocusedComponent(panel::preferredFocusableComponent)
       }

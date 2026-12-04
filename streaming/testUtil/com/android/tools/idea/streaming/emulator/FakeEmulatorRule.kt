@@ -21,6 +21,8 @@ import com.android.sdklib.internal.avd.BootMode
 import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.testutils.ProcessHandleProviderRule
 import com.android.tools.idea.avdmanager.AvdManagerConnection
+import com.android.tools.idea.avdmanager.AvdScannerService
+import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.io.grpc.CallOptions
 import com.android.tools.idea.io.grpc.Channel
 import com.android.tools.idea.io.grpc.ClientCall
@@ -88,6 +90,12 @@ class FakeEmulatorRule : TestRule {
         emulatorCatalog.overrideRegistrationDirectory(registrationDirectory)
         AvdManagerConnection.setConnectionFactory { sdkHandler, _ -> TestAvdManagerConnection(sdkHandler, avdRoot) }
         ApplicationManager.getApplication()?.registerOrReplaceServiceInstance(AndroidSdks::class.java, TestAndroidSdks(avdRoot), disposable)
+        ApplicationManager.getApplication()
+          ?.registerOrReplaceServiceInstance(
+            AvdScannerService::class.java,
+            AvdScannerService(disposable.createCoroutineScope()),
+            disposable,
+          )
       }
 
       override fun after() {

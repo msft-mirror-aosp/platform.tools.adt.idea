@@ -26,6 +26,7 @@ import com.android.sdklib.internal.avd.BootMode
 import com.android.sdklib.internal.avd.ColdBoot
 import com.android.tools.idea.adb.wireless.PairDevicesUsingWiFiAction
 import com.android.tools.idea.avdmanager.AvdManagerConnection
+import com.android.tools.idea.avdmanager.AvdScannerService
 import com.android.tools.idea.avdmanager.RunningAvdTracker
 import com.android.tools.idea.concurrency.createChildScope
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
@@ -93,6 +94,11 @@ internal class AddDeviceAction(private val toolWindow: ToolWindow, private val t
 
   private val deviceProvisioner: DeviceProvisioner
     @AnyThread get() = project.service<DeviceProvisionerService>().deviceProvisioner
+
+  init {
+    // Keep avdFlow active while the tool window is open so its replayCache stays populated off-EDT.
+    toolWindowScope.launch { AvdScannerService.instance.avdFlow.collect {} }
+  }
 
   @UiThread
   override fun actionPerformed(event: AnActionEvent) {
@@ -181,7 +187,7 @@ internal class AddDeviceAction(private val toolWindow: ToolWindow, private val t
 
   @UiThread
   private fun getStartableVirtualDevices(): List<AvdInfo> {
-    val avds = AvdManagerConnection.getDefaultAvdManagerConnection().getCachedAvds()
+    val avds = AvdScannerService.instance.avdFlow.replayCache.firstOrNull().orEmpty()
     val runningAvdFolders = RunningAvdTracker.getInstance().runningAvds.filter { !it.value.isShuttingDown }.keys
     return avds.filter {
       it.dataFolderPath !in runningAvdFolders &&

@@ -22,7 +22,6 @@ import com.android.emulator.control.DisplayConfigurations
 import com.android.emulator.control.ExtendedControlsStatus
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.util.ProcessHandleProvider
-import com.android.tools.idea.avdmanager.AvdManagerConnection
 import com.android.tools.idea.avdmanager.EmulatorLogListener
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.flags.StudioFlags
@@ -40,9 +39,9 @@ import com.android.tools.idea.streaming.core.ToolbarPlacement
 import com.android.tools.idea.streaming.core.ZoomablePanel
 import com.android.tools.idea.streaming.core.computeBestLayout
 import com.android.tools.idea.streaming.core.htmlColored
-import com.android.tools.idea.streaming.core.icon
 import com.android.tools.idea.streaming.core.installFileDropHandler
 import com.android.tools.idea.streaming.core.sizeWithoutInsets
+import com.android.tools.idea.streaming.core.virtualDeviceIcon
 import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionState
 import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionStateListener
 import com.android.tools.idea.streaming.emulator.actions.findManageSnapshotDialog
@@ -72,7 +71,6 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.xmlb.XmlSerializerUtil
 import com.intellij.util.xmlb.annotations.Property
-import icons.StudioIcons
 import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap
 import java.awt.Dimension
 import java.awt.EventQueue
@@ -122,11 +120,7 @@ internal class EmulatorToolWindowPanel(
     get() = "$title ${"(${emulatorId.serialNumber})".htmlColored(JBColor.GRAY)}"
 
   override val icon: Icon
-    get() {
-      val avd = AvdManagerConnection.getDefaultAvdManagerConnection().findAvdWithFolder(emulatorId.avdFolder)
-      val icon = avd?.icon ?: StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_PHONE
-      return ExecutionUtil.getLiveIndicator(icon)
-    }
+    get() = ExecutionUtil.getLiveIndicator(deviceType.virtualDeviceIcon)
 
   override val deviceType: DeviceType
     get() = emulator.emulatorConfig.deviceType

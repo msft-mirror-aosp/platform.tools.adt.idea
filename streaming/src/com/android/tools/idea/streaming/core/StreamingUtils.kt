@@ -16,11 +16,11 @@
 package com.android.tools.idea.streaming.core
 
 import com.android.adblib.deviceInfo
-import com.android.sdklib.SystemImageTags
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
+import com.android.sdklib.deviceprovisioner.deviceType
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.tools.adtui.util.scaled
 import com.android.tools.idea.streaming.RUNNING_DEVICES_TOOL_WINDOW_ID
@@ -141,17 +141,19 @@ private fun Component.isComponentForAction(action: AnAction): Boolean = this is 
 private fun AnAction.isEquivalentTo(action: AnAction): Boolean = this === action || (this is StreamingAction && mayDelegate(action))
 
 // TODO(b/289230363): use DeviceHandle.state.properties.icon, since it is the source of truth for device icons.
-internal val AvdInfo.icon: Icon
-  get() {
-    return when {
-      SystemImageTags.isTvImage(tags) -> StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_TV
-      SystemImageTags.isAutomotiveImage(tags) -> StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_CAR
-      SystemImageTags.isWearImage(tags) -> StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_WEAR
-      SystemImageTags.isXrHeadsetImage(tags) -> StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_HEADSET
-      SystemImageTags.isAiGlassesImage(tags) -> StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_GLASS
+internal val DeviceType.virtualDeviceIcon: Icon
+  get() =
+    when (this) {
+      DeviceType.TV -> StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_TV
+      DeviceType.AUTOMOTIVE -> StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_CAR
+      DeviceType.WEAR -> StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_WEAR
+      DeviceType.XR_HEADSET -> StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_HEADSET
+      DeviceType.AI_GLASSES -> StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_GLASS
       else -> StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_PHONE
     }
-  }
+
+internal val AvdInfo.icon: Icon
+  get() = deviceType().virtualDeviceIcon
 
 /**
  * Rounds the given value down to an integer if it is above 1, or to the nearest multiple of a small fraction that is close to `value/128`

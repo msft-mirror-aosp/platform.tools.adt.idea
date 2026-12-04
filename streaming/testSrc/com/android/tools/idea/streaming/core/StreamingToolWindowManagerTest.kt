@@ -48,6 +48,7 @@ import com.android.tools.adtui.swing.popup.FakeJBPopup
 import com.android.tools.adtui.swing.popup.JBPopupRule
 import com.android.tools.idea.adblib.AdbLibApplicationService
 import com.android.tools.idea.avdmanager.AvdManagerConnection
+import com.android.tools.idea.avdmanager.AvdScannerService
 import com.android.tools.idea.avdmanager.RunningAvdTracker
 import com.android.tools.idea.concurrency.AndroidExecutors
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
@@ -127,6 +128,7 @@ import icons.StudioIcons
 import java.awt.BorderLayout
 import java.awt.Container
 import java.awt.Dimension
+import java.awt.EventQueue
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.event.ActionEvent
@@ -961,6 +963,32 @@ class StreamingToolWindowManagerTest {
     waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
     assertThat(contentManager.contents[0].displayName).isEqualTo(phone.avdName)
     assertThat(contentManager.selectedContent?.displayName).isEqualTo(phone.avdName)
+  }
+
+  @Test
+  fun testAddDevicePopupDoesNotUseAvdManagerConnectionOnEdt() {
+    val avdRoot = emulatorRule.avdRoot
+    val phone = emulatorRule.newEmulator(FakeEmulator.createPhoneAvd(avdRoot))
+    toolWindow.show()
+    refreshAvds()
+
+    val existingConnection = AvdManagerConnection.getDefaultAvdManagerConnection()
+    AvdManagerConnection.setConnectionFactory { _, _ ->
+      if (EventQueue.isDispatchThread()) {
+        throw AssertionError("AvdManagerConnection must not be accessed on the EDT")
+      }
+      existingConnection
+    }
+    try {
+      val newTabAction = toolWindow.tabActions[0]
+      executeAction(newTabAction, createTestEvent(toolWindow.component, project))
+      val popup = popupRule.fakePopupFactory.getNextListPopup<Any>(2.seconds)
+      val startPhoneAction = popup.actions.find { it.templateText?.startsWith(phone.avdName) == true }
+      assertThat(startPhoneAction).isNotNull()
+      assertThat(startPhoneAction!!.templatePresentation.icon).isEqualTo(StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_PHONE)
+    } finally {
+      AvdManagerConnection.setConnectionFactory { _, _ -> existingConnection }
+    }
   }
 
   @Test
@@ -1859,9 +1887,14 @@ class StreamingToolWindowManagerTest {
     return action!!
   }
 
-  private fun triggerAddDevicePopup(): FakeJBPopup<Any> {
-    AvdManagerConnection.getDefaultAvdManagerConnection().getAvds(true) // Force loading of AVDs.
+  private fun refreshAvds() {
     waitForCondition(2.seconds) { toolWindow.tabActions.isNotEmpty() }
+    val avds = runBlocking { AvdScannerService.instance.rescan() }
+    waitForCondition(2.seconds) { AvdScannerService.instance.avdFlow.replayCache.firstOrNull() == avds }
+  }
+
+  private fun triggerAddDevicePopup(): FakeJBPopup<Any> {
+    refreshAvds()
     val newTabAction = toolWindow.tabActions[0]
     val testEvent = createTestEvent(toolWindow.component, project)
     executeAction(newTabAction, testEvent)
@@ -1872,8 +1905,7 @@ class StreamingToolWindowManagerTest {
     parentDisposable: Disposable,
     targetContentManager: ContentManager = contentManager,
   ): ListPopupImpl {
-    AvdManagerConnection.getDefaultAvdManagerConnection().getAvds(true)
-    waitForCondition(2.seconds) { toolWindow.tabActions.isNotEmpty() }
+    refreshAvds()
     val newTabAction = toolWindow.tabActions[0]
     val actionButton =
       ActionButton(

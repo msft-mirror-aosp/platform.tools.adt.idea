@@ -47,6 +47,7 @@ import com.android.tools.adtui.swing.findModelessDialog
 import com.android.tools.adtui.swing.getDescendant
 import com.android.tools.adtui.swing.popup.ActionPopupMenuRule
 import com.android.tools.adtui.swing.popup.JBPopupRule
+import com.android.tools.idea.avdmanager.AvdManagerConnection
 import com.android.tools.idea.avdmanager.EmulatorLogListener
 import com.android.tools.idea.editors.liveedit.ui.LiveEditNotificationGroup
 import com.android.tools.idea.flags.StudioFlags
@@ -115,6 +116,7 @@ import java.awt.Color
 import java.awt.Component
 import java.awt.Cursor
 import java.awt.Dimension
+import java.awt.EventQueue
 import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.PointerInfo
@@ -1848,6 +1850,24 @@ class EmulatorToolWindowPanelTest {
     assertThat(UIUtil.findComponentsOfType(layeredPane, JLabel::class.java).filter { it === label }).isEmpty()
 
     panel.destroyContent()
+  }
+
+  @Test
+  fun testIconDoesNotUseAvdManagerConnection() {
+    val avdFolder = FakeEmulator.createWatchAvd(emulatorRule.avdRoot, androidVersion = AndroidVersion(30, 0))
+    panel = createWindowPanel(avdFolder)
+    val existingConnection = AvdManagerConnection.getDefaultAvdManagerConnection()
+    AvdManagerConnection.setConnectionFactory { _, _ ->
+      if (EventQueue.isDispatchThread()) {
+        throw AssertionError("AvdManagerConnection must not be accessed when resolving panel icon")
+      }
+      existingConnection
+    }
+    try {
+      assertThat((panel.icon as LayeredIcon).getIcon(0)).isEqualTo(StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_WEAR)
+    } finally {
+      AvdManagerConnection.setConnectionFactory { _, _ -> existingConnection }
+    }
   }
 
   private fun createWindowPanelForPhone(): EmulatorToolWindowPanel {
