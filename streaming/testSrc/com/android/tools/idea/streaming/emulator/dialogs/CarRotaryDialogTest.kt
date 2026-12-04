@@ -328,7 +328,7 @@ class CarRotaryDialogTest {
     val deviceSelector = DeviceSelector.fromSerialNumber(fakeEmulator.serialNumber)
     adb.configureShellCommand(deviceSelector, CHECK_ROTARY_SERVICE_COMMAND, "NAME\nsystem_server\n")
 
-    val dialog = CarRotaryDialog(emulatorController, serviceCheckInterval = 50.milliseconds).show(project)
+    val dialog = CarRotaryDialog(emulatorController).apply { setServiceCheckInterval(50.milliseconds) }.show(project)
     val ui = FakeUi(dialog.rootPane)
     ui.layoutAndDispatchEvents()
 

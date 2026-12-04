@@ -83,21 +83,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.annotations.TestOnly
 
 /**
  * Dialog simulating an Android Automotive rotary controller, providing functionality similar to the Car rotary page in extended controls.
  */
-internal class CarRotaryDialog(
-  emulator: EmulatorController,
-  private val serviceCheckInterval: Duration,
-) :
-  AbstractExtendedControlsDialog(
-    emulator,
-    message("car.rotary.dialog.title", emulator.emulatorId.avdName),
-    { CarRotaryDialog(it, serviceCheckInterval) },
-  ) {
+internal class CarRotaryDialog(emulator: EmulatorController) :
+  AbstractExtendedControlsDialog(emulator, message("car.rotary.dialog.title", emulator.emulatorId.avdName), ::CarRotaryDialog) {
 
-  constructor(emulator: EmulatorController) : this(emulator, SERVICE_CHECK_INTERVAL)
+  @Volatile private var serviceCheckInterval: Duration = SERVICE_CHECK_INTERVAL
 
   private var longPressIntervalMs: Int =
     (emulator.getUserData(LONG_PRESS_INTERVAL_KEY) ?: DEFAULT_LONG_PRESS_INTERVAL_MS).coerceIn(
@@ -186,6 +180,11 @@ internal class CarRotaryDialog(
 
     startCarRotaryServiceCheck()
     return dialogPanel
+  }
+
+  @TestOnly
+  fun setServiceCheckInterval(interval: Duration) {
+    serviceCheckInterval = interval
   }
 
   private fun startCarRotaryServiceCheck() {
