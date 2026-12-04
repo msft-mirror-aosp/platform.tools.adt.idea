@@ -206,7 +206,7 @@ private val jbModelDumpers =
         // kotlinGradlePluginVersion also has properties such as `major`, `minor`, `patch`, but we
         // don't want to print them as it would make updating snapshots difficult (see b/414371674)
         // and that info is already captured by the `versionString` property below.
-        prop("versionString", kotlinGradlePluginVersion.versionString.replaceBuiltInKotlinVersion())
+        prop("versionString", kotlinGradlePluginVersion.versionString.replaceKotlinVersionForTests().replaceBuiltInKotlinVersion())
       }
     },
     SpecializedDumper(property = CommonCompilerArguments::configurator),
@@ -257,7 +257,7 @@ private val jbModelDumpers =
     },
     SpecializedDumper(property = KotlinMPPGradleModel::kotlinGradlePluginVersion) { _, kgpVersion ->
       head(propertyName)
-      nest { prop("versionString", kgpVersion.versionString.replaceBuiltInKotlinVersion().replaceKotlinVersionForTests()) }
+      nest { prop("versionString", kgpVersion.versionString.replaceKotlinVersionForTests().replaceBuiltInKotlinVersion()) }
     },
   )
 
