@@ -75,7 +75,7 @@ final class DependencyVersionResolver implements Disposable {
   /** Versions found recently, kept for {@link #CACHE_TTL_NS}. */
   private final Map<Key, CachedResolution> myCache = new ConcurrentHashMap<>();
 
-  /** How long to wait for a lookup. The first lookup after the IDE starts can take more than 10 seconds. */
+  /** How long to wait for a lookup before giving up. A safety limit in case the network is very slow. */
   private static final long DEFAULT_TIMEOUT_MS = TimeUnit.SECONDS.toMillis(20);
 
   /** Clock for the cache period. */
@@ -124,8 +124,7 @@ final class DependencyVersionResolver implements Disposable {
       return cachedId;
     }
 
-    // Ask the project system for the version. If an older lookup is still running, wait on it. A new one would
-    // just queue behind it on the same single worker thread.
+    // Start the lookup, or wait on an older one that is still running, so the same version isn't looked up twice.
     PendingResolution pending = getOrStart(key, unresolvedId, start);
     if (pending == null) {
       // Fallback for tests or unexpected mock behaviors where the future is null
@@ -135,8 +134,8 @@ final class DependencyVersionResolver implements Disposable {
 
     // On cancel, timeout or error we stop waiting but don't cancel the lookup. Canceling doesn't stop a network read,
     // and a finished lookup can be reused by a retry. A failed lookup ends, so the next try starts fresh.
-    // Known limitation: a hung lookup makes retries time out until it ends (worst case, IDE restart). A new lookup
-    // wouldn't help, it would queue behind the hung one. So don't add a cancel back.
+    // Known limitation: if a lookup hangs, retries wait on it until it ends. For LeakCanary this is short, because
+    // a Google Maven read gives up after a few seconds.
     ListenableFuture<RegisteredDependencyCompatibilityResult<RegisteredDependencyId>> compatibilityFuture = pending.future();
     try {
       final long pollIntervalMs = 100;
@@ -229,7 +228,7 @@ final class DependencyVersionResolver implements Disposable {
     }
 
     // When done, cache a good result even if nobody waits anymore, then drop the finished entry.
-    // Runs on the shared search thread, so keep it cheap.
+    // Runs on the thread that finished the lookup, so keep it cheap.
     slot.addListener(() -> {
       cacheIfResolved(key, started);
       removePending(key, started);

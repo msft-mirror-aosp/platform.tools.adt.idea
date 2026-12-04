@@ -39,6 +39,7 @@ import com.android.tools.idea.projectsystem.AndroidModuleSystem;
 import com.android.tools.idea.projectsystem.DependencyType;
 import com.android.tools.idea.projectsystem.ProjectSystemSyncManager;
 import com.android.tools.idea.projectsystem.ProjectSystemUtil;
+import com.android.tools.idea.projectsystem.RegisteredDependencyCompatibilityResult;
 import com.android.tools.idea.projectsystem.RegisteredDependencyId;
 import com.android.tools.idea.projectsystem.RegisteredDependencyQueryId;
 import com.android.tools.idea.projectsystem.RegisteringModuleSystem;
@@ -63,6 +64,7 @@ import com.android.tools.profilers.taskbased.home.selections.deviceprocesses.Pro
 import com.android.tools.profilers.tasks.ProfilerTaskType;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
+import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.RunnerAndConfigurationSettings;
@@ -143,11 +145,11 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
   @NotNull private final IntellijProfilerPreferences myPersistentPreferences;
   @NotNull private final TemporaryProfilerPreferences myTemporaryPreferences;
 
-  /** Warning shown when no stable studio-leakcanary version is found. */
+  /** Warning shown when we can't get a stable studio-leakcanary version from Google Maven. */
   @VisibleForTesting
   static final String LEAKCANARY_VERSION_NOT_RESOLVED_MESSAGE =
-    "Couldn't find a stable version of " + GoogleMavenArtifactId.LEAKCANARY + " in the project's repositories. " +
-    "Check your connection and repository settings, then try again.";
+    "Couldn't get a stable version of " + GoogleMavenArtifactId.LEAKCANARY + " from Google Maven. " +
+    "Check your connection, then try again.";
 
   /** Turns a dependency's '+' id into a real version. */
   @NotNull private final DependencyVersionResolver myDependencyVersionResolver;
@@ -650,10 +652,14 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
                   (Computable<RegisteredDependencyId>) () -> registeringModuleSystem.getRegisteredDependencyId(artifact)
               );
 
-              // 3. Turn '+' into a real version.
+              // 3. Turn '+' into a real version. LeakCanary is only on Google Maven, so ask only there: asking every
+              // repository can take over 20 seconds, as Maven Central is slow to say it doesn't have it.
               RegisteredDependencyId tempResolvedId = myDependencyVersionResolver.resolve(
                 DependencyVersionResolver.Key.of(module, artifact), unresolvedId,
-                () -> registeringModuleSystem.analyzeDependencyCompatibility(List.of(unresolvedId)), indicator);
+                () -> artifact == GoogleMavenArtifactId.LEAKCANARY
+                      ? resolveOnGoogleMaven(module, artifact, unresolvedId)
+                      : registeringModuleSystem.analyzeDependencyCompatibility(List.of(unresolvedId)),
+                indicator);
 
               // 4. LeakCanary needs a stable version like 1.0.0, never '+' or alpha.
               // Other artifacts keep the '+' fallback on purpose.
@@ -745,6 +751,34 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
       }
     });
     future.complete(false);
+  }
+
+  /**
+   * Finds the newest stable version of {@code artifact} on Google Maven, as an id with that version. Runs on another thread, so the
+   * caller's cancel and timeout still work (the lookup itself keeps going). The result is empty if there is no stable version, or if the
+   * build system has no {@link ProfilerDependencyToken} (for example, Bazel).
+   */
+  @NotNull
+  private ListenableFuture<RegisteredDependencyCompatibilityResult<RegisteredDependencyId>> resolveOnGoogleMaven(
+    @NotNull Module module, @NotNull GoogleMavenArtifactId artifact, @NotNull RegisteredDependencyId unresolvedId) {
+    return Futures.submit(() -> {
+      RegisteredDependencyId pinnedId = findNewestStableDependencyId(module, artifact);
+      return new RegisteredDependencyCompatibilityResult<>(pinnedId == null ? Map.of() : Map.of(unresolvedId, pinnedId), List.of(), "");
+    }, getGoogleMavenLookupExecutor());
+  }
+
+  /** Returns an id for {@code artifact} with its newest stable version on Google Maven, or null. May use the network. */
+  @VisibleForTesting
+  @Nullable
+  protected RegisteredDependencyId findNewestStableDependencyId(@NotNull Module module, @NotNull GoogleMavenArtifactId artifact) {
+    return ProfilerDependencyToken.findNewestStableDependencyId(module, artifact);
+  }
+
+  /** Where the Google Maven lookup runs. Tests run it on the calling thread, so a lookup is fully done before the next try. */
+  @VisibleForTesting
+  @NotNull
+  protected Executor getGoogleMavenLookupExecutor() {
+    return AppExecutorUtil.getAppExecutorService();
   }
 
   @VisibleForTesting
