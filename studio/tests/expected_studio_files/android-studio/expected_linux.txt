@@ -1340,11 +1340,18 @@ android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/native/__init_
 android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/__init__.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/operating_system.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/parsed_cmd.py
+android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/scripted_breakpoint.py
+android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/scripted_command.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/scripted_frame_provider.py
+android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/scripted_hook.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/scripted_platform.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/scripted_process.py
+android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/scripted_stackframe_recognizer.py
+android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/scripted_string_summary.py
+android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/scripted_synthetic_children.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/plugins/scripted_thread_plan.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/utils/__init__.py
+android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/utils/delayed_enable.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/utils/in_call_stack.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python/lldb/utils/symbolication.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python3.13/LICENSE.txt
@@ -1831,6 +1838,7 @@ android-studio/plugins/android-ndk/resources/lldb/lib/python3.13/pyclbr.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python3.13/pydoc.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python3.13/pydoc_data/__init__.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python3.13/pydoc_data/_pydoc.css
+android-studio/plugins/android-ndk/resources/lldb/lib/python3.13/pydoc_data/module_docs.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python3.13/pydoc_data/topics.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python3.13/queue.py
 android-studio/plugins/android-ndk/resources/lldb/lib/python3.13/quopri.py
