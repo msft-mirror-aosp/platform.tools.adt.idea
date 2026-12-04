@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.streaming.emulator
 
+import com.android.tools.idea.avdmanager.isCommandOfEmbeddedEmulator
 import java.nio.file.Path
 
 /** Identifying information for a running Emulator. */
@@ -35,7 +36,7 @@ data class EmulatorId(
   val serialNumber = "emulator-$serialPort"
 
   val isEmbedded: Boolean
-    get() = commandLine.contains("-qt-hide-window")
+    get() = isCommandOfEmbeddedEmulator(commandLine)
 
   override fun toString(): String = "$avdId @ $grpcPort"
 }

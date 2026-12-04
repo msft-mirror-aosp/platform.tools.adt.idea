@@ -47,7 +47,7 @@ class OnDeviceRenderingIntegrationTest {
     // Create a maven repo and set it up in the installation and environment
     system.installRepo(MavenRepo("tools/adt/idea/layout-inspector/view_project_deps.manifest"))
     system.runAdb { adb ->
-      system.runEmulator(listOf("-qt-hide-window")) { emulator ->
+      system.runEmulator(listOf("-no-window", "-grpc-use-token")) { emulator ->
         emulator.waitForBoot()
         adb.waitForDevice(emulator)
 

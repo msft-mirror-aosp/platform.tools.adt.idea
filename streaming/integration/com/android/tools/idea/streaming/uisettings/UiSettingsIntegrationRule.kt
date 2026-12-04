@@ -122,7 +122,8 @@ internal class UiSettingsIntegrationRule : ExternalResource() {
     (DataManager.getInstance() as HeadlessDataManager).setTestDataProvider(TestDataProvider(project), testRootDisposable)
 
     adb = initAdb()
-    emulator = system.runEmulator(Emulator.SystemImage.API_35, listOf("-qt-hide-window"))
+    val windowFlag = if (StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) "-no-window" else "-qt-hide-window"
+    emulator = system.runEmulator(Emulator.SystemImage.API_35, listOf(windowFlag, "-grpc-use-token"))
     emulator.waitForBoot()
     installTestApplication()
     devicePanel = createStreamingDevicePanel()

@@ -16,6 +16,7 @@
 package com.android.tools.idea.avdmanager;
 
 import static com.android.tools.idea.avdmanager.AvdManagerConnection.isFoldable;
+import static com.android.tools.idea.avdmanager.EmulatorRunnerUtils.isCommandOfEmbeddedEmulator;
 
 import com.android.sdklib.SystemImageTags;
 import com.android.sdklib.internal.avd.AvdInfo;
@@ -29,7 +30,6 @@ import com.google.wireless.android.sdk.stats.AvdLaunchEvent.LaunchType;
 import com.google.wireless.android.sdk.stats.DeviceInfo;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
-import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.process.ProcessListener;
 import java.util.ArrayList;
 import java.util.List;
@@ -88,8 +88,7 @@ public class EmulatorRunner {
 
   @NotNull
   private static LaunchType getLaunchType(@NotNull GeneralCommandLine commandLine) {
-    return commandLine.getParametersList().getParameters().contains("-qt-hide-window") ?
-           LaunchType.IN_TOOL_WINDOW : LaunchType.STANDALONE;
+    return isCommandOfEmbeddedEmulator(commandLine.getParametersList().getParameters()) ? LaunchType.IN_TOOL_WINDOW : LaunchType.STANDALONE;
   }
 
   @NotNull

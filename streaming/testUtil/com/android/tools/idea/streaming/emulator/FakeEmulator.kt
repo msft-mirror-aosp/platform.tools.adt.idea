@@ -118,6 +118,7 @@ import com.android.tools.adtui.ImageUtils.scale
 import com.android.tools.adtui.util.normalizedRotation
 import com.android.tools.adtui.util.scaled
 import com.android.tools.idea.avdmanager.RunningAvdTracker
+import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.io.grpc.ForwardingServerCall.SimpleForwardingServerCall
 import com.android.tools.idea.io.grpc.ForwardingServerCallListener.SimpleForwardingServerCallListener
 import com.android.tools.idea.io.grpc.Metadata
@@ -474,7 +475,13 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   }
 
   private fun registrationContent(standalone: Boolean): String {
-    val embeddedFlags = if (standalone) "" else """ "-qt-hide-window" "-idle-grpc-timeout" "300""""
+    val embeddedFlags =
+      if (standalone) {
+        ""
+      } else {
+        val windowFlag = if (StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) "-no-window" else "-qt-hide-window"
+        """ "$windowFlag" "-grpc-use-token" "-idle-grpc-timeout" "300""""
+      }
     val id = avdFolder.fileName.toString().removeSuffix(".avd")
 
     return """
