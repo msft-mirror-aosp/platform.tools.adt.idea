@@ -138,7 +138,6 @@ npw.show.agp.version.combobox=INTERNAL
 npw.use.patch.releases=COMPLETE:2025
 npw.watchface.template=COMPLETE:2025
 npw.xr.template=COMPLETE:2025
-phased.sync.dependency.resolution.enabled=PREVIEW
 phased.sync.disable.bridge.data.service=PREVIEW
 phased.sync.enabled=PREVIEW
 play.publishing.play.publishing.build.menu.action=PREVIEW

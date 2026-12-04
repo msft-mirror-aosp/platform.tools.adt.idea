@@ -163,7 +163,6 @@ internal class VariantDiscovery(
 
     val useNewResolution =
       syncOptions.flags.studioFlagUsedPhasedSyncVariantResolution &&
-        syncOptions.flags.studioFlagPhasedSyncDependencyResolutionEnabled &&
         !hasUnsupportedKmp &&
         inputModules.all {
           it is AndroidModule.V2 && it.nativeModelVersion == AndroidModule.NativeModelVersion.None && !it.hasKotlinMultiPlatform

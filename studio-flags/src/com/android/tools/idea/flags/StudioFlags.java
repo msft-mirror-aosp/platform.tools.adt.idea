@@ -1195,20 +1195,7 @@ public final class StudioFlags {
     "However we've done extensive feasibility work to make sure we don't actually need this replacement behaviour, meaning we can disable " +
     "this behaviour completely. This flag is a fail-safe to make sure we can switch this behaviour back to platform's default, if needed."
   );
-
-  public static final Flag<Boolean> PHASED_SYNC_DISABLE_LEGACY_MODEL_PROVIDERS_FOR_SUPPORTED_PROJECTS = new BooleanFlag(
-    PHASED_SYNC,
-    "disable.legacy.model.providers.for.supported.projects",
-    "Disables legacy model providers for supported projects",
-    "Disables legacy model providers for supported projects. This is an internal implementation detail for an optimization."
-  );
-
-  public static final Flag<Boolean> PHASED_SYNC_DEPENDENCY_RESOLUTION_ENABLED = new BooleanFlag(
-    PHASED_SYNC,
-    "dependency.resolution.enabled",
-    "Enables dependency resolution phase in phased sync",
-    "Enables dependency resolution phase in phased sync"
-  );  //endregion
+  //endregion
 
   //region Apk Project System
   private static final FlagGroup APK_IDE = new FlagGroup(FLAGS, "apk.ide", "APK Project System");

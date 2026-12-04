@@ -67,15 +67,14 @@ class FakeSourcesTest {
   companion object {
     /**
      * Verifies that when `AdditionalClassifierArtifactsModel` is used (either on AGP < 8.10 or when multi-variant additional artifact
-     * support is disabled) and legacy model providers are disabled, Phased Sync attaches library sources, populates [LibraryFilePaths], and
-     * re-attaches cached library sources on subsequent resyncs when `AdditionalClassifierArtifactsModel` is skipped.
+     * support is disabled), Phased Sync attaches library sources, populates [LibraryFilePaths], and re-attaches cached library sources on
+     * subsequent resyncs when `AdditionalClassifierArtifactsModel` is skipped.
      */
     fun verifyFakeSourcesViaAdditionalClassifierArtifactsModel(
       projectRule: IntegrationTestEnvironmentRule,
       agpVersion: AgpVersionSoftwareEnvironmentDescriptor,
       disableMultiVariantAdditionalArtifactSupport: Boolean = false,
     ) {
-      StudioFlags.PHASED_SYNC_DISABLE_LEGACY_MODEL_PROVIDERS_FOR_SUPPORTED_PROJECTS.overrideForTest(true, projectRule.testRootDisposable)
       if (disableMultiVariantAdditionalArtifactSupport) {
         StudioFlags.GRADLE_MULTI_VARIANT_ADDITIONAL_ARTIFACT_SUPPORT.overrideForTest(false, projectRule.testRootDisposable)
       }

@@ -2031,7 +2031,6 @@ class PhasedSyncVariantNameResolutionTest {
       val flags =
         Mockito.mock(GradleSyncStudioFlags::class.java).apply {
           whenever(studioFlagUsedPhasedSyncVariantResolution).thenReturn(useNewVariantResolution)
-          whenever(studioFlagPhasedSyncDependencyResolutionEnabled).thenReturn(useNewVariantResolution)
         }
       whenever(syncOptions.flags).thenReturn(flags)
       whenever(syncOptions.selectedVariants).thenReturn(SelectedVariants(emptyMap()))
@@ -2304,7 +2303,6 @@ class PhasedSyncVariantNameResolutionTest {
           studioFlagSupportFutureAgpVersions = false,
           studioFlagFetchKotlinModelsInParallel = false,
           studioFlagUsedPhasedSyncVariantResolution = true,
-          studioFlagPhasedSyncDependencyResolutionEnabled = true,
         )
       val discoverySyncOptions =
         SingleVariantSyncActionOptions(
@@ -2678,7 +2676,6 @@ class PhasedSyncVariantNameResolutionTest {
     val flags =
       Mockito.mock(GradleSyncStudioFlags::class.java).apply {
         whenever(studioFlagUsedPhasedSyncVariantResolution).thenReturn(true)
-        whenever(studioFlagPhasedSyncDependencyResolutionEnabled).thenReturn(true)
       }
     whenever(syncOptions.flags).thenReturn(flags)
     whenever(syncOptions.selectedVariants).thenReturn(SelectedVariants(emptyMap()))

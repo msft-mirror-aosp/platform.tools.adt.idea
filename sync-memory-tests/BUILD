@@ -144,15 +144,6 @@ iml_module(
                 "ci:perfgate-linux",
             ],
         },
-        "Benchmark2000CpuWithDependencyResolutionPhase": {
-            "test_filter": "com.android.tools.idea.gradle.project.sync.cpu.Benchmark2000CpuWithDependencyResolutionPhaseTest",
-            "additional_jvm_args": ["-Xmx6g"],
-            "tags": [
-                "noci:studio-win",
-                "noci:studio-linux",
-                "ci:perfgate-linux",
-            ],
-        },
         "Benchmark2000CpuAgp813": {
             "test_filter": "com.android.tools.idea.gradle.project.sync.cpu.Benchmark2000CpuAgp813Test",
             "additional_jvm_args": ["-Xmx6g"],
@@ -172,23 +163,6 @@ iml_module(
         },
         "Benchmark2000CpuAgp813PhasedSyncOff": {
             "test_filter": "com.android.tools.idea.gradle.project.sync.cpu.Benchmark2000CpuAgp813PhasedSyncOffTest",
-            "additional_jvm_args": ["-Xmx6g"],
-            "tags": [
-                "noci:studio-win",
-                "noci:studio-linux",
-                "ci:perfgate-linux",
-            ],
-            "data": [
-                "//tools/base/build-system/previous-versions:8.13.0",
-                "//tools/base/build-system:gradle-distrib-8.13",
-                "//prebuilts/studio/sdk:build-tools/35.0.0",
-                "//prebuilts/studio/sdk:platforms/android-35",
-                "//prebuilts/studio/jdk/jdk17:jdk_runtime_files",
-                "//tools/base/build-system/integration-test:kotlin_gradle_plugin_2_3_10_prebuilts_for_sync_benchmarks",
-            ],
-        },
-        "Benchmark2000CpuAgp813WithDependencyResolutionPhase": {
-            "test_filter": "com.android.tools.idea.gradle.project.sync.cpu.Benchmark2000CpuAgp813WithDependencyResolutionPhaseTest",
             "additional_jvm_args": ["-Xmx6g"],
             "tags": [
                 "noci:studio-win",

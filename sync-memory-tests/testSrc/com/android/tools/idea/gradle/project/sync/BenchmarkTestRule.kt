@@ -46,8 +46,6 @@ const val SUBSET_2000_STANDARD_MACHINE_NAME = "2000Modules_StandardMachine"
 const val SUBSET_2000_PHASED_SYNC_OFF_NAME = "2000Modules_PhasedSyncOff"
 const val SUBSET_2000_AGP_8_13_NAME = "2000Modules_AGP_8.13"
 const val SUBSET_2000_AGP_8_13_PHASED_SYNC_OFF_NAME = "2000Modules_AGP_8.13_PhasedSyncOff"
-const val SUBSET_2000_WITH_DEPENDENCY_RESOLUTION_PHASE_NAME = "2000Modules_WithDependencyResolutionPhase"
-const val SUBSET_2000_AGP_8_13_WITH_DEPENDENCY_RESOLUTION_PHASE_NAME = "2000Modules_AGP_8.13_WithDependencyResolutionPhase"
 
 // Benchmarks with Gradle Project Isolation enabled
 const val SUBSET_2000_ISOLATED_PROJECTS_NAME = "2000Modules_IsolatedProjects"

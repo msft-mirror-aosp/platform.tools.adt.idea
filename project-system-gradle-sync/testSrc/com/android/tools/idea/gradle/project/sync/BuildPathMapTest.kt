@@ -414,7 +414,6 @@ class BuildPathMapTest {
         studioFlagSupportFutureAgpVersions = false,
         studioFlagFetchKotlinModelsInParallel = true,
         studioFlagUsedPhasedSyncVariantResolution = true,
-        studioFlagPhasedSyncDependencyResolutionEnabled = true,
       )
     return AllVariantsSyncActionOptions(
       flags = flags,
