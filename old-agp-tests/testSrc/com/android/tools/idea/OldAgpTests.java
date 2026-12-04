@@ -55,6 +55,7 @@ import org.junit.runner.RunWith;
 @RunWith(OldAgpSuite.class)
 @JarTestSuiteRunner.ExcludeClasses({
   OldAgpTests.class,
+  OldAgpVersionsConsistencyTest.class,
   IdeModelTestSuite.class,
   SyncProject_AGP_70Test.class,
   SyncProject_AGP_71Test.class,
