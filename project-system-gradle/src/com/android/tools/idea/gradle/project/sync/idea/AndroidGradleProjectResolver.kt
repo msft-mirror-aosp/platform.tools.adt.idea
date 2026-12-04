@@ -929,7 +929,7 @@ class AndroidGradleProjectResolver @NonInjectable @VisibleForTesting internal co
       )
     }
 
-    private fun maybeCreateNdkModuleModel(moduleName: String, rootModulePath: File, ideModels: IdeAndroidModels): NdkModuleModel? {
+    internal fun maybeCreateNdkModuleModel(moduleName: String, rootModulePath: File, ideModels: IdeAndroidModels): NdkModuleModel? {
       // Prefer V2 NativeModule if available
       val selectedAbiName = ideModels.selectedAbiName ?: return null
       // If there are models we have a selected ABI name.

@@ -36,21 +36,28 @@ import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntity
 import com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntityId
 import com.android.tools.idea.gradle.project.entities.GradleModuleModelEntity
+import com.android.tools.idea.gradle.project.entities.NdkModuleModelEntity
 import com.android.tools.idea.gradle.project.entities.attachDependenciesToModuleEntity
 import com.android.tools.idea.gradle.project.entities.gradleAndroidModel
 import com.android.tools.idea.gradle.project.entities.gradleModuleModel
+import com.android.tools.idea.gradle.project.entities.ndkModuleModel
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelData
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl
 import com.android.tools.idea.gradle.project.model.GradleModuleModel
+import com.android.tools.idea.gradle.project.sync.IdeAndroidModels
 import com.android.tools.idea.gradle.project.sync.ModelFeature
 import com.android.tools.idea.gradle.project.sync.ModelVersions
 import com.android.tools.idea.gradle.project.sync.SyncActionOptions
 import com.android.tools.idea.gradle.project.sync.convert
 import com.android.tools.idea.gradle.project.sync.getAllChildren
+import com.android.tools.idea.gradle.project.sync.idea.AndroidGradleProjectResolver.Companion.maybeCreateNdkModuleModel
 import com.android.tools.idea.gradle.project.sync.idea.AndroidGradleProjectResolver.Companion.toIdeDeclaredDependencies
+import com.android.tools.idea.gradle.project.sync.idea.ModuleUtil.getModuleName
 import com.android.tools.idea.gradle.project.sync.patchForKapt
 import com.android.tools.idea.sdk.AndroidSdks
 import com.google.common.collect.HashBasedTable
+import com.intellij.facet.FacetManager
+import com.intellij.facet.FacetTypeRegistry
 import com.intellij.java.workspace.entities.JavaModuleSettingsEntity
 import com.intellij.java.workspace.entities.JavaModuleSettingsEntityBuilder
 import com.intellij.java.workspace.entities.JavaResourceRootPropertiesEntity
@@ -67,14 +74,17 @@ import com.intellij.openapi.module.Module
 import com.intellij.openapi.progress.checkCanceled
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.modules
+import com.intellij.openapi.roots.ExternalProjectSystemRegistry
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.getAndUpdateUserData
 import com.intellij.openapi.util.io.CanonicalPathPrefixTree
 import com.intellij.openapi.vfs.VfsUtilCore.pathToUrl
+import com.intellij.platform.backend.workspace.workspaceModel
 import com.intellij.platform.workspace.jps.entities.ContentRootEntity
 import com.intellij.platform.workspace.jps.entities.ContentRootEntityBuilder
 import com.intellij.platform.workspace.jps.entities.ExcludeUrlEntity
 import com.intellij.platform.workspace.jps.entities.ExternalSystemModuleOptionsEntity
+import com.intellij.platform.workspace.jps.entities.FacetEntity
 import com.intellij.platform.workspace.jps.entities.InheritedSdkDependency
 import com.intellij.platform.workspace.jps.entities.ModuleEntity
 import com.intellij.platform.workspace.jps.entities.ModuleEntityBuilder
@@ -94,6 +104,7 @@ import com.intellij.platform.workspace.storage.EntityStorage
 import com.intellij.platform.workspace.storage.ImmutableEntityStorage
 import com.intellij.platform.workspace.storage.MutableEntityStorage
 import com.intellij.pom.java.LanguageLevel
+import com.intellij.workspaceModel.ide.legacyBridge.findModule
 import com.intellij.workspaceModel.ide.legacyBridge.impl.java.JAVA_RESOURCE_ROOT_ENTITY_TYPE_ID
 import com.intellij.workspaceModel.ide.legacyBridge.impl.java.JAVA_SOURCE_ROOT_ENTITY_TYPE_ID
 import com.intellij.workspaceModel.ide.legacyBridge.impl.java.JAVA_TEST_RESOURCE_ROOT_ENTITY_TYPE_ID
@@ -335,6 +346,7 @@ internal class AndroidSourceRootSyncExtension : GradleSyncExtension {
 
   override suspend fun updateBridgeModel(context: ProjectResolverContext, phase: GradleSyncPhase) {
     performModuleActions(context)
+    setFacetExternalSources(context, phase)
   }
 
   /**
@@ -349,6 +361,29 @@ internal class AndroidSourceRootSyncExtension : GradleSyncExtension {
       val module = checkNotNull(modulesByName[moduleName]) { "No module found for module with registered actions!" }
       actions.forEach { it(module) }
     }
+  }
+
+  /**
+   * Sets [com.intellij.facet.Facet.externalSource] for facets bridged from [FacetEntity]s created in [phase], since `FacetManagerBridge`
+   * only derives `externalSource` from `JpsImportedEntitySource` (not [AndroidGradleProjectEntitySource]).
+   */
+  private fun setFacetExternalSources(context: ProjectResolverContext, phase: GradleSyncPhase) {
+    if (!context.isPhasedSyncEnabled) return
+    val snapshot = context.project.workspaceModel.currentSnapshot
+    val entitySource = AndroidGradleProjectEntitySource(context.projectPath, phase)
+    val externalSource = ExternalProjectSystemRegistry.getInstance().getSourceById(GradleConstants.SYSTEM_ID.id)
+    val facetTypeRegistry = FacetTypeRegistry.getInstance()
+    snapshot
+      .entitiesBySource { it == entitySource }
+      .filterIsInstance<FacetEntity>()
+      .forEach { facetEntity ->
+        val module =
+          checkNotNull(facetEntity.module.findModule(snapshot)) {
+            "No module found for facet ${facetEntity.name} on ${facetEntity.module.name}"
+          }
+        val facetType = facetTypeRegistry.findFacetType(facetEntity.typeId.name) ?: return@forEach
+        FacetManager.getInstance(module).findFacet(facetType.id, facetEntity.name)?.externalSource = externalSource
+      }
   }
 }
 
@@ -373,14 +408,40 @@ internal class AndroidSourceRootSyncAdditionalPhaseContributor : GradleSyncContr
     val updatedEntities = MutableEntityStorage.from(storage)
     previousResult.allAndroidProjectContexts.forEach {
       with(it) {
-        updatedEntities.modifyModuleEntity(holderModuleEntity) {
-          val ideaModule = ideaProjectPathToModulePerBuild[buildModel, gradleProject.path] ?: return@modifyModuleEntity
+        ideaProjectPathToModulePerBuild[buildModel, gradleProject.path]?.let { ideaModule ->
           setExcludeDirectoriesForHolderModule(updatedEntities, ideaModule)
         }
+        setupNdkModelAndFacet(updatedEntities)
       }
     }
 
     return updatedEntities.toSnapshot()
+  }
+
+  /**
+   * Populates [NdkFacet] and [NdkModuleModelEntity] on the holder module during [GradleSyncPhase.ADDITIONAL_MODEL_PHASE] using the
+   * [IdeAndroidModels] produced after native build configuration completes in [PhasedSyncAdditionalModelProvider].
+   */
+  private fun SyncContributorAndroidProjectContext.setupNdkModelAndFacet(storage: MutableEntityStorage) {
+    val ideAndroidModels = context.getProjectModel(projectModel, IdeAndroidModels::class.java) ?: return
+    val ndkModuleName = holderModuleEntity.name + "." + getModuleName(IdeArtifactName.MAIN)
+    val rootModulePath = File(externalProject.projectDir.path)
+    val ndkModuleModel = maybeCreateNdkModuleModel(ndkModuleName, rootModulePath, ideAndroidModels) ?: return
+
+    val currentHolderModule =
+      checkNotNull(storage.resolve(holderModuleEntity.symbolicId)) {
+        "No holder module entity found for ${holderModuleEntity.name}"
+      }
+    storage.modifyModuleEntity(currentHolderModule) {
+      createNdkFacet(this, ndkModuleModel)
+      this.ndkModuleModel =
+        NdkModuleModelEntity(
+          entitySource = createProjectEntitySource(phase),
+          ndkModuleModel = ndkModuleModel,
+        )
+      // Same workaround as SOURCE_SET_MODEL_PHASE: ensure the newly attached FacetEntity is recorded in changed props.
+      this.moduleSettings = moduleSettings
+    }
   }
 
   /** Creates exclude directories based on the information provided by the [IdeaModule] model. */

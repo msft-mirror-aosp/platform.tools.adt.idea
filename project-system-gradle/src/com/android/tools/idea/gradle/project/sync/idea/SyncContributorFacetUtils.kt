@@ -18,11 +18,11 @@ package com.android.tools.idea.gradle.project.sync.idea
 import com.android.AndroidProjectTypes
 import com.android.builder.model.v2.ide.ProjectType
 import com.android.tools.idea.gradle.project.facet.gradle.GradleFacet
+import com.android.tools.idea.gradle.project.facet.ndk.NdkFacet
+import com.android.tools.idea.gradle.project.model.NdkModuleModel
+import com.android.tools.idea.gradle.project.model.VariantAbi
 import com.intellij.facet.FacetConfiguration
-import com.intellij.facet.FacetManager
-import com.intellij.facet.FacetTypeId
 import com.intellij.facet.impl.FacetUtil
-import com.intellij.openapi.roots.ExternalProjectSystemRegistry
 import com.intellij.openapi.util.JDOMUtil
 import com.intellij.platform.workspace.jps.entities.FacetEntity
 import com.intellij.platform.workspace.jps.entities.FacetEntityTypeId
@@ -30,14 +30,12 @@ import com.intellij.platform.workspace.jps.entities.ModuleEntityBuilder
 import java.io.File
 import org.jetbrains.android.facet.AndroidFacet
 import org.jetbrains.plugins.gradle.service.syncAction.GradleSyncPhase
-import org.jetbrains.plugins.gradle.util.GradleConstants
 
 internal fun SyncContributorAndroidProjectContext.createAndroidGradleFacet(moduleEntity: ModuleEntityBuilder) {
   val configuration = GradleFacet.getFacetType().createDefaultConfiguration().apply { LAST_KNOWN_AGP_VERSION = versions.agpVersionAsString }
   createFacet(
     GradleFacet.ANDROID_GRADLE_FACET_NAME,
     FacetEntityTypeId(GradleFacet.getFacetType().stringId),
-    GradleFacet.getFacetTypeId(),
     configuration,
     moduleEntity,
   )
@@ -78,30 +76,41 @@ internal fun SyncContributorAndroidProjectContext.createAndroidFacet(moduleEntit
   createFacet(
     AndroidFacet.NAME,
     FacetEntityTypeId(AndroidFacet.getFacetType().stringId),
-    AndroidFacet.getFacetType().id,
     configuration,
     moduleEntity,
+  )
+}
+
+internal fun SyncContributorAndroidProjectContext.createNdkFacet(
+  moduleEntity: ModuleEntityBuilder,
+  ndkModuleModel: NdkModuleModel,
+) {
+  val configuration =
+    NdkFacet.facetType.createDefaultConfiguration().apply {
+      selectedVariantAbi = VariantAbi(ndkModuleModel.selectedVariant, ndkModuleModel.selectedAbi)
+    }
+  createFacet(
+    NdkFacet.facetName,
+    FacetEntityTypeId(NdkFacet.facetType.stringId),
+    configuration,
+    moduleEntity,
+    GradleSyncPhase.ADDITIONAL_MODEL_PHASE,
   )
 }
 
 private fun SyncContributorAndroidProjectContext.createFacet(
   name: String,
   typeId: FacetEntityTypeId,
-  facetTypeId: FacetTypeId<*>,
   configuration: FacetConfiguration,
   moduleEntity: ModuleEntityBuilder,
+  phase: GradleSyncPhase = GradleSyncPhase.SOURCE_SET_MODEL_PHASE,
 ) {
   val facet =
     FacetEntity(
       name,
       typeId,
-      createProjectEntitySource(GradleSyncPhase.SOURCE_SET_MODEL_PHASE),
+      createProjectEntitySource(phase),
     )
-  // Set external source for facet, as this is not serialized
-  registerModuleAction(moduleEntity.name) { module ->
-    val facet = FacetManager.getInstance(module).getFacetByType(facetTypeId) ?: return@registerModuleAction
-    facet.externalSource = ExternalProjectSystemRegistry.getInstance().getSourceById(GradleConstants.SYSTEM_ID.id)
-  }
 
   // Associate facet with the module entity
   facet.module = moduleEntity

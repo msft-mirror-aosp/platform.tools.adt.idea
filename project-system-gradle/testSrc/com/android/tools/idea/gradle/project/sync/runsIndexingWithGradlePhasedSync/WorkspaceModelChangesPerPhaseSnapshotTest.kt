@@ -207,6 +207,7 @@ class WorkspaceModelChangesPerPhaseSnapshotTest(val testProject: TestProject) : 
         TestProject.BUILD_CONFIG_AS_BYTECODE_ENABLED,
         TestProject.MULTI_FLAVOR,
         TestProject.COMPOSITE_BUILD,
+        TestProject.BASIC_CMAKE_APP,
       )
 
     private val entityDumpers =

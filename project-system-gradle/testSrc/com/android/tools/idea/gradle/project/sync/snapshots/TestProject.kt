@@ -61,6 +61,7 @@ enum class TestProject(
   override val expectedSyncIssues: Set<Int> = emptySet(),
   override val verifyOpened: ((Project) -> Unit)? = null,
   override val switchVariant: TemplateBasedTestProject.VariantSelection? = null,
+  private val testDataDirectoryWorkspaceRelativePath: String = "tools/adt/idea/android/testData/snapshots",
 ) : TemplateBasedTestProject {
   APP_WITH_ML_MODELS(TestProjectToSnapshotPaths.APP_WITH_ML_MODELS),
   APP_WITH_BUILDSRC(TestProjectToSnapshotPaths.APP_WITH_BUILDSRC),
@@ -253,6 +254,23 @@ enum class TestProject(
   CUSTOM_NAMESPACE(TestProjectToSnapshotPaths.CUSTOM_NAMESPACE),
   WITH_GRADLE_METADATA(TestProjectToSnapshotPaths.WITH_GRADLE_METADATA),
   BASIC_CMAKE_APP(TestProjectToSnapshotPaths.BASIC_CMAKE_APP),
+  DEPENDENT_NATIVE_MODULES(
+    TestProjectPaths.DEPENDENT_NATIVE_MODULES,
+    isCompatibleWith = { it == AGP_CURRENT },
+    testDataDirectoryWorkspaceRelativePath = "tools/adt/idea/android/testData",
+  ),
+  HELLO_JNI(
+    TestProjectPaths.HELLO_JNI,
+    isCompatibleWith = { it == AGP_CURRENT },
+    testDataDirectoryWorkspaceRelativePath = "tools/adt/idea/android/testData",
+  ),
+  HELLO_JNI_SWITCH_VARIANT(
+    TestProjectPaths.HELLO_JNI,
+    testName = "switchVariant",
+    isCompatibleWith = { it == AGP_CURRENT },
+    switchVariant = TemplateBasedTestProject.VariantSelection(":app", "arm8Debug"),
+    testDataDirectoryWorkspaceRelativePath = "tools/adt/idea/android/testData",
+  ),
   PSD_SAMPLE_GROOVY(TestProjectToSnapshotPaths.PSD_SAMPLE_GROOVY),
   COMPOSITE_BUILD(
     TestProjectToSnapshotPaths.COMPOSITE_BUILD,
@@ -619,7 +637,7 @@ enum class TestProject(
     isCompatibleWith = { it >= AgpVersionSoftwareEnvironmentDescriptor.AGP_CURRENT },
   );
 
-  override fun getTestDataDirectoryWorkspaceRelativePath(): String = "tools/adt/idea/android/testData/snapshots"
+  override fun getTestDataDirectoryWorkspaceRelativePath(): String = testDataDirectoryWorkspaceRelativePath
 
   override fun getAdditionalRepos(): Collection<File> =
     listOf(File(AndroidTestBase.getTestDataPath(), PathUtil.toSystemDependentName(TestProjectPaths.PSD_SAMPLE_REPO)))
@@ -637,11 +655,12 @@ enum class TestProjectOther(
   override val expectedSyncIssues: Set<Int> = emptySet(),
   override val verifyOpened: ((Project) -> Unit)? = null,
   override val switchVariant: TemplateBasedTestProject.VariantSelection? = null,
+  private val testDataDirectoryWorkspaceRelativePath: String = "tools/adt/idea/android/testData/snapshots",
 ) : TemplateBasedTestProject {
   JPS_WITH_QUALIFIED_NAMES(TestProjectToSnapshotPaths.JPS_WITH_QUALIFIED_NAMES),
   SIMPLE_APPLICATION_CORRUPTED_MISSING_IML_40(TestProjectToSnapshotPaths.SIMPLE_APPLICATION_CORRUPTED_MISSING_IML_40);
 
-  override fun getTestDataDirectoryWorkspaceRelativePath(): String = "tools/adt/idea/android/testData/snapshots"
+  override fun getTestDataDirectoryWorkspaceRelativePath(): String = testDataDirectoryWorkspaceRelativePath
 
   override fun getAdditionalRepos(): Collection<File> =
     listOf(File(AndroidTestBase.getTestDataPath(), PathUtil.toSystemDependentName(TestProjectPaths.PSD_SAMPLE_REPO)))

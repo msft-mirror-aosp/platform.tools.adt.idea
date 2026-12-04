@@ -105,6 +105,10 @@ abstract class PhasedSyncSnapshotTestBase(checkObjectIdentity: Boolean = false) 
         TestProject.TWO_JARS,
         TestProject.ANDROID_KOTLIN_MULTIPLATFORM,
         TestProject.TEST_SUITES,
+        TestProject.BASIC_CMAKE_APP,
+        TestProject.DEPENDENT_NATIVE_MODULES,
+        TestProject.HELLO_JNI,
+        TestProject.HELLO_JNI_SWITCH_VARIANT,
       )
   }
 }

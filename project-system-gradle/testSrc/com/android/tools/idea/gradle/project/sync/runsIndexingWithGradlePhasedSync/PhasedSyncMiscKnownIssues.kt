@@ -128,7 +128,8 @@ internal object UnactionableConsistencyIssues {
 
   fun ideModels(testProject: TestProject) =
     when (testProject) {
-      TestProject.MULTI_FLAVOR_SWITCH_VARIANT ->
+      TestProject.MULTI_FLAVOR_SWITCH_VARIANT,
+      TestProject.HELLO_JNI_SWITCH_VARIANT ->
         setOf(
           // TODO:(b/384022658): This is a quirk of this project where we have to capture the intermediate state switching variants
           // (essentially
