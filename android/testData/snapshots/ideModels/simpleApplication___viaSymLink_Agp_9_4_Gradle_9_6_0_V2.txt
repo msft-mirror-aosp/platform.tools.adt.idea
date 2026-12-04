@@ -54,9 +54,9 @@ MODULE                        : project_sm_src
                     qName                         : :app:testDebugUnitTest
 MODULE                        : project_sm_src.app
     GradleModuleModel
-        agpVersion                    : 9.1.0
+        agpVersion                    : 9.4.0
         gradlePath                    : :app
-        gradleVersion                 : 9.3.1
+        gradleVersion                 : 9.6.0
         buildFile                     : <ROOT>_sm_src/app/build.gradle
         buildFilePath                 : <ROOT>_sm_src/app/build.gradle
         rootFolderPath                : <ROOT>_sm_src
@@ -160,6 +160,13 @@ MODULE                        : project_sm_src.app
             JniLibsDirectories            : <ROOT>_sm_src/app/src/main/jniLibs [-]
             BaselineProfileDirectories    : <ROOT>_sm_src/app/src/main/baselineProfiles [-]
             KeepRulesDirectories          : <ROOT>_sm_src/app/src/main/keepRules [-]
+            ApiConfigurationName          : api
+            CompileOnlyConfigurationName  : compileOnly
+            CompileOnlyApiConfigurationName         : api
+            ImplementationConfigurationName         : implementation
+            RuntimeOnlyConfigurationName  : runtimeOnly
+            AnnotationProcessorConfigurationName    : annotationProcessor
+            KaptConfigurationName         : kapt
         ExtraSourceProviders
             ExtraSourceProvider
                 ArtifactName                  : _android_test_
@@ -175,6 +182,13 @@ MODULE                        : project_sm_src.app
                     JniLibsDirectories            : <ROOT>_sm_src/app/src/androidTest/jniLibs [-]
                     BaselineProfileDirectories    : <ROOT>_sm_src/app/src/androidTest/baselineProfiles [-]
                     KeepRulesDirectories          : <ROOT>_sm_src/app/src/androidTest/keepRules [-]
+                    ApiConfigurationName          : androidTestApi
+                    CompileOnlyConfigurationName  : androidTestCompileOnly
+                    CompileOnlyApiConfigurationName         : androidTestApi
+                    ImplementationConfigurationName         : androidTestImplementation
+                    RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
+                    AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
+                    KaptConfigurationName         : kaptAndroidTest
             ExtraSourceProvider
                 ArtifactName                  : _unit_test_
                 SourceProvider
@@ -189,6 +203,13 @@ MODULE                        : project_sm_src.app
                     JniLibsDirectories            : <ROOT>_sm_src/app/src/test/jniLibs [-]
                     BaselineProfileDirectories    : <ROOT>_sm_src/app/src/test/baselineProfiles [-]
                     KeepRulesDirectories          : <ROOT>_sm_src/app/src/test/keepRules [-]
+                    ApiConfigurationName          : testApi
+                    CompileOnlyConfigurationName  : testCompileOnly
+                    CompileOnlyApiConfigurationName         : testApi
+                    ImplementationConfigurationName         : testImplementation
+                    RuntimeOnlyConfigurationName  : testRuntimeOnly
+                    AnnotationProcessorConfigurationName    : testAnnotationProcessor
+                    KaptConfigurationName         : kaptTest
     BuildTypes
         BuildType
             Name                          : debug
@@ -211,6 +232,13 @@ MODULE                        : project_sm_src.app
             JniLibsDirectories            : <ROOT>_sm_src/app/src/debug/jniLibs [-]
             BaselineProfileDirectories    : <ROOT>_sm_src/app/src/debug/baselineProfiles [-]
             KeepRulesDirectories          : <ROOT>_sm_src/app/src/debug/keepRules [-]
+            ApiConfigurationName          : debugApi
+            CompileOnlyConfigurationName  : debugCompileOnly
+            CompileOnlyApiConfigurationName         : debugApi
+            ImplementationConfigurationName         : debugImplementation
+            RuntimeOnlyConfigurationName  : debugRuntimeOnly
+            AnnotationProcessorConfigurationName    : debugAnnotationProcessor
+            KaptConfigurationName         : kaptDebug
         ExtraSourceProviders
             ExtraSourceProvider
                 ArtifactName                  : _android_test_
@@ -226,6 +254,13 @@ MODULE                        : project_sm_src.app
                     JniLibsDirectories            : <ROOT>_sm_src/app/src/androidTestDebug/jniLibs [-]
                     BaselineProfileDirectories    : <ROOT>_sm_src/app/src/androidTestDebug/baselineProfiles [-]
                     KeepRulesDirectories          : <ROOT>_sm_src/app/src/androidTestDebug/keepRules [-]
+                    ApiConfigurationName          : androidTestDebugApi
+                    CompileOnlyConfigurationName  : androidTestDebugCompileOnly
+                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    ImplementationConfigurationName         : androidTestDebugImplementation
+                    RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
+                    AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
+                    KaptConfigurationName         : kaptAndroidTestDebug
         ExtraSourceProviders
             ExtraSourceProvider
                 ArtifactName                  : _unit_test_
@@ -241,9 +276,16 @@ MODULE                        : project_sm_src.app
                     JniLibsDirectories            : <ROOT>_sm_src/app/src/testDebug/jniLibs [-]
                     BaselineProfileDirectories    : <ROOT>_sm_src/app/src/testDebug/baselineProfiles [-]
                     KeepRulesDirectories          : <ROOT>_sm_src/app/src/testDebug/keepRules [-]
+                    ApiConfigurationName          : testDebugApi
+                    CompileOnlyConfigurationName  : testDebugCompileOnly
+                    CompileOnlyApiConfigurationName         : testDebugApi
+                    ImplementationConfigurationName         : testDebugImplementation
+                    RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
+                    AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
+                    KaptConfigurationName         : kaptTestDebug
         BuildType
             Name                          : release
-            ProguardFiles                 : <ROOT>_sm_src/app/build/intermediates/default_proguard_files/global/proguard-android-optimize.txt-9.1.0 [-]
+            ProguardFiles                 : <ROOT>_sm_src/app/build/intermediates/default_proguard_files/global/proguard-android-optimize.txt-9.4.0 [-]
             ProguardFiles                 : <ROOT>_sm_src/app/proguard-rules.pro
             IsDebuggable                  : false
             IsJniDebuggable               : false
@@ -264,6 +306,13 @@ MODULE                        : project_sm_src.app
             JniLibsDirectories            : <ROOT>_sm_src/app/src/release/jniLibs [-]
             BaselineProfileDirectories    : <ROOT>_sm_src/app/src/release/baselineProfiles [-]
             KeepRulesDirectories          : <ROOT>_sm_src/app/src/release/keepRules [-]
+            ApiConfigurationName          : releaseApi
+            CompileOnlyConfigurationName  : releaseCompileOnly
+            CompileOnlyApiConfigurationName         : releaseApi
+            ImplementationConfigurationName         : releaseImplementation
+            RuntimeOnlyConfigurationName  : releaseRuntimeOnly
+            AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
+            KaptConfigurationName         : kaptRelease
     SigningConfigs
         SigningConfig
             Name                          : debug
@@ -1119,7 +1168,7 @@ MODULE                        : project_sm_src.app
                     explicitApi                   : disable
                     explicitReturnTypes           : disable
                     headerModeType                : any
-                    returnValueChecker            : disable
+                    returnValueChecker            : default
                     useFirLT                      : true
             debugAndroidTest
                 compilerArguments             : K2JVMCompilerArguments
@@ -1137,7 +1186,7 @@ MODULE                        : project_sm_src.app
                     explicitApi                   : disable
                     explicitReturnTypes           : disable
                     headerModeType                : any
-                    returnValueChecker            : disable
+                    returnValueChecker            : default
                     useFirLT                      : true
             debugUnitTest
                 compilerArguments             : K2JVMCompilerArguments
@@ -1154,7 +1203,7 @@ MODULE                        : project_sm_src.app
                     explicitApi                   : disable
                     explicitReturnTypes           : disable
                     headerModeType                : any
-                    returnValueChecker            : disable
+                    returnValueChecker            : default
                     useFirLT                      : true
         gradleUserHome                : <GRADLE>
         hasKotlinPlugin               : true

@@ -38,6 +38,9 @@ import com.android.tools.idea.gradle.project.sync.SyncProject_AGP_8_12_Test;
 import com.android.tools.idea.gradle.project.sync.SyncProject_AGP_8_13_Test;
 import com.android.tools.idea.gradle.project.sync.SyncProject_AGP_9_0_Test;
 import com.android.tools.idea.gradle.project.sync.SyncProject_AGP_9_1_Test;
+import com.android.tools.idea.gradle.project.sync.SyncProject_AGP_9_2_Test;
+import com.android.tools.idea.gradle.project.sync.SyncProject_AGP_9_3_Test;
+import com.android.tools.idea.gradle.project.sync.SyncProject_AGP_9_4_Test;
 import com.android.tools.tests.IdeaTestSuiteBase;
 import com.android.tools.tests.MavenRepoRule;
 import com.intellij.openapi.util.IconLoader;
@@ -74,6 +77,9 @@ import org.junit.runner.RunWith;
   SyncProject_AGP_8_13_Test.class,
   SyncProject_AGP_9_0_Test.class,
   SyncProject_AGP_9_1_Test.class,
+  SyncProject_AGP_9_2_Test.class,
+  SyncProject_AGP_9_3_Test.class,
+  SyncProject_AGP_9_4_Test.class,
 })
 public class OldAgpTests extends IdeaTestSuiteBase {
 
