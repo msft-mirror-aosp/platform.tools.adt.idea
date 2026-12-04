@@ -20,6 +20,7 @@ import com.android.tools.idea.gradle.model.IdeAndroidProject
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
 import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailure
 import java.io.File
 import java.io.Serializable
@@ -111,4 +112,6 @@ internal data class CachedAndroidProjectData(
   val shouldSkipRuntimeClassPathForLibraries: Boolean,
   /** Unique module IDs ([Modules.createUniqueModuleId]) of all outgoing project dependencies across same-build and cross-build edges. */
   val allOutgoingProjectDependencies: List<String>,
+  val selectedAbiName: String? = null,
+  val ideNativeModule: IdeNativeModule? = null,
 )

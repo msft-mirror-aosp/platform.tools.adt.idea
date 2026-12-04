@@ -40,6 +40,7 @@ import com.android.tools.idea.gradle.model.IdeSyncIssue.Companion.TYPE_GENERIC
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.android.tools.idea.gradle.model.impl.IdeBasicVariantNameImpl
 import com.android.tools.idea.gradle.model.impl.IdeSyncIssueImpl
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.util.io.FileUtil
 import java.io.File
@@ -89,6 +90,8 @@ class AndroidProjectDataMappingNode(
   moduleId: String,
   mavenCoordinates: ProjectMavenCoordinates? = null,
   isSeen: Boolean = false,
+  val ideNativeModule: IdeNativeModule? = null,
+  var selectedAbiName: String? = null,
 ) : ProjectDataMappingNode(declaredDependencies, moduleId, mavenCoordinates, isSeen) {
   // Only instantiate these if we need to use attributes resolution disambiguation logic.
   val productFlavorsByDimensionAndName: Map<Pair<String, String>, ProductFlavor> by
@@ -135,6 +138,8 @@ data class AndroidProjectData(
   val shouldSkipRuntimeClassPathForLibraries: Boolean,
   val legacyAndroidGradlePluginProperties: LegacyAndroidGradlePluginProperties?,
   val mavenCoordinates: ProjectMavenCoordinates? = null,
+  val ideNativeModule: IdeNativeModule? = null,
+  var selectedAbiName: String? = null,
 )
 
 /**
@@ -333,6 +338,24 @@ class VariantResolutionContext {
 
   /** Map of project identity to the final variant selection (Registry of Outcomes). */
   val projectToSelectedVariants = mutableMapOf<String, VariantAndPriority>()
+
+  /**
+   * Records [incoming] as the variant requirement for [dependencyId]:
+   * - Higher priority (smaller number) overwrites an existing requirement.
+   * - On equal priority, preserves an incoming non-null [VariantRequirement.abiRequirement] if the existing requirement came from a
+   *   non-native consumer (`abiRequirement == null`), preventing consumer iteration order from dropping native ABI propagation.
+   */
+  fun recordRequirement(dependencyId: String, incoming: VariantRequirement) {
+    val existing = projectVariantRequirements[dependencyId]
+    when {
+      existing == null || incoming.priority < existing.priority -> {
+        projectVariantRequirements[dependencyId] = incoming
+      }
+      incoming.priority == existing.priority && existing.abiRequirement == null && incoming.abiRequirement != null -> {
+        projectVariantRequirements[dependencyId] = existing.copy(abiRequirement = incoming.abiRequirement)
+      }
+    }
+  }
 }
 
 /** The group of requirements defining a project's variant resolution. */
@@ -347,6 +370,8 @@ data class VariantRequirement(
   val missingDimensionStrategies: Map<String, MissingDimensionStrategies> = emptyMap(),
   /** The priority of this expected variant (used to compare consumers priority) */
   val priority: Int,
+  /** The ABI propagated from an upstream native consumer (tunneled through non-native intermediate modules). */
+  val abiRequirement: String? = null,
 )
 
 /**
@@ -386,6 +411,8 @@ fun setupProjectsVariantsAndConsume(
           legacyAndroidGradlePluginProperties = androidData.legacyAndroidGradlePluginProperties,
           moduleId = gradleProject.moduleId(),
           mavenCoordinates = androidData.mavenCoordinates,
+          ideNativeModule = androidData.ideNativeModule,
+          selectedAbiName = androidData.selectedAbiName,
         )
     } +
       kmpProjectsData.map { (gradleProject, kmpData) ->
@@ -405,9 +432,12 @@ fun setupProjectsVariantsAndConsume(
   val nodesByProject = projectNodesRegistry.toMap()
 
   projectsData.forEach { (gradleProject, androidProjectContext) ->
-    // Update the selected variant for this project if there were no exceptions thrown: this is important because this data is
+    // Update the selected variant and ABI for this project if there were no exceptions thrown: this is important because this data is
     // passed through to other model builders.
-    resultsForVariants[gradleProject]?.let { androidProjectContext.selectedVariantName = it }
+    resultsForVariants[gradleProject]?.let { resolved ->
+      resolved.variantName?.let { androidProjectContext.selectedVariantName = it }
+      androidProjectContext.selectedAbiName = resolved.abiName
+    }
 
     cacheAndroidDataAndConsumeProjectVariant(
       gradleProject,
@@ -418,6 +448,8 @@ fun setupProjectsVariantsAndConsume(
       androidProjectContext.ideAndroidProject,
       androidProjectContext.shouldSkipRuntimeClassPathForLibraries,
       nodesByProject[gradleProject]?.allOutgoingProjectDependencies?.keys?.toList().orEmpty(),
+      androidProjectContext.selectedAbiName,
+      androidProjectContext.ideNativeModule,
     )
   }
   if (cachedModels != null) {
@@ -439,6 +471,8 @@ internal fun cacheAndroidDataAndConsumeProjectVariant(
   ideAndroidProject: IdeAndroidProjectImpl,
   shouldSkipRuntimeClassPathForLibraries: Boolean,
   allOutgoingProjectsDependencies: List<String>,
+  selectedAbiName: String? = null,
+  ideNativeModule: IdeNativeModule? = null,
 ) {
   val variantNameModel = IdeBasicVariantNameImpl(variantName)
   // Consume the Selected Variant
@@ -453,6 +487,8 @@ internal fun cacheAndroidDataAndConsumeProjectVariant(
         ideAndroidProject,
         shouldSkipRuntimeClassPathForLibraries,
         allOutgoingProjectsDependencies,
+        selectedAbiName,
+        ideNativeModule,
       )
   }
 }
@@ -500,7 +536,7 @@ fun resolveVariantsForRegularSync(
   return projectsWithPriority
     .mapValues { (_, batch) ->
       batch.mapNotNull { (gradleProject, _) ->
-        val resolvedVariant = resultsForVariants[gradleProject] ?: return@mapNotNull null
+        val resolvedVariant = resultsForVariants[gradleProject]?.variantName ?: return@mapNotNull null
         val module = gradleProjectToModule[gradleProject] ?: return@mapNotNull null
         module to resolvedVariant
       }
@@ -508,12 +544,29 @@ fun resolveVariantsForRegularSync(
     .filterValues { it.isNotEmpty() }
 }
 
+private data class ResolvedVariantAndAbi(val variantName: String?, val abiName: String?)
+
+internal fun IdeNativeModule?.getVariantAbiNames(variantName: String): Collection<String>? =
+  this?.variants?.firstOrNull { it.name == variantName }?.abis?.map { it.name }
+
+/**
+ * Chooses the ABI to request for [variantName] given [selectedAbi]: prefers [selectedAbi] when supported by the variant, otherwise `"x86"`,
+ * otherwise the alphabetically first ABI. Throws [AndroidSyncException] with [AndroidSyncExceptionType.NO_VALID_NATIVE_ABI_FOUND] when a
+ * native module's variant exposes no valid ABIs.
+ */
+internal fun chooseAbiToRequest(ideNativeModule: IdeNativeModule?, variantName: String, selectedAbi: String?): String? {
+  if (ideNativeModule == null) return null
+  val abiNames = ideNativeModule.getVariantAbiNames(variantName) ?: return null
+  return (if (selectedAbi != null && abiNames.contains(selectedAbi)) selectedAbi else abiNames.getDefaultOrFirstItem("x86"))
+    ?: throw AndroidSyncException(AndroidSyncExceptionType.NO_VALID_NATIVE_ABI_FOUND, "No valid Native abi found to request!")
+}
+
 /** Generic variant resolution entry point that can be used by both Phased Sync and Standard Sync. */
 private fun resolveVariantsCore(
   projectsWithPriority: Map<Int, List<Pair<BasicGradleProject, ProjectDataMappingNode>>>,
   variantsResolutionIssues: MutableMap<BasicGradleProject, Throwable>,
-): Map<BasicGradleProject, String?> {
-  val projectsAndVariant = mutableMapOf<BasicGradleProject, String?>()
+): Map<BasicGradleProject, ResolvedVariantAndAbi> {
+  val projectsAndVariant = mutableMapOf<BasicGradleProject, ResolvedVariantAndAbi>()
   val variantResolutionContext = VariantResolutionContext()
 
   // Resolve the variants at this stage handling each level of priority at a time, and considering the declared project dependencies.
@@ -524,14 +577,23 @@ private fun resolveVariantsCore(
       when (projectNode) {
         is AndroidProjectDataMappingNode -> {
           var selectedVariantName = projectNode.selectedVariantName
+          var selectedAbiName = projectNode.selectedAbiName
           try {
             projectNode.isSeen = true
             if (selectedVariantName == null) throw IllegalStateException("No variants found for ${gradleProject.path}.")
-            selectedVariantName = getSelectedVariantName(gradleProject, projectNode, variantResolutionContext, priority)
+            val resolved = getSelectedVariantAndAbi(gradleProject, projectNode, variantResolutionContext, priority)
+            selectedVariantName = resolved.variantName
+            selectedAbiName = resolved.abiName
+          } catch (e: AndroidSyncException) {
+            // Fatal sync exceptions (e.g. NO_VALID_NATIVE_ABI_FOUND) must abort sync rather than being downgraded to warning sync issues.
+            throw e
           } catch (e: Exception) {
             variantsResolutionIssues[gradleProject] = e
+            if (selectedVariantName != null) {
+              selectedAbiName = chooseAbiToRequest(projectNode.ideNativeModule, selectedVariantName, selectedAbiName)
+            }
           } finally {
-            projectsAndVariant[gradleProject] = selectedVariantName
+            projectsAndVariant[gradleProject] = ResolvedVariantAndAbi(selectedVariantName, selectedAbiName)
           }
         }
         is KmpAndroidProjectDataMappingNode -> {
@@ -674,30 +736,39 @@ fun sortProjectsByPriority(
  * This function applies a hierarchical matching order (Direct Match -> Attributes -> Fallbacks -> Strategies) to ensure that the IDE
  * selects a stable and functional variant that satisfies all its consumers.
  */
-private fun getSelectedVariantName(
+private fun getSelectedVariantAndAbi(
   gradleProject: BasicGradleProject,
   androidProjectContext: AndroidProjectDataMappingNode,
   variantResolutionContext: VariantResolutionContext,
   priority: Int,
-): String {
+): ResolvedVariantAndAbi {
 
   val currentProjectId = gradleProject.moduleId()
   val variantRequirement = variantResolutionContext.projectVariantRequirements[currentProjectId]
-  val (variantToSync, effectivePriority) = resolveVariantByCase(gradleProject, androidProjectContext, variantResolutionContext, priority)
+  val (variantToSync, effectivePriority, inheritedAbi) =
+    resolveVariantByCase(gradleProject, androidProjectContext, variantResolutionContext, priority)
+
+  // Prefer consumer-propagated ABI (or target app ABI for TEST modules) over this module's previously selected ABI.
+  val requestedAbi = variantRequirement?.abiRequirement ?: inheritedAbi ?: androidProjectContext.selectedAbiName
+  val resolvedAbi = chooseAbiToRequest(androidProjectContext.ideNativeModule, variantToSync.name, requestedAbi)
+  // Propagate this module's resolved ABI when native, or tunnel the upstream ABI through non-native intermediate modules.
+  val abiToPropagate = resolvedAbi ?: requestedAbi
 
   setUpExpectedVariantForDependantProjects(
     gradleProject,
     androidProjectContext,
     variantToSync,
     variantRequirement,
+    abiToPropagate,
     variantResolutionContext,
     effectivePriority,
   )
 
   // Cache the result of the final selected variants.
-  variantResolutionContext.projectToSelectedVariants[currentProjectId] = VariantAndPriority(variantToSync, effectivePriority)
+  variantResolutionContext.projectToSelectedVariants[currentProjectId] =
+    VariantAndPriority(variantToSync, effectivePriority, abiToPropagate)
 
-  return variantToSync.name
+  return ResolvedVariantAndAbi(variantToSync.name, resolvedAbi)
 }
 
 private fun resolveVariantByCase(
@@ -764,7 +835,7 @@ private fun resolveTestProjectVariant(
     val matchingVariantForTestProject = androidProjectContext.basicAndroidProject.variants.firstOrNull { it.name == appVariant.name }
     // Check if we can get matching per variant attributes and not just the name.
     if (matchingVariantForTestProject != null && verifyAllVariantAttributesMatch(appVariant, matchingVariantForTestProject)) {
-      return VariantAndPriority(matchingVariantForTestProject, effectivePriority)
+      return VariantAndPriority(matchingVariantForTestProject, effectivePriority, targetAppVariant.abi)
     }
   }
 
@@ -971,6 +1042,7 @@ private fun getVariantRequirementAttributesInformation(
   targetProject: BasicGradleProject,
   variant: BasicVariant,
   variantToPropagate: VariantRequirement?,
+  abiToPropagate: String?,
   androidProjectContext: AndroidProjectDataMappingNode,
   priority: Int,
 ): VariantRequirement {
@@ -978,7 +1050,7 @@ private fun getVariantRequirementAttributesInformation(
   // across multi-hop library chains so downstream modules resolve against KMP's localDependencySelection rather than an
   // intermediate Android library's resolved variant.
   if (variantToPropagate != null && variantToPropagate.variant == null) {
-    return variantToPropagate.copy(priority = priority)
+    return variantToPropagate.copy(priority = priority, abiRequirement = abiToPropagate)
   }
 
   val dsl = androidProjectContext.androidDsl
@@ -1029,7 +1101,7 @@ private fun getVariantRequirementAttributesInformation(
       getMissingDimensionStrategyForCurrentProject(dsl, variant, modelVersions, legacyProps, priority)
     } else emptyMap()
 
-  return VariantRequirement(variant, buildTypeRequirement, flavorRequirements, strategies, priority)
+  return VariantRequirement(variant, buildTypeRequirement, flavorRequirements, strategies, priority, abiToPropagate)
 }
 
 /**
@@ -1043,6 +1115,7 @@ private fun setUpExpectedVariantForDependantProjects(
   androidProjectContext: AndroidProjectDataMappingNode,
   variantToSync: BasicVariant,
   variantToPropagate: VariantRequirement?,
+  abiToPropagate: String?,
   variantResolutionContext: VariantResolutionContext,
   currentProjectPriority: Int,
 ) {
@@ -1054,6 +1127,7 @@ private fun setUpExpectedVariantForDependantProjects(
       gradleProject,
       variantToSync,
       variantToPropagate,
+      abiToPropagate,
       androidProjectContext,
       currentProjectPriority,
     )
@@ -1075,11 +1149,7 @@ private fun setUpExpectedVariantForDependantProjects(
       } else false
 
     if (isInterestingConfig || sameBuildDynamicFeatureIds.contains(dependencyId)) {
-      val existingVariantRequirement = variantResolutionContext.projectVariantRequirements[dependencyId]
-      // Higher priority consumer overrides existing variant expectation.
-      if (existingVariantRequirement == null || currentProjectPriority < existingVariantRequirement.priority) {
-        variantResolutionContext.projectVariantRequirements[dependencyId] = currentRequirement
-      }
+      variantResolutionContext.recordRequirement(dependencyId, currentRequirement)
     }
   }
 }
@@ -1140,10 +1210,7 @@ private fun propagateVariantRequirementForKmpProject(
 
   // New KMP Android libraries are single-variant (no inactive variant configurations), so all outgoing dependencies propagate.
   kmpNode.allOutgoingProjectDependencies.keys.forEach { dependencyId ->
-    val existingVariantRequirement = variantResolutionContext.projectVariantRequirements[dependencyId]
-    if (existingVariantRequirement == null || effectivePriority < existingVariantRequirement.priority) {
-      variantResolutionContext.projectVariantRequirements[dependencyId] = requirementToPropagate
-    }
+    variantResolutionContext.recordRequirement(dependencyId, requirementToPropagate)
   }
 }
 
@@ -1204,7 +1271,7 @@ data class MissingDimensionStrategies(
   val priority: Int = Int.MAX_VALUE,
 )
 
-data class VariantAndPriority(val variant: BasicVariant, val priority: Int)
+data class VariantAndPriority(val variant: BasicVariant, val priority: Int, val abi: String? = null)
 
 /**
  * Return the list of Active configurations for the given sourceProvider. We are only interested in configurations that impact variant

@@ -228,10 +228,10 @@ private fun <P : Any> Model?.cacheKey(modelType: Class<*>, parameterType: Class<
  */
 private val UNCACHED_PARAMETER_TYPES: Set<Class<*>> =
   setOf(
-    // Used for the `NativeModule` model (see [findNativeModuleModel] and [findNativeVariantAbiModel]). Phased sync also requests it, but
-    // only
-    // to check whether a project has native models; for the projects it supports, that null result could not be reused for the getModel
-    // request of AndroidExtraModelProvider anyway.
+    // Used for the `NativeModule` model (see [findNativeModuleModel], [findNativeVariantAbiModel], [PhasedSyncProjectModelProvider], and
+    // [PhasedSyncAdditionalModelProvider]). Phased sync fetches lightweight metadata (empty variant/ABI lists) in Phase 1 and triggers the
+    // side-effecting CMake/ndk-build configure call for the resolved variant/ABI in ADDITIONAL_MODEL_PHASE; neither parameter set is
+    // requested twice per sync, and keeping it uncached ensures the metadata fetch can never mask the side-effecting configure call.
     NativeModelBuilderParameter::class.java
   )
 
