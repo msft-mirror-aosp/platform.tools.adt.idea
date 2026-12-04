@@ -17,6 +17,7 @@ package com.android.tools.idea.gradle.project.sync.runsIndexingWithGradlePhasedS
 
 import com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntity
 import com.android.tools.idea.gradle.project.entities.GradleModuleModelEntity
+import com.android.tools.idea.gradle.project.entities.NdkModuleModelEntity
 import com.android.tools.idea.gradle.project.sync.snapshots.PreparedTestProject.Companion.openTestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProject
 import com.android.tools.idea.gradle.util.AGP_BUILT_IN_KOTLIN_VERSION
@@ -272,6 +273,7 @@ class WorkspaceModelChangesPerPhaseSnapshotTest(val testProject: TestProject) : 
         EntityChangeDumper(ModuleMavenCoordinateEntity::class.java) { "ModuleMavenCoordinateEntity for ${it.module.name}" },
         EntityChangeDumper(JavaModuleSettingsEntity::class.java) { "JavaModuleSettingsEntity for ${it.module.name}" },
         EntityChangeDumper(GradleModuleModelEntity::class.java) { "GradleModuleModelEntity for ${it.module.name}" },
+        EntityChangeDumper(NdkModuleModelEntity::class.java) { "NdkModuleModelEntity for ${it.module.name}" },
         EntityChangeDumper(LibraryMavenCoordinateEntity::class.java) {
           "LibraryMavenCoordinateEntity for ${it.library.name.normalizeCommonDependencies()}"
         },

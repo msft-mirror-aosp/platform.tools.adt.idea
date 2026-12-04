@@ -18,7 +18,7 @@ package com.android.tools.idea.gradle.project.model;
 import com.android.ide.common.repository.AgpVersion;
 import org.jetbrains.annotations.Nullable;
 
-public class NdkModelFeatures {
+public final class NdkModelFeatures {
   private final boolean myWorkingDirectorySupported;
   private final boolean myGroupNameSupported;
   private final boolean myExportedHeadersSupported;

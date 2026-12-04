@@ -37,7 +37,7 @@ import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.android.tools.idea.gradle.model.impl.IdeJavaArtifactCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeTestSuiteComponentCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeModuleImpl
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
 import com.android.tools.idea.gradle.project.sync.ModelCache.Companion.LOCAL_AARS
 import com.android.tools.idea.gradle.project.sync.ModelCache.Companion.LOCAL_JARS
 import com.google.common.annotations.VisibleForTesting
@@ -87,7 +87,7 @@ interface ModelCache {
     ): ModelResult<IdeAndroidProjectImpl>
   }
 
-  fun nativeModuleFrom(nativeModule: NativeModule): IdeNativeModuleImpl
+  fun nativeModuleFrom(nativeModule: NativeModule): IdeNativeModule
 
   companion object {
     const val LOCAL_AARS = "__local_aars__"

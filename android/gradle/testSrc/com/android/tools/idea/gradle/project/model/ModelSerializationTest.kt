@@ -57,9 +57,9 @@ import com.android.tools.idea.gradle.model.impl.IdeTestedTargetVariantImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeVectorDrawablesOptionsImpl
 import com.android.tools.idea.gradle.model.impl.IdeViewBindingOptionsImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeAbiImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeModuleImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeVariantImpl
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeAbi
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeVariant
 import com.android.tools.idea.gradle.model.ndk.v2.NativeBuildSystem
 import com.android.tools.idea.gradle.project.sync.idea.data.service.AndroidProjectKeys
 import com.android.tools.idea.testing.AndroidModuleModelBuilder
@@ -148,7 +148,7 @@ class ModelSerializationTest {
   fun testV2NdkModel() = assertSerializable {
     V2NdkModel(
       "agpVersion",
-      IdeNativeModuleImpl("name", emptyList(), NativeBuildSystem.CMAKE, "ndkVersion", "defaultNdkVersion", File("externalNativeBuildFile")),
+      IdeNativeModule("name", emptyList(), NativeBuildSystem.CMAKE, "ndkVersion", "defaultNdkVersion", File("externalNativeBuildFile")),
     )
   }
 
@@ -161,7 +161,7 @@ class ModelSerializationTest {
       "x86",
       V2NdkModel(
         "4.2.0",
-        IdeNativeModuleImpl(
+        IdeNativeModule(
           "name",
           emptyList(),
           NativeBuildSystem.CMAKE,
@@ -241,9 +241,9 @@ class ModelSerializationTest {
   fun testAndroidGradlePluginProjectFlags() =
     Truth.assertThat(IdeAndroidGradlePluginProjectFlagsImpl::class.java).isAssignableTo(Serializable::class.java)
 
-  @Test fun testNativeAbi() = Truth.assertThat(IdeNativeAbiImpl::class.java).isAssignableTo(Serializable::class.java)
+  @Test fun testNativeAbi() = Truth.assertThat(IdeNativeAbi::class.java).isAssignableTo(Serializable::class.java)
 
-  @Test fun testNativeVariant() = Truth.assertThat(IdeNativeVariantImpl::class.java).isAssignableTo(Serializable::class.java)
+  @Test fun testNativeVariant() = Truth.assertThat(IdeNativeVariant::class.java).isAssignableTo(Serializable::class.java)
 
   @Test fun testProductFlavor() = Truth.assertThat(IdeProductFlavorImpl::class.java).isAssignableTo(Serializable::class.java)
 

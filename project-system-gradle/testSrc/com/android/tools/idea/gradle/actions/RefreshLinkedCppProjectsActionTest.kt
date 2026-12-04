@@ -15,13 +15,16 @@
  */
 package com.android.tools.idea.gradle.actions
 
+import com.android.tools.idea.gradle.project.entities.setNdkModuleModelFromDataNode
 import com.android.tools.idea.gradle.project.model.NdkModuleModel
 import com.android.tools.idea.gradle.project.sync.GradleSyncState
 import com.android.tools.idea.testing.Facets
 import com.google.common.truth.Truth
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.Presentation
+import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.project.Project
+import com.intellij.platform.backend.workspace.workspaceModel
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.replaceService
 import org.mockito.Mock
@@ -108,7 +111,12 @@ class RefreshLinkedCppProjectsActionTest : HeavyPlatformTestCase() {
     val ndkModuleModel = Mockito.mock(NdkModuleModel::class.java)
     Mockito.`when`(ndkModuleModel.selectedVariant).thenReturn("debug")
     Mockito.`when`(ndkModuleModel.selectedAbi).thenReturn("x86")
-    ndkFacet.setNdkModuleModel(ndkModuleModel)
+    ndkFacet.updateSelectedVariantAbi(ndkModuleModel)
+    runWriteAction {
+      project.workspaceModel.updateProjectModel("Set NdkModuleModel for test") { storage ->
+        setNdkModuleModelFromDataNode(storage, module, ndkModuleModel)
+      }
+    }
 
     assertTrue(action.containsExternalCppProjects(project))
   }

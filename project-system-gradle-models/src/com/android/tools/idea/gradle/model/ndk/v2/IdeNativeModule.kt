@@ -16,7 +16,10 @@
 
 package com.android.tools.idea.gradle.model.ndk.v2
 
+import com.android.tools.idea.gradle.model.impl.FileImpl
+import com.android.tools.idea.gradle.model.impl.toImpl
 import java.io.File
+import java.io.Serializable
 
 enum class NativeBuildSystem {
   NDK_BUILD,
@@ -25,23 +28,26 @@ enum class NativeBuildSystem {
 }
 
 /** Response returned by Gradle to Android Studio containing information about an Android module that contains native code. */
-interface IdeNativeModule {
-
+data class IdeNativeModule(
   /** The name of the module. For example "HelloWorld.app". */
-  val name: String
-
+  val name: String,
   /** Variants in this module. */
-  val variants: List<IdeNativeVariant>
-
+  val variants: List<IdeNativeVariant>,
   /** The native build system used by this module. */
-  val nativeBuildSystem: NativeBuildSystem
-
+  val nativeBuildSystem: NativeBuildSystem,
   /** The version of NDK used to build the native part of this module. For example "21.1.6352462". */
-  val ndkVersion: String
-
+  val ndkVersion: String,
   /** The default NDK version used by the Android Gradle Plugin if user has not overridden it. For example "21.1.6352462". */
-  val defaultNdkVersion: String
-
+  val defaultNdkVersion: String,
   /** The absolute path of the root external build file. For example, "<project root>/app/src/main/cpp/CMakeLists.txt". */
-  val externalNativeBuildFile: File
+  val externalNativeBuildFile: FileImpl,
+) : Serializable {
+  constructor(
+    name: String,
+    variants: List<IdeNativeVariant>,
+    nativeBuildSystem: NativeBuildSystem,
+    ndkVersion: String,
+    defaultNdkVersion: String,
+    externalNativeBuildFile: File,
+  ) : this(name, variants, nativeBuildSystem, ndkVersion, defaultNdkVersion, externalNativeBuildFile.toImpl())
 }

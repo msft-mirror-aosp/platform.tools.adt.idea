@@ -22,6 +22,7 @@ import com.android.tools.idea.gradle.plugin.AgpVersions
 import com.android.tools.idea.gradle.plugin.AndroidPluginInfo
 import com.android.tools.idea.gradle.project.entities.setGradleAndroidModelFromDataNode
 import com.android.tools.idea.gradle.project.entities.setGradleModuleModelFromDataNode
+import com.android.tools.idea.gradle.project.entities.setNdkModuleModelFromDataNode
 import com.android.tools.idea.gradle.project.facet.gradle.GradleFacet
 import com.android.tools.idea.gradle.project.facet.ndk.NativeHeaderRootType
 import com.android.tools.idea.gradle.project.facet.ndk.NativeSourceRootType
@@ -520,7 +521,15 @@ private suspend fun attachCachedModelsOrTriggerSyncBody(project: Project, gradle
         GradleFacet::getInstance,
         { model, storage -> setGradleModuleModelFromDataNode(storage, module, model) },
       ),
-      prepare(NDK_MODEL, ::getModelFromDataNode, NdkFacet::getInstance, { model, _ -> setNdkModuleModel(model) }),
+      prepare(
+        NDK_MODEL,
+        ::getModelFromDataNode,
+        NdkFacet::getInstance,
+        { model, storage ->
+          updateSelectedVariantAbi(model)
+          setNdkModuleModelFromDataNode(storage, module, model)
+        },
+      ),
     )
   }
 

@@ -30,8 +30,10 @@ import com.intellij.openapi.util.WriteExternalException
 
 class NdkFacet(module: Module, name: String, configuration: NdkFacetConfiguration) :
   Facet<NdkFacetConfiguration?>(facetType, module, name, configuration, null) {
-  var ndkModuleModel: NdkModuleModel? = null
-    private set
+  // Backed by Workspace Model entity (NdkModuleModelEntity) rather than a mutable field on the facet so phased sync can update it
+  // atomically and persist it across reopens.
+  val ndkModuleModel: NdkModuleModel?
+    get() = NdkModuleModel.get(module)
 
   override fun initFacet() {
     writeConfigurationToDisk()
@@ -66,8 +68,7 @@ class NdkFacet(module: Module, name: String, configuration: NdkFacetConfiguratio
     }
   }
 
-  fun setNdkModuleModel(ndkModuleModel: NdkModuleModel) {
-    this.ndkModuleModel = ndkModuleModel
+  fun updateSelectedVariantAbi(ndkModuleModel: NdkModuleModel) {
     this.selectedVariantAbi = VariantAbi(ndkModuleModel.selectedVariant, ndkModuleModel.selectedAbi)
   }
 

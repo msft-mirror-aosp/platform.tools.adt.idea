@@ -42,9 +42,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
     val primitiveTypeMapNullable = ValueTypeMetadata.SimpleType.PrimitiveType(isNullable = true, type = "Map")
     val primitiveTypeBooleanNullable = ValueTypeMetadata.SimpleType.PrimitiveType(isNullable = true, type = "Boolean")
     val primitiveTypeCharNullable = ValueTypeMetadata.SimpleType.PrimitiveType(isNullable = true, type = "Char")
-
     var typeMetadata: StorageTypeMetadata
-
     typeMetadata =
       FinalClassMetadata.ObjectMetadata(
         fqName = "com.android.tools.idea.gradle.project.entities.GradleProjectPathEntitySource",
@@ -65,9 +63,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
           ),
         supertypes = listOf("com.intellij.platform.workspace.storage.EntitySource"),
       )
-
     addMetadata(typeMetadata)
-
     typeMetadata =
       FinalClassMetadata.ObjectMetadata(
         fqName = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntityTest\$TestEntitySource",
@@ -88,9 +84,59 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
           ),
         supertypes = listOf("com.intellij.platform.workspace.storage.EntitySource"),
       )
-
     addMetadata(typeMetadata)
-
+    typeMetadata =
+      FinalClassMetadata.ClassMetadata(
+        fqName = "com.android.tools.idea.gradle.project.entities.NdkModuleModelEntityId",
+        properties =
+          listOf(
+            OwnPropertyMetadata(
+              isComputable = false,
+              isKey = false,
+              isOpen = false,
+              name = "moduleId",
+              valueType =
+                ValueTypeMetadata.SimpleType.CustomType(
+                  isNullable = false,
+                  typeMetadata =
+                    FinalClassMetadata.ClassMetadata(
+                      fqName = "com.intellij.platform.workspace.jps.entities.ModuleId",
+                      properties =
+                        listOf(
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "name",
+                            valueType = primitiveTypeStringNotNullable,
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "presentableName",
+                            valueType = primitiveTypeStringNotNullable,
+                            withDefault = false,
+                          ),
+                        ),
+                      supertypes = listOf("com.intellij.platform.workspace.storage.SymbolicEntityId"),
+                    ),
+                ),
+              withDefault = false,
+            ),
+            OwnPropertyMetadata(
+              isComputable = false,
+              isKey = false,
+              isOpen = false,
+              name = "presentableName",
+              valueType = primitiveTypeStringNotNullable,
+              withDefault = false,
+            ),
+          ),
+        supertypes = listOf("com.intellij.platform.workspace.storage.SymbolicEntityId"),
+      )
+    addMetadata(typeMetadata)
     typeMetadata =
       FinalClassMetadata.ClassMetadata(
         fqName = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntityId",
@@ -142,9 +188,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
           ),
         supertypes = listOf("com.intellij.platform.workspace.storage.SymbolicEntityId"),
       )
-
     addMetadata(typeMetadata)
-
     typeMetadata =
       FinalClassMetadata.ClassMetadata(
         fqName = "com.android.tools.idea.gradle.project.entities.GradleProjectPathSymbolicId",
@@ -302,9 +346,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
           ),
         supertypes = listOf("com.intellij.platform.workspace.storage.SymbolicEntityId"),
       )
-
     addMetadata(typeMetadata)
-
     typeMetadata =
       FinalClassMetadata.ClassMetadata(
         fqName = "com.android.tools.idea.gradle.project.entities.GradleModuleModelEntityId",
@@ -356,9 +398,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
           ),
         supertypes = listOf("com.intellij.platform.workspace.storage.SymbolicEntityId"),
       )
-
     addMetadata(typeMetadata)
-
     typeMetadata =
       FinalClassMetadata.ClassMetadata(
         fqName = "com.android.tools.idea.gradle.project.sync.idea.AndroidGradleProjectEntitySource",
@@ -585,9 +625,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
             "org.jetbrains.plugins.gradle.service.syncAction.impl.bridge.GradleBridgeEntitySource",
           ),
       )
-
     addMetadata(typeMetadata)
-
     typeMetadata =
       FinalClassMetadata.ClassMetadata(
         fqName = "com.android.tools.idea.gradle.project.sync.idea.AndroidGradleSourceSetEntitySource",
@@ -822,9 +860,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
             "org.jetbrains.plugins.gradle.service.syncAction.impl.bridge.GradleBridgeEntitySource",
           ),
       )
-
     addMetadata(typeMetadata)
-
     typeMetadata =
       EntityMetadata(
         fqName = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntity",
@@ -8972,860 +9008,8 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                 ValueTypeMetadata.SimpleType.CustomType(
                                                                   isNullable = true,
                                                                   typeMetadata =
-                                                                    FinalClassMetadata.ClassMetadata(
-                                                                      fqName = "com.android.tools.idea.gradle.model.IdeSourceProvider",
-                                                                      properties =
-                                                                        listOf(
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "aarKeepRulesDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "aarKeepRulesDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "aidlDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "aidlDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "annotationProcessorConfigurationName",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "annotationProcessorConfigurationNameField",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "apiConfigurationName",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "apiConfigurationNameField",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "assetsDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "assetsDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "baselineProfileDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "baselineProfileDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "compileOnlyApiConfigurationName",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "compileOnlyApiConfigurationNameField",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "compileOnlyConfigurationName",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "compileOnlyConfigurationNameField",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "customSourceDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.ClassMetadata(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.IdeCustomSourceDirectoryImpl",
-                                                                                          properties =
-                                                                                            listOf(
-                                                                                              OwnPropertyMetadata(
-                                                                                                isComputable = false,
-                                                                                                isKey = false,
-                                                                                                isOpen = false,
-                                                                                                name = "directory",
-                                                                                                valueType =
-                                                                                                  ValueTypeMetadata.SimpleType.CustomType(
-                                                                                                    isNullable = false,
-                                                                                                    typeMetadata =
-                                                                                                      FinalClassMetadata.KnownClass(
-                                                                                                        fqName =
-                                                                                                          "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                                      ),
-                                                                                                  ),
-                                                                                                withDefault = false,
-                                                                                              ),
-                                                                                              OwnPropertyMetadata(
-                                                                                                isComputable = false,
-                                                                                                isKey = false,
-                                                                                                isOpen = false,
-                                                                                                name = "myFolder",
-                                                                                                valueType =
-                                                                                                  ValueTypeMetadata.SimpleType.CustomType(
-                                                                                                    isNullable = true,
-                                                                                                    typeMetadata =
-                                                                                                      FinalClassMetadata.KnownClass(
-                                                                                                        fqName =
-                                                                                                          "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                                      ),
-                                                                                                  ),
-                                                                                                withDefault = false,
-                                                                                              ),
-                                                                                              OwnPropertyMetadata(
-                                                                                                isComputable = false,
-                                                                                                isKey = false,
-                                                                                                isOpen = false,
-                                                                                                name = "path",
-                                                                                                valueType = primitiveTypeStringNotNullable,
-                                                                                                withDefault = false,
-                                                                                              ),
-                                                                                              OwnPropertyMetadata(
-                                                                                                isComputable = false,
-                                                                                                isKey = false,
-                                                                                                isOpen = false,
-                                                                                                name = "sourceTypeName",
-                                                                                                valueType = primitiveTypeStringNotNullable,
-                                                                                                withDefault = false,
-                                                                                              ),
-                                                                                            ),
-                                                                                          supertypes =
-                                                                                            listOf(
-                                                                                              "com.android.tools.idea.gradle.model.IdeCustomSourceDirectory",
-                                                                                              "java.io.Serializable",
-                                                                                            ),
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "customSourceDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.IdeCustomSourceDirectoryImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "folderField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.SimpleType.CustomType(
-                                                                                isNullable = true,
-                                                                                typeMetadata =
-                                                                                  FinalClassMetadata.KnownClass(
-                                                                                    fqName =
-                                                                                      "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                  ),
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "implementationConfigurationName",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "implementationConfigurationNameField",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "javaDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "javaDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "jniLibsDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "jniLibsDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "kaptConfigurationName",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "kaptConfigurationNameField",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "keepRulesDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "keepRulesDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "kotlinDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "kotlinDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "manifestFile",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.SimpleType.CustomType(
-                                                                                isNullable = true,
-                                                                                typeMetadata =
-                                                                                  FinalClassMetadata.KnownClass(
-                                                                                    fqName =
-                                                                                      "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                  ),
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "manifestFileField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.SimpleType.CustomType(
-                                                                                isNullable = true,
-                                                                                typeMetadata =
-                                                                                  FinalClassMetadata.KnownClass(
-                                                                                    fqName =
-                                                                                      "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                  ),
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "mlModelsDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "mlModelsDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "name",
-                                                                            valueType = primitiveTypeStringNotNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "nameField",
-                                                                            valueType = primitiveTypeStringNotNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "renderscriptDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "renderscriptDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "resDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "resDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "resourcesDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "resourcesDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "runtimeOnlyConfigurationName",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "runtimeOnlyConfigurationNameField",
-                                                                            valueType = primitiveTypeStringNullable,
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "shadersDirectories",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                          OwnPropertyMetadata(
-                                                                            isComputable = false,
-                                                                            isKey = false,
-                                                                            isOpen = false,
-                                                                            name = "shadersDirectoriesField",
-                                                                            valueType =
-                                                                              ValueTypeMetadata.ParameterizedType(
-                                                                                generics =
-                                                                                  listOf(
-                                                                                    ValueTypeMetadata.SimpleType.CustomType(
-                                                                                      isNullable = false,
-                                                                                      typeMetadata =
-                                                                                        FinalClassMetadata.KnownClass(
-                                                                                          fqName =
-                                                                                            "com.android.tools.idea.gradle.model.impl.FileImpl"
-                                                                                        ),
-                                                                                    )
-                                                                                  ),
-                                                                                primitive = primitiveTypeListNotNullable,
-                                                                              ),
-                                                                            withDefault = false,
-                                                                          ),
-                                                                        ),
-                                                                      supertypes = listOf("java.io.Serializable"),
+                                                                    FinalClassMetadata.KnownClass(
+                                                                      fqName = "com.android.tools.idea.gradle.model.IdeSourceProvider"
                                                                     ),
                                                                 ),
                                                               withDefault = false,
@@ -14696,7 +13880,6 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                             listOf(
                                               "com.android.tools.idea.gradle.model.IdeTestSuiteComponent",
                                               "com.android.tools.idea.gradle.model.IdeTestSuiteComponentCore",
-                                              "java.io.Serializable",
                                             ),
                                         ),
                                     )
@@ -14789,9 +13972,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
           ),
         isAbstract = false,
       )
-
     addMetadata(typeMetadata)
-
     typeMetadata =
       EntityMetadata(
         fqName = "com.android.tools.idea.gradle.project.entities.GradleModuleModelEntity",
@@ -15065,9 +14246,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
           ),
         isAbstract = false,
       )
-
     addMetadata(typeMetadata)
-
     typeMetadata =
       EntityMetadata(
         fqName = "com.android.tools.idea.gradle.project.entities.GradleProjectPathEntity",
@@ -15442,18 +14621,813 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
           ),
         isAbstract = false,
       )
-
+    addMetadata(typeMetadata)
+    typeMetadata =
+      EntityMetadata(
+        fqName = "com.android.tools.idea.gradle.project.entities.NdkModuleModelEntity",
+        entityDataFqName = "com.android.tools.idea.gradle.project.entities.impl.NdkModuleModelEntityData",
+        supertypes =
+          listOf(
+            "com.intellij.platform.workspace.storage.WorkspaceEntity",
+            "com.intellij.platform.workspace.storage.WorkspaceEntityWithSymbolicId",
+          ),
+        properties =
+          listOf(
+            OwnPropertyMetadata(
+              isComputable = false,
+              isKey = false,
+              isOpen = false,
+              name = "entitySource",
+              valueType =
+                ValueTypeMetadata.SimpleType.CustomType(
+                  isNullable = false,
+                  typeMetadata = FinalClassMetadata.KnownClass(fqName = "com.intellij.platform.workspace.storage.EntitySource"),
+                ),
+              withDefault = false,
+            ),
+            OwnPropertyMetadata(
+              isComputable = true,
+              isKey = false,
+              isOpen = false,
+              name = "symbolicId",
+              valueType =
+                ValueTypeMetadata.SimpleType.CustomType(
+                  isNullable = false,
+                  typeMetadata =
+                    FinalClassMetadata.ClassMetadata(
+                      fqName = "com.android.tools.idea.gradle.project.entities.NdkModuleModelEntityId",
+                      properties =
+                        listOf(
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "moduleId",
+                            valueType =
+                              ValueTypeMetadata.SimpleType.CustomType(
+                                isNullable = false,
+                                typeMetadata =
+                                  FinalClassMetadata.ClassMetadata(
+                                    fqName = "com.intellij.platform.workspace.jps.entities.ModuleId",
+                                    properties =
+                                      listOf(
+                                        OwnPropertyMetadata(
+                                          isComputable = false,
+                                          isKey = false,
+                                          isOpen = false,
+                                          name = "name",
+                                          valueType = primitiveTypeStringNotNullable,
+                                          withDefault = false,
+                                        ),
+                                        OwnPropertyMetadata(
+                                          isComputable = false,
+                                          isKey = false,
+                                          isOpen = false,
+                                          name = "presentableName",
+                                          valueType = primitiveTypeStringNotNullable,
+                                          withDefault = false,
+                                        ),
+                                      ),
+                                    supertypes = listOf("com.intellij.platform.workspace.storage.SymbolicEntityId"),
+                                  ),
+                              ),
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "presentableName",
+                            valueType = primitiveTypeStringNotNullable,
+                            withDefault = false,
+                          ),
+                        ),
+                      supertypes = listOf("com.intellij.platform.workspace.storage.SymbolicEntityId"),
+                    ),
+                ),
+              withDefault = false,
+            ),
+            OwnPropertyMetadata(
+              isComputable = false,
+              isKey = false,
+              isOpen = false,
+              name = "module",
+              valueType =
+                ValueTypeMetadata.EntityReference(
+                  connectionType = ConnectionId.ConnectionType.ONE_TO_ONE,
+                  entityFqName = "com.intellij.platform.workspace.jps.entities.ModuleEntity",
+                  isChild = false,
+                  isNullable = false,
+                ),
+              withDefault = false,
+            ),
+            OwnPropertyMetadata(
+              isComputable = false,
+              isKey = false,
+              isOpen = false,
+              name = "ndkModuleModel",
+              valueType =
+                ValueTypeMetadata.SimpleType.CustomType(
+                  isNullable = false,
+                  typeMetadata =
+                    FinalClassMetadata.ClassMetadata(
+                      fqName = "com.android.tools.idea.gradle.project.model.NdkModuleModel",
+                      properties =
+                        listOf(
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "allVariantAbis",
+                            valueType =
+                              ValueTypeMetadata.ParameterizedType(
+                                generics =
+                                  listOf(
+                                    ValueTypeMetadata.SimpleType.CustomType(
+                                      isNullable = false,
+                                      typeMetadata =
+                                        FinalClassMetadata.ClassMetadata(
+                                          fqName = "com.android.tools.idea.gradle.project.model.VariantAbi",
+                                          properties =
+                                            listOf(
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "abi",
+                                                valueType = primitiveTypeStringNotNullable,
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "displayName",
+                                                valueType = primitiveTypeStringNotNullable,
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "variant",
+                                                valueType = primitiveTypeStringNotNullable,
+                                                withDefault = false,
+                                              ),
+                                            ),
+                                          supertypes = listOf(),
+                                        ),
+                                    )
+                                  ),
+                                primitive = primitiveTypeSetNotNullable,
+                              ),
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "buildFiles",
+                            valueType =
+                              ValueTypeMetadata.ParameterizedType(
+                                generics =
+                                  listOf(
+                                    ValueTypeMetadata.SimpleType.CustomType(
+                                      isNullable = false,
+                                      typeMetadata = FinalClassMetadata.KnownClass(fqName = "java.io.File"),
+                                    )
+                                  ),
+                                primitive = primitiveTypeSetNotNullable,
+                              ),
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "buildSystems",
+                            valueType =
+                              ValueTypeMetadata.ParameterizedType(
+                                generics = listOf(primitiveTypeStringNotNullable),
+                                primitive = primitiveTypeListNotNullable,
+                              ),
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "defaultNdkVersion",
+                            valueType = primitiveTypeStringNotNullable,
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "features",
+                            valueType =
+                              ValueTypeMetadata.SimpleType.CustomType(
+                                isNullable = false,
+                                typeMetadata =
+                                  FinalClassMetadata.ClassMetadata(
+                                    fqName = "com.android.tools.idea.gradle.project.model.NdkModelFeatures",
+                                    properties = listOf(),
+                                    supertypes = listOf(),
+                                  ),
+                              ),
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "moduleName",
+                            valueType = primitiveTypeStringNotNullable,
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "ndkModel",
+                            valueType =
+                              ValueTypeMetadata.SimpleType.CustomType(
+                                isNullable = false,
+                                typeMetadata =
+                                  ExtendableClassMetadata.AbstractClassMetadata(
+                                    fqName = "com.android.tools.idea.gradle.project.model.NdkModel",
+                                    subclasses =
+                                      listOf(
+                                        FinalClassMetadata.ClassMetadata(
+                                          fqName = "com.android.tools.idea.gradle.project.model.V2NdkModel",
+                                          properties =
+                                            listOf(
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "abiByVariantAbi",
+                                                valueType =
+                                                  ValueTypeMetadata.ParameterizedType(
+                                                    generics =
+                                                      listOf(
+                                                        ValueTypeMetadata.SimpleType.CustomType(
+                                                          isNullable = false,
+                                                          typeMetadata =
+                                                            FinalClassMetadata.KnownClass(
+                                                              fqName = "com.android.tools.idea.gradle.project.model.VariantAbi"
+                                                            ),
+                                                        ),
+                                                        ValueTypeMetadata.SimpleType.CustomType(
+                                                          isNullable = false,
+                                                          typeMetadata =
+                                                            FinalClassMetadata.ClassMetadata(
+                                                              fqName = "com.android.tools.idea.gradle.model.ndk.v2.IdeNativeAbi",
+                                                              properties =
+                                                                listOf(
+                                                                  OwnPropertyMetadata(
+                                                                    isComputable = false,
+                                                                    isKey = false,
+                                                                    isOpen = false,
+                                                                    name = "additionalProjectFilesIndexFile",
+                                                                    valueType =
+                                                                      ValueTypeMetadata.SimpleType.CustomType(
+                                                                        isNullable = true,
+                                                                        typeMetadata =
+                                                                          FinalClassMetadata.ClassMetadata(
+                                                                            fqName = "com.android.tools.idea.gradle.model.impl.FileImpl",
+                                                                            properties =
+                                                                              listOf(
+                                                                                OwnPropertyMetadata(
+                                                                                  isComputable = false,
+                                                                                  isKey = false,
+                                                                                  isOpen = false,
+                                                                                  name = "pathString",
+                                                                                  valueType = primitiveTypeStringNotNullable,
+                                                                                  withDefault = false,
+                                                                                )
+                                                                              ),
+                                                                            supertypes =
+                                                                              listOf(
+                                                                                "java.io.File",
+                                                                                "java.io.Serializable",
+                                                                                "kotlin.Comparable",
+                                                                              ),
+                                                                          ),
+                                                                      ),
+                                                                    withDefault = false,
+                                                                  ),
+                                                                  OwnPropertyMetadata(
+                                                                    isComputable = false,
+                                                                    isKey = false,
+                                                                    isOpen = false,
+                                                                    name = "buildFileIndexFile",
+                                                                    valueType =
+                                                                      ValueTypeMetadata.SimpleType.CustomType(
+                                                                        isNullable = false,
+                                                                        typeMetadata =
+                                                                          FinalClassMetadata.KnownClass(
+                                                                            fqName = "com.android.tools.idea.gradle.model.impl.FileImpl"
+                                                                          ),
+                                                                      ),
+                                                                    withDefault = false,
+                                                                  ),
+                                                                  OwnPropertyMetadata(
+                                                                    isComputable = false,
+                                                                    isKey = false,
+                                                                    isOpen = false,
+                                                                    name = "name",
+                                                                    valueType = primitiveTypeStringNotNullable,
+                                                                    withDefault = false,
+                                                                  ),
+                                                                  OwnPropertyMetadata(
+                                                                    isComputable = false,
+                                                                    isKey = false,
+                                                                    isOpen = false,
+                                                                    name = "sourceFlagsFile",
+                                                                    valueType =
+                                                                      ValueTypeMetadata.SimpleType.CustomType(
+                                                                        isNullable = false,
+                                                                        typeMetadata =
+                                                                          FinalClassMetadata.KnownClass(
+                                                                            fqName = "com.android.tools.idea.gradle.model.impl.FileImpl"
+                                                                          ),
+                                                                      ),
+                                                                    withDefault = false,
+                                                                  ),
+                                                                  OwnPropertyMetadata(
+                                                                    isComputable = false,
+                                                                    isKey = false,
+                                                                    isOpen = false,
+                                                                    name = "symbolFolderIndexFile",
+                                                                    valueType =
+                                                                      ValueTypeMetadata.SimpleType.CustomType(
+                                                                        isNullable = false,
+                                                                        typeMetadata =
+                                                                          FinalClassMetadata.KnownClass(
+                                                                            fqName = "com.android.tools.idea.gradle.model.impl.FileImpl"
+                                                                          ),
+                                                                      ),
+                                                                    withDefault = false,
+                                                                  ),
+                                                                ),
+                                                              supertypes = listOf("java.io.Serializable"),
+                                                            ),
+                                                        ),
+                                                      ),
+                                                    primitive = primitiveTypeMapNotNullable,
+                                                  ),
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "agpVersion",
+                                                valueType = primitiveTypeStringNotNullable,
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "allVariantAbis",
+                                                valueType =
+                                                  ValueTypeMetadata.ParameterizedType(
+                                                    generics =
+                                                      listOf(
+                                                        ValueTypeMetadata.SimpleType.CustomType(
+                                                          isNullable = false,
+                                                          typeMetadata =
+                                                            FinalClassMetadata.KnownClass(
+                                                              fqName = "com.android.tools.idea.gradle.project.model.VariantAbi"
+                                                            ),
+                                                        )
+                                                      ),
+                                                    primitive = primitiveTypeSetNotNullable,
+                                                  ),
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "buildFiles",
+                                                valueType =
+                                                  ValueTypeMetadata.ParameterizedType(
+                                                    generics =
+                                                      listOf(
+                                                        ValueTypeMetadata.SimpleType.CustomType(
+                                                          isNullable = false,
+                                                          typeMetadata = FinalClassMetadata.KnownClass(fqName = "java.io.File"),
+                                                        )
+                                                      ),
+                                                    primitive = primitiveTypeSetNotNullable,
+                                                  ),
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "buildSystems",
+                                                valueType =
+                                                  ValueTypeMetadata.ParameterizedType(
+                                                    generics = listOf(primitiveTypeStringNotNullable),
+                                                    primitive = primitiveTypeListNotNullable,
+                                                  ),
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "defaultNdkVersion",
+                                                valueType = primitiveTypeStringNotNullable,
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "features",
+                                                valueType =
+                                                  ValueTypeMetadata.SimpleType.CustomType(
+                                                    isNullable = false,
+                                                    typeMetadata =
+                                                      FinalClassMetadata.KnownClass(
+                                                        fqName = "com.android.tools.idea.gradle.project.model.NdkModelFeatures"
+                                                      ),
+                                                  ),
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "nativeModule",
+                                                valueType =
+                                                  ValueTypeMetadata.SimpleType.CustomType(
+                                                    isNullable = false,
+                                                    typeMetadata =
+                                                      FinalClassMetadata.ClassMetadata(
+                                                        fqName = "com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule",
+                                                        properties =
+                                                          listOf(
+                                                            OwnPropertyMetadata(
+                                                              isComputable = false,
+                                                              isKey = false,
+                                                              isOpen = false,
+                                                              name = "defaultNdkVersion",
+                                                              valueType = primitiveTypeStringNotNullable,
+                                                              withDefault = false,
+                                                            ),
+                                                            OwnPropertyMetadata(
+                                                              isComputable = false,
+                                                              isKey = false,
+                                                              isOpen = false,
+                                                              name = "externalNativeBuildFile",
+                                                              valueType =
+                                                                ValueTypeMetadata.SimpleType.CustomType(
+                                                                  isNullable = false,
+                                                                  typeMetadata =
+                                                                    FinalClassMetadata.KnownClass(
+                                                                      fqName = "com.android.tools.idea.gradle.model.impl.FileImpl"
+                                                                    ),
+                                                                ),
+                                                              withDefault = false,
+                                                            ),
+                                                            OwnPropertyMetadata(
+                                                              isComputable = false,
+                                                              isKey = false,
+                                                              isOpen = false,
+                                                              name = "name",
+                                                              valueType = primitiveTypeStringNotNullable,
+                                                              withDefault = false,
+                                                            ),
+                                                            OwnPropertyMetadata(
+                                                              isComputable = false,
+                                                              isKey = false,
+                                                              isOpen = false,
+                                                              name = "nativeBuildSystem",
+                                                              valueType =
+                                                                ValueTypeMetadata.SimpleType.CustomType(
+                                                                  isNullable = false,
+                                                                  typeMetadata =
+                                                                    FinalClassMetadata.EnumClassMetadata(
+                                                                      fqName =
+                                                                        "com.android.tools.idea.gradle.model.ndk.v2.NativeBuildSystem",
+                                                                      properties = listOf(),
+                                                                      supertypes =
+                                                                        listOf("java.io.Serializable", "kotlin.Comparable", "kotlin.Enum"),
+                                                                      values = listOf("CMAKE", "NDK_BUILD", "NINJA"),
+                                                                    ),
+                                                                ),
+                                                              withDefault = false,
+                                                            ),
+                                                            OwnPropertyMetadata(
+                                                              isComputable = false,
+                                                              isKey = false,
+                                                              isOpen = false,
+                                                              name = "ndkVersion",
+                                                              valueType = primitiveTypeStringNotNullable,
+                                                              withDefault = false,
+                                                            ),
+                                                            OwnPropertyMetadata(
+                                                              isComputable = false,
+                                                              isKey = false,
+                                                              isOpen = false,
+                                                              name = "variants",
+                                                              valueType =
+                                                                ValueTypeMetadata.ParameterizedType(
+                                                                  generics =
+                                                                    listOf(
+                                                                      ValueTypeMetadata.SimpleType.CustomType(
+                                                                        isNullable = false,
+                                                                        typeMetadata =
+                                                                          FinalClassMetadata.ClassMetadata(
+                                                                            fqName =
+                                                                              "com.android.tools.idea.gradle.model.ndk.v2.IdeNativeVariant",
+                                                                            properties =
+                                                                              listOf(
+                                                                                OwnPropertyMetadata(
+                                                                                  isComputable = false,
+                                                                                  isKey = false,
+                                                                                  isOpen = false,
+                                                                                  name = "abis",
+                                                                                  valueType =
+                                                                                    ValueTypeMetadata.ParameterizedType(
+                                                                                      generics =
+                                                                                        listOf(
+                                                                                          ValueTypeMetadata.SimpleType.CustomType(
+                                                                                            isNullable = false,
+                                                                                            typeMetadata =
+                                                                                              FinalClassMetadata.KnownClass(
+                                                                                                fqName =
+                                                                                                  "com.android.tools.idea.gradle.model.ndk.v2.IdeNativeAbi"
+                                                                                              ),
+                                                                                          )
+                                                                                        ),
+                                                                                      primitive = primitiveTypeListNotNullable,
+                                                                                    ),
+                                                                                  withDefault = false,
+                                                                                ),
+                                                                                OwnPropertyMetadata(
+                                                                                  isComputable = false,
+                                                                                  isKey = false,
+                                                                                  isOpen = false,
+                                                                                  name = "name",
+                                                                                  valueType = primitiveTypeStringNotNullable,
+                                                                                  withDefault = false,
+                                                                                ),
+                                                                              ),
+                                                                            supertypes = listOf("java.io.Serializable"),
+                                                                          ),
+                                                                      )
+                                                                    ),
+                                                                  primitive = primitiveTypeListNotNullable,
+                                                                ),
+                                                              withDefault = false,
+                                                            ),
+                                                          ),
+                                                        supertypes = listOf("java.io.Serializable"),
+                                                      ),
+                                                  ),
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "ndkVersion",
+                                                valueType = primitiveTypeStringNotNullable,
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "needsAbiSyncBeforeRun",
+                                                valueType = primitiveTypeBooleanNotNullable,
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "symbolFolders",
+                                                valueType =
+                                                  ValueTypeMetadata.ParameterizedType(
+                                                    generics =
+                                                      listOf(
+                                                        ValueTypeMetadata.SimpleType.CustomType(
+                                                          isNullable = false,
+                                                          typeMetadata =
+                                                            FinalClassMetadata.KnownClass(
+                                                              fqName = "com.android.tools.idea.gradle.project.model.VariantAbi"
+                                                            ),
+                                                        ),
+                                                        ValueTypeMetadata.ParameterizedType(
+                                                          generics =
+                                                            listOf(
+                                                              ValueTypeMetadata.SimpleType.CustomType(
+                                                                isNullable = false,
+                                                                typeMetadata = FinalClassMetadata.KnownClass(fqName = "java.io.File"),
+                                                              )
+                                                            ),
+                                                          primitive = primitiveTypeSetNotNullable,
+                                                        ),
+                                                      ),
+                                                    primitive = primitiveTypeMapNotNullable,
+                                                  ),
+                                                withDefault = false,
+                                              ),
+                                              OwnPropertyMetadata(
+                                                isComputable = false,
+                                                isKey = false,
+                                                isOpen = false,
+                                                name = "syncedVariantAbis",
+                                                valueType =
+                                                  ValueTypeMetadata.ParameterizedType(
+                                                    generics =
+                                                      listOf(
+                                                        ValueTypeMetadata.SimpleType.CustomType(
+                                                          isNullable = false,
+                                                          typeMetadata =
+                                                            FinalClassMetadata.KnownClass(
+                                                              fqName = "com.android.tools.idea.gradle.project.model.VariantAbi"
+                                                            ),
+                                                        )
+                                                      ),
+                                                    primitive = primitiveTypeSetNotNullable,
+                                                  ),
+                                                withDefault = false,
+                                              ),
+                                            ),
+                                          supertypes =
+                                            listOf(
+                                              "com.android.tools.idea.gradle.project.model.INdkModel",
+                                              "com.android.tools.idea.gradle.project.model.NdkModel",
+                                            ),
+                                        )
+                                      ),
+                                    supertypes = listOf("com.android.tools.idea.gradle.project.model.INdkModel"),
+                                  ),
+                              ),
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "ndkVersion",
+                            valueType = primitiveTypeStringNotNullable,
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "needsAbiSyncBeforeRun",
+                            valueType = primitiveTypeBooleanNotNullable,
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "rootDirPath",
+                            valueType =
+                              ValueTypeMetadata.SimpleType.CustomType(
+                                isNullable = false,
+                                typeMetadata = FinalClassMetadata.KnownClass(fqName = "java.io.File"),
+                              ),
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "rootDirPathImpl",
+                            valueType =
+                              ValueTypeMetadata.SimpleType.CustomType(
+                                isNullable = false,
+                                typeMetadata = FinalClassMetadata.KnownClass(fqName = "com.android.tools.idea.gradle.model.impl.FileImpl"),
+                              ),
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "selectedAbi",
+                            valueType = primitiveTypeStringNotNullable,
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "selectedVariant",
+                            valueType = primitiveTypeStringNotNullable,
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "symbolFolders",
+                            valueType =
+                              ValueTypeMetadata.ParameterizedType(
+                                generics =
+                                  listOf(
+                                    ValueTypeMetadata.SimpleType.CustomType(
+                                      isNullable = false,
+                                      typeMetadata =
+                                        FinalClassMetadata.KnownClass(fqName = "com.android.tools.idea.gradle.project.model.VariantAbi"),
+                                    ),
+                                    ValueTypeMetadata.ParameterizedType(
+                                      generics =
+                                        listOf(
+                                          ValueTypeMetadata.SimpleType.CustomType(
+                                            isNullable = false,
+                                            typeMetadata = FinalClassMetadata.KnownClass(fqName = "java.io.File"),
+                                          )
+                                        ),
+                                      primitive = primitiveTypeSetNotNullable,
+                                    ),
+                                  ),
+                                primitive = primitiveTypeMapNotNullable,
+                              ),
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "syncVersion",
+                            valueType = primitiveTypeStringNotNullable,
+                            withDefault = false,
+                          ),
+                          OwnPropertyMetadata(
+                            isComputable = false,
+                            isKey = false,
+                            isOpen = false,
+                            name = "syncedVariantAbis",
+                            valueType =
+                              ValueTypeMetadata.ParameterizedType(
+                                generics =
+                                  listOf(
+                                    ValueTypeMetadata.SimpleType.CustomType(
+                                      isNullable = false,
+                                      typeMetadata =
+                                        FinalClassMetadata.KnownClass(fqName = "com.android.tools.idea.gradle.project.model.VariantAbi"),
+                                    )
+                                  ),
+                                primitive = primitiveTypeSetNotNullable,
+                              ),
+                            withDefault = false,
+                          ),
+                        ),
+                      supertypes =
+                        listOf(
+                          "com.android.tools.idea.gradle.project.model.INdkModel",
+                          "com.android.tools.idea.gradle.project.model.ModuleModel",
+                        ),
+                    ),
+                ),
+              withDefault = false,
+            ),
+          ),
+        extProperties =
+          listOf(
+            ExtPropertyMetadata(
+              isComputable = false,
+              isOpen = false,
+              name = "ndkModuleModel",
+              receiverFqn = "com.intellij.platform.workspace.jps.entities.ModuleEntity",
+              valueType =
+                ValueTypeMetadata.EntityReference(
+                  connectionType = ConnectionId.ConnectionType.ONE_TO_ONE,
+                  entityFqName = "com.android.tools.idea.gradle.project.entities.NdkModuleModelEntity",
+                  isChild = true,
+                  isNullable = true,
+                ),
+              withDefault = false,
+            )
+          ),
+        isAbstract = false,
+      )
     addMetadata(typeMetadata)
   }
 
   override fun initializeMetadataHash() {
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntity", metadataHash = -1145237500)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleModuleModelEntity", metadataHash = 860414102)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleProjectPathEntity", metadataHash = -1975636342)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntity", metadataHash = 1652613525)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntityId", metadataHash = -1768909912)
     addMetadataHash(typeFqn = "com.intellij.platform.workspace.jps.entities.ModuleId", metadataHash = 369441961)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl", metadataHash = -1652216252)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeSourceProvider", metadataHash = 713147243)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeSourceProvider", metadataHash = 613017877)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.FileImpl", metadataHash = -1013892919)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeCustomSourceDirectoryImpl", metadataHash = 236716780)
     addMetadataHash(typeFqn = "com.android.ide.common.repository.AgpVersion", metadataHash = 779049036)
@@ -15466,8 +15440,8 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidGradlePluginProjectFlagsImpl", metadataHash = 730983063)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeBasicVariantImpl", metadataHash = -1818980688)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantCoreSerializable", metadataHash = -1929746762)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl", metadataHash = 1202713012)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidArtifactCoreImpl", metadataHash = 1505402649)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl", metadataHash = 2137741252)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidArtifactCoreImpl", metadataHash = -4799351)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeBuildTasksAndOutputInformationImpl", metadataHash = -778716903)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeBytecodeTransformationImpl", metadataHash = 1457664590)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeBytecodeTransformation\$Type", metadataHash = 1692703930)
@@ -15527,7 +15501,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
     addMetadataHash(typeFqn = "com.android.sdklib.devices.Abi", metadataHash = 1474563559)
     addMetadataHash(typeFqn = "com.android.tools.idea.model.TestExecutionOption", metadataHash = -650853306)
     addMetadataHash(typeFqn = "com.android.tools.idea.model.TestOptions", metadataHash = 1033509383)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantImpl", metadataHash = -1368292730)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantImpl", metadataHash = 1787602805)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidArtifactImpl", metadataHash = 11344619)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeDependencies", metadataHash = -1816906722)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeLibrary", metadataHash = 1847052760)
@@ -15565,22 +15539,35 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeResolvedLibraryTableImpl", metadataHash = -618495050)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.KotlinMultiplatformIdeLibraryTable", metadataHash = 1979204270)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeJavaArtifactImpl", metadataHash = 586445021)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeTestSuiteComponentImpl", metadataHash = -1582297373)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeTestSuiteComponentImpl", metadataHash = -361574898)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeTestSuiteDeviceArtifactImpl", metadataHash = -1698329616)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeTestSuiteHostArtifactImpl", metadataHash = 1983252524)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleModuleModelEntity", metadataHash = 860414102)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleModuleModelEntityId", metadataHash = -409283803)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.model.GradleModuleModel", metadataHash = 1623172616)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleProjectPathEntity", metadataHash = -1975636342)
     addMetadataHash(typeFqn = "com.android.tools.idea.projectsystem.gradle.GradleProjectPath", metadataHash = -561408553)
     addMetadataHash(typeFqn = "com.android.tools.idea.projectsystem.gradle.GradleHolderProjectPath", metadataHash = -1572612363)
     addMetadataHash(typeFqn = "com.android.tools.idea.projectsystem.gradle.GradleSourceSetProjectPath", metadataHash = 1532360923)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleProjectPathSymbolicId", metadataHash = -1317621187)
-    addMetadataHash(typeFqn = "com.intellij.platform.workspace.storage.EntitySource", metadataHash = 1526477969)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.NdkModuleModelEntity", metadataHash = -1981862291)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.NdkModuleModelEntityId", metadataHash = -1246218751)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.model.NdkModuleModel", metadataHash = 354715979)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.model.VariantAbi", metadataHash = -216844403)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.model.NdkModelFeatures", metadataHash = -608547204)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.model.NdkModel", metadataHash = -1790451653)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.model.V2NdkModel", metadataHash = -1951879309)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.ndk.v2.IdeNativeAbi", metadataHash = -257772103)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule", metadataHash = 1674515919)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.ndk.v2.NativeBuildSystem", metadataHash = 1276494986)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.ndk.v2.IdeNativeVariant", metadataHash = -1715208106)
+    addMetadataHash(typeFqn = "com.intellij.platform.workspace.storage.EntitySource", metadataHash = 1420421441)
     addMetadataHash(
       typeFqn = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntityTest\$TestEntitySource",
       metadataHash = -140470075,
     )
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleProjectPathEntitySource", metadataHash = -824432122)
-    addMetadataHash(typeFqn = "com.intellij.platform.workspace.storage.SymbolicEntityId", metadataHash = -1652952730)
+    addMetadataHash(typeFqn = "com.intellij.platform.workspace.storage.SymbolicEntityId", metadataHash = 957557243)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.sync.idea.AndroidGradleProjectEntitySource", metadataHash = 1206513947)
     addMetadataHash(typeFqn = "org.jetbrains.plugins.gradle.service.syncAction.GradleSyncPhase", metadataHash = 1187401489)
     addMetadataHash(typeFqn = "org.jetbrains.plugins.gradle.service.syncAction.GradleSyncPhase\$DataServices", metadataHash = -1256475695)

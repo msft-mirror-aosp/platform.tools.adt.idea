@@ -27,11 +27,12 @@ import kotlin.collections.component2
 
 interface INdkModel {
   val features: NdkModelFeatures
-  val allVariantAbis: Collection<VariantAbi>
-  val syncedVariantAbis: Collection<VariantAbi>
+  // Use Set/List instead of Collection for Workspace Model metadata compatibility.
+  val allVariantAbis: Set<VariantAbi>
+  val syncedVariantAbis: Set<VariantAbi>
   val symbolFolders: Map<VariantAbi, Set<File>>
-  val buildFiles: Collection<File>
-  val buildSystems: Collection<String>
+  val buildFiles: Set<File>
+  val buildSystems: List<String>
   val defaultNdkVersion: String
   val ndkVersion: String
   val needsAbiSyncBeforeRun: Boolean
@@ -50,18 +51,23 @@ sealed class NdkModel : INdkModel
  */
 data class V2NdkModel
 @PropertyMapping("agpVersion", "nativeModule")
-constructor(private val /* `val` declaration needed for serialization */ agpVersion: String, val nativeModule: IdeNativeModule) :
-  NdkModel() {
+constructor(
+  private val /* `val` declaration needed for serialization */ agpVersion: String,
+  val nativeModule: IdeNativeModule,
+) : NdkModel() {
 
-  @Transient override val features: NdkModelFeatures = NdkModelFeatures(AgpVersion.tryParse(agpVersion))
+  // Derived properties use computed getters rather than @Transient constructor-initialized fields because Workspace Model Kryo
+  // deserialization bypasses constructors and would leave @Transient fields null.
+  override val features: NdkModelFeatures
+    get() = NdkModelFeatures(AgpVersion.tryParse(agpVersion))
 
-  @Transient
-  val abiByVariantAbi: Map<VariantAbi, IdeNativeAbi> =
-    nativeModule.variants.flatMap { variant -> variant.abis.map { abi -> VariantAbi(variant.name, abi.name) to abi } }.toMap()
+  val abiByVariantAbi: Map<VariantAbi, IdeNativeAbi>
+    get() = nativeModule.variants.flatMap { variant -> variant.abis.map { abi -> VariantAbi(variant.name, abi.name) to abi } }.toMap()
 
-  @Transient override val allVariantAbis: Collection<VariantAbi> = LinkedHashSet(abiByVariantAbi.keys.sortedBy { it.displayName })
+  override val allVariantAbis: Set<VariantAbi>
+    get() = LinkedHashSet(abiByVariantAbi.keys.sortedBy { it.displayName })
 
-  override val syncedVariantAbis: Collection<VariantAbi>
+  override val syncedVariantAbis: Set<VariantAbi>
     get() =
       LinkedHashSet(
         abiByVariantAbi.entries
@@ -73,22 +79,24 @@ constructor(private val /* `val` declaration needed for serialization */ agpVers
   override val symbolFolders: Map<VariantAbi, Set<File>>
     get() = abiByVariantAbi.mapValues { (_, abi) -> abi.symbolFolderIndexFile.readIndexFile() }
 
-  override val buildFiles: Collection<File>
+  override val buildFiles: Set<File>
     get() = abiByVariantAbi.values.flatMap { it.buildFileIndexFile.readIndexFile() }.toSet()
 
-  @Transient
-  override val buildSystems: Collection<String> =
-    listOf(
-      when (nativeModule.nativeBuildSystem) {
-        NativeBuildSystem.CMAKE -> "cmake"
-        NativeBuildSystem.NDK_BUILD -> "ndkBuild"
-        NativeBuildSystem.NINJA -> "ninja"
-      }
-    )
+  override val buildSystems: List<String>
+    get() =
+      listOf(
+        when (nativeModule.nativeBuildSystem) {
+          NativeBuildSystem.CMAKE -> "cmake"
+          NativeBuildSystem.NDK_BUILD -> "ndkBuild"
+          NativeBuildSystem.NINJA -> "ninja"
+        }
+      )
 
-  @Transient override val defaultNdkVersion: String = nativeModule.defaultNdkVersion
+  override val defaultNdkVersion: String
+    get() = nativeModule.defaultNdkVersion
 
-  @Transient override val ndkVersion: String = nativeModule.ndkVersion
+  override val ndkVersion: String
+    get() = nativeModule.ndkVersion
 
   override val needsAbiSyncBeforeRun: Boolean
     get() = false

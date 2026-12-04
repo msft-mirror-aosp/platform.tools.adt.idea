@@ -74,10 +74,10 @@ import com.android.tools.idea.gradle.model.impl.IdeVariantBuildInformationImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeVectorDrawablesOptionsImpl
 import com.android.tools.idea.gradle.model.impl.IdeViewBindingOptionsImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeAbiImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeModuleImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeVariantImpl
 import com.android.tools.idea.gradle.model.impl.toImpl
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeAbi
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeVariant
 import com.android.tools.idea.gradle.model.ndk.v2.NativeBuildSystem
 import com.android.tools.idea.gradle.plugin.AgpVersions
 import com.android.tools.idea.gradle.project.AndroidGradleProjectStartupActivity
@@ -1506,17 +1506,17 @@ fun AndroidProjectStubBuilder.buildNdkModelStub(): V2NdkModel {
   return V2NdkModel(
     agpVersion = agpVersion,
     nativeModule =
-      IdeNativeModuleImpl(
+      IdeNativeModule(
         name = projectName,
         variants =
           variants.map { variant ->
-            IdeNativeVariantImpl(
+            IdeNativeVariant(
               variant.name,
               listOf(Abi.X86_64, Abi.ARM64_V8A).map { abi ->
                 val sourceFlagsFile = moduleBasePath.resolve("some-build-dir/${variant.name}/${abi.name}/compile_commands.json.bin")
                 FileUtil.ensureExists(sourceFlagsFile.parentFile)
                 CompileCommandsEncoder(sourceFlagsFile).use {}
-                IdeNativeAbiImpl(
+                IdeNativeAbi(
                   abi.toString(),
                   sourceFlagsFile = sourceFlagsFile,
                   symbolFolderIndexFile = moduleBasePath.resolve("some-build-dir/${variant.name}/${abi.name}/symbol_folder_index.txt"),

@@ -15,11 +15,12 @@
  */
 package com.android.tools.idea.gradle.model.ndk.v2
 
-/** Response returned by Gradle to Android Studio containing information about a variant in a native module. */
-interface IdeNativeVariant {
-  /** Name of the variant. For example "debug", "release". */
-  val name: String
+import java.io.Serializable
 
+/** Response returned by Gradle to Android Studio containing information about a variant in a native module. */
+data class IdeNativeVariant(
+  /** Name of the variant. For example "debug", "release". */
+  val name: String,
   /** ABIs in this variant. */
-  val abis: List<IdeNativeAbi>
-}
+  val abis: List<IdeNativeAbi>,
+) : Serializable

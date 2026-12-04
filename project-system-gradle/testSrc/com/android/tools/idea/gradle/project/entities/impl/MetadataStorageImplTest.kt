@@ -36,9 +36,9 @@ import org.junit.runners.model.Statement
  * Verifies via reflection that all classes and properties recorded in `MetadataStorageImpl` stay in sync with their runtime class
  * declarations.
  *
- * If this test fails after modifying an entity or model class reachable from `GradleAndroidModelEntity`, `GradleModuleModelEntity`, or
- * `GradleProjectPathEntity`, regenerate the Workspace Model implementation files under `tools/adt/idea/project-system-gradle/gen/` using
- * the `"Generate Workspace Model Implementation"` action in IntelliJ IDEA.
+ * If this test fails after modifying an entity or model class reachable from `GradleAndroidModelEntity`, `GradleModuleModelEntity`,
+ * `GradleProjectPathEntity`, or `NdkModuleModelEntity`, regenerate the Workspace Model implementation files under
+ * `tools/adt/idea/project-system-gradle/gen/` using the `"Generate Workspace Model Implementation"` action in IntelliJ IDEA.
  */
 @RunWith(JUnit4::class)
 class MetadataStorageImplTest {
@@ -171,8 +171,9 @@ private val REMEDIATION_MESSAGE =
 
   Why this failed:
     A class reachable from the Workspace Model entities in `intellij.android.projectSystem.gradle`
-    (`GradleAndroidModelEntity`, `GradleModuleModelEntity`, or `GradleProjectPathEntity`) changed its
-    Kotlin properties, sealed subclasses, or enum constants without updating
+    (`GradleAndroidModelEntity`, `GradleModuleModelEntity`, `GradleProjectPathEntity`, or
+    `NdkModuleModelEntity`) changed its Kotlin properties, sealed subclasses, or enum constants
+    without updating
     `tools/adt/idea/project-system-gradle/gen/com/android/tools/idea/gradle/project/entities/impl/MetadataStorageImpl.kt`.
     Stale metadata in `MetadataStorageImpl.kt` causes runtime errors when the IDE serializes or
     deserializes cached Workspace Model entities (see b/532118189).

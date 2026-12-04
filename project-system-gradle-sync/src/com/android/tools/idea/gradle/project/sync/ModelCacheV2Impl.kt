@@ -129,11 +129,11 @@ import com.android.tools.idea.gradle.model.impl.IdeVariantBuildInformationImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeVectorDrawablesOptionsImpl
 import com.android.tools.idea.gradle.model.impl.IdeViewBindingOptionsImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeAbiImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeModuleImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeVariantImpl
 import com.android.tools.idea.gradle.model.impl.throwingIdeDependencies
 import com.android.tools.idea.gradle.model.impl.toImpl
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeAbi
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeVariant
 import com.android.utils.FileUtils
 import com.google.common.collect.Lists
 import com.intellij.util.containers.addIfNotNull
@@ -1742,8 +1742,8 @@ fun modelCacheV2Impl(
     }
   }
 
-  fun nativeAbiFrom(nativeAbi: NativeAbi): IdeNativeAbiImpl {
-    return IdeNativeAbiImpl(
+  fun nativeAbiFrom(nativeAbi: NativeAbi): IdeNativeAbi {
+    return IdeNativeAbi(
       name = nativeAbi.name.deduplicate(),
       sourceFlagsFile = nativeAbi.sourceFlagsFile.deduplicateFile(),
       symbolFolderIndexFile = nativeAbi.symbolFolderIndexFile.deduplicateFile(),
@@ -1752,12 +1752,12 @@ fun modelCacheV2Impl(
     )
   }
 
-  fun nativeVariantFrom(nativeVariant: NativeVariant): IdeNativeVariantImpl {
-    return IdeNativeVariantImpl(name = nativeVariant.name.deduplicate(), abis = nativeVariant.abis.map { nativeAbiFrom(it) })
+  fun nativeVariantFrom(nativeVariant: NativeVariant): IdeNativeVariant {
+    return IdeNativeVariant(name = nativeVariant.name.deduplicate(), abis = nativeVariant.abis.map { nativeAbiFrom(it) })
   }
 
-  fun nativeModuleFrom(nativeModule: NativeModule): IdeNativeModuleImpl {
-    return IdeNativeModuleImpl(
+  fun nativeModuleFrom(nativeModule: NativeModule): IdeNativeModule {
+    return IdeNativeModule(
       name = nativeModule.name.deduplicate(),
       variants = nativeModule.variants.map { nativeVariantFrom(it) },
       nativeBuildSystem =
@@ -2177,7 +2177,7 @@ fun modelCacheV2Impl(
         defaultVariantName,
       )
 
-    override fun nativeModuleFrom(nativeModule: NativeModule): IdeNativeModuleImpl = nativeModuleFrom(nativeModule)
+    override fun nativeModuleFrom(nativeModule: NativeModule): IdeNativeModule = nativeModuleFrom(nativeModule)
   }
 }
 
