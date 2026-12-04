@@ -91,7 +91,9 @@ class UpdateDialogState(
 class UpdateDialog(
   project: Project? = null,
   private val data: UpdateDialogData = UpdateDialogData(),
-  val state: UpdateDialogState = UpdateDialogState(),
+  private val automatedUpdatesSettings: AutomatedUpdatesSettings = AutomatedUpdatesSettings.getInstance(),
+  val state: UpdateDialogState =
+    UpdateDialogState(initialAutomatedUpdatesEnabled = initialAutomatedUpdatesEnabled(automatedUpdatesSettings)),
 ) : DialogWrapper(project) {
   init {
     title = "Android Studio Update"
@@ -104,10 +106,24 @@ class UpdateDialog(
     // TODO: possibly website link
   }
 
+  override fun doOKAction() {
+    if (okAction.isEnabled) {
+      automatedUpdatesSettings.isAutomatedUpdatesEnabled = state.automatedUpdatesEnabled
+    }
+    super.doOKAction()
+  }
+
   override fun createCenterPanel(): JComponent {
     return StudioComposePanel { UpdateDialogContent(data = data, state = state) }
   }
 }
+
+private fun initialAutomatedUpdatesEnabled(settings: AutomatedUpdatesSettings): Boolean =
+  when (settings.preference) {
+    AutomatedUpdatesSettings.Preference.UNSET,
+    AutomatedUpdatesSettings.Preference.ENABLED -> true
+    AutomatedUpdatesSettings.Preference.DISABLED -> false
+  }
 
 /** Main Jewel/Compose content for the Android Studio update dialog. */
 @VisibleForTesting

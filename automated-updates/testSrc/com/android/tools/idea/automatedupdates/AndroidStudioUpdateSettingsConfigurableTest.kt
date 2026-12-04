@@ -43,18 +43,18 @@ class AndroidStudioUpdateSettingsConfigurableTest {
   @get:Rule val projectRule = ProjectRule()
 
   private val originalUpdateOptions = UpdateOptions()
-  private var originalAutomatedUpdatesEnabled: Boolean = false
+  private val originalAutomatedUpdatesState = AutomatedUpdatesSettings.State()
 
   @Before
   fun setUp() {
     originalUpdateOptions.copyFrom(UpdateSettings.getInstance().state)
-    originalAutomatedUpdatesEnabled = AutomatedUpdatesSettings.getInstance().isAutomatedUpdatesEnabled
+    originalAutomatedUpdatesState.copyFrom(AutomatedUpdatesSettings.getInstance().state)
   }
 
   @After
   fun tearDown() {
     UpdateSettings.getInstance().state.copyFrom(originalUpdateOptions)
-    AutomatedUpdatesSettings.getInstance().isAutomatedUpdatesEnabled = originalAutomatedUpdatesEnabled
+    AutomatedUpdatesSettings.getInstance().state.copyFrom(originalAutomatedUpdatesState)
   }
 
   @Test
@@ -136,15 +136,12 @@ class AndroidStudioUpdateSettingsConfigurableTest {
   fun enableAutomatedUpdatesCheckbox_persistsStateAndFollowsIdeCheckToggle() {
     UpdateSettings.getInstance().isCheckNeeded = true
     val automatedUpdatesSettings = AutomatedUpdatesSettings.getInstance()
-    automatedUpdatesSettings.isAutomatedUpdatesEnabled = false
+    automatedUpdatesSettings.preference = AutomatedUpdatesSettings.Preference.UNSET
     val configurable = AndroidStudioUpdateSettingsConfigurable()
 
     withConfigurablePanel(configurable) { panel ->
       val ideCheckBox = findIdeUpdatesCheckBox(panel)
-      val automatedUpdatesCheckBox =
-        UIUtil.findComponentsOfType(panel, JCheckBox::class.java).first {
-          UIUtil.removeMnemonic(it.text) == AutomatedUpdatesBundle.message("updates.settings.automated.checkbox")
-        }
+      val automatedUpdatesCheckBox = findAutomatedUpdatesCheckBox(panel)
       val normalizedComments = UIUtil.findComponentsOfType(panel, JEditorPane::class.java).map { it.normalizedText() }
       assertThat(normalizedComments).contains(AutomatedUpdatesBundle.message("updates.settings.automated.comment"))
 
@@ -163,6 +160,79 @@ class AndroidStudioUpdateSettingsConfigurableTest {
       assertThat(configurable.isModified).isTrue()
       configurable.apply()
       assertThat(automatedUpdatesSettings.isAutomatedUpdatesEnabled).isTrue()
+      assertThat(automatedUpdatesSettings.preference).isEqualTo(AutomatedUpdatesSettings.Preference.ENABLED)
+
+      automatedUpdatesCheckBox.doClick()
+      assertThat(configurable.isModified).isTrue()
+      configurable.apply()
+      assertThat(automatedUpdatesSettings.isAutomatedUpdatesEnabled).isFalse()
+      assertThat(automatedUpdatesSettings.preference).isEqualTo(AutomatedUpdatesSettings.Preference.DISABLED)
+    }
+  }
+
+  @Test
+  fun applyUnrelatedSettings_preservesUnsetAutomatedUpdatesPreference() {
+    val settings = UpdateSettings.getInstance()
+    settings.isCheckNeeded = true
+    settings.isPluginsCheckNeeded = false
+    val automatedUpdatesSettings = AutomatedUpdatesSettings.getInstance()
+    automatedUpdatesSettings.preference = AutomatedUpdatesSettings.Preference.UNSET
+    val configurable = AndroidStudioUpdateSettingsConfigurable()
+
+    withConfigurablePanel(configurable) { panel ->
+      val pluginsCheckBox =
+        UIUtil.findComponentsOfType(panel, JCheckBox::class.java).first {
+          UIUtil.removeMnemonic(it.text) == UIUtil.removeMnemonic(IdeBundle.message("updates.plugins.settings.checkbox"))
+        }
+
+      pluginsCheckBox.doClick()
+      configurable.apply()
+
+      assertThat(automatedUpdatesSettings.preference).isEqualTo(AutomatedUpdatesSettings.Preference.UNSET)
+      assertThat(automatedUpdatesSettings.isAutomatedUpdatesEnabled).isFalse()
+    }
+  }
+
+  @Test
+  fun checkForUpdatesButton_syncsAutomatedUpdatesCheckboxWhenPreferenceChanges() {
+    UpdateSettings.getInstance().isCheckNeeded = true
+    val automatedUpdatesSettings = AutomatedUpdatesSettings.getInstance()
+    automatedUpdatesSettings.preference = AutomatedUpdatesSettings.Preference.UNSET
+    var shouldConfirmEnable = false
+    val configurable =
+      AndroidStudioUpdateSettingsConfigurable(
+        runUpdateCheck = { _, _ ->
+          if (shouldConfirmEnable) {
+            automatedUpdatesSettings.isAutomatedUpdatesEnabled = true
+          }
+        }
+      )
+
+    withConfigurablePanel(configurable) { panel ->
+      val automatedUpdatesCheckBox = findAutomatedUpdatesCheckBox(panel)
+      val expectedButtonText = UIUtil.removeMnemonic(IdeBundle.message("updates.settings.check.now.button"))
+      val checkNowButton =
+        UIUtil.findComponentsOfType(panel, JButton::class.java).first { UIUtil.removeMnemonic(it.text) == expectedButtonText }
+
+      // When check does not modify AutomatedUpdatesSettings, keep any unapplied UI selection intact.
+      automatedUpdatesCheckBox.doClick()
+      assertThat(automatedUpdatesCheckBox.isSelected).isTrue()
+      checkNowButton.doClick()
+      assertThat(automatedUpdatesCheckBox.isSelected).isTrue()
+      assertThat(automatedUpdatesSettings.preference).isEqualTo(AutomatedUpdatesSettings.Preference.UNSET)
+
+      // Reset to unchecked, then simulate confirming UpdateDialog with automated updates enabled.
+      configurable.reset()
+      assertThat(automatedUpdatesCheckBox.isSelected).isFalse()
+
+      shouldConfirmEnable = true
+      checkNowButton.doClick()
+
+      assertThat(automatedUpdatesCheckBox.isSelected).isTrue()
+      assertThat(configurable.isModified).isFalse()
+      configurable.apply()
+      assertThat(automatedUpdatesSettings.isAutomatedUpdatesEnabled).isTrue()
+      assertThat(automatedUpdatesSettings.preference).isEqualTo(AutomatedUpdatesSettings.Preference.ENABLED)
     }
   }
 
@@ -224,6 +294,11 @@ class AndroidStudioUpdateSettingsConfigurableTest {
       }
     }
   }
+
+  private fun findAutomatedUpdatesCheckBox(panel: JComponent): JCheckBox =
+    UIUtil.findComponentsOfType(panel, JCheckBox::class.java).first {
+      UIUtil.removeMnemonic(it.text) == AutomatedUpdatesBundle.message("updates.settings.automated.checkbox")
+    }
 
   private fun findIdeUpdatesCheckBox(panel: JComponent): JCheckBox {
     val checkIdeUpdatesText = UIUtil.removeMnemonic(IdeBundle.message("updates.settings.checkbox"))

@@ -156,13 +156,23 @@ internal constructor(
           }
         }
       }
+      var automatedUpdatesCheckBox: Cell<JBCheckBox>? = null
       checkIdeUpdatesCheckBox?.let { ideUpdatesCheckBox ->
         indent {
           row {
-            checkBox(AutomatedUpdatesBundle.message("updates.settings.automated.checkbox"))
-              .bindSelected(automatedUpdatesSettings.state::isAutomatedUpdatesEnabled)
-              .comment(AutomatedUpdatesBundle.message("updates.settings.automated.comment"))
-              .enabledIf(ideUpdatesCheckBox.selected)
+            automatedUpdatesCheckBox =
+              checkBox(AutomatedUpdatesBundle.message("updates.settings.automated.checkbox"))
+                .bindSelected(
+                  getter = { automatedUpdatesSettings.isAutomatedUpdatesEnabled },
+                  setter = { enabled ->
+                    // Only set the value when it changes, to avoid turning UNSET into DISABLED when unrelated settings are applied
+                    if (enabled != automatedUpdatesSettings.isAutomatedUpdatesEnabled) {
+                      automatedUpdatesSettings.isAutomatedUpdatesEnabled = enabled
+                    }
+                  },
+                )
+                .comment(AutomatedUpdatesBundle.message("updates.settings.automated.comment"))
+                .enabledIf(ideUpdatesCheckBox.selected)
           }
         }
       }
@@ -211,8 +221,12 @@ internal constructor(
             if (channelSelectionLockedMessage == null) {
               settingsCopy.selectedChannelStatus = channelModel.selected ?: ChannelStatus.RELEASE
             }
+            val previousPreference = automatedUpdatesSettings.preference
             runUpdateCheck(project, settingsCopy)
             updateLastCheckedLabel(settings.lastTimeChecked)
+            if (automatedUpdatesSettings.preference != previousPreference) {
+              automatedUpdatesCheckBox?.component?.isSelected = automatedUpdatesSettings.isAutomatedUpdatesEnabled
+            }
           }
 
           lastCheckedLabel = comment("").component

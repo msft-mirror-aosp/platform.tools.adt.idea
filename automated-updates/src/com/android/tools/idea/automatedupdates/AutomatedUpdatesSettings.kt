@@ -30,14 +30,28 @@ import com.intellij.openapi.components.service
   storages = [Storage("automatedUpdates.xml", roamingType = RoamingType.DISABLED)],
 )
 class AutomatedUpdatesSettings : SimplePersistentStateComponent<AutomatedUpdatesSettings.State>(State()) {
-  var isAutomatedUpdatesEnabled: Boolean
-    get() = state.isAutomatedUpdatesEnabled
+  enum class Preference {
+    UNSET,
+    ENABLED,
+    DISABLED,
+  }
+
+  /** Persisted user preference; [Preference.UNSET] until explicitly enabled or disabled. */
+  var preference: Preference
+    get() = state.automatedUpdatesPreference
     set(value) {
-      state.isAutomatedUpdatesEnabled = value
+      state.automatedUpdatesPreference = value
+    }
+
+  /** Whether automated updates are enabled. Defaults to `false` until the user opts in. */
+  var isAutomatedUpdatesEnabled: Boolean
+    get() = state.automatedUpdatesPreference == Preference.ENABLED
+    set(value) {
+      state.automatedUpdatesPreference = if (value) Preference.ENABLED else Preference.DISABLED
     }
 
   class State : BaseState() {
-    var isAutomatedUpdatesEnabled: Boolean by property(false)
+    var automatedUpdatesPreference: Preference by enum(Preference.UNSET)
   }
 
   companion object {
