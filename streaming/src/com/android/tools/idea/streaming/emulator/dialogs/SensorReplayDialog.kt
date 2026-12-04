@@ -88,7 +88,11 @@ import org.jetbrains.annotations.VisibleForTesting
 
 /** Extended controls dialog for replaying recorded Automotive sensor, GPS, and Vehicle HAL (VHAL) sessions. */
 internal class SensorReplayDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("sensor.replay.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(
+    emulator,
+    message("sensor.replay.dialog.title", emulator.emulatorId.avdName),
+    ::SensorReplayDialog,
+  ) {
 
   private val dialogJob = SupervisorJob(coroutineScope.coroutineContext[Job])
   private val dialogScope = CoroutineScope(coroutineScope.coroutineContext + dialogJob)

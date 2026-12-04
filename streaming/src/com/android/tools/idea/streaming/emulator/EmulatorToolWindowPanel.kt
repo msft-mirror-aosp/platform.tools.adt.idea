@@ -296,8 +296,7 @@ internal class EmulatorToolWindowPanel(
 
     val extendedControlsDialog = AbstractExtendedControlsDialog.findOpenDialog(emulator)?.takeIf { it.project == project }
     if (extendedControlsDialog != null) {
-      val dialogConstructor = extendedControlsDialog::class.java.getDeclaredConstructor(EmulatorController::class.java)
-      uiState.extendedControlsDialogRestorer = { dialogConstructor.newInstance(emulator).show(project) }
+      uiState.extendedControlsDialogRestorer = extendedControlsDialog.createRestorer()
       extendedControlsDialog.close()
     }
 

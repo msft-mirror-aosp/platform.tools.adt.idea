@@ -58,6 +58,7 @@ import org.jetbrains.annotations.TestOnly
 internal abstract class AbstractExtendedControlsDialog(
   protected val emulator: EmulatorController,
   private val title: @NlsContexts.DialogTitle String,
+  private val dialogCreator: (EmulatorController) -> AbstractExtendedControlsDialog,
 ) {
   protected val coroutineScope: CoroutineScope = emulator.createCoroutineScope()
 
@@ -306,6 +307,14 @@ internal abstract class AbstractExtendedControlsDialog(
   /** Closes the dialog if it is currently open. */
   fun close() {
     dialogWrapper?.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  /** Returns a callback that creates and shows a fresh copy of this dialog without retaining a reference to this instance. */
+  fun createRestorer(): () -> Unit {
+    val creator = dialogCreator
+    val emulator = this.emulator
+    val project = this.project
+    return { creator(emulator).show(project) }
   }
 
   companion object {

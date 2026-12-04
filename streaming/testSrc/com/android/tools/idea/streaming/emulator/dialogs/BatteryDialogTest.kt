@@ -317,7 +317,7 @@ class BatteryDialogTest {
   @Test
   fun testShowErrorWithBlankThrowableMessage() {
     val testDialog =
-      object : AbstractExtendedControlsDialog(emulatorController, "Test") {
+      object : AbstractExtendedControlsDialog(emulatorController, "Test", { throw UnsupportedOperationException() }) {
         override fun createPanel(): DialogPanel = panel { row { label("Content") } }
 
         fun report(throwable: Throwable) = showError(throwable)

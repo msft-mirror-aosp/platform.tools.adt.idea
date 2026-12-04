@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
 
 /** Dialog for configuring emulator displays, providing functionality similar to the Displays page in extended controls. */
 internal class DisplaysDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("displays.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("displays.dialog.title", emulator.emulatorId.avdName), ::DisplaysDialog) {
 
   private var maxSecondaryDisplays: Int = 0
 

@@ -77,7 +77,7 @@ import kotlinx.coroutines.withContext
  * Device Pose tab in extended controls.
  */
 internal class DevicePoseDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("device.pose.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("device.pose.dialog.title", emulator.emulatorId.avdName), ::DevicePoseDialog) {
 
   private enum class DeviceOrientation {
     PORTRAIT,

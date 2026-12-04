@@ -76,7 +76,7 @@ import org.jetbrains.annotations.NonNls
 
 /** Dialog for configuring emulator virtual scene camera settings, similar to the Camera page in extended controls. */
 internal class CameraDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("camera.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("camera.dialog.title", emulator.emulatorId.avdName), ::CameraDialog) {
 
   private val wallPosterControl = PosterControl(WALL_POSTER, DEFAULT_WALL_MIN_WIDTH, DEFAULT_WALL_MAX_WIDTH)
   private val tablePosterControl = PosterControl(TABLE_POSTER, DEFAULT_TABLE_MIN_WIDTH, DEFAULT_TABLE_MAX_WIDTH)

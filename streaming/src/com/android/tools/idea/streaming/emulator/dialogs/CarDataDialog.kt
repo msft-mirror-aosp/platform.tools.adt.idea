@@ -74,7 +74,7 @@ import org.jetbrains.annotations.VisibleForTesting
  * master-detail inspector/editor for Vehicle HAL (VHAL) properties.
  */
 internal class CarDataDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("car.data.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("car.data.dialog.title", emulator.emulatorId.avdName), ::CarDataDialog) {
 
   private val dialogJob = SupervisorJob(coroutineScope.coroutineContext[Job])
   private val dialogScope = CoroutineScope(coroutineScope.coroutineContext + dialogJob)

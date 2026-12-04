@@ -58,7 +58,7 @@ import org.jetbrains.annotations.NonNls
 
 /** Dialog for simulating incoming phone calls and SMS messages on the emulator, similar to the Phone page in extended controls. */
 internal class PhoneDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("phone.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("phone.dialog.title", emulator.emulatorId.avdName), ::PhoneDialog) {
 
   private var activeCall: Call = Call.getDefaultInstance()
   private var callGeneration: Int = 0

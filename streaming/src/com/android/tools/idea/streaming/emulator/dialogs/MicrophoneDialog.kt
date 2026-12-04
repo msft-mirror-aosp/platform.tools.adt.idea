@@ -42,7 +42,7 @@ import kotlinx.coroutines.withContext
 
 /** Dialog for configuring virtual headset and microphone settings of an emulator. */
 internal class MicrophoneDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("microphone.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("microphone.dialog.title", emulator.emulatorId.avdName), ::MicrophoneDialog) {
 
   override val resizable: Boolean
     get() = false

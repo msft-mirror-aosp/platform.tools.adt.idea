@@ -56,7 +56,7 @@ import javax.swing.text.DocumentFilter
  * extended controls.
  */
 internal class KeyboardDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("keyboard.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("keyboard.dialog.title", emulator.emulatorId.avdName), ::KeyboardDialog) {
 
   private val pressedKeys = mutableSetOf<Int>()
   private val modifierButtons = mutableListOf<Pair<JToggleButton, Int>>()

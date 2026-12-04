@@ -56,7 +56,7 @@ import kotlinx.coroutines.withContext
  * heart rate), providing functionality similar to the Additional sensors tab in extended controls.
  */
 internal class SensorsDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("sensors.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("sensors.dialog.title", emulator.emulatorId.avdName), ::SensorsDialog) {
 
   private val hasHeartRateSensor = Feature.HEART_RATE_SENSOR in emulator.emulatorConfig.features
 

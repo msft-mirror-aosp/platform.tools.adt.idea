@@ -90,7 +90,12 @@ import kotlinx.coroutines.withContext
 internal class CarRotaryDialog(
   emulator: EmulatorController,
   private val serviceCheckInterval: Duration,
-) : AbstractExtendedControlsDialog(emulator, message("car.rotary.dialog.title", emulator.emulatorId.avdName)) {
+) :
+  AbstractExtendedControlsDialog(
+    emulator,
+    message("car.rotary.dialog.title", emulator.emulatorId.avdName),
+    { CarRotaryDialog(it, serviceCheckInterval) },
+  ) {
 
   constructor(emulator: EmulatorController) : this(emulator, SERVICE_CHECK_INTERVAL)
 

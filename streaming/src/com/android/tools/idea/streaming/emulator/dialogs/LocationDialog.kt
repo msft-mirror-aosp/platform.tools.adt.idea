@@ -174,7 +174,7 @@ private class SavedRoutesTableModel : ListTableModel<SavedRouteItem>(NAME_COLUMN
  * Extended controls dialog for importing and playing back GPX and KML GPS routes on an emulator without requiring any external Maps API.
  */
 internal class LocationDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("location.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("location.dialog.title", emulator.emulatorId.avdName), ::LocationDialog) {
 
   private val dialogJob = SupervisorJob(coroutineScope.coroutineContext[Job])
   private val dialogScope = CoroutineScope(coroutineScope.coroutineContext + dialogJob)

@@ -41,7 +41,7 @@ import javax.swing.event.DocumentEvent
 
 /** Dialog for configuring emulator battery settings, providing functionality similar to the Battery page in extended controls. */
 internal class BatteryDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("battery.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("battery.dialog.title", emulator.emulatorId.avdName), ::BatteryDialog) {
 
   private var batteryInfo: BatteryInfo = BatteryInfo()
   private var stateInitialized: Boolean = false
