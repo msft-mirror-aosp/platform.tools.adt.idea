@@ -316,7 +316,6 @@ internal class AndroidSourceRootSyncExtension : GradleSyncExtension {
         // otherwise cause spurious GradleAndroidModelEntity WSM replacements on multi-module resyncs (to be addressed in a follow-up).
         if (
           context.isResilientSyncEnabled() &&
-            StudioFlags.PHASED_SYNC_DEPENDENCY_RESOLUTION_ENABLED.get() &&
             phase >= GradleSyncPhase.DEPENDENCY_MODEL_PHASE &&
             context.getProjectModel(projectModel, IdeVariantCore::class.java) == null
         ) {
