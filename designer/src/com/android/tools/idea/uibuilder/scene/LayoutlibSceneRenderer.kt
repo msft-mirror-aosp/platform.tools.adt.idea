@@ -108,6 +108,15 @@ class LayoutlibSceneRenderer(
   /** Lock guarding execution of [NlModelHierarchyUpdater.updateHierarchy] for [model]. */
   private val updateHierarchyLock = ReentrantLock()
 
+  /** Monotonically incremented on each [deactivate] transition to detect concurrent deactivation during [updateHierarchy]. */
+  private val deactivationCount = AtomicLong(0)
+
+  /**
+   * Set by [deactivate] and cleared once [clearViewInfosLocked] or a fresh active [updateHierarchy] runs under [updateHierarchyLock].
+   * Ensures a concurrent [updateHierarchy] clears stale `viewInfo` references without [deactivate] blocking on [updateHierarchyLock].
+   */
+  private val clearViewInfosPending = AtomicBoolean(false)
+
   /** Lock guarding read and write of [renderTask]. */
   private val renderTaskLock = ReentrantLock()
 
@@ -523,32 +532,79 @@ class LayoutlibSceneRenderer(
   private fun RenderResult?.containsValidImage() = this?.renderedImage?.let { it.width > 1 && it.height > 1 } ?: false
 
   // TODO(b/335424569): make this method private
-  /** Updates the hierarchy based on the [model]'s render/inflate result. */
+  /**
+   * Updates the hierarchy based on the [model]'s render/inflate result. If the renderer is disposed or deactivated (including concurrently
+   * during this call), skips or clears component `viewInfo` references instead of retaining stale views.
+   */
   fun updateHierarchy(result: RenderResult?) {
     try {
-      updateHierarchyLock.withLock {
-        if (result == null || !result.renderResult.isSuccess) {
-          NlModelHierarchyUpdater.updateHierarchy(emptyList<ViewInfo>(), model)
-        } else {
-          NlModelHierarchyUpdater.updateHierarchy(result, model)
+      val deactivationCountAtStart = deactivationCount.get()
+      try {
+        updateHierarchyLock.withLock {
+          if (isDisposedOrDeactivated() || deactivationCount.get() != deactivationCountAtStart) {
+            if (clearViewInfosPending.get() || isDisposedOrDeactivated()) {
+              clearViewInfosLocked()
+            }
+            return
+          }
+          if (clearViewInfosPending.get()) {
+            clearViewInfosLocked()
+          }
+          if (result == null || !result.renderResult.isSuccess) {
+            NlModelHierarchyUpdater.updateHierarchy(emptyList<ViewInfo>(), model)
+          } else {
+            NlModelHierarchyUpdater.updateHierarchy(result, model)
+          }
+          if (clearViewInfosPending.get() || isDisposedOrDeactivated() || deactivationCount.get() != deactivationCountAtStart) {
+            clearViewInfosLocked()
+          }
+        }
+      } finally {
+        // Re-check after unlocking in case deactivate() set clearViewInfosPending after the
+        // in-lock check above (or after an exception) and its tryLock() failed before unlock().
+        while (clearViewInfosPending.get()) {
+          updateHierarchyLock.withLock {
+            if (clearViewInfosPending.get()) {
+              clearViewInfosLocked()
+            }
+          }
         }
       }
     } catch (ignored: InterruptedException) {}
+  }
+
+  private fun clearViewInfosLocked() {
+    clearViewInfosPending.set(false)
+    model.treeReader.flattenComponents().forEach {
+      if (it.hasNlComponentInfo) {
+        it.viewInfo = null
+      }
+    }
   }
 
   fun activate() {
     isActive.set(true)
   }
 
+  /**
+   * Deactivates this renderer and releases its [renderTask], [renderResult], and component `viewInfo` references.
+   *
+   * Never blocks on [updateHierarchyLock]: if a hierarchy update is currently in progress, clearing `viewInfo` references is deferred to
+   * that in-flight [updateHierarchy] call before it completes.
+   */
   fun deactivate() {
     if (isActive.getAndSet(false)) {
+      deactivationCount.incrementAndGet()
+      clearViewInfosPending.set(true)
       renderTask = null
       renderResult = null
-      updateHierarchyLock.withLock {
-        model.treeReader.flattenComponents().forEach {
-          if (it.hasNlComponentInfo) {
-            it.viewInfo = null
+      if (updateHierarchyLock.tryLock()) {
+        try {
+          if (clearViewInfosPending.get()) {
+            clearViewInfosLocked()
           }
+        } finally {
+          updateHierarchyLock.unlock()
         }
       }
     }
