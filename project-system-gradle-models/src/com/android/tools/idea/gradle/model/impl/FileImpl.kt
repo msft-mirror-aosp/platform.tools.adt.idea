@@ -16,10 +16,46 @@
 package com.android.tools.idea.gradle.model.impl
 
 import java.io.File
+import java.io.FileFilter
+import java.io.FilenameFilter
+import java.io.IOException
+import java.net.URI
 
 /** This is essentially a value class, but we don't want File as the backing field as it's not supported by the workspace model. */
 @Suppress("FileEqualsUsage")
 data class FileImpl(val pathString: String) : File(pathString) {
+  // Workspace Model Kryo deserialization uses Objenesis (skipping constructors) and drops java.io.File's transient `prefixLength` field,
+  // leaving it 0 so prefixLength-dependent methods (isAbsolute, getAbsolutePath, getParent, etc.) break after cache load. Reconstruct a
+  // properly initialized File from pathString for those operations.
+  private fun asFile(): File = File(pathString)
+
+  override fun getName(): String = asFile().name
+
+  override fun getParent(): String? = asFile().parent
+
+  override fun getParentFile(): File? = asFile().parentFile
+
+  override fun isAbsolute(): Boolean = asFile().isAbsolute
+
+  override fun getAbsolutePath(): String = asFile().absolutePath
+
+  override fun getAbsoluteFile(): File = asFile().absoluteFile
+
+  @Throws(IOException::class) override fun getCanonicalPath(): String = asFile().canonicalPath
+
+  @Throws(IOException::class) override fun getCanonicalFile(): File = asFile().canonicalFile
+
+  override fun toURI(): URI = asFile().toURI()
+
+  override fun listFiles(): Array<File>? = asFile().listFiles()
+
+  override fun listFiles(filter: FilenameFilter?): Array<File>? {
+    if (filter == null) return asFile().listFiles()
+    return asFile().listFiles { _, name -> filter.accept(this, name) }
+  }
+
+  override fun listFiles(filter: FileFilter?): Array<File>? = asFile().listFiles(filter)
+
   override fun toString(): String = super.toString()
 
   // equals/hashCode is purposely delegated to super so FileImpl equals File.
