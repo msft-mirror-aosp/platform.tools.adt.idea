@@ -15,17 +15,25 @@
  */
 package com.android.tools.idea.gradle.project.entities
 
+import com.android.tools.idea.gradle.model.LibraryReference
+import com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreDirect
+import com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreRef
+import com.android.tools.idea.gradle.model.impl.IdeDependencyCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeModuleSourceSetImpl
 import com.android.tools.idea.gradle.model.impl.IdeModuleWellKnownSourceSet
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantImpl
 import com.android.tools.idea.gradle.project.model.GradleAndroidDependencyModel
+import com.android.tools.idea.gradle.project.model.GradleAndroidModelData
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl
+import com.android.tools.idea.gradle.project.sync.InternedModels
+import com.android.tools.idea.gradle.project.sync.idea.AndroidGradleProjectEntitySource
 import com.android.tools.idea.projectsystem.gradle.GradleHolderProjectPath
 import com.android.tools.idea.projectsystem.gradle.GradleProjectPath
 import com.android.tools.idea.projectsystem.gradle.LINKED_ANDROID_GRADLE_MODULE_GROUP
 import com.android.tools.idea.projectsystem.gradle.LinkedAndroidGradleModuleGroup
 import com.android.tools.idea.projectsystem.gradle.toSourceSetPath
+import com.android.tools.idea.testing.AndroidProjectBuilder
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.onEdt
 import com.google.common.truth.Truth.assertThat
@@ -40,8 +48,15 @@ import com.intellij.platform.workspace.jps.entities.ModuleEntity
 import com.intellij.platform.workspace.jps.entities.ModuleId
 import com.intellij.platform.workspace.jps.entities.modifyModuleEntity
 import com.intellij.platform.workspace.storage.EntitySource
+import com.intellij.platform.workspace.storage.EntityTypesResolver
 import com.intellij.platform.workspace.storage.MutableEntityStorage
+import com.intellij.platform.workspace.storage.SerializationResult
+import com.intellij.platform.workspace.storage.impl.serialization.EntityStorageSerializerImpl
+import com.intellij.platform.workspace.storage.impl.url.VirtualFileUrlManagerImpl
 import com.intellij.testFramework.RunsInEdt
+import java.io.File
+import java.nio.file.Files
+import org.jetbrains.plugins.gradle.service.syncAction.GradleSyncPhase
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -354,5 +369,107 @@ class GradleAndroidModelEntityTest {
     assertThat(entity).isNotNull()
     assertThat(entity!!.gradleAndroidModel).isSameAs(updatedModel)
     assertThat(entity.resolvedVariant).isNull()
+  }
+
+  @Test
+  fun testWorkspaceModelKryoSerializationResetsCachedHashCode() {
+    val rootDir = File(project.basePath!!)
+    val moduleDir = File(rootDir, "app")
+    val built =
+      AndroidProjectBuilder().build().invoke("projectName", ":app", rootDir, moduleDir, "9.0.0", InternedModels(buildRootDirectory = null))
+    val dependencies = listOf(IdeDependencyCoreImpl(LibraryReference(0), dependencies = emptyList()))
+    val baseVariant = built.variants.first()
+
+    fun createFreshModel(): GradleAndroidModelImpl {
+      val direct = IdeDependenciesCoreDirect(dependencies)
+      val ref = IdeDependenciesCoreRef(direct, 0, dependencies)
+      val variantWithDeps =
+        baseVariant.copy(mainArtifact = baseVariant.mainArtifact.copy(compileClasspathCore = direct, runtimeClasspathCore = ref))
+      val androidProject = built.androidProject.copy(coreVariants = listOf(variantWithDeps))
+      return GradleAndroidModelImpl(
+        GradleAndroidModelData.create(
+          moduleName = "app",
+          rootDirPath = moduleDir,
+          androidProject = androidProject,
+          declaredDependencies = built.declaredDependencies,
+          cachedVariants = listOf(variantWithDeps),
+          variantName = variantWithDeps.name,
+        )
+      )
+    }
+
+    val modelToSerialize = createFreshModel()
+    val freshModel = createFreshModel()
+    val modelsToCorrupt =
+      listOf<Any>(
+        modelToSerialize.androidProject,
+        modelToSerialize.selectedVariant,
+        modelToSerialize.selectedVariant.mainArtifact.compileClasspathCore,
+        modelToSerialize.selectedVariant.mainArtifact.runtimeClasspathCore,
+      )
+    val expectedHashes = modelsToCorrupt.map { it.hashCode() }
+    modelsToCorrupt.zip(expectedHashes).forEach { (obj, expected) ->
+      val field = obj.javaClass.getDeclaredField("cachedHashCode").apply { isAccessible = true }
+      field.setInt(obj, expected xor 0x5A5A5A5A)
+    }
+
+    val storage = MutableEntityStorage.create()
+    val entitySource = AndroidGradleProjectEntitySource(rootDir.path, GradleSyncPhase.SOURCE_SET_MODEL_PHASE)
+    val moduleEntity = storage.addEntity(ModuleEntity(name = "app", dependencies = emptyList(), entitySource = entitySource))
+    storage.modifyModuleEntity(moduleEntity) {
+      this.gradleAndroidModel = GradleAndroidModelEntity(entitySource = entitySource, gradleAndroidModel = modelToSerialize)
+    }
+
+    val typesResolver =
+      object : EntityTypesResolver {
+        override fun getPluginIdAndModuleId(clazz: Class<*>): Pair<String?, String?> = null to null
+
+        override fun resolveClass(name: String, pluginId: String?, moduleId: String?): Class<*> =
+          Class.forName(name, true, javaClass.classLoader)
+
+        override fun getClassLoader(pluginId: String?, moduleId: String?): ClassLoader = javaClass.classLoader
+      }
+    val serializer =
+      EntityStorageSerializerImpl(
+        typesResolver = typesResolver,
+        virtualFileManager = VirtualFileUrlManagerImpl(),
+        ijBuildVersion = "test",
+      )
+    val cacheFile = Files.createTempFile("gradle-android-model-entity-hash-test", ".cache")
+    try {
+      val serializeResult = serializer.serializeCache(cacheFile, storage.toSnapshot())
+      if (serializeResult is SerializationResult.Fail) {
+        throw AssertionError("Serialization failed", serializeResult.problem)
+      }
+      assertThat(serializeResult).isInstanceOf(SerializationResult.Success::class.java)
+
+      val deserializedStorage = serializer.deserializeCache(cacheFile).getOrThrow()!!
+      val deserializedEntity = deserializedStorage.resolve(GradleAndroidModelEntityId(ModuleId("app")))!!
+      val deserializedModel = deserializedEntity.gradleAndroidModel
+      val deserializedModels =
+        listOf<Any>(
+          deserializedModel.androidProject,
+          deserializedModel.selectedVariant,
+          deserializedModel.selectedVariant.mainArtifact.compileClasspathCore,
+          deserializedModel.selectedVariant.mainArtifact.runtimeClasspathCore,
+        )
+
+      // Immediately after Kryo deserialization, all transient cachedHashCode fields must be 0.
+      deserializedModels.forEach { obj ->
+        val field = obj.javaClass.getDeclaredField("cachedHashCode").apply { isAccessible = true }
+        assertThat(field.getInt(obj)).named("cachedHashCode after Kryo deserialization for ${obj.javaClass.simpleName}").isEqualTo(0)
+      }
+
+      assertThat(deserializedModel).isEqualTo(freshModel)
+      assertThat(freshModel).isEqualTo(deserializedModel)
+      assertThat(deserializedModel.hashCode()).isEqualTo(freshModel.hashCode())
+      deserializedModels.zip(expectedHashes).forEach { (obj, expected) ->
+        assertThat(obj.hashCode()).isEqualTo(expected)
+        val field = obj.javaClass.getDeclaredField("cachedHashCode").apply { isAccessible = true }
+        assertThat(field.getInt(obj)).isEqualTo(expected)
+      }
+    } finally {
+      Files.deleteIfExists(cacheFile)
+    }
   }
 }

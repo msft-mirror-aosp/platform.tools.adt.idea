@@ -2394,6 +2394,14 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                           isComputable = false,
                                           isKey = false,
                                           isOpen = false,
+                                          name = "cachedHashCode",
+                                          valueType = primitiveTypeIntNotNullable,
+                                          withDefault = false,
+                                        ),
+                                        OwnPropertyMetadata(
+                                          isComputable = false,
+                                          isKey = false,
+                                          isOpen = false,
                                           name = "compileTarget",
                                           valueType = primitiveTypeStringNotNullable,
                                           withDefault = false,
@@ -2424,6 +2432,14 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                     isOpen = false,
                                                                     name = "buildType",
                                                                     valueType = primitiveTypeStringNotNullable,
+                                                                    withDefault = false,
+                                                                  ),
+                                                                  OwnPropertyMetadata(
+                                                                    isComputable = false,
+                                                                    isKey = false,
+                                                                    isOpen = false,
+                                                                    name = "cachedHashCode",
+                                                                    valueType = primitiveTypeIntNotNullable,
                                                                     withDefault = false,
                                                                   ),
                                                                   OwnPropertyMetadata(
@@ -2817,6 +2833,15 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                                                             isComputable = false,
                                                                                                             isKey = false,
                                                                                                             isOpen = false,
+                                                                                                            name = "cachedHashCode",
+                                                                                                            valueType =
+                                                                                                              primitiveTypeIntNotNullable,
+                                                                                                            withDefault = false,
+                                                                                                          ),
+                                                                                                          OwnPropertyMetadata(
+                                                                                                            isComputable = false,
+                                                                                                            isKey = false,
+                                                                                                            isOpen = false,
                                                                                                             name = "dependencies",
                                                                                                             valueType =
                                                                                                               ValueTypeMetadata
@@ -2955,15 +2980,6 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                                                                 ),
                                                                                                             withDefault = false,
                                                                                                           ),
-                                                                                                          OwnPropertyMetadata(
-                                                                                                            isComputable = false,
-                                                                                                            isKey = false,
-                                                                                                            isOpen = false,
-                                                                                                            name = "hashCode",
-                                                                                                            valueType =
-                                                                                                              primitiveTypeIntNotNullable,
-                                                                                                            withDefault = false,
-                                                                                                          ),
                                                                                                         ),
                                                                                                       supertypes =
                                                                                                         listOf(
@@ -2977,6 +2993,15 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                                                         "com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreRef",
                                                                                                       properties =
                                                                                                         listOf(
+                                                                                                          OwnPropertyMetadata(
+                                                                                                            isComputable = false,
+                                                                                                            isKey = false,
+                                                                                                            isOpen = false,
+                                                                                                            name = "cachedHashCode",
+                                                                                                            valueType =
+                                                                                                              primitiveTypeIntNotNullable,
+                                                                                                            withDefault = false,
+                                                                                                          ),
                                                                                                           OwnPropertyMetadata(
                                                                                                             isComputable = false,
                                                                                                             isKey = false,
@@ -3003,15 +3028,6 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                                                                   primitive =
                                                                                                                     primitiveTypeListNotNullable,
                                                                                                                 ),
-                                                                                                            withDefault = false,
-                                                                                                          ),
-                                                                                                          OwnPropertyMetadata(
-                                                                                                            isComputable = false,
-                                                                                                            isKey = false,
-                                                                                                            isOpen = false,
-                                                                                                            name = "hashCode",
-                                                                                                            valueType =
-                                                                                                              primitiveTypeIntNotNullable,
                                                                                                             withDefault = false,
                                                                                                           ),
                                                                                                           OwnPropertyMetadata(
@@ -3523,14 +3539,6 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                           ),
                                                                         primitive = primitiveTypeMapNotNullable,
                                                                       ),
-                                                                    withDefault = false,
-                                                                  ),
-                                                                  OwnPropertyMetadata(
-                                                                    isComputable = false,
-                                                                    isKey = false,
-                                                                    isOpen = false,
-                                                                    name = "hashCode",
-                                                                    valueType = primitiveTypeIntNotNullable,
                                                                     withDefault = false,
                                                                   ),
                                                                   OwnPropertyMetadata(
@@ -5597,14 +5605,6 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                           isOpen = false,
                                           name = "groupId",
                                           valueType = primitiveTypeStringNullable,
-                                          withDefault = false,
-                                        ),
-                                        OwnPropertyMetadata(
-                                          isComputable = false,
-                                          isKey = false,
-                                          isOpen = false,
-                                          name = "hashCode",
-                                          valueType = primitiveTypeIntNotNullable,
                                           withDefault = false,
                                         ),
                                         OwnPropertyMetadata(
@@ -8263,6 +8263,14 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                           isComputable = false,
                                           isKey = false,
                                           isOpen = false,
+                                          name = "cachedHashCode",
+                                          valueType = primitiveTypeIntNotNullable,
+                                          withDefault = false,
+                                        ),
+                                        OwnPropertyMetadata(
+                                          isComputable = false,
+                                          isKey = false,
+                                          isOpen = false,
                                           name = "consumerProguardFiles",
                                           valueType =
                                             ValueTypeMetadata.ParameterizedType(
@@ -8621,6 +8629,14 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                                   isComputable = false,
                                                                                   isKey = false,
                                                                                   isOpen = false,
+                                                                                  name = "cachedHashCode",
+                                                                                  valueType = primitiveTypeIntNotNullable,
+                                                                                  withDefault = false,
+                                                                                ),
+                                                                                OwnPropertyMetadata(
+                                                                                  isComputable = false,
+                                                                                  isKey = false,
+                                                                                  isOpen = false,
                                                                                   name = "dependencies",
                                                                                   valueType =
                                                                                     ValueTypeMetadata.ParameterizedType(
@@ -8734,14 +8750,6 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                                     ),
                                                                                   withDefault = false,
                                                                                 ),
-                                                                                OwnPropertyMetadata(
-                                                                                  isComputable = false,
-                                                                                  isKey = false,
-                                                                                  isOpen = false,
-                                                                                  name = "hashCode",
-                                                                                  valueType = primitiveTypeIntNotNullable,
-                                                                                  withDefault = false,
-                                                                                ),
                                                                               ),
                                                                             supertypes =
                                                                               listOf(
@@ -8755,6 +8763,14 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                               "com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreRef",
                                                                             properties =
                                                                               listOf(
+                                                                                OwnPropertyMetadata(
+                                                                                  isComputable = false,
+                                                                                  isKey = false,
+                                                                                  isOpen = false,
+                                                                                  name = "cachedHashCode",
+                                                                                  valueType = primitiveTypeIntNotNullable,
+                                                                                  withDefault = false,
+                                                                                ),
                                                                                 OwnPropertyMetadata(
                                                                                   isComputable = false,
                                                                                   isKey = false,
@@ -8775,14 +8791,6 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                                         ),
                                                                                       primitive = primitiveTypeListNotNullable,
                                                                                     ),
-                                                                                  withDefault = false,
-                                                                                ),
-                                                                                OwnPropertyMetadata(
-                                                                                  isComputable = false,
-                                                                                  isKey = false,
-                                                                                  isOpen = false,
-                                                                                  name = "hashCode",
-                                                                                  valueType = primitiveTypeIntNotNullable,
                                                                                   withDefault = false,
                                                                                 ),
                                                                                 OwnPropertyMetadata(
@@ -9267,14 +9275,6 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                               generics = listOf(primitiveTypeStringNotNullable, primitiveTypeStringNotNullable),
                                               primitive = primitiveTypeMapNotNullable,
                                             ),
-                                          withDefault = false,
-                                        ),
-                                        OwnPropertyMetadata(
-                                          isComputable = false,
-                                          isKey = false,
-                                          isOpen = false,
-                                          name = "hashCode",
-                                          valueType = primitiveTypeIntNotNullable,
                                           withDefault = false,
                                         ),
                                         OwnPropertyMetadata(
@@ -15423,10 +15423,10 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
   }
 
   override fun initializeMetadataHash() {
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntity", metadataHash = 1652613525)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntity", metadataHash = -1637656175)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntityId", metadataHash = -1768909912)
     addMetadataHash(typeFqn = "com.intellij.platform.workspace.jps.entities.ModuleId", metadataHash = 369441961)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl", metadataHash = -1652216252)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl", metadataHash = -1510626482)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeSourceProvider", metadataHash = 613017877)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.FileImpl", metadataHash = -1013892919)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeCustomSourceDirectoryImpl", metadataHash = 236716780)
@@ -15436,22 +15436,22 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
     addMetadataHash(typeFqn = "com.android.tools.idea.projectsystem.CommonTestType\$DeviceTest", metadataHash = -760449735)
     addMetadataHash(typeFqn = "com.android.tools.idea.projectsystem.TestComponentType\$HostTest", metadataHash = -1391885428)
     addMetadataHash(typeFqn = "com.android.tools.idea.projectsystem.CommonTestType\$HostTest", metadataHash = -2078241399)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl", metadataHash = 1958354025)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl", metadataHash = 640876531)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidGradlePluginProjectFlagsImpl", metadataHash = 730983063)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeBasicVariantImpl", metadataHash = -1818980688)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantCoreSerializable", metadataHash = -1929746762)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl", metadataHash = 2137741252)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidArtifactCoreImpl", metadataHash = -4799351)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantCoreSerializable", metadataHash = -2022764412)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl", metadataHash = -798270474)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidArtifactCoreImpl", metadataHash = -739440419)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeBuildTasksAndOutputInformationImpl", metadataHash = -778716903)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeBytecodeTransformationImpl", metadataHash = 1457664590)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeBytecodeTransformation\$Type", metadataHash = 1692703930)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.CodeShrinker", metadataHash = -1303763191)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreImpl", metadataHash = 1228434886)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreDirect", metadataHash = 46852092)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreImpl", metadataHash = 977310066)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreDirect", metadataHash = 262432142)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeDependencyCoreImpl", metadataHash = -846556793)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.LibraryReference", metadataHash = 8001632)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.ResolverType", metadataHash = 728753551)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreRef", metadataHash = 117499923)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreRef", metadataHash = 2015991509)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.ThrowingIdeDependencies", metadataHash = -1493306531)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeArtifactName", metadataHash = -1760346529)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeTestSuiteArtifactName", metadataHash = -647748273)
@@ -15501,7 +15501,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
     addMetadataHash(typeFqn = "com.android.sdklib.devices.Abi", metadataHash = 1474563559)
     addMetadataHash(typeFqn = "com.android.tools.idea.model.TestExecutionOption", metadataHash = -650853306)
     addMetadataHash(typeFqn = "com.android.tools.idea.model.TestOptions", metadataHash = 1033509383)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantImpl", metadataHash = 1787602805)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantImpl", metadataHash = 1218035651)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidArtifactImpl", metadataHash = 11344619)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeDependencies", metadataHash = -1816906722)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeLibrary", metadataHash = 1847052760)

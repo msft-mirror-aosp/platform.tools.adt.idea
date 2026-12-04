@@ -45,7 +45,11 @@ import com.android.tools.idea.gradle.project.sync.InternedModels
 import com.android.tools.idea.testing.AndroidModuleDependency
 import com.android.tools.idea.testing.AndroidProjectBuilder
 import com.google.common.truth.Truth.assertThat
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.ObjectInputStream
+import java.io.ObjectOutputStream
 import nl.jqno.equalsverifier.EqualsVerifier
 import nl.jqno.equalsverifier.Warning
 import org.junit.Test
@@ -103,7 +107,7 @@ class ModelEqualityTest {
   @Test
   fun testIdeAndroidProjectImpl() {
     EqualsVerifier.forClass(IdeAndroidProjectImpl::class.java)
-      .withCachedHashCode("hashCode", "computeHashCode", example.androidProject)
+      .withCachedHashCode("cachedHashCode", "computeHashCode", example.androidProject)
       .verify()
   }
 
@@ -173,10 +177,10 @@ class ModelEqualityTest {
     val direct = IdeDependenciesCoreDirect(dependencies)
     val ref = IdeDependenciesCoreRef(direct, 1, dependencies)
 
-    EqualsVerifier.forClass(IdeDependenciesCoreDirect::class.java).withCachedHashCode("hashCode", "computeHashCode", direct).verify()
+    EqualsVerifier.forClass(IdeDependenciesCoreDirect::class.java).withCachedHashCode("cachedHashCode", "computeHashCode", direct).verify()
     EqualsVerifier.forClass(IdeDependenciesCoreRef::class.java)
       .withOnlyTheseFields("dependencies") // delegates equality check to dependencies, rest of the fields are used to derive it
-      .withCachedHashCode("hashCode", "computeHashCode", ref)
+      .withCachedHashCode("cachedHashCode", "computeHashCode", ref)
       .verify()
   }
 
@@ -389,8 +393,74 @@ class ModelEqualityTest {
   @Test
   fun testIdeVariantCoreImpl() {
     EqualsVerifier.forClass(IdeVariantCoreImpl::class.java)
-      .withCachedHashCode("hashCode", "computeHashCode", example.variants.first())
+      .withCachedHashCode("cachedHashCode", "computeHashCode", example.variants.first())
       .verify()
+  }
+
+  @Test
+  fun testCachedHashCodeIsTransientAcrossJavaSerialization() {
+    val dependencies = listOf(IdeDependencyCoreImpl(LibraryReference(0), dependencies = listOf(1, 2, 3, 4, 5)))
+    val direct = IdeDependenciesCoreDirect(dependencies)
+    val ref = IdeDependenciesCoreRef(direct, 1, dependencies)
+
+    for (model in listOf<Any>(example.androidProject, example.variants.first(), direct, ref)) {
+      val hashField = model.javaClass.getDeclaredField("cachedHashCode").apply { isAccessible = true }
+      val expectedHash = model.hashCode()
+      assertThat(hashField.getInt(model)).isEqualTo(expectedHash)
+
+      // Serialize a copy whose cached hashCode simulates a different JVM's enum identity hash codes.
+      val serializedBytes =
+        ByteArrayOutputStream().use { out ->
+          val copyFromOtherJvm = javaRoundTrip(model)
+          hashField.setInt(copyFromOtherJvm, expectedHash xor 0x5A5A5A5A)
+          ObjectOutputStream(out).use { it.writeObject(copyFromOtherJvm) }
+          out.toByteArray()
+        }
+
+      val deserialized = ObjectInputStream(ByteArrayInputStream(serializedBytes)).use { it.readObject() }
+      assertThat(hashField.getInt(deserialized)).isEqualTo(0)
+      assertThat(deserialized).isEqualTo(model)
+      assertThat(model).isEqualTo(deserialized)
+      assertThat(deserialized.hashCode()).isEqualTo(expectedHash)
+      assertThat(hashField.getInt(deserialized)).isEqualTo(expectedHash)
+    }
+  }
+
+  @Test
+  fun testCopyDoesNotReuseStaleCachedHashCode() {
+    val project = example.androidProject
+    val projectHash = project.hashCode()
+    val modifiedProject = project.copy(agpVersion = "${project.agpVersion}-modified")
+    assertThat(modifiedProject).isNotEqualTo(project)
+    assertThat(modifiedProject.hashCode()).isNotEqualTo(projectHash)
+
+    val variant = example.variants.first()
+    val variantHash = variant.hashCode()
+    val modifiedVariant = variant.copy(name = "${variant.name}-modified")
+    assertThat(modifiedVariant).isNotEqualTo(variant)
+    assertThat(modifiedVariant.hashCode()).isNotEqualTo(variantHash)
+
+    val direct = IdeDependenciesCoreDirect(listOf(IdeDependencyCoreImpl(LibraryReference(0), dependencies = emptyList())))
+    val directHash = direct.hashCode()
+    val modifiedDirect = direct.copy(dependencies = emptyList())
+    assertThat(modifiedDirect).isNotEqualTo(direct)
+    assertThat(modifiedDirect.hashCode()).isNotEqualTo(directHash)
+
+    val ref = IdeDependenciesCoreRef(direct, 0, direct.dependencies)
+    val refHash = ref.hashCode()
+    val modifiedRef = ref.copy(dependencies = emptyList())
+    assertThat(modifiedRef).isNotEqualTo(ref)
+    assertThat(modifiedRef.hashCode()).isNotEqualTo(refHash)
+  }
+
+  private fun <T> javaRoundTrip(value: T): T {
+    val bytes =
+      ByteArrayOutputStream().use { out ->
+        ObjectOutputStream(out).use { it.writeObject(value) }
+        out.toByteArray()
+      }
+    @Suppress("UNCHECKED_CAST")
+    return ObjectInputStream(ByteArrayInputStream(bytes)).use { it.readObject() as T }
   }
 
   @Test
