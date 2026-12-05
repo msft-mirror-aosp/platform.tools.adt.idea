@@ -91,10 +91,10 @@ object PerfettoHeapDumpDetector {
   private val JAVA_HEAP_DUMP_DATA_SOURCES = setOf(JAVA_HEAP_GRAPH_DATA_SOURCE_NAME, "$JAVA_HEAP_GRAPH_DATA_SOURCE_NAME.oom")
 
   /**
-   * Data sources a trace that records only Java heap dumps may also have, as they only describe the apps dumped. Perfetto's
-   * `java_heap_dump` script adds `android.packages_list` by default.
+   * Data sources a trace that records only Java heap dumps may also have alongside the heap graph: `android.packages_list` (added by
+   * Perfetto's `java_heap_dump` script) and `linux.process_stats` (process memory counters).
    */
-  private val HEAP_DUMP_METADATA_DATA_SOURCES = setOf("android.packages_list")
+  private val HEAP_DUMP_METADATA_DATA_SOURCES = setOf("android.packages_list", "linux.process_stats")
 
   /** Value stored in [recentCounts] when a file is not a Perfetto trace that records only Java heap dumps. */
   private const val NOT_A_HEAP_DUMP_TRACE = -1

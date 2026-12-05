@@ -132,6 +132,21 @@ class PerfettoHeapDumpDetectorTest {
   }
 
   @Test
+  fun `heap dump with packages list and process stats`() {
+    val trace =
+      writeTrace(listOf("android.java_hprof", "android.packages_list", "linux.process_stats"), heapGraphPackets = listOf(PID to 100L))
+
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(1)
+  }
+
+  @Test
+  fun `trace with only process stats`() {
+    val trace = writeTrace(listOf("linux.process_stats"), heapGraphPackets = listOf(PID to 100L))
+
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(0)
+  }
+
+  @Test
   fun `heap dump on out of memory error`() {
     val trace = writeTrace(listOf("android.java_hprof.oom"), heapGraphPackets = listOf(PID to 100L))
 
