@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.streaming.emulator.dialogs
 
+import com.android.emulator.control.EmulatorControllerGrpc
 import com.android.emulator.control.GpsState
 import com.android.testutils.waitForCondition
 import com.android.tools.adtui.swing.FakeUi
@@ -132,6 +133,17 @@ class LocationDialogTest {
         """[{"name":"Paris Walk","description":"Louvre","durationSeconds":20,"points":[{"latitude":48.8566,"longitude":2.3522,"elevation":35.0,"delaySeconds":0.0},{"latitude":48.8606,"longitude":2.3376,"elevation":35.0,"delaySeconds":20.0}]}]""",
       )
 
+    val initialGpsState =
+      GpsState.newBuilder()
+        .setPassiveUpdate(true)
+        .setLatitude(47.62051)
+        .setLongitude(-122.3493)
+        .setAltitude(184.0)
+        .setSatellites(4)
+        .setSignalEnabled(true)
+        .build()
+    fakeEmulator.gpsLocation = initialGpsState
+    fakeEmulator.clearGrpcCallLog()
     fakeEmulator.pauseGrpc()
     val locationDialog = LocationDialog(emulatorController)
     val dialogWrapper = locationDialog.show(projectRule.project)
@@ -202,12 +214,12 @@ class LocationDialogTest {
     assertThat(focusPolicy.getComponentAfter(rootPane, repeatCheckBox)).isSameAs(closeButton)
 
     // Initial getGps completion must not pan routesMap away from the already-selected route,
-    // and must send the first point of the initially selected route to the emulator.
+    // and must not send setGps back to the emulator.
     assertThat(routesMap.center).isEqualTo(routeCenterBeforeGps)
-    assertThat(routesMap.deviceLocation).isEqualTo(GeoPoint(48.8566, 2.3522, 35.0))
-    waitForCondition(5.seconds) {
-      abs(fakeEmulator.gpsLocation.latitude - 48.8566) < 1e-4 && abs(fakeEmulator.gpsLocation.longitude - 2.3522) < 1e-4
-    }
+    assertThat(routesMap.deviceLocation).isEqualTo(GeoPoint(47.62051, -122.3493, 184.0))
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(fakeEmulator.gpsLocation).isEqualTo(initialGpsState)
+    assertThat(fakeEmulator.grpcCallLog.none { it.methodName == EmulatorControllerGrpc.getSetGpsMethod().fullMethodName }).isTrue()
 
     // Verify offline map renders cleanly and zooming out is limited to -60°..+60° when centered at the equator.
     assertThat(ui.render().width).isGreaterThan(0)
@@ -891,16 +903,22 @@ class LocationDialogTest {
 
     // On an older emulator whose getGps reply omits signal_enabled, the checkbox stays disabled and checked.
     fakeEmulator.gpsLocation = GpsState.getDefaultInstance()
+    fakeEmulator.clearGrpcCallLog()
     val legacyDialog = LocationDialog(emulatorController)
     val legacyWrapper = legacyDialog.show(projectRule.project)
     val legacyUi = FakeUi(legacyWrapper.rootPane)
     legacyUi.layoutAndDispatchEvents()
 
     val legacyPlayPause = legacyUi.getComponent<JButton> { it.name == "playPauseButton" }
+    val legacySlider = legacyUi.getComponent<JSlider> { it.name == "playbackSlider" }
     val legacyGpsSignalCheckBox = legacyUi.getComponent<JBCheckBox> { it.name == "gpsSignalCheckBox" }
-    waitForCondition(5.seconds) { legacyPlayPause.isEnabled && abs(fakeEmulator.gpsLocation.latitude - 37.4220) < 1e-4 }
+    waitForCondition(5.seconds) { legacyPlayPause.isEnabled }
     assertThat(legacyGpsSignalCheckBox.isSelected).isTrue()
     assertThat(legacyGpsSignalCheckBox.isEnabled).isFalse()
+    assertThat(fakeEmulator.grpcCallLog.none { it.methodName == EmulatorControllerGrpc.getSetGpsMethod().fullMethodName }).isTrue()
+
+    legacySlider.value = 500
+    waitForCondition(5.seconds) { abs(fakeEmulator.gpsLocation.latitude - 37.4225) < 1e-4 }
     assertThat(fakeEmulator.gpsLocation.hasSignalEnabled()).isFalse()
 
     legacyWrapper.close(DialogWrapper.CLOSE_EXIT_CODE)

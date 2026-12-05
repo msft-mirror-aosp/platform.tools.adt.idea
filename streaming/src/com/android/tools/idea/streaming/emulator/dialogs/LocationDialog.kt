@@ -185,6 +185,7 @@ internal class LocationDialog(emulator: EmulatorController) :
   private var gpsInitialized: Boolean = false
   private var gpsSignalSupported: Boolean = false
   private var gpsSignalEnabled: Boolean = true
+  private var pendingUserLocation: GeoPoint? = null
 
   private val savedRoutes = mutableListOf<SavedRouteItem>()
   private var selectedRoute: SavedRouteItem? = null
@@ -273,15 +274,18 @@ internal class LocationDialog(emulator: EmulatorController) :
         gpsSignalCheckBox.isEnabled = gpsSignalSupported
       }
     }
-    val selectedFirstPoint = selectedRoute?.points?.firstOrNull()?.let { GeoPoint(it.latitude, it.longitude, it.elevation) }
-    if (selectedFirstPoint != null) {
-      sendGpsLocation(selectedFirstPoint)
+    val pendingLocation = pendingUserLocation
+    pendingUserLocation = null
+    if (pendingLocation != null) {
+      sendGpsLocation(pendingLocation)
     } else {
       currentDeviceLocation = point
       currentSpeed = state.speed
       currentHeading = state.bearing
       routesMap.deviceLocation = point
-      routesMap.panTo(point)
+      if (selectedRoute?.points.isNullOrEmpty()) {
+        routesMap.panTo(point)
+      }
     }
     updateControlsEnabledState()
   }
@@ -407,7 +411,7 @@ internal class LocationDialog(emulator: EmulatorController) :
         routesTable.selectModelRow(initialIndex)
       }
     }
-    applySelectedRoute(savedRoutes.getOrNull(initialIndex))
+    applySelectedRoute(savedRoutes.getOrNull(initialIndex), sendLocation = false)
     updateControlsEnabledState()
 
     return dialogPanel
@@ -696,10 +700,11 @@ internal class LocationDialog(emulator: EmulatorController) :
     updateControlsEnabledState()
   }
 
-  private fun applySelectedRoute(route: SavedRouteItem?) {
+  private fun applySelectedRoute(route: SavedRouteItem?, sendLocation: Boolean = true) {
     selectedRoute = route
     currentPosition = Duration.ZERO
     if (route == null || route.points.isEmpty()) {
+      pendingUserLocation = null
       routesMap.routeOrigin = null
       routesMap.routeDestination = null
       routesMap.routePoints = emptyList()
@@ -712,8 +717,12 @@ internal class LocationDialog(emulator: EmulatorController) :
     routesMap.routeDestination = if (geoPoints.size >= 2) geoPoints.last() else null
     routesMap.routePoints = if (geoPoints.size >= 2) geoPoints else emptyList()
     routesMap.fitBounds(geoPoints)
-    if (gpsInitialized && firstPoint != null) {
-      sendGpsLocation(firstPoint)
+    if (sendLocation && firstPoint != null) {
+      if (gpsInitialized) {
+        sendGpsLocation(firstPoint)
+      } else {
+        pendingUserLocation = firstPoint
+      }
     }
     updatePlaybackProgressUi(Duration.ZERO, route.duration)
   }
