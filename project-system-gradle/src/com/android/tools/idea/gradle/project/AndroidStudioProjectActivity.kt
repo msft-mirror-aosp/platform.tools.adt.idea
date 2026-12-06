@@ -22,6 +22,7 @@ import com.android.tools.idea.gradle.project.sync.jdk.GradleJdkValidationManager
 import com.android.tools.idea.gradle.util.AndroidStudioPreferences
 import com.android.tools.idea.project.AndroidNotification
 import com.android.tools.idea.project.AndroidProjectInfo
+import com.android.tools.idea.projectsystem.ProjectActivityStartupService
 import com.android.tools.idea.sdk.IdeSdks
 import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.notification.NotificationType
@@ -46,7 +47,7 @@ import org.jetbrains.plugins.gradle.settings.GradleSettings
 class AndroidStudioProjectActivity : ProjectActivity {
 
   @Service(Service.Level.PROJECT)
-  class StartupService(private val project: Project) : AndroidGradleProjectStartupService<Unit>() {
+  class StartupService(private val project: Project) : ProjectActivityStartupService<Unit>() {
 
     suspend fun performStartupActivity() {
       runInitialization {

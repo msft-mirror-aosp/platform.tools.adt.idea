@@ -16,8 +16,8 @@
 package com.android.tools.idea.gradle.project.sync
 
 import com.android.tools.idea.flags.StudioFlags
-import com.android.tools.idea.gradle.project.AndroidGradleProjectStartupService
 import com.android.tools.idea.gradle.project.GradleExperimentalSettings
+import com.android.tools.idea.projectsystem.ProjectActivityStartupService
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
@@ -37,7 +37,7 @@ import kotlinx.coroutines.withContext
 class ParallelSyncMigrationActivity : ProjectActivity {
 
   @Service(Service.Level.PROJECT)
-  class StartupService(private val project: Project) : AndroidGradleProjectStartupService<Unit>() {
+  class StartupService(private val project: Project) : ProjectActivityStartupService<Unit>() {
 
     suspend fun performMigrationCheck() {
       runInitialization {

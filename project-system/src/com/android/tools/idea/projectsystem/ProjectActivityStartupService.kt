@@ -13,21 +13,25 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.android.tools.idea.gradle.project
+package com.android.tools.idea.projectsystem
 
+import com.intellij.diagnostic.rethrowControlFlowException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.completeWith
 
 /**
- * Instances of this service exist to allow ProjectActivities related to [AndroidGradleProjectStartupActivity] to manage an ordering between
- * them. The StartupManagerImpl runs all ProjectActivity asynchronously, so this service is what allows us to guarantee that some activities
- * run entirely before [AndroidGradleProjectStartupActivity] and some after.
+ * Instances of this service exist to allow ProjectActivities to manage an ordering between them and let callers or tests await their
+ * completion. The StartupManagerImpl runs all ProjectActivity asynchronously, so this service is what allows us to guarantee that some
+ * activities run entirely before others.
  */
-abstract class AndroidGradleProjectStartupService<T> {
+abstract class ProjectActivityStartupService<T> {
   private val deferred = CompletableDeferred<T>()
 
   protected suspend fun runInitialization(action: suspend () -> T): T {
-    deferred.completeWith(runCatching { action() })
+    val result = runCatching { action() }
+    if (!deferred.completeWith(result)) {
+      rethrowControlFlowException(result.exceptionOrNull())
+    }
     return deferred.await()
   }
 

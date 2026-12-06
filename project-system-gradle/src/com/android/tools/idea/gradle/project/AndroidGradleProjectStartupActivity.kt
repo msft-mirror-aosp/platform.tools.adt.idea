@@ -48,6 +48,7 @@ import com.android.tools.idea.gradle.project.upgrade.AgpVersionChecker
 import com.android.tools.idea.gradle.project.upgrade.AssistantInvoker
 import com.android.tools.idea.gradle.util.GradleProjectSystemUtil.GRADLE_SYSTEM_ID
 import com.android.tools.idea.gradle.util.LocalProperties
+import com.android.tools.idea.projectsystem.ProjectActivityStartupService
 import com.android.tools.idea.projectsystem.gradle.isHolderModule
 import com.android.tools.idea.projectsystem.gradle.isLinkedAndroidModule
 import com.android.tools.idea.sdk.AndroidSdks
@@ -115,7 +116,7 @@ import org.jetbrains.plugins.gradle.util.GradleConstants
 class AndroidGradleProjectStartupActivity : ProjectActivity {
 
   @Service(Service.Level.PROJECT)
-  class StartupService(private val project: Project) : AndroidGradleProjectStartupService<Unit>() {
+  class StartupService(private val project: Project) : ProjectActivityStartupService<Unit>() {
 
     suspend fun performStartupActivity() {
       runInitialization {

@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.gradle.project
 
+import com.android.tools.idea.projectsystem.ProjectActivityStartupService
 import com.android.tools.idea.sdk.IdeSdks
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
@@ -23,7 +24,7 @@ import com.intellij.openapi.startup.ProjectActivity
 
 class AndroidIdeSdksInitializationStartupActivity : ProjectActivity {
   @Service(Service.Level.PROJECT)
-  class StartupService(private val project: Project) : AndroidGradleProjectStartupService<Unit>() {
+  class StartupService(private val project: Project) : ProjectActivityStartupService<Unit>() {
     suspend fun performStartupActivity() {
       runInitialization { IdeSdks.getInstance().ensureEnvVariableSettingsInitialized() }
     }
