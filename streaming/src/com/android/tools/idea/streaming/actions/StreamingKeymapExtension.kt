@@ -33,6 +33,7 @@ private const val KEYMAP_SECTION_NAME = "Running Devices"
 private const val ACTION_GROUP = "Streaming"
 
 private const val SHOW_EXTENDED_CONTROLS_ACTION_ID = "android.emulator.show.extended.controls"
+private const val SNAPSHOTS_ACTION_ID = "android.emulator.snapshots"
 private const val EXTENDED_CONTROLS_GROUP_ID = "android.emulator.extended.controls"
 private const val DISPLAYS_ACTION_ID = "android.emulator.displays"
 private const val CELLULAR_ACTION_ID = "android.emulator.cellular"
@@ -61,7 +62,7 @@ internal class StreamingKeymapExtension : KeymapExtension {
     for (action in ActionsTreeUtil.getActions(ACTION_GROUP)) {
       val id = (action as? ActionStubBase)?.id ?: actionManager.getId(action)
       if (extendedControlsInStudio) {
-        if (id == SHOW_EXTENDED_CONTROLS_ACTION_ID || id == EmulatorShowVirtualSensorsAction.ID) {
+        if (id == SHOW_EXTENDED_CONTROLS_ACTION_ID || id == SNAPSHOTS_ACTION_ID || id == EmulatorShowVirtualSensorsAction.ID) {
           continue
         }
       } else if (

@@ -402,7 +402,7 @@ class EmulatorExtendedControlsActionGroupTest {
     assertThat(group.isPopup).isTrue()
 
     val children = group.getChildren(actionManager)
-    assertThat(children).hasLength(17)
+    assertThat(children).hasLength(18)
     var index = 0
     val carDataAction = children[index++]
     assertThat(carDataAction.templatePresentation.text).isEqualTo("Car Data")
@@ -471,6 +471,10 @@ class EmulatorExtendedControlsActionGroupTest {
     val cameraAction = children[index++]
     assertThat(cameraAction.templatePresentation.text).isEqualTo("Camera")
     assertThat(cameraAction.templatePresentation.icon).isEqualTo(StagingIcons.CAMERA)
+
+    val snapshotsAction = children[index++]
+    assertThat(snapshotsAction.templatePresentation.text).isEqualTo("Snapshots")
+    assertThat(snapshotsAction.templatePresentation.icon).isEqualTo(StudioIcons.Emulator.Toolbar.SNAPSHOTS)
 
     executeAction(locationAction, view, emulatorViewRule.project, ActionPlaces.POPUP)
     val locationDlg = findModelessDialog<DialogWrapper>()!!
