@@ -27,6 +27,7 @@ import com.android.tools.idea.streaming.DEFAULT_SNAPSHOT_AUTO_DELETION_POLICY
 import com.android.tools.idea.streaming.EmulatorSettings
 import com.android.tools.idea.streaming.EmulatorSettings.SnapshotAutoDeletionPolicy
 import com.android.tools.idea.streaming.core.StreamingLoadingPanel
+import com.android.tools.idea.streaming.emulator.EmulatorDisplayPanel
 import com.android.tools.idea.streaming.emulator.EmulatorView
 import com.android.tools.idea.streaming.emulator.EmulatorViewRule
 import com.android.tools.idea.streaming.emulator.FakeEmulator
@@ -93,10 +94,10 @@ class ManageSnapshotsDialogTest {
     emulatorView = emulatorViewRule.newEmulatorView()
     emulator = emulatorViewRule.getFakeEmulator(emulatorView)
     Disposer.register(testRootDisposable) {
-      val dialog = findManageSnapshotDialog(emulatorView)
+      val dialog = findManageSnapshotDialog(emulatorView.emulator, emulatorViewRule.project)
       dialog?.let { thisLogger().warn("The dialog was not closed by the test") }
       dialog?.disposeIfNeeded()
-      if (findManageSnapshotDialog(emulatorView) != null) {
+      if (findManageSnapshotDialog(emulatorView.emulator, emulatorViewRule.project) != null) {
         thisLogger().warn("The dialog is still not closed after calling disposeIfNeeded")
       }
 
@@ -320,6 +321,72 @@ class ManageSnapshotsDialogTest {
   }
 
   @Test
+  fun testLongRunningOperationIndicatorOnlyAffectsPrimaryViewOfTargetEmulator() {
+    val secondaryDisplayPanel =
+      EmulatorDisplayPanel(
+        testRootDisposable,
+        emulatorView.emulator,
+        emulatorViewRule.project,
+        displayId = 1,
+        displaySize = null,
+        zoomToolbarVisible = false,
+        deviceFrameVisible = false,
+      )
+    val otherEmulatorView = emulatorViewRule.newEmulatorView(FakeEmulator::createTabletAvd)
+
+    val primaryPanel = emulatorView.getParentOfType<StreamingLoadingPanel>()!!
+    val secondaryPanel = secondaryDisplayPanel.displayView.getParentOfType<StreamingLoadingPanel>()!!
+    val otherEmulatorPanel = otherEmulatorView.getParentOfType<StreamingLoadingPanel>()!!
+
+    // Clear initial "Connecting to the Emulator" state before attaching listeners.
+    primaryPanel.stopLoadingInstantly()
+    otherEmulatorPanel.stopLoadingInstantly()
+
+    val primaryListener = LoadingPanelListener()
+    val secondaryListener = LoadingPanelListener()
+    val otherEmulatorListener = LoadingPanelListener()
+    primaryPanel.addListener(primaryListener)
+    secondaryPanel.addListener(secondaryListener)
+    otherEmulatorPanel.addListener(otherEmulatorListener)
+
+    // Start an unrelated indicator on the secondary display and the other emulator so a wrongly delivered hide would be detected.
+    secondaryDisplayPanel.displayView.showLongRunningOperationIndicator("Other operation")
+    otherEmulatorView.showLongRunningOperationIndicator("Other operation")
+
+    assertThat(primaryListener.popupVisible).isFalse()
+    assertThat(secondaryListener.popupVisible).isTrue()
+    assertThat(otherEmulatorListener.popupVisible).isTrue()
+
+    val dialog = showManageSnapshotsDialog()
+    val ui = FakeUi(dialog.rootPane)
+    val table = ui.getComponent<TableView<SnapshotInfo>>()
+    waitForCondition(4.seconds) { table.items.isNotEmpty() }
+
+    emulator.pauseGrpc()
+    val createSnapshotButton = ui.getComponent<JButton> { it.text == "Create Snapshot" }
+    ui.clickOn(createSnapshotButton)
+    assertThat(primaryListener.popupVisible).isTrue()
+    assertThat(primaryListener.startCount).isEqualTo(1)
+    assertThat(primaryPanel.getLoadingText()).isEqualTo("Saving state...")
+    assertThat(secondaryListener.startCount).isEqualTo(1)
+    assertThat(otherEmulatorListener.startCount).isEqualTo(1)
+    assertThat(secondaryPanel.getLoadingText()).isEqualTo("Other operation")
+    assertThat(otherEmulatorPanel.getLoadingText()).isEqualTo("Other operation")
+
+    emulator.resumeGrpc()
+    val call = emulator.getNextGrpcCall(2.seconds, GRPC_CALL_FILTER)
+    assertThat(call.methodName).isEqualTo("android.emulation.control.SnapshotService/SaveSnapshot")
+    waitForCondition(2.seconds) { call.completion.isDone }
+    waitForCondition(2.seconds) { !primaryListener.popupVisible }
+    assertThat(primaryListener.finishCount).isEqualTo(1)
+    assertThat(secondaryListener.popupVisible).isTrue()
+    assertThat(otherEmulatorListener.popupVisible).isTrue()
+    assertThat(secondaryListener.finishCount).isEqualTo(0)
+    assertThat(otherEmulatorListener.finishCount).isEqualTo(0)
+    dialog.close(CLOSE_EXIT_CODE)
+  }
+
+  @Test
   fun testQuickbootSnapshotIsNotLoadable() {
     emulator.createSnapshot(QUICK_BOOT_SNAPSHOT_ID)
 
@@ -460,7 +527,7 @@ class ManageSnapshotsDialogTest {
 
   private fun showManageSnapshotsDialog(): DialogWrapper {
     emulatorViewRule.executeAction("android.emulator.snapshots", emulatorView)
-    val dialog = findManageSnapshotDialog(emulatorView)!!
+    val dialog = findManageSnapshotDialog(emulatorView.emulator, emulatorViewRule.project)!!
     Disposer.register(testRootDisposable) { dialog.close(CLOSE_EXIT_CODE) }
     return dialog
   }
@@ -551,13 +618,17 @@ class ManageSnapshotsDialogTest {
 private class LoadingPanelListener : JBLoadingPanelListener {
 
   var popupVisible: Boolean = false
+  var startCount: Int = 0
+  var finishCount: Int = 0
 
   override fun onLoadingStart() {
     popupVisible = true
+    startCount++
   }
 
   override fun onLoadingFinish() {
     popupVisible = false
+    finishCount++
   }
 }
 

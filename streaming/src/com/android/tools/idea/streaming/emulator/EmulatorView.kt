@@ -541,6 +541,7 @@ internal class EmulatorView(
       }
     }
 
+  private var longRunningOperationCount = 0
   private val stats = if (StudioFlags.EMBEDDED_EMULATOR_SCREENSHOT_STATISTICS.get()) Stats() else null
 
   init {
@@ -574,6 +575,19 @@ internal class EmulatorView(
             updateCameraPromptAndMultiTouchFeedback()
           }
         }
+      )
+      messageBusConnection.subscribe(
+        EmulatorLongRunningOperationListener.TOPIC,
+        EmulatorLongRunningOperationListener { emulatorController, text ->
+          if (emulatorController == emulator) {
+            if (text != null) {
+              longRunningOperationCount++
+              showLongRunningOperationIndicator(text)
+            } else if (longRunningOperationCount > 0 && --longRunningOperationCount == 0) {
+              hideLongRunningOperationIndicator()
+            }
+          }
+        },
       )
       processNotifications()
     }
@@ -703,6 +717,7 @@ internal class EmulatorView(
         requestedOrientationQuadrants = null
         projectionRectangle = null
         xrInputController = null
+        longRunningOperationCount = 0
         hideLongRunningOperationIndicatorInstantly()
         showDisconnectedStateMessage("Disconnected from the Emulator")
       }

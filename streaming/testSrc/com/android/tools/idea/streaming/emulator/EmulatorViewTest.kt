@@ -45,6 +45,7 @@ import com.android.tools.idea.streaming.core.AndroidInputEvent
 import com.android.tools.idea.streaming.core.ClipboardSynchronizationDisablementRule
 import com.android.tools.idea.streaming.core.DeviceInputListener
 import com.android.tools.idea.streaming.core.DeviceInputListenerManager
+import com.android.tools.idea.streaming.core.StreamingLoadingPanel
 import com.android.tools.idea.streaming.core.ZoomType
 import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionState
 import com.android.tools.idea.streaming.emulator.FakeEmulator.Companion.IGNORE_SCREENSHOT_CALL_FILTER
@@ -90,6 +91,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.keymap.KeymapManager
 import com.intellij.openapi.keymap.KeymapUtil
+import com.intellij.openapi.ui.getParentOfType
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.testFramework.ApplicationRule
@@ -99,6 +101,7 @@ import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.assertInstanceOf
 import com.intellij.testFramework.replaceService
 import com.intellij.ui.EditorNotificationPanel
+import com.intellij.ui.components.JBLoadingPanelListener
 import java.awt.AWTEvent
 import java.awt.Component
 import java.awt.Cursor
@@ -3151,6 +3154,80 @@ class EmulatorViewTest {
       MouseEvent(view, MouseEvent.MOUSE_RELEASED, now, CTRL_DOWN_MASK, centerX, topBoundaryY, 1, false, MouseEvent.BUTTON1)
     )
     fakeUi.keyboard.release(VK_CONTROL)
+  }
+
+  @Test
+  fun testLongRunningOperationIndicatorCounterGuard() {
+    fakeUi = FakeUi(createEmulatorDisplayPanel(), parentDisposable = testRootDisposable)
+    fakeUi.root.size = Dimension(200, 300)
+    fakeUi.layoutAndDispatchEvents()
+    getStreamScreenshotCallAndWaitForFrame()
+
+    val loadingPanel = view.getParentOfType<StreamingLoadingPanel>()!!
+    val listener =
+      object : JBLoadingPanelListener {
+        var popupVisible = false
+        var finishCount = 0
+
+        override fun onLoadingStart() {
+          popupVisible = true
+        }
+
+        override fun onLoadingFinish() {
+          popupVisible = false
+          finishCount++
+        }
+      }
+    loadingPanel.addListener(listener)
+    val publisher = ApplicationManager.getApplication().messageBus.syncPublisher(EmulatorLongRunningOperationListener.TOPIC)
+
+    // Unmatched hide events must not cancel an unrelated indicator or make the counter negative.
+    view.showLongRunningOperationIndicator("Unrelated operation")
+    assertThat(listener.popupVisible).isTrue()
+    publisher.longRunningOperationStateChanged(view.emulator, null)
+    publisher.longRunningOperationStateChanged(view.emulator, null)
+    assertThat(listener.popupVisible).isTrue()
+    assertThat(listener.finishCount).isEqualTo(0)
+
+    loadingPanel.stopLoadingInstantly()
+    assertThat(listener.popupVisible).isFalse()
+    assertThat(listener.finishCount).isEqualTo(1)
+
+    // Overlapping operations must keep the indicator visible until all have completed.
+    publisher.longRunningOperationStateChanged(view.emulator, "Saving state...")
+    publisher.longRunningOperationStateChanged(view.emulator, "Loading snapshot...")
+    assertThat(listener.popupVisible).isTrue()
+    assertThat(loadingPanel.getLoadingText()).isEqualTo("Loading snapshot...")
+
+    publisher.longRunningOperationStateChanged(view.emulator, null)
+    assertThat(listener.popupVisible).isTrue()
+    assertThat(listener.finishCount).isEqualTo(1)
+
+    publisher.longRunningOperationStateChanged(view.emulator, null)
+    assertThat(listener.popupVisible).isFalse()
+    assertThat(listener.finishCount).isEqualTo(2)
+
+    // Extra hide events keep the counter at zero so a subsequent single show/hide cycle works normally.
+    publisher.longRunningOperationStateChanged(view.emulator, null)
+    assertThat(listener.finishCount).isEqualTo(2)
+
+    publisher.longRunningOperationStateChanged(view.emulator, "Saving state...")
+    assertThat(listener.popupVisible).isTrue()
+    publisher.longRunningOperationStateChanged(view.emulator, null)
+    assertThat(listener.popupVisible).isFalse()
+    assertThat(listener.finishCount).isEqualTo(3)
+
+    // Disconnecting resets the counter so an unmatched show before disconnect does not leave the indicator stuck.
+    publisher.longRunningOperationStateChanged(view.emulator, "Saving state...")
+    assertThat(listener.popupVisible).isTrue()
+    fakeEmulator.stop()
+    waitForCondition(5.seconds) { !view.isConnected && view.displayRectangle == null }
+    assertThat(listener.popupVisible).isFalse()
+
+    publisher.longRunningOperationStateChanged(view.emulator, "Saving state...")
+    assertThat(listener.popupVisible).isTrue()
+    publisher.longRunningOperationStateChanged(view.emulator, null)
+    assertThat(listener.popupVisible).isFalse()
   }
 
   private fun createRootContainer(avdCreator: ((Path) -> Path)? = null): HeadlessRootPaneContainer =

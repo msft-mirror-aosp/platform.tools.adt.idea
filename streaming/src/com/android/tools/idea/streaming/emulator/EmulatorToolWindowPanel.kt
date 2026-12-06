@@ -262,7 +262,7 @@ internal class EmulatorToolWindowPanel(
       displayConfigurator.refreshDisplayConfiguration()
 
       if (uiState.manageSnapshotsDialogShown) {
-        showManageSnapshotsDialog(emulatorView, project)
+        showManageSnapshotsDialog(emulator, project)
       }
       if (uiState.extendedControlsShown) {
         showExtendedControls(emulator, project)
@@ -284,7 +284,7 @@ internal class EmulatorToolWindowPanel(
       uiState.zoomScrollState[panel.displayId] = panel.displayView.zoomScrollState
     }
 
-    val manageSnapshotsDialog = primaryDisplayView?.let { findManageSnapshotDialog(it) }
+    val manageSnapshotsDialog = findManageSnapshotDialog(emulator, project)
     uiState.manageSnapshotsDialogShown = manageSnapshotsDialog != null
     manageSnapshotsDialog?.close(DialogWrapper.CLOSE_EXIT_CODE)
 

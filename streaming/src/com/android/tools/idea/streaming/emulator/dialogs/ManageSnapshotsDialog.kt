@@ -29,7 +29,7 @@ import com.android.tools.idea.streaming.StreamingBundle.message
 import com.android.tools.idea.streaming.core.textComponent
 import com.android.tools.idea.streaming.emulator.EmptyStreamObserver
 import com.android.tools.idea.streaming.emulator.EmulatorController
-import com.android.tools.idea.streaming.emulator.EmulatorView
+import com.android.tools.idea.streaming.emulator.EmulatorLongRunningOperationListener
 import com.google.common.html.HtmlEscapers
 import com.google.common.util.concurrent.Futures.immediateFuture
 import com.intellij.CommonBundle
@@ -128,7 +128,7 @@ import org.jetbrains.annotations.NonNls
 import org.jetbrains.kotlin.utils.SmartSet
 
 /** Dialog for managing emulator snapshots. */
-internal class ManageSnapshotsDialog(private val emulator: EmulatorController, private val emulatorView: EmulatorView) {
+internal class ManageSnapshotsDialog(private val emulator: EmulatorController) {
 
   private val snapshotTableModel = SnapshotTableModel()
   private val snapshotTable = SnapshotTable(snapshotTableModel)
@@ -314,11 +314,11 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
           createSnapshotButton.transferFocusBackward() // Transfer focus to the table.
           createSnapshotButton.isEnabled = false // Disable the button temporarily.
           startLongOperation(message("manage.snapshots.label.saving.snapshot"))
-          emulatorView.showLongRunningOperationIndicator(message("manage.snapshots.saving.state"))
+          notifyLongRunningOperation(message("manage.snapshots.saving.state"))
         }
 
         override fun onCompleted() {
-          EventQueue.invokeLater { emulatorView.hideLongRunningOperationIndicator() }
+          EventQueue.invokeLater { notifyLongRunningOperation(null) }
           invokeLaterIfDialogIsShowing { finished() }
           try {
             backgroundExecutor.submit {
@@ -340,7 +340,7 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
         }
 
         override fun onError(t: Throwable) {
-          EventQueue.invokeLater { emulatorView.hideLongRunningOperationIndicator() }
+          EventQueue.invokeLater { notifyLongRunningOperation(null) }
           invokeLaterIfDialogIsShowing {
             showError()
             finished()
@@ -359,7 +359,11 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
         }
       }
 
-    emulator.saveSnapshot(snapshotId, completionTracker)
+    try {
+      emulator.saveSnapshot(snapshotId, completionTracker)
+    } catch (e: RuntimeException) {
+      completionTracker.onError(e)
+    }
   }
 
   private fun loadSnapshot() {
@@ -371,7 +375,7 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
 
         init {
           startLongOperation(message("manage.snapshots.loading.snapshot"))
-          emulatorView.showLongRunningOperationIndicator(message("manage.snapshots.loading.snapshot"))
+          notifyLongRunningOperation(message("manage.snapshots.loading.snapshot"))
         }
 
         override fun onNext(message: SnapshotPackage) {
@@ -387,12 +391,12 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
         }
 
         override fun onCompleted() {
-          EventQueue.invokeLater { emulatorView.hideLongRunningOperationIndicator() }
+          EventQueue.invokeLater { notifyLongRunningOperation(null) }
           invokeLaterIfDialogIsShowing { endLongOperation() }
         }
 
         override fun onError(t: Throwable) {
-          EventQueue.invokeLater { emulatorView.hideLongRunningOperationIndicator() }
+          EventQueue.invokeLater { notifyLongRunningOperation(null) }
           invokeLaterIfDialogIsShowing {
             showError(message("manage.snapshots.error.loading.snapshot.with.log"))
             endLongOperation()
@@ -400,7 +404,11 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
         }
       }
 
-    emulator.loadSnapshot(snapshotToLoad.snapshotId, errorHandler)
+    try {
+      emulator.loadSnapshot(snapshotToLoad.snapshotId, errorHandler)
+    } catch (e: RuntimeException) {
+      errorHandler.onError(e)
+    }
   }
 
   private fun editSnapshot() {
@@ -502,6 +510,14 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
   private fun endLongOperation() {
     runningOperationLabel.text = ""
     runningOperationLabel.isVisible = false
+  }
+
+  @UiThread
+  private fun notifyLongRunningOperation(@Nls text: String?) {
+    val application = ApplicationManager.getApplication()
+    if (application != null && !application.isDisposed) {
+      application.messageBus.syncPublisher(EmulatorLongRunningOperationListener.TOPIC).longRunningOperationStateChanged(emulator, text)
+    }
   }
 
   /** Shows a red error message at the bottom of the dialog. */
