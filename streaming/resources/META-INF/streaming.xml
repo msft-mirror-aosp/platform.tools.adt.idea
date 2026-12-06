@@ -426,12 +426,20 @@
       <reference ref="android.streaming.glasses.camera.button"/>
     </group>
 
-    <group id="ContextMenuOnlyVirtualDevice">
+    <!-- Ordering of the end part of emulator toolbar when StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO is enabled. -->
+    <group id="ContextMenuOnlyVirtualDevice" class="com.android.tools.idea.streaming.actions.EmulatorToolbarTailOrdering">
+      <reference ref="android.emulator.snapshots"/>
+      <reference ref="android.emulator.extended.controls"/>
+      <separator/>
+      <reference ref="android.streaming.backup"/>
+    </group>
+
+    <!-- Ordering of the end part of emulator toolbar when StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO is disabled. -->
+    <group id="ContextMenuOnlyVirtualDeviceLegacy" class="com.android.tools.idea.streaming.actions.EmulatorToolbarTailOrderingLegacy">
       <reference ref="android.streaming.backup"/>
       <separator/>
       <reference ref="android.emulator.snapshots"/>
       <reference ref="android.emulator.show.extended.controls"/>
-      <reference ref="android.emulator.extended.controls"/>
     </group>
 
     <group id="ContextMenuOnlyPhysicalDevice">
@@ -443,6 +451,7 @@
       <reference ref="android.device.screen.record"/>
       <separator/>
       <reference ref="ContextMenuOnlyVirtualDevice"/>
+      <reference ref="ContextMenuOnlyVirtualDeviceLegacy"/>
     </group>
 
     <group id="StreamingContextMenuPhysicalDevice" class="com.android.tools.idea.streaming.actions.StreamingContextMenuEnabledActionGroup">
@@ -492,6 +501,7 @@
       <group id="InToolbarContextMenuVirtualDevice" class="com.android.tools.idea.streaming.actions.StreamingContextMenuDisabledActionGroup">
         <separator/>
         <reference ref="ContextMenuOnlyVirtualDevice"/>
+        <reference ref="ContextMenuOnlyVirtualDeviceLegacy"/>
       </group>
     </group>
 
