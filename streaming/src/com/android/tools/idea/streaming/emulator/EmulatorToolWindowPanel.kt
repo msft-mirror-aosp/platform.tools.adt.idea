@@ -44,9 +44,7 @@ import com.android.tools.idea.streaming.core.sizeWithoutInsets
 import com.android.tools.idea.streaming.core.virtualDeviceIcon
 import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionState
 import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionStateListener
-import com.android.tools.idea.streaming.emulator.actions.findManageSnapshotDialog
 import com.android.tools.idea.streaming.emulator.actions.showExtendedControls
-import com.android.tools.idea.streaming.emulator.actions.showManageSnapshotsDialog
 import com.android.tools.idea.streaming.emulator.dialogs.AbstractExtendedControlsDialog
 import com.android.tools.idea.ui.screenrecording.ScreenRecordingParameters
 import com.android.utils.HashCodes
@@ -64,7 +62,6 @@ import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.JBColor
@@ -261,9 +258,6 @@ internal class EmulatorToolWindowPanel(
     if (connected) {
       displayConfigurator.refreshDisplayConfiguration()
 
-      if (uiState.manageSnapshotsDialogShown) {
-        showManageSnapshotsDialog(emulator, project)
-      }
       if (uiState.extendedControlsShown) {
         showExtendedControls(emulator, project)
       }
@@ -283,10 +277,6 @@ internal class EmulatorToolWindowPanel(
     for (panel in displayPanels) {
       uiState.zoomScrollState[panel.displayId] = panel.displayView.zoomScrollState
     }
-
-    val manageSnapshotsDialog = findManageSnapshotDialog(emulator, project)
-    uiState.manageSnapshotsDialogShown = manageSnapshotsDialog != null
-    manageSnapshotsDialog?.close(DialogWrapper.CLOSE_EXIT_CODE)
 
     val extendedControlsDialog = AbstractExtendedControlsDialog.findOpenDialog(emulator)?.takeIf { it.project == project }
     if (extendedControlsDialog != null) {
@@ -473,7 +463,6 @@ internal class EmulatorToolWindowPanel(
   }
 
   class EmulatorUiState : UiState {
-    var manageSnapshotsDialogShown = false
     var extendedControlsShown = false
     var extendedControlsDialogRestorer: (() -> Unit)? = null
     val zoomScrollState = Int2ObjectRBTreeMap<ZoomablePanel.ZoomScrollState>()

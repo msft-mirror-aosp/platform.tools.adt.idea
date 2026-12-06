@@ -32,7 +32,6 @@ import com.android.tools.idea.streaming.emulator.EmulatorView
 import com.android.tools.idea.streaming.emulator.EmulatorViewRule
 import com.android.tools.idea.streaming.emulator.FakeEmulator
 import com.android.tools.idea.streaming.emulator.FakeEmulator.Companion.DEFAULT_CALL_FILTER
-import com.android.tools.idea.streaming.emulator.actions.findManageSnapshotDialog
 import com.android.tools.idea.streaming.testutil.newEmulatorView
 import com.google.common.truth.Truth.assertThat
 import com.intellij.diagnostic.ThreadDumper
@@ -94,10 +93,10 @@ class ManageSnapshotsDialogTest {
     emulatorView = emulatorViewRule.newEmulatorView()
     emulator = emulatorViewRule.getFakeEmulator(emulatorView)
     Disposer.register(testRootDisposable) {
-      val dialog = findManageSnapshotDialog(emulatorView.emulator, emulatorViewRule.project)
+      val dialog = AbstractExtendedControlsDialog.findOpenDialog(emulatorView.emulator)?.dialogWrapper
       dialog?.let { thisLogger().warn("The dialog was not closed by the test") }
       dialog?.disposeIfNeeded()
-      if (findManageSnapshotDialog(emulatorView.emulator, emulatorViewRule.project) != null) {
+      if (AbstractExtendedControlsDialog.findOpenDialog(emulatorView.emulator) != null) {
         thisLogger().warn("The dialog is still not closed after calling disposeIfNeeded")
       }
 
@@ -262,8 +261,8 @@ class ManageSnapshotsDialogTest {
 
     // Close the dialog.
     assertThat(dialog.isShowing).isTrue()
-    val closeButton = rootPane.defaultButton
-    assertThat(closeButton.text).isEqualTo("Close")
+    assertThat(rootPane.defaultButton).isNull()
+    val closeButton = ui.getComponent<JButton> { it.text == "Close" }
     ui.clickOn(closeButton)
     assertThat(dialog.isShowing).isFalse()
   }
@@ -442,7 +441,7 @@ class ManageSnapshotsDialogTest {
     assertThat(table.items).hasSize(2) // 1 QuickBoot + 1 valid.
     assertThat(table.items.count { !it.isCompatible }).isEqualTo(0) // The two incompatible snapshots were deleted.
     // Close the "Manage Snapshots" dialog.
-    ui1.clickOn(rootPane1.defaultButton)
+    ui1.clickOn(ui1.getComponent<JButton> { it.text == "Close" })
 
     PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
@@ -478,7 +477,7 @@ class ManageSnapshotsDialogTest {
     assertThat(table.items).hasSize(4) // 1 QuickBoot + 1 valid + 2 incompatible.
     assertThat(table.items.count { !it.isCompatible }).isEqualTo(2) // The two incompatible snapshots were preserved.
     // Close the "Manage Snapshots" dialog.
-    ui1.clickOn(rootPane1.defaultButton)
+    ui1.clickOn(ui1.getComponent<JButton> { it.text == "Close" })
   }
 
   @Test
@@ -500,7 +499,7 @@ class ManageSnapshotsDialogTest {
     }
     assertThat(table.items).hasSize(2) // The two incompatible snapshots were deleted automatically.
     // Close the "Manage Snapshots" dialog.
-    ui.clickOn(rootPane.defaultButton)
+    ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
   }
 
   @Test
@@ -522,12 +521,12 @@ class ManageSnapshotsDialogTest {
     }
     assertThat(table.items).hasSize(4) // No snapshots were deleted.
     // Close the "Manage Snapshots" dialog.
-    ui.clickOn(rootPane.defaultButton)
+    ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
   }
 
   private fun showManageSnapshotsDialog(): DialogWrapper {
     emulatorViewRule.executeAction("android.emulator.snapshots", emulatorView)
-    val dialog = findManageSnapshotDialog(emulatorView.emulator, emulatorViewRule.project)!!
+    val dialog = AbstractExtendedControlsDialog.findOpenDialog(emulatorView.emulator)?.dialogWrapper!!
     Disposer.register(testRootDisposable) { dialog.close(CLOSE_EXIT_CODE) }
     return dialog
   }
