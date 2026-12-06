@@ -16,6 +16,7 @@
 
 package com.google.android.tools.debugger.test.lib
 
+import com.android.tools.idea.debug.AndroidClinitSteppingFilter
 import com.android.tools.idea.debug.AndroidFieldVisibilityProvider
 import com.android.tools.idea.debug.AndroidJdiHelperClassLoader
 import com.android.tools.idea.debug.DexBytecodeInspectorImpl
@@ -24,6 +25,7 @@ import com.android.tools.idea.debug.childrenrenderer.AndroidKotlinRendererProvid
 import com.android.tools.idea.flags.StudioFlags
 import com.intellij.core.CoreApplicationEnvironment
 import com.intellij.debugger.BytecodeInspector
+import com.intellij.debugger.engine.ExtraSteppingFilter
 import com.intellij.debugger.engine.FieldVisibilityProvider
 import com.intellij.debugger.engine.RemoteDebugProcessHandler
 import com.intellij.debugger.engine.RemoteStateState
@@ -195,6 +197,12 @@ internal class ArtAttacher : VmAttacher {
     // Register extensions
     project.registerExtension(AndroidDexer.extensionPointName, AndroidDexerImpl(project), disposable)
     application.registerExtension(FIELD_VISIBILITY_PROVIDER_EP, AndroidFieldVisibilityProvider(), disposable)
+    application.registerExtension(
+      ExtraSteppingFilter.EP_NAME,
+      AndroidClinitSteppingFilter(),
+      disposable,
+      LoadingOrder.FIRST,
+    )
     application.registerExtension(JDI_HELPER_CLASS_LOADER_EP, AndroidJdiHelperClassLoader(), disposable)
     val bytecodeInspector = DexBytecodeInspectorImpl()
     application.registerExtension(DEX_BYTECODE_INSPECTOR_EP, bytecodeInspector, disposable)

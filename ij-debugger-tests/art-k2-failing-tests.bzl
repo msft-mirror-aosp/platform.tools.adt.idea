@@ -61,8 +61,6 @@ _tests = [
     "K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testStepThroughDefaultArgsConstructor",  # b/495501447
     "K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testSyntheticProvider",  # b/592681734
     "K2IdeK2CodeKotlinSteppingTestGenerated$Filters.testStepIntoSpecificKotlinClasses",  # b/495501447
-    "K2IdeK2CodeKotlinSteppingTestGenerated$StepInto.testClassObjectFunFromTopLevel",
-    "K2IdeK2CodeKotlinSteppingTestGenerated$StepInto.testObjectFun",
     "K2IdeK2CodeKotlinSteppingTestGenerated$StepIntoOnly.testInterfacesJvmDefaultDisable",
     "K2IdeK2CodeKotlinSteppingTestGenerated$StepIntoOnly.testLocalDelegatedPropertyAndClinit",  # b/495501447
     "K2IdeK2CodeKotlinSteppingTestGenerated$StepIntoOnly.testSyntheticMethods",  # b/578038532
