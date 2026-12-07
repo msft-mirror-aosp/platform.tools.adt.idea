@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.streaming.emulator.dialogs
 
+import com.android.emulation.control.incubating.ActiveCalls
 import com.android.emulation.control.incubating.Call
 import com.android.emulation.control.incubating.Call.CallState
 import com.android.emulation.control.incubating.SmsMessage
@@ -51,6 +52,7 @@ import javax.swing.JButton
 import javax.swing.JTextField
 import javax.swing.border.LineBorder
 import javax.swing.event.DocumentEvent
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,42 +83,90 @@ internal class PhoneDialog(emulator: EmulatorController) :
   init {
     val phoneEventsJob = coroutineScope.launch {
       try {
-        val activeCalls = emulator.callWithRetry(EmulatorController::listCalls)
-        withContext(Dispatchers.EdtAnyModality) {
-          callsInitialized = true
-          if (activeCall.state == CallState.CALL_STATE_UNSPECIFIED && activeCalls.callsCount > 0) {
-            activeCall = activeCalls.getCalls(0)
-            callGeneration++
+        emulator.callWithRetry {
+          kotlinx.coroutines.coroutineScope {
+            var pendingCalls: ActiveCalls? = null
+            val streamJob =
+              launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                  receivePhoneEvents().collect { event ->
+                    if (event.hasActive()) {
+                      withContext(Dispatchers.EdtAnyModality) {
+                        if (callsInitialized) {
+                          applyActiveCalls(event.active)
+                        } else {
+                          pendingCalls = event.active
+                        }
+                      }
+                    }
+                  }
+                } catch (e: EmulatorController.RetryException) {
+                  throw e
+                } catch (t: Throwable) {
+                  t.throwIfCancellation()
+                  // Error is already logged by EmulatorController.
+                }
+              }
+
+            val (generationBefore, operationInProgressBefore) =
+              withContext(Dispatchers.EdtAnyModality) { callGeneration to callOperationInProgress }
+            val activeCalls = listCalls()
+            withContext(Dispatchers.EdtAnyModality) {
+              val isInitialLoad = !callsInitialized
+              callsInitialized = true
+              if (!operationInProgressBefore && !callOperationInProgress && callGeneration == generationBefore) {
+                if (isInitialLoad && activeCall.state == CallState.CALL_STATE_UNSPECIFIED && activeCalls.callsCount > 0) {
+                  activeCall = normalizeCall(activeCalls.getCalls(0))
+                  callGeneration++
+                } else if (activeCall.state != CallState.CALL_STATE_UNSPECIFIED) {
+                  applyActiveCalls(activeCalls)
+                }
+              }
+              pendingCalls?.let {
+                pendingCalls = null
+                applyActiveCalls(it)
+              }
+              updateUiFromState()
+            }
+            streamJob.join()
           }
-          updateUiFromState()
         }
       } catch (e: Exception) {
         e.throwIfCancellation()
         withContext(Dispatchers.EdtAnyModality) {
           showError(e)
         }
-        return@launch
-      }
-
-      try {
-        emulator.receivePhoneEvents().collect { event ->
-          if (event.hasActive()) {
-            withContext(Dispatchers.EdtAnyModality) {
-              if (activeCall.state != CallState.CALL_STATE_UNSPECIFIED && event.active.callsList.none { it.number == activeCall.number }) {
-                activeCall = Call.getDefaultInstance()
-                callGeneration++
-                clearError()
-                updateUiFromState()
-              }
-            }
-          }
-        }
-      } catch (t: Throwable) {
-        t.throwIfCancellation()
-        // Error is already logged by EmulatorController.
       }
     }
     onDispose { phoneEventsJob.cancel() }
+  }
+
+  private fun applyActiveCalls(activeCalls: ActiveCalls) {
+    if (activeCall.state == CallState.CALL_STATE_UNSPECIFIED) return
+    val updatedCall = activeCalls.callsList.find { it.number == activeCall.number }
+    val newCall =
+      when {
+        updatedCall == null -> Call.getDefaultInstance()
+        updatedCall.state == CallState.CALL_STATE_UNSPECIFIED -> activeCall
+        else -> normalizeCall(updatedCall)
+      }
+    if (newCall.state != activeCall.state) {
+      activeCall = newCall
+      callGeneration++
+      if (newCall.state == CallState.CALL_STATE_UNSPECIFIED) {
+        clearError()
+      }
+      updateUiFromState()
+    }
+  }
+
+  private fun normalizeCall(call: Call): Call {
+    // TODO: Workaround for b/594381519: classic QEMU never transitions incoming calls to CALL_STATE_ACTIVE when answered.
+    return if (emulator.emulatorId.isClassicQemu && call.state == CallState.CALL_STATE_INCOMING) {
+      call.toBuilder().setState(CallState.CALL_STATE_ACTIVE).build()
+    } else {
+      call
+    }
   }
 
   /** Creates contents of the dialog. */
@@ -242,7 +292,8 @@ internal class PhoneDialog(emulator: EmulatorController) :
       val cleanNumber = cleanPhoneNumber(rawNumber)
       val call = Call.newBuilder().setNumber(cleanNumber).build()
       launchCallOperation({ it.createCall(call) }) { createdCall ->
-        activeCall = createdCall.toBuilder().setNumber(cleanNumber).setState(CallState.CALL_STATE_ACTIVE).build()
+        val state = createdCall.state.takeUnless { it == CallState.CALL_STATE_UNSPECIFIED } ?: CallState.CALL_STATE_ACTIVE
+        activeCall = normalizeCall(createdCall.toBuilder().setNumber(createdCall.number.ifEmpty { cleanNumber }).setState(state).build())
       }
     } else {
       endCall()
@@ -251,14 +302,17 @@ internal class PhoneDialog(emulator: EmulatorController) :
 
   private fun endCall() {
     val callToEnd = activeCall
-    launchCallOperation({
-      try {
-        it.deleteCall(callToEnd)
-      } catch (e: StatusRuntimeException) {
-        // The call may have already been ended on the device before the PhoneEvent arrived.
-        if (e.status.code != Status.Code.NOT_FOUND) throw e
-      }
-    }) {
+    launchCallOperation(
+      action = {
+        try {
+          it.deleteCall(callToEnd)
+        } catch (e: StatusRuntimeException) {
+          // The call may have already been ended on the device before the PhoneEvent arrived.
+          if (e.status.code != Status.Code.NOT_FOUND) throw e
+        }
+      },
+      ignoreStaleResult = false,
+    ) {
       activeCall = Call.getDefaultInstance()
     }
   }
@@ -287,7 +341,11 @@ internal class PhoneDialog(emulator: EmulatorController) :
     }
   }
 
-  private fun <T> launchCallOperation(action: suspend (EmulatorController) -> T, onSuccess: (T) -> Unit) {
+  private fun <T> launchCallOperation(
+    action: suspend (EmulatorController) -> T,
+    ignoreStaleResult: Boolean = true,
+    onSuccess: (T) -> Unit,
+  ) {
     if (callOperationInProgress) return
     val generation = ++callGeneration
     callOperationInProgress = true
@@ -299,7 +357,7 @@ internal class PhoneDialog(emulator: EmulatorController) :
         updateUiFromState()
       },
     ) { result ->
-      if (callGeneration == generation) {
+      if (!ignoreStaleResult || callGeneration == generation) {
         onSuccess(result)
       }
     }

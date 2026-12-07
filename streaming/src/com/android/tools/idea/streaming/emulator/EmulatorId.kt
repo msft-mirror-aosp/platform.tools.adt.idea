@@ -38,5 +38,9 @@ data class EmulatorId(
   val isEmbedded: Boolean
     get() = isCommandOfEmbeddedEmulator(commandLine)
 
+  /** True if this emulator is classic QEMU2 (`qemu-now`) rather than `qemu-next`. */
+  val isClassicQemu: Boolean
+    get() = commandLine.firstOrNull()?.contains("qemu-system-") == true && commandLine.none { it.contains("@dummy") }
+
   override fun toString(): String = "$avdId @ $grpcPort"
 }

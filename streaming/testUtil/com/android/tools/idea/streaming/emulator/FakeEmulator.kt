@@ -136,6 +136,7 @@ import com.android.tools.idea.io.grpc.ServerInterceptors
 import com.android.tools.idea.io.grpc.Status
 import com.android.tools.idea.io.grpc.StatusRuntimeException
 import com.android.tools.idea.io.grpc.inprocess.InProcessServerBuilder
+import com.android.tools.idea.io.grpc.stub.ServerCallStreamObserver
 import com.android.tools.idea.io.grpc.stub.StreamObserver
 import com.android.tools.idea.protobuf.ByteString
 import com.android.tools.idea.protobuf.BytesValue
@@ -231,6 +232,10 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   @Volatile var carEventStreamEnabled: Boolean = true
   @Volatile var deferCarEventStreamRegistration: Boolean = false
   @Volatile var carEventMessageHandler: ((EmulatorMessage) -> Boolean)? = null
+  @Volatile var classicQemu: Boolean = false
+  val hasPhoneEventStream: Boolean
+    get() = phoneEventStreamObserver != null
+
   val hasCarEventStream: Boolean
     get() = carEventStreamObserver != null
 
@@ -490,6 +495,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
         """ $windowFlags "-grpc-use-token" "-idle-grpc-timeout" "300""""
       }
     val id = avdFolder.fileName.toString().removeSuffix(".avd")
+    val binary = if (classicQemu) "/emulator_home/qemu/linux-x86_64/qemu-system-x86_64" else "/emulator_home/fake_emulator"
 
     return """
       port.serial=$serialPort
@@ -497,7 +503,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       avd.name=$avdName
       avd.dir=$avdFolder
       avd.id=$id
-      cmdline="/emulator_home/fake_emulator" "-netdelay" "none" "-netspeed" "full" "-avd" "$id" $embeddedFlags
+      cmdline="$binary" "-netdelay" "none" "-netspeed" "full" "-avd" "$id" $embeddedFlags
       grpc.port=$grpcPort
       grpc.token=RmFrZSBnUlBDIHRva2Vu
       """
@@ -1540,6 +1546,12 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
           responseObserver.onError(StatusRuntimeException(Status.NOT_FOUND.withDescription("Unable to find call ${request.number}")))
           return@execute
         }
+        if (!classicQemu && request.state == Call.CallState.CALL_STATE_HELD && existing.state != Call.CallState.CALL_STATE_ACTIVE) {
+          responseObserver.onError(
+            StatusRuntimeException(Status.FAILED_PRECONDITION.withDescription("Call ${request.number} is not active"))
+          )
+          return@execute
+        }
         val updated = existing.toBuilder().setState(request.state).build()
         activeCalls = activeCalls.map { if (it.number == request.number) updated else it }
         sendResponse(responseObserver, updated)
@@ -1573,8 +1585,18 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     }
 
     override fun receivePhoneEvents(request: Empty, responseObserver: StreamObserver<PhoneEvent>) {
+      val serverObserver = responseObserver as? ServerCallStreamObserver<PhoneEvent>
+      serverObserver?.setOnCancelHandler {
+        executor.execute {
+          if (phoneEventStreamObserver === responseObserver) {
+            phoneEventStreamObserver = null
+          }
+        }
+      }
       executor.execute {
-        phoneEventStreamObserver = responseObserver
+        if (serverObserver?.isCancelled != true) {
+          phoneEventStreamObserver = responseObserver
+        }
       }
     }
   }
@@ -1594,12 +1616,32 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     executor.submit { activeCalls = calls }.get()
   }
 
+  /** Simulates a call state change on the device (e.g., answering an incoming call) and notifies listeners. */
+  fun updateCallStateOnDevice(number: String, state: Call.CallState) {
+    executor
+      .submit {
+        activeCalls = activeCalls.map { if (it.number == number) it.toBuilder().setState(state).build() else it }
+        notifyActiveCallsChanged()
+      }
+      .get()
+  }
+
   /** Simulates the device hanging up all active calls. */
   fun endAllCallsOnDevice() {
     executor
       .submit {
         activeCalls = emptyList()
         notifyActiveCallsChanged()
+      }
+      .get()
+  }
+
+  /** Fails the active phone event stream with [status], if any. */
+  fun failPhoneEventStream(status: Status) {
+    executor
+      .submit {
+        phoneEventStreamObserver?.onError(StatusRuntimeException(status))
+        phoneEventStreamObserver = null
       }
       .get()
   }
