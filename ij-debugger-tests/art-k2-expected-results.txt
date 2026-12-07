@@ -48,7 +48,6 @@ org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGe
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testSmartStepIntoAsyncLambda
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testSmartStepIntoDeferredLambdas
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testSmartStepIntoDeferredSamLambdas
-org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testSmartStepIntoInterfaceImpl
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testSmartStepIntoJavaLambda
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testSmartStepIntoLabeledLambda
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testSmartStepIntoLambdaWithDefaultArgsFun
@@ -96,7 +95,6 @@ org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestG
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$Custom.testSmartStepIntoAsyncLambda
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$Custom.testSmartStepIntoDeferredLambdas
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$Custom.testSmartStepIntoDeferredSamLambdas
-org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$Custom.testSmartStepIntoInterfaceImpl
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$Custom.testSmartStepIntoJavaLambda
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$Custom.testSmartStepIntoLabeledLambda
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$Custom.testSmartStepIntoLambdaWithDefaultArgsFun

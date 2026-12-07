@@ -102,6 +102,9 @@ private const val ART = "bin/art"
 private const val JVMTI = "lib64/libopenjdkjvmti.so"
 private const val JDWP = "lib64/libjdwp.so"
 private const val COROUTINE_DEBUGGER_AGENT = "tools/base/debuggers/native/coroutine/agent/coroutine_debugger_agent.so"
+private const val ART_TEST_DATA_DIR = "tools/adt/idea/ij-debugger-tests/testData"
+private const val ART_COMMENT_PREFIX = "// ART:"
+private val INLINE_ART_COMMENT_REGEX = Regex("\\s*// ART:.*$")
 private const val ENABLE_CREATION_STACK_TRACES = "--enable-creation-stack-traces"
 private const val COROUTINES_CORE_1_3_8 = "kotlinx-coroutines-core-1.3.8.jar"
 private const val COROUTINES_CORE_1_6_4_LABEL = "@kotlin_test_deps//:kotlinx-coroutines-core-jvm-1.6.4.jar"
@@ -160,12 +163,24 @@ internal class ArtAttacher : VmAttacher {
   }
 
   /**
-   * Returns a temporary expected output file adjusted for ART and the upgraded `kotlinx-coroutines-core` library when needed.
+   * Returns a temporary expected output file for ART when an override or adjustment is needed.
    *
-   * Returns `null` if the test does not use the upgraded coroutines agent or if no adjustments are needed, so the test falls back to the
-   * original expected output file.
+   * Checks for a checked-in `.art.out` override under [ART_TEST_DATA_DIR] first (stripping `// ART:` comments), then falls back to
+   * adjusting expected output for tests using the upgraded `kotlinx-coroutines-core` agent. Returns `null` if no override or adjustment
+   * applies, so the test uses its original expected output file.
    */
   override fun getExpectedOutputFile(testDataPath: String, testName: String): File? {
+    val relativeTestDataPath = testDataPath.replace('\\', '/').substringAfterLast("/testData/", "")
+    if (relativeTestDataPath.isNotEmpty()) {
+      val artOverride = ROOT.resolve(ART_TEST_DATA_DIR).resolve(relativeTestDataPath).resolve("$testName.art.out").toFile()
+      if (artOverride.isFile) {
+        return Files.createTempFile("$testName-", ".out").toFile().apply {
+          deleteOnExit()
+          writeText(stripArtComments(artOverride.readText()))
+        }
+      }
+    }
+
     val testFile = File(testDataPath, "$testName.kt")
     if (!testFile.exists()) {
       return null
@@ -487,6 +502,13 @@ private fun logStdout(line: String) = logArt("stdout", line)
 private fun logStderr(line: String) = logArt("stderr", line)
 
 private fun logArt(type: String, line: String) = println("ART $type: $line")
+
+private fun stripArtComments(content: String): String =
+  content
+    .lineSequence()
+    .filterNot { it.trimStart().startsWith(ART_COMMENT_PREFIX) }
+    .map { it.replace(INLINE_ART_COMMENT_REGEX, "") }
+    .joinToString("\n")
 
 private val RUN_BLOCKING_DEFAULT_REGEX =
   Regex(

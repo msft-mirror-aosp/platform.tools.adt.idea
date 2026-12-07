@@ -183,6 +183,11 @@ test_suite(
     ],
 )
 
+filegroup(
+    name = "art-expected-outputs",
+    srcs = glob(["testData/**/*.art.out"]),
+)
+
 _TEST_LIST_DEPS = [
     "@tools_idea//plugins/kotlin/jvm-debugger/test/compose:compose_test_lib",
     "@tools_idea//plugins/kotlin/jvm-debugger/test/k2:kotlin-jvm-debugger-test_test_lib",
