@@ -308,7 +308,7 @@ class HTreeChartTest {
     myUi.keyboard.press(getFakeActionKey())
     myUi.mouse.wheel(80, 20, 5)
     assertThat(myRange.min).isWithin(EPSILON).of(0.0)
-    assertThat(myRange.max).isWithin(EPSILON).of(53.5)
+    assertThat(myRange.max).isWithin(EPSILON).of(62.5)
   }
 
   @Test
@@ -320,7 +320,7 @@ class HTreeChartTest {
     myRange.set(49.0, 99.0)
     myUi.keyboard.press(getFakeActionKey())
     myUi.mouse.wheel(20, 20, 5)
-    assertThat(myRange.min).isWithin(EPSILON).of(46.5)
+    assertThat(myRange.min).isWithin(EPSILON).of(37.5)
     assertThat(myRange.max).isWithin(EPSILON).of(100.0)
   }
 
@@ -335,6 +335,23 @@ class HTreeChartTest {
     myUi.mouse.wheel(25, 20, 15)
     assertThat(myRange.min).isWithin(EPSILON).of(0.0)
     assertThat(myRange.max).isWithin(EPSILON).of(100.0)
+  }
+
+  @Test
+  fun testChartMouseWheelOverZoomInClampsToMinLength() {
+    setUp(HTreeChart.Orientation.TOP_DOWN)
+    myUi.keyboard.press(getFakeActionKey())
+    myUi.mouse.wheel(40, 20, -20)
+    assertThat(myRange.length).isWithin(EPSILON).of(HTreeChart.MIN_ZOOM_RANGE_LENGTH)
+    assertThat(myRange.min).isWithin(EPSILON).of(39.6)
+    assertThat(myRange.max).isWithin(EPSILON).of(40.6)
+
+    // Even larger negative rotation from full range clamps to MIN_ZOOM_RANGE_LENGTH without collapsing or inverting xRange.
+    myRange.set(0.0, 100.0)
+    myUi.mouse.wheel(40, 20, -25)
+    assertThat(myRange.length).isWithin(EPSILON).of(HTreeChart.MIN_ZOOM_RANGE_LENGTH)
+    assertThat(myRange.min).isWithin(EPSILON).of(39.6)
+    assertThat(myRange.max).isWithin(EPSILON).of(40.6)
   }
 
   @Test

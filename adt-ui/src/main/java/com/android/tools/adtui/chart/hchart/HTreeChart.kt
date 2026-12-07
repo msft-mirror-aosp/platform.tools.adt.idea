@@ -305,8 +305,6 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
     }
   }
 
-  private fun positionToRange(x: Double) = x / width * xRange.length + xRange.min
-
   fun setHTree(root: N?) {
     this.root = root
     rootChanged()
@@ -427,10 +425,9 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
           if (isActionKeyDown(e)) {
             // The horizontal part of a trackpad swipe shouldn't zoom the chart.
             if (isHorizontal) return
-            val cursorRange = positionToRange(e.x.toDouble())
-            val leftDelta = (cursorRange - xRange.min) / ZOOM_FACTOR * e.wheelRotation
-            val rightDelta = (xRange.max - cursorRange) / ZOOM_FACTOR * e.wheelRotation
-            xRange.set(max(globalXRange.min, xRange.min - leftDelta), min(globalXRange.max, xRange.max + rightDelta))
+            // Clamp to Double.MIN_VALUE so zoom() clamps large negative rotations to MIN_ZOOM_RANGE_LENGTH rather than ignoring <= 0.
+            val zoomFactor = (1.0 + e.wheelRotation.toDouble() / ZOOM_FACTOR).coerceAtLeast(Double.MIN_VALUE)
+            zoom(e.x.toDouble(), zoomFactor)
           } else if (isHorizontal) {
             shiftXRange(wheelScrollDeltaPx(e))
           } else {
