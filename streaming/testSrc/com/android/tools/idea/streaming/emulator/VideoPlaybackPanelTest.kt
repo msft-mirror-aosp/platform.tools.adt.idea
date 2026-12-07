@@ -928,6 +928,12 @@ class VideoPlaybackPanelTest {
     assertThat(playbackPanel.isVisible).isTrue()
     assertThat(displayOffBanner.isVisible).isFalse()
     fakeEmulator.setDisplayPowerMode(PRIMARY_DISPLAY_ID, DisplayPowerModeNotification.PowerMode.ON)
+    // Wait for the asynchronous PowerMode.ON notification to arrive before hiding the playback panel, otherwise hiding the panel would
+    // temporarily re-show the "Display off" banner and fail the assertion below.
+    waitForCondition(2.seconds) {
+      NotificationTracker.forEmulator(displayPanel.displayView.emulator).displayPowerModes.value[PRIMARY_DISPLAY_ID] ==
+        DisplayPowerModeNotification.PowerMode.ON
+    }
     fakeUi.mouse.moveTo(215, 100)
     fakeUi.layoutAndDispatchEvents()
     assertThat(playbackPanel.isVisible).isFalse()

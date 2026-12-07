@@ -57,8 +57,7 @@ internal class EmulatorDisplayPanel(
 
   /** The "Display off" or "No display" indicator, if any. */
   private var displayIndicator: DisplayIndicatorPopup? = null
-  /** True if the state of the display calls for showing [displayIndicator]. */
-  private var displayIndicatorNeeded = false
+  private var notificationTracker: NotificationTracker? = null
   private var videoPlaybackOverlay: VideoPlaybackOverlay? = null
   private var videoPlaybackPanelVisible = false
 
@@ -76,17 +75,12 @@ internal class EmulatorDisplayPanel(
         displayIndicator = popup
         notificationLayerPane.add(popup)
         val coroutineScope = createCoroutineScope()
-        val notificationTracker = NotificationTracker.forEmulator(emulator)
-        coroutineScope.launch(Dispatchers.EDT) {
-          notificationTracker.displayPowerModes.collect { modes ->
-            displayIndicatorNeeded = modes[displayId] == DisplayPowerModeNotification.PowerMode.OFF
-            updateDisplayIndicatorVisibility()
-          }
-        }
+        val tracker = NotificationTracker.forEmulator(emulator)
+        notificationTracker = tracker
+        coroutineScope.launch(Dispatchers.EDT) { tracker.displayPowerModes.collect { updateDisplayIndicatorVisibility() } }
       } else {
         val popup = DisplayIndicatorPopup("No display")
         displayIndicator = popup
-        displayIndicatorNeeded = true
         notificationLayerPane.add(popup)
       }
 
@@ -111,7 +105,9 @@ internal class EmulatorDisplayPanel(
 
   /** Shows the display indicator when the state of the display calls for it, unless the video playback panel is shown. */
   private fun updateDisplayIndicatorVisibility() {
-    displayIndicator?.isVisible = displayIndicatorNeeded && !videoPlaybackPanelVisible
+    val needed =
+      notificationTracker?.let { it.displayPowerModes.value[displayView.displayId] == DisplayPowerModeNotification.PowerMode.OFF } ?: true
+    displayIndicator?.isVisible = needed && !videoPlaybackPanelVisible
   }
 
   @AnyThread
