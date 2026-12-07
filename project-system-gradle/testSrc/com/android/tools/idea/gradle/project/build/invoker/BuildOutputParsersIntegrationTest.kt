@@ -62,6 +62,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BuildViewTestFixture
 import com.intellij.testFramework.registerExtension
 import com.intellij.testFramework.runInEdtAndGet
+import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.util.ui.tree.TreeUtil
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -191,6 +192,11 @@ class BuildOutputParsersIntegrationTest {
           },
           listenerDisposable,
         )
+      // Wait for MultipleBuildsViewImpl's StartBuildEvent EDT initialization to finish: a caller
+      // seeing myContent == null can append to myPostponedRunnables after EDT copies it, so
+      // myPostponedRunnables.clear() drops task StartEvent/FinishEvent or parser events.
+      runInEdtAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
+      assertThat(projectRule.project.getService(BuildViewManager::class.java).getBuildView(myTaskId)).isNotNull()
       // StartEvent and FinishEvent per task are still required even though GradleOutputMessageDispatcher creates
       // task readers directly from `> Task :` stdout lines:
       // 1. GradleOutputMessageDispatcher defers TaskNameId-parented events in `deferredTaskEvents` until a matching
