@@ -71,6 +71,8 @@ import com.android.tools.idea.uibuilder.editor.multirepresentation.TextEditorWit
 import com.android.tools.idea.uibuilder.editor.multirepresentation.sourcecode.SourceCodeEditorProvider
 import com.android.tools.idea.uibuilder.options.NlOptionsConfigurable
 import com.android.tools.idea.uibuilder.scene.LayoutlibSceneManager
+import com.android.tools.idea.uibuilder.scene.RealTimeSessionClock
+import com.android.tools.idea.uibuilder.scene.SteppingSessionClock
 import com.android.tools.idea.uibuilder.surface.NlDesignSurface
 import com.android.tools.idea.uibuilder.surface.NlSurfaceBuilder
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintRenderIssue
@@ -1617,6 +1619,41 @@ class ComposePreviewRepresentationTest {
       disableAnimation = true,
     )
     assertTrue(sceneManager.sceneRenderConfiguration.needsInflation.get())
+  }
+
+  // Verifies session clock selection per PreviewMode (b/593738241)
+  @Test
+  fun configureLayoutlibSceneManagerSelectsSessionClockByPreviewMode() = runComposePreviewRepresentationTest {
+    createPreviewAndCompile()
+    val sceneManager = mainSurface.sceneManagers.first()
+    val previewElement = sceneManager.model.dataProvider?.previewElement()!!
+
+    fun configureWithMode(mode: PreviewMode) {
+      configureLayoutlibSceneManager(
+        sceneManager = sceneManager,
+        showDecorations = false,
+        previewMode = mode,
+        requestPrivateClassLoader = false,
+        runVisualAnalysis = mode is PreviewMode.UiCheck,
+        quality = 1f,
+        disableAnimation = mode.isNormal,
+      )
+    }
+
+    configureWithMode(PreviewMode.Default())
+    assertInstanceOf<SteppingSessionClock>(sceneManager.sceneRenderConfiguration.sessionClockProvider())
+
+    configureWithMode(PreviewMode.Focus(previewElement))
+    assertInstanceOf<SteppingSessionClock>(sceneManager.sceneRenderConfiguration.sessionClockProvider())
+
+    configureWithMode(PreviewMode.UiCheck(UiCheckInstance(previewElement, isWearPreview = false)))
+    assertInstanceOf<SteppingSessionClock>(sceneManager.sceneRenderConfiguration.sessionClockProvider())
+
+    configureWithMode(PreviewMode.Interactive(previewElement))
+    assertInstanceOf<RealTimeSessionClock>(sceneManager.sceneRenderConfiguration.sessionClockProvider())
+
+    configureWithMode(PreviewMode.AnimationInspection(previewElement))
+    assertInstanceOf<RealTimeSessionClock>(sceneManager.sceneRenderConfiguration.sessionClockProvider())
   }
 
   // Regression test for b/383596974

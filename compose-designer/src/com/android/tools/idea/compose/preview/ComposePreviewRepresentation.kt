@@ -108,8 +108,6 @@ import com.android.tools.idea.uibuilder.editor.multirepresentation.PreferredVisi
 import com.android.tools.idea.uibuilder.editor.multirepresentation.PreviewRepresentation
 import com.android.tools.idea.uibuilder.editor.multirepresentation.PreviewRepresentationState
 import com.android.tools.idea.uibuilder.scene.LayoutlibSceneManager
-import com.android.tools.idea.uibuilder.scene.RealTimeSessionClock
-import com.android.tools.idea.uibuilder.scene.SteppingSessionClock
 import com.android.tools.idea.uibuilder.scene.accessibilityBasedHierarchyParser
 import com.android.tools.idea.uibuilder.surface.NlDesignSurface
 import com.android.tools.idea.uibuilder.visual.analytics.VisualLintUsageTracker
@@ -166,7 +164,6 @@ import javax.swing.JPanel
 import javax.swing.SwingConstants
 import javax.swing.event.AncestorEvent
 import kotlin.properties.Delegates
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -313,15 +310,7 @@ fun configureLayoutlibSceneManager(
     // does not help, and it would make unnecessary copies of the bitmap.
     config.cacheSuccessfulRenderImage = previewMode !is PreviewMode.Interactive
     config.classesToPreload = if (previewMode is PreviewMode.Interactive) INTERACTIVE_CLASSES_TO_PRELOAD else emptyList()
-    config.sessionClockProvider = {
-      // For static preview use a clock that increments the time by 500ms on each read so that
-      // callbacks are executed in a deterministic way and without needing to actually wait for
-      // the 500ms to pass.
-      if (previewMode.isNormal) SteppingSessionClock(step = 500.milliseconds)
-      // For interactive and animation preview use a "real" clock to better simulate an
-      // interactive session
-      else RealTimeSessionClock()
-    }
+    config.sessionClockProvider = { previewMode.createSessionClock() }
     config.usePrivateClassLoader = requestPrivateClassLoader
     config.showDecorations = showDecorations
     // The Compose Preview has its own way to track out of date files so we ask the Layoutlib
