@@ -204,28 +204,31 @@ public class StringResourceViewPanel implements Disposable {
   }
 
   /**
-   * Deletes the currently selected translations or keys. If the currently selected column if part of the key
-   * definition (in the frozen part of the table), the full keys will be removed. If the translations are selected
-   * only those will be removed.
+   * Deletes the currently selected translations or keys. If any selected column is part of the key definition (Key,
+   * Resource Folder or Untranslatable), the full keys of the selected rows will be removed. If only string values are
+   * selected, all selected values (all selected rows times all selected columns) will be removed in one undo step.
    */
   public void deleteStrings() {
-    int modelColumn = myTable.getSelectedModelColumnIndex();
-    int modelRow = myTable.getSelectedModelRowIndex();
-    if (modelColumn < 0 || modelRow < 0) {
+    if (!myTable.hasSelectedCell()) {
       return;
     }
 
-    if (!StringResourceTableModel.isStringValueColumn(modelColumn)) {
+    if (isKeyColumnSelected(myTable)) {
       deleteSelectedKeys();
       return;
     }
 
-    int[] selectedRows = myTable.getSelectedModelRows();
-    if (selectedRows.length < 1) return;
+    List<BatchCellEdit.CellEdit> edits = myTable.getSelectedModelCells().stream()
+      .map(cell -> new BatchCellEdit.CellEdit(cell.row(), cell.column(), ""))
+      .toList();
+    if (edits.isEmpty()) return;
 
-    List<BatchCellEdit.CellEdit> edits =
-      Arrays.stream(selectedRows).mapToObj(row -> new BatchCellEdit.CellEdit(row, modelColumn, "")).toList();
     myTable.applyCellEdits(edits, AndroidBundle.message("translations.editor.delete.strings"));
+  }
+
+  /** Returns whether any selected column is part of the key definition (Key, Resource Folder or Untranslatable). */
+  static boolean isKeyColumnSelected(@NotNull StringResourceTable table) {
+    return Arrays.stream(table.getSelectedModelColumns()).anyMatch(column -> !StringResourceTableModel.isStringValueColumn(column));
   }
 
   @Override
@@ -241,7 +244,7 @@ public class StringResourceViewPanel implements Disposable {
 
     myTable.putInActionMap("delete", myDeleteAction);
     myTable.addFrozenColumnTableListener(new CellSelectionListener());
-    myTable.addFrozenColumnTableListener(new RemoveLocaleMouseListener(this));
+    myTable.addFrozenColumnTableListener(new RemoveLocaleMouseListener(this, myStringResourceWriterFactory));
 
     JPopupMenu menu = new JPopupMenu();
     JMenuItem goTo = menu.add(myGoToAction);

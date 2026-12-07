@@ -40,6 +40,7 @@ import com.android.tools.idea.editors.strings.action.ReloadStringResourcesAction
 import com.android.tools.idea.editors.strings.action.RemoveKeysAction;
 import com.android.tools.idea.editors.strings.model.StringResourceKey;
 import com.android.tools.idea.editors.strings.table.BatchCellEdit;
+import com.android.tools.idea.editors.strings.table.FrozenColumnTable;
 import com.android.tools.idea.editors.strings.table.StringResourceTable;
 import com.android.tools.idea.editors.strings.table.StringResourceTableModel;
 import com.android.tools.idea.editors.strings.table.StringTableCellEditor;
@@ -74,6 +75,9 @@ import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.ui.TestDialog;
+import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.ThrowableComputable;
@@ -93,8 +97,8 @@ import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.KeyEvent;
-import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -104,12 +108,15 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.AbstractButton;
 import javax.swing.CellEditor;
 import javax.swing.DefaultCellEditor;
+import javax.swing.JMenuItem;
 import javax.swing.JTable;
 import javax.swing.SwingUtilities;
 import org.jetbrains.android.AndroidTestCase;
+import org.jetbrains.android.facet.AndroidFacet;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -934,6 +941,325 @@ public final class StringResourceViewPanelTest extends AndroidTestCase {
     myPanel.deleteStrings();
     assertThat(getStringsFileText("values/strings.xml")).contains("Key 1 default");
     assertThat(undoManager.isUndoAvailable(null)).isFalse();
+  }
+
+  public void testDeleteStringsDeletesAllSelectedCellsInOneUndoStep() throws Exception {
+    UndoManager undoManager = UndoManager.getInstance(getProject());
+    int enColumn = findLocaleColumn("en");
+    int otherColumn = enColumn + 1;
+    Locale otherLocale = notNull(myTable.getModel().getLocale(otherColumn));
+    FolderConfiguration otherConfiguration = new FolderConfiguration();
+    otherConfiguration.setLocaleQualifier(otherLocale.qualifier);
+    String otherFile = otherConfiguration.getFolderName(ResourceFolderType.VALUES) + "/strings.xml";
+    String enTextBefore = getStringsFileText("values-en/strings.xml");
+    String otherTextBefore = getStringsFileText(otherFile);
+    assertThat(myTable.getValueAt(0, enColumn)).isEqualTo("Key 1 en");
+    assertThat(myTable.getValueAt(1, enColumn)).isEqualTo("Key 2 en");
+    assertThat(myTable.getValueAt(0, otherColumn)).isNotEqualTo("");
+    assertThat(myTable.getValueAt(1, otherColumn)).isNotEqualTo("");
+
+    // Select rows 0..1 (key1, key2) and the "en" column and the column to its right, with the lead cell at the bottom right:
+    selectRange(0, enColumn, 1, otherColumn);
+    myPanel.deleteStrings();
+
+    for (int row = 0; row <= 1; row++) {
+      waitForTableValue(row, enColumn, "");
+      waitForTableValue(row, otherColumn, "");
+    }
+    assertThat(getStringsFileText("values-en/strings.xml")).doesNotContain("Key 1 en");
+    assertThat(getStringsFileText("values-en/strings.xml")).doesNotContain("Key 2 en");
+    assertThat(getStringsFileText("values-en/strings.xml")).contains("Key 3 en");
+    assertThat(getStringsFileText(otherFile)).doesNotContain("name=\"key1\"");
+    assertThat(getStringsFileText(otherFile)).doesNotContain("name=\"key2\"");
+
+    // A single undo of "Delete Strings" restores all values:
+    assertThat(undoManager.getUndoActionNameAndDescription(null).first).contains("Delete Strings");
+    undoManager.undo(null);
+    assertThat(undoManager.isUndoAvailable(null)).isFalse();
+    assertThat(getStringsFileText("values-en/strings.xml")).isEqualTo(enTextBefore);
+    assertThat(getStringsFileText(otherFile)).isEqualTo(otherTextBefore);
+  }
+
+  private boolean hasTranslations(@NotNull StringResourceData data, int viewRow, @NotNull Locale... locales) {
+    StringResource resource = data.getStringResource(findKeyByName((String)myTable.getValueAt(viewRow, StringResourceTableModel.KEY_COLUMN)));
+    return Arrays.stream(locales).noneMatch(locale -> resource.getTranslationAsString(locale).isEmpty());
+  }
+
+  public void testDeleteStringsUsesModelIndicesWhenSortedAndColumnFiltered() throws Exception {
+    Locale en = Locale.create("en");
+    StringResourceTableModel model = myTable.getModel();
+    assertThat(model.getLocale(StringResourceTableModel.FIXED_COLUMN_COUNT)).isEqualTo(en);
+    Locale firstVisible = notNull(model.getLocale(StringResourceTableModel.FIXED_COLUMN_COUNT + 1));
+    Locale secondVisible = notNull(model.getLocale(StringResourceTableModel.FIXED_COLUMN_COUNT + 2));
+
+    // Hide "en" so that view column indices differ from model column indices, and sort descending on the default value so that view row
+    // indices differ from model row indices:
+    myTable.setColumnFilter(new StringResourceTableColumnFilter() {
+      @Override
+      public boolean include(@NotNull Locale locale) {
+        return !en.equals(locale);
+      }
+
+      @Override
+      public @NotNull String getDescription() {
+        return "Exclude en";
+      }
+    });
+    myTable.getFrozenTable().getRowSorter().toggleSortOrder(StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+    myTable.getFrozenTable().getRowSorter().toggleSortOrder(StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+    StringResourceData dataBefore = notNull(myTable.getData());
+
+    // Find two adjacent view rows whose cells in both visible locales have values, so the checks below prove that the right cells were
+    // deleted:
+    int firstRow = -1;
+    for (int row = 0; row + 1 < myTable.getRowCount() && firstRow < 0; row++) {
+      if (hasTranslations(dataBefore, row, firstVisible, secondVisible) && hasTranslations(dataBefore, row + 1, firstVisible, secondVisible)) {
+        firstRow = row;
+      }
+    }
+    assertThat(firstRow).isAtLeast(0);
+    String firstKey = (String)myTable.getValueAt(firstRow, StringResourceTableModel.KEY_COLUMN);
+    String secondKey = (String)myTable.getValueAt(firstRow + 1, StringResourceTableModel.KEY_COLUMN);
+    String firstEnBefore = dataBefore.getStringResource(findKeyByName(firstKey)).getTranslationAsString(en);
+    String secondEnBefore = dataBefore.getStringResource(findKeyByName(secondKey)).getTranslationAsString(en);
+
+    // Delete the 2x2 range of the first two visible locale columns in those view rows:
+    int firstVisibleColumn = StringResourceTableModel.FIXED_COLUMN_COUNT;
+    selectRange(firstRow, firstVisibleColumn, firstRow + 1, firstVisibleColumn + 1);
+    myPanel.deleteStrings();
+    waitForRepositoryUpdates();
+
+    // The values of the selected keys and visible locales are deleted, and the hidden "en" values are kept:
+    StringResourceData data = notNull(myTable.getData());
+    for (String key : List.of(firstKey, secondKey)) {
+      StringResource resource = data.getStringResource(findKeyByName(key));
+      assertThat(resource.getTranslationAsString(firstVisible)).isEmpty();
+      assertThat(resource.getTranslationAsString(secondVisible)).isEmpty();
+    }
+    assertThat(data.getStringResource(findKeyByName(firstKey)).getTranslationAsString(en)).isEqualTo(firstEnBefore);
+    assertThat(data.getStringResource(findKeyByName(secondKey)).getTranslationAsString(en)).isEqualTo(secondEnBefore);
+  }
+
+  public void testDeleteStringsDeletesKeysWhenSelectionContainsKeyColumn() {
+    List<String> deletedKeys = new ArrayList<>();
+    myStringResourceWriter = new StringResourceWriterDelegate(StringResourceWriter.INSTANCE) {
+      @Override
+      public void safeDelete(@NotNull Project project,
+                             @NotNull Collection<? extends ResourceItem> items,
+                             @NotNull Runnable successCallback) {
+        items.forEach(item -> deletedKeys.add(item.getName()));
+      }
+    };
+
+    // The lead cell is in the default value column, but the selection starts at the key column:
+    selectRange(0, StringResourceTableModel.KEY_COLUMN, 1, StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+    assertThat(myTable.getSelectedModelColumnIndex()).isEqualTo(StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+    myPanel.deleteStrings();
+
+    assertThat(deletedKeys).containsAllOf("key1", "key2");
+    assertThat(deletedKeys).containsNoneOf("key3", "key4");
+    assertThat(getStringsFileText("values/strings.xml")).contains("Key 1 default");
+  }
+
+  public void testDeleteActionTextAndVisibilityForSelection() {
+    DeleteStringAction action = new DeleteStringAction(myPanel);
+    JMenuItem item = new JMenuItem();
+    int frColumn = findLocaleColumn("fr");
+    assertThat(myTable.getValueAt(0, frColumn)).isEqualTo("");
+    assertThat(myTable.getValueAt(1, frColumn)).isEqualTo("Key 2 fr");
+
+    // A single cell without a value:
+    myTable.selectCellAt(0, frColumn);
+    action.update(item, 0, frColumn);
+    assertThat(item.isVisible()).isFalse();
+
+    // A selection where only a cell other than the lead cell has a value:
+    selectRange(1, frColumn, 0, frColumn);
+    assertThat(myTable.getSelectedModelRowIndex()).isEqualTo(0);
+    action.update(item, 0, frColumn);
+    assertThat(item.isVisible()).isTrue();
+    assertThat(item.getText()).isEqualTo("Delete String(s)");
+
+    // A selection of several columns without any value (key1 has no "fr" and no "hi" value):
+    int hiColumn = findLocaleColumn("hi");
+    assertThat(hiColumn).isEqualTo(frColumn + 1);
+    selectRange(0, frColumn, 0, hiColumn);
+    action.update(item, 0, frColumn);
+    assertThat(item.isVisible()).isFalse();
+
+    // A selection containing a key column, even if the lead cell is a string value:
+    selectRange(0, StringResourceTableModel.UNTRANSLATABLE_COLUMN, 1, frColumn);
+    action.update(item, 1, frColumn);
+    assertThat(item.isVisible()).isTrue();
+    assertThat(item.getText()).isEqualTo("Delete Key(s)");
+
+    // Nothing selected: the cell under the mouse is selected.
+    myTable.clearSelection();
+    action.update(item, 1, frColumn);
+    assertThat(myTable.getSelectedModelCells()).containsExactly(new FrozenColumnTable.ModelCell(1, frColumn));
+    assertThat(item.isVisible()).isTrue();
+    assertThat(item.getText()).isEqualTo("Delete String(s)");
+
+    // Key column selected with no row, right-clicking empty space: hidden.
+    myTable.clearSelection();
+    myTable.gotoColumn(StringResourceTableModel.KEY_COLUMN, false);
+    action.update(item, -1, -1);
+    assertThat(item.isVisible()).isFalse();
+  }
+
+  public void testRemoveLocalesOfSelectedColumns() {
+    List<Locale> removedLocales = new ArrayList<>();
+    myStringResourceWriter = new StringResourceWriterDelegate(StringResourceWriter.INSTANCE) {
+      @Override
+      public void removeLocale(@NotNull Locale locale, @NotNull AndroidFacet facet, @NotNull Object requestor) {
+        removedLocales.add(locale);
+      }
+    };
+    RemoveLocaleMouseListener listener = new RemoveLocaleMouseListener(myPanel, () -> myStringResourceWriter);
+    StringResourceTableModel model = myTable.getModel();
+    int enColumn = findLocaleColumn("en");
+    int frColumn = findLocaleColumn("fr");
+    assertThat(frColumn).isGreaterThan(enColumn + 2);
+    TestDialogManager.setTestDialog(TestDialog.OK, getTestRootDisposable());
+
+    // Not a locale column:
+    assertThat(listener.createRemoveLocalesMenuItem(StringResourceTableModel.DEFAULT_VALUE_COLUMN)).isNull();
+
+    // Without a selection:
+    JMenuItem item = notNull(listener.createRemoveLocalesMenuItem(frColumn));
+    assertThat(item.getText()).isEqualTo("Remove Locale");
+    item.doClick();
+    assertThat(removedLocales).containsExactly(model.getLocale(frColumn));
+    removedLocales.clear();
+
+    // Several selected locale columns, and the header of one of them (confirmed in the dialog):
+    selectRange(0, enColumn, 1, enColumn + 2);
+    item = notNull(listener.createRemoveLocalesMenuItem(enColumn + 1));
+    assertThat(item.getText()).isEqualTo("Remove 3 Locales");
+    item.doClick();
+    assertThat(removedLocales)
+      .containsExactly(model.getLocale(enColumn), model.getLocale(enColumn + 1), model.getLocale(enColumn + 2))
+      .inOrder();
+    removedLocales.clear();
+
+    // Declining the confirmation removes nothing:
+    TestDialogManager.setTestDialog(TestDialog.NO, getTestRootDisposable());
+    selectRange(0, enColumn, 1, enColumn + 2);
+    notNull(listener.createRemoveLocalesMenuItem(enColumn + 1)).doClick();
+    assertThat(removedLocales).isEmpty();
+    TestDialogManager.setTestDialog(TestDialog.OK, getTestRootDisposable());
+
+    // The header of a locale column outside of the selection:
+    selectRange(0, enColumn, 1, enColumn + 2);
+    item = notNull(listener.createRemoveLocalesMenuItem(frColumn));
+    assertThat(item.getText()).isEqualTo("Remove Locale");
+    item.doClick();
+    assertThat(removedLocales).containsExactly(model.getLocale(frColumn));
+    removedLocales.clear();
+
+    // Only one locale column among the selected columns:
+    selectRange(0, StringResourceTableModel.KEY_COLUMN, 0, enColumn);
+    item = notNull(listener.createRemoveLocalesMenuItem(enColumn));
+    assertThat(item.getText()).isEqualTo("Remove Locale");
+    item.doClick();
+    assertThat(removedLocales).containsExactly(model.getLocale(enColumn));
+  }
+
+  public void testRemoveLocalesUndoesMultipleLocalesInOneStep() {
+    UndoManager undoManager = UndoManager.getInstance(getProject());
+    RemoveLocaleMouseListener listener = new RemoveLocaleMouseListener(myPanel, () -> myStringResourceWriter);
+    int enColumn = findLocaleColumn("en");
+    int nextColumn = enColumn + 1;
+    Locale nextLocale = notNull(myTable.getModel().getLocale(nextColumn));
+    FolderConfiguration nextConfig = new FolderConfiguration();
+    nextConfig.setLocaleQualifier(nextLocale.qualifier);
+    String nextFolder = nextConfig.getFolderName(ResourceFolderType.VALUES);
+    VirtualFile resDir = myRepository.getResourceDirs().iterator().next();
+    assertThat(resDir.findChild("values-en")).isNotNull();
+    assertThat(resDir.findChild(nextFolder)).isNotNull();
+    // Confirms the removal, and the undo of the deleted folders:
+    TestDialogManager.setTestDialog(TestDialog.OK, getTestRootDisposable());
+
+    selectRange(0, enColumn, 0, nextColumn);
+    JMenuItem item = notNull(listener.createRemoveLocalesMenuItem(enColumn));
+    assertThat(item.getText()).isEqualTo("Remove 2 Locales");
+    item.doClick();
+
+    assertThat(resDir.findChild("values-en")).isNull();
+    assertThat(resDir.findChild(nextFolder)).isNull();
+    assertThat(undoManager.isUndoAvailable(null)).isTrue();
+    assertThat(undoManager.getUndoActionNameAndDescription(null).first).contains("Remove 2 Locales");
+
+    undoManager.undo(null);
+    assertThat(undoManager.isUndoAvailable(null)).isFalse();
+    assertThat(resDir.findChild("values-en")).isNotNull();
+    assertThat(resDir.findChild(nextFolder)).isNotNull();
+  }
+
+  public void testRemoveOneLocaleUndoesInOneStepNamedAfterLocale() {
+    UndoManager undoManager = UndoManager.getInstance(getProject());
+    RemoveLocaleMouseListener listener = new RemoveLocaleMouseListener(myPanel, () -> myStringResourceWriter);
+    int frColumn = findLocaleColumn("fr");
+    Locale fr = notNull(myTable.getModel().getLocale(frColumn));
+    VirtualFile resDir = myRepository.getResourceDirs().iterator().next();
+    assertThat(resDir.findChild("values-fr")).isNotNull();
+    // No confirmation for removing one locale:
+    AtomicInteger dialogs = new AtomicInteger();
+    TestDialogManager.setTestDialog(message -> {
+      dialogs.incrementAndGet();
+      return Messages.NO;
+    }, getTestRootDisposable());
+
+    myTable.clearSelection();
+    JMenuItem item = notNull(listener.createRemoveLocalesMenuItem(frColumn));
+    assertThat(item.getText()).isEqualTo("Remove Locale");
+    item.doClick();
+    assertThat(dialogs.get()).isEqualTo(0);
+    // Confirms the undo of the deleted folder:
+    TestDialogManager.setTestDialog(TestDialog.OK, getTestRootDisposable());
+
+    assertThat(resDir.findChild("values-fr")).isNull();
+    assertThat(undoManager.getUndoActionNameAndDescription(null).first).contains("Remove " + fr + " Locale");
+    undoManager.undo(null);
+    assertThat(undoManager.isUndoAvailable(null)).isFalse();
+    assertThat(resDir.findChild("values-fr")).isNotNull();
+  }
+
+  public void testGoToDeclarationUsesLeadCell() {
+    GoToDeclarationAction action = new GoToDeclarationAction(getProject());
+    JMenuItem item = new JMenuItem();
+    StringResourceTableModel model = myTable.getModel();
+    int enColumn = findLocaleColumn("en");
+    int frColumn = findLocaleColumn("fr");
+
+    // A multi-cell selection with the lead cell at key2 in the column to the right of "en", right-clicked at key1 in "en":
+    selectRange(0, enColumn, 1, enColumn + 1);
+    action.update(item, myTable, 0, enColumn);
+    assertThat(item.isVisible()).isTrue();
+    ResourceItem leadItem = model.getStringResourceAt(1).getTranslationAsResourceItem(notNull(model.getLocale(enColumn + 1)));
+    assertThat(leadItem).isNotNull();
+    assertThat(action.getItem()).isSameAs(leadItem);
+
+    // The lead cell has no value (key1 has no "fr" value), even though the right-clicked cell has one:
+    selectRange(1, frColumn, 0, frColumn);
+    action.update(item, myTable, 1, frColumn);
+    assertThat(item.isVisible()).isFalse();
+    assertThat(action.getItem()).isNull();
+
+    // Nothing selected: the cell under the mouse is selected.
+    myTable.clearSelection();
+    action.update(item, myTable, 2, StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+    assertThat(myTable.getSelectedModelRowIndex()).isEqualTo(2);
+    assertThat(item.isVisible()).isTrue();
+    assertThat(action.getItem()).isSameAs(model.getStringResourceAt(2).getDefaultValueAsResourceItem());
+    assertThat(notNull(action.getItem()).getName()).isEqualTo("key3");
+  }
+
+  /** Selects the view rows and columns from the anchor cell to the lead cell, like a shift-click does. */
+  private void selectRange(int anchorRow, int anchorColumn, int leadRow, int leadColumn) {
+    myTable.selectCellAt(anchorRow, anchorColumn);
+    myTable.setRowSelectionInterval(anchorRow, leadRow);
+    myTable.gotoColumn(leadColumn, true);
   }
 
   public void testPasteMakesFileChosenAfterEarlierDeleteWritable() throws Exception {

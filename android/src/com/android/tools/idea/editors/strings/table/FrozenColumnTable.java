@@ -35,6 +35,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.function.IntUnaryOperator;
+import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import javax.swing.Action;
 import javax.swing.ActionMap;
@@ -795,15 +796,30 @@ public class FrozenColumnTable<M extends TableModel> {
    */
   @NotNull
   public final List<ModelCell> getSelectedModelCells() {
-    int[] rows = getSelectedModelRows();
+    int selectedColumns = myFrozenTable.getSelectedColumnCount() + myScrollableTable.getSelectedColumnCount();
+    List<ModelCell> cells = new ArrayList<>(getSelectedRowCount() * selectedColumns);
+    anySelectedModelCell(cell -> {
+      cells.add(cell);
+      return false;
+    });
+    return cells;
+  }
+
+  /**
+   * Returns whether {@code predicate} matches any selected cell, testing them row by row in view order (the same cells and order as
+   * {@link #getSelectedModelCells}, which uses this). Stops at the first match without building the list of cells, so it is cheaper than
+   * getSelectedModelCells for e.g. {@code AnAction.update}.
+   */
+  public final boolean anySelectedModelCell(@NotNull Predicate<ModelCell> predicate) {
     int[] columns = getSelectedModelColumns();
-    List<ModelCell> cells = new ArrayList<>(rows.length * columns.length);
-    for (int row : rows) {
+    for (int row : getSelectedModelRows()) {
       for (int column : columns) {
-        cells.add(new ModelCell(row, column));
+        if (predicate.test(new ModelCell(row, column))) {
+          return true;
+        }
       }
     }
-    return cells;
+    return false;
   }
 
   /** A cell of the table model. */

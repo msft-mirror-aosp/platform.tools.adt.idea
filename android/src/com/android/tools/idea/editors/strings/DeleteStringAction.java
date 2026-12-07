@@ -17,9 +17,11 @@ package com.android.tools.idea.editors.strings;
 
 import com.android.ide.common.resources.Locale;
 import com.android.ide.common.resources.ResourceItem;
+import com.android.tools.idea.editors.strings.table.FrozenColumnTable;
 import com.android.tools.idea.editors.strings.table.FrozenColumnTableEvent;
 import com.android.tools.idea.editors.strings.table.StringResourceTable;
 import com.android.tools.idea.editors.strings.table.StringResourceTableModel;
+import com.google.common.annotations.VisibleForTesting;
 import java.awt.event.ActionEvent;
 import javax.swing.AbstractAction;
 import javax.swing.JMenuItem;
@@ -36,38 +38,51 @@ public class DeleteStringAction extends AbstractAction {
   }
 
   public void update(@NotNull JMenuItem delete, @NotNull FrozenColumnTableEvent event) {
+    update(delete, event.getViewRowIndex(), event.getViewColumnIndex());
+  }
+
+  /**
+   * Updates the {@code delete} menu item for the whole selection: "Delete Key(s)" if a key column is selected, or else "Delete String(s)"
+   * if any selected cell has a value. If nothing is selected, the cell at {@code viewRow} and {@code viewColumn} (under the mouse) is
+   * selected first.
+   */
+  @VisibleForTesting
+  void update(@NotNull JMenuItem delete, int viewRow, int viewColumn) {
     StringResourceTable table = myPanel.getTable();
-    int modelRow = table.getSelectedModelRowIndex();
-    int modelColumn = table.getSelectedModelColumnIndex();
-    int viewRow = event.getViewRowIndex();
-    int viewColumn = event.getViewColumnIndex();
 
     // nothing is selected, select cell under mouse
-    if ((modelRow == -1 || modelColumn == -1) && viewRow >= 0 && viewColumn >= 0) {
+    if (!table.hasSelectedCell() && viewRow >= 0 && viewColumn >= 0) {
       table.selectCellAt(viewRow, viewColumn);
-      modelRow = table.getSelectedModelRowIndex();
-      modelColumn = table.getSelectedModelColumnIndex();
     }
 
-    if (!StringResourceTableModel.isStringValueColumn(modelColumn)) {
+    if (!table.hasSelectedCell()) {
+      delete.setVisible(false);
+      return;
+    }
+
+    if (StringResourceViewPanel.isKeyColumnSelected(table)) {
       delete.setText("Delete Key(s)");
       delete.setVisible(true);
       return;
     }
 
     StringResourceTableModel model = table.getModel();
-    Locale locale = model.getLocale(modelColumn);
-    StringResource resource = model.getStringResourceAt(modelRow);
-
-    ResourceItem item =
-      locale == null ? resource.getDefaultValueAsResourceItem() : resource.getTranslationAsResourceItem(locale);
-    if (item != null) {
+    if (table.anySelectedModelCell(cell -> hasValue(model, cell))) {
       delete.setText("Delete String(s)");
       delete.setVisible(true);
       return;
     }
 
     delete.setVisible(false);
+  }
+
+  private static boolean hasValue(@NotNull StringResourceTableModel model, @NotNull FrozenColumnTable.ModelCell cell) {
+    Locale locale = model.getLocale(cell.column());
+    StringResource resource = model.getStringResourceAt(cell.row());
+
+    ResourceItem item =
+      locale == null ? resource.getDefaultValueAsResourceItem() : resource.getTranslationAsResourceItem(locale);
+    return item != null;
   }
 
   @Override
