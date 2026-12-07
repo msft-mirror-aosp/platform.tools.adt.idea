@@ -401,7 +401,7 @@ class PerfettoHeapDumpDetectorTest {
     const val PID = 1234
 
     /** A Java heap dump of ProfilerTester recorded by Perfetto. */
-    const val HEAP_DUMP_TRACE = "tools/base/profiler/native/trace_processor_daemon/testdata/profilertester.perfetto-java-heap-dump"
+    const val HEAP_DUMP_TRACE = "tools/adt/idea/profilers/testData/hprofs/profilertester.perfetto-java-heap-dump"
 
     /** A System Trace recorded by Perfetto. */
     const val SYSTEM_TRACE = "tools/adt/idea/profilers/testData/cputraces/perfetto.trace"

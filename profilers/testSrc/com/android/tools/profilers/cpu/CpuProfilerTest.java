@@ -61,11 +61,11 @@ public final class CpuProfilerTest {
 
   /** A Java heap dump of ProfilerTester recorded by Perfetto. */
   private static final String HEAP_DUMP_TRACE =
-    "tools/base/profiler/native/trace_processor_daemon/testdata/profilertester.perfetto-java-heap-dump";
+    "tools/adt/idea/profilers/testData/hprofs/profilertester.perfetto-java-heap-dump";
 
   /** A real `traceconv bundle` TAR archive holding a Perfetto Java heap dump and `deobfuscation.pb`, gzipped. */
   private static final String DEOBFUSCATED_HEAP_DUMP_TRACE =
-    "tools/base/profiler/native/trace_processor_daemon/testdata/deobfuscated.perfetto-java-heap-dump.gz";
+    "tools/adt/idea/profilers/testData/hprofs/deobfuscated.perfetto-java-heap-dump.gz";
 
   private final FakeTimer myTimer = new FakeTimer();
   private final FakeTransportService myTransportService = new FakeTransportService(myTimer);
