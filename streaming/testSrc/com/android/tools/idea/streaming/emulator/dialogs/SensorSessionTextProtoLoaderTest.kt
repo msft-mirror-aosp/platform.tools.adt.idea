@@ -38,7 +38,6 @@ import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.Ses
 import com.google.android.apps.automotive.sensing.sensorreplay.SensorType
 import com.google.common.truth.Truth.assertThat
 import com.intellij.ide.util.PropertiesComponent
-import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.testFramework.EdtRule
@@ -50,7 +49,6 @@ import com.intellij.ui.table.TableView
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import javax.swing.JButton
-import javax.swing.JComponent
 import javax.swing.JSlider
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
@@ -381,14 +379,8 @@ class SensorSessionTextProtoLoaderTest {
     waitForCondition(5.seconds) { savedTable.rowCount == 2 }
 
     // Removing the disk-backed textproto session deletes its temporary backing file.
-    val toolbar = ui.getComponent<ActionToolbar>()
     savedTable.selectionModel.setSelectionInterval(0, 0)
-    waitForCondition(5.seconds) {
-      toolbar.updateActionsAsync()
-      toolbar.actions.any { it.templatePresentation.text == "Remove" }
-    }
-    val removeButton = ui.getComponent<JComponent> { it.accessibleContext?.accessibleName == "Remove" }
-    ui.clickOn(removeButton)
+    clickRemoveButton(ui)
     waitForCondition(5.seconds) { savedTable.rowCount == 1 && !Files.exists(backingTempFile) }
 
     dialog.close(DialogWrapper.CLOSE_EXIT_CODE)

@@ -41,7 +41,6 @@ import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.Ses
 import com.google.common.truth.Truth.assertThat
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
-import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.util.Disposer
@@ -58,7 +57,6 @@ import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.swing.JButton
-import javax.swing.JComponent
 import javax.swing.JSlider
 import kotlin.io.path.writeBytes
 import kotlin.math.abs
@@ -661,14 +659,8 @@ class SensorSessionPlaybackTest {
     }
 
     // Removing the session deletes its disk-backed temporary file.
-    val toolbar = ui.getComponent<ActionToolbar>()
     savedTable.selectionModel.setSelectionInterval(0, 0)
-    waitForCondition(5.seconds) {
-      toolbar.updateActionsAsync()
-      toolbar.actions.any { it.templatePresentation.text == "Remove" }
-    }
-    val removeButton = ui.getComponent<JComponent> { it.accessibleContext?.accessibleName == "Remove" }
-    ui.clickOn(removeButton)
+    clickRemoveButton(ui)
     waitForCondition(5.seconds) { savedTable.rowCount == 0 && !Files.exists(backingTempFile) }
 
     // Import a second disk-backed file and verify EmulatorController disposal also cleans up the temporary file.
