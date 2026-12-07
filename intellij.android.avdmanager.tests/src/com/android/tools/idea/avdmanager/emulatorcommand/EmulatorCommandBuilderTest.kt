@@ -56,6 +56,7 @@ class EmulatorCommandBuilderTest {
   @After
   fun tearDown() {
     StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.clearOverride()
+    StudioFlags.EMULATOR_PREVIEW_ENABLED.clearOverride()
     StudioFlags.AVD_COMMAND_LINE_OPTIONS_ENABLED.clearOverride()
     try {
       fileSystem.close()
@@ -144,20 +145,7 @@ class EmulatorCommandBuilderTest {
   @Test
   fun buildLaunchInToolWindow() {
     StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.override(true)
-    val builder = EmulatorCommandBuilder(myEmulator, avd)
-    builder.launchInToolWindow = true
-
-    val command = builder.build()
-
-    assertEquals(
-      "/home/user/Android/Sdk/emulator/emulator -avd Pixel_4_API_30 -no-window -grpc-use-token -idle-grpc-timeout 300",
-      command.commandLineString,
-    )
-  }
-
-  @Test
-  fun buildLaunchInToolWindowWithExternalExtendedControls() {
-    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.override(false)
+    StudioFlags.EMULATOR_PREVIEW_ENABLED.override(true)
     val builder = EmulatorCommandBuilder(myEmulator, avd)
     builder.launchInToolWindow = true
 

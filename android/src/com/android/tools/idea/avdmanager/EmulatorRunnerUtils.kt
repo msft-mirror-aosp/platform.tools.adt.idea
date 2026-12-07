@@ -19,7 +19,7 @@ package com.android.tools.idea.avdmanager
 
 /** Checks if the given list of strings matches parameters of embedded emulator. */
 fun isCommandOfEmbeddedEmulator(parameters: List<String>): Boolean =
-  parameters.containsSequence("-no-window", "-grpc-use-token") || parameters.contains("-qt-hide-window")
+  parameters.containsSequence("-tag", "Studio") || parameters.contains("-qt-hide-window")
 
 private fun List<String>.containsSequence(vararg elements: String): Boolean {
   outer@ for (i in 0..size - elements.size) {

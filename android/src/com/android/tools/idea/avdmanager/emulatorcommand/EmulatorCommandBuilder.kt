@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.avdmanager.emulatorcommand
 
+import com.android.repository.Revision
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.sdklib.internal.avd.BootMode
 import com.android.sdklib.internal.avd.ConfigKey
@@ -40,6 +41,7 @@ class EmulatorCommandBuilder(emulator: Path, val avd: AvdInfo) {
   var studioParams: Path? = null
   var launchInToolWindow = false
   var bootMode: BootMode = QuickBoot
+  var emulatorVersion: Revision? = null
   val studioEmuParams = mutableListOf<String>()
 
   fun build(): GeneralCommandLine {
@@ -62,7 +64,7 @@ class EmulatorCommandBuilder(emulator: Path, val avd: AvdInfo) {
     command.addParameters("-avd", avd.name)
 
     if (launchInToolWindow) {
-      command.addParameter(if (StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) "-no-window" else "-qt-hide-window")
+      command.addParameter("-qt-hide-window")
       command.addParameter("-grpc-use-token")
       command.addParameters("-idle-grpc-timeout", "300")
     }

@@ -71,7 +71,7 @@ class EmulatorProcessHandler(process: Process, commandLine: String, private val 
   private val verboseMessagePattern = Regex("""^$TIMESTAMP $THREAD\s+$NOTIFY_USER$SEVERITY\s+$LOCATION\s+\| $MESSAGE""")
 
   private val runType =
-    if (commandLine.contains(" -no-window -grpc-use-token ") || commandLine.contains(" -qt-hide-window ")) {
+    if (commandLine.contains(" -tag Studio ") || commandLine.contains(" -qt-hide-window ")) {
       RunType.EMBEDDED
     } else {
       RunType.STANDALONE

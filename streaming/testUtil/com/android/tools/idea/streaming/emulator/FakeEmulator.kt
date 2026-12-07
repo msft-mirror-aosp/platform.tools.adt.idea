@@ -479,8 +479,9 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       if (standalone) {
         ""
       } else {
-        val windowFlag = if (StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) "-no-window" else "-qt-hide-window"
-        """ "$windowFlag" "-grpc-use-token" "-idle-grpc-timeout" "300""""
+        val windowFlags =
+          if (StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) """"-tag" "Studio"""" else """"-qt-hide-window""""
+        """ $windowFlags "-grpc-use-token" "-idle-grpc-timeout" "300""""
       }
     val id = avdFolder.fileName.toString().removeSuffix(".avd")
 
