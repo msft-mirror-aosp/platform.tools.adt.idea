@@ -102,9 +102,14 @@ import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProvisionerPlugin
 import com.android.sdklib.deviceprovisioner.PairedGlassesInfo
 import com.android.sdklib.deviceprovisioner.RunningAvd.RunType
+import com.android.sdklib.devices.DeviceManager
+import com.android.sdklib.devices.DeviceManager.DeviceCategory
+import com.android.sdklib.devices.DeviceResourceTable
 import com.android.sdklib.internal.avd.BootMode
 import com.android.sdklib.internal.avd.BootSnapshot
 import com.android.sdklib.internal.avd.ColdBoot
+import com.android.sdklib.internal.avd.ConfigKey
+import com.android.sdklib.internal.avd.HardwareProperties
 import com.android.sdklib.internal.avd.QuickBoot
 import com.android.sdklib.repository.targets.SystemImageManager
 import com.android.sdklib.util.ProcessHandleProvider
@@ -142,6 +147,7 @@ import com.android.tools.idea.streaming.core.interpolate
 import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.PostureDescriptor
 import com.android.tools.idea.streaming.emulator.actions.isVideo
 import com.android.utils.FileUtils.copyDirectory
+import com.android.utils.NullLogger
 import com.google.common.base.Predicates.alwaysTrue
 import com.google.common.util.concurrent.SettableFuture
 import com.intellij.concurrency.ConcurrentCollectionFactory
@@ -3567,13 +3573,48 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       Files.createFile(systemImageFolder.resolve(SystemImageManager.SYS_IMG_NAME))
     }
 
+    private val deviceManager: DeviceManager by lazy {
+      val log = NullLogger.getLogger()
+      DeviceManager(
+        mapOf(
+          DeviceCategory.VENDOR to DeviceResourceTable(log, { true }, DeviceManager.VENDOR_DEVICE_RESOURCES),
+          DeviceCategory.DEFAULT to DeviceResourceTable(log, { true }, listOf("devices")),
+        )
+      )
+    }
+
     @JvmStatic
     private fun createAvd(avdId: String, avdFolder: Path, configIni: String, hardwareIni: String): Path {
       avdFolder.createDirectories()
-      Files.writeString(avdFolder.resolve("config.ini"), configIni)
+      Files.writeString(avdFolder.resolve("config.ini"), addDeviceHash(configIni))
       Files.writeString(avdFolder.resolve("hardware-qemu.ini"), hardwareIni)
       Files.writeString(avdFolder.parent.resolve("$avdId.ini"), "path=$avdFolder")
       return avdFolder
+    }
+
+    /**
+     * Adds [ConfigKey.DEVICE_HASH_V2] matching the built-in device profile if not already present so that background `AvdManager` scans do
+     * not rewrite `config.ini` in place via `updateDeviceChanged`.
+     */
+    private fun addDeviceHash(configIni: String): String {
+      var deviceName: String? = null
+      var deviceManufacturer: String? = null
+      for (line in configIni.lineSequence()) {
+        val separator = line.indexOf('=')
+        if (separator < 0) continue
+        val key = line.substring(0, separator).trim()
+        val value = line.substring(separator + 1).trim()
+        when (key) {
+          ConfigKey.DEVICE_HASH_V2 -> return configIni
+          ConfigKey.DEVICE_NAME -> deviceName = value
+          ConfigKey.DEVICE_MANUFACTURER -> deviceManufacturer = value
+        }
+      }
+      if (deviceName == null || deviceManufacturer == null) return configIni
+      val device = deviceManager.getDevice(deviceName, deviceManufacturer) ?: return configIni
+      val hash = HardwareProperties.getHardwareProperties(device)[ConfigKey.DEVICE_HASH_V2] ?: return configIni
+      val separator = if (configIni.endsWith('\n')) "" else "\n"
+      return "$configIni$separator${ConfigKey.DEVICE_HASH_V2}=$hash\n"
     }
 
     @JvmStatic fun getSkinFolder(skinName: String): Path = getDeviceArtFolder().resolve(skinName)
