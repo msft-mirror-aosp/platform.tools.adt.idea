@@ -116,7 +116,7 @@ class HprofSessionArtifactTest {
     // A heap graph is listed as a Heap Dump that exports in its own format. A Native Allocations recording is not a Heap Dump.
     val artifacts = HprofSessionArtifact.getSessionArtifacts(myProfilers, session, Common.SessionMetaData.getDefaultInstance())
     assertThat(artifacts.map { it as HprofSessionArtifact }.map { it.artifactProto to it.exportExtension })
-      .containsExactly(HeapDumpInfo.newBuilder().setStartTime(10).setEndTime(20).build() to "perfetto-java-heap-dump")
+      .containsExactly(HeapDumpInfo.newBuilder().setStartTime(10).setEndTime(20).build() to "perfetto")
   }
 
   private fun artifactOfSessionNamed(sessionName: String) =

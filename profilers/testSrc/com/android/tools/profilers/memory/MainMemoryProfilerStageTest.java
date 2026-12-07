@@ -1044,7 +1044,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
     File rawFile = TransportServiceUtils.createTempFile("dummy", "trace", ByteString.copyFromUtf8("dummy heap graph content"));
     myFilesToCleanUp.add(rawFile);
     myTransportService.addFile(Long.toString(startTimeNs), rawFile.getAbsolutePath());
-    File captureFile = getRecordingFile(myProfilers, ProfilerTaskType.HEAP_DUMP, startTimeNs, "perfetto-java-heap-dump");
+    File captureFile = getRecordingFile(myProfilers, ProfilerTaskType.HEAP_DUMP, startTimeNs, "perfetto");
     String captureFileName = captureFile.getName();
     myFilesToCleanUp.add(captureFile.getParentFile());
 
@@ -1061,7 +1061,7 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
 
     assertThat(heapDumpFinishedCount[0]).isEqualTo(1);
     assertThat(myIdeProfilerServices.getOpenedFile().getName()).isEqualTo(captureFileName);
-    assertThat(myIdeProfilerServices.getOpenedFile().getName()).matches("heap-dump-\\d{8}T\\d{6}\\.perfetto-java-heap-dump");
+    assertThat(myIdeProfilerServices.getOpenedFile().getName()).matches("heap-dump-\\d{8}T\\d{6}\\.perfetto");
     assertThat(myIdeProfilerServices.getClosedTaskTab()).isEqualTo(ProfilerTaskType.HEAP_DUMP);
   }
 

@@ -83,6 +83,14 @@ class PerfettoHeapDumpDetectorTest {
   }
 
   @Test
+  fun `legacy extension matches heap dump without reading content`() {
+    val legacy = temporaryFolder.newFile("legacy.perfetto-java-heap-dump")
+
+    assertThat(ProfilerCaptureFileUtils.hasGenericPerfettoExtension(legacy)).isFalse()
+    assertThat(ProfilerCaptureFileUtils.getFileTaskType(legacy)).isEqualTo(ProfilerTaskType.HEAP_DUMP)
+  }
+
+  @Test
   fun `trace with two heap dumps`() {
     val trace = writeTrace(listOf("android.java_hprof"), heapGraphPackets = listOf(PID to 100L, PID to 100L, PID to 200L))
 

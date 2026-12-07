@@ -40,6 +40,7 @@ import com.android.tools.profilers.ImportedSessionUtils.makeEndedEvent
 import com.android.tools.profilers.ImportedSessionUtils.makeStartedEvent
 import com.android.tools.profilers.ProfilerAspect
 import com.android.tools.profilers.ProfilerClient
+import com.android.tools.profilers.ProfilerFormat
 import com.android.tools.profilers.StudioProfiler
 import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.SupportLevel
@@ -71,7 +72,7 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
       this.profilers.addDependency(myAspectObserver).onChange(ProfilerAspect.AGENT, ::agentStatusChanged)
       sessionsManager.registerImportHandler("hprof") { importHeapDump(profilers, it) }
       sessionsManager.registerImportHandler("prof") { importHeapDump(profilers, it) }
-      sessionsManager.registerImportHandler("perfetto-java-heap-dump") { importHeapDump(profilers, it) }
+      sessionsManager.registerImportHandler(ProfilerFormat.PerfettoHeapDump.LEGACY_EXTENSION) { importHeapDump(profilers, it) }
       sessionsManager.registerImportHandler("alloc", Consumer(::importLegacyAllocations))
       sessionsManager.registerImportHandler("heapprofd", Consumer(::importHeapprofd))
       sessionsManager.registerImportHandler("asdb") { file -> ImportedSessionUtils.importAsdbTask(profilers, file) }

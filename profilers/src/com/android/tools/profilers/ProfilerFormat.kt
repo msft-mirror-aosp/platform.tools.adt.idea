@@ -67,20 +67,23 @@ sealed interface ProfilerFormat {
   }
 
   /**
-   * A Java heap dump in a Perfetto trace, which opens in the Heap Dump task: a `.perfetto-java-heap-dump` file by its extension alone, and
-   * a file with another Perfetto extension when it records only Java heap dumps and holds at most one. A System Trace that also took a heap
-   * dump stays a System Trace.
+   * A Java heap dump in a Perfetto trace, which opens in the Heap Dump task: a legacy `.perfetto-java-heap-dump` file by its extension
+   * alone, and a file with a Perfetto extension (including the default `.perfetto`) when it records only Java heap dumps and holds at most
+   * one. A System Trace that also took a heap dump stays a System Trace.
    */
   object PerfettoHeapDump : ProfilerFormat {
-    /** Extension a Perfetto heap dump is saved with. */
-    const val DEFAULT_EXTENSION = "perfetto-java-heap-dump"
+    /** Extension a Perfetto heap dump is saved and exported with by default. */
+    const val DEFAULT_EXTENSION = "perfetto"
 
-    override val extensions = listOf(DEFAULT_EXTENSION) + PERFETTO_EXTENSIONS
+    /** Legacy extension previously used for saved Perfetto heap dumps, still recognized by extension alone. */
+    const val LEGACY_EXTENSION = "perfetto-java-heap-dump"
+
+    override val extensions = PERFETTO_EXTENSIONS + LEGACY_EXTENSION
     override val taskType = ProfilerTaskType.HEAP_DUMP
 
     override fun matches(extension: String?, info: ProfilerFileInfo) =
       when (extension?.lowercase()) {
-        DEFAULT_EXTENSION -> true
+        LEGACY_EXTENSION -> true
         in PERFETTO_EXTENSIONS -> info.isHeapDumpTrace
         else -> false
       }
