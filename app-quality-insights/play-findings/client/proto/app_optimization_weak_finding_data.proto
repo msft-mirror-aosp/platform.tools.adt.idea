@@ -1,13 +1,13 @@
 syntax = "proto3";
 
-package google.play.androidpublisher.v3;
+package google.play.developer.findings.v2main;
 
 option java_multiple_files = true;
 option java_outer_classname = "AppOptimizationWeakFindingDataProto";
-option java_package = "com.google.play.androidpublisher.v3";
+option java_package = "com.google.play.developer.findings.v2main";
 
 // Contains data for App Optimization Weak findings (finding type
-// [Finding.Type.APP_OPTIMIZATION_WEAK][google.play.androidpublisher.v3.Finding.Type.APP_OPTIMIZATION_WEAK]).
+// [Finding.Type.APP_OPTIMIZATION_WEAK][google.play.developer.findings.{$api_version}.Finding.Type.APP_OPTIMIZATION_WEAK]).
 message AppOptimizationWeakFindingData {
   // Contains issue details for a specific optimization feature (optimization,
   // obfuscation, or shrinking).

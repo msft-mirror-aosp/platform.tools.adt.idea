@@ -1,13 +1,13 @@
 syntax = "proto3";
 
-package google.play.androidpublisher.v3;
+package google.play.developer.findings.v2main;
 
-option java_package = "com.google.play.androidpublisher.v3";
+option java_package = "com.google.play.developer.findings.v2main";
 option java_multiple_files = true;
 option java_outer_classname = "VitalsBadBehaviorFindingDataProto";
 
 // Data for Vitals Bad Behavior findings (finding type
-// [Finding.Type.VITALS_BAD_BEHAVIOR][google.play.androidpublisher.v3.Finding.Type.VITALS_BAD_BEHAVIOR]).
+// [Finding.Type.VITALS_BAD_BEHAVIOR][google.play.developer.findings.{$api_version}.Finding.Type.VITALS_BAD_BEHAVIOR]).
 message VitalsBadBehaviorFindingData {
   // The metric set as defined by the Play Developer Reporting API that contains
   // the metric with bad behavior, for example "vitals.crashrate".

@@ -25,7 +25,8 @@ package com.android.tools.idea.findings.model
  * @property description Detailed description or explanation for the finding.
  * @property affectedScopes Scopes within the app that this finding refers to.
  * @property context Optional diagnostic and UI attachments associated with the finding.
- * @property jsonPayload Serialized JSON representation of the parsed [com.google.play.androidpublisher.v3.Finding] proto for AI context.
+ * @property jsonPayload Serialized JSON representation of the parsed [com.google.play.developer.findings.v2main.Finding] proto for AI
+ *   context.
  */
 data class AppFinding(
   val name: String,

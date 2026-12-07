@@ -1,13 +1,13 @@
 syntax = "proto3";
 
-package google.play.androidpublisher.v3;
+package google.play.developer.findings.v2main;
 
-option java_package = "com.google.play.androidpublisher.v3";
 option java_multiple_files = true;
 option java_outer_classname = "LabCrashNoTelemetryFindingDataProto";
+option java_package = "com.google.play.developer.findings.v2main";
 
 // Data for Lab Run Crash (no telemetry) findings (finding type
-// [Finding.Type.LAB_CRASH_NO_TELEMETRY][google.play.androidpublisher.v3.Finding.Type.LAB_CRASH_NO_TELEMETRY]).
+// [Finding.Type.LAB_CRASH_NO_TELEMETRY][google.play.developer.findings.{$api_version}.Finding.Type.LAB_CRASH_NO_TELEMETRY]).
 //
 // Represents a new crash cluster (one or more occurrences of the same crash)
 // detected when testing a release in the Google Play device lab (pre-launch

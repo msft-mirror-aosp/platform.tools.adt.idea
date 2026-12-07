@@ -30,9 +30,9 @@ import com.google.gct.login2.fstLoginFeature
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonParser
 import com.google.play.androidpublisher.v3.ComputeFindingsResponse as ProtoComputeFindingsResponse
-import com.google.play.androidpublisher.v3.Finding as ProtoFinding
-import com.google.play.androidpublisher.v3.FindingData as ProtoFindingData
-import com.google.play.androidpublisher.v3.InAppLocation as ProtoInAppLocation
+import com.google.play.developer.findings.v2main.Finding as ProtoFinding
+import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
+import com.google.play.developer.findings.v2main.InAppLocation as ProtoInAppLocation
 import com.google.protobuf.util.JsonFormat
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.diagnostic.Logger
@@ -105,7 +105,7 @@ class StudioFindingsClient(private val playClient: PlayFindingsClient, parentDis
 
 /** Converts a Protobuf [ProtoFinding] to its domain [AppFinding] counterpart. */
 internal fun ProtoFinding.toDomain(): AppFinding {
-  val protoData = if (hasFindingData()) findingData else null
+  val protoData = if (hasDeprecatedFindingData()) deprecatedFindingData else null
   // TODO(b/517599039): Because the HTTP response is parsed into ProtoComputeFindingsResponse with
   //  ignoringUnknownFields(), re-serializing ProtoFinding here drops any new fields not yet in
   //  Studio's compiled proto. Revisit how to better support forward-compatibility for new API

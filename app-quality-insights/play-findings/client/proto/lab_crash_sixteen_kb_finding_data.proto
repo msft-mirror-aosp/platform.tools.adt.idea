@@ -1,13 +1,13 @@
 syntax = "proto3";
 
-package google.play.androidpublisher.v3;
+package google.play.developer.findings.v2main;
 
-option java_package = "com.google.play.androidpublisher.v3";
 option java_multiple_files = true;
 option java_outer_classname = "LabCrashSixteenKbFindingDataProto";
+option java_package = "com.google.play.developer.findings.v2main";
 
 // Data for 16 KB page-size Lab Run Crash findings (finding type
-// [Finding.Type.LAB_CRASH_SIXTEEN_KB][google.play.androidpublisher.v3.Finding.Type.LAB_CRASH_SIXTEEN_KB]).
+// [Finding.Type.LAB_CRASH_SIXTEEN_KB][google.play.developer.findings.{$api_version}.Finding.Type.LAB_CRASH_SIXTEEN_KB]).
 //
 // Represents a crash cluster (one or more occurrences of the same crash)
 // detected on a 16 KB page-size compatible device when testing a release in the

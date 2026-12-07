@@ -22,20 +22,20 @@ import com.android.tools.idea.findings.model.FindingContext
 import com.android.tools.idea.findings.model.FindingSeverity
 import com.android.tools.idea.insights.LoadingState
 import com.google.common.truth.Truth.assertThat
-import com.google.play.androidpublisher.v3.AppOptimizationBadBehaviorFindingData
-import com.google.play.androidpublisher.v3.AppOptimizationWeakFindingData
-import com.google.play.androidpublisher.v3.ChecksState
 import com.google.play.androidpublisher.v3.ComputeFindingsResponse
-import com.google.play.androidpublisher.v3.DrmAppCompatFindingData
-import com.google.play.androidpublisher.v3.EdgeToEdgeCompatFindingData
-import com.google.play.androidpublisher.v3.Finding as ProtoFinding
-import com.google.play.androidpublisher.v3.FindingData as ProtoFindingData
-import com.google.play.androidpublisher.v3.InAppLocation as ProtoInAppLocation
-import com.google.play.androidpublisher.v3.LabCrashNoTelemetryFindingData
-import com.google.play.androidpublisher.v3.LabCrashSixteenKbFindingData
-import com.google.play.androidpublisher.v3.VitalsAnomalyFindingData
-import com.google.play.androidpublisher.v3.VitalsBadBehaviorFindingData
-import com.google.play.androidpublisher.v3.VitalsDeviceBadBehaviorFindingData
+import com.google.play.developer.findings.v2main.AppOptimizationBadBehaviorFindingData
+import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData
+import com.google.play.developer.findings.v2main.ChecksState
+import com.google.play.developer.findings.v2main.DrmAppCompatFindingData
+import com.google.play.developer.findings.v2main.EdgeToEdgeCompatFindingData
+import com.google.play.developer.findings.v2main.Finding as ProtoFinding
+import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
+import com.google.play.developer.findings.v2main.InAppLocation as ProtoInAppLocation
+import com.google.play.developer.findings.v2main.LabCrashNoTelemetryFindingData
+import com.google.play.developer.findings.v2main.LabCrashSixteenKbFindingData
+import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
+import com.google.play.developer.findings.v2main.VitalsBadBehaviorFindingData
+import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
 import com.google.protobuf.Timestamp
 import com.google.protobuf.util.JsonFormat
 import com.google.type.Date
@@ -141,7 +141,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/e2e")
             .setFindingType(ProtoFinding.Type.EDGE_TO_EDGE_COMPAT)
             .setFindingSeverity(ProtoFinding.Severity.WARNING)
-            .setFindingData(
+            .setDeprecatedFindingData(
               ProtoFindingData.newBuilder()
                 .setEdgeToEdgeCompat(EdgeToEdgeCompatFindingData.newBuilder().setReviewMessage("Draw edge to edge"))
             )
@@ -170,7 +170,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/anomaly-hourly")
             .setFindingType(ProtoFinding.Type.VITALS_ANOMALY)
             .setFindingSeverity(ProtoFinding.Severity.INFO)
-            .setFindingData(
+            .setDeprecatedFindingData(
               ProtoFindingData.newBuilder()
                 .setVitalsAnomaly(
                   VitalsAnomalyFindingData.newBuilder()
@@ -186,7 +186,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/anomaly-daily")
             .setFindingType(ProtoFinding.Type.VITALS_ANOMALY)
             .setFindingSeverity(ProtoFinding.Severity.INFO)
-            .setFindingData(
+            .setDeprecatedFindingData(
               ProtoFindingData.newBuilder()
                 .setVitalsAnomaly(
                   VitalsAnomalyFindingData.newBuilder()
@@ -226,7 +226,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/bad-behavior")
             .setFindingType(ProtoFinding.Type.VITALS_BAD_BEHAVIOR)
             .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setFindingData(
+            .setDeprecatedFindingData(
               ProtoFindingData.newBuilder()
                 .setVitalsBadBehavior(
                   VitalsBadBehaviorFindingData.newBuilder()
@@ -260,7 +260,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/device-bad-behavior")
             .setFindingType(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR)
             .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setFindingData(
+            .setDeprecatedFindingData(
               ProtoFindingData.newBuilder()
                 .setVitalsDeviceBadBehavior(
                   VitalsDeviceBadBehaviorFindingData.newBuilder()
@@ -323,7 +323,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/lab-crash-no-telemetry")
             .setFindingType(ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY)
             .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setFindingData(
+            .setDeprecatedFindingData(
               ProtoFindingData.newBuilder()
                 .setLabCrashNoTelemetry(
                   LabCrashNoTelemetryFindingData.newBuilder().setErrorMessage("java.lang.NullPointerException: crash in lab")
@@ -336,7 +336,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/lab-crash-16kb")
             .setFindingType(ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB)
             .setFindingSeverity(ProtoFinding.Severity.BLOCKING)
-            .setFindingData(
+            .setDeprecatedFindingData(
               ProtoFindingData.newBuilder()
                 .setLabCrashSixteenKb(
                   LabCrashSixteenKbFindingData.newBuilder().setErrorMessage("dlopen failed: alignment error in libnative.so")
@@ -391,7 +391,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/r8-weak")
             .setFindingType(ProtoFinding.Type.APP_OPTIMIZATION_WEAK)
             .setFindingSeverity(ProtoFinding.Severity.WARNING)
-            .setFindingData(
+            .setDeprecatedFindingData(
               ProtoFindingData.newBuilder()
                 .setAppOptimizationWeak(
                   AppOptimizationWeakFindingData.newBuilder()
@@ -407,7 +407,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/r8-bad-behavior")
             .setFindingType(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR)
             .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setFindingData(
+            .setDeprecatedFindingData(
               ProtoFindingData.newBuilder()
                 .setAppOptimizationBadBehavior(
                   AppOptimizationBadBehaviorFindingData.newBuilder().setOptimizationScorePercent(12).setShrinkingScorePercent(18)
@@ -475,7 +475,7 @@ class StudioFindingsClientTest {
             "name": "applications/com.example.app/findings/1",
             "findingType": "NEW_UNKNOWN_TYPE",
             "findingSeverity": "INFO",
-            "findingData": {
+            "deprecatedFindingData": {
               "someNewData": {
                 "someKey": "someValue"
               }
@@ -567,7 +567,7 @@ private fun createDrmFinding(
       setName(name)
       setFindingType(ProtoFinding.Type.DRM_APP_COMPAT)
       setFindingSeverity(severity)
-      setFindingData(ProtoFindingData.newBuilder().setDrmAppCompat(drmDataBuilder))
+      setDeprecatedFindingData(ProtoFindingData.newBuilder().setDrmAppCompat(drmDataBuilder))
       addAllInAppLocations(inAppLocations)
     }
     .build()

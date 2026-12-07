@@ -15,8 +15,8 @@ message ComputeFindingsResponse {
   reserved "check_completion_state";
 
   // List of findings for an app. Filtered and ordered as requested.
-  repeated Finding findings = 1;
+  repeated google.play.developer.findings.v2main.Finding findings = 1;
 
   // The current state of all the checks. Always set.
-  ChecksState checks_state = 3;
+  google.play.developer.findings.v2main.ChecksState checks_state = 3;
 }

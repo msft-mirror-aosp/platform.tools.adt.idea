@@ -1,13 +1,13 @@
 syntax = "proto3";
 
-package google.play.androidpublisher.v3;
+package google.play.developer.findings.v2main;
 
 option java_multiple_files = true;
 option java_outer_classname = "AppOptimizationBadBehaviorFindingDataProto";
-option java_package = "com.google.play.androidpublisher.v3";
+option java_package = "com.google.play.developer.findings.v2main";
 
 // Contains data for App Optimization Bad Behavior findings (finding type
-// [Finding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR][google.play.androidpublisher.v3.Finding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR]).
+// [Finding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR][google.play.developer.findings.{$api_version}.Finding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR]).
 //
 // Each score is only set if it is below the bad behavior threshold of 25%.
 message AppOptimizationBadBehaviorFindingData {

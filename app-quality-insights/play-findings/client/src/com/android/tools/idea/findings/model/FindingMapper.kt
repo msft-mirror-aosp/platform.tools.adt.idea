@@ -15,12 +15,12 @@
  */
 package com.android.tools.idea.findings.model
 
-import com.google.play.androidpublisher.v3.AppOptimizationWeakFindingData.OptimizationFeatureIssue
-import com.google.play.androidpublisher.v3.AppOptimizationWeakFindingData.ResourceShrinkingIssue
-import com.google.play.androidpublisher.v3.Finding as ProtoFinding
-import com.google.play.androidpublisher.v3.FindingData as ProtoFindingData
-import com.google.play.androidpublisher.v3.VitalsAnomalyFindingData
-import com.google.play.androidpublisher.v3.VitalsDeviceBadBehaviorFindingData
+import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData.OptimizationFeatureIssue
+import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData.ResourceShrinkingIssue
+import com.google.play.developer.findings.v2main.Finding as ProtoFinding
+import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
+import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
+import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
@@ -77,6 +77,12 @@ internal fun getFindingDisplayName(type: ProtoFinding.Type, data: ProtoFindingDa
     ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED -> "App optimization not enabled"
     ProtoFinding.Type.APP_OPTIMIZATION_WEAK -> "Weak app optimization"
     ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR -> "DEX code optimization below threshold"
+    // TODO(b/517599039): Use the Large Screens finding data for more specific titles and descriptions.
+    ProtoFinding.Type.LARGE_SCREENS_LAYOUT -> "Large screens layout issue"
+    ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED -> "Camera preview stretched on large screens"
+    ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS -> "Camera preview sideways on large screens"
+    ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> "Large screen continuity issue"
+    ProtoFinding.Type.LARGE_SCREENS_CRASH -> "App crash on large screens"
     ProtoFinding.Type.TYPE_UNSPECIFIED,
     ProtoFinding.Type.UNRECOGNIZED -> "Unknown Finding"
   }
@@ -228,6 +234,13 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
       "$summary Scores under 25% may impact visibility and publishing capabilities on Google Play."
     }
 
+    ProtoFinding.Type.LARGE_SCREENS_LAYOUT ->
+      "Layout issues detected on large screen devices. Optimize your layouts for tablets, foldables, and desktop devices."
+    ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED -> "Camera preview appears stretched or distorted on large screens or foldables."
+    ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS -> "Camera preview is oriented sideways or rotated incorrectly on large screen devices."
+    ProtoFinding.Type.LARGE_SCREENS_CONTINUITY ->
+      "App state is lost across configuration changes such as folding, unfolding, rotation, or resizing on large screen devices."
+    ProtoFinding.Type.LARGE_SCREENS_CRASH -> "App crashed during testing on large screen devices."
     ProtoFinding.Type.TYPE_UNSPECIFIED,
     ProtoFinding.Type.UNRECOGNIZED -> null
   }

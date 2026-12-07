@@ -16,17 +16,17 @@
 package com.android.tools.idea.findings.model
 
 import com.google.common.truth.Truth.assertThat
-import com.google.play.androidpublisher.v3.AppOptimizationBadBehaviorFindingData
-import com.google.play.androidpublisher.v3.AppOptimizationWeakFindingData
-import com.google.play.androidpublisher.v3.DrmAppCompatFindingData
-import com.google.play.androidpublisher.v3.EdgeToEdgeCompatFindingData
-import com.google.play.androidpublisher.v3.Finding as ProtoFinding
-import com.google.play.androidpublisher.v3.FindingData as ProtoFindingData
-import com.google.play.androidpublisher.v3.LabCrashNoTelemetryFindingData
-import com.google.play.androidpublisher.v3.LabCrashSixteenKbFindingData
-import com.google.play.androidpublisher.v3.VitalsAnomalyFindingData
-import com.google.play.androidpublisher.v3.VitalsBadBehaviorFindingData
-import com.google.play.androidpublisher.v3.VitalsDeviceBadBehaviorFindingData
+import com.google.play.developer.findings.v2main.AppOptimizationBadBehaviorFindingData
+import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData
+import com.google.play.developer.findings.v2main.DrmAppCompatFindingData
+import com.google.play.developer.findings.v2main.EdgeToEdgeCompatFindingData
+import com.google.play.developer.findings.v2main.Finding as ProtoFinding
+import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
+import com.google.play.developer.findings.v2main.LabCrashNoTelemetryFindingData
+import com.google.play.developer.findings.v2main.LabCrashSixteenKbFindingData
+import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
+import com.google.play.developer.findings.v2main.VitalsBadBehaviorFindingData
+import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
 import com.google.protobuf.Timestamp
 import com.google.type.Date
 import org.junit.Test

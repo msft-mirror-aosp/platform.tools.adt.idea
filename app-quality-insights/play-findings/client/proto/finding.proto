@@ -1,54 +1,64 @@
 syntax = "proto3";
 
-package google.play.androidpublisher.v3;
+package google.play.developer.findings.v2main;
 
 import "finding_data.proto";
 import "in_app_location.proto";
 
-option java_package = "com.google.play.androidpublisher.v3";
 option java_multiple_files = true;
 option java_outer_classname = "FindingProto";
+option java_package = "com.google.play.developer.findings.v2main";
 
 // A finding for an app, representing a problem or suggestion that a
 // developer can, should, or must address depending on its severity.
 message Finding {
   // Unique identifier of the finding.
-  // Format: applications/{package_name}/findings/{finding_id}
+  // Format: `developers/{developer}/apps/{app}/findings/{finding}` in the Play
+  // Developer API, or `applications/{package_name}/findings/{finding_id}` in
+  // the Google Play Android Developer API.
   // Always set.
   string name = 1;
 
   // The type of finding.
   // This enum is not frozen. New values may be added in the future,
   // and clients should handle unknown values gracefully.
-  // (-- Note: Specific types to be added per explicit API launches. --)
   enum Type {
     // Default value. This value is unused.
     TYPE_UNSPECIFIED = 0;
 
-    // This finding identifies that the app is using a deprecated or crashing
-    // version of a Digital Rights Management (DRM) SDK.
+    // Identifies that the app is using a deprecated or crashing version of a
+    // Digital Rights Management (DRM) SDK.
     //
     // Associated finding data:
-    // [DrmAppCompatFindingData][google.play.androidpublisher.v3.DrmAppCompatFindingData]
-    //
-    // (-- Note: DRM_APP_COMPAT = 1; --)
+    // [DrmAppCompatFindingData][google.play.developer.findings.{$api_version}.DrmAppCompatFindingData].
     DRM_APP_COMPAT = 1;
 
-    // This finding identifies that the app does not support Edge-to-Edge
+    // Identifies that the app does not support edge-to-edge
     // display properly.
+    //
+    // Associated finding data:
+    // [EdgeToEdgeCompatFindingData][google.play.developer.findings.{$api_version}.EdgeToEdgeCompatFindingData].
     EDGE_TO_EDGE_COMPAT = 2;
 
-    // This finding identifies that the app has anomalous vitals behavior.
+    // Identifies that the app has anomalous vitals behavior.
+    //
+    // Associated finding data:
+    // [VitalsAnomalyFindingData][google.play.developer.findings.{$api_version}.VitalsAnomalyFindingData].
     VITALS_ANOMALY = 3;
 
-    // This finding identifies that the app's vitals metrics exceed an overall
+    // Identifies that the app's vitals metrics exceed an overall
     // bad behavior threshold.
+    //
+    // Associated finding data:
+    // [VitalsBadBehaviorFindingData][google.play.developer.findings.{$api_version}.VitalsBadBehaviorFindingData].
     VITALS_BAD_BEHAVIOR = 4;
 
-    // This finding identifies that the app's vitals metrics exceed a
+    // Identifies that the app's vitals metrics exceed a
     // per-device-model bad behavior threshold.
+    //
+    // Associated finding data:
+    // [VitalsDeviceBadBehaviorFindingData][google.play.developer.findings.{$api_version}.VitalsDeviceBadBehaviorFindingData].
     VITALS_DEVICE_BAD_BEHAVIOR = 5;
-
     // This finding identifies that the app is using one or more SDK versions
     // that have a crash annotation.
     //
@@ -60,7 +70,7 @@ message Finding {
     // Fix this issue before it affects users.
     //
     // Associated finding data:
-    // [LabCrashNoTelemetryFindingData][google.play.androidpublisher.v3.LabCrashNoTelemetryFindingData].
+    // [LabCrashNoTelemetryFindingData][google.play.developer.findings.{$api_version}.LabCrashNoTelemetryFindingData].
     LAB_CRASH_NO_TELEMETRY = 7;
 
     // Identifies that a crash cluster was detected on a 16 KB page-size
@@ -71,7 +81,7 @@ message Finding {
     // See: https://developer.android.com/guide/practices/page-sizes
     //
     // Associated finding data:
-    // [LabCrashSixteenKbFindingData][google.play.androidpublisher.v3.LabCrashSixteenKbFindingData].
+    // [LabCrashSixteenKbFindingData][google.play.developer.findings.{$api_version}.LabCrashSixteenKbFindingData].
     LAB_CRASH_SIXTEEN_KB = 8;
 
     // Identifies that the app is not optimized. Enabling an optimization tool,
@@ -90,7 +100,7 @@ message Finding {
     // https://developer.android.com/topic/performance/vitals/code-optimization
     //
     // Associated finding data:
-    // [AppOptimizationWeakFindingData][google.play.androidpublisher.v3.AppOptimizationWeakFindingData].
+    // [AppOptimizationWeakFindingData][google.play.developer.findings.{$api_version}.AppOptimizationWeakFindingData].
     APP_OPTIMIZATION_WEAK = 10;
 
     // Identifies that the app's code optimization, obfuscation, or shrinking
@@ -101,11 +111,46 @@ message Finding {
     // https://developer.android.com/topic/performance/vitals/code-optimization
     //
     // Associated finding data:
-    // [AppOptimizationBadBehaviorFindingData][google.play.androidpublisher.v3.AppOptimizationBadBehaviorFindingData].
+    // [AppOptimizationBadBehaviorFindingData][google.play.developer.findings.{$api_version}.AppOptimizationBadBehaviorFindingData].
     APP_OPTIMIZATION_BAD_BEHAVIOR = 11;
+
+    // Identifies a UI layout issue on large screen devices.
+    //
+    // Associated finding data:
+    // [LargeScreensLayoutFindingData][google.play.developer.findings.{$api_version}.LargeScreensLayoutFindingData].
+    LARGE_SCREENS_LAYOUT = 12;
+
+    // Identifies that the camera preview appears stretched on large screen
+    // devices.
+    //
+    // Associated finding data:
+    // [LargeScreensCameraStretchedFindingData][google.play.developer.findings.{$api_version}.LargeScreensCameraStretchedFindingData].
+    LARGE_SCREENS_CAMERA_STRETCHED = 13;
+
+    // Identifies that the camera preview is rotated sideways on large screen
+    // devices.
+    //
+    // Associated finding data:
+    // [LargeScreensCameraSidewaysFindingData][google.play.developer.findings.{$api_version}.LargeScreensCameraSidewaysFindingData].
+    LARGE_SCREENS_CAMERA_SIDEWAYS = 14;
+
+    // Identifies that the app loses its state, such as entered text, a
+    // selection, or the scroll or media position, across configuration
+    // changes such as folding, unfolding, rotation or window resizing on large
+    // screen devices.
+    //
+    // Associated finding data:
+    // [LargeScreensContinuityFindingData][google.play.developer.findings.{$api_version}.LargeScreensContinuityFindingData].
+    LARGE_SCREENS_CONTINUITY = 15;
+
+    // Identifies that the app crashed during testing on large screen devices.
+    //
+    // Associated finding data:
+    // [LargeScreensCrashFindingData][google.play.developer.findings.{$api_version}.LargeScreensCrashFindingData].
+    LARGE_SCREENS_CRASH = 16;
   }
 
-  // The type of this finding. Always set.
+  // The type of finding. Always set.
   Type finding_type = 2;
 
   // The severity of finding.
@@ -122,17 +167,21 @@ message Finding {
     // from proceeding.
     SEVERE = 3;
     // A blocking finding that needs to be fixed before developers can
-    // proceed with the action (e.g., sending changes for review).
+    // proceed with the action. For example, sending changes for review.
     BLOCKING = 4;
   }
 
-  // The severity of this finding. Always set.
+  // The severity of the finding. Always set.
   Severity finding_severity = 3;
 
-  // The data associated with the finding that clients need to use findings
+  // Deprecated: Renamed from `finding_data` to free up the field name for a
+  // `google.protobuf.Struct` payload. Do not depend on this field.
+  //
+  // Structured data associated with the finding, enabling clients to process it
   // programmatically. This is only populated for specific finding types
-  // that have structured data. May not be set.
-  FindingData finding_data = 4;
+  // that have structured data.
+  // May not be set.
+  FindingData deprecated_finding_data = 4 [deprecated = true];
 
   // Locations within the app that this finding refers to. This list can be
   // empty if the finding applies to the entire app globally.
