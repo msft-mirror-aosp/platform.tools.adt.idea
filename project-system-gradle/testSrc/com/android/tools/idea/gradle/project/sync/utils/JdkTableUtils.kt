@@ -28,13 +28,15 @@ import com.intellij.openapi.projectRoots.Sdk
 import com.intellij.openapi.projectRoots.impl.SdkConfigurationUtil
 import com.intellij.openapi.roots.OrderRootType
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.VfsTestUtil
 import java.io.File
 import java.io.FileNotFoundException
-import kotlin.io.path.Path
-import org.jetbrains.annotations.SystemIndependent
+import java.nio.file.Files
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
 
 object JdkTableUtils {
 
@@ -42,10 +44,10 @@ object JdkTableUtils {
    * Simple JDK model used to create a jdk.table entry during tests
    *
    * @param name The jdk.table entry JDK name
-   * @param path The jdk.table entry JDK absolute path system independent
+   * @param path The jdk.table entry JDK path (normalized to system-independent format when stored)
    * @param rootsType The jdk.table entry JDK roots type
    */
-  data class Jdk(val name: String, val path: @SystemIndependent String?, val rootsType: JdkRootsType = VALID)
+  data class Jdk(val name: String, val path: String?, val rootsType: JdkRootsType = VALID)
 
   /** Represents the different roots path type for the jdk.table entry that will be taken into consideration during the creation of it */
   enum class JdkRootsType {
@@ -69,9 +71,15 @@ object JdkTableUtils {
 
   fun containsValidJdkTableEntry(jdkName: String): Boolean {
     return ProjectJdkTable.getInstance().findJdk(jdkName)?.let { jdkTableEntry ->
-      val recreatedJdkTableEntry = JavaSdk.getInstance().createJdk(jdkName, jdkTableEntry.homePath.orEmpty())
-      jdkTableEntry.isEqualTo(recreatedJdkTableEntry).also { Disposer.dispose(recreatedJdkTableEntry as Disposable) }
-    } ?: run { false }
+      val homePath = jdkTableEntry.homePath ?: return@let false
+      if (findExistingDirectoryPath(homePath) == null) return@let false
+      val recreatedJdkTableEntry = JavaSdk.getInstance().createJdk(jdkName, homePath)
+      try {
+        jdkTableEntry.isEqualTo(recreatedJdkTableEntry)
+      } finally {
+        Disposer.dispose(recreatedJdkTableEntry as Disposable)
+      }
+    } ?: false
   }
 
   fun populateJdkTableWith(jdk: Jdk, tempDir: File) {
@@ -80,10 +88,10 @@ object JdkTableUtils {
 
   fun populateJdkTableWith(jdks: List<Jdk>, tempDir: File) {
     jdks.forEach { (name, path, rootsType) ->
-      val jdkPath = findOrCreateTempDir(path.orEmpty(), tempDir).path
+      val jdkPath = resolveJdkCreationPath(path, tempDir)
       val createdJdk = JavaSdk.getInstance().createJdk(name, jdkPath)
       createdJdk.sdkModificator.run {
-        homePath = path
+        homePath = path?.let(FileUtil::toSystemIndependentName)
         WriteAction.run<Throwable>(::commitChanges)
       }
       when (rootsType) {
@@ -121,11 +129,26 @@ object JdkTableUtils {
     return jdkRootsMap
   }
 
-  private fun findOrCreateTempDir(path: String, tempDir: File): VirtualFile {
-    return VfsUtil.findFile(Path(path), true)
-      ?: run {
-        val vfsTempDir = VfsUtil.findFile(tempDir.toPath(), true) ?: throw FileNotFoundException("Unable to find ${tempDir.path}")
-        VfsTestUtil.createDir(vfsTempDir, path)
+  private fun resolveJdkCreationPath(path: String?, tempDir: File): String {
+    // JavaSdk.createJdk throws if the directory doesn't exist, so fall back to an empty placeholder
+    // under tempDir for missing or invalid paths before restoring the requested homePath.
+    val existingDir = findExistingDirectoryPath(path)?.let { VfsUtil.findFile(it, true) }
+    return (existingDir ?: findOrCreateTempDir("jdk-empty", tempDir)).path
+  }
+
+  private fun findExistingDirectoryPath(path: String?): Path? {
+    if (path.isNullOrBlank()) return null
+    val nioPath =
+      try {
+        Path.of(path)
+      } catch (_: InvalidPathException) {
+        return null
       }
+    return nioPath.takeIf { Files.isDirectory(it) }
+  }
+
+  private fun findOrCreateTempDir(dirName: String, tempDir: File): VirtualFile {
+    val vfsTempDir = VfsUtil.findFile(tempDir.toPath(), true) ?: throw FileNotFoundException("Unable to find ${tempDir.path}")
+    return VfsUtil.findFile(tempDir.toPath().resolve(dirName), true) ?: VfsTestUtil.createDir(vfsTempDir, dirName)
   }
 }
