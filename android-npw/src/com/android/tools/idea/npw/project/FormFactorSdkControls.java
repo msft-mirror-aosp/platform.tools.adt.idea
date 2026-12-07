@@ -15,7 +15,7 @@
  */
 package com.android.tools.idea.npw.project;
 
-import static com.android.tools.idea.npw.module.AndroidApiLevelComboBoxKt.DEFAULT_RECOMMENDED_MIN_SDK;
+import static com.android.tools.idea.npw.module.AndroidApiLevelComboBoxKt.getRecommendedMinSdk;
 import static org.jetbrains.android.util.AndroidBundle.message;
 
 import com.android.repository.api.UpdatablePackage;
@@ -65,7 +65,7 @@ public class FormFactorSdkControls implements Disposable {
     myListeners.listenAndFire(androidSdkInfo, value -> updateWarningVisibility(value.orElse(null)));
 
     myWarningIcon.setIcon(AllIcons.General.BalloonWarning);
-    myWarningLabel.setText(getLowApiLevelWarningText());
+    myWarningLabel.setText(getLowApiLevelWarningText(getRecommendedMinSdk()));
     myWarningLabel.setForeground(JBUI.CurrentTheme.Label.warningForeground());
   }
 
@@ -118,7 +118,7 @@ public class FormFactorSdkControls implements Disposable {
                                                           GridConstraints.SIZEPOLICY_FIXED, GridConstraints.SIZEPOLICY_FIXED, null, null,
                                                           null, 0, false));
     myWarningLabel = new JBLabel();
-    myWarningLabel.setText(getLowApiLevelWarningText());
+    myWarningLabel.setText(getLowApiLevelWarningText(getRecommendedMinSdk()));
     myWarningLabel.setVisible(false);
     myWarningPanel.add(myWarningLabel, new GridConstraints(0, 1, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_HORIZONTAL,
                                                            GridConstraints.SIZEPOLICY_CAN_SHRINK | GridConstraints.SIZEPOLICY_WANT_GROW,
@@ -129,12 +129,14 @@ public class FormFactorSdkControls implements Disposable {
                                             GridConstraints.SIZEPOLICY_WANT_GROW, null, null, null, 0, false));
   }
 
-  private static String getLowApiLevelWarningText() {
-    return "<html>" + message("android.wizard.project.help.api.recommended.level", DEFAULT_RECOMMENDED_MIN_SDK) + "</html>";
+  private static String getLowApiLevelWarningText(int recommendedMinSdk) {
+    return "<html>" + message("android.wizard.project.help.api.recommended.level", recommendedMinSdk) + "</html>";
   }
 
   private void updateWarningVisibility(@Nullable AndroidVersionsInfo.VersionItem item) {
-    boolean showWarning = myShowWarningPanel && item != null && item.getMinApiLevel() < DEFAULT_RECOMMENDED_MIN_SDK;
+    int recommendedMinSdk = getRecommendedMinSdk();
+    myWarningLabel.setText(getLowApiLevelWarningText(recommendedMinSdk));
+    boolean showWarning = myShowWarningPanel && item != null && item.getMinApiLevel() < recommendedMinSdk;
     myWarningPanel.setVisible(showWarning);
     myWarningIcon.setVisible(showWarning);
     myWarningLabel.setVisible(showWarning);

@@ -20,19 +20,23 @@ import com.android.tools.idea.npw.model.NewProjectModel
 import com.android.tools.idea.npw.model.NewProjectModuleModel
 import com.android.tools.idea.npw.module.AndroidApiLevelComboBox
 import com.android.tools.idea.npw.module.DEFAULT_RECOMMENDED_MIN_SDK
+import com.android.tools.idea.npw.module.RECOMMENDED_MIN_SDK_SERVER_FLAG_NAME
 import com.android.tools.idea.npw.module.getPropertiesComponentMinSdkKey
 import com.android.tools.idea.npw.platform.AndroidVersionsInfo
 import com.android.tools.idea.observable.BatchInvoker
 import com.android.tools.idea.observable.TestInvokeStrategy
+import com.android.tools.idea.serverflags.ServerFlagService
 import com.android.tools.idea.wizard.model.ModelWizard
 import com.android.tools.idea.wizard.template.Template
 import com.google.common.truth.Truth.assertThat
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.testFramework.replaceService
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.UIUtil
 import java.awt.GridBagLayout
@@ -255,5 +259,66 @@ class ConfigureAndroidProjectStepTest {
     assertThat(controlsRoot.isVisible).isFalse()
     assertThat(emptyLabel.isVisible).isFalse()
     assertThat(minSdkCombo.getClientProperty("JComponent.outline")).isNull()
+  }
+
+  @Test
+  fun testRecommendedMinSdkFromServerFlag() {
+    val customRecommendedSdk = 30
+    val mockServerFlagService = Mockito.mock(ServerFlagService::class.java)
+    Mockito.`when`(mockServerFlagService.getInt(RECOMMENDED_MIN_SDK_SERVER_FLAG_NAME, DEFAULT_RECOMMENDED_MIN_SDK))
+      .thenReturn(customRecommendedSdk)
+    ApplicationManager.getApplication().replaceService(ServerFlagService::class.java, mockServerFlagService, disposableRule.disposable)
+
+    val projectModel = NewProjectModel()
+    val moduleModel = NewProjectModuleModel(projectModel)
+    moduleModel.newRenderTemplate.setValue(Template.NoActivity)
+
+    val step = ConfigureAndroidProjectStep(moduleModel, projectModel)
+    Disposer.register(disposableRule.disposable, step)
+    val facade = Mockito.mock(ModelWizard.Facade::class.java)
+
+    step.onWizardStarting(facade)
+    step.onEntering()
+    invokeStrategy.updateAllSteps()
+
+    val minSdkCombo = UIUtil.findComponentOfType(step.component, AndroidApiLevelComboBox::class.java)!!
+    val expectedWarningText = "<html>" + message("android.wizard.project.help.api.recommended.level", customRecommendedSdk) + "</html>"
+    val warningLabel = UIUtil.findComponentsOfType(step.component, JBLabel::class.java).first { it.text == expectedWarningText }
+
+    assertThat(minSdkCombo.selectedItem).isEqualTo(AndroidVersionsInfo.VersionItem.fromStableVersion(customRecommendedSdk))
+    assertThat(warningLabel.isVisible).isFalse()
+
+    minSdkCombo.selectedItem = AndroidVersionsInfo.VersionItem.fromStableVersion(customRecommendedSdk - 1)
+    invokeStrategy.updateAllSteps()
+
+    assertThat(warningLabel.isVisible).isTrue()
+    assertThat(minSdkCombo.getClientProperty("JComponent.outline")).isEqualTo("warning")
+  }
+
+  @Test
+  fun testOutOfBoundsRecommendedMinSdkFromServerFlagFallsBackToDefault() {
+    val mockServerFlagService = Mockito.mock(ServerFlagService::class.java)
+    Mockito.`when`(mockServerFlagService.getInt(RECOMMENDED_MIN_SDK_SERVER_FLAG_NAME, DEFAULT_RECOMMENDED_MIN_SDK)).thenReturn(999)
+    ApplicationManager.getApplication().replaceService(ServerFlagService::class.java, mockServerFlagService, disposableRule.disposable)
+
+    val projectModel = NewProjectModel()
+    val moduleModel = NewProjectModuleModel(projectModel)
+    moduleModel.newRenderTemplate.setValue(Template.NoActivity)
+
+    val step = ConfigureAndroidProjectStep(moduleModel, projectModel)
+    Disposer.register(disposableRule.disposable, step)
+    val facade = Mockito.mock(ModelWizard.Facade::class.java)
+
+    step.onWizardStarting(facade)
+    step.onEntering()
+    invokeStrategy.updateAllSteps()
+
+    val minSdkCombo = UIUtil.findComponentOfType(step.component, AndroidApiLevelComboBox::class.java)!!
+    val expectedWarningText =
+      "<html>" + message("android.wizard.project.help.api.recommended.level", DEFAULT_RECOMMENDED_MIN_SDK) + "</html>"
+    val warningLabel = UIUtil.findComponentsOfType(step.component, JBLabel::class.java).first { it.text == expectedWarningText }
+
+    assertThat(minSdkCombo.selectedItem).isEqualTo(AndroidVersionsInfo.VersionItem.fromStableVersion(DEFAULT_RECOMMENDED_MIN_SDK))
+    assertThat(warningLabel.isVisible).isFalse()
   }
 }
