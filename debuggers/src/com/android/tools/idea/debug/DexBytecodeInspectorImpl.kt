@@ -40,6 +40,7 @@ import kexter.Instruction
 import kexter.InvokeInstruction
 import kexter.LineTableEntry
 import kexter.Opcode
+import org.jetbrains.annotations.VisibleForTesting
 import org.jetbrains.kotlin.idea.debugger.base.util.safeAllLineLocations
 import org.jetbrains.kotlin.idea.debugger.base.util.safeGetSourcePositionAsync
 import org.jetbrains.kotlin.idea.debugger.base.util.safeMethod
@@ -117,7 +118,7 @@ class DexBytecodeInspectorImpl : DexBytecodeInspector, BytecodeInspector {
     val visitation =
       location.safeMethod()?.let { method ->
         DexFinder.findDex(debugProcess, expression, location)?.let { dex ->
-          KotlinSmartStepTargetFilterer(targets, debugProcess).visitMethod(debugProcess, method, lines, location, dex)
+          visitMethod(targets, debugProcess, method, lines, location, dex)
         }
       }
     if (visitation == null) {
@@ -171,6 +172,75 @@ class DexBytecodeInspectorImpl : DexBytecodeInspector, BytecodeInspector {
     // // Implicit return instruction at the end of bytecode should not be treated as conditional return.
     return instruction.opcode.isReturn() && instruction.index != bytecode.getLastInstructionOfLastLine()?.index
   }
+
+  companion object {
+    /**
+     * Returns the contiguous slice of [instructions] containing [targetCodeIndex] that belongs to a single execution of [lines], bounded by
+     * unconditional method exits (`return*`, `throw`), exception handler entries (`move-exception`), and non-inline instructions on other
+     * lines.
+     *
+     * This prevents duplicated copies of [lines] (such as a `finally` block emitted before `catch` by D8) from marking targets as already
+     * visited before [targetCodeIndex] is reached.
+     */
+    @VisibleForTesting
+    internal fun findTargetSegment(
+      instructions: List<Instruction>,
+      lineTable: List<LineTableEntry>,
+      inlineRanges: List<LongRange>,
+      lines: ClosedRange<Int>,
+      targetCodeIndex: UInt,
+    ): List<Instruction>? {
+      var lineTableIdx = 0
+      var currentLineNumber: Int? = null
+      var segmentStart: Int? = null
+      var targetSeen = false
+
+      for ((i, insn) in instructions.withIndex()) {
+        while (lineTableIdx < lineTable.size && lineTable[lineTableIdx].index <= insn.index) {
+          currentLineNumber = lineTable[lineTableIdx].lineNumber
+          lineTableIdx++
+        }
+
+        val inInline = segmentStart != null && inlineRanges.any { insn.index.toLong() in it }
+
+        if (!inInline && insn.opcode == Opcode.MOVE_EXCEPTION) {
+          if (targetSeen && segmentStart != null) {
+            return instructions.subList(segmentStart, i)
+          }
+          segmentStart = null
+        }
+
+        val inLines = currentLineNumber != null && (currentLineNumber - 1) in lines
+
+        if (!inLines && !inInline) {
+          if (targetSeen && segmentStart != null) {
+            return instructions.subList(segmentStart, i)
+          }
+          segmentStart = null
+          continue
+        }
+
+        if (segmentStart == null) {
+          segmentStart = i
+        }
+        if (insn.index == targetCodeIndex) {
+          targetSeen = true
+        }
+
+        if (!inInline && (insn.opcode.isReturn() || insn.opcode == Opcode.THROW)) {
+          if (targetSeen) {
+            return instructions.subList(segmentStart, i + 1)
+          }
+          segmentStart = null
+        }
+      }
+
+      return when (targetSeen && segmentStart != null) {
+        true -> instructions.subList(segmentStart, instructions.size)
+        false -> null
+      }
+    }
+  }
 }
 
 private data class MethodVisitation(
@@ -178,7 +248,8 @@ private data class MethodVisitation(
   val eliminated: List<KotlinMethodSmartStepTarget>,
 )
 
-private suspend fun KotlinSmartStepTargetFilterer.visitMethod(
+private suspend fun visitMethod(
+  targets: List<KotlinMethodSmartStepTarget>,
   debugProcess: DebugProcessImpl,
   method: Method,
   lines: ClosedRange<Int>,
@@ -195,24 +266,52 @@ private suspend fun KotlinSmartStepTargetFilterer.visitMethod(
     return null
   }
 
-  val lineTableIterator = debugInfo.lineTable.iterator()
-  var nextLine = lineTableIterator.next()
+  val inlineCalls = extractInlineCalls(location)
+  val targetCodeIndex = location.codeIndex().toUInt()
+  val segment =
+    DexBytecodeInspectorImpl.findTargetSegment(
+      methodBytecode.instructions,
+      debugInfo.lineTable,
+      inlineCalls.map { it.bciRange },
+      lines,
+      targetCodeIndex,
+    )
+  if (segment != null && segment.size < methodBytecode.instructions.size) {
+    val segmentVisitation =
+      KotlinSmartStepTargetFilterer(targets, debugProcess)
+        .visitInstructions(debugProcess, segment, debugInfo.lineTable, inlineCalls, lines, targetCodeIndex, dex)
+    if (segmentVisitation.eliminated.all { it.methodInfo.isEqualsNullCall }) {
+      return segmentVisitation
+    }
+  }
+
+  return KotlinSmartStepTargetFilterer(targets, debugProcess)
+    .visitInstructions(debugProcess, methodBytecode.instructions, debugInfo.lineTable, inlineCalls, lines, targetCodeIndex, dex)
+}
+
+private suspend fun KotlinSmartStepTargetFilterer.visitInstructions(
+  debugProcess: DebugProcessImpl,
+  instructions: List<Instruction>,
+  lineTable: List<LineTableEntry>,
+  inlineCalls: List<InlineCallInfo>,
+  lines: ClosedRange<Int>,
+  targetCodeIndex: UInt,
+  dex: Dex,
+): MethodVisitation {
+  var lineTableIdx = 0
   var currentLineNumber: Int? = null
   var lineEverMatched = false
   var inInline = false
-  val sortedInlineCalls = LinkedList(extractInlineCalls(location))
-  val targetCodeIndex = location.codeIndex().toUInt()
+  val sortedInlineCalls = LinkedList(inlineCalls)
   var unvisited: List<KotlinMethodSmartStepTarget>? = null
-  for (insn in methodBytecode.instructions) {
+  for (insn in instructions) {
     if (unvisited == null && insn.index >= targetCodeIndex) {
       unvisited = getUnvisitedTargets()
     }
 
-    if (insn.index >= nextLine.index) {
-      currentLineNumber = nextLine.lineNumber
-      if (lineTableIterator.hasNext()) {
-        nextLine = lineTableIterator.next()
-      }
+    while (lineTableIdx < lineTable.size && lineTable[lineTableIdx].index <= insn.index) {
+      currentLineNumber = lineTable[lineTableIdx].lineNumber
+      lineTableIdx++
     }
 
     if (currentLineNumber != null && (currentLineNumber - 1) in lines) {
