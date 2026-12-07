@@ -16,6 +16,7 @@
 package com.android.tools.idea.editors.strings.table;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.ui.components.JBScrollPane;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -34,6 +35,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.function.IntUnaryOperator;
+import java.util.stream.IntStream;
 import javax.swing.Action;
 import javax.swing.ActionMap;
 import javax.swing.JScrollPane;
@@ -63,23 +65,46 @@ public class FrozenColumnTable<M extends TableModel> {
   private JScrollPane myScrollPane;
   private int rowHeight;
 
-  // Row and Column index that were sent via the FrozenColumnTableListeners
+  // Row, model row and column index that were sent via the FrozenColumnTableListeners
   private int myLastSelectedRow;
+  private int myLastSelectedModelRow;
   private int myLastSelectedColumn;
 
   // Column selection across the 2 tables:
   private int myAnchorColumn;
   private int mySelectedColumn;
+  private boolean myUpdatingColumnSelection;
+  private boolean myMirroringRowSelection;
+  // Whether the row sorter is notifying the sub tables of a change. Each sub table then restores its own row selection in its own terms, so
+  // mirroring one into the other halfway would make the second one restore the wrong rows; see onRowSorterChanged.
+  private boolean mySortingRows;
+  // Whether the current mouse press (until its release) is a popup click, whose drags must not change the selection.
+  private boolean myPopupPressActive;
+  // Whether a non-popup left-button press is active (until release), so synthetic Autoscroller drags reaching BasicTableUI first
+  // don't treat BasicTableUI's single-table column selection as a direct user selection and wipe the other table's columns.
+  private boolean myLeftDragActive;
+  // The last column selection of each sub table, to ignore events that don't change it (see onColumnSelectionChanged). All programmatic
+  // changes to a sub table column selection model must go through updateColumnSelection(), or they are treated as a direct user selection.
+  // Note that column model changes (createDefaultColumnsFromModel, a column filter, setModel) also change the column selection models and
+  // are treated that way too: they may clear the other sub table's column selection and reset the selected and anchor column.
+  private ColumnSelectionSnapshot myLastFrozenColumns = ColumnSelectionSnapshot.EMPTY;
+  private ColumnSelectionSnapshot myLastScrollableColumns = ColumnSelectionSnapshot.EMPTY;
 
   @Nullable
   private FrozenColumnTableRowSorter<M> myRowSorter;
   private final CellSelectionListener<M> myCellSelectionListener;
+  // SubTable.processMouseEvent owns the routing of mouse presses (see onSubTableMousePressed); these listeners are registered on the sub
+  // tables for popup triggers on mouse release only.
+  private final CellPopupTriggerListener<M> myFrozenPopupListener;
+  private final CellPopupTriggerListener<M> myScrollablePopupListener;
 
   FrozenColumnTable(@NotNull M model, int frozenColumnCount) {
     myModel = model;
     myFrozenColumnCount = frozenColumnCount;
     myListeners = new ArrayList<>();
     myCellSelectionListener = new CellSelectionListener<>();
+    myFrozenPopupListener = new CellPopupTriggerListener<>(IntUnaryOperator.identity());
+    myScrollablePopupListener = new CellPopupTriggerListener<>(viewColumnIndex -> myFrozenTable.getColumnCount() + viewColumnIndex);
 
     initFrozenTable();
     initScrollableTable();
@@ -90,6 +115,7 @@ public class FrozenColumnTable<M extends TableModel> {
     new SubTableHoverListener(myFrozenTable, myScrollableTable).install();
 
     myLastSelectedRow = -1;
+    myLastSelectedModelRow = -1;
     myLastSelectedColumn = -1;
 
     myAnchorColumn = -1;
@@ -116,12 +142,13 @@ public class FrozenColumnTable<M extends TableModel> {
     myFrozenTable.getTableHeader().addMouseListener(new HeaderPopupTriggerListener<>(converter));
 
     myFrozenTable.getSelectionModel().addListSelectionListener(event -> {
-      mirrorRowSelection(myFrozenTable, myScrollableTable);
-      fireSelectedCellChanged(false);
+      if (mirrorRowSelection(myFrozenTable, myScrollableTable)) {
+        fireSelectedCellChanged(false);
+      }
     });
 
     myFrozenTable.getColumnModel().getSelectionModel().addListSelectionListener(event -> {
-      removeEmptyColumnSelection(myFrozenTable);
+      onColumnSelectionChanged(myFrozenTable, myScrollableTable);
       fireSelectedCellChanged(false);
     });
 
@@ -138,9 +165,8 @@ public class FrozenColumnTable<M extends TableModel> {
       }
     });
 
-    myFrozenTable.addMouseListener(new CellPopupTriggerListener<>(converter));
-    myFrozenTable.addMouseListener(myCellSelectionListener);
-    myFrozenTable.addMouseMotionListener(myCellSelectionListener);
+    myFrozenTable.addMouseListener(myFrozenPopupListener);
+    myFrozenTable.addMouseMotionListener(new AutoscrollDragListener());
     myFrozenTable.addFocusListener(new FocusAdapter() {
       public void focusGained(@NotNull FocusEvent event) {
         myLastFocusedSubTable = myFrozenTable;
@@ -156,18 +182,18 @@ public class FrozenColumnTable<M extends TableModel> {
     myScrollableTable.getTableHeader().addMouseListener(new HeaderPopupTriggerListener<>(converter));
 
     myScrollableTable.getSelectionModel().addListSelectionListener(event -> {
-      mirrorRowSelection(myScrollableTable, myFrozenTable);
-      fireSelectedCellChanged(false);
+      if (mirrorRowSelection(myScrollableTable, myFrozenTable)) {
+        fireSelectedCellChanged(false);
+      }
     });
 
     myScrollableTable.getColumnModel().getSelectionModel().addListSelectionListener(event -> {
-      removeEmptyColumnSelection(myScrollableTable);
+      onColumnSelectionChanged(myScrollableTable, myFrozenTable);
       fireSelectedCellChanged(false);
     });
 
-    myScrollableTable.addMouseListener(new CellPopupTriggerListener<>(converter));
-    myScrollableTable.addMouseListener(myCellSelectionListener);
-    myScrollableTable.addMouseMotionListener(myCellSelectionListener);
+    myScrollableTable.addMouseListener(myScrollablePopupListener);
+    myScrollableTable.addMouseMotionListener(new AutoscrollDragListener());
     myScrollableTable.addFocusListener(new FocusAdapter() {
       public void focusGained(@NotNull FocusEvent event) {
         myLastFocusedSubTable = myScrollableTable;
@@ -175,28 +201,162 @@ public class FrozenColumnTable<M extends TableModel> {
     });
   }
 
-  private void mirrorRowSelection(@NotNull JTable fromTable, JTable toTable) {
-    ListSelectionModel fsm = fromTable.getSelectionModel();
-    int first = fsm.getMinSelectionIndex();
-    int last = fsm.getMaxSelectionIndex();
-    if (first == -1) {
-      toTable.clearSelection();
+  /**
+   * Called by {@link FrozenColumnTableRowSorter} before ({@code started}) and after the sub tables are notified of a row sorter change:
+   * the row selection isn't mirrored between the sub tables while they restore their selections, and is synchronized afterwards.
+   */
+  void onRowSorterChanged(boolean started) {
+    mySortingRows = started;
+    if (started) {
+      return;
     }
-    else {
-      if (fsm.getLeadSelectionIndex() == first) {
-        int temp = first;
-        first = last;
-        last = temp;
+    // Only mirror if the sub tables restored different selections, or a lead outside of the selected rows (see mirrorRowSelection):
+    // setting a selection outside of JTable's sorter update would drop the selection of rows hidden by a row filter, which JTable restores
+    // when the filter shows them again.
+    if (needsRowSelectionSync()) {
+      mirrorRowSelection(myFrozenTable, myScrollableTable);
+    }
+    // Always: the selection listeners didn't fire while sorting, and the lead's view or model row may have changed (or the row may now
+    // be hidden).
+    fireSelectedCellChanged(false);
+  }
+
+  private boolean needsRowSelectionSync() {
+    ListSelectionModel sm = myFrozenTable.getSelectionModel();
+    ListSelectionModel otherSm = myScrollableTable.getSelectionModel();
+    int min = sm.getMinSelectionIndex();
+    int max = sm.getMaxSelectionIndex();
+    int lead = sm.getLeadSelectionIndex();
+    int anchor = sm.getAnchorSelectionIndex();
+    boolean leadSelected = sm.isSelectionEmpty() || (min <= lead && lead <= max);
+    // When no rows are filtered out, also normalize anchor and lead to opposite ends of [min, max] so Shift-click/drag extends the whole
+    // interval; skip this when a row filter hides rows so we don't clear JTable.SortManager's saved hidden-row selection.
+    boolean endpointsNormalized = sm.isSelectionEmpty() ||
+                                  getRowCount() < myModel.getRowCount() ||
+                                  (anchor == min && lead == max) ||
+                                  (anchor == max && lead == min);
+    return !leadSelected ||
+           !endpointsNormalized ||
+           min != otherSm.getMinSelectionIndex() ||
+           max != otherSm.getMaxSelectionIndex() ||
+           lead != otherSm.getLeadSelectionIndex() ||
+           anchor != otherSm.getAnchorSelectionIndex();
+  }
+
+  private boolean mirrorRowSelection(@NotNull JTable fromTable, @NotNull JTable toTable) {
+    if (myMirroringRowSelection || mySortingRows) {
+      return false;
+    }
+    myMirroringRowSelection = true;
+    try {
+      ListSelectionModel fsm = fromTable.getSelectionModel();
+      ListSelectionModel tsm = toTable.getSelectionModel();
+      int first = fsm.getMinSelectionIndex();
+      int last = fsm.getMaxSelectionIndex();
+      if (first == -1) {
+        tsm.clearSelection();
       }
-      toTable.setRowSelectionInterval(first, last);
+      else {
+        int lead = fsm.getLeadSelectionIndex();
+        // Give both tables the same anchor and lead (at opposite ends of the interval), also when JTable.restoreSortingSelection left the
+        // lead inside the interval or the anchor at the lead, so that Shift-clicks and drags extend from the same row in both tables.
+        int anchor = lead == first ? last : first;
+        int newLead = lead == first ? first : last;
+        if (fsm.getAnchorSelectionIndex() != anchor || lead != newLead) {
+          fsm.setSelectionInterval(anchor, newLead);
+        }
+        tsm.setSelectionInterval(anchor, newLead);
+      }
+      return true;
+    }
+    finally {
+      myMirroringRowSelection = false;
     }
   }
 
-  private void removeEmptyColumnSelection(@NotNull JTable table) {
+  private void onColumnSelectionChanged(@NotNull JTable table, @NotNull JTable otherTable) {
+    if (myUpdatingColumnSelection || myLeftDragActive) {
+      return;
+    }
     ListSelectionModel sm = table.getColumnModel().getSelectionModel();
-    if ((mySelectedColumn < 0 || myAnchorColumn < 0) && !sm.isSelectionEmpty()) {
+    ColumnSelectionSnapshot last = table == myFrozenTable ? myLastFrozenColumns : myLastScrollableColumns;
+    if (ColumnSelectionSnapshot.of(sm).equals(last)) {
+      // Ignore valueIsAdjusting-only events (e.g. BasicTableUI.mouseReleased after a cross-table drag).
+      return;
+    }
+    if (!sm.isSelectionEmpty()) {
+      updateColumnSelection(() -> otherTable.getColumnModel().getSelectionModel().clearSelection());
       mySelectedColumn = adjustedColumnIndex(sm.getLeadSelectionIndex(), table);
       myAnchorColumn = adjustedColumnIndex(sm.getAnchorSelectionIndex(), table);
+    }
+    else {
+      moveLeadToColumnSelectionOf(otherTable);
+      recordColumnSelection();
+    }
+  }
+
+  /**
+   * Sets the selected and anchor column from the column selection of {@code table}, or to -1 if it has none. Used when the column selection
+   * of the other sub table became empty (e.g. after its columns were removed), so that they stay within the remaining column selection.
+   */
+  private void moveLeadToColumnSelectionOf(@NotNull JTable table) {
+    ListSelectionModel sm = table.getColumnModel().getSelectionModel();
+    if (sm.isSelectionEmpty()) {
+      mySelectedColumn = -1;
+      myAnchorColumn = -1;
+    }
+    else {
+      mySelectedColumn = adjustedColumnIndex(sm.getLeadSelectionIndex(), table);
+      myAnchorColumn = adjustedColumnIndex(sm.getAnchorSelectionIndex(), table);
+    }
+  }
+
+  /**
+   * Rebuilds the columns of {@code table} (see {@link SubTable#createDefaultColumnsFromModel}) without treating the intermediate column
+   * selection changes (each removed column shifts the selection) as direct user selections, which would clear the column selection of the
+   * other sub table. Afterwards the selected and anchor column are moved to the remaining column selection if {@code table} lost its own.
+   */
+  void rebuildColumns(@NotNull JTable table, @NotNull Runnable rebuild) {
+    if (myFrozenTable == null || myScrollableTable == null) {
+      rebuild.run();
+      return;
+    }
+    updateColumnSelection(rebuild);
+    if (table.getColumnModel().getSelectionModel().isSelectionEmpty()) {
+      moveLeadToColumnSelectionOf(table == myFrozenTable ? myScrollableTable : myFrozenTable);
+    }
+    fireSelectedCellChanged(false);
+  }
+
+  /**
+   * Runs {@code action}, which changes column selection models of the sub tables, without treating its changes as direct user selections.
+   * All programmatic column selection changes must go through this method.
+   */
+  private void updateColumnSelection(@NotNull Runnable action) {
+    boolean wasUpdating = myUpdatingColumnSelection;
+    myUpdatingColumnSelection = true;
+    try {
+      action.run();
+    }
+    finally {
+      myUpdatingColumnSelection = wasUpdating;
+      if (!wasUpdating) {
+        recordColumnSelection();
+      }
+    }
+  }
+
+  private void recordColumnSelection() {
+    myLastFrozenColumns = ColumnSelectionSnapshot.of(myFrozenTable.getColumnModel().getSelectionModel());
+    myLastScrollableColumns = ColumnSelectionSnapshot.of(myScrollableTable.getColumnModel().getSelectionModel());
+  }
+
+  private record ColumnSelectionSnapshot(int min, int max, int lead, int anchor) {
+    static final ColumnSelectionSnapshot EMPTY = new ColumnSelectionSnapshot(-1, -1, -1, -1);
+
+    static @NotNull ColumnSelectionSnapshot of(@NotNull ListSelectionModel model) {
+      return new ColumnSelectionSnapshot(model.getMinSelectionIndex(), model.getMaxSelectionIndex(), model.getLeadSelectionIndex(),
+                                         model.getAnchorSelectionIndex());
     }
   }
 
@@ -261,28 +421,150 @@ public class FrozenColumnTable<M extends TableModel> {
 
   final void fireSelectedCellChanged(boolean force) {
     int selectedRow = getSelectedRow();
+    int selectedModelRow = selectedRow >= 0 && selectedRow < getRowCount() ? convertRowIndexToModel(selectedRow) : -1;
     int selectedColumn = getSelectedColumn();
 
-    if (!force && (myLastSelectedRow == selectedRow && myLastSelectedColumn == selectedColumn)) {
+    if (!force &&
+        myLastSelectedRow == selectedRow &&
+        myLastSelectedModelRow == selectedModelRow &&
+        myLastSelectedColumn == selectedColumn) {
       return;
     }
 
     myLastSelectedRow = selectedRow;
+    myLastSelectedModelRow = selectedModelRow;
     myLastSelectedColumn = selectedColumn;
 
     myListeners.forEach(FrozenColumnTableListener::selectedCellChanged);
   }
 
+  /** Stops (commits) cell editing in the sub table other than {@code activeSubTable}. Returns false if the editor refused to stop. */
+  boolean stopEditingOnOtherSubTable(@NotNull SubTable<M> activeSubTable) {
+    return stopEditing(activeSubTable == myFrozenTable ? myScrollableTable : myFrozenTable);
+  }
+
+  /** Stops (commits) cell editing in both sub tables. Returns false if an editor refused to stop (e.g. invalid value), which stays open. */
+  boolean stopEditing() {
+    return stopEditing(myFrozenTable) && stopEditing(myScrollableTable);
+  }
+
+  private static boolean stopEditing(@NotNull JTable table) {
+    TableCellEditor editor = table.getCellEditor();
+    return !table.isEditing() || editor == null || editor.stopCellEditing();
+  }
+
+  /**
+   * Called by {@link SubTable#processMouseEvent} after BasicTableUI handled a plain left press on {@code subTable}, which only changes the
+   * column selection of that sub table: clears the column selection of the other sub table, and updates the selected and anchor column,
+   * also when the column selection of {@code subTable} didn't change (e.g. a click in its only selected column).
+   */
+  void onSubTablePlainPressed(@NotNull SubTable<M> subTable) {
+    ListSelectionModel sm = subTable.getColumnModel().getSelectionModel();
+    if (sm.isSelectionEmpty()) {
+      return;
+    }
+    JTable otherTable = subTable == myFrozenTable ? myScrollableTable : myFrozenTable;
+    updateColumnSelection(() -> otherTable.getColumnModel().getSelectionModel().clearSelection());
+    mySelectedColumn = adjustedColumnIndex(sm.getLeadSelectionIndex(), subTable);
+    myAnchorColumn = adjustedColumnIndex(sm.getAnchorSelectionIndex(), subTable);
+    myLeftDragActive = true;
+    fireSelectedCellChanged(false);
+  }
+
+  /** Called by {@link SubTable#processMouseEvent} on every mouse release, which ends a popup press (see onSubTableMouseDragged). */
+  void onSubTableMouseReleased() {
+    myPopupPressActive = false;
+    myLeftDragActive = false;
+  }
+
+  /** Whether a non-popup left-button press is active (until release); see {@link SubTable#changeSelection}. */
+  boolean isLeftDragActive() {
+    return myLeftDragActive && !myUpdatingColumnSelection;
+  }
+
+  /**
+   * Handles a mouse press on {@code subTable}, called by {@link SubTable#processMouseEvent} for popup and modified presses before the
+   * other mouse listeners (which don't get the press if it is consumed): updates the selection, and fires the popup trigger on press.
+   */
+  void onSubTableMousePressed(@NotNull SubTable<M> subTable, @NotNull MouseEvent event) {
+    onSubTableMousePressed(subTable, event, SystemInfo.isMac);
+  }
+
+  @VisibleForTesting
+  void onSubTableMousePressed(@NotNull SubTable<M> subTable, @NotNull MouseEvent event, boolean isMac) {
+    boolean popupClick = isPopupClick(event, isMac);
+    myCellSelectionListener.mousePressed(event, popupClick);
+    if (popupClick) {
+      myPopupPressActive = true;
+      CellPopupTriggerListener<M> popupListener = subTable == myFrozenTable ? myFrozenPopupListener : myScrollablePopupListener;
+      // A popup trigger on press (Linux, macOS), or a macOS Ctrl+left press that JBTable would only turn into one after this. A right press
+      // that isn't a popup trigger (Windows) fires the popup on release instead.
+      if (event.isPopupTrigger() || SwingUtilities.isLeftMouseButton(event)) {
+        popupListener.firePopup(event);
+      }
+    }
+    else if (SwingUtilities.isLeftMouseButton(event)) {
+      myLeftDragActive = true;
+    }
+  }
+
+  /** Called by {@link SubTable#processMouseEvent} at the start of every mouse press: whether it is a popup press (see onSubTableMouseDragged). */
+  void onSubTableMousePressStarted(@NotNull MouseEvent event) {
+    myPopupPressActive = isPopupClick(event);
+    myLeftDragActive = false;
+  }
+
+  static boolean isPopupClick(@NotNull MouseEvent event) {
+    return isPopupClick(event, SystemInfo.isMac);
+  }
+
+  /** Whether {@code event} opens a context menu: a popup trigger, a right click, or on macOS a Ctrl+left click. */
+  @VisibleForTesting
+  static boolean isPopupClick(@NotNull MouseEvent event, boolean isMac) {
+    return event.isPopupTrigger() ||
+           SwingUtilities.isRightMouseButton(event) ||
+           isMac && event.isControlDown() && SwingUtilities.isLeftMouseButton(event);
+  }
+
+  /**
+   * Handles a mouse drag on a sub table, called by {@link SubTable#processMouseMotionEvent} before BasicTableUI: a left-button drag extends
+   * the selection across both sub tables from the anchor cell. Returns whether the caller should consume the drag, so that BasicTableUI
+   * doesn't also change the selection of the sub table from its own column anchor. Left-button drags that must not change the selection
+   * are consumed without handling them: drags of a popup press (e.g. a small move during a macOS Ctrl+left click, whose drag events aren't
+   * popup triggers), and drags while the other sub table is editing (the press was ignored because its editor refused to stop). Drags
+   * while this sub table is editing are left to BasicTableUI, which reposts them to the editor.
+   */
+  boolean onSubTableMouseDragged(@NotNull MouseEvent event) {
+    if (!SwingUtilities.isLeftMouseButton(event) || ((JTable)event.getSource()).isEditing()) {
+      return false;
+    }
+    if (isIgnoredDrag(event)) {
+      return true;
+    }
+    myCellSelectionListener.mouseDragged(event);
+    return true;
+  }
+
+  /**
+   * Whether {@code event} is a left-button drag that must not change the selection at all (see {@link #onSubTableMouseDragged}): a drag of
+   * a popup press, or a drag while the other sub table is editing. {@link SubTable#processMouseMotionEvent} doesn't pass these on, so they
+   * don't start JComponent's Autoscroller either, whose synthetic drags would reach BasicTableUI.
+   */
+  boolean isIgnoredDrag(@NotNull MouseEvent event) {
+    JTable table = (JTable)event.getSource();
+    if (!SwingUtilities.isLeftMouseButton(event) || table.isEditing()) {
+      return false;
+    }
+    JTable otherTable = table == myFrozenTable ? myScrollableTable : myFrozenTable;
+    return myPopupPressActive || isPopupClick(event) || otherTable.isEditing();
+  }
+
+  /** Fires cell popup triggers on mouse release. Presses are routed by {@link SubTable#processMouseEvent}, see onSubTableMousePressed. */
   private static final class CellPopupTriggerListener<M extends TableModel> extends MouseAdapter {
     private final IntUnaryOperator myConverter;
 
     private CellPopupTriggerListener(@NotNull IntUnaryOperator converter) {
       myConverter = converter;
-    }
-
-    @Override
-    public void mousePressed(@NotNull MouseEvent event) {
-      mousePressedOrReleased(event);
     }
 
     @Override
@@ -294,7 +576,17 @@ public class FrozenColumnTable<M extends TableModel> {
       if (!event.isPopupTrigger()) {
         return;
       }
+      // A popup trigger on release (Windows) after a press that was ignored because a cell editor refused to stop: keep the editor, as
+      // for a popup trigger on press (see SubTable.processMouseEvent).
+      @SuppressWarnings("unchecked")
+      FrozenColumnTable<M> source = ((SubTable<M>)event.getSource()).getFrozenColumnTable();
+      if (source.getFrozenTable().isEditing() || source.getScrollableTable().isEditing()) {
+        return;
+      }
+      firePopup(event);
+    }
 
+    private void firePopup(@NotNull MouseEvent event) {
       @SuppressWarnings("unchecked")
       SubTable<M> subTable = (SubTable<M>)event.getSource();
 
@@ -308,44 +600,96 @@ public class FrozenColumnTable<M extends TableModel> {
     }
   }
 
+  /**
+   * Handles drags that bypass {@link SubTable#processMouseMotionEvent}: the synthetic drags of JComponent's Autoscroller (while the mouse is
+   * held outside the viewport) go directly to the motion listeners, after BasicTableUI. Drags handled by processMouseMotionEvent are
+   * consumed and skipped here.
+   */
+  private final class AutoscrollDragListener extends MouseAdapter {
+    @Override
+    public void mouseDragged(@NotNull MouseEvent event) {
+      if (!event.isConsumed() && onSubTableMouseDragged(event)) {
+        event.consume();
+      }
+    }
+  }
+
   private static final class CellSelectionListener<M extends TableModel> extends MouseAdapter {
 
-    @Override
-    public void mousePressed(@NotNull MouseEvent event) {
+    /** Handles a popup or modified press (see onSubTableMousePressed); {@code popupClick} tells whether it opens a context menu. */
+    void mousePressed(@NotNull MouseEvent event, boolean popupClick) {
       @SuppressWarnings("unchecked")
       SubTable<M> subTable = (SubTable<M>)event.getSource();
       FrozenColumnTable<M> source = subTable.getFrozenColumnTable();
 
       Point point = event.getPoint();
       int viewRowIndex = subTable.rowAtPoint(point);
-      int viewColumnIndex = source.adjustedColumnIndex(subTable.columnAtPoint(point), subTable);
+      int subColumnIndex = subTable.columnAtPoint(point);
+      if (viewRowIndex < 0 || subColumnIndex < 0) {
+        // Outside of the cells: keep the selection, like BasicTableUI does.
+        event.consume();
+        return;
+      }
+      if (popupClick && subTable.isCellSelected(viewRowIndex, subColumnIndex)) {
+        // Keep a (multi-cell) selection when the context menu is opened inside it, so that its actions apply to all selected cells.
+        subTable.requestFocusInWindow();
+        event.consume();
+        return;
+      }
+      int viewColumnIndex = source.adjustedColumnIndex(subColumnIndex, subTable);
       boolean extend = event.isShiftDown();
-      source.gotoColumn(viewColumnIndex, extend);
       int viewRowAnchor = !extend || subTable.getSelectionModel().isSelectionEmpty()
                           ? viewRowIndex
                           : subTable.getSelectionModel().getAnchorSelectionIndex();
+      // Select the rows first, so that gotoColumn scrolls to the clicked row rather than the previous one.
       subTable.getSelectionModel().setSelectionInterval(viewRowAnchor, viewRowIndex);
+      source.gotoColumn(viewColumnIndex, extend);
       event.consume();
     }
 
     @Override
     public void mouseDragged(@NotNull MouseEvent event) {
+      if (!SwingUtilities.isLeftMouseButton(event) || FrozenColumnTable.isPopupClick(event)) {
+        return;
+      }
       @SuppressWarnings("unchecked")
       SubTable<M> subTable = (SubTable<M>)event.getSource();
       FrozenColumnTable<M> source = subTable.getFrozenColumnTable();
+      int rowCount = source.getRowCount();
+      int columnCount = source.getColumnCount();
+      if (rowCount == 0 || columnCount == 0) {
+        return;
+      }
 
       Point point = event.getPoint();
       int viewRowIndex = subTable.rowAtPoint(point);
-      int viewColumnIndex = source.adjustedColumnIndex(subTable.columnAtPoint(point), subTable);
+      if (viewRowIndex < 0) {
+        viewRowIndex = point.y < 0 ? 0 : rowCount - 1;
+      }
+      int subColumnIndex = subTable.columnAtPoint(point);
+      if (subTable == source.getScrollableTable() && point.x < subTable.getVisibleRect().x) {
+        // Left of the visible part of the scrolled scrollable table, i.e. over the frozen table: not the columns scrolled out of view.
+        subColumnIndex = -1;
+      }
+      int viewColumnIndex = source.adjustedColumnIndex(subColumnIndex, subTable);
       if (viewColumnIndex < 0) {
         JTable otherTable = source.getFrozenTable() == subTable ? source.getScrollableTable() : source.getFrozenTable();
-        point = SwingUtilities.convertPoint(subTable, point, otherTable);
-        viewColumnIndex = source.adjustedColumnIndex(otherTable.columnAtPoint(point), otherTable);
+        Point otherPoint = SwingUtilities.convertPoint(subTable, point, otherTable);
+        int otherColumnIndex = otherTable.columnAtPoint(otherPoint);
+        if (otherTable == source.getScrollableTable() && otherPoint.x < otherTable.getVisibleRect().x) {
+          // Left of the visible part of the scrolled scrollable table: not the columns scrolled out of view.
+          otherColumnIndex = -1;
+        }
+        viewColumnIndex = source.adjustedColumnIndex(otherColumnIndex, otherTable);
+        if (viewColumnIndex < 0) {
+          Point frozenPoint = subTable == source.getFrozenTable() ? point : otherPoint;
+          viewColumnIndex = frozenPoint.x < 0 ? 0 : columnCount - 1;
+        }
       }
-      source.gotoColumn(viewColumnIndex, true);
       int viewRowAnchor =
         subTable.getSelectionModel().isSelectionEmpty() ? viewRowIndex : subTable.getSelectionModel().getAnchorSelectionIndex();
       subTable.getSelectionModel().setSelectionInterval(viewRowAnchor, viewRowIndex);
+      source.gotoColumn(viewColumnIndex, true);
       event.consume();
     }
   }
@@ -391,8 +735,22 @@ public class FrozenColumnTable<M extends TableModel> {
   }
 
   public final void selectCellAt(int viewRowIndex, int viewColumnIndex) {
+    selectCellAt(viewRowIndex, viewColumnIndex, true);
+  }
+
+  final void selectCellAt(int viewRowIndex, int viewColumnIndex, boolean requestFocus) {
     setRowSelectionInterval(viewRowIndex, viewRowIndex);
-    gotoColumn(viewColumnIndex, false);
+    gotoColumn(viewColumnIndex, false, requestFocus);
+  }
+
+  final void focusSelectedSubTable() {
+    if (mySelectedColumn < 0) {
+      return;
+    }
+    JTable table = mySelectedColumn < getFrozenColumnCount() ? myFrozenTable : myScrollableTable;
+    if (!table.hasFocus()) {
+      table.requestFocus();
+    }
   }
 
   public final int getSelectedModelRowIndex() {
@@ -418,24 +776,67 @@ public class FrozenColumnTable<M extends TableModel> {
     return column >= 0 ? convertColumnIndexToModel(column) : -1;
   }
 
+  /** Returns the model indices of the selected columns of both sub tables, in view order. */
+  public final int[] getSelectedModelColumns() {
+    int frozenColumnCount = getFrozenColumnCount();
+    return IntStream.concat(Arrays.stream(myFrozenTable.getSelectedColumns()),
+                            Arrays.stream(myScrollableTable.getSelectedColumns()).map(column -> column + frozenColumnCount))
+      .map(this::convertColumnIndexToModel)
+      .toArray();
+  }
+
+  /**
+   * Returns the selected cells, which are all selected rows times all selected columns, row by row in view order. The lead cell is only
+   * one of them, see {@link #getSelectedModelRowIndex} and {@link #getSelectedModelColumnIndex}.
+   *
+   * <p>This builds a new list of rows x columns cells on every call (e.g. 240k cells after Select All on 3,000 keys and 80 locales), so it
+   * is intended for when an action is performed, not for frequent calls such as {@code AnAction.update} or selection listeners. Use
+   * {@link #getSelectedModelRows} and {@link #getSelectedModelColumns} when the rows or columns (or their counts) are enough.
+   */
+  @NotNull
+  public final List<ModelCell> getSelectedModelCells() {
+    int[] rows = getSelectedModelRows();
+    int[] columns = getSelectedModelColumns();
+    List<ModelCell> cells = new ArrayList<>(rows.length * columns.length);
+    for (int row : rows) {
+      for (int column : columns) {
+        cells.add(new ModelCell(row, column));
+      }
+    }
+    return cells;
+  }
+
+  /** A cell of the table model. */
+  public record ModelCell(int row, int column) {
+  }
+
   public final void selectAll() {
-    if (getRowCount() == 0) {
+    if (getRowCount() == 0 || getColumnCount() == 0) {
       return;
     }
-    myFrozenTable.changeSelection(getRowCount() - 1, getFrozenColumnCount() - 1, false, false);
-    myScrollableTable.changeSelection(getRowCount() - 1, getScrollableTable().getColumnCount() - 1, false, false);
-    myFrozenTable.changeSelection(0, 0, false, true);
-    myScrollableTable.changeSelection(0, 0, false, true);
-    myAnchorColumn = getColumnCount() - 1;
-    mySelectedColumn = 0;
+    updateColumnSelection(() -> {
+      if (getFrozenColumnCount() > 0) {
+        myFrozenTable.changeSelection(getRowCount() - 1, getFrozenColumnCount() - 1, false, false);
+        myFrozenTable.changeSelection(0, 0, false, true);
+      }
+      if (myScrollableTable.getColumnCount() > 0) {
+        myScrollableTable.changeSelection(getRowCount() - 1, myScrollableTable.getColumnCount() - 1, false, false);
+        myScrollableTable.changeSelection(0, 0, false, true);
+      }
+      myAnchorColumn = getColumnCount() - 1;
+      mySelectedColumn = 0;
+    });
+    fireSelectedCellChanged(false);
     scrollIntoView();
   }
 
   public final void clearSelection() {
-    myAnchorColumn = -1;
-    mySelectedColumn = -1;
-    myFrozenTable.clearSelection();
-    myScrollableTable.clearSelection();
+    updateColumnSelection(() -> {
+      myAnchorColumn = -1;
+      mySelectedColumn = -1;
+      myFrozenTable.clearSelection();
+      myScrollableTable.clearSelection();
+    });
   }
 
   // Override row movement when not extending the selection: This should clear the selection in the other table.
@@ -449,16 +850,18 @@ public class FrozenColumnTable<M extends TableModel> {
     myFrozenTable.getSelectionModel().setSelectionInterval(row, row);
     myScrollableTable.getSelectionModel().setSelectionInterval(row, row);
     int fixedColumns = getFrozenColumnCount();
-    if (column < fixedColumns) {
-      myFrozenTable.getColumnModel().getSelectionModel().setSelectionInterval(column, column);
-      myScrollableTable.getColumnModel().getSelectionModel().clearSelection();
-    }
-    else {
-      myFrozenTable.getColumnModel().getSelectionModel().clearSelection();
-      myScrollableTable.getColumnModel().getSelectionModel().setSelectionInterval(column - fixedColumns, column - fixedColumns);
-    }
-    myAnchorColumn = column;
-    mySelectedColumn = column;
+    updateColumnSelection(() -> {
+      if (column < fixedColumns) {
+        myFrozenTable.getColumnModel().getSelectionModel().setSelectionInterval(column, column);
+        myScrollableTable.getColumnModel().getSelectionModel().clearSelection();
+      }
+      else {
+        myFrozenTable.getColumnModel().getSelectionModel().clearSelection();
+        myScrollableTable.getColumnModel().getSelectionModel().setSelectionInterval(column - fixedColumns, column - fixedColumns);
+      }
+      myAnchorColumn = column;
+      mySelectedColumn = column;
+    });
     fireSelectedCellChanged(false);
     scrollIntoView();
   }
@@ -487,23 +890,34 @@ public class FrozenColumnTable<M extends TableModel> {
   }
 
   public final void gotoColumn(int column, boolean extendFromAnchor) {
-    if (!extendFromAnchor) {
-      myAnchorColumn = -1;
+    gotoColumn(column, extendFromAnchor, true);
+  }
 
-      int row = getSelectedRow();
-      myFrozenTable.getSelectionModel().setSelectionInterval(row, row);
+  private void gotoColumn(int column, boolean extendFromAnchor, boolean requestFocus) {
+    int columnCount = getColumnCount();
+    if (columnCount == 0) {
+      return;
     }
-    if (column < getFrozenColumnCount()) {
-      gotoFrozenColumn(column);
-    }
-    else {
-      gotoScrollableColumn(column - getFrozenColumnCount());
-    }
+    int clampedColumn = Math.max(0, Math.min(column, columnCount - 1));
+    updateColumnSelection(() -> {
+      if (!extendFromAnchor) {
+        myAnchorColumn = -1;
+
+        int row = getSelectedRow();
+        myFrozenTable.getSelectionModel().setSelectionInterval(row, row);
+      }
+      if (clampedColumn < getFrozenColumnCount()) {
+        gotoFrozenColumn(clampedColumn, requestFocus);
+      }
+      else {
+        gotoScrollableColumn(clampedColumn - getFrozenColumnCount(), requestFocus);
+      }
+    });
     fireSelectedCellChanged(false);
     scrollIntoView();
   }
 
-  private void gotoFrozenColumn(int column) {
+  private void gotoFrozenColumn(int column, boolean requestFocus) {
     final int targetColumn = Math.max(0, column);
     if (myAnchorColumn < 0) {
       myAnchorColumn = targetColumn;
@@ -520,13 +934,13 @@ public class FrozenColumnTable<M extends TableModel> {
     int frozenAnchor = Math.min(myAnchorColumn, getFrozenColumnCount() - 1);
     myFrozenTable.getColumnModel().getSelectionModel().setSelectionInterval(frozenAnchor, targetColumn);
 
-    if (!myFrozenTable.hasFocus()) {
+    if (requestFocus && !myFrozenTable.hasFocus()) {
       myFrozenTable.requestFocus();
     }
     mySelectedColumn = targetColumn;
   }
 
-  private void gotoScrollableColumn(int column) {
+  private void gotoScrollableColumn(int column, boolean requestFocus) {
     final int targetColumn = Math.min(myScrollableTable.getColumnCount() - 1, column);
     if (myAnchorColumn < 0) {
       myAnchorColumn = targetColumn + getFrozenColumnCount();
@@ -542,7 +956,7 @@ public class FrozenColumnTable<M extends TableModel> {
     int scrollableAnchor = Math.max(myAnchorColumn - getFrozenColumnCount(), 0);
     myScrollableTable.getColumnModel().getSelectionModel().setSelectionInterval(scrollableAnchor, targetColumn);
 
-    if (!myScrollableTable.hasFocus()) {
+    if (requestFocus && !myScrollableTable.hasFocus()) {
       myScrollableTable.requestFocus();
     }
     mySelectedColumn = targetColumn + getFrozenColumnCount();
@@ -637,11 +1051,17 @@ public class FrozenColumnTable<M extends TableModel> {
     return renderer.getTableCellRendererComponent(table, value, false, false, viewRowIndex, viewColumnIndex).getPreferredSize().width + 2;
   }
 
+  /**
+   * Returns the frozen sub table. Mouse presses that open a popup or have a selection modifier are consumed before its mouse listeners (see
+   * {@link SubTable#processMouseEvent}), so use {@link FrozenColumnTableListener#cellPopupTriggered} for popup menus rather than a mouse
+   * listener on this table.
+   */
   @NotNull
   public final JTable getFrozenTable() {
     return myFrozenTable;
   }
 
+  /** Returns the scrollable sub table. See {@link #getFrozenTable} about its mouse listeners. */
   @NotNull
   public final JTable getScrollableTable() {
     return myScrollableTable;
