@@ -23,6 +23,8 @@ import com.android.tools.profiler.perfetto.proto.TraceProcessor.QueryParameters.
 import com.android.tools.profilers.FakeFeatureTracker
 import com.android.tools.profilers.FakeIdeProfilerServices
 import com.android.tools.profilers.cpu.systemtrace.ProcessModel
+import com.android.tools.profilers.memory.adapters.FakeCaptureObject
+import com.android.tools.profilers.memory.adapters.classifiers.NativeMemoryHeapSet
 import com.android.tools.sherlock.common.system.perfetto.query.QueryEngine
 import com.android.tools.sherlock.common.system.perfetto.query.QueryFailedException
 import com.google.common.truth.Truth.assertThat
@@ -291,6 +293,82 @@ class TraceProcessorShellServiceTest {
     } finally {
       Thread.interrupted()
     }
+  }
+
+  @Test
+  fun `loadNativeMemoryData populates memorySet and tracks OK query and method timings`() {
+    val traceFile = tempFolder.newFile("native-ok.heapprofd")
+    val ideServices = FakeIdeProfilerServices()
+    val tracker = ideServices.featureTracker as FakeFeatureTracker
+
+    val callsiteRows = TableQueryResult(listOf("id", "parent_id", "frame_id"), listOf(listOf(1L, null, 1L)))
+    val frameRows =
+      TableQueryResult(
+        listOf("id", "name", "module", "source_file", "line_number"),
+        listOf(listOf(1L, "malloc", "/lib/libc.so", null, null)),
+      )
+    val allocRows = TableQueryResult(listOf("ts", "count", "size", "callsite_id"), listOf(listOf(100L, 2L, 64L, 1L)))
+
+    val (service, _) =
+      createTestShellService(disposableRule.disposable) { _ ->
+        FakeShellClient(
+          onQuery = { query ->
+            when (query) {
+              NativeAllocationShellQueries.CALLSITE_SQL -> Futures.immediateFuture(callsiteRows)
+              NativeAllocationShellQueries.FRAMES_SQL -> Futures.immediateFuture(frameRows)
+              else -> Futures.immediateFuture(allocRows)
+            }
+          }
+        )
+      }
+
+    assertThat(service.loadTrace(50L, traceFile, ideServices)).isTrue()
+    val heapSet = NativeMemoryHeapSet(FakeCaptureObject.Builder().build())
+    service.loadNativeMemoryData(50L, "arm64", heapSet, ideServices)
+
+    assertThat(heapSet.deltaAllocationCount).isEqualTo(2)
+    assertThat(heapSet.allocationSize).isEqualTo(64)
+    val okMetric = tracker.traceProcessorQueryMetrics.last()
+    assertThat(okMetric.first).isEqualTo(AndroidProfilerEvent.Type.TPD_QUERY_LOAD_MEMORY_DATA)
+    assertThat(okMetric.second.queryStatus).isEqualTo(QueryReturnStatus.OK)
+    assertThat(okMetric.second.methodDurationMs).isGreaterThan(okMetric.second.grpcQueryDurationMs)
+  }
+
+  @Test
+  fun `loadNativeMemoryData tracks QUERY_ERROR and leaves memorySet untouched on SQL error`() {
+    val traceFile = tempFolder.newFile("native-sql-err.heapprofd")
+    val ideServices = FakeIdeProfilerServices()
+    val tracker = ideServices.featureTracker as FakeFeatureTracker
+    val (service, _) =
+      createTestShellService(disposableRule.disposable) { _ ->
+        FakeShellClient(onQuery = { Futures.immediateFailedFuture(QueryFailedException("bad sql")) })
+      }
+
+    assertThat(service.loadTrace(51L, traceFile, ideServices)).isTrue()
+    val heapSet = NativeMemoryHeapSet(FakeCaptureObject.Builder().build())
+    service.loadNativeMemoryData(51L, "arm64", heapSet, ideServices)
+
+    assertThat(heapSet.instancesCount).isEqualTo(0)
+    assertThat(tracker.traceProcessorQueryMetrics.last().first).isEqualTo(AndroidProfilerEvent.Type.TPD_QUERY_LOAD_MEMORY_DATA)
+    assertThat(tracker.traceProcessorQueryMetrics.last().second.queryStatus).isEqualTo(QueryReturnStatus.QUERY_ERROR)
+  }
+
+  @Test
+  fun `loadNativeMemoryData tracks QUERY_FAILED and throws RuntimeException on transport failure`() {
+    val traceFile = tempFolder.newFile("native-io-err.heapprofd")
+    val ideServices = FakeIdeProfilerServices()
+    val tracker = ideServices.featureTracker as FakeFeatureTracker
+    val (service, _) =
+      createTestShellService(disposableRule.disposable) { _ ->
+        FakeShellClient(onQuery = { Futures.immediateFailedFuture(IOException("pipe broke")) })
+      }
+
+    assertThat(service.loadTrace(52L, traceFile, ideServices)).isTrue()
+    assertThrows(RuntimeException::class.java) {
+      service.loadNativeMemoryData(52L, "arm64", NativeMemoryHeapSet(FakeCaptureObject.Builder().build()), ideServices)
+    }
+    assertThat(tracker.traceProcessorQueryMetrics.last().first).isEqualTo(AndroidProfilerEvent.Type.TPD_QUERY_LOAD_MEMORY_DATA)
+    assertThat(tracker.traceProcessorQueryMetrics.last().second.queryStatus).isEqualTo(QueryReturnStatus.QUERY_FAILED)
   }
 
   @Test

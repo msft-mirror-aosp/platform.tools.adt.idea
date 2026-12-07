@@ -16,6 +16,7 @@
 package com.android.tools.idea.profilers.perfetto.traceprocessor
 
 import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.profiler.perfetto.proto.Memory.NativeAllocationContext
 import com.android.tools.profiler.perfetto.proto.TraceProcessor.GetPrimitiveFieldsResult
 import com.android.tools.profiler.perfetto.proto.TraceProcessor.GetReferencesResult
 import com.android.tools.profiler.perfetto.proto.TraceProcessor.HeapDumpInstancesResult
@@ -46,7 +47,8 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
 
 /**
- * [TraceProcessorService] backed by Perfetto's stock `trace_processor_shell` (via the stdio [Client]) for Heap Dump.
+ * [TraceProcessorService] backed by Perfetto's stock `trace_processor_shell` (via the stdio [Client]) for Heap Dump and Native
+ * Allocations.
  *
  * System Trace methods are unsupported; only memory profiling tasks are implemented here.
  */
@@ -105,45 +107,18 @@ internal constructor(
   }
 
   override fun loadHeapDumpData(traceId: Long, ideProfilerServices: IdeProfilerServices): HeapDumpResult {
-    val methodStopwatch = Stopwatch.createStarted(ticker)
-    val queryStopwatch = Stopwatch.createStarted(ticker)
-    fun recordMetric(status: QueryReturnStatus) {
-      if (queryStopwatch.isRunning) queryStopwatch.stop()
-      if (methodStopwatch.isRunning) methodStopwatch.stop()
-      ideProfilerServices.featureTracker.trackTraceProcessorHeapDumpData(
-        status,
-        methodStopwatch.elapsed(TimeUnit.MILLISECONDS),
-        queryStopwatch.elapsed(TimeUnit.MILLISECONDS),
-      )
-    }
-
-    LOGGER.info("TP Shell Service: Querying heap dump data for trace $traceId.")
-    val result =
-      runServiceCall(
-        onFailure = { e ->
-          if (e is QueryFailedException) {
-            recordMetric(QueryReturnStatus.QUERY_ERROR)
-            LOGGER.warn("TP Shell Service: Heap dump query error for trace $traceId: ${e.error}")
-            return HeapDumpResult.getDefaultInstance()
-          }
-          recordMetric(QueryReturnStatus.QUERY_FAILED)
-          val message = "TP Shell Service: Failed to get heap dump data for trace $traceId: ${e.message}"
-          LOGGER.warn(message)
-          throw RuntimeException(message, e)
-        }
-      ) {
-        val rawResults =
-          sessionManager.execute(traceId) { client, capture ->
-            val classResult = querySync(client, capture, HeapDumpShellQueries.buildClassOverviewSql())
-            val heapResult = querySync(client, capture, HeapDumpShellQueries.buildHeapOverviewSql())
-            classResult to heapResult
-          }
-        queryStopwatch.stop()
-        HeapDumpShellQueries.mapHeapDumpResult(rawResults.first, rawResults.second)
-      }
-
-    recordMetric(QueryReturnStatus.OK)
-    return result
+    return runTrackedQuery(
+      traceId = traceId,
+      label = "heap dump",
+      trackMetric = ideProfilerServices.featureTracker::trackTraceProcessorHeapDumpData,
+      onQueryError = HeapDumpResult::getDefaultInstance,
+      fetch = { client, capture ->
+        val classResult = querySync(client, capture, HeapDumpShellQueries.buildClassOverviewSql())
+        val heapResult = querySync(client, capture, HeapDumpShellQueries.buildHeapOverviewSql())
+        classResult to heapResult
+      },
+      process = { (classResult, heapResult) -> HeapDumpShellQueries.mapHeapDumpResult(classResult, heapResult) },
+    )
   }
 
   override fun getInstances(
@@ -222,8 +197,27 @@ internal constructor(
     }
   }
 
+  // Unlike legacy TPD, trace_processor_shell does not run load-time native symbolization while opening
+  // a trace; symbols are read from the file once embedded at recording time via traceconv (b/531691024).
   override fun loadNativeMemoryData(traceId: Long, abi: String, memorySet: NativeMemoryHeapSet, ideProfilerServices: IdeProfilerServices) {
-    throw UnsupportedOperationException("Native Allocations on trace_processor_shell is not yet implemented.")
+    runTrackedQuery(
+      traceId = traceId,
+      label = "native memory",
+      trackMetric = ideProfilerServices.featureTracker::trackTraceProcessorNativeMemoryData,
+      onQueryError = {},
+      fetch = { client, capture ->
+        // Map each query result incrementally so only one PerfettoQueryResult is retained on the JVM heap at a time.
+        val builder = NativeAllocationContext.newBuilder()
+        NativeAllocationShellQueries.addCallsites(builder, querySync(client, capture, NativeAllocationShellQueries.CALLSITE_SQL))
+        NativeAllocationShellQueries.addFrames(builder, querySync(client, capture, NativeAllocationShellQueries.FRAMES_SQL))
+        NativeAllocationShellQueries.addAllocations(builder, querySync(client, capture, NativeAllocationShellQueries.ALLOCATIONS_SQL))
+        builder.build()
+      },
+      process = { context ->
+        // Perfetto's SQL demangle() handles all platforms (including Windows), so no external c++filt demangler is needed.
+        HeapProfdConverter(memorySet, NO_OP_DEMANGLER).populateHeapSet(context)
+      },
+    )
   }
 
   override fun getProcessMetadata(traceId: Long, ideProfilerServices: IdeProfilerServices): List<ProcessModel> = unsupportedSystemTrace()
@@ -260,6 +254,50 @@ internal constructor(
       onFailure(e)
     }
 
+  /**
+   * Executes a tracked query (`fetch` inside [TraceProcessorShellSessionManager.execute], then `process` after stopping the query
+   * stopwatch), recording query/method timings and [QueryReturnStatus] analytics.
+   */
+  private fun <R, T> runTrackedQuery(
+    traceId: Long,
+    label: String,
+    trackMetric: (QueryReturnStatus, Long, Long) -> Unit,
+    onQueryError: () -> T,
+    fetch: (Client, TraceCapture) -> R,
+    process: (R) -> T,
+  ): T {
+    val methodStopwatch = Stopwatch.createStarted(ticker)
+    val queryStopwatch = Stopwatch.createStarted(ticker)
+    fun recordMetric(status: QueryReturnStatus) {
+      if (queryStopwatch.isRunning) queryStopwatch.stop()
+      if (methodStopwatch.isRunning) methodStopwatch.stop()
+      trackMetric(status, methodStopwatch.elapsed(TimeUnit.MILLISECONDS), queryStopwatch.elapsed(TimeUnit.MILLISECONDS))
+    }
+
+    LOGGER.info("TP Shell Service: Querying $label data for trace $traceId.")
+    val result =
+      runServiceCall(
+        onFailure = { e ->
+          if (e is QueryFailedException) {
+            recordMetric(QueryReturnStatus.QUERY_ERROR)
+            LOGGER.warn("TP Shell Service: Failed $label query for trace $traceId: ${e.error}")
+            return onQueryError()
+          }
+          recordMetric(QueryReturnStatus.QUERY_FAILED)
+          val message = "TP Shell Service: Failed to get $label data for trace $traceId: ${e.message}"
+          LOGGER.warn(message)
+          throw RuntimeException(message, e)
+        }
+      ) {
+        val fetched = sessionManager.execute(traceId, fetch)
+        queryStopwatch.stop()
+        process(fetched)
+      }
+
+    recordMetric(QueryReturnStatus.OK)
+    return result
+  }
+
   /** Executes an on-demand Heap Dump query, logging errors and returning [emptyValue] on query/session failures. */
   private fun <T> runQueryOrDefault(
     traceId: Long,
@@ -286,6 +324,10 @@ internal constructor(
 
   companion object {
     private val LOGGER = Logger.getInstance(TraceProcessorShellService::class.java)
+    private val NO_OP_DEMANGLER =
+      object : NameDemangler {
+        override fun demangleInplace(stackFrames: Collection<NameHolder>) {}
+      }
 
     /** Returns the application-level [TraceProcessorShellService] instance. */
     @JvmStatic
