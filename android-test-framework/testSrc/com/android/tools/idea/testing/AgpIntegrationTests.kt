@@ -31,7 +31,7 @@ import org.jetbrains.kotlin.util.capitalizeDecapitalize.capitalizeAsciiOnly
 const val GRADLE_SNAPSHOT_VERSION = "10.0.0-20261129002148+0000"
 // For available versions:
 // https://maven.pkg.jetbrains.space/kotlin/p/kotlin/dev/org/jetbrains/kotlin/kotlin-compiler/maven-metadata.xml
-const val KOTLIN_SNAPSHOT_VERSION = "2.5.20-dev-6696"
+const val KOTLIN_SNAPSHOT_VERSION = "2.5.20-dev-7326"
 
 /** An AGP Version definition to be used in AGP integration tests. */
 enum class AgpVersionSoftwareEnvironmentDescriptor(
