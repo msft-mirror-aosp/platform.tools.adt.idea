@@ -173,6 +173,46 @@ class DexBytecodeInspectorImpl : DexBytecodeInspector, BytecodeInspector {
     return instruction.opcode.isReturn() && instruction.index != bytecode.getLastInstructionOfLastLine()?.index
   }
 
+  // TODO(b/594208784): Add override and remove @Suppress("unused") once IDEA-396856 is merged.
+  @Suppress("unused")
+  fun removeSameLineLocations(method: Method, locations: List<Location>): List<Location> {
+    if (locations.size < 2) {
+      return locations
+    }
+    val bytecodes = method.bytecodes()
+    val bytecode = DexBytecode.fromBytes(bytecodes)
+    if (bytecode.instructions.isEmpty()) {
+      return locations
+    }
+    val sorted = locations.sortedBy { it.codeIndex() }
+    val lastInsnIndex = bytecode.instructions.last().index.toLong()
+    if (sorted.first().codeIndex() < 0 || sorted.last().codeIndex() > lastInsnIndex) {
+      return locations
+    }
+    val branchTargets = collectBranchTargets(bytecode.instructions, bytecodes)
+    val result = mutableListOf<Location>()
+    var locIdx = 0
+    var newBlock = true
+    for (instruction in bytecode.instructions) {
+      val insnIndex = instruction.index.toLong()
+      if (insnIndex in branchTargets || instruction.opcode == Opcode.MOVE_EXCEPTION) {
+        newBlock = true
+      }
+      while (locIdx < sorted.size && sorted[locIdx].codeIndex() <= insnIndex) {
+        if (newBlock) {
+          result.add(sorted[locIdx])
+          newBlock = false
+        }
+        locIdx++
+      }
+      if (locIdx >= sorted.size) break
+      if (instruction.opcode.endsBasicBlock()) {
+        newBlock = true
+      }
+    }
+    return result
+  }
+
   companion object {
     /**
      * Returns the contiguous slice of [instructions] containing [targetCodeIndex] that belongs to a single execution of [lines], bounded by
@@ -242,6 +282,67 @@ class DexBytecodeInspectorImpl : DexBytecodeInspector, BytecodeInspector {
     }
   }
 }
+
+private fun collectBranchTargets(instructions: List<Instruction>, bytecodes: ByteArray): Set<Long> {
+  val targets = HashSet<Long>()
+  for (insn in instructions) {
+    val base = insn.index.toLong()
+    val p = insn.payload
+    when (insn.opcode) {
+      Opcode.GOTO -> targets.add(base + p[0].toLong())
+      Opcode.GOTO_16 -> targets.add(base + readShortLe(p, 1).toLong())
+      Opcode.GOTO_32 -> targets.add(base + readIntLe(p, 1).toLong())
+      in Opcode.IF_EQ..Opcode.IF_LEZ -> targets.add(base + readShortLe(p, 1).toLong())
+      Opcode.PACKED_SWITCH -> addSwitchTargets(base, readIntLe(p, 1), bytecodes, isPacked = true, targets)
+      Opcode.SPARSE_SWITCH -> addSwitchTargets(base, readIntLe(p, 1), bytecodes, isPacked = false, targets)
+      else -> Unit
+    }
+  }
+  return targets
+}
+
+private fun addSwitchTargets(base: Long, tableOffset: Int, bytecodes: ByteArray, isPacked: Boolean, targets: MutableSet<Long>) {
+  val tableByteOffsetLong = (base + tableOffset) * 2
+  if (tableByteOffsetLong < 0 || tableByteOffsetLong + 4 > bytecodes.size) return
+  val tableByteOffset = tableByteOffsetLong.toInt()
+  val ident = readShortLe(bytecodes, tableByteOffset).toInt() and 0xFFFF
+  val expectedIdent =
+    when (isPacked) {
+      true -> 0x0100
+      false -> 0x0200
+    }
+  if (ident != expectedIdent) return
+  val size = readShortLe(bytecodes, tableByteOffset + 2).toInt() and 0xFFFF
+  val targetsStartLong =
+    when (isPacked) {
+      true -> tableByteOffsetLong + 8 // ident(2) + size(2) + first_key(4)
+      false -> tableByteOffsetLong + 4 + size.toLong() * 4 // ident(2) + size(2) + keys(size * 4)
+    }
+  if (targetsStartLong + size.toLong() * 4 > bytecodes.size) return
+  val targetsStart = targetsStartLong.toInt()
+  for (i in 0 until size) {
+    targets.add(base + readIntLe(bytecodes, targetsStart + i * 4).toLong())
+  }
+}
+
+private fun readShortLe(bytes: ByteArray, offset: Int): Short =
+  ((bytes[offset].toInt() and 0xFF) or (bytes[offset + 1].toInt() shl 8)).toShort()
+
+private fun readIntLe(bytes: ByteArray, offset: Int): Int =
+  (bytes[offset].toInt() and 0xFF) or
+    ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+    ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+    (bytes[offset + 3].toInt() shl 24)
+
+private fun Opcode.endsBasicBlock(): Boolean =
+  isReturn() ||
+    this == Opcode.THROW ||
+    this == Opcode.GOTO ||
+    this == Opcode.GOTO_16 ||
+    this == Opcode.GOTO_32 ||
+    this == Opcode.PACKED_SWITCH ||
+    this == Opcode.SPARSE_SWITCH ||
+    this in Opcode.IF_EQ..Opcode.IF_LEZ
 
 private data class MethodVisitation(
   val unvisited: List<KotlinMethodSmartStepTarget>,

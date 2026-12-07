@@ -16,12 +16,18 @@
 package com.android.tools.idea.debug
 
 import com.google.common.truth.Truth.assertThat
+import com.sun.jdi.Location
+import com.sun.jdi.Method
 import kexter.Instruction
 import kexter.LineTableEntry
 import kexter.Opcode
 import org.junit.Test
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
 class DexBytecodeInspectorImplTest {
+  private val inspector = DexBytecodeInspectorImpl()
+
   @Test
   fun findTargetSegment_excludesEarlierFinallyCopyAndCatchInlineCall() {
     // Mirrors D8 layout for try / catch / finally with inline calls:
@@ -192,5 +198,148 @@ class DexBytecodeInspectorImplTest {
     assertThat(segment).isNull()
   }
 
+  @Test
+  fun removeSameLineLocations_singleLocationReturnsAsIs() {
+    val loc = mockLocation(0)
+    val method = mock<Method>()
+
+    assertThat(inspector.removeSameLineLocations(method, listOf(loc))).containsExactly(loc)
+  }
+
+  @Test
+  fun removeSameLineLocations_collapsesLocationsInSameBasicBlock() {
+    // 0: nop, 1: nop, 2: nop, 3: return-void
+    val method = mockMethod(byteArrayOf(0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0E, 0x00))
+    val loc0 = mockLocation(0)
+    val loc1 = mockLocation(1)
+    val loc2 = mockLocation(2)
+
+    assertThat(inspector.removeSameLineLocations(method, listOf(loc2, loc0, loc1))).containsExactly(loc0)
+  }
+
+  @Test
+  fun removeSameLineLocations_keepsBranchTargetAndPostBranchBlocks() {
+    // 0: nop, 1: nop, 2: goto +2 (-> 4), 3: nop, 4: nop (branch target), 5: nop, 6: return-void
+    val method =
+      mockMethod(
+        byteArrayOf(
+          0x00,
+          0x00, // 0: nop
+          0x00,
+          0x00, // 1: nop
+          0x28,
+          0x02, // 2: goto +2 (-> 4)
+          0x00,
+          0x00, // 3: nop
+          0x00,
+          0x00, // 4: nop (branch target)
+          0x00,
+          0x00, // 5: nop
+          0x0E,
+          0x00, // 6: return-void
+        )
+      )
+    val loc0 = mockLocation(0)
+    val loc1 = mockLocation(1)
+    val loc3 = mockLocation(3)
+    val loc4 = mockLocation(4)
+    val loc5 = mockLocation(5)
+
+    assertThat(inspector.removeSameLineLocations(method, listOf(loc0, loc1, loc3, loc4, loc5))).containsExactly(loc0, loc3, loc4).inOrder()
+  }
+
+  @Test
+  fun removeSameLineLocations_startsNewBlockAtBranchTargetAfterNonTerminatingInstruction() {
+    // 0: if-eqz v0, +3 (-> 3, indices 0..1), 2: nop (fall-through), 3: nop (branch target), 4: nop, 5: return-void
+    val method =
+      mockMethod(
+        byteArrayOf(
+          0x38,
+          0x00,
+          0x03,
+          0x00, // 0: if-eqz v0, +3 (-> 3)
+          0x00,
+          0x00, // 2: nop (fall-through)
+          0x00,
+          0x00, // 3: nop (branch target)
+          0x00,
+          0x00, // 4: nop
+          0x0E,
+          0x00, // 5: return-void
+        )
+      )
+    val loc2 = mockLocation(2)
+    val loc3 = mockLocation(3)
+    val loc4 = mockLocation(4)
+
+    assertThat(inspector.removeSameLineLocations(method, listOf(loc2, loc3, loc4))).containsExactly(loc2, loc3).inOrder()
+  }
+
+  @Test
+  fun removeSameLineLocations_keepsFirstLocationPerBasicBlockAfterReturnAndThrow() {
+    // 0: nop, 1: return-void, 2: nop, 3: throw v0, 4: nop, 5: return-void
+    val method =
+      mockMethod(
+        byteArrayOf(
+          0x00,
+          0x00, // 0: nop
+          0x0E,
+          0x00, // 1: return-void
+          0x00,
+          0x00, // 2: nop
+          0x27,
+          0x00, // 3: throw v0
+          0x00,
+          0x00, // 4: nop
+          0x0E,
+          0x00, // 5: return-void
+        )
+      )
+    val loc0 = mockLocation(0)
+    val loc2 = mockLocation(2)
+    val loc4 = mockLocation(4)
+
+    assertThat(inspector.removeSameLineLocations(method, listOf(loc0, loc2, loc4))).containsExactly(loc0, loc2, loc4).inOrder()
+  }
+
+  @Test
+  fun removeSameLineLocations_startsNewBlockAtMoveException() {
+    // 0: nop, 1: move-exception v0, 2: nop, 3: return-void
+    val method =
+      mockMethod(
+        byteArrayOf(
+          0x00,
+          0x00, // 0: nop
+          0x0D,
+          0x00, // 1: move-exception v0
+          0x00,
+          0x00, // 2: nop
+          0x0E,
+          0x00, // 3: return-void
+        )
+      )
+    val loc0 = mockLocation(0)
+    val loc1 = mockLocation(1)
+    val loc2 = mockLocation(2)
+
+    assertThat(inspector.removeSameLineLocations(method, listOf(loc0, loc1, loc2))).containsExactly(loc0, loc1).inOrder()
+  }
+
+  @Test
+  fun removeSameLineLocations_outOfRangeCodeIndexReturnsOriginalLocations() {
+    // 0: nop, 1: return-void
+    val method = mockMethod(byteArrayOf(0x00, 0x00, 0x0E, 0x00))
+    val locNeg = mockLocation(-1)
+    val loc0 = mockLocation(0)
+    val locTrailing = mockLocation(5)
+
+    assertThat(inspector.removeSameLineLocations(method, listOf(locNeg, loc0))).containsExactly(locNeg, loc0).inOrder()
+    assertThat(inspector.removeSameLineLocations(method, listOf(loc0, locTrailing))).containsExactly(loc0, locTrailing).inOrder()
+  }
+
   private fun insn(index: Int, opcode: Opcode): Instruction = Instruction.from(opcode, index.toUInt(), ByteArray(0))
+
+  private fun mockMethod(bytecodes: ByteArray): Method = mock<Method>().also { whenever(it.bytecodes()).thenReturn(bytecodes) }
+
+  private fun mockLocation(codeIndex: Long): Location = mock<Location>().also { whenever(it.codeIndex()).thenReturn(codeIndex) }
 }
