@@ -141,6 +141,7 @@ kotlin_test(
         "testSrc/com/android/tools/idea/profilers/performance/TraceProcessorDaemonBenchmarkTest.kt",
     ],
     data = [
+        ":trace_processor_shell_data",
         "//prebuilts/tools/common/trace-processor-daemon",
         "//prebuilts/tools/common/traceconv",
         "//tools/adt/idea/profilers:test_data",

@@ -146,7 +146,7 @@ class PerfettoParser(private val mainProcessSelector: MainProcessSelector, priva
     // one in the UI), so any attempt of doing so (like double clicking very fast in the UI to trigger two parses) might lead to a race
     // condition and end up with a failure.
     synchronized(TPD_LOCK) {
-      val traceProcessor = ideProfilerServices.traceProcessorService
+      val traceProcessor = ideProfilerServices.legacyTraceProcessorService
 
       val traceLoaded = traceProcessor.loadTrace(traceId, file, ideProfilerServices)
       if (!traceLoaded) {

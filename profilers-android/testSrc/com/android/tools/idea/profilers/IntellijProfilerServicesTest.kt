@@ -19,6 +19,8 @@ import com.android.ddmlib.IDevice
 import com.android.ide.common.repository.GoogleMavenArtifactId
 import com.android.tools.idea.execution.common.AndroidSessionInfo
 import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.idea.profilers.perfetto.traceprocessor.TraceProcessorServiceImpl
+import com.android.tools.idea.profilers.perfetto.traceprocessor.TraceProcessorShellService
 import com.android.tools.idea.project.AndroidNotification
 import com.android.tools.idea.project.hyperlink.NotificationHyperlink
 import com.android.tools.idea.projectsystem.AndroidModuleSystem
@@ -126,6 +128,7 @@ class IntellijProfilerServicesTest {
     StudioFlags.PROFILER_LEAKCANARY.clearOverride()
     StudioFlags.PROFILER_SYSTEM_TRACE_IN_EDITOR.clearOverride()
     StudioFlags.PROFILER_METHOD_TRACE_IN_EDITOR.clearOverride()
+    StudioFlags.PROFILER_TRACE_PROCESSOR_SHELL.clearOverride()
     Disposer.dispose(intellijProfilerServices)
   }
 
@@ -832,6 +835,17 @@ class IntellijProfilerServicesTest {
     assertThat(intellijProfilerServices.getProguardMappingForApp("device-2", "com.example.app")).isEqualTo(mappingPath)
     assertThat(intellijProfilerServices.getProguardMappingForApp("device-3", "com.example.app")).isNull()
     assertThat(intellijProfilerServices.getProguardMappingForApp("device-1", "com.other.app")).isNull()
+  }
+
+  @Test
+  fun testGetTraceProcessorServiceFollowsShellFlagAndLegacyAlwaysUsesTpd() {
+    StudioFlags.PROFILER_TRACE_PROCESSOR_SHELL.override(true)
+    assertThat(intellijProfilerServices.traceProcessorService).isInstanceOf(TraceProcessorShellService::class.java)
+    assertThat(intellijProfilerServices.legacyTraceProcessorService).isInstanceOf(TraceProcessorServiceImpl::class.java)
+
+    StudioFlags.PROFILER_TRACE_PROCESSOR_SHELL.override(false)
+    assertThat(intellijProfilerServices.traceProcessorService).isInstanceOf(TraceProcessorServiceImpl::class.java)
+    assertThat(intellijProfilerServices.legacyTraceProcessorService).isInstanceOf(TraceProcessorServiceImpl::class.java)
   }
 
   private fun createSessionInfo(

@@ -433,8 +433,9 @@ public final class StudioFlags {
     "Requires profiler.system.trace.in.editor to be on to take effect");
 
   public static final Flag<Boolean> PROFILER_TRACE_PROCESSOR_SHELL = new BooleanFlag(
-    PROFILER, "trace.processor.shell", "Use Perfetto trace_processor_shell in Sherlock",
-    "Uses Perfetto's trace_processor_shell over stdio instead of the custom gRPC trace processor wrapper");
+    PROFILER, "trace.processor.shell", "Use Perfetto trace_processor_shell",
+    "Uses Perfetto's trace_processor_shell over stdio instead of the custom gRPC backends " +
+    "for System Trace, Heap Dump, and Native Allocations");
 
   public static final Flag<Boolean> PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE = new BooleanFlag(
     PROFILER, "deobfuscation.for.callstack.sample", "Deobfuscation for Callstack Sample",

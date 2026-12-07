@@ -189,10 +189,15 @@ interface IdeProfilerServices {
   val nativeSymbolsDirectories: List<String>
 
   /**
-   * Returns a instance for the [TraceProcessorService] to be used to communicate with the TraceProcessor daemon in order to parse and query
-   * Perfetto traces.
+   * Returns an instance for the [TraceProcessorService] to be used to parse and query Perfetto traces (Heap Dump and Native Allocations).
    */
   val traceProcessorService: TraceProcessorService
+
+  /**
+   * Returns the legacy Trace Processor Daemon [TraceProcessorService] for the deprecated in-profiler System Trace parser.
+   */
+  val legacyTraceProcessorService: TraceProcessorService
+    get() = traceProcessorService
 
   /** If profileableMode is true, performs the ProfileProfileableAction, otherwise performs the ProfileDebuggableAction. */
   fun buildAndLaunchAction(profileableMode: Boolean, device: ProcessListModel.ProfilerDeviceSelection)

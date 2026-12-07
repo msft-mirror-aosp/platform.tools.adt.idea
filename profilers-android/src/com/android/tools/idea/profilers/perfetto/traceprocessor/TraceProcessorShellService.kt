@@ -329,6 +329,10 @@ internal constructor(
         override fun demangleInplace(stackFrames: Collection<NameHolder>) {}
       }
 
+    /** Returns `true` when memory tasks should route through `trace_processor_shell`. */
+    @JvmStatic
+    fun isEnabled(): Boolean = StudioFlags.PROFILER_TRACE_PROCESSOR_SHELL.get()
+
     /** Returns the application-level [TraceProcessorShellService] instance. */
     @JvmStatic
     fun getInstance(): TraceProcessorService = application.getService(TraceProcessorShellService::class.java)

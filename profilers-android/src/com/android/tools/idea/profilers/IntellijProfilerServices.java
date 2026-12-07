@@ -31,6 +31,7 @@ import com.android.tools.idea.profilers.capture.unified.UnifiedProfilerFileEdito
 import com.android.tools.idea.profilers.leakcanary.LeakCanaryAiHandler;
 import com.android.tools.idea.profilers.perfetto.traceconv.TraceconvBundler;
 import com.android.tools.idea.profilers.perfetto.traceprocessor.TraceProcessorServiceImpl;
+import com.android.tools.idea.profilers.perfetto.traceprocessor.TraceProcessorShellService;
 import com.android.tools.idea.profilers.profilingconfig.CpuProfilerConfigConverter;
 import com.android.tools.idea.profilers.stacktrace.IntelliJNativeFrameSymbolizer;
 import com.android.tools.idea.project.AndroidNotification;
@@ -811,6 +812,15 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
   @NotNull
   @Override
   public TraceProcessorService getTraceProcessorService() {
+    if (TraceProcessorShellService.isEnabled()) {
+      return TraceProcessorShellService.getInstance();
+    }
+    return TraceProcessorServiceImpl.getInstance();
+  }
+
+  @NotNull
+  @Override
+  public TraceProcessorService getLegacyTraceProcessorService() {
     return TraceProcessorServiceImpl.getInstance();
   }
 

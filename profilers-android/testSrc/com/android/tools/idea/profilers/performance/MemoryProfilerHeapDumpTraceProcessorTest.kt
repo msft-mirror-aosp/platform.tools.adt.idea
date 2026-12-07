@@ -19,6 +19,7 @@ import com.android.testutils.TestUtils.resolveWorkspacePath
 import com.android.tools.adtui.model.FakeTimer
 import com.android.tools.adtui.model.Range
 import com.android.tools.idea.profilers.perfetto.traceprocessor.TraceProcessorServiceImpl
+import com.android.tools.idea.profilers.perfetto.traceprocessor.TraceProcessorShellService
 import com.android.tools.idea.transport.TransportService
 import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
 import com.android.tools.idea.transport.faketransport.FakeTransportService
@@ -32,14 +33,15 @@ import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.memory.MemoryProfiler
 import com.android.tools.profilers.memory.adapters.CaptureObject
 import com.android.tools.profilers.memory.adapters.HeapDumpCaptureObject
+import com.android.tools.profilers.perfetto.traceprocessor.TraceProcessorService
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.ApplicationRule
+import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.registerServiceInstance
 import java.time.Instant
 import kotlin.system.measureNanoTime
-import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -49,7 +51,7 @@ import org.junit.Test
  * [FakeIdeProfilerServices]. [MemoryProfilerHeapDumpTest] covers the legacy perflib path on the same files, and the load metrics here are
  * logged to the same graphs so both backends can be compared side by side.
  *
- * Note: the memory metric only covers the Studio JVM. The heap graph itself lives in the out-of-process Trace Processor Daemon.
+ * Note: the memory metric only covers the Studio JVM. The heap graph itself lives in the out-of-process Trace Processor backend.
  */
 class MemoryProfilerHeapDumpTraceProcessorTest {
   private val loadBenchmark =
@@ -64,24 +66,25 @@ class MemoryProfilerHeapDumpTraceProcessorTest {
   private val ideServices = FakeIdeProfilerServices()
   private val timer = FakeTimer()
   private val transportService = FakeTransportService(timer)
-  private lateinit var traceProcessorService: TraceProcessorServiceImpl
+  private lateinit var traceProcessorService: TraceProcessorService
 
   @get:Rule val appRule = ApplicationRule()
+
+  @get:Rule val disposableRule = DisposableRule()
 
   @get:Rule val grpcChannel = FakeGrpcChannel(javaClass.simpleName, transportService)
 
   @Before
   fun setUp() {
     ApplicationManager.getApplication().registerServiceInstance(TransportService::class.java, TransportServiceTestImpl(transportService))
-    // Use a real instance of the Trace Processor service instead of the fake one.
-    traceProcessorService = TraceProcessorServiceImpl()
+    // Use a fresh instance matching the active backend flag instead of the fake or application singleton.
+    traceProcessorService =
+      if (TraceProcessorShellService.isEnabled()) {
+        TraceProcessorShellService().also { Disposer.register(disposableRule.disposable, it) }
+      } else {
+        TraceProcessorServiceImpl().also { Disposer.register(disposableRule.disposable, it) }
+      }
     ideServices.setTraceProcessorService(traceProcessorService)
-  }
-
-  @After
-  fun tearDown() {
-    // Shut down the daemon so we don't leave dangling processes.
-    Disposer.dispose(traceProcessorService)
   }
 
   @Test
@@ -102,7 +105,7 @@ class MemoryProfilerHeapDumpTraceProcessorTest {
     val capture =
       HeapDumpCaptureObject(profilers.client, profilers.session, dumpInfo, null, ideServices.featureTracker, ideServices, { file })
     try {
-      // Load: spawns the daemon, parses the hprof, fetches the class overview and preloads the leak / bitmap filter instances.
+      // Load: spawns the backend process, parses the hprof, fetches the class overview and preloads the leak / bitmap filter instances.
       // load() returns true whenever the file exists, so check isError to make sure we didn't benchmark a failed load.
       loadBenchmark(name) { capture.load(null, null) }
       assertThat(capture.isError).isFalse()
