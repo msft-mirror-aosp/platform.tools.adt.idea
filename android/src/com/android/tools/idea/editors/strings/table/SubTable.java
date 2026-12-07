@@ -16,6 +16,8 @@
 package com.android.tools.idea.editors.strings.table;
 
 import com.google.common.collect.Maps;
+import com.intellij.ide.CopyProvider;
+import com.intellij.ide.CutProvider;
 import com.intellij.ide.PasteProvider;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.DataContext;
@@ -23,9 +25,11 @@ import com.intellij.openapi.actionSystem.DataSink;
 import com.intellij.openapi.actionSystem.PlatformDataKeys;
 import com.intellij.openapi.actionSystem.UiDataProvider;
 import com.intellij.openapi.ide.CopyPasteManager;
+import com.intellij.openapi.project.DumbAware;
 import com.intellij.ui.TableSpeedSearch;
 import com.intellij.ui.table.JBTable;
 import java.awt.Dimension;
+import java.awt.datatransfer.StringSelection;
 import java.awt.datatransfer.Transferable;
 import java.awt.event.MouseEvent;
 import java.util.List;
@@ -40,7 +44,11 @@ import javax.swing.table.TableColumn;
 import javax.swing.table.TableModel;
 import org.jetbrains.annotations.NotNull;
 
-final class SubTable<M extends TableModel> extends JBTable implements UiDataProvider, PasteProvider {
+/**
+ * One of the two tables of a {@link FrozenColumnTable}. {@link DumbAware}, like the Translations Editor, so that its copy, cut and paste
+ * providers also work while indexing.
+ */
+final class SubTable<M extends TableModel> extends JBTable implements UiDataProvider, CopyProvider, CutProvider, PasteProvider, DumbAware {
   private final FrozenColumnTable<M> myFrozenColumnTable;
 
   SubTable(@NotNull SubTableModel model, @NotNull FrozenColumnTable<M> frozenColumnTable) {
@@ -248,6 +256,11 @@ final class SubTable<M extends TableModel> extends JBTable implements UiDataProv
 
   @Override
   public void uiDataSnapshot(@NotNull DataSink sink) {
+    // Copy and cut cover both sub tables, so leave them to the editor (its text) while either sub table is editing.
+    if (!myFrozenColumnTable.isEditingAnySubTable()) {
+      sink.set(PlatformDataKeys.COPY_PROVIDER, this);
+      sink.set(PlatformDataKeys.CUT_PROVIDER, this);
+    }
     sink.set(PlatformDataKeys.PASTE_PROVIDER, this);
   }
 
@@ -255,6 +268,47 @@ final class SubTable<M extends TableModel> extends JBTable implements UiDataProv
   @Override
   public ActionUpdateThread getActionUpdateThread() {
     return ActionUpdateThread.EDT;
+  }
+
+  @Override
+  public boolean isCopyEnabled(@NotNull DataContext dataContext) {
+    return !myFrozenColumnTable.isEditingAnySubTable() && myFrozenColumnTable.isCopyPossible();
+  }
+
+  @Override
+  public boolean isCopyVisible(@NotNull DataContext dataContext) {
+    return true;
+  }
+
+  @Override
+  public void performCopy(@NotNull DataContext dataContext) {
+    if (!myFrozenColumnTable.isEditingAnySubTable() && myFrozenColumnTable.isCopyPossible()) {
+      CopyPasteManager.getInstance().setContents(new StringSelection(myFrozenColumnTable.getSelectedCellsAsText()));
+    }
+  }
+
+  @Override
+  public boolean isCutEnabled(@NotNull DataContext dataContext) {
+    return !myFrozenColumnTable.isEditingAnySubTable() && myFrozenColumnTable.isCutPossible();
+  }
+
+  @Override
+  public boolean isCutVisible(@NotNull DataContext dataContext) {
+    return true;
+  }
+
+  /**
+   * Clears the selection (see {@link FrozenColumnTable#cutSelectedCells}) and puts its text (like {@link #performCopy}) on the clipboard,
+   * unless the cut reported that it couldn't clear anything (e.g. the files kept changing meanwhile), in which case the clipboard is kept.
+   */
+  @Override
+  public void performCut(@NotNull DataContext dataContext) {
+    if (!myFrozenColumnTable.isEditingAnySubTable() && myFrozenColumnTable.isCutPossible()) {
+      String text = myFrozenColumnTable.getSelectedCellsAsText();
+      if (myFrozenColumnTable.cutSelectedCells()) {
+        CopyPasteManager.getInstance().setContents(new StringSelection(text));
+      }
+    }
   }
 
   @Override

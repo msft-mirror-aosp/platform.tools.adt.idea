@@ -51,6 +51,8 @@ import com.android.tools.idea.res.IdeResourcesUtil;
 import com.android.tools.idea.res.ModuleResourceRepository;
 import com.android.tools.idea.res.StringResourceWriter;
 import com.android.tools.res.LocalResourceRepository;
+import com.intellij.ide.CopyProvider;
+import com.intellij.ide.CutProvider;
 import com.intellij.ide.DataManager;
 import com.intellij.ide.PasteProvider;
 import com.intellij.ide.impl.HeadlessDataManager;
@@ -73,6 +75,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.ide.CopyPasteManager;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.openapi.ui.Messages;
@@ -80,6 +83,7 @@ import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.ThrowableComputable;
 import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.vfs.VfsUtil;
@@ -95,6 +99,7 @@ import com.intellij.util.ref.GCUtil;
 import java.awt.Component;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
+import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
@@ -130,6 +135,7 @@ public final class StringResourceViewPanelTest extends AndroidTestCase {
   private StringResourceTable myTable;
   private LocalResourceRepository<VirtualFile> myRepository;
   private StringResourceWriter myStringResourceWriter;
+  private boolean myUsesProductionDataManager;
 
   @Override
   protected void setUp() throws Exception {
@@ -2131,8 +2137,176 @@ public final class StringResourceViewPanelTest extends AndroidTestCase {
     });
   }
 
+  public void testCopyThenPasteSelectionSpanningFrozenAndScrollableColumns() throws Exception {
+    CopyProvider copyProvider = getCopyProvider();
+    PasteProvider pasteProvider = getPasteProvider();
+    int enColumn = findLocaleColumn("en");
+    assertThat(enColumn).isEqualTo(StringResourceTableModel.DEFAULT_VALUE_COLUMN + 1);
+
+    // Copy the default value (in the frozen table) and the "en" value (in the scrollable table) of key2 and key3:
+    selectRange(1, StringResourceTableModel.DEFAULT_VALUE_COLUMN, 2, enColumn);
+    assertThat(copyProvider.isCopyEnabled(DataContext.EMPTY_CONTEXT)).isTrue();
+    copyProvider.performCopy(DataContext.EMPTY_CONTEXT);
+    assertThat(CopyPasteManager.getInstance().<String>getContents(DataFlavor.stringFlavor))
+      .isEqualTo("Key 2 default\tKey 2 en\nKey 3 default\tKey 3 en");
+
+    // Paste them at key7 and key8:
+    assertThat(myTable.getValueAt(5, StringResourceTableModel.KEY_COLUMN)).isEqualTo("key7");
+    assertThat(myTable.getValueAt(6, StringResourceTableModel.KEY_COLUMN)).isEqualTo("key8");
+    myTable.selectCellAt(5, StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+    pasteProvider.performPaste(DataContext.EMPTY_CONTEXT);
+
+    waitForTableValue(5, StringResourceTableModel.DEFAULT_VALUE_COLUMN, "Key 2 default");
+    waitForTableValue(5, enColumn, "Key 2 en");
+    waitForTableValue(6, StringResourceTableModel.DEFAULT_VALUE_COLUMN, "Key 3 default");
+    waitForTableValue(6, enColumn, "Key 3 en");
+  }
+
+  public void testCopyIsDisabledWithoutSelection() {
+    myTable.clearSelection();
+    assertThat(getCopyProvider().isCopyEnabled(DataContext.EMPTY_CONTEXT)).isFalse();
+  }
+
+  public void testCutCopiesSelectionAndClearsItInOneUndoStep() throws Exception {
+    CutProvider cutProvider = getCutProvider();
+    UndoManager undoManager = UndoManager.getInstance(getProject());
+    int enColumn = findLocaleColumn("en");
+    assertThat(enColumn).isEqualTo(StringResourceTableModel.DEFAULT_VALUE_COLUMN + 1);
+    String defaultTextBefore = getStringsFileText("values/strings.xml");
+    String enTextBefore = getStringsFileText("values-en/strings.xml");
+
+    // Cut the default value (in the frozen table) and the "en" value (in the scrollable table) of key2 and key3:
+    selectRange(1, StringResourceTableModel.DEFAULT_VALUE_COLUMN, 2, enColumn);
+    assertThat(cutProvider.isCutEnabled(DataContext.EMPTY_CONTEXT)).isTrue();
+    cutProvider.performCut(DataContext.EMPTY_CONTEXT);
+
+    assertThat(CopyPasteManager.getInstance().<String>getContents(DataFlavor.stringFlavor))
+      .isEqualTo("Key 2 default\tKey 2 en\nKey 3 default\tKey 3 en");
+    for (int row = 1; row <= 2; row++) {
+      waitForTableValue(row, StringResourceTableModel.DEFAULT_VALUE_COLUMN, "");
+      waitForTableValue(row, enColumn, "");
+    }
+
+    // A single undo of "Cut Strings" restores all values:
+    assertThat(undoManager.getUndoActionNameAndDescription(null).first).contains("Cut Strings");
+    undoManager.undo(null);
+    assertThat(getStringsFileText("values/strings.xml")).isEqualTo(defaultTextBefore);
+    assertThat(getStringsFileText("values-en/strings.xml")).isEqualTo(enTextBefore);
+  }
+
+  public void testCutSkipsDoNotTranslateRowsAndIsDumbAware() {
+    CutProvider cutProvider = getCutProvider();
+    // Cut also works while indexing, like the (DumbAware) Translations Editor:
+    assertThat(DumbService.isDumbAware(cutProvider)).isTrue();
+    int hiColumn = findLocaleColumn("hi");
+    int doNotTranslateRow = findRow("donottranslate_key1");
+    assertThat(doNotTranslateRow).isAtLeast(1);
+    String doNotTranslateTextBefore = getStringsFileText("values-hi/donottranslate.xml");
+
+    // Only a donottranslate.xml cell: nothing can be cut, so Cut is disabled and keeps the clipboard:
+    CopyPasteManager.getInstance().setContents(new StringSelection("unchanged"));
+    myTable.selectCellAt(doNotTranslateRow, hiColumn);
+    assertThat(cutProvider.isCutEnabled(DataContext.EMPTY_CONTEXT)).isFalse();
+    cutProvider.performCut(DataContext.EMPTY_CONTEXT);
+    assertThat(CopyPasteManager.getInstance().<String>getContents(DataFlavor.stringFlavor)).isEqualTo("unchanged");
+
+    // With a normal row too, Cut is enabled but leaves the donottranslate.xml string alone:
+    selectRange(doNotTranslateRow - 1, hiColumn, doNotTranslateRow, hiColumn);
+    assertThat(cutProvider.isCutEnabled(DataContext.EMPTY_CONTEXT)).isTrue();
+    cutProvider.performCut(DataContext.EMPTY_CONTEXT);
+    assertThat(getStringsFileText("values-hi/donottranslate.xml")).isEqualTo(doNotTranslateTextBefore);
+  }
+
+  public void testCutIsDisabledForKeyColumnsAndWhileEditing() {
+    CutProvider cutProvider = getCutProvider();
+    CopyPasteManager.getInstance().setContents(new StringSelection("unchanged"));
+    String defaultTextBefore = getStringsFileText("values/strings.xml");
+
+    // A selection with a key column would delete whole keys:
+    selectRange(1, StringResourceTableModel.KEY_COLUMN, 2, StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+    assertThat(cutProvider.isCutEnabled(DataContext.EMPTY_CONTEXT)).isFalse();
+
+    // Swing's fallback cut binding must not copy the partial sub-table selection either:
+    FakeUi ui = new FakeUi(myTable.getScrollPane(), getTestRootDisposable());
+    FakeKeyboardFocusManager focusManager = new FakeKeyboardFocusManager(getTestRootDisposable());
+    focusManager.setFocusOwner(myTable.getFrozenTable());
+    int modifier = SystemInfo.isMac ? KeyEvent.VK_META : KeyEvent.VK_CONTROL;
+    ui.keyboard.press(modifier);
+    ui.keyboard.pressAndRelease(KeyEvent.VK_X);
+    ui.keyboard.release(modifier);
+    assertThat(CopyPasteManager.getInstance().<String>getContents(DataFlavor.stringFlavor)).isEqualTo("unchanged");
+    assertThat(getStringsFileText("values/strings.xml")).isEqualTo(defaultTextBefore);
+
+    // While editing, the editor's own Cut applies:
+    myTable.selectCellAt(1, StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+    assertThat(cutProvider.isCutEnabled(DataContext.EMPTY_CONTEXT)).isTrue();
+    assertThat(myTable.getFrozenTable().editCellAt(1, StringResourceTableModel.DEFAULT_VALUE_COLUMN)).isTrue();
+    try {
+      assertThat(PlatformDataKeys.CUT_PROVIDER.getData(DataManager.getInstance().getDataContext(myTable.getFrozenTable()))).isNull();
+    }
+    finally {
+      myTable.getFrozenTable().getCellEditor().cancelCellEditing();
+    }
+  }
+
+  private @NotNull CutProvider getCutProvider() {
+    useProductionDataManager();
+    CutProvider cutProvider = PlatformDataKeys.CUT_PROVIDER.getData(DataManager.getInstance().getDataContext(myTable.getFrozenTable()));
+    assertNotNull(cutProvider);
+    return cutProvider;
+  }
+
+  public void testCopyIsDisabledWhileEditing() {
+    useProductionDataManager();
+    myTable.selectCellAt(1, StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+    CopyProvider copyProvider =
+      PlatformDataKeys.COPY_PROVIDER.getData(DataManager.getInstance().getDataContext(myTable.getFrozenTable()));
+    assertNotNull(copyProvider);
+    assertThat(copyProvider.isCopyEnabled(DataContext.EMPTY_CONTEXT)).isTrue();
+    CopyPasteManager.getInstance().setContents(new StringSelection("unchanged"));
+
+    assertThat(myTable.getFrozenTable().editCellAt(1, StringResourceTableModel.DEFAULT_VALUE_COLUMN)).isTrue();
+    try {
+      assertThat(PlatformDataKeys.COPY_PROVIDER.getData(DataManager.getInstance().getDataContext(myTable.getFrozenTable()))).isNull();
+      assertThat(copyProvider.isCopyEnabled(DataContext.EMPTY_CONTEXT)).isFalse();
+      copyProvider.performCopy(DataContext.EMPTY_CONTEXT);
+      assertThat(CopyPasteManager.getInstance().<String>getContents(DataFlavor.stringFlavor)).isEqualTo("unchanged");
+    }
+    finally {
+      myTable.getFrozenTable().getCellEditor().cancelCellEditing();
+    }
+
+    // An editor in the scrollable sub table (locale columns) disables copying from either sub table:
+    assertThat(copyProvider.isCopyEnabled(DataContext.EMPTY_CONTEXT)).isTrue();
+    assertThat(myTable.getScrollableTable().editCellAt(1, 0)).isTrue();
+    try {
+      assertThat(PlatformDataKeys.COPY_PROVIDER.getData(DataManager.getInstance().getDataContext(myTable.getScrollableTable()))).isNull();
+      assertThat(copyProvider.isCopyEnabled(DataContext.EMPTY_CONTEXT)).isFalse();
+      copyProvider.performCopy(DataContext.EMPTY_CONTEXT);
+      assertThat(CopyPasteManager.getInstance().<String>getContents(DataFlavor.stringFlavor)).isEqualTo("unchanged");
+    }
+    finally {
+      myTable.getScrollableTable().getCellEditor().cancelCellEditing();
+    }
+  }
+
+  private void useProductionDataManager() {
+    if (!myUsesProductionDataManager) {
+      HeadlessDataManager.fallbackToProductionDataManager(getTestRootDisposable());
+      myUsesProductionDataManager = true;
+    }
+  }
+
+  private @NotNull CopyProvider getCopyProvider() {
+    useProductionDataManager();
+    CopyProvider copyProvider = PlatformDataKeys.COPY_PROVIDER.getData(
+      DataManager.getInstance().getDataContext(myTable.getScrollableTable()));
+    assertNotNull(copyProvider);
+    return copyProvider;
+  }
+
   private @NotNull PasteProvider getPasteProvider() {
-    HeadlessDataManager.fallbackToProductionDataManager(getTestRootDisposable());
+    useProductionDataManager();
     PasteProvider pasteProvider = PlatformDataKeys.PASTE_PROVIDER.getData(
       DataManager.getInstance().getDataContext(myTable.getFrozenTable()));
     assertNotNull(pasteProvider);

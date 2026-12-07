@@ -24,6 +24,7 @@ import java.awt.Font;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.datatransfer.Transferable;
+import java.awt.event.ActionEvent;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.FocusAdapter;
@@ -34,9 +35,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.IntUnaryOperator;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
+import javax.swing.AbstractAction;
 import javax.swing.Action;
 import javax.swing.ActionMap;
 import javax.swing.JScrollPane;
@@ -46,6 +49,7 @@ import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.TransferHandler;
 import javax.swing.table.JTableHeader;
 import javax.swing.table.TableCellEditor;
 import javax.swing.table.TableCellRenderer;
@@ -133,6 +137,14 @@ public class FrozenColumnTable<M extends TableModel> {
     for (ActionType type : ActionType.getEntries()) {
       map.put(type.getActionName(), new TableAction(type, this));
     }
+    // Cut and Copy are handled by the IDE's CutProvider / CopyProvider on SubTable; disable Swing's BasicTableUI TransferHandler
+    // fallback so disabled Cut (e.g. when a key column is selected) doesn't fall through to Swing's partial single-table copy.
+    AbstractAction noOp = new AbstractAction() {
+      @Override
+      public void actionPerformed(@NotNull ActionEvent event) { }
+    };
+    map.put(TransferHandler.getCutAction().getValue(Action.NAME), noOp);
+    map.put(TransferHandler.getCopyAction().getValue(Action.NAME), noOp);
   }
 
   private void initFrozenTable() {
@@ -1119,8 +1131,74 @@ public class FrozenColumnTable<M extends TableModel> {
     return false;
   }
 
+  /** Returns whether a cell editor is open in either sub table. */
+  final boolean isEditingAnySubTable() {
+    return myFrozenTable.isEditing() || myScrollableTable.isEditing();
+  }
+
+  /**
+   * Returns whether there is something to copy: at least one selected row and one selected column (see {@link #getSelectedCellsAsText}).
+   */
+  final boolean isCopyPossible() {
+    return getSelectedRowCount() > 0 &&
+           (myFrozenTable.getSelectedColumnCount() > 0 || myScrollableTable.getSelectedColumnCount() > 0);
+  }
+
+  /**
+   * Returns the selected cells (see {@link #getSelectedModelCells}) as text in the format that pasting reads (see
+   * {@link GridPasteUtils#splitIntoGrid}): one line per row, with the cells separated by tabs, in view order. A value with a tab, a
+   * newline or a carriage return, or which starts with a double quote, is enclosed in double quotes, with its double quotes doubled. Like
+   * the Swing table copy, the last line isn't ended, unless its last cell is empty: splitIntoGrid would drop such a row otherwise. Pasting
+   * converts a carriage return to a newline, but the quotes keep it inside its cell.
+   *
+   * <p>Keep this in sync with the parser in {@link GridPasteUtils#splitIntoGrid}, so that copied cells paste back unchanged.
+   */
+  @NotNull
+  final String getSelectedCellsAsText() {
+    int[] columns = getSelectedModelColumns();
+    StringBuilder text = new StringBuilder();
+    String lastCell = null;
+    for (int row : getSelectedModelRows()) {
+      if (lastCell != null) {
+        text.append('\n');
+      }
+      for (int index = 0; index < columns.length; index++) {
+        if (index > 0) {
+          text.append('\t');
+        }
+        lastCell = Objects.toString(myModel.getValueAt(row, columns[index]), "");
+        text.append(quoteForPaste(lastCell));
+      }
+    }
+    if (lastCell != null && lastCell.isEmpty()) {
+      text.append('\n');
+    }
+    return text.toString();
+  }
+
+  @NotNull
+  private static String quoteForPaste(@NotNull String value) {
+    if (value.indexOf('\t') < 0 && value.indexOf('\n') < 0 && value.indexOf('\r') < 0 && !value.startsWith("\"")) {
+      return value;
+    }
+    return '"' + value.replace("\"", "\"\"") + '"';
+  }
+
   // Overridden together with isPastePossible() by subclasses that support pasting.
   void paste(@NotNull Transferable transferable) {
+  }
+
+  /** Returns whether the selected cells can be cut (see {@link #cutSelectedCells}). Overridden by subclasses that support cutting. */
+  boolean isCutPossible() {
+    return false;
+  }
+
+  /**
+   * Clears the selected cells for a cut. Returns false if it couldn't clear anything, in which case the clipboard is kept (see the
+   * subclass for which cases that covers). Overridden together with {@link #isCutPossible}.
+   */
+  boolean cutSelectedCells() {
+    return false;
   }
 
   final void createDefaultColumnsFromModel() {

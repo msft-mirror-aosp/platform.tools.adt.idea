@@ -23,6 +23,7 @@ import com.android.tools.adtui.swing.FakeMouse;
 import com.android.tools.adtui.swing.FakeUi;
 import com.android.tools.adtui.swing.laf.HeadlessTableUI;
 import com.intellij.openapi.util.SystemInfo;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.testFramework.ApplicationRule;
 import com.intellij.testFramework.DisposableRule;
 import com.intellij.testFramework.EdtTestUtil;
@@ -1702,6 +1703,131 @@ public final class FrozenColumnTableTest {
     if (table.getRowCount() == table.getModel().getRowCount()) {
       assertThat((anchor == min && lead == max) || (anchor == max && lead == min)).isTrue();
     }
+  }
+
+  @Test
+  public void selectedCellsAsTextSpanningBothSubTables() {
+    FrozenColumnTable<DefaultTableModel> frozenColumnTable = createDirectionsTable();
+    new FakeUi(frozenColumnTable.getScrollPane(), myRule.getDisposable());
+    assertThat(frozenColumnTable.isCopyPossible()).isFalse();
+
+    // Rows 1..2 and columns 2..4, with the lead cell at the top left:
+    frozenColumnTable.selectCellAt(2, 4);
+    frozenColumnTable.getFrozenTable().getSelectionModel().setSelectionInterval(2, 1);
+    frozenColumnTable.gotoColumn(2, true);
+
+    assertThat(frozenColumnTable.isCopyPossible()).isTrue();
+    assertThat(frozenColumnTable.getSelectedCellsAsText()).isEqualTo("false\twest\touest\nfalse\tnorth\tnord");
+  }
+
+  @Test
+  public void selectedCellsAsTextOfSingleCellHasNoNewline() {
+    FrozenColumnTable<DefaultTableModel> frozenColumnTable = createDirectionsTable();
+    new FakeUi(frozenColumnTable.getScrollPane(), myRule.getDisposable());
+    frozenColumnTable.selectCellAt(1, 4);
+    assertThat(frozenColumnTable.getSelectedCellsAsText()).isEqualTo("ouest");
+  }
+
+  @Test
+  public void selectedCellsAsTextCopiesNullAsEmpty() {
+    DefaultTableModel model = new DefaultTableModel(new Object[][]{new Object[]{null, "b"}}, new Object[]{"A", "B"});
+    FrozenColumnTable<DefaultTableModel> frozenColumnTable = new FrozenColumnTable<>(model, 1);
+    frozenColumnTable.getFrozenTable().createDefaultColumnsFromModel();
+    frozenColumnTable.getScrollableTable().createDefaultColumnsFromModel();
+    new FakeUi(frozenColumnTable.getScrollPane(), myRule.getDisposable());
+    frozenColumnTable.selectAll();
+    assertThat(frozenColumnTable.getSelectedCellsAsText()).isEqualTo("\tb");
+  }
+
+  @Test
+  public void selectedCellsAsTextFollowsViewOrderOfSortedTable() {
+    FrozenColumnTable<DefaultTableModel> frozenColumnTable = createDirectionsTable();
+    new FakeUi(frozenColumnTable.getScrollPane(), myRule.getDisposable());
+    frozenColumnTable.setRowSorter(
+      new FrozenColumnTableRowSorter<>(new TableRowSorter<>(frozenColumnTable.getModel()), frozenColumnTable));
+    // Sort by key, descending: west, south, north, east.
+    frozenColumnTable.getFrozenTable().getRowSorter().toggleSortOrder(0);
+    frozenColumnTable.getFrozenTable().getRowSorter().toggleSortOrder(0);
+
+    // View rows 1..2 (south, north) are model rows 3 and 2, so view order differs from model order:
+    frozenColumnTable.selectCellAt(1, 0);
+    frozenColumnTable.getFrozenTable().getSelectionModel().setSelectionInterval(1, 2);
+    frozenColumnTable.gotoColumn(4, true);
+    assertThat(frozenColumnTable.getSelectedCellsAsText())
+      .isEqualTo("south\tapp/src/main/res\tfalse\tsouth\tsud\nnorth\tapp/src/main/res\tfalse\tnorth\tnord");
+  }
+
+  @Test
+  public void selectedCellsAsTextQuotesCarriageReturn() {
+    // A value with a lone carriage return is quoted, so it stays in one cell after paste converts line separators:
+    String text = copyAll(new Object[][]{new Object[]{"a\rb", "c"}, new Object[]{"d", "e"}});
+    assertThat(text).isEqualTo("\"a\rb\"\tc\nd\te");
+    assertThat(GridPasteUtils.splitIntoGrid(StringUtil.convertLineSeparators(text)))
+      .containsExactly(List.of("a\nb", "c"), List.of("d", "e")).inOrder();
+  }
+
+  @Test
+  public void selectedCellsAsTextKeepsRowsEndingWithEmptyCells() {
+    // (a) A single empty cell:
+    assertThat(copyAll(new Object[][]{new Object[]{""}})).isEqualTo("\n");
+    assertThat(GridPasteUtils.splitIntoGrid("\n")).containsExactly(List.of("")).inOrder();
+
+    // (b) A single column of empty cells keeps its number of rows:
+    String text = copyAll(new Object[][]{new Object[]{""}, new Object[]{""}, new Object[]{""}});
+    assertThat(GridPasteUtils.splitIntoGrid(text)).containsExactly(List.of(""), List.of(""), List.of("")).inOrder();
+
+    // (c) A middle row ending with an empty cell:
+    text = copyAll(new Object[][]{new Object[]{"a", ""}, new Object[]{"b", "c"}});
+    assertThat(text).isEqualTo("a\t\nb\tc");
+    assertThat(GridPasteUtils.splitIntoGrid(text)).containsExactly(List.of("a", ""), List.of("b", "c")).inOrder();
+  }
+
+  /** Returns the text copied from a table of {@code data}, with all cells selected. */
+  private @NotNull String copyAll(@NotNull Object[][] data) {
+    Object[] columns = new Object[data[0].length];
+    Arrays.fill(columns, "C");
+    FrozenColumnTable<DefaultTableModel> frozenColumnTable = new FrozenColumnTable<>(new DefaultTableModel(data, columns), 1);
+    frozenColumnTable.getFrozenTable().createDefaultColumnsFromModel();
+    frozenColumnTable.getScrollableTable().createDefaultColumnsFromModel();
+    new FakeUi(frozenColumnTable.getScrollPane(), myRule.getDisposable());
+    frozenColumnTable.selectAll();
+    return frozenColumnTable.getSelectedCellsAsText();
+  }
+
+  @Test
+  public void copyIsNotPossibleWithoutSelectedColumns() {
+    FrozenColumnTable<DefaultTableModel> frozenColumnTable = createDirectionsTable();
+    new FakeUi(frozenColumnTable.getScrollPane(), myRule.getDisposable());
+    frozenColumnTable.selectCellAt(1, 4);
+    assertThat(frozenColumnTable.isCopyPossible()).isTrue();
+
+    // Rows are selected, but no columns:
+    frozenColumnTable.getFrozenTable().getColumnModel().getSelectionModel().clearSelection();
+    frozenColumnTable.getScrollableTable().getColumnModel().getSelectionModel().clearSelection();
+    assertThat(frozenColumnTable.isCopyPossible()).isFalse();
+  }
+
+  @Test
+  public void selectedCellsAsTextIsReadBackByPaste() {
+    Object[][] data = new Object[][] {
+      new Object[]{"tab\there", "line 1\nline 2", ""},
+      new Object[]{"\"quoted\"", "say \"hi\"", "plain"},
+      new Object[]{"", "", ""}
+    };
+    DefaultTableModel model = new DefaultTableModel(data, new Object[]{"A", "B", "C"});
+    FrozenColumnTable<DefaultTableModel> frozenColumnTable = new FrozenColumnTable<>(model, 1);
+    frozenColumnTable.getFrozenTable().createDefaultColumnsFromModel();
+    frozenColumnTable.getScrollableTable().createDefaultColumnsFromModel();
+    frozenColumnTable.getScrollPane().setSize(2000, 2000);
+    new FakeUi(frozenColumnTable.getScrollPane(), myRule.getDisposable());
+    frozenColumnTable.selectAll();
+
+    String text = frozenColumnTable.getSelectedCellsAsText();
+    assertThat(text).isEqualTo("\"tab\there\"\t\"line 1\nline 2\"\t\n\"\"\"quoted\"\"\"\tsay \"hi\"\tplain\n\t\t\n");
+    assertThat(GridPasteUtils.splitIntoGrid(text)).containsExactly(
+      List.of("tab\there", "line 1\nline 2", ""),
+      List.of("\"quoted\"", "say \"hi\"", "plain"),
+      List.of("", "", "")).inOrder();
   }
 
   private static FrozenColumnTable<DefaultTableModel> createDirectionsTable() {

@@ -35,6 +35,7 @@ import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -194,6 +195,39 @@ public class StringResourceTable extends FrozenColumnTable<StringResourceTableMo
     return hasSelectedCell() && isColumnValidPasteTarget(getSelectedColumn());
   }
 
+  /**
+   * Only string values (default values and translations) can be cut: a selection with a key column would delete whole keys, which is too
+   * destructive for a cut. At least one selected cell must be changeable like a paste target (not a dynamic resource or a
+   * donottranslate.xml string).
+   */
+  @Override
+  boolean isCutPossible() {
+    if (!isCopyPossible()) {
+      return false;
+    }
+    StringResourceTableModel model = getModel();
+    return Arrays.stream(getSelectedModelColumns()).allMatch(StringResourceTableModel::isStringValueColumn) &&
+           Arrays.stream(getSelectedModelRows()).anyMatch(row -> isRowEditable(model, row));
+  }
+
+  /**
+   * Clears the selected string values in one undo step, like Delete, skipping cells that can't be changed (see {@link #isCutPossible}).
+   * Returns false if no selected cell can be changed or the files kept changing meanwhile. Note that it returns true when the batch was
+   * handled without changing anything (e.g. the selected values were already empty, or making a read-only file writable was declined).
+   */
+  @Override
+  boolean cutSelectedCells() {
+    if (!isCutPossible()) {
+      return false;
+    }
+    StringResourceTableModel model = getModel();
+    List<BatchCellEdit.CellEdit> edits = getSelectedModelCells().stream()
+      .filter(cell -> isCellPasteable(model, cell.row(), cell.column()))
+      .map(cell -> new BatchCellEdit.CellEdit(cell.row(), cell.column(), ""))
+      .toList();
+    return !edits.isEmpty() && applyCellEdits(edits, AndroidBundle.message("translations.editor.cut.strings"));
+  }
+
   @Override
   void paste(@NotNull Transferable transferable) {
     if (!isPastePossible() || !transferable.isDataFlavorSupported(DataFlavor.stringFlavor)) {
@@ -238,12 +272,14 @@ public class StringResourceTable extends FrozenColumnTable<StringResourceTableMo
 
   /**
    * Applies {@code edits} as one undo step named {@code commandName} (see {@link BatchCellEdit}). If nothing was applied because the files
-   * kept changing meanwhile, a balloon at the selected cell asks the user to try again.
+   * kept changing meanwhile, a balloon at the selected cell asks the user to try again, and false is returned.
    */
-  public void applyCellEdits(@NotNull List<BatchCellEdit.CellEdit> edits, @NotNull String commandName) {
+  public boolean applyCellEdits(@NotNull List<BatchCellEdit.CellEdit> edits, @NotNull String commandName) {
     if (!BatchCellEdit.apply(getModel(), edits, commandName)) {
       showWarningAtSelectedCell(AndroidBundle.message("translations.editor.batch.outdated", commandName));
+      return false;
     }
+    return true;
   }
 
   private void showWarningAtSelectedCell(@NotNull String message) {
@@ -277,9 +313,13 @@ public class StringResourceTable extends FrozenColumnTable<StringResourceTableMo
       && StringResourceTableModel.isStringValueColumn(convertColumnIndexToModel(viewColumn));
   }
 
-  private static boolean isCellPasteable(@NotNull StringResourceTableModel model, int modelRow, int modelColumn) {
+  private static boolean isRowEditable(@NotNull StringResourceTableModel model, int modelRow) {
     StringResourceKey key = model.getKey(modelRow);
-    return StringResourceTableModel.isStringValueColumn(modelColumn) && key.getDirectory() != null && !key.isFromDoNotTranslateFile();
+    return key.getDirectory() != null && !key.isFromDoNotTranslateFile();
+  }
+
+  private static boolean isCellPasteable(@NotNull StringResourceTableModel model, int modelRow, int modelColumn) {
+    return StringResourceTableModel.isStringValueColumn(modelColumn) && isRowEditable(model, modelRow);
   }
 
   /**

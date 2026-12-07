@@ -31,6 +31,9 @@ import it.unimi.dsi.fastutil.ints.IntArrayList
  * empty cells is preferred.
  *
  * See `GridParseUtilsTest` for examples of input strings and the produced grids.
+ *
+ * `FrozenColumnTable.getSelectedCellsAsText()` writes copied cells in the format read here (quoting, delimiters and the trailing newline
+ * after a last row ending with an empty cell). Keep the two in sync, so that copied cells paste back unchanged.
  */
 fun String.splitIntoGrid(): List<List<String>> {
   return Parser(this).parse()
