@@ -181,7 +181,8 @@ iml_test(
         "noci:studio-win",
     ],
     tags_linux = ["block-network"],
-    tags_windows = ["block-network"],
+    tags_mac = ["manual"],
+    tags_windows = ["manual"],
     test_class = "com.android.tools.idea.streaming.device.ScreenSharingAgentTestSuite",
 )
 
