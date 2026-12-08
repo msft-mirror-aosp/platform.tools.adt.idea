@@ -63,6 +63,7 @@ import com.android.tools.idea.gradle.util.LocalProperties;
 import com.android.tools.idea.project.AndroidRunConfigurationsManager;
 import com.android.tools.idea.sdk.AndroidSdkPathStore;
 import com.android.tools.idea.sdk.IdeSdks;
+import com.android.tools.idea.stats.ReportProjectSizeTask;
 import com.google.common.base.Joiner;
 import com.google.common.base.Splitter;
 import com.google.common.base.Strings;
@@ -168,6 +169,13 @@ public class AndroidGradleTests {
 
   public static void waitForProjectStructureUsageTracker(@NotNull Project project) throws Exception {
     ProjectStructureUsageTrackerManager.getInstance(project).consumeBulkOperationsState((job) -> {
+      CoroutinesTestUtilsKt.waitCoroutinesBlocking(job);
+      return Unit.INSTANCE;
+    });
+  }
+
+  public static void waitForReportProjectSizeTask(@NotNull Project project) throws Exception {
+    ReportProjectSizeTask.getInstance(project).consumeBulkOperationsState((job) -> {
       CoroutinesTestUtilsKt.waitCoroutinesBlocking(job);
       return Unit.INSTANCE;
     });

@@ -18,10 +18,10 @@ package com.android.tools.idea.gradle.project.sync.snapshots
 import com.android.testutils.AssumeUtil
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProjectDefinition.Companion.prepareTestProject
-import com.android.tools.idea.stats.ReportProjectSizeTask
 import com.android.tools.idea.testing.AgpIntegrationTestDefinition
 import com.android.tools.idea.testing.AgpVersionSoftwareEnvironment
 import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor
+import com.android.tools.idea.testing.AndroidGradleTests
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.IntegrationTestEnvironmentRule
 import com.android.tools.idea.testing.ModelVersion
@@ -30,13 +30,13 @@ import com.android.tools.idea.testing.runCatchingAndRecord
 import com.google.common.truth.Expect
 import com.google.common.truth.Truth
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.invokeAndWaitIfNeeded
 import com.intellij.openapi.project.Project
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import kotlin.reflect.KClass
 import kotlin.reflect.full.declaredMemberFunctions
 import kotlin.reflect.full.hasAnnotation
-import kotlinx.coroutines.runBlocking
 import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
@@ -133,11 +133,9 @@ abstract class SyncedProjectTestBase<TestProject : TestProjectDefinition>(
         preparedProject.open(
           updateOptions = { it.copy(disableForcedAgpUpgradeDialog = true, disableKtsRelatedIndexing = true, reportProjectSizeUsage = true) }
         ) { project ->
-          runBlocking {
-            // Wait for ReportProjectSizeTask to finish if started since this runs async during
-            // tests due to b/354210253
-            project.getService(ReportProjectSizeTask::class.java).repostStatsJobs.forEach { it.join() }
-          }
+          // Wait for ReportProjectSizeTask to finish if started since this runs async during
+          // tests due to b/354210253
+          invokeAndWaitIfNeeded { AndroidGradleTests.waitForReportProjectSizeTask(project) }
 
           tests.forEach {
             println("${it::class.java.simpleName}(${testProject.projectName})\n    $preparedProject.root")

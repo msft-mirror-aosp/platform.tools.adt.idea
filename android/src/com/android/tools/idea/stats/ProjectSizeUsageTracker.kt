@@ -39,9 +39,10 @@ import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.psi.search.FileTypeIndex
 import com.intellij.psi.search.ProjectScope
 import com.intellij.util.Processor
+import com.intellij.util.concurrency.ThreadingAssertions
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import org.jetbrains.annotations.VisibleForTesting
+import org.jetbrains.annotations.TestOnly
 
 // Upper limit on the number of files we will count. Only 1% of projects have more files than this
 private const val FILE_CAP = 60000
@@ -60,7 +61,7 @@ class ProjectSizeUsageTrackerListener(private val project: Project) : SyncResult
 
 class ReportProjectSizeTask(val project: Project) : Runnable {
 
-  @VisibleForTesting val repostStatsJobs = mutableListOf<Job>()
+  private val repostStatsJobs = mutableListOf<Job>()
 
   private enum class FileType(
     private val fileType: com.intellij.openapi.fileTypes.FileType,
@@ -102,10 +103,33 @@ class ReportProjectSizeTask(val project: Project) : Runnable {
       }
       .also {
         if (ApplicationManager.getApplication().isUnitTestMode) {
-          repostStatsJobs.removeIf { it.isCompleted }
-          repostStatsJobs.add(it)
+          synchronized(repostStatsJobs) {
+            repostStatsJobs.removeIf { it.isCompleted }
+            repostStatsJobs.add(it)
+          }
         }
       }
+  }
+
+  @TestOnly
+  @Throws(Exception::class)
+  fun consumeBulkOperationsState(stateConsumer: (Job) -> Unit) {
+    ThreadingAssertions.assertEventDispatchThread()
+    assert(ApplicationManager.getApplication().isUnitTestMode)
+
+    // repostStatsJobs could be modified in separate thread
+    // create list copy to iterate on
+    val jobsCopy = synchronized(repostStatsJobs) { repostStatsJobs.toList() }
+    for (job in jobsCopy) {
+      stateConsumer.invoke(job)
+    }
+  }
+
+  companion object {
+    @JvmStatic
+    fun getInstance(project: Project): ReportProjectSizeTask {
+      return project.getService(ReportProjectSizeTask::class.java)
+    }
   }
 
   private fun AndroidStudioEvent.Builder.addIntellijProjectSizeStatsForFileType(fileType: FileType) {
