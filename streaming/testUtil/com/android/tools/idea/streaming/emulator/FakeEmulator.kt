@@ -149,6 +149,7 @@ import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.PostureDe
 import com.android.tools.idea.streaming.emulator.actions.isVideo
 import com.android.utils.FileUtils.copyDirectory
 import com.android.utils.NullLogger
+import com.android.utils.readKeyValueFile
 import com.google.common.base.Predicates.alwaysTrue
 import com.google.common.util.concurrent.SettableFuture
 import com.intellij.concurrency.ConcurrentCollectionFactory

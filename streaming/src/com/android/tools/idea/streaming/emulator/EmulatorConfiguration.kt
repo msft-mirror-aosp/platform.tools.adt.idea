@@ -38,6 +38,7 @@ import com.android.sdklib.internal.avd.HardwareProperties.HW_LED_INDICATORS
 import com.android.tools.idea.streaming.core.FOLDING_STATE_ICONS
 import com.android.tools.idea.streaming.core.enumSetOf
 import com.android.utils.asSeparatedListContains
+import com.android.utils.readKeyValueFile
 import com.google.common.base.Splitter
 import com.google.common.collect.ImmutableMap
 import com.intellij.openapi.util.text.StringUtil.parseInt
