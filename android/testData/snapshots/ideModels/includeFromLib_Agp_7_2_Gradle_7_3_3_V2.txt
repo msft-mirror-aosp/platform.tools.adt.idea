@@ -1151,7 +1151,6 @@ MODULE                        : navgraph.app
             ShadersDirectories            : <ROOT>/app/src/main/shaders [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -1173,7 +1172,6 @@ MODULE                        : navgraph.app
                     ShadersDirectories            : <ROOT>/app/src/androidTest/shaders [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -1194,7 +1192,6 @@ MODULE                        : navgraph.app
                     ShadersDirectories            : <ROOT>/app/src/test/shaders [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -1223,7 +1220,6 @@ MODULE                        : navgraph.app
             ShadersDirectories            : <ROOT>/app/src/debug/shaders [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -1245,7 +1241,6 @@ MODULE                        : navgraph.app
                     ShadersDirectories            : <ROOT>/app/src/androidTestDebug/shaders [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -1267,7 +1262,6 @@ MODULE                        : navgraph.app
                     ShadersDirectories            : <ROOT>/app/src/testDebug/shaders [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -1297,7 +1291,6 @@ MODULE                        : navgraph.app
             ShadersDirectories            : <ROOT>/app/src/release/shaders [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -1319,7 +1312,6 @@ MODULE                        : navgraph.app
                     ShadersDirectories            : <ROOT>/app/src/testRelease/shaders [-]
                     ApiConfigurationName          : testReleaseApi
                     CompileOnlyConfigurationName  : testReleaseCompileOnly
-                    CompileOnlyApiConfigurationName         : testReleaseApi
                     ImplementationConfigurationName         : testReleaseImplementation
                     RuntimeOnlyConfigurationName  : testReleaseRuntimeOnly
                     AnnotationProcessorConfigurationName    : testReleaseAnnotationProcessor
@@ -2623,7 +2615,6 @@ MODULE                        : navgraph.lib
             ShadersDirectories            : <ROOT>/lib/src/main/shaders [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -2645,7 +2636,6 @@ MODULE                        : navgraph.lib
                     ShadersDirectories            : <ROOT>/lib/src/androidTest/shaders [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -2666,7 +2656,6 @@ MODULE                        : navgraph.lib
                     ShadersDirectories            : <ROOT>/lib/src/test/shaders [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -2695,7 +2684,6 @@ MODULE                        : navgraph.lib
             ShadersDirectories            : <ROOT>/lib/src/debug/shaders [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -2717,7 +2705,6 @@ MODULE                        : navgraph.lib
                     ShadersDirectories            : <ROOT>/lib/src/androidTestDebug/shaders [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -2739,7 +2726,6 @@ MODULE                        : navgraph.lib
                     ShadersDirectories            : <ROOT>/lib/src/testDebug/shaders [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -2769,7 +2755,6 @@ MODULE                        : navgraph.lib
             ShadersDirectories            : <ROOT>/lib/src/release/shaders [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -2791,7 +2776,6 @@ MODULE                        : navgraph.lib
                     ShadersDirectories            : <ROOT>/lib/src/testRelease/shaders [-]
                     ApiConfigurationName          : testReleaseApi
                     CompileOnlyConfigurationName  : testReleaseCompileOnly
-                    CompileOnlyApiConfigurationName         : testReleaseApi
                     ImplementationConfigurationName         : testReleaseImplementation
                     RuntimeOnlyConfigurationName  : testReleaseRuntimeOnly
                     AnnotationProcessorConfigurationName    : testReleaseAnnotationProcessor

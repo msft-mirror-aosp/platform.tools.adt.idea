@@ -1137,7 +1137,7 @@ MODULE                        : navgraph.app
             BaselineProfileDirectories    : <ROOT>/app/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -1159,7 +1159,7 @@ MODULE                        : navgraph.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -1180,7 +1180,7 @@ MODULE                        : navgraph.app
                     BaselineProfileDirectories    : <ROOT>/app/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -1209,7 +1209,7 @@ MODULE                        : navgraph.app
             BaselineProfileDirectories    : <ROOT>/app/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -1231,7 +1231,7 @@ MODULE                        : navgraph.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -1253,7 +1253,7 @@ MODULE                        : navgraph.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -1283,7 +1283,7 @@ MODULE                        : navgraph.app
             BaselineProfileDirectories    : <ROOT>/app/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -1305,7 +1305,7 @@ MODULE                        : navgraph.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testRelease/baselineProfiles [-]
                     ApiConfigurationName          : testReleaseApi
                     CompileOnlyConfigurationName  : testReleaseCompileOnly
-                    CompileOnlyApiConfigurationName         : testReleaseApi
+                    CompileOnlyApiConfigurationName         : testReleaseCompileOnlyApi
                     ImplementationConfigurationName         : testReleaseImplementation
                     RuntimeOnlyConfigurationName  : testReleaseRuntimeOnly
                     AnnotationProcessorConfigurationName    : testReleaseAnnotationProcessor
@@ -2603,7 +2603,7 @@ MODULE                        : navgraph.lib
             BaselineProfileDirectories    : <ROOT>/lib/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -2625,7 +2625,7 @@ MODULE                        : navgraph.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -2646,7 +2646,7 @@ MODULE                        : navgraph.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -2675,7 +2675,7 @@ MODULE                        : navgraph.lib
             BaselineProfileDirectories    : <ROOT>/lib/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -2697,7 +2697,7 @@ MODULE                        : navgraph.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -2719,7 +2719,7 @@ MODULE                        : navgraph.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -2749,7 +2749,7 @@ MODULE                        : navgraph.lib
             BaselineProfileDirectories    : <ROOT>/lib/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -2771,7 +2771,7 @@ MODULE                        : navgraph.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/testRelease/baselineProfiles [-]
                     ApiConfigurationName          : testReleaseApi
                     CompileOnlyConfigurationName  : testReleaseCompileOnly
-                    CompileOnlyApiConfigurationName         : testReleaseApi
+                    CompileOnlyApiConfigurationName         : testReleaseCompileOnlyApi
                     ImplementationConfigurationName         : testReleaseImplementation
                     RuntimeOnlyConfigurationName  : testReleaseRuntimeOnly
                     AnnotationProcessorConfigurationName    : testReleaseAnnotationProcessor

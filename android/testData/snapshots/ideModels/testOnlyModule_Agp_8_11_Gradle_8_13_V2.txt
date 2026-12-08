@@ -827,7 +827,7 @@ MODULE                        : project.app
             BaselineProfileDirectories    : <ROOT>/app/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -849,7 +849,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -870,7 +870,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -899,7 +899,7 @@ MODULE                        : project.app
             BaselineProfileDirectories    : <ROOT>/app/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -921,7 +921,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -943,7 +943,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -971,7 +971,7 @@ MODULE                        : project.app
             BaselineProfileDirectories    : <ROOT>/app/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -993,7 +993,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testRelease/baselineProfiles [-]
                     ApiConfigurationName          : testReleaseApi
                     CompileOnlyConfigurationName  : testReleaseCompileOnly
-                    CompileOnlyApiConfigurationName         : testReleaseApi
+                    CompileOnlyApiConfigurationName         : testReleaseCompileOnlyApi
                     ImplementationConfigurationName         : testReleaseImplementation
                     RuntimeOnlyConfigurationName  : testReleaseRuntimeOnly
                     AnnotationProcessorConfigurationName    : testReleaseAnnotationProcessor
@@ -1022,7 +1022,7 @@ MODULE                        : project.app
             BaselineProfileDirectories    : <ROOT>/app/src/benchmark/baselineProfiles [-]
             ApiConfigurationName          : benchmarkApi
             CompileOnlyConfigurationName  : benchmarkCompileOnly
-            CompileOnlyApiConfigurationName         : benchmarkApi
+            CompileOnlyApiConfigurationName         : benchmarkCompileOnlyApi
             ImplementationConfigurationName         : benchmarkImplementation
             RuntimeOnlyConfigurationName  : benchmarkRuntimeOnly
             AnnotationProcessorConfigurationName    : benchmarkAnnotationProcessor
@@ -1044,7 +1044,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testBenchmark/baselineProfiles [-]
                     ApiConfigurationName          : testBenchmarkApi
                     CompileOnlyConfigurationName  : testBenchmarkCompileOnly
-                    CompileOnlyApiConfigurationName         : testBenchmarkApi
+                    CompileOnlyApiConfigurationName         : testBenchmarkCompileOnlyApi
                     ImplementationConfigurationName         : testBenchmarkImplementation
                     RuntimeOnlyConfigurationName  : testBenchmarkRuntimeOnly
                     AnnotationProcessorConfigurationName    : testBenchmarkAnnotationProcessor
@@ -1269,7 +1269,7 @@ MODULE                        : project.benchmark
             BaselineProfileDirectories    : <ROOT>/benchmark/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -1310,7 +1310,7 @@ MODULE                        : project.benchmark
             BaselineProfileDirectories    : <ROOT>/benchmark/src/benchmark/baselineProfiles [-]
             ApiConfigurationName          : benchmarkApi
             CompileOnlyConfigurationName  : benchmarkCompileOnly
-            CompileOnlyApiConfigurationName         : benchmarkApi
+            CompileOnlyApiConfigurationName         : benchmarkCompileOnlyApi
             ImplementationConfigurationName         : benchmarkImplementation
             RuntimeOnlyConfigurationName  : benchmarkRuntimeOnly
             AnnotationProcessorConfigurationName    : benchmarkAnnotationProcessor
@@ -1753,7 +1753,7 @@ MODULE                        : project.test
             BaselineProfileDirectories    : <ROOT>/test/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -1783,7 +1783,7 @@ MODULE                        : project.test
             BaselineProfileDirectories    : <ROOT>/test/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -2225,7 +2225,7 @@ MODULE                        : project.test2
             BaselineProfileDirectories    : <ROOT>/test2/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -2255,7 +2255,7 @@ MODULE                        : project.test2
             BaselineProfileDirectories    : <ROOT>/test2/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor

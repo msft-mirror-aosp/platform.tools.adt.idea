@@ -449,9 +449,11 @@ internal class AndroidSourceRootSyncAdditionalPhaseContributor : GradleSyncContr
     storage: MutableEntityStorage,
     ideaModule: IdeaModule,
   ) {
+    val excludeDirectories = ideaModule.contentRoots.flatMap { it.excludeDirectories }.toSet()
+    if (excludeDirectories.isEmpty()) return
     // Not using content root index in this case because it specifically avoids settings the project root as a root, but we want that
-    val typeToDirsMap = mapOf(ExternalSystemSourceType.EXCLUDED to ideaModule.contentRoots.flatMap { it.excludeDirectories }.toSet())
-    val contentRootUrl = typeToDirsMap.values.flatten().reduce { acc, file -> findCommonAncestor(acc, file) }
+    val typeToDirsMap = mapOf(ExternalSystemSourceType.EXCLUDED to excludeDirectories)
+    val contentRootUrl = excludeDirectories.reduce { acc, file -> findCommonAncestor(acc, file) }
 
     val newContentRoots =
       listOf(createContentRootEntity(holderModuleEntity.name, createProjectEntitySource(phase), contentRootUrl, typeToDirsMap))

@@ -97,9 +97,6 @@ class AndroidProjectDataMappingNode(
   val productFlavorsByDimensionAndName: Map<Pair<String, String>, ProductFlavor> by
     lazy(LazyThreadSafetyMode.PUBLICATION) { androidDsl.productFlavors.associateBy { (it.dimension ?: "") to it.name } }
 
-  val productFlavorsByName: Map<String, ProductFlavor> by
-    lazy(LazyThreadSafetyMode.PUBLICATION) { androidDsl.productFlavors.associateBy { it.name } }
-
   val buildTypesByName: Map<String, BuildType> by lazy(LazyThreadSafetyMode.PUBLICATION) { androidDsl.buildTypes.associateBy { it.name } }
 }
 
@@ -949,9 +946,9 @@ private fun resolveVariantAttributes(
       val flavorRequirement = variantRequirement.flavorRequirements[dimension]!!
       dimensionsToFlavors[dimension] =
         androidProjectContext.productFlavorsByDimensionAndName[dimension to flavorRequirement.attributeName]
-          // Otherwise, pick the first existing matchingFallback.
+          // Otherwise, pick the first existing matchingFallback in the same dimension.
           ?: flavorRequirement.matchingFallbacks.firstNotNullOfOrNull { fallbackFlavorName ->
-            androidProjectContext.productFlavorsByName[fallbackFlavorName]
+            androidProjectContext.productFlavorsByDimensionAndName[dimension to fallbackFlavorName]
           }
           // We have dimension matching between dependencies, but there is only one productFlavor in this project, so we do
           // not need to resolve any ambiguity and can pick the single product flavor
@@ -1275,11 +1272,13 @@ data class VariantAndPriority(val variant: BasicVariant, val priority: Int, val 
 
 /**
  * Return the list of Active configurations for the given sourceProvider. We are only interested in configurations that impact variant
- * propagation, so these are: api, implementation, anootationProcessor, and kapt.
+ * propagation, so these are: api, compileOnly, compileOnlyApi, implementation, annotationProcessor, and kapt.
  */
 private fun SourceProvider.activeConfigs(): Set<String> {
   return buildSet {
     apiConfigurationName?.takeIf { it.isNotBlank() }?.let { add(it) }
+    compileOnlyConfigurationName?.takeIf { it.isNotBlank() }?.let { add(it) }
+    compileOnlyApiConfigurationName?.takeIf { it.isNotBlank() }?.let { add(it) }
     implementationConfigurationName?.takeIf { it.isNotBlank() }?.let { add(it) }
     annotationProcessorConfigurationName?.takeIf { it.isNotBlank() }?.let { add(it) }
     kaptConfigurationName?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -1287,17 +1286,26 @@ private fun SourceProvider.activeConfigs(): Set<String> {
 }
 
 /**
- * Retrieve the active configurations for the given sourceProvider through the legacyAndroidGradlePluginProperties model that stores These
+ * Retrieve the active configurations for the given sourceProvider through the legacyAndroidGradlePluginProperties model that stores these
  * as a map.
  */
 private fun activeConfigsLegacyAgp(sourceProvidersConfigurationNames: Map<String, String?>): Set<String> {
   return buildSet {
     sourceProvidersConfigurationNames["apiConfigurationName"]?.takeIf { it.isNotBlank() }?.let { add(it) }
+    sourceProvidersConfigurationNames["compileOnlyConfigurationName"]?.takeIf { it.isNotBlank() }?.let { add(it) }
+    sourceProvidersConfigurationNames["compileOnlyApiConfigurationName"]?.takeIf { it.isNotBlank() }?.let { add(it) }
     sourceProvidersConfigurationNames["implementationConfigurationName"]?.takeIf { it.isNotBlank() }?.let { add(it) }
     sourceProvidersConfigurationNames["annotationProcessorConfigurationName"]?.takeIf { it.isNotBlank() }?.let { add(it) }
     sourceProvidersConfigurationNames["kaptConfigurationName"]?.takeIf { it.isNotBlank() }?.let { add(it) }
   }
 }
+
+private fun SourceProvider.activeConfigsForNode(node: AndroidProjectDataMappingNode): Set<String> =
+  if (node.modelVersions[ModelFeature.HAS_SOURCE_PROVIDERS_CONFIGURATION_NAMES]) {
+    activeConfigs()
+  } else {
+    node.legacyAndroidGradlePluginProperties?.sourceProvidersConfigurationNames[name]?.let { activeConfigsLegacyAgp(it) }.orEmpty()
+  }
 
 /** Get all the active sourceProviders for the current variant */
 private fun getSourceProvidersForContainer(
@@ -1361,19 +1369,31 @@ private fun getActiveConfigurationNames(
     if (hasTestArtifactsInMap) variantToSync.deviceTestArtifacts.isNotEmpty() else variantToSync.androidTestArtifact != null
   val hasTestFixtures = variantToSync.testFixturesArtifact != null
 
-  val activeSourceProviders = activeContainers.flatMap {
-    getSourceProvidersForContainer(it, hasUnitTest, hasAndroidTest, hasTestFixtures, hasTestArtifactsInMap)
+  val activeArtifacts = buildList {
+    add(variantToSync.mainArtifact)
+    if (hasTestArtifactsInMap) {
+      addAll(variantToSync.hostTestArtifacts.values)
+      addAll(variantToSync.deviceTestArtifacts.values)
+    } else {
+      variantToSync.unitTestArtifact?.let { add(it) }
+      variantToSync.androidTestArtifact?.let { add(it) }
+    }
+    variantToSync.testFixturesArtifact?.let { add(it) }
   }
 
-  val configNames = mutableSetOf<String>()
-
-  activeSourceProviders.forEach { provider ->
-    if (node.modelVersions[ModelFeature.HAS_SOURCE_PROVIDERS_CONFIGURATION_NAMES]) configNames.addAll(provider.activeConfigs())
-    else
-      node.legacyAndroidGradlePluginProperties?.sourceProvidersConfigurationNames[provider.name]?.let {
-        configNames.addAll(activeConfigsLegacyAgp(it))
-      }
+  val activeSourceProviders = buildList {
+    activeContainers.forEach {
+      addAll(getSourceProvidersForContainer(it, hasUnitTest, hasAndroidTest, hasTestFixtures, hasTestArtifactsInMap))
+    }
+    activeArtifacts.forEach { artifact ->
+      artifact.variantSourceProvider?.let { add(it) }
+      artifact.multiFlavorSourceProvider?.let { add(it) }
+    }
   }
 
-  return configNames
+  return buildSet {
+    activeSourceProviders.forEach { provider ->
+      addAll(provider.activeConfigsForNode(node))
+    }
+  }
 }

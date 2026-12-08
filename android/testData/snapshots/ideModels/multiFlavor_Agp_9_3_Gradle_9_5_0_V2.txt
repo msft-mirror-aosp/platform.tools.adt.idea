@@ -768,7 +768,7 @@ MODULE                        : MultiFlavor.app
             KeepRulesDirectories          : <ROOT>/app/src/main/keepRules [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -790,7 +790,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/androidTest/keepRules [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -811,7 +811,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/test/keepRules [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -847,7 +847,7 @@ MODULE                        : MultiFlavor.app
             KeepRulesDirectories          : <ROOT>/app/src/debug/keepRules [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -869,7 +869,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/androidTestDebug/keepRules [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -891,7 +891,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/testDebug/keepRules [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -927,7 +927,7 @@ MODULE                        : MultiFlavor.app
             KeepRulesDirectories          : <ROOT>/app/src/release/keepRules [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -959,7 +959,7 @@ MODULE                        : MultiFlavor.app
             KeepRulesDirectories          : <ROOT>/app/src/firstAbc/keepRules [-]
             ApiConfigurationName          : firstAbcApi
             CompileOnlyConfigurationName  : firstAbcCompileOnly
-            CompileOnlyApiConfigurationName         : firstAbcApi
+            CompileOnlyApiConfigurationName         : firstAbcCompileOnlyApi
             ImplementationConfigurationName         : firstAbcImplementation
             RuntimeOnlyConfigurationName  : firstAbcRuntimeOnly
             AnnotationProcessorConfigurationName    : firstAbcAnnotationProcessor
@@ -981,7 +981,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/androidTestFirstAbc/keepRules [-]
                     ApiConfigurationName          : androidTestFirstAbcApi
                     CompileOnlyConfigurationName  : androidTestFirstAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestFirstAbcApi
+                    CompileOnlyApiConfigurationName         : androidTestFirstAbcCompileOnlyApi
                     ImplementationConfigurationName         : androidTestFirstAbcImplementation
                     RuntimeOnlyConfigurationName  : androidTestFirstAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestFirstAbcAnnotationProcessor
@@ -1002,7 +1002,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/testFirstAbc/keepRules [-]
                     ApiConfigurationName          : testFirstAbcApi
                     CompileOnlyConfigurationName  : testFirstAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : testFirstAbcApi
+                    CompileOnlyApiConfigurationName         : testFirstAbcCompileOnlyApi
                     ImplementationConfigurationName         : testFirstAbcImplementation
                     RuntimeOnlyConfigurationName  : testFirstAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : testFirstAbcAnnotationProcessor
@@ -1025,7 +1025,7 @@ MODULE                        : MultiFlavor.app
             KeepRulesDirectories          : <ROOT>/app/src/firstXyz/keepRules [-]
             ApiConfigurationName          : firstXyzApi
             CompileOnlyConfigurationName  : firstXyzCompileOnly
-            CompileOnlyApiConfigurationName         : firstXyzApi
+            CompileOnlyApiConfigurationName         : firstXyzCompileOnlyApi
             ImplementationConfigurationName         : firstXyzImplementation
             RuntimeOnlyConfigurationName  : firstXyzRuntimeOnly
             AnnotationProcessorConfigurationName    : firstXyzAnnotationProcessor
@@ -1047,7 +1047,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/androidTestFirstXyz/keepRules [-]
                     ApiConfigurationName          : androidTestFirstXyzApi
                     CompileOnlyConfigurationName  : androidTestFirstXyzCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestFirstXyzApi
+                    CompileOnlyApiConfigurationName         : androidTestFirstXyzCompileOnlyApi
                     ImplementationConfigurationName         : androidTestFirstXyzImplementation
                     RuntimeOnlyConfigurationName  : androidTestFirstXyzRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestFirstXyzAnnotationProcessor
@@ -1068,7 +1068,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/testFirstXyz/keepRules [-]
                     ApiConfigurationName          : testFirstXyzApi
                     CompileOnlyConfigurationName  : testFirstXyzCompileOnly
-                    CompileOnlyApiConfigurationName         : testFirstXyzApi
+                    CompileOnlyApiConfigurationName         : testFirstXyzCompileOnlyApi
                     ImplementationConfigurationName         : testFirstXyzImplementation
                     RuntimeOnlyConfigurationName  : testFirstXyzRuntimeOnly
                     AnnotationProcessorConfigurationName    : testFirstXyzAnnotationProcessor
@@ -1104,7 +1104,7 @@ MODULE                        : MultiFlavor.app
             KeepRulesDirectories          : <ROOT>/app/src/secondAbc/keepRules [-]
             ApiConfigurationName          : secondAbcApi
             CompileOnlyConfigurationName  : secondAbcCompileOnly
-            CompileOnlyApiConfigurationName         : secondAbcApi
+            CompileOnlyApiConfigurationName         : secondAbcCompileOnlyApi
             ImplementationConfigurationName         : secondAbcImplementation
             RuntimeOnlyConfigurationName  : secondAbcRuntimeOnly
             AnnotationProcessorConfigurationName    : secondAbcAnnotationProcessor
@@ -1126,7 +1126,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/androidTestSecondAbc/keepRules [-]
                     ApiConfigurationName          : androidTestSecondAbcApi
                     CompileOnlyConfigurationName  : androidTestSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestSecondAbcApi
+                    CompileOnlyApiConfigurationName         : androidTestSecondAbcCompileOnlyApi
                     ImplementationConfigurationName         : androidTestSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : androidTestSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestSecondAbcAnnotationProcessor
@@ -1147,7 +1147,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/testSecondAbc/keepRules [-]
                     ApiConfigurationName          : testSecondAbcApi
                     CompileOnlyConfigurationName  : testSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : testSecondAbcApi
+                    CompileOnlyApiConfigurationName         : testSecondAbcCompileOnlyApi
                     ImplementationConfigurationName         : testSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : testSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : testSecondAbcAnnotationProcessor
@@ -1178,7 +1178,7 @@ MODULE                        : MultiFlavor.app
             KeepRulesDirectories          : <ROOT>/app/src/secondXyz/keepRules [-]
             ApiConfigurationName          : secondXyzApi
             CompileOnlyConfigurationName  : secondXyzCompileOnly
-            CompileOnlyApiConfigurationName         : secondXyzApi
+            CompileOnlyApiConfigurationName         : secondXyzCompileOnlyApi
             ImplementationConfigurationName         : secondXyzImplementation
             RuntimeOnlyConfigurationName  : secondXyzRuntimeOnly
             AnnotationProcessorConfigurationName    : secondXyzAnnotationProcessor
@@ -1200,7 +1200,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/androidTestSecondXyz/keepRules [-]
                     ApiConfigurationName          : androidTestSecondXyzApi
                     CompileOnlyConfigurationName  : androidTestSecondXyzCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestSecondXyzApi
+                    CompileOnlyApiConfigurationName         : androidTestSecondXyzCompileOnlyApi
                     ImplementationConfigurationName         : androidTestSecondXyzImplementation
                     RuntimeOnlyConfigurationName  : androidTestSecondXyzRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestSecondXyzAnnotationProcessor
@@ -1221,7 +1221,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/testSecondXyz/keepRules [-]
                     ApiConfigurationName          : testSecondXyzApi
                     CompileOnlyConfigurationName  : testSecondXyzCompileOnly
-                    CompileOnlyApiConfigurationName         : testSecondXyzApi
+                    CompileOnlyApiConfigurationName         : testSecondXyzCompileOnlyApi
                     ImplementationConfigurationName         : testSecondXyzImplementation
                     RuntimeOnlyConfigurationName  : testSecondXyzRuntimeOnly
                     AnnotationProcessorConfigurationName    : testSecondXyzAnnotationProcessor
@@ -1358,7 +1358,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/firstAbcSecondAbcDebug/keepRules [-]
                     ApiConfigurationName          : firstAbcSecondAbcDebugApi
                     CompileOnlyConfigurationName  : firstAbcSecondAbcDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : firstAbcSecondAbcDebugApi
+                    CompileOnlyApiConfigurationName         : firstAbcSecondAbcDebugCompileOnlyApi
                     ImplementationConfigurationName         : firstAbcSecondAbcDebugImplementation
                     RuntimeOnlyConfigurationName  : firstAbcSecondAbcDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : firstAbcSecondAbcDebugAnnotationProcessor
@@ -1378,7 +1378,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/firstAbcSecondAbc/keepRules [-]
                     ApiConfigurationName          : firstAbcSecondAbcApi
                     CompileOnlyConfigurationName  : firstAbcSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : firstAbcSecondAbcApi
+                    CompileOnlyApiConfigurationName         : firstAbcSecondAbcCompileOnlyApi
                     ImplementationConfigurationName         : firstAbcSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : firstAbcSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : firstAbcSecondAbcAnnotationProcessor
@@ -1623,7 +1623,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/androidTestFirstAbcSecondAbcDebug/keepRules [-]
                     ApiConfigurationName          : androidTestFirstAbcSecondAbcDebugApi
                     CompileOnlyConfigurationName  : androidTestFirstAbcSecondAbcDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestFirstAbcSecondAbcDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestFirstAbcSecondAbcDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestFirstAbcSecondAbcDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestFirstAbcSecondAbcDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestFirstAbcSecondAbcDebugAnnotationProcessor
@@ -1642,7 +1642,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/androidTestFirstAbcSecondAbc/keepRules [-]
                     ApiConfigurationName          : androidTestFirstAbcSecondAbcApi
                     CompileOnlyConfigurationName  : androidTestFirstAbcSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestFirstAbcSecondAbcApi
+                    CompileOnlyApiConfigurationName         : androidTestFirstAbcSecondAbcCompileOnlyApi
                     ImplementationConfigurationName         : androidTestFirstAbcSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : androidTestFirstAbcSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestFirstAbcSecondAbcAnnotationProcessor
@@ -1892,7 +1892,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/testFirstAbcSecondAbcDebug/keepRules [-]
                     ApiConfigurationName          : testFirstAbcSecondAbcDebugApi
                     CompileOnlyConfigurationName  : testFirstAbcSecondAbcDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testFirstAbcSecondAbcDebugApi
+                    CompileOnlyApiConfigurationName         : testFirstAbcSecondAbcDebugCompileOnlyApi
                     ImplementationConfigurationName         : testFirstAbcSecondAbcDebugImplementation
                     RuntimeOnlyConfigurationName  : testFirstAbcSecondAbcDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testFirstAbcSecondAbcDebugAnnotationProcessor
@@ -1911,7 +1911,7 @@ MODULE                        : MultiFlavor.app
                     KeepRulesDirectories          : <ROOT>/app/src/testFirstAbcSecondAbc/keepRules [-]
                     ApiConfigurationName          : testFirstAbcSecondAbcApi
                     CompileOnlyConfigurationName  : testFirstAbcSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : testFirstAbcSecondAbcApi
+                    CompileOnlyApiConfigurationName         : testFirstAbcSecondAbcCompileOnlyApi
                     ImplementationConfigurationName         : testFirstAbcSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : testFirstAbcSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : testFirstAbcSecondAbcAnnotationProcessor

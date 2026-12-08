@@ -17,6 +17,7 @@ package com.android.tools.idea.gradle.project.sync
 
 import com.android.builder.model.v2.dsl.BuildType
 import com.android.builder.model.v2.dsl.ProductFlavor
+import com.android.builder.model.v2.ide.BasicArtifact
 import com.android.builder.model.v2.ide.BasicVariant
 import com.android.builder.model.v2.ide.ProjectInfo
 import com.android.builder.model.v2.ide.ProjectType
@@ -2530,6 +2531,179 @@ class PhasedSyncVariantNameResolutionTest {
       )
   }
 
+  @Test
+  fun `productFlavor matchingFallbacks filters by flavor dimension`() {
+    // Producer :lib has two dimensions:
+    // - "tier": free, paid
+    // - "env": staging, prod
+    // Consumer :app has flavor "custom" in "tier" with matchingFallbacks = ["staging", "paid"].
+    // "staging" belongs to "env", not "tier", so resolving "tier" must skip "staging" and match "paid".
+    val projects =
+      listOf(
+        ProjectSetup(
+          moduleId = ":app",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_APP,
+          dependencies = listOf(":lib"),
+          defaultVariant = "customStagingDebug",
+          variants = listOf("customStagingDebug", "customProdDebug"),
+          buildTypes = listOf(TestAndroidBuildType("debug")),
+          productFlavors =
+            listOf(
+              TestProductFlavor("custom", "tier", matchingFallbacks = listOf("staging", "paid")),
+              TestProductFlavor("staging", "env"),
+              TestProductFlavor("prod", "env"),
+            ),
+        ),
+        ProjectSetup(
+          moduleId = ":lib",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+          dependencies = emptyList(),
+          defaultVariant = "freeStagingDebug",
+          variants = listOf("freeStagingDebug", "paidStagingDebug", "freeProdDebug", "paidProdDebug"),
+          buildTypes = listOf(TestAndroidBuildType("debug")),
+          productFlavors =
+            listOf(
+              TestProductFlavor("free", "tier"),
+              TestProductFlavor("paid", "tier"),
+              TestProductFlavor("staging", "env"),
+              TestProductFlavor("prod", "env"),
+            ),
+        ),
+      )
+
+    setSwitchVariantRequest(":app", "customStagingDebug")
+    val stagingSelected = sortProjectsAndGetSelectedVariants(projects)
+    assertThat(stagingSelected[":lib"]).isEqualTo("paidStagingDebug")
+
+    setSwitchVariantRequest(":app", "customProdDebug")
+    val prodSelected = sortProjectsAndGetSelectedVariants(projects)
+    assertThat(prodSelected[":lib"]).isEqualTo("paidProdDebug")
+  }
+
+  @Test
+  fun `variant-specific and multi-flavor configurations propagate variant requirements`() {
+    val projects =
+      listOf(
+        ProjectSetup(
+          moduleId = ":app",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_APP,
+          dependencies = listOf(":libVariant", ":libMultiFlavor", ":libOtherVariant"),
+          dependenciesToConfigurations =
+            mapOf(
+              ":libVariant" to setOf("freeStagingReleaseImplementation"),
+              ":libMultiFlavor" to setOf("freeStagingImplementation"),
+              ":libOtherVariant" to setOf("paidStagingReleaseImplementation"),
+            ),
+          defaultVariant = "freeStagingDebug",
+          variants = listOf("freeStagingDebug", "freeStagingRelease", "paidStagingRelease"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+          productFlavors =
+            listOf(
+              TestProductFlavor("free", "tier"),
+              TestProductFlavor("paid", "tier"),
+              TestProductFlavor("staging", "env"),
+            ),
+          variantConfigs =
+            mapOf(
+              "freeStagingRelease" to setOf("implementation"),
+              "paidStagingRelease" to setOf("implementation"),
+            ),
+          multiFlavorConfigs =
+            mapOf(
+              "freeStagingDebug" to ("freeStaging" to setOf("implementation")),
+              "freeStagingRelease" to ("freeStaging" to setOf("implementation")),
+            ),
+        ),
+        ProjectSetup(
+          moduleId = ":libVariant",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+          dependencies = emptyList(),
+          defaultVariant = "debug",
+          variants = listOf("debug", "release"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+        ),
+        ProjectSetup(
+          moduleId = ":libMultiFlavor",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+          dependencies = emptyList(),
+          defaultVariant = "debug",
+          variants = listOf("debug", "release"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+        ),
+        ProjectSetup(
+          moduleId = ":libOtherVariant",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+          dependencies = emptyList(),
+          defaultVariant = "debug",
+          variants = listOf("debug", "release"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+        ),
+      )
+
+    setSwitchVariantRequest(":app", "freeStagingRelease")
+    val selected = sortProjectsAndGetSelectedVariants(projects)
+    assertThat(selected[":libVariant"]).isEqualTo("release")
+    assertThat(selected[":libMultiFlavor"]).isEqualTo("release")
+    assertThat(selected[":libOtherVariant"]).isEqualTo("debug")
+  }
+
+  @Test
+  fun `compileOnly and compileOnlyApi configurations propagate variant requirements on new and legacy AGP`() {
+    fun buildProjects(useLegacyAgp: Boolean) =
+      listOf(
+        ProjectSetup(
+          moduleId = ":app",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_APP,
+          dependencies = listOf(":libCompileOnly", ":libCompileOnlyApi", ":libVariantCompileOnly"),
+          dependenciesToConfigurations =
+            mapOf(
+              ":libCompileOnly" to setOf("compileOnly"),
+              ":libCompileOnlyApi" to setOf("compileOnlyApi"),
+              ":libVariantCompileOnly" to setOf("freeReleaseCompileOnly"),
+            ),
+          defaultVariant = "freeDebug",
+          variants = listOf("freeDebug", "freeRelease"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+          productFlavors = listOf(TestProductFlavor("free", "tier")),
+          mainConfigs = setOf("implementation", "compileOnly", "compileOnlyApi"),
+          variantConfigs = mapOf("freeRelease" to setOf("compileOnly")),
+          useLegacyAgpConfigNames = useLegacyAgp,
+        ),
+        ProjectSetup(
+          moduleId = ":libCompileOnly",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+          dependencies = emptyList(),
+          defaultVariant = "debug",
+          variants = listOf("debug", "release"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+        ),
+        ProjectSetup(
+          moduleId = ":libCompileOnlyApi",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+          dependencies = emptyList(),
+          defaultVariant = "debug",
+          variants = listOf("debug", "release"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+        ),
+        ProjectSetup(
+          moduleId = ":libVariantCompileOnly",
+          projectType = IdeAndroidProjectType.PROJECT_TYPE_LIBRARY,
+          dependencies = emptyList(),
+          defaultVariant = "debug",
+          variants = listOf("debug", "release"),
+          buildTypes = listOf(TestAndroidBuildType("debug"), TestAndroidBuildType("release")),
+        ),
+      )
+
+    setSwitchVariantRequest(":app", "freeRelease")
+    for (useLegacyAgp in listOf(false, true)) {
+      val selected = sortProjectsAndGetSelectedVariants(buildProjects(useLegacyAgp))
+      assertThat(selected[":libCompileOnly"]).isEqualTo("release")
+      assertThat(selected[":libCompileOnlyApi"]).isEqualTo("release")
+      assertThat(selected[":libVariantCompileOnly"]).isEqualTo("release")
+    }
+  }
+
   private fun setSwitchVariantRequest(moduleId: String, variantName: String) {
     whenever(switchVariantRequest.moduleId).thenReturn(":" + moduleId)
     whenever(switchVariantRequest.variantName).thenReturn(variantName)
@@ -2776,20 +2950,54 @@ class PhasedSyncVariantNameResolutionTest {
     val ideAndroidProject = Mockito.mock(IdeAndroidProjectImpl::class.java)
     val androidDsl = Mockito.mock(AndroidDsl::class.java)
     val declaredDependencies = Mockito.mock(DeclaredDependencies::class.java)
-    val modelVersions = ModelVersions(agp = AgpVersion.parse("9.0.0"), modelVersion = ModelVersion(24, 0), minimumModelConsumer = null)
-    val legacyAndroidGradlePluginPropertiesImpl =
-      LegacyAndroidGradlePluginPropertiesImpl(
-        emptyMap(),
-        null,
-        null,
-        false,
-        emptyList(),
-        emptyMap(),
-        emptyMap(),
-        emptyMap(),
-        emptyMap(),
-        emptyMap(),
-      )
+    val modelVersions =
+      if (project.useLegacyAgpConfigNames) {
+        ModelVersions(agp = AgpVersion.parse("8.13.0"), modelVersion = ModelVersion(23, 0), minimumModelConsumer = null)
+      } else {
+        ModelVersions(agp = AgpVersion.parse("9.0.0"), modelVersion = ModelVersion(24, 0), minimumModelConsumer = null)
+      }
+    val legacySourceProviderConfigs = mutableMapOf<String, Map<String, String?>>()
+
+    fun registerProviderConfigs(provider: SourceProvider, providerName: String, prefix: String, configs: Set<String>) {
+      whenever(provider.name).thenReturn(providerName)
+      fun configName(baseName: String): String =
+        if (prefix.isEmpty()) baseName else prefix + baseName.replaceFirstChar { it.uppercaseChar() }
+
+      val legacyMap = mutableMapOf<String, String?>()
+      if (configs.contains("implementation")) {
+        val name = configName("implementation")
+        if (project.useLegacyAgpConfigNames) legacyMap["implementationConfigurationName"] = name
+        else whenever(provider.implementationConfigurationName).thenReturn(name)
+      }
+      if (configs.contains("api")) {
+        val name = configName("api")
+        if (project.useLegacyAgpConfigNames) legacyMap["apiConfigurationName"] = name
+        else whenever(provider.apiConfigurationName).thenReturn(name)
+      }
+      if (configs.contains("compileOnly")) {
+        val name = configName("compileOnly")
+        if (project.useLegacyAgpConfigNames) legacyMap["compileOnlyConfigurationName"] = name
+        else whenever(provider.compileOnlyConfigurationName).thenReturn(name)
+      }
+      if (configs.contains("compileOnlyApi")) {
+        val name = configName("compileOnlyApi")
+        if (project.useLegacyAgpConfigNames) legacyMap["compileOnlyApiConfigurationName"] = name
+        else whenever(provider.compileOnlyApiConfigurationName).thenReturn(name)
+      }
+      if (configs.contains("annotationProcessor")) {
+        val name = configName("annotationProcessor")
+        if (project.useLegacyAgpConfigNames) legacyMap["annotationProcessorConfigurationName"] = name
+        else whenever(provider.annotationProcessorConfigurationName).thenReturn(name)
+      }
+      if (configs.contains("kapt")) {
+        val name = configName("kapt")
+        if (project.useLegacyAgpConfigNames) legacyMap["kaptConfigurationName"] = name
+        else whenever(provider.kaptConfigurationName).thenReturn(name)
+      }
+      if (project.useLegacyAgpConfigNames) {
+        legacySourceProviderConfigs[providerName] = legacyMap
+      }
+    }
 
     val defaultConfig = Mockito.mock(ProductFlavor::class.java)
     whenever(androidDsl.defaultConfig).thenReturn(defaultConfig)
@@ -2803,6 +3011,19 @@ class PhasedSyncVariantNameResolutionTest {
           .thenReturn(project.buildTypes.firstOrNull { variantName.lowercase().endsWith(it.name) }?.name ?: variantName)
         whenever(variant.productFlavors)
           .thenReturn(project.productFlavors.filter { variantName.lowercase().contains(it.name) }.map { it.name })
+        val mainArtifact = Mockito.mock(BasicArtifact::class.java)
+        val variantConfigKinds = project.variantConfigs[variantName].orEmpty()
+        if (variantConfigKinds.isNotEmpty()) {
+          val variantProvider = Mockito.mock(SourceProvider::class.java)
+          registerProviderConfigs(variantProvider, variantName, variantName, variantConfigKinds)
+          whenever(mainArtifact.variantSourceProvider).thenReturn(variantProvider)
+        }
+        project.multiFlavorConfigs[variantName]?.let { (multiFlavorName, multiFlavorKinds) ->
+          val multiFlavorProvider = Mockito.mock(SourceProvider::class.java)
+          registerProviderConfigs(multiFlavorProvider, multiFlavorName, multiFlavorName, multiFlavorKinds)
+          whenever(mainArtifact.multiFlavorSourceProvider).thenReturn(multiFlavorProvider)
+        }
+        whenever(variant.mainArtifact).thenReturn(mainArtifact)
         variant
       }
 
@@ -2851,18 +3072,7 @@ class PhasedSyncVariantNameResolutionTest {
       val mainSourceProvider = Mockito.mock(SourceProvider::class.java)
       whenever(basicAndroidProject.mainSourceSet).thenReturn(mainSourceSet)
       whenever(mainSourceSet.sourceProvider).thenReturn(mainSourceProvider)
-      if (project.mainConfigs.contains("implementation")) {
-        whenever(mainSourceProvider.implementationConfigurationName).thenReturn("implementation")
-      }
-      if (project.mainConfigs.contains("api")) {
-        whenever(mainSourceProvider.apiConfigurationName).thenReturn("api")
-      }
-      if (project.mainConfigs.contains("annotationProcessor")) {
-        whenever(mainSourceProvider.annotationProcessorConfigurationName).thenReturn("annotationProcessor")
-      }
-      if (project.mainConfigs.contains("kapt")) {
-        whenever(mainSourceProvider.kaptConfigurationName).thenReturn("kapt")
-      }
+      registerProviderConfigs(mainSourceProvider, "main", "", project.mainConfigs)
     }
 
     if (project.buildTypeConfigs.isNotEmpty()) {
@@ -2871,20 +3081,8 @@ class PhasedSyncVariantNameResolutionTest {
           val container = Mockito.mock(SourceSetContainer::class.java)
           val provider = Mockito.mock(SourceProvider::class.java)
           whenever(container.sourceProvider).thenReturn(provider)
-          whenever(provider.name).thenReturn(testBuildType.name)
           val configs = project.buildTypeConfigs[testBuildType.name].orEmpty()
-          if (configs.contains("implementation")) {
-            whenever(provider.implementationConfigurationName).thenReturn("${testBuildType.name}Implementation")
-          }
-          if (configs.contains("api")) {
-            whenever(provider.apiConfigurationName).thenReturn("${testBuildType.name}Api")
-          }
-          if (configs.contains("annotationProcessor")) {
-            whenever(provider.annotationProcessorConfigurationName).thenReturn("${testBuildType.name}AnnotationProcessor")
-          }
-          if (configs.contains("kapt")) {
-            whenever(provider.kaptConfigurationName).thenReturn("${testBuildType.name}Kapt")
-          }
+          registerProviderConfigs(provider, testBuildType.name, testBuildType.name, configs)
           container
         }
       whenever(basicAndroidProject.buildTypeSourceSets).thenReturn(buildTypeSourceSets)
@@ -2896,24 +3094,26 @@ class PhasedSyncVariantNameResolutionTest {
           val container = Mockito.mock(SourceSetContainer::class.java)
           val provider = Mockito.mock(SourceProvider::class.java)
           whenever(container.sourceProvider).thenReturn(provider)
-          whenever(provider.name).thenReturn(testFlavor.name)
           val configs = project.productFlavorConfigs[testFlavor.name].orEmpty()
-          if (configs.contains("implementation")) {
-            whenever(provider.implementationConfigurationName).thenReturn("${testFlavor.name}Implementation")
-          }
-          if (configs.contains("api")) {
-            whenever(provider.apiConfigurationName).thenReturn("${testFlavor.name}Api")
-          }
-          if (configs.contains("annotationProcessor")) {
-            whenever(provider.annotationProcessorConfigurationName).thenReturn("${testFlavor.name}AnnotationProcessor")
-          }
-          if (configs.contains("kapt")) {
-            whenever(provider.kaptConfigurationName).thenReturn("${testFlavor.name}Kapt")
-          }
+          registerProviderConfigs(provider, testFlavor.name, testFlavor.name, configs)
           container
         }
       whenever(basicAndroidProject.productFlavorSourceSets).thenReturn(productFlavorSourceSets)
     }
+
+    val legacyAndroidGradlePluginPropertiesImpl =
+      LegacyAndroidGradlePluginPropertiesImpl(
+        emptyMap(),
+        null,
+        null,
+        false,
+        emptyList(),
+        emptyMap(),
+        emptyMap(),
+        emptyMap(),
+        emptyMap(),
+        legacySourceProviderConfigs,
+      )
 
     whenever(gradleProject.path).thenReturn(project.moduleId)
     whenever(gradleProject.projectIdentifier).thenReturn(projectIdentifier)
@@ -2963,6 +3163,9 @@ class PhasedSyncVariantNameResolutionTest {
     val mainConfigs: Set<String> = setOf("implementation"),
     val buildTypeConfigs: Map<String, Set<String>> = emptyMap(),
     val productFlavorConfigs: Map<String, Set<String>> = emptyMap(),
+    val variantConfigs: Map<String, Set<String>> = emptyMap(),
+    val multiFlavorConfigs: Map<String, Pair<String, Set<String>>> = emptyMap(),
+    val useLegacyAgpConfigNames: Boolean = false,
     val buildRootDir: File = File(""),
     val mavenCoordinates: ProjectMavenCoordinates? = null,
     val externalDependencies: Map<String, List<Coordinates>> = emptyMap(),

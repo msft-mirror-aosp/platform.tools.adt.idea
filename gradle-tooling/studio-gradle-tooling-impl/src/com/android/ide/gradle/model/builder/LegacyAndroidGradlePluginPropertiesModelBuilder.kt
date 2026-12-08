@@ -330,7 +330,7 @@ class LegacyAndroidGradlePluginPropertiesModelBuilder(private val pluginType: Pl
         val name = sourceProvider?.invokeMethod<String>("getName") ?: continue
         val apiConfigurationName = sourceProvider?.invokeMethodIfPresent<String>("getApiConfigurationName")
         val compileOnlyConfigurationName = sourceProvider?.invokeMethodIfPresent<String>("getCompileOnlyConfigurationName")
-        val compileOnlyApiConfigurationName = sourceProvider?.invokeMethodIfPresent<String>("getApiConfigurationName")
+        val compileOnlyApiConfigurationName = sourceProvider?.invokeMethodIfPresent<String>("getCompileOnlyApiConfigurationName")
         val implementationConfigurationName = sourceProvider?.invokeMethodIfPresent<String>("getImplementationConfigurationName")
         val runtimeOnlyConfigurationName = sourceProvider?.invokeMethodIfPresent<String>("getRuntimeOnlyConfigurationName")
         val annotationProcessorConfigurationName = sourceProvider?.invokeMethodIfPresent<String>("getAnnotationProcessorConfigurationName")
