@@ -25,7 +25,6 @@ import com.android.tools.idea.run.configuration.DefaultComplicationWatchFaceInfo
 import com.android.tools.idea.run.configuration.execution.ComplicationLaunchOptions;
 import com.android.tools.idea.run.configuration.execution.TileLaunchOptions;
 import com.android.tools.idea.run.configuration.execution.WatchFaceLaunchOptions;
-import com.android.tools.idea.run.editor.AndroidProfilersPanel;
 import com.android.tools.idea.run.editor.ProfilerState;
 import com.google.common.base.Strings;
 import com.google.common.base.VerifyException;
@@ -323,7 +322,7 @@ public final class BlazeAndroidBinaryRunConfigurationState implements RunConfigu
   @Override
   public RunConfigurationStateEditor getEditor(Project project) {
     return new BlazeAndroidBinaryRunConfigurationStateEditor(
-        commonState.getEditor(project), new AndroidProfilersPanel(project, profilerState), project);
+        commonState.getEditor(project), project);
   }
 
   // Create a deep copy of BlazeAndroidBinaryRunConfigurationState.

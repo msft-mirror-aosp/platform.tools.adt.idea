@@ -18,7 +18,6 @@ package com.google.idea.blaze.android.run.binary;
 import static com.google.idea.blaze.android.run.binary.BlazeAndroidBinaryRunConfigurationHandler.MI_NEVER_ASK_AGAIN;
 
 import com.android.tools.idea.run.activity.ActivityLocatorUtils;
-import com.android.tools.idea.run.editor.AndroidProfilersPanel;
 import com.google.idea.blaze.base.run.state.RunConfigurationState;
 import com.google.idea.blaze.base.run.state.RunConfigurationStateEditor;
 import com.google.idea.blaze.base.ui.IntegerTextField;
@@ -41,7 +40,6 @@ import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.search.ProjectScope;
 import com.intellij.ui.EditorTextField;
 import com.intellij.ui.LanguageTextField;
-import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.components.JBTextField;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
@@ -58,7 +56,6 @@ import org.jetbrains.android.util.AndroidUtils;
 /** An editor for android binary run configs. */
 class BlazeAndroidBinaryRunConfigurationStateEditor implements RunConfigurationStateEditor {
   private final RunConfigurationStateEditor commonStateEditor;
-  private final AndroidProfilersPanel profilersPanel;
 
   private Box mainContainer;
   private ComponentWithBrowseButton<EditorTextField> activityField;
@@ -75,11 +72,8 @@ class BlazeAndroidBinaryRunConfigurationStateEditor implements RunConfigurationS
   private boolean componentEnabled = true;
 
   BlazeAndroidBinaryRunConfigurationStateEditor(
-      RunConfigurationStateEditor commonStateEditor,
-      AndroidProfilersPanel profilersPanel,
-      Project project) {
+      RunConfigurationStateEditor commonStateEditor, Project project) {
     this.commonStateEditor = commonStateEditor;
-    this.profilersPanel = profilersPanel;
     setupUI(project);
     userIdField.setMinValue(0);
 
@@ -139,7 +133,6 @@ class BlazeAndroidBinaryRunConfigurationStateEditor implements RunConfigurationS
     BlazeAndroidBinaryRunConfigurationState state =
         (BlazeAndroidBinaryRunConfigurationState) genericState;
     commonStateEditor.resetEditorFrom(state.getCommonState());
-    profilersPanel.resetFrom(state.getProfilerState());
     boolean launchSpecificActivity =
         state.getMode().equals(BlazeAndroidBinaryRunConfigurationState.LAUNCH_SPECIFIC_ACTIVITY);
     if (state.getMode().equals(BlazeAndroidBinaryRunConfigurationState.LAUNCH_DEFAULT_ACTIVITY)) {
@@ -169,7 +162,6 @@ class BlazeAndroidBinaryRunConfigurationStateEditor implements RunConfigurationS
     BlazeAndroidBinaryRunConfigurationState state =
         (BlazeAndroidBinaryRunConfigurationState) genericState;
     commonStateEditor.applyEditorTo(state.getCommonState());
-    profilersPanel.applyTo(state.getProfilerState());
 
     state.setUserId((Integer) userIdField.getValue());
     if (launchDefaultButton.isSelected()) {
@@ -189,14 +181,7 @@ class BlazeAndroidBinaryRunConfigurationStateEditor implements RunConfigurationS
 
   @Override
   public JComponent createComponent() {
-    // old
-    // return UiUtil.createBox(commonStateEditor.createComponent(), mainContainer);
-    JBTabbedPane tabbedPane = new JBTabbedPane();
-    JComponent generalPanel = UiUtil.createBox(commonStateEditor.createComponent(), mainContainer);
-    generalPanel.setOpaque(true);
-    tabbedPane.addTab("General", generalPanel);
-    tabbedPane.addTab("Profiler", profilersPanel.getComponent());
-    return UiUtil.createBox(tabbedPane);
+    return UiUtil.createBox(commonStateEditor.createComponent(), mainContainer);
   }
 
   private void updateEnabledState() {
