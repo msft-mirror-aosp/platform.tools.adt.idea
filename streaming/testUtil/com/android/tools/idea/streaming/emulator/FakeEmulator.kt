@@ -150,6 +150,8 @@ import com.android.tools.idea.streaming.emulator.actions.isVideo
 import com.android.utils.FileUtils.copyDirectory
 import com.android.utils.NullLogger
 import com.android.utils.readKeyValueFile
+import com.android.utils.updateKeyValueFile
+import com.android.utils.writeKeyValueFile
 import com.google.common.base.Predicates.alwaysTrue
 import com.google.common.util.concurrent.SettableFuture
 import com.intellij.concurrency.ConcurrentCollectionFactory
@@ -175,7 +177,6 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
-import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -481,12 +482,12 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       startTime = System.currentTimeMillis()
       grpcCallLog.clear()
       grpcServer = createAndStartGrpcServer()
-      Files.writeString(registrationFile, registrationContent(standalone), CREATE_NEW)
+      writeKeyValueFile(registrationFile, registrationContent(standalone))
     }
     createProcessHandle(standalone)
   }
 
-  private fun registrationContent(standalone: Boolean): String {
+  private fun registrationContent(standalone: Boolean): Map<String, String> {
     val embeddedFlags =
       if (standalone) {
         ""
@@ -498,17 +499,16 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     val id = avdFolder.fileName.toString().removeSuffix(".avd")
     val binary = if (classicQemu) "/emulator_home/qemu/linux-x86_64/qemu-system-x86_64" else "/emulator_home/fake_emulator"
 
-    return """
-      port.serial=$serialPort
-      port.adb=${serialPort + 1}
-      avd.name=$avdName
-      avd.dir=$avdFolder
-      avd.id=$id
-      cmdline="$binary" "-netdelay" "none" "-netspeed" "full" "-avd" "$id" $embeddedFlags
-      grpc.port=$grpcPort
-      grpc.token=RmFrZSBnUlBDIHRva2Vu
-      """
-      .trimIndent()
+    return mapOf(
+      "port.serial" to serialPort.toString(),
+      "port.adb" to (serialPort + 1).toString(),
+      "avd.name" to avdName,
+      "avd.dir" to avdFolder.toString(),
+      "avd.id" to id,
+      "cmdline" to """"$binary" "-netdelay" "none" "-netspeed" "full" "-avd" "$id" $embeddedFlags""".trimEnd(),
+      "grpc.port" to grpcPort.toString(),
+      "grpc.token" to "RmFrZSBnUlBDIHRva2Vu",
+    )
   }
 
   /** Stops the Emulator. The Emulator is completely shut down when the method returns. */
@@ -3629,9 +3629,11 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     @JvmStatic
     private fun createAvd(avdId: String, avdFolder: Path, configIni: String, hardwareIni: String): Path {
       avdFolder.createDirectories()
-      Files.writeString(avdFolder.resolve("config.ini"), addDeviceHash(configIni))
+      val configIniFile = avdFolder.resolve("config.ini")
+      Files.writeString(configIniFile, configIni)
+      addDeviceHash(configIniFile)
       Files.writeString(avdFolder.resolve("hardware-qemu.ini"), hardwareIni)
-      Files.writeString(avdFolder.parent.resolve("$avdId.ini"), "path=$avdFolder")
+      writeKeyValueFile(avdFolder.parent.resolve("$avdId.ini"), mapOf("path" to avdFolder.toString()))
       return avdFolder
     }
 
@@ -3639,25 +3641,15 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
      * Adds [ConfigKey.DEVICE_HASH_V2] matching the built-in device profile if not already present so that background `AvdManager` scans do
      * not rewrite `config.ini` in place via `updateDeviceChanged`.
      */
-    private fun addDeviceHash(configIni: String): String {
-      var deviceName: String? = null
-      var deviceManufacturer: String? = null
-      for (line in configIni.lineSequence()) {
-        val separator = line.indexOf('=')
-        if (separator < 0) continue
-        val key = line.substring(0, separator).trim()
-        val value = line.substring(separator + 1).trim()
-        when (key) {
-          ConfigKey.DEVICE_HASH_V2 -> return configIni
-          ConfigKey.DEVICE_NAME -> deviceName = value
-          ConfigKey.DEVICE_MANUFACTURER -> deviceManufacturer = value
-        }
-      }
-      if (deviceName == null || deviceManufacturer == null) return configIni
-      val device = deviceManager.getDevice(deviceName, deviceManufacturer) ?: return configIni
-      val hash = HardwareProperties.getHardwareProperties(device)[ConfigKey.DEVICE_HASH_V2] ?: return configIni
-      val separator = if (configIni.endsWith('\n')) "" else "\n"
-      return "$configIni$separator${ConfigKey.DEVICE_HASH_V2}=$hash\n"
+    private fun addDeviceHash(configIniFile: Path) {
+      val keys = setOf(ConfigKey.DEVICE_HASH_V2, ConfigKey.DEVICE_NAME, ConfigKey.DEVICE_MANUFACTURER)
+      val props = readKeyValueFile(configIniFile, keys)
+      if (ConfigKey.DEVICE_HASH_V2 in props) return
+      val deviceName = props[ConfigKey.DEVICE_NAME] ?: return
+      val deviceManufacturer = props[ConfigKey.DEVICE_MANUFACTURER] ?: return
+      val device = deviceManager.getDevice(deviceName, deviceManufacturer) ?: return
+      val hash = HardwareProperties.getHardwareProperties(device)[ConfigKey.DEVICE_HASH_V2] ?: return
+      updateKeyValueFile(configIniFile, mapOf(ConfigKey.DEVICE_HASH_V2 to hash))
     }
 
     @JvmStatic fun getSkinFolder(skinName: String): Path = getDeviceArtFolder().resolve(skinName)

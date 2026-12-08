@@ -23,6 +23,7 @@ import com.android.tools.concurrency.AndroidIoManager
 import com.android.tools.idea.avdmanager.RunningAvdTracker
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.flags.StudioFlags
+import com.android.utils.readKeyValueFile
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
@@ -431,49 +432,26 @@ class RunningEmulatorCatalog : Disposable.Parent {
   /** Reads and interprets the registration file of an Emulator (pid_NNNN.ini). */
   private fun readEmulatorInfo(file: Path): EmulatorId? {
     val pid = getProcessHandle(file)?.pid() ?: return null
-    var grpcPort = 0
-    var grpcCertificate: String? = null
-    var grpcToken: String? = null
-    var avdId: String? = null
-    var avdName: String? = null
-    var avdFolder: Path? = null
-    var serialPort = 0
-    var adbPort = 0
-    var commandLine = emptyList<String>()
-    try {
-      for (line in Files.readAllLines(file)) {
-        when {
-          line.startsWith("grpc.port=") -> {
-            grpcPort = parseInt(line.substring("grpc.port=".length), 0)
-          }
-          line.startsWith("grpc.certificate=") -> {
-            grpcCertificate = line.substring("grpc.certificate=".length)
-          }
-          line.startsWith("grpc.token=") -> {
-            grpcToken = line.substring("grpc.token=".length)
-          }
-          line.startsWith("avd.id=") -> {
-            avdId = line.substring("add.id=".length)
-          }
-          line.startsWith("avd.name=") -> {
-            avdName = line.substring("avd.name=".length)
-          }
-          line.startsWith("avd.dir=") -> {
-            // TODO: The toRealPath call is a workaround for b/280110539. Remove after January 1, 2024.
-            avdFolder = Paths.get(line.substring("add.dir=".length)).toRealPath(LinkOption.NOFOLLOW_LINKS)
-          }
-          line.startsWith("port.serial=") -> {
-            serialPort = parseInt(line.substring("port.serial=".length), 0)
-          }
-          line.startsWith("port.adb=") -> {
-            adbPort = parseInt(line.substring("port.adb=".length), 0)
-          }
-          line.startsWith("cmdline=") -> {
-            commandLine = decodeCommandLine(line.substring("cmdline=".length))
-          }
-        }
+    val properties =
+      try {
+        readKeyValueFile(file)
+      } catch (_: IOException) {
+        return null
       }
-    } catch (_: IOException) {}
+    val grpcPort = parseInt(properties["grpc.port"], 0)
+    val grpcCertificate = properties["grpc.certificate"]
+    val grpcToken = properties["grpc.token"]
+    val avdId = properties["avd.id"]
+    val avdName = properties["avd.name"]
+    val avdFolder =
+      try {
+        properties["avd.dir"]?.let { Paths.get(it).toRealPath(LinkOption.NOFOLLOW_LINKS) }
+      } catch (_: IOException) {
+        return null
+      }
+    val serialPort = parseInt(properties["port.serial"], 0)
+    val adbPort = parseInt(properties["port.adb"], 0)
+    val commandLine = properties["cmdline"]?.let { decodeCommandLine(it) } ?: emptyList()
 
     if (
       grpcPort <= 0 || avdId == null || avdName == null || avdFolder == null || serialPort <= 0 && adbPort <= 0 || commandLine.isEmpty()

@@ -25,10 +25,12 @@ import com.android.tools.idea.sdk.IdeAvdManagers
 import com.android.tools.idea.util.StudioPathManager.isRunningFromSources
 import com.android.tools.idea.util.StudioPathManager.resolvePathFromSourcesRoot
 import com.android.utils.FileUtils
+import com.android.utils.readKeyValueFile
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.NoSuchFileException
@@ -203,15 +205,8 @@ private fun getReferencedEnvironmentFiles(avds: List<AvdInfo>, destinationDir: P
 private fun readEnvironmentIniValues(environmentIni: Path): List<String> {
   if (!Files.exists(environmentIni)) return emptyList()
   return try {
-    Files.readAllLines(environmentIni).mapNotNull { line ->
-      val trimmed = line.trim()
-      if (trimmed.isNotEmpty() && !trimmed.startsWith('#') && !trimmed.startsWith(';') && trimmed.contains('=')) {
-        trimmed.substringAfter('=').trim()
-      } else {
-        null
-      }
-    }
-  } catch (_: Exception) {
+    readKeyValueFile(environmentIni).values.toList()
+  } catch (_: IOException) {
     emptyList()
   }
 }
