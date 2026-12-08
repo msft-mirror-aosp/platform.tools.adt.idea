@@ -18,14 +18,12 @@
 package com.android.tools.idea.streaming.emulator
 
 import com.google.common.base.Splitter
-import com.intellij.openapi.diagnostic.Logger
 import java.io.IOException
+import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardOpenOption.CREATE
-import java.util.TreeMap
-import kotlin.text.Charsets.UTF_8
 
 /**
  * Reads a subset of values in a key-value file. A key and the corresponding value are separated by an equals sign.
@@ -33,6 +31,7 @@ import kotlin.text.Charsets.UTF_8
  * @param file the file to read from
  * @param keysToExtract the keys to be returned together with the corresponding values, or null to return all keys and values.
  */
+@Throws(IOException::class)
 fun readKeyValueFile(file: Path, keysToExtract: Set<String>? = null): Map<String, String> {
   val result = mutableMapOf<String, String>()
   for (line in Files.readAllLines(file)) {
@@ -50,11 +49,16 @@ fun readKeyValueFile(file: Path, keysToExtract: Set<String>? = null): Map<String
  * @param file the file to write to
  * @param updates the keys and the corresponding values to update; keys with null values are deleted
  */
+@Throws(IOException::class)
 fun updateKeyValueFile(file: Path, updates: Map<String, String?>) {
-  val originalContents = readKeyValueFile(file)
-  val sortedContents = TreeMap(originalContents)
-  sortedContents.putAll(updates)
-  val lines = sortedContents.entries.asSequence().filter { it.value != null }.map { "${it.key}=${it.value}" }.toList()
+  val lines =
+    (readKeyValueFile(file) + updates)
+      .entries
+      .asSequence()
+      .filter { it.value != null }
+      .sortedBy { it.key }
+      .map { "${it.key}=${it.value}" }
+      .toList()
   // Write to a temporary file first then atomically replace the original file.
   val tempFile = file.resolveSibling(file.fileName.toString() + ".temp")
   try {
@@ -64,14 +68,8 @@ fun updateKeyValueFile(file: Path, updates: Map<String, String?>) {
     try {
       Files.deleteIfExists(tempFile)
     } catch (_: IOException) {}
-    logError("Error writing $file", e)
+    throw e
   }
 }
 
-private fun logError(message: String, e: IOException?) {
-  logger().error(e?.message?.let { "$message - $it" } ?: message)
-}
-
 private val KEY_VALUE_SPLITTER = Splitter.on('=').trimResults()
-
-private fun logger() = Logger.getInstance("#com.android.tools.idea.streaming.emulator.KeyValueFileUtils")

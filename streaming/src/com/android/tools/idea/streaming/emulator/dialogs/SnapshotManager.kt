@@ -146,7 +146,13 @@ class SnapshotManager(val emulatorController: EmulatorController) {
         "fastboot.forceChosenSnapshotBoot" to toYesNo(bootMode.bootType == BootType.SNAPSHOT),
         "fastboot.chosenSnapshotFile" to bootMode.bootSnapshotId,
       )
-    updateKeyValueFile(avdFolder.resolve("config.ini"), updates)
+    val configFile = avdFolder.resolve("config.ini")
+    try {
+      updateKeyValueFile(configFile, updates)
+    } catch (e: IOException) {
+      thisLogger().warn("Error updating $configFile", e)
+      return
+    }
 
     // Update the cached AVD information in the AVD manager.
     val avdManagerConnection = AvdManagerConnection.getDefaultAvdManagerConnection()

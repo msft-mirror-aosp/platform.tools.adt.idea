@@ -20,10 +20,7 @@ import com.android.testutils.file.createInMemoryFileSystem
 import com.android.testutils.file.getExistingFiles
 import com.android.testutils.file.someRoot
 import com.android.testutils.truth.PathSubject.assertThat
-import com.android.tools.idea.testing.executeCapturingLoggedErrors
 import com.google.common.truth.Truth.assertThat
-import com.intellij.openapi.diagnostic.Logger
-import com.intellij.testFramework.TestLoggerFactory
 import java.io.IOException
 import java.nio.file.CopyOption
 import java.nio.file.FileSystem
@@ -31,25 +28,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import kotlin.io.path.deleteIfExists
-import org.junit.After
-import org.junit.Before
+import kotlin.test.assertFailsWith
 import org.junit.Test
 
 /** Test for functions defined in `KeyValueFileUtils.kt`. */
 class KeyValueFileUtilsTest {
   private var exception: IOException? = null
-  private lateinit var originalLoggerFactory: Logger.Factory
-
-  @Before
-  fun setUp() {
-    originalLoggerFactory = Logger.getFactory()
-    Logger.setFactory(TestLoggerFactory::class.java)
-  }
-
-  @After
-  fun tearDown() {
-    Logger.setFactory(originalLoggerFactory)
-  }
 
   fun updateAndAssert(path: Path) {
     Files.write(
@@ -94,8 +78,8 @@ class KeyValueFileUtilsTest {
 
     // Check with I/O errors.
     exception = IOException("simulated I/O error")
-    val errors = executeCapturingLoggedErrors { updateKeyValueFile(path, mapOf("PlayStore.enabled" to "false")) }
-    assertThat(errors).containsExactly("Error writing $path - simulated I/O error")
+    val thrown = assertFailsWith<IOException> { updateKeyValueFile(path, mapOf("PlayStore.enabled" to "false")) }
+    assertThat(thrown).isSameAs(exception)
     assertThat(fileSystem.getExistingFiles()).containsExactly("$path") // No extra files left behind.
   }
 
