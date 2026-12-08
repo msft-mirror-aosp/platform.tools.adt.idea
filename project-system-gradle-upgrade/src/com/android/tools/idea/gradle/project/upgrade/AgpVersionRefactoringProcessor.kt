@@ -29,12 +29,9 @@ import com.android.tools.idea.gradle.dsl.parser.dependencies.FakeArtifactElement
 import com.android.tools.idea.util.toVirtualFile
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind
-import com.intellij.lang.properties.psi.PropertiesFile
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.project.guessProjectDir
 import com.intellij.psi.PsiElement
-import com.intellij.psi.PsiManager
 import com.intellij.refactoring.ui.UsageViewDescriptorAdapter
 import com.intellij.usageView.UsageInfo
 import com.intellij.usageView.UsageViewDescriptor
@@ -127,27 +124,15 @@ class AgpVersionRefactoringProcessor : AgpUpgradeComponentRefactoringProcessor {
       return _isJcenterUsed ?: runReadAction { computeIsJcenterUsed() }.also { _isJcenterUsed = it }
     }
 
-  private fun findRootGradlePropertiesValue(key: String): String? {
-    val baseDir = project.guessProjectDir() ?: return null
-    val gradlePropertiesVirtualFile = baseDir.findChild("gradle.properties")
-    if (gradlePropertiesVirtualFile != null && gradlePropertiesVirtualFile.exists()) {
-      val gradlePropertiesPsiFile = PsiManager.getInstance(project).findFile(gradlePropertiesVirtualFile)
-      if (gradlePropertiesPsiFile is PropertiesFile) {
-        return gradlePropertiesPsiFile.findPropertyByKeyWithoutIndex(key)?.value
-      }
-    }
-    return null
-  }
-
   private fun computeIsPre80MavenPublish(): Boolean {
     val mavenPublishUsed = projectBuildModel.allIncludedBuildModels.flatMap { it.plugins() }.any { it.name().toString() == "maven-publish" }
     val disableAutomaticComponentCreation =
-      findRootGradlePropertiesValue("android.disableAutomaticComponentCreation")?.trim()?.equals("true", ignoreCase = true) == true
+      project.findRootGradlePropertiesValue("android.disableAutomaticComponentCreation")?.trim()?.equals("true", ignoreCase = true) == true
     return mavenPublishUsed && !disableAutomaticComponentCreation
   }
 
   private fun computeIsUncompressedNativeLibsDisabled(): Boolean =
-    findRootGradlePropertiesValue("android.bundle.enableUncompressedNativeLibs")?.trim()?.equals("false", ignoreCase = true) == true
+    project.findRootGradlePropertiesValue("android.bundle.enableUncompressedNativeLibs")?.trim()?.equals("false", ignoreCase = true) == true
 
   private fun computeIsJcenterUsed(): Boolean =
     projectBuildModel.projectBuildModel?.buildscript()?.repositories()?.containsMethodCall("jcenter") == true

@@ -234,6 +234,19 @@ class RenderScriptDefaultRefactoringProcessorTest : UpgradeGradleFileModelTestCa
     assertThat(gradlePropertiesFile.load()).contains("android.defaults.buildfeatures.renderscript=TrUe")
   }
 
+  @Test
+  fun testNoOpWhenUpgradingTo100() {
+    writeToBuildFile(TestFileName("RenderScriptDefault/NoRenderScriptDeclaration"))
+    runWriteAction {
+      projectRule.fixture.tempDirFixture.findOrCreateDir("src/main/rs")
+      projectRule.fixture.tempDirFixture.createFile("src/main/rs/script.rs", "#pragma version(1)\n")
+    }
+    val processor = RenderScriptDefaultRefactoringProcessor(project, AgpVersion.parse("7.2.0"), AgpVersion.parse("10.0.0-alpha01"))
+    assertThat(processor.isAlwaysNoOpForProject).isTrue()
+    processor.run()
+    verifyFileContents(buildFile, TestFileName("RenderScriptDefault/NoRenderScriptDeclaration"))
+  }
+
   fun VirtualFile.load(): String = VfsUtilCore.loadText(this).normalize()
 
   fun String.normalize() = replace("[ \\t]+".toRegex(), "").trim { it <= ' ' }

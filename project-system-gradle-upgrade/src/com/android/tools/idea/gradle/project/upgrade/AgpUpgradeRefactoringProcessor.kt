@@ -331,6 +331,7 @@ class AgpUpgradeRefactoringProcessor(project: Project, val current: AgpVersion, 
       BlockUsesSdkInManifestProcessor(this),
       ExcludeLibraryComponentsFromConstraintsRefactoringProcessor(this),
       BlockUseAndroidXProcessor(this),
+      RemoveRenderScriptDslRefactoringProcessor(this),
     )
 
   val targets = mutableListOf<PsiElement>()

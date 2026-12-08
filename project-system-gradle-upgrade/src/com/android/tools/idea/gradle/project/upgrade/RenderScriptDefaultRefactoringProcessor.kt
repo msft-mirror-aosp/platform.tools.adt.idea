@@ -38,6 +38,7 @@ class RenderScriptDefaultRefactoringProcessor : AgpUpgradeComponentRefactoringPr
   override val necessityInfo = PointNecessity(DEFAULT_CHANGED)
 
   override fun findComponentUsages(): Array<out UsageInfo> {
+    if (new >= RemoveRenderScriptDslRefactoringProcessor.REMOVED_VERSION) return UsageInfo.EMPTY_ARRAY
     val usages = mutableListOf<UsageInfo>()
     val explicitProperty =
       projectBuildModel.projectBuildModel?.propertiesModel?.declaredProperties?.any {

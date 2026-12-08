@@ -299,6 +299,26 @@ class AgpUpgradeRefactoringProcessorTest : UpgradeGradleFileModelTestCase() {
   }
 
   @Test
+  fun testEnabledEffectOnRemoveRenderScriptDsl() {
+    writeToBuildFile(TestFileName("RemoveRenderScriptDsl/AllRenderScriptDslDisabled"))
+    val processor = AgpUpgradeRefactoringProcessor(project, AgpVersion.parse("9.0.0"), AgpVersion.parse("10.0.0-alpha01"))
+    processor.componentRefactoringProcessors.forEach { it.isEnabled = it is RemoveRenderScriptDslRefactoringProcessor }
+    assertThat(processor.blockProcessorExecution()).isFalse()
+    processor.run()
+    verifyFileContents(buildFile, TestFileName("RemoveRenderScriptDsl/AllRenderScriptDslDisabledExpected"))
+  }
+
+  @Test
+  fun testBlockedEffectOnRemoveRenderScriptDslWhenEnabled() {
+    writeToBuildFile(TestFileName("RemoveRenderScriptDsl/RenderScriptEnabledWithOptions"))
+    val processor = AgpUpgradeRefactoringProcessor(project, AgpVersion.parse("9.0.0"), AgpVersion.parse("10.0.0-alpha01"))
+    processor.componentRefactoringProcessors.forEach { it.isEnabled = it is RemoveRenderScriptDslRefactoringProcessor }
+    assertThat(processor.blockProcessorExecution()).isTrue()
+    processor.run()
+    verifyFileContents(buildFile, TestFileName("RemoveRenderScriptDsl/RenderScriptEnabledWithOptions"))
+  }
+
+  @Test
   fun testAllComponentKindsAreUnique() {
     val kindToProcessors = mutableMapOf<UpgradeAssistantComponentKind, MutableList<String>>()
     writeToBuildFile(TestFileName("AgpUpgrade/Empty"))

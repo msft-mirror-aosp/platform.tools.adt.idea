@@ -21,9 +21,12 @@ import com.android.tools.idea.projectsystem.SourceProviderManager
 import com.google.common.annotations.VisibleForTesting
 import com.intellij.lang.properties.IProperty
 import com.intellij.lang.properties.psi.PropertiesFile
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.vfs.StandardFileSystems
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.psi.PsiManager
 import java.io.File
 import org.jetbrains.android.facet.AndroidFacet
 
@@ -78,6 +81,22 @@ internal val List<String>.descriptionText: String
  * were added).
  */
 internal fun PropertiesFile.findPropertyByKeyWithoutIndex(key: String): IProperty? = properties.firstOrNull { it.unescapedKey == key }
+
+/**
+ * Looks up the value of [key] in the root project's `gradle.properties` file without consulting `PropertyKeyIndex`, or returns `null` if
+ * the file or property does not exist.
+ */
+internal fun Project.findRootGradlePropertiesValue(key: String): String? {
+  val baseDir = guessProjectDir() ?: return null
+  val gradlePropertiesVirtualFile = baseDir.findChild("gradle.properties")
+  if (gradlePropertiesVirtualFile != null && gradlePropertiesVirtualFile.exists()) {
+    val gradlePropertiesPsiFile = PsiManager.getInstance(this).findFile(gradlePropertiesVirtualFile)
+    if (gradlePropertiesPsiFile is PropertiesFile) {
+      return gradlePropertiesPsiFile.findPropertyByKeyWithoutIndex(key)?.value
+    }
+  }
+  return null
+}
 
 /**
  * Returns all source providers across all variants for [ScopeType.MAIN] and [ScopeType.ANDROID_TEST] artifacts (the artifact scopes for
