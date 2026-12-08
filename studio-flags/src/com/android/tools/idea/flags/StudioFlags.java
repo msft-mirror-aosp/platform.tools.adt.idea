@@ -1927,6 +1927,15 @@ public final class StudioFlags {
       "devicestreaming.googleapis.com"
     );
 
+  public static final Flag<String> DEVICE_RUN_ENDPOINT =
+    new StringFlag(
+      FIREBASE_TEST_LAB,
+      "direct.access.devicerun.endpoint",
+      "Device Run API endpoint",
+      "The URL for the Device Run API to connect to, in host:port form (with no protocol specified).",
+      "devicerun.googleapis.com"
+    );
+
   public static final Flag<String> DIRECT_ACCESS_MONITORING_ENDPOINT =
     new StringFlag(
       FIREBASE_TEST_LAB,
