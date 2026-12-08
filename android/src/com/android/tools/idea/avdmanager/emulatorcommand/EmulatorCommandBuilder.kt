@@ -64,7 +64,17 @@ class EmulatorCommandBuilder(emulator: Path, val avd: AvdInfo) {
     command.addParameters("-avd", avd.name)
 
     if (launchInToolWindow) {
-      command.addParameter("-qt-hide-window")
+      if (
+        StudioFlags.EMULATOR_PREVIEW_ENABLED.get() &&
+          emulatorVersion?.let { it >= Revision(37, 1, 11) } == true &&
+          StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()
+      ) {
+        command.addParameter("-tag")
+        command.addParameter("Studio")
+        command.addParameter("-no-window")
+      } else {
+        command.addParameter("-qt-hide-window")
+      }
       command.addParameter("-grpc-use-token")
       command.addParameters("-idle-grpc-timeout", "300")
     }

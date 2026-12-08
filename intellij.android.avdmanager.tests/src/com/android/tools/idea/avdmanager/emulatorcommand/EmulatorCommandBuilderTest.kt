@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.avdmanager.emulatorcommand
 
+import com.android.repository.Revision
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.sdklib.internal.avd.BootSnapshot
 import com.android.sdklib.internal.avd.ColdBoot
@@ -148,6 +149,55 @@ class EmulatorCommandBuilderTest {
     StudioFlags.EMULATOR_PREVIEW_ENABLED.override(true)
     val builder = EmulatorCommandBuilder(myEmulator, avd)
     builder.launchInToolWindow = true
+    builder.emulatorVersion = Revision(37, 1, 11)
+
+    val command = builder.build()
+
+    assertEquals(
+      "/home/user/Android/Sdk/emulator/emulator -avd Pixel_4_API_30 -tag Studio -no-window -grpc-use-token -idle-grpc-timeout 300",
+      command.commandLineString,
+    )
+  }
+
+  @Test
+  fun buildLaunchInToolWindowWithExternalExtendedControls() {
+    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.override(false)
+    StudioFlags.EMULATOR_PREVIEW_ENABLED.override(true)
+    val builder = EmulatorCommandBuilder(myEmulator, avd)
+    builder.launchInToolWindow = true
+    builder.emulatorVersion = Revision(37, 1, 11)
+
+    val command = builder.build()
+
+    assertEquals(
+      "/home/user/Android/Sdk/emulator/emulator -avd Pixel_4_API_30 -qt-hide-window -grpc-use-token -idle-grpc-timeout 300",
+      command.commandLineString,
+    )
+  }
+
+  @Test
+  fun buildLaunchInToolWindowWithOlderEmulator() {
+    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.override(true)
+    StudioFlags.EMULATOR_PREVIEW_ENABLED.override(true)
+    val builder = EmulatorCommandBuilder(myEmulator, avd)
+    builder.launchInToolWindow = true
+    builder.emulatorVersion = Revision(37, 1, 10)
+
+    val command = builder.build()
+
+    assertEquals(
+      "/home/user/Android/Sdk/emulator/emulator -avd Pixel_4_API_30 -qt-hide-window -grpc-use-token -idle-grpc-timeout 300",
+      command.commandLineString,
+    )
+  }
+
+  @Test
+  fun buildLaunchInToolWindowWithoutEmulatorPreview() {
+    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.override(true)
+    StudioFlags.EMULATOR_PREVIEW_ENABLED.override(false)
+    val builder = EmulatorCommandBuilder(myEmulator, avd)
+    builder.launchInToolWindow = true
+    builder.emulatorVersion = Revision(37, 1, 11)
 
     val command = builder.build()
 
