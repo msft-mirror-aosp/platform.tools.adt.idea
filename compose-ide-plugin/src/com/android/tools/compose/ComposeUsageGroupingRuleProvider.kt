@@ -15,10 +15,16 @@
  */
 package com.android.tools.compose
 
-import com.android.tools.idea.kotlin.hasAnnotation
+import androidx.compose.compiler.plugins.kotlin.ComposeClassIds
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Key
 import com.intellij.psi.PsiElement
+import com.intellij.psi.util.CachedValue
+import com.intellij.psi.util.CachedValueProvider
+import com.intellij.psi.util.CachedValuesManager
+import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.psi.util.parentOfType
 import com.intellij.usages.PsiElementUsageTarget
 import com.intellij.usages.Usage
@@ -32,29 +38,109 @@ import com.intellij.usages.rules.UsageGroupingRule
 import com.intellij.usages.rules.UsageGroupingRuleEx
 import com.intellij.usages.rules.UsageGroupingRuleProviderEx
 import javax.swing.Icon
+import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.name.ClassId
+import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.psi.KtFunction
+import org.jetbrains.kotlin.psi.KtFunctionLiteral
 
-private val PREVIEW_ANNOTATIONS =
-  listOf("Preview", "PreviewDynamicColors", "PreviewFontScale", "PreviewLightDark", "PreviewParameter", "PreviewScreenSizes")
+private val PREVIEW_CLASS_IDS =
+  setOf(
+    ClassId.topLevel(FqName(COMPOSE_PREVIEW_ANNOTATION_FQN)),
+    ClassId.topLevel(FqName(COMPOSE_PREVIEW_PARAMETER_ANNOTATION_FQN)),
+    ClassId.topLevel(FqName(MULTIPLATFORM_PREVIEW_ANNOTATION_FQN)),
+    ClassId.topLevel(FqName(MULTIPLATFORM_PREVIEW_PARAMETER_ANNOTATION_FQN)),
+  )
 
-private val PREVIEW_CLASS_IDS = PREVIEW_ANNOTATIONS.map { ClassId.fromString("androidx/compose/ui/tooling/preview/$it") }
+// Kept in sync with preview-designer's AnnotationsGraphFinder.couldBeMultiPreviewAnnotation
+// (preview-designer is framework-agnostic and does not depend on compose-common).
+private val NON_MULTIPREVIEW_PREFIXES = listOf("android.", "kotlin.", "kotlinx.", "java.")
 
-/** Returns whether a [PsiElement] is used within a Kotlin function annotated with @Preview. */
+private fun ClassId.couldBeMultiPreviewAnnotation(): Boolean {
+  val fqName = asFqNameString()
+  return if (fqName.startsWith("androidx.")) fqName.contains(".preview.") else NON_MULTIPREVIEW_PREFIXES.none(fqName::startsWith)
+}
+
+private val IS_COMPOSABLE_KEY = Key.create<CachedValue<Boolean>>("ComposeUsageGroupingRuleProvider.isComposable")
+private val IS_COMPOSABLE_PREVIEW_KEY = Key.create<CachedValue<Boolean>>("ComposeUsageGroupingRuleProvider.isComposablePreview")
+
+/** Returns whether a [PsiElement] is used within a `@Composable` Kotlin function annotated with `@Preview` (directly or transitively). */
 private tailrec fun PsiElement.isInPreviewFunction(): Boolean {
   val parentFunction = parentOfType<KtFunction>(withSelf = false) ?: return false
 
-  if (parentFunction.hasComposableAnnotation() && parentFunction.hasPreviewAnnotation()) return true
+  if (parentFunction.isComposablePreviewFunction()) return true
 
   return parentFunction.isInPreviewFunction()
 }
 
-/** Returns whether a [KtFunction] is annotated with @Preview. */
-private fun KtFunction.hasPreviewAnnotation() = PREVIEW_CLASS_IDS.any(::hasAnnotation)
+/**
+ * Returns whether a named [KtFunction] usage target is annotated with `@Composable` (cached per PSI modification).
+ *
+ * Intentionally differs from [hasComposableAnnotation] in `ComposePluginUtils.kt`: usage targets here are named functions (never
+ * [KtFunctionLiteral]), and [UsageGroupingRule.getParentGroupsFor] runs strictly on a background read action, so this omits
+ * `allowAnalysisOnEdt` / `allowAnalysisFromWriteAction` and the lambda-annotation fallback.
+ */
+private fun KtFunction.isComposableFunction(): Boolean {
+  if (this is KtFunctionLiteral || annotationEntries.isEmpty()) return false
+  return CachedValuesManager.getManager(project)
+    .getCachedValue(
+      this,
+      IS_COMPOSABLE_KEY,
+      {
+        CachedValueProvider.Result.create(
+          analyze(this) { ComposeClassIds.Composable in symbol.annotations },
+          PsiModificationTracker.MODIFICATION_COUNT,
+        )
+      },
+      false,
+    )
+}
+
+/**
+ * Fast-path pre-check before opening a K2 analysis session.
+ *
+ * `@Composable` cannot meta-annotate an annotation class, so a function carrying both `@Composable` and a direct or transitive `@Preview`
+ * annotation must have at least two annotation entries directly on the function. Revisit if [PREVIEW_CLASS_IDS] ever includes an annotation
+ * that implies `@Composable` or if this rule is extended to non-`@Composable` previews.
+ */
+private fun KtFunction.canHaveComposableAndPreviewAnnotations(): Boolean = this !is KtFunctionLiteral && annotationEntries.size >= 2
+
+/** Returns whether a [KtFunction] is annotated with both `@Composable` and `@Preview` directly or transitively via MultiPreview. */
+private fun KtFunction.isComposablePreviewFunction(): Boolean {
+  if (!canHaveComposableAndPreviewAnnotations()) return false
+  return CachedValuesManager.getManager(project)
+    .getCachedValue(
+      this,
+      IS_COMPOSABLE_PREVIEW_KEY,
+      { CachedValueProvider.Result.create(computeIsComposablePreviewFunction(), PsiModificationTracker.MODIFICATION_COUNT) },
+      false,
+    )
+}
+
+private fun KtFunction.computeIsComposablePreviewFunction(): Boolean =
+  analyze(this) {
+    val classIds = symbol.annotations.classIds
+    if (ComposeClassIds.Composable !in classIds) return@analyze false
+    val visited = HashSet<ClassId>()
+    val queue = ArrayDeque<ClassId>()
+    for (classId in classIds) {
+      if (classId in PREVIEW_CLASS_IDS) return@analyze true
+      if (visited.add(classId) && classId.couldBeMultiPreviewAnnotation()) queue.addLast(classId)
+    }
+    while (queue.isNotEmpty()) {
+      ProgressManager.checkCanceled()
+      val annotationClass = findClass(queue.removeFirst()) ?: continue
+      for (metaClassId in annotationClass.annotations.classIds) {
+        if (metaClassId in PREVIEW_CLASS_IDS) return@analyze true
+        if (visited.add(metaClassId) && metaClassId.couldBeMultiPreviewAnnotation()) queue.addLast(metaClassId)
+      }
+    }
+    false
+  }
 
 /** Returns whether any of the [UsageTarget]s represent @Composable functions. */
 private fun Array<out UsageTarget>.containsComposable(): Boolean =
-  asSequence().filterIsInstance<PsiElementUsageTarget>().mapNotNull { it.element as? KtFunction }.any { it.hasComposableAnnotation() }
+  asSequence().filterIsInstance<PsiElementUsageTarget>().mapNotNull { it.element as? KtFunction }.any(KtFunction::isComposableFunction)
 
 class ComposeUsageGroupingRuleProvider : UsageGroupingRuleProviderEx {
   override fun getActiveRules(project: Project): Array<UsageGroupingRule> = arrayOf(PreviewUsageGroupingRule)
