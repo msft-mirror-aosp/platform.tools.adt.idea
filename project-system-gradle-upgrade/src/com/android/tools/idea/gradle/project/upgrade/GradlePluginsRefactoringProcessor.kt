@@ -21,6 +21,7 @@ import com.android.tools.idea.gradle.dsl.api.PluginModel
 import com.android.tools.idea.gradle.dsl.api.dependencies.ArtifactDependencyModel
 import com.android.tools.idea.gradle.dsl.api.dependencies.CommonConfigurationNames
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel
+import com.android.tools.idea.gradle.dsl.model.ext.GradlePropertyModelImpl
 import com.android.tools.idea.gradle.dsl.parser.dependencies.FakeArtifactElement
 import com.android.tools.idea.gradle.util.AGP_MINIMUM_BUILT_IN_KOTLIN_VERSION
 import com.android.tools.idea.gradle.util.CompatibleGradleVersion
@@ -55,7 +56,22 @@ class GradlePluginsRefactoringProcessor : AgpUpgradeComponentRefactoringProcesso
   override val necessityInfo = AlwaysNeeded
 
   override fun findComponentUsages(): Array<out UsageInfo> {
-    val usages = mutableListOf<UsageInfo>()
+    val usagesByTarget = LinkedHashMap<PsiElement, Pair<Version, UsageInfo>>()
+    fun recordUsage(psiElement: PsiElement, minVersion: Version, createUsage: () -> UsageInfo) {
+      val existing = usagesByTarget[psiElement]
+      if (existing == null || minVersion > existing.first) {
+        usagesByTarget[psiElement] = minVersion to createUsage()
+      }
+    }
+
+    fun targetPsiElement(resultModel: GradlePropertyModel): PsiElement? =
+      when (val element = (resultModel as? GradlePropertyModelImpl)?.element ?: resultModel.rawElement) {
+        null -> null
+        // TODO(xof): most likely we need a range in PsiElement, if the dependency is expressed in compactNotation
+        is FakeArtifactElement -> element.realExpression.psiElement
+        else -> element.psiElement
+      }
+
     fun addUsagesFor(plugin: PluginModel) {
       if (plugin.version().valueType == GradlePropertyModel.ValueType.STRING) {
         val version = Version.parse(plugin.version().toString()).takeIf { it > Version.prefixInfimum("0") } ?: return
@@ -63,10 +79,11 @@ class GradlePluginsRefactoringProcessor : AgpUpgradeComponentRefactoringProcesso
           val minVersion = info(compatibleGradleVersion)
           if (minVersion <= version) return
           val resultModel = plugin.version().resultModel
-          val element = resultModel.rawElement
-          val psiElement = element?.psiElement ?: return
-          val wrappedPsiElement = WrappedPsiElement(psiElement, this, WELL_KNOWN_GRADLE_PLUGIN_USAGE_TYPE)
-          usages.add(WellKnownGradlePluginDslUsageInfo(wrappedPsiElement, plugin, resultModel, minVersion.toString()))
+          val psiElement = targetPsiElement(resultModel) ?: return
+          recordUsage(psiElement, minVersion) {
+            val wrappedPsiElement = WrappedPsiElement(psiElement, this, WELL_KNOWN_GRADLE_PLUGIN_USAGE_TYPE)
+            WellKnownGradlePluginDslUsageInfo(wrappedPsiElement, plugin, resultModel, minVersion.toString())
+          }
         }
       }
     }
@@ -82,16 +99,10 @@ class GradlePluginsRefactoringProcessor : AgpUpgradeComponentRefactoringProcesso
             val minVersion = info(compatibleGradleVersion)
             if (minVersion <= currentVersion) return@dep
             val resultModel = dep.version().resultModel
-            val psiElement =
-              when (val element = resultModel.rawElement) {
-                null -> return@dep
-                // TODO(xof): most likely we need a range in PsiElement, if the dependency is expressed in compactNotation
-                is FakeArtifactElement -> element.realExpression.psiElement
-                else -> element.psiElement
-              }
-            psiElement?.let {
+            val psiElement = targetPsiElement(resultModel) ?: return@dep
+            recordUsage(psiElement, minVersion) {
               val wrappedPsiElement = WrappedPsiElement(psiElement, this, WELL_KNOWN_GRADLE_PLUGIN_USAGE_TYPE)
-              usages.add(WellKnownGradlePluginDependencyUsageInfo(wrappedPsiElement, dep, resultModel, minVersion.toString()))
+              WellKnownGradlePluginDependencyUsageInfo(wrappedPsiElement, dep, resultModel, minVersion.toString())
             }
           }
         }
@@ -99,7 +110,7 @@ class GradlePluginsRefactoringProcessor : AgpUpgradeComponentRefactoringProcesso
       model.plugins().forEach(::addUsagesFor)
     }
     projectBuildModel.projectSettingsModel?.pluginManagement()?.plugins()?.plugins()?.forEach(::addUsagesFor)
-    return usages.toTypedArray()
+    return usagesByTarget.values.map { it.second }.toTypedArray()
   }
 
   override fun completeComponentInfo(builder: UpgradeAssistantComponentInfo.Builder): UpgradeAssistantComponentInfo.Builder =

@@ -24,6 +24,7 @@ import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.INTERPOLATED_TEXT_TYPE
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.STRING_TYPE
 import com.android.tools.idea.gradle.dsl.model.ext.GradlePropertyModelBuilder
+import com.android.tools.idea.gradle.dsl.model.ext.GradlePropertyModelImpl
 import com.android.tools.idea.gradle.dsl.parser.dependencies.FakeArtifactElement
 import com.android.tools.idea.util.toVirtualFile
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo
@@ -172,6 +173,15 @@ class AgpVersionRefactoringProcessor : AgpUpgradeComponentRefactoringProcessor {
 
   override fun findComponentUsages(): Array<UsageInfo> {
     val usages = ArrayList<UsageInfo>()
+    val seenTargets = HashSet<PsiElement>()
+    fun targetPsiElement(resultModel: GradlePropertyModel): PsiElement? =
+      when (val element = (resultModel as? GradlePropertyModelImpl)?.element ?: resultModel.rawElement) {
+        null -> null
+        // TODO(xof): most likely we need a range in PsiElement, if the dependency is expressed in compactNotation
+        is FakeArtifactElement -> element.realExpression.psiElement
+        else -> element.psiElement
+      }
+
     fun addUsagesFor(plugin: PluginModel) {
       if (plugin.name().toString().startsWith("com.android")) {
         val versionString = plugin.version().getValue(STRING_TYPE) ?: return
@@ -184,18 +194,14 @@ class AgpVersionRefactoringProcessor : AgpUpgradeComponentRefactoringProcessor {
                 if (interpolatedText.interpolationElements.size != 1) return
                 val element = interpolatedText.interpolationElements.get(0)
                 val reference = element.referenceItem ?: return
-                GradlePropertyModelBuilder.create(reference.referredElement).buildResolved()
+                GradlePropertyModelBuilder.create(reference.referredElement).buildResolved().resultModel
               }
               else -> plugin.version().resultModel
             }
-          val psiElement =
-            when (val element = resultModel.rawElement) {
-              null -> return
-              else -> element.psiElement
-            }
+          val psiElement = targetPsiElement(resultModel) ?: return
           val presentableText = AgpUpgradeBundle.message("agpVersionRefactoringProcessor.target.presentableText")
-          psiElement?.let {
-            usages.add(AgpVersionUsageInfo(WrappedPsiElement(it, this, USAGE_TYPE, presentableText), current, new, resultModel))
+          if (seenTargets.add(psiElement)) {
+            usages.add(AgpVersionUsageInfo(WrappedPsiElement(psiElement, this, USAGE_TYPE, presentableText), current, new, resultModel))
           }
         }
       }
@@ -208,18 +214,12 @@ class AgpVersionRefactoringProcessor : AgpUpgradeComponentRefactoringProcessor {
         when (isUpdatablePluginDependency(new, dep)) {
           ThreeState.YES -> {
             val resultModel = dep.version().resultModel
-            val psiElement =
-              when (val element = resultModel.rawElement) {
-                null -> return@dep
-                // TODO(xof): most likely we need a range in PsiElement, if the dependency is expressed in compactNotation
-                is FakeArtifactElement -> element.realExpression.psiElement
-                else -> element.psiElement
-              }
+            val psiElement = targetPsiElement(resultModel) ?: return@dep
             // This text gets used in the `target` display of the preview, and so needs to conform with our user interface
             // (having this be more of a verb than a noun).
             val presentableText = AgpUpgradeBundle.message("agpVersionRefactoringProcessor.target.presentableText")
-            psiElement?.let {
-              usages.add(AgpVersionUsageInfo(WrappedPsiElement(it, this, USAGE_TYPE, presentableText), current, new, resultModel))
+            if (seenTargets.add(psiElement)) {
+              usages.add(AgpVersionUsageInfo(WrappedPsiElement(psiElement, this, USAGE_TYPE, presentableText), current, new, resultModel))
             }
           }
           else -> Unit
@@ -231,31 +231,20 @@ class AgpVersionRefactoringProcessor : AgpUpgradeComponentRefactoringProcessor {
         when {
           moduleRootDir == buildSrcDir && isUpdatablePluginRelatedDependency(new, dep) == ThreeState.YES -> {
             val resultModel = dep.version().resultModel
-            val psiElement =
-              when (val element = resultModel.rawElement) {
-                null -> return@dep
-                // TODO(xof): most likely we need a range in PsiElement, if the dependency is expressed in compactNotation
-                is FakeArtifactElement -> element.realExpression.psiElement
-                else -> element.psiElement
-              }
+            val psiElement = targetPsiElement(resultModel) ?: return@dep
             // it would be weird for there to be an AGP dependency in buildSrc without there being one in the main project, but just in
             // case...
             val presentableText = AgpUpgradeBundle.message("agpVersionRefactoringProcessor.target.presentableText")
-            psiElement?.let {
-              usages.add(AgpVersionUsageInfo(WrappedPsiElement(it, this, USAGE_TYPE, presentableText), current, new, resultModel))
+            if (seenTargets.add(psiElement)) {
+              usages.add(AgpVersionUsageInfo(WrappedPsiElement(psiElement, this, USAGE_TYPE, presentableText), current, new, resultModel))
             }
           }
           isUpdatableLintRelatedDependency(new, dep) == ThreeState.YES -> {
             val resultModel = dep.version().resultModel
-            val psiElement =
-              when (val element = resultModel.rawElement) {
-                null -> return@dep
-                is FakeArtifactElement -> element.realExpression.psiElement
-                else -> element.psiElement
-              }
+            val psiElement = targetPsiElement(resultModel) ?: return@dep
             val presentableText = AgpUpgradeBundle.message("agpVersionRefactoringProcessor.target.presentableText")
-            psiElement?.let {
-              val wrappedElement = WrappedPsiElement(it, this, USAGE_TYPE, presentableText)
+            if (seenTargets.add(psiElement)) {
+              val wrappedElement = WrappedPsiElement(psiElement, this, USAGE_TYPE, presentableText)
               usages.add(LintVersionUsageInfo(wrappedElement, current.toLintVersion(), new.toLintVersion(), resultModel))
             }
           }

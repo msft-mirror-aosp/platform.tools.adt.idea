@@ -490,6 +490,172 @@ class AgpVersionRefactoringProcessorTest : UpgradeGradleFileModelTestCase() {
     assertFalse(processor.isBlocked)
   }
 
+  @Test
+  fun testSharedVersionCatalogRefAcrossPluginsIsDeduplicated() {
+    runWriteAction {
+      VfsUtil.saveText(
+        versionCatalogFile,
+        """
+        [versions]
+        agp = "7.2.0"
+
+        [plugins]
+        android-application = { id = "com.android.application", version.ref = "agp" }
+        android-library = { id = "com.android.library", version.ref = "agp" }
+        """
+          .trimIndent() + "\n",
+      )
+      VfsUtil.saveText(
+        buildFile,
+        if (isGroovy) {
+          """
+          plugins {
+            alias libs.plugins.android.application apply false
+            alias libs.plugins.android.library apply false
+          }
+          """
+            .trimIndent()
+        } else {
+          """
+          plugins {
+            alias(libs.plugins.android.application) apply false
+            alias(libs.plugins.android.library) apply false
+          }
+          """
+            .trimIndent()
+        },
+      )
+    }
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("7.2.0"), AgpVersion.parse("8.0.0"))
+    val usages = processor.findUsages()
+    assertSize(1, usages)
+    assertEquals("libs.versions.toml", usages[0].element?.containingFile?.name)
+    processor.run()
+    assertTrue(VfsUtilCore.loadText(versionCatalogFile).contains("agp = \"8.0.0\""))
+  }
+
+  @Test
+  fun testChainedInterpolatedVariableResolvesToLeaf() {
+    runWriteAction {
+      VfsUtil.saveText(
+        buildFile,
+        if (isGroovy) {
+          """
+          ext {
+            baseAgp = '7.2.0'
+            agpVer = baseAgp
+          }
+          plugins {
+            id 'com.android.application' version "${'$'}agpVer" apply false
+            id 'com.android.library' version "${'$'}agpVer" apply false
+          }
+          """
+            .trimIndent()
+        } else {
+          """
+          val baseAgp by extra("7.2.0")
+          val agpVer by extra(baseAgp)
+          plugins {
+            id("com.android.application") version "${'$'}agpVer" apply false
+            id("com.android.library") version "${'$'}agpVer" apply false
+          }
+          """
+            .trimIndent()
+        },
+      )
+    }
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("7.2.0"), AgpVersion.parse("8.0.0"))
+    val usages = processor.findUsages()
+    assertSize(1, usages)
+    processor.run()
+    val updated = VfsUtilCore.loadText(buildFile)
+    assertTrue(updated.contains("8.0.0"))
+    assertFalse(updated.contains("7.2.0"))
+    assertTrue(updated.contains("baseAgp"))
+  }
+
+  @Test
+  fun testSharedInlineCatalogPluginVersionAcrossModulesIsDeduplicated() {
+    val moduleBuild =
+      if (isGroovy) {
+        """
+        plugins {
+          alias libs.plugins.android.library
+        }
+        """
+          .trimIndent()
+      } else {
+        """
+        plugins {
+          alias(libs.plugins.android.library)
+        }
+        """
+          .trimIndent()
+      }
+    runWriteAction {
+      VfsUtil.saveText(
+        versionCatalogFile,
+        """
+        [plugins]
+        android-library = { id = "com.android.library", version = "7.2.0" }
+        """
+          .trimIndent() + "\n",
+      )
+      VfsUtil.saveText(settingsFile, "include(\":lib1\", \":lib2\")\n")
+      for (dir in listOf("lib1", "lib2")) {
+        val file = projectRule.fixture.tempDirFixture.createFile(FileUtils.toSystemDependentPath("$dir/$buildFileName"))
+        VfsUtil.saveText(file, moduleBuild)
+      }
+    }
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("7.2.0"), AgpVersion.parse("8.0.0"))
+    val usages = processor.findUsages()
+    assertSize(1, usages)
+    assertEquals("libs.versions.toml", usages[0].element?.containingFile?.name)
+    processor.run()
+    assertTrue(VfsUtilCore.loadText(versionCatalogFile).contains("version = \"8.0.0\""))
+  }
+
+  @Test
+  fun testSharedCompactCatalogPluginVersionAcrossModulesIsDeduplicated() {
+    val moduleBuild =
+      if (isGroovy) {
+        """
+        plugins {
+          alias libs.plugins.android.library
+        }
+        """
+          .trimIndent()
+      } else {
+        """
+        plugins {
+          alias(libs.plugins.android.library)
+        }
+        """
+          .trimIndent()
+      }
+    runWriteAction {
+      VfsUtil.saveText(
+        versionCatalogFile,
+        """
+        [plugins]
+        android-library = "com.android.library:7.2.0"
+        """
+          .trimIndent() + "\n",
+      )
+      VfsUtil.saveText(settingsFile, "include(\":lib1\", \":lib2\")\n")
+      for (dir in listOf("lib1", "lib2")) {
+        val file = projectRule.fixture.tempDirFixture.createFile(FileUtils.toSystemDependentPath("$dir/$buildFileName"))
+        VfsUtil.saveText(file, moduleBuild)
+      }
+    }
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("7.2.0"), AgpVersion.parse("8.0.0"))
+    val usages = processor.findUsages()
+    assertSize(1, usages)
+    assertEquals("libs.versions.toml", usages[0].element?.containingFile?.name)
+    processor.run()
+    assertTrue(VfsUtilCore.loadText(versionCatalogFile).contains("com.android.library:8.0.0"))
+  }
+
   private fun writeToGradlePropertiesFile(text: String) {
     runWriteAction { VfsUtil.saveText(gradlePropertiesFile, text) }
   }
