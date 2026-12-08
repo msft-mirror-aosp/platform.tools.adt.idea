@@ -213,17 +213,6 @@
     <issue
         id="UnsatisfiableThreadConstraint"
         message="Statement must run from `@UiThread`, incompatible with earlier code that must run from `@{Slow,WorkerThread}`"
-        errorLine1="    if (createAvd) {"
-        errorLine2="    ^">
-        <location
-            file="src/com/android/tools/idea/welcome/wizard/FirstRunWizardModel.kt"
-            line="128"
-            column="5"/>
-    </issue>
-
-    <issue
-        id="UnsatisfiableThreadConstraint"
-        message="Statement must run from `@UiThread`, incompatible with earlier code that must run from `@{Slow,WorkerThread}`"
         errorLine1="      if (open) {"
         errorLine2="      ^">
         <location

@@ -37,15 +37,19 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.io.FileUtil
 import java.io.File
 import java.nio.file.Paths
 import javax.swing.Icon
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @UiThread
 abstract class SdkComponentsStepController(
@@ -181,21 +185,40 @@ abstract class SdkComponentsStepController(
       startLoading()
       loadingJob?.cancel()
       loadingJob =
-        coroutineScope.launch(Dispatchers.Default) {
-          localHandler
-            .getRepoManager(progress)
-            .loadSynchronously(
-              cacheExpirationMs = RepoManager.DEFAULT_EXPIRATION_PERIOD_MS,
-              onSuccess = {
-                rootNode.updateState(localHandler)
-                coroutineScope.launch(Dispatchers.EDT + modalityState.asContextElement()) { stopLoading() }
-              },
-              onError = { coroutineScope.launch(Dispatchers.EDT + modalityState.asContextElement()) { loadingError() } },
-              runner = StudioProgressRunner(false, "Finding Available SDK Components", project),
-              downloader = StudioDownloader(),
-              settings = StudioSettingsController.getInstance(),
-            )
-          coroutineScope.launch(Dispatchers.EDT + modalityState.asContextElement()) { reloadLicenseAgreementStep() }
+        coroutineScope.launch(Dispatchers.IO) {
+          var loadSucceeded = false
+          try {
+            localHandler
+              .getRepoManager(progress)
+              .loadSynchronously(
+                cacheExpirationMs = RepoManager.DEFAULT_EXPIRATION_PERIOD_MS,
+                onSuccess = {
+                  if (isActive) {
+                    rootNode.updateState(localHandler)
+                    loadSucceeded = true
+                  }
+                },
+                onError = { loadSucceeded = false },
+                runner = StudioProgressRunner(false, "Finding Available SDK Components", project),
+                downloader = StudioDownloader(),
+                settings = StudioSettingsController.getInstance(),
+              )
+            withContext(Dispatchers.EDT + modalityState.asContextElement()) {
+              if (loadSucceeded) {
+                reloadLicenseAgreementStep()
+                if (isActive) {
+                  stopLoading()
+                }
+              } else {
+                loadingError()
+              }
+            }
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            logger<SdkComponentsStepController>().warn("Failed to load SDK components", e)
+            withContext(Dispatchers.EDT + modalityState.asContextElement()) { loadingError() }
+          }
         }
 
       return true

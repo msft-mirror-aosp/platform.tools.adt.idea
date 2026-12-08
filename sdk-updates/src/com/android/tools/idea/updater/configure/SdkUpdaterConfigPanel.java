@@ -39,7 +39,6 @@ import com.android.tools.idea.observable.ui.TextProperty;
 import com.android.tools.idea.progress.StudioProgressRunner;
 import com.android.tools.idea.sdk.IdeSdks;
 import com.android.tools.idea.sdk.wizard.SetupSdkApplicationService;
-import com.android.tools.idea.ui.ApplicationUtils;
 import com.android.tools.idea.ui.validation.validators.PathValidator;
 import com.android.tools.idea.welcome.install.SdkComponentInstaller;
 import com.android.tools.idea.welcome.wizard.FirstRunWizardTracker;
@@ -495,7 +494,11 @@ public class SdkUpdaterConfigPanel implements Disposable {
   }
 
   private static void setAndroidSdkLocation(final File sdkLocation) {
-    ApplicationUtils.invokeWriteActionAndWait(ModalityState.any(), () -> IdeSdks.getInstance().setAndroidSdkPath(sdkLocation));
+    ProgressManager.getInstance().runProcessWithProgressSynchronously(
+      () -> IdeSdks.getInstance().setAndroidSdkPath(sdkLocation),
+      "Updating Android SDK Location",
+      false,
+      null);
   }
 
   /**

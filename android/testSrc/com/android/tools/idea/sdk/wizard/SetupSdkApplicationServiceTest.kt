@@ -35,6 +35,7 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.welcome.install.SdkComponentInstaller
 import com.android.tools.idea.welcome.wizard.FirstRunWizardTracker
 import com.google.wireless.android.sdk.stats.SetupWizardEvent
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil
@@ -46,6 +47,7 @@ import java.util.concurrent.TimeUnit
 import javax.swing.JButton
 import javax.swing.JLabel
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -103,7 +105,10 @@ class SetupSdkApplicationServiceTest {
   fun installsSdkComponentsWhenNoneAreInstalled() {
     val mockInstaller = mock(SdkComponentInstaller::class.java)
     val remotePackage = createFakeRemotePackageWithLicense("platforms;android-35")
-    whenever(mockInstaller.getPackagesToInstall(any(), any())).thenReturn(listOf(remotePackage))
+    whenever(mockInstaller.getPackagesToInstall(any(), any())).thenAnswer {
+      assertFalse(ApplicationManager.getApplication().isDispatchThread, "getPackagesToInstall must not run on EDT")
+      listOf(remotePackage)
+    }
 
     createModalDialogAndInteractWithIt(
       dialogTrigger = { SetupSdkApplicationService.instance.showSdkSetupWizard(newSdkPath.absolutePath, {}, mockInstaller, mock()) }
@@ -154,7 +159,10 @@ class SetupSdkApplicationServiceTest {
   fun usageMetricsTracked() {
     val mockInstaller = mock(SdkComponentInstaller::class.java)
     val remotePackage = createFakeRemotePackageWithLicense("platforms;android-35")
-    whenever(mockInstaller.getPackagesToInstall(any(), any())).thenReturn(listOf(remotePackage))
+    whenever(mockInstaller.getPackagesToInstall(any(), any())).thenAnswer {
+      assertFalse(ApplicationManager.getApplication().isDispatchThread, "getPackagesToInstall must not run on EDT")
+      listOf(remotePackage)
+    }
 
     val mockTracker = mock(FirstRunWizardTracker::class.java)
 

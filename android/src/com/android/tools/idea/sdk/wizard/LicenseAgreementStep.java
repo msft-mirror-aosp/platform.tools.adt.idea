@@ -29,8 +29,11 @@ import com.android.tools.idea.wizard.model.ModelWizardStep;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
 import com.intellij.icons.AllIcons;
+import com.intellij.openapi.application.Application;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.ui.Splitter;
+import com.intellij.openapi.util.ThrowableComputable;
 import com.intellij.ui.ColoredTreeCellRenderer;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.components.JBRadioButton;
@@ -349,13 +352,36 @@ public class LicenseAgreementStep extends ModelWizardStep<LicenseAgreementModel>
     List<Change> toReturn = new ArrayList<>();
     Collection<RemotePackage> installRequests = myInstallRequestsSupplier.get();
     if (installRequests != null) {
+      Path root = sdkRoot.get();
+      List<RemotePackage> packagesWithLicense = new ArrayList<>();
       for (RemotePackage p : installRequests) {
         License license = p.getLicense();
         if (license != null) {
           getModel().getLicenses().add(license);
-          if (!license.checkAccepted(sdkRoot.get())) {
-            toReturn.add(new Change(p, license));
+          packagesWithLicense.add(p);
+        }
+      }
+      if (!packagesWithLicense.isEmpty()) {
+        ThrowableComputable<List<Change>, RuntimeException> checkLicenses = () -> {
+          List<Change> unaccepted = new ArrayList<>();
+          for (RemotePackage p : packagesWithLicense) {
+            License license = p.getLicense();
+            if (license != null && !license.checkAccepted(root)) {
+              unaccepted.add(new Change(p, license));
+            }
           }
+          return unaccepted;
+        };
+        Application app = ApplicationManager.getApplication();
+        if (app != null && app.isDispatchThread()) {
+          List<Change> unaccepted = ProgressManager.getInstance().runProcessWithProgressSynchronously(
+            checkLicenses, "Checking SDK Licenses", false, null);
+          if (unaccepted != null) {
+            toReturn.addAll(unaccepted);
+          }
+        }
+        else {
+          toReturn.addAll(checkLicenses.compute());
         }
       }
     }
