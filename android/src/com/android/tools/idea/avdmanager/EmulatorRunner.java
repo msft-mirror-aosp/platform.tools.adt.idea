@@ -19,6 +19,7 @@ import static com.android.tools.idea.avdmanager.AvdManagerConnection.isFoldable;
 import static com.android.tools.idea.avdmanager.EmulatorRunnerUtils.isCommandOfEmbeddedEmulator;
 
 import com.android.sdklib.SystemImageTags;
+import com.android.sdklib.deviceprovisioner.RunningAvd.RunType;
 import com.android.sdklib.internal.avd.AvdInfo;
 import com.android.sdklib.repository.IdDisplay;
 import com.android.tools.analytics.CommonMetricsData;
@@ -39,6 +40,7 @@ import org.jetbrains.annotations.Nullable;
 public class EmulatorRunner {
   private final GeneralCommandLine myCommandLine;
   private final AvdInfo myAvdInfo;
+  private final RunType myRunType;
 
   private EmulatorProcessHandler myProcessHandler;
   private final List<ProcessListener> myExtraListeners = new ArrayList<>();
@@ -46,13 +48,15 @@ public class EmulatorRunner {
   public EmulatorRunner(@NotNull GeneralCommandLine commandLine, @Nullable AvdInfo avdInfo) {
     myCommandLine = commandLine;
     myAvdInfo = avdInfo;
+    boolean isEmbedded = isCommandOfEmbeddedEmulator(commandLine.getParametersList().getParameters());
+    myRunType = isEmbedded ? RunType.EMBEDDED : RunType.STANDALONE;
 
     AndroidStudioEvent.Builder event = AndroidStudioEvent.newBuilder()
       .setCategory(AndroidStudioEvent.EventCategory.DEPLOYMENT)
       .setKind(AndroidStudioEvent.EventKind.DEPLOYMENT_TO_EMULATOR);
 
     event.setAvdLaunchEvent(AvdLaunchEvent.newBuilder()
-                              .setLaunchType(getLaunchType(commandLine))
+                              .setLaunchType(isEmbedded ? LaunchType.IN_TOOL_WINDOW : LaunchType.STANDALONE)
                               .setAvdClass(getAvdClass(avdInfo)));
 
     if (avdInfo != null) {
@@ -68,7 +72,7 @@ public class EmulatorRunner {
 
   public EmulatorProcessHandler start() throws ExecutionException {
     Process process = myCommandLine.createProcess();
-    myProcessHandler = new EmulatorProcessHandler(process, myCommandLine.getCommandLineString(), myAvdInfo);
+    myProcessHandler = new EmulatorProcessHandler(process, myCommandLine.getCommandLineString(), myAvdInfo, myRunType);
     myExtraListeners.forEach(myProcessHandler::addProcessListener);
     myProcessHandler.startNotify();
     return myProcessHandler;
@@ -84,11 +88,6 @@ public class EmulatorRunner {
     else {
       myExtraListeners.add(listener);
     }
-  }
-
-  @NotNull
-  private static LaunchType getLaunchType(@NotNull GeneralCommandLine commandLine) {
-    return isCommandOfEmbeddedEmulator(commandLine.getParametersList().getParameters()) ? LaunchType.IN_TOOL_WINDOW : LaunchType.STANDALONE;
   }
 
   @NotNull

@@ -15,10 +15,10 @@
  */
 package com.android.tools.idea.avdmanager
 
+import com.android.sdklib.deviceprovisioner.RunningAvd.RunType
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.testutils.FakeProcessHandle
 import com.android.tools.idea.avdmanager.EmulatorLogListener.Severity
-import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.testing.executeCapturingLoggedErrorsAndWarnings
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.application.ApplicationManager
@@ -43,8 +43,7 @@ class EmulatorProcessHandlerTest {
     val avdDir = Paths.get("/users/user/.android/avd")
     val avdId = "Pixel_9_API_34"
     val avd = AvdInfo(iniFile = avdDir.resolve("$avdId.ini"), dataFolderPath = avdDir.resolve("$avdId.avd"), systemImage = null)
-    val windowFlag = if (StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) "-tag Studio" else "-qt-hide-window"
-    val commandLine = "/users/user/Android/Sdk/emulator/emulator -avd $avdId $windowFlag -grpc-use-token"
+    val commandLine = "/users/user/Android/Sdk/emulator/emulator -avd $avdId -qt-hide-window -grpc-use-token"
     val logMessages =
       arrayOf(
         "INFO         | Informational message",
@@ -73,7 +72,7 @@ class EmulatorProcessHandlerTest {
     val process = FakeProcess(12345, logMessages, 0)
     val processHandle = process.toHandle()
     val loggedMessages = executeCapturingLoggedErrorsAndWarnings {
-      val processHandler = EmulatorProcessHandler(process, commandLine, avd)
+      val processHandler = EmulatorProcessHandler(process, commandLine, avd, RunType.EMBEDDED)
       processHandler.startNotify()
       processHandler.waitFor()
     }
