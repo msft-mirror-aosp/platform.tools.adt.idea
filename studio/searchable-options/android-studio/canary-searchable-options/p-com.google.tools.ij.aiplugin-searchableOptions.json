@@ -432,10 +432,6 @@
       "path": "ActionManager"
     },
     {
-      "hit": "Inline Edit",
-      "path": "ActionManager"
-    },
-    {
       "hit": "Instantly loads the migration agent configured for resumption from disk artifacts.",
       "path": "ActionManager"
     },
@@ -505,10 +501,6 @@
     },
     {
       "hit": "Next Chat",
-      "path": "ActionManager"
-    },
-    {
-      "hit": "Open inline AI editor",
       "path": "ActionManager"
     },
     {
