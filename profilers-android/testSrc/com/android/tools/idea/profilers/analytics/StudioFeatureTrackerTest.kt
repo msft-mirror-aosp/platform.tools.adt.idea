@@ -15,19 +15,29 @@
  */
 package com.android.tools.idea.profilers.analytics
 
+import com.android.tools.profiler.proto.Common
 import com.android.tools.profiler.proto.Memory
 import com.android.tools.profiler.proto.Trace
 import com.android.tools.profilers.cpu.CpuCaptureMetadata
 import com.android.tools.profilers.cpu.CpuCaptureParser
 import com.android.tools.profilers.cpu.config.PerfettoSystemTraceConfiguration
+import com.android.tools.profilers.tasks.ProfilerTaskType
+import com.android.tools.profilers.tasks.analytics.LeakCanaryPreStartCheckResult
+import com.android.tools.profilers.tasks.analytics.LeakCanaryWarningCode
+import com.android.tools.profilers.tasks.analytics.TaskAttachmentPoint
+import com.android.tools.profilers.tasks.analytics.TaskDataOrigin
+import com.android.tools.profilers.tasks.analytics.TaskMetadata
 import com.android.tools.profilers.tasks.analytics.TaskProcessingFailedMetadata
 import com.android.tools.profilers.tasks.analytics.TaskStartFailedMetadata
 import com.android.tools.profilers.tasks.analytics.TaskStopFailedMetadata
 import com.android.tools.profilers.tasks.analytics.toStatsProto
+import com.google.wireless.android.sdk.stats.LeakCanaryTaskMetadata
 import com.intellij.mock.MockProjectEx
 import com.intellij.openapi.project.Project
 import com.intellij.testFramework.DisposableRule
 import junit.framework.TestCase.assertEquals
+import junit.framework.TestCase.assertFalse
+import junit.framework.TestCase.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -114,7 +124,44 @@ class StudioFeatureTrackerTest {
     studioFeatureTracker.buildStatsTaskProcessingFailedMetadata(metadataWithCpuCaptureNull)
   }
 
+  @Test
+  fun testBuildLeakCanaryWarningMetadata() {
+    val result = studioFeatureTracker.buildLeakCanaryWarningMetadata(leakCanaryTaskMetadata(), LeakCanaryWarningCode.ON_DEVICE_SAVE_FAILED)
+    assertEquals(LEAKCANARY_TASK_ID, result.taskId)
+    assertEquals(LeakCanaryTaskMetadata.Warning.WarningCode.ON_DEVICE_SAVE_FAILED, result.warning.code)
+  }
+
+  @Test
+  fun testBuildLeakCanaryPreStartCheckMetadata() {
+    val result = studioFeatureTracker.buildLeakCanaryPreStartCheckMetadata(LeakCanaryPreStartCheckResult.PASSED)
+    // The check runs before a task exists, so there is no task id.
+    assertFalse(result.hasTaskId())
+    assertEquals(LeakCanaryTaskMetadata.PreStartCheck.CheckResult.PASSED, result.preStartCheck.result)
+  }
+
+  @Test
+  fun testBuildLeakCanaryManualTraceMetadata() {
+    val result = studioFeatureTracker.buildLeakCanaryManualTraceMetadata(leakCanaryTaskMetadata())
+    assertEquals(LEAKCANARY_TASK_ID, result.taskId)
+    assertTrue(result.manualTraceReceived)
+    assertFalse(result.hasLeakAnalysis())
+  }
+
+  private fun leakCanaryTaskMetadata() =
+    TaskMetadata(
+      ProfilerTaskType.LEAKCANARY,
+      LEAKCANARY_TASK_ID,
+      TaskDataOrigin.NEW,
+      TaskAttachmentPoint.EXISTING_PROCESS,
+      Common.Process.ExposureLevel.DEBUGGABLE,
+      null,
+    )
+
   private fun buildAllocationTrackStatus(): Memory.TrackStatus {
     return Memory.TrackStatus.newBuilder().setStatus(Memory.TrackStatus.Status.FAILURE_UNKNOWN).setStartTime(1000).build()
+  }
+
+  companion object {
+    private const val LEAKCANARY_TASK_ID = 1234L
   }
 }

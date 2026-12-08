@@ -48,6 +48,8 @@ import com.android.tools.profilers.cpu.config.ProfilingConfiguration
 import com.android.tools.profilers.tasks.analytics.LeakCanaryProcessingErrorCode
 import com.android.tools.profilers.tasks.analytics.LeakCanaryStartErrorCode
 import com.android.tools.profilers.tasks.analytics.LeakCanaryUiAction
+import com.android.tools.profilers.tasks.analytics.LeakCanaryWarningCode
+import com.android.tools.profilers.tasks.analytics.TaskFinishedState
 import com.intellij.openapi.util.text.StringUtil.escapeXmlEntities
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.LoggedErrorProcessor
@@ -198,7 +200,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
     // Verify leak events
     assertEquals(4, stage.leaks.value.size) // 4 events are sent
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
     // First leak is selected by default
     assertEquals(stage.leaks.value[0], stage.selectedLeak.value)
     // After stage exit we get all events
@@ -326,7 +328,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     runWithPolling { stage.startListening() }
     // Wait for listener to receive events
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
     val endTime = System.currentTimeMillis()
     assertEquals(4, stage.leaks.value.size)
 
@@ -361,7 +363,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     // Verify leakEvents
     assertEquals(1, stage.leaks.value.size) // 1 event is sent
     assertTrue(stage.isRecording.value)
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
     // After stage exit we get all events
     assertEquals(1, stage.leaks.value.size) // 1 event are sent
     assertEquals(1, stage.leaks.value.size)
@@ -388,7 +390,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
     // Verify leakEvents
     assertEmpty(stage.leaks.value) // No events are sent
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
     // After stage exit we get all events
     assertEmpty(stage.leaks.value) // No events are sent
   }
@@ -419,7 +421,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     // Verify leakEvents
     assertEmpty(stage.leaks.value) // 0 event are sent
     assertEquals(true, stage.isRecording.value)
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
     val endTime = System.currentTimeMillis()
     // After stage exit we get all events
     assertEmpty(stage.leaks.value) // 0 event are sent
@@ -508,7 +510,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     assertEquals(mode, stage.leakcanaryMode)
     assertEquals(0, stopCountHandler.count)
 
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
 
     assertEquals(1, stopCountHandler.count)
   }
@@ -517,7 +519,7 @@ class LeakCanaryModelTest : WithFakeTimer {
   fun `perfa events are used only in ON_DEVICE with the flag on`() {
     startOnDevice(occurrencesEnabled = true)
     assertTrue(stage.usesOnDeviceEvents)
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
 
     startOnDevice(occurrencesEnabled = false)
     assertFalse(stage.usesOnDeviceEvents)
@@ -644,7 +646,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     assertDeviceWarningKeepsRecording(
       Common.LeakCanaryDeviceError.ErrorType.LEAKCANARY_ERROR_ON_DEVICE_HEAP_DUMP_FAILED,
       "Heap dump failed on the device, so this heap dump has no leak results. Check that the device has enough free storage.",
-      LeakCanaryProcessingErrorCode.HEAP_DUMP_GENERATION_FAILED,
+      LeakCanaryWarningCode.ON_DEVICE_HEAP_DUMP_FAILED,
     )
   }
 
@@ -653,7 +655,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     assertDeviceWarningKeepsRecording(
       Common.LeakCanaryDeviceError.ErrorType.LEAKCANARY_ERROR_ON_DEVICE_SAVE_FAILED,
       "Couldn't save the LeakCanary analysis result on the device. Check that the device has enough free storage.",
-      LeakCanaryProcessingErrorCode.ON_DEVICE_SAVE_FAILED,
+      LeakCanaryWarningCode.ON_DEVICE_SAVE_FAILED,
     )
   }
 
@@ -662,7 +664,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     assertDeviceWarningKeepsRecording(
       Common.LeakCanaryDeviceError.ErrorType.LEAKCANARY_ERROR_ON_DEVICE_RESULT_READ_FAILED,
       "Couldn't get the LeakCanary analysis result from the device, so this heap dump has no leak results.",
-      LeakCanaryProcessingErrorCode.ON_DEVICE_RESULT_READ_FAILED,
+      LeakCanaryWarningCode.ON_DEVICE_RESULT_READ_FAILED,
     )
   }
 
@@ -767,12 +769,13 @@ class LeakCanaryModelTest : WithFakeTimer {
   }
 
   @Test
-  fun `logcat parsing error sends processing failed telemetry once`() {
+  fun `logcat parsing error stops but sends no failure telemetry`() {
+    // Logcat is read only for LeakCanary:Manual traces, so a parse error is not a task failure.
     sendOlderDeviceError(Common.LeakCanaryDeviceError.ErrorType.LEAKCANARY_ERROR_LOGCAT_PARSING_FAILURE)
 
     val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
-    assertEquals(1, tracker.taskProcessingFailedCount)
-    assertEquals(LeakCanaryProcessingErrorCode.PARSING_FAILURE, tracker.lastTaskProcessingFailedMetadata?.leakCanaryProcessingStatus)
+    assertEquals(0, tracker.taskProcessingFailedCount)
+    assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
     assertFalse(stage.isRecording.value)
   }
 
@@ -848,8 +851,193 @@ class LeakCanaryModelTest : WithFakeTimer {
     assertTrue(stage.isRecording.value)
     timer.tick(TimeUnit.SECONDS.toNanos(2))
     assertFalse(stage.isRecording.value)
+    // The timeout is not a user cancel: one Stop click (sent at the click) and a normal finish.
     val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
-    assertEquals(LeakCanaryUiAction.CANCELLED_DURING_ANALYSIS, tracker.lastLeakCanaryUiAction)
+    assertEquals(1, tracker.getLeakCanaryUiActionCount(LeakCanaryUiAction.STOP_RECORDING_CLICKED))
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+    assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+  }
+
+  @Test
+  fun `stop button sends one stop click and finishes normally`() {
+    profilers.stage = stage
+    startOnDevice(occurrencesEnabled = true)
+
+    stage.requestStopRecording() // Nothing to dump and no analysis running, so it stops right away.
+
+    assertFalse(stage.isRecording.value)
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.getLeakCanaryUiActionCount(LeakCanaryUiAction.STOP_RECORDING_CLICKED))
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+  }
+
+  @Test
+  fun `closing the task during an analysis is a user cancel without a stop click`() {
+    profilers.stage = stage
+    startOnDevice(occurrencesEnabled = true)
+    sendPerfaEvent(progressEvent(30))
+
+    stage.stopListening(LeakCanaryModel.StopReason.EXTERNAL)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(0, tracker.getLeakCanaryUiActionCount(LeakCanaryUiAction.STOP_RECORDING_CLICKED))
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+    assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+  }
+
+  @Test
+  fun `closing the task with nothing running finishes normally`() {
+    profilers.stage = stage
+    startOnDevice(occurrencesEnabled = true)
+
+    stage.stopListening(LeakCanaryModel.StopReason.EXTERNAL)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+    assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+  }
+
+  @Test
+  fun `session end during an analysis finishes normally without a stop click`() {
+    profilers.stage = stage
+    startOnDevice(occurrencesEnabled = true)
+    sendPerfaEvent(progressEvent(30))
+
+    stage.stopListening(LeakCanaryModel.StopReason.SESSION_ENDED)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(0, tracker.getLeakCanaryUiActionCount(LeakCanaryUiAction.STOP_RECORDING_CLICKED))
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+  }
+
+  @Test
+  fun `a second stop sends no more stop telemetry`() {
+    profilers.stage = stage
+    startOnDevice(occurrencesEnabled = true)
+    stage.requestStopRecording()
+
+    // For example, the task tab is closed after the recording already stopped.
+    stage.stopListening(LeakCanaryModel.StopReason.EXTERNAL)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+    assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+  }
+
+  @Test
+  fun `stop button during a Studio heap dump is not a cancel`() {
+    `when`(mockHeapDumper.triggerAndAnalyze()).thenReturn(true)
+    `when`(mockHeapDumper.isHeapDumpInProgress()).thenReturn(true)
+    profilers.stage = stage
+    startRecording(Commands.StartLeakCanaryTaskData.LeakCanaryMode.ON_HOST, occurrencesEnabled = true)
+    stage.forceHeapDump(isUserInitiated = true)
+
+    stage.requestStopRecording() // The retained count is 0, so it stops right away.
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+    assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+  }
+
+  @Test
+  fun `closing the task during a Studio heap dump is a user cancel`() {
+    `when`(mockHeapDumper.triggerAndAnalyze()).thenReturn(true)
+    `when`(mockHeapDumper.isHeapDumpInProgress()).thenReturn(true)
+    profilers.stage = stage
+    startRecording(Commands.StartLeakCanaryTaskData.LeakCanaryMode.ON_HOST, occurrencesEnabled = true)
+    stage.forceHeapDump(isUserInitiated = true)
+
+    stage.stopListening(LeakCanaryModel.StopReason.EXTERNAL)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+  }
+
+  @Test
+  fun `closing the task right after an ON_DEVICE force dump is a user cancel`() {
+    profilers.stage = stage
+    startOnDevice(occurrencesEnabled = true)
+    // The device takes the heap dump. No progress has come yet.
+    stage.forceHeapDump(isUserInitiated = true)
+
+    stage.stopListening(LeakCanaryModel.StopReason.EXTERNAL)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+    assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+  }
+
+  @Test
+  fun `closing the task after the ON_DEVICE force dump result finishes normally`() {
+    profilers.stage = stage
+    startOnDevice(occurrencesEnabled = true)
+    stage.forceHeapDump(isUserInitiated = true)
+    sendPerfaEvent(structuredResultEvent())
+
+    stage.stopListening(LeakCanaryModel.StopReason.EXTERNAL)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+    assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+  }
+
+  @Test
+  fun `closing the task after the ON_DEVICE force dump timed out finishes normally`() {
+    profilers.stage = stage
+    startOnDevice(occurrencesEnabled = true)
+    stage.forceHeapDump(isUserInitiated = true)
+    timer.tick(TimeUnit.SECONDS.toNanos(61)) // No answer, so Force dump is enabled again.
+
+    stage.stopListening(LeakCanaryModel.StopReason.EXTERNAL)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+    assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+  }
+
+  @Test
+  fun `ON_DEVICE result after stop finishes normally even while the heap dump flag is set`() {
+    `when`(mockHeapDumper.isHeapDumpInProgress()).thenReturn(true)
+    profilers.stage = stage
+    startOnDevice(occurrencesEnabled = true)
+    sendPerfaEvent(progressEvent(30))
+    stage.requestStopRecording() // An analysis is running, so Stop waits for its result.
+
+    sendPerfaEvent(structuredResultEvent())
+
+    assertFalse(stage.isRecording.value)
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.getLeakCanaryUiActionCount(LeakCanaryUiAction.STOP_RECORDING_CLICKED))
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+    assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+  }
+
+  @Test
+  fun `late heap dump failure after the task closed sends no failure`() {
+    profilers.stage = stage
+    startRecording(Commands.StartLeakCanaryTaskData.LeakCanaryMode.ON_HOST, occurrencesEnabled = true)
+    stage.stopListening(LeakCanaryModel.StopReason.EXTERNAL)
+
+    val loggedErrors = collectLoggedErrors {
+      stage.handleLeakCanaryFatalError(LeakCanaryProcessingErrorCode.HPROF_DOWNLOAD_FAILED, "Download failed.")
+    }
+
+    assertEquals(listOf("LeakCanary Fatal Error (HPROF_DOWNLOAD_FAILED): Download failed."), loggedErrors)
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(0, tracker.taskProcessingFailedCount)
+  }
+
+  @Test
+  fun `Manual trace sends only a usage count`() {
+    profilers.stage = stage
+    startRecording(Commands.StartLeakCanaryTaskData.LeakCanaryMode.ON_HOST, occurrencesEnabled = true)
+
+    sendPerfaEvent(manualTraceEvent())
+
+    assertTrue(stage.leaks.value.isNotEmpty())
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.leakCanaryManualTraceCount)
+    assertEquals(0, tracker.leakCanaryLeakAnalysisCount)
   }
 
   @Test
@@ -1049,7 +1237,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     profilers.preferredProcessName = FakeTransportService.FAKE_PROCESS_NAME
     startOnDevice(occurrencesEnabled = true)
     assertTrue(stage.canOpenBuildFile.value)
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
 
     saveVersionForSession(MIN_STUDIO_LEAKCANARY_VERSION)
     startOnDevice(occurrencesEnabled = true)
@@ -1326,6 +1514,22 @@ class LeakCanaryModelTest : WithFakeTimer {
     return field.get(stage) as Long?
   }
 
+  /** Runs [block] and returns the errors it logged. A logged error fails the test unless it is caught like this. */
+  private fun collectLoggedErrors(block: () -> Unit): List<String> {
+    val loggedErrors = mutableListOf<String>()
+    LoggedErrorProcessor.executeWith<RuntimeException>(
+      object : LoggedErrorProcessor() {
+        override fun processError(category: String, message: String, details: Array<out String>, t: Throwable?): Set<Action> {
+          loggedErrors.add(message)
+          return Action.NONE
+        }
+      }
+    ) {
+      block()
+    }
+    return loggedErrors
+  }
+
   /** Starts ON_DEVICE with the flag on, sends the device error, and checks the error pop-up, the telemetry and the stop. */
   private fun assertDeviceErrorStops(
     errorType: Common.LeakCanaryDeviceError.ErrorType,
@@ -1337,9 +1541,10 @@ class LeakCanaryModelTest : WithFakeTimer {
       Notification.Severity.ERROR,
       "LeakCanary Task Failed",
       message,
-      telemetryCode,
       expectedErrorLogs = listOf("LeakCanary Fatal Error ($telemetryCode): $message"),
-    )
+    ) { tracker ->
+      assertEquals(telemetryCode, tracker.lastTaskProcessingFailedMetadata?.leakCanaryProcessingStatus)
+    }
     assertFalse(stage.isRecording.value)
   }
 
@@ -1347,7 +1552,7 @@ class LeakCanaryModelTest : WithFakeTimer {
   private fun assertDeviceWarningKeepsRecording(
     errorType: Common.LeakCanaryDeviceError.ErrorType,
     message: String,
-    telemetryCode: LeakCanaryProcessingErrorCode,
+    warningCode: LeakCanaryWarningCode,
   ) {
     // A warning is not a Studio bug, so nothing may be logged as an error.
     sendDeviceErrorAndCheckPopup(
@@ -1355,9 +1560,12 @@ class LeakCanaryModelTest : WithFakeTimer {
       Notification.Severity.WARNING,
       "LeakCanary Warning",
       message,
-      telemetryCode,
       expectedErrorLogs = emptyList(),
-    )
+    ) { tracker ->
+      // A warning is sent as a warning, not as a task failure.
+      assertEquals(listOf(warningCode), tracker.leakCanaryWarnings)
+      assertEquals(0, tracker.taskProcessingFailedCount)
+    }
     assertTrue(stage.isRecording.value)
   }
 
@@ -1365,21 +1573,10 @@ class LeakCanaryModelTest : WithFakeTimer {
   private fun sendOlderDeviceError(errorType: Common.LeakCanaryDeviceError.ErrorType): List<String> {
     // The stage gets a real task tracker only when it is entered. Without it, telemetry is dropped.
     profilers.stage = stage
-    startOnDevice(occurrencesEnabled = false)
+    startOnDevice(occurrencesEnabled = true)
 
     // A logged error fails the test unless it is caught here.
-    val loggedErrors = mutableListOf<String>()
-    LoggedErrorProcessor.executeWith<RuntimeException>(
-      object : LoggedErrorProcessor() {
-        override fun processError(category: String, message: String, details: Array<out String>, t: Throwable?): Set<Action> {
-          loggedErrors.add(message)
-          return Action.NONE
-        }
-      }
-    ) {
-      sendPerfaEvent(deviceErrorEvent(errorType))
-    }
-    return loggedErrors
+    return collectLoggedErrors { sendPerfaEvent(deviceErrorEvent(errorType)) }
   }
 
   private fun sendDeviceErrorAndCheckPopup(
@@ -1387,33 +1584,22 @@ class LeakCanaryModelTest : WithFakeTimer {
     severity: Notification.Severity,
     title: String,
     message: String,
-    telemetryCode: LeakCanaryProcessingErrorCode,
     expectedErrorLogs: List<String>,
+    checkTelemetry: (FakeFeatureTracker) -> Unit,
   ) {
     // The stage gets a real task tracker only when it is entered. Without it, telemetry is dropped.
     profilers.stage = stage
     startOnDevice(occurrencesEnabled = true)
 
     // A logged error fails the test unless it is caught here.
-    val loggedErrors = mutableListOf<String>()
-    LoggedErrorProcessor.executeWith<RuntimeException>(
-      object : LoggedErrorProcessor() {
-        override fun processError(category: String, message: String, details: Array<out String>, t: Throwable?): Set<Action> {
-          loggedErrors.add(message)
-          return Action.NONE
-        }
-      }
-    ) {
-      sendPerfaEvent(deviceErrorEvent(errorType))
-    }
+    val loggedErrors = collectLoggedErrors { sendPerfaEvent(deviceErrorEvent(errorType)) }
 
     assertEquals(expectedErrorLogs, loggedErrors)
     assertEquals(severity, ideProfilerServices.notification?.severity)
     assertEquals(title, ideProfilerServices.notification?.title)
     // The balloon shows HTML, so the text is escaped (for example, ' becomes &#39;).
     assertEquals(escapeXmlEntities(message), ideProfilerServices.notification?.text)
-    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
-    assertEquals(telemetryCode, tracker.lastTaskProcessingFailedMetadata?.leakCanaryProcessingStatus)
+    checkTelemetry(ideProfilerServices.featureTracker as FakeFeatureTracker)
   }
 
   @Test

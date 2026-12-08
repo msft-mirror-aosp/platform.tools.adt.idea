@@ -25,7 +25,9 @@ import com.android.tools.profilers.memory.adapters.instancefilters.CaptureObject
 import com.android.tools.profilers.sessions.SessionArtifact
 import com.android.tools.profilers.sessions.SessionsManager.SessionCreationSource
 import com.android.tools.profilers.tasks.analytics.LeakCanaryLeakAnalysis
+import com.android.tools.profilers.tasks.analytics.LeakCanaryPreStartCheckResult
 import com.android.tools.profilers.tasks.analytics.LeakCanaryUiAction
+import com.android.tools.profilers.tasks.analytics.LeakCanaryWarningCode
 import com.android.tools.profilers.tasks.analytics.TaskFinishedState
 import com.android.tools.profilers.tasks.analytics.TaskMetadata
 import com.android.tools.profilers.tasks.analytics.TaskProcessingFailedMetadata
@@ -349,6 +351,15 @@ interface FeatureTracker {
 
   /** Tracks when the dependency auto-inject popup is shown to the user. This happens before a task exists. */
   fun trackLeakCanaryAutoInjectPopup()
+
+  /** Tracks a LeakCanary problem after which the recording keeps running. It is not a task failure. */
+  fun trackLeakCanaryWarning(taskMetadata: TaskMetadata, warningCode: LeakCanaryWarningCode)
+
+  /** Tracks the result of the LeakCanary check that runs when a process is selected. This happens before a task exists. */
+  fun trackLeakCanaryPreStartCheck(checkResult: LeakCanaryPreStartCheckResult)
+
+  /** Tracks that a LeakCanary:Manual trace was shown. */
+  fun trackLeakCanaryManualTrace(taskMetadata: TaskMetadata)
 }
 
 /**

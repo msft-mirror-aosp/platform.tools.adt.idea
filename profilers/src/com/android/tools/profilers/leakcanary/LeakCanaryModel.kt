@@ -51,6 +51,7 @@ import com.android.tools.profilers.tasks.analytics.LeakCanaryLeakAnalysis
 import com.android.tools.profilers.tasks.analytics.LeakCanaryProcessingErrorCode
 import com.android.tools.profilers.tasks.analytics.LeakCanaryStartErrorCode
 import com.android.tools.profilers.tasks.analytics.LeakCanaryUiAction
+import com.android.tools.profilers.tasks.analytics.LeakCanaryWarningCode
 import com.android.tools.profilers.tasks.analytics.TaskFinishedState
 import com.android.tools.profilers.tasks.analytics.TaskProcessingFailedMetadata
 import com.android.tools.profilers.tasks.analytics.TaskStartFailedMetadata
@@ -117,6 +118,22 @@ class LeakCanaryModel(
   heapDumper: LeakCanaryHeapDumper? = null,
   coroutineContext: CoroutineContext = Dispatchers.Main,
 ) : ModelStage(profilers), Updatable {
+
+  /** Why the recording stops. Used only to pick which telemetry to send. */
+  enum class StopReason {
+    /** The user clicked Stop, and the recording stops right away. */
+    BUTTON,
+    /** The user clicked Stop earlier, and the result or a warning has now arrived. */
+    AFTER_STOP,
+    /** The user clicked Stop, but nothing came from the device in time. */
+    TIMEOUT,
+    /** Something else in Studio stopped the task: tab closed, another task started, or the Profiler window removed. */
+    EXTERNAL,
+    /** The app or device is gone. */
+    SESSION_ENDED,
+    /** A real failure stopped the recording. */
+    FATAL,
+  }
 
   private lateinit var statusListener: TransportEventListener
   private lateinit var objectCountListener: TransportEventListener
@@ -406,27 +423,31 @@ class LeakCanaryModel(
 
   fun requestStopRecording() {
     logger.info("Requesting to stop LeakCanary task.")
+    myTaskTracker.trackLeakCanaryUiAction(LeakCanaryUiAction.STOP_RECORDING_CLICKED)
     _isStopping.value = true
     if (objectRetainedCount.value > 0 && analysisProgress.value == 0) {
       forceHeapDump()
     } else if (analysisProgress.value == 0) {
-      stopListening()
+      stopListening(StopReason.BUTTON)
     } else if (usesOnDeviceEvents) {
       // An analysis is already running on the device. Stop finishes when its result comes, or when the device stays silent too long.
       startWaitingForOnDeviceAnswer()
     }
   }
 
-  fun stopListening(isUserInitiated: Boolean = true) {
-    logger.info("Stopping LeakCanary task. isUserInitiated: $isUserInitiated")
-    if (isUserInitiated) {
-      myTaskTracker.trackLeakCanaryUiAction(LeakCanaryUiAction.STOP_RECORDING_CLICKED)
-      if (heapDumper.isHeapDumpInProgress() || _analysisProgress.value in 1..99) {
-        myTaskTracker.trackLeakCanaryUiAction(LeakCanaryUiAction.CANCELLED_DURING_ANALYSIS)
-      }
-
-      // Track the successful completion of the user-initiated leakCanary recording task.
-      myTaskTracker.trackTaskFinished(TaskFinishedState.COMPLETED)
+  /** Stops the recording. [reason] only decides which telemetry is sent. */
+  fun stopListening(reason: StopReason) {
+    logger.info("Stopping LeakCanary task. reason: $reason")
+    // Send stop telemetry once per recording. A past recording, a second stop or a fatal error sends nothing here.
+    if (isRecording.value && reason != StopReason.FATAL) {
+      // Cancelled = closed from outside during a Studio heap dump, an analysis, or a forced dump the device has not answered yet.
+      val isCancelled =
+        reason == StopReason.EXTERNAL &&
+          (heapDumper.isHeapDumpInProgress() ||
+            _analysisProgress.value in 1..99 ||
+            _isForceDumpExecuting.value ||
+            onDeviceAnswerWaitNs != null)
+      myTaskTracker.trackTaskFinished(if (isCancelled) TaskFinishedState.USER_CANCELLED else TaskFinishedState.COMPLETED)
     }
 
     _isStopping.value = false
@@ -734,7 +755,13 @@ class LeakCanaryModel(
               handleLeakCanaryFatalError(LeakCanaryProcessingErrorCode.BROADCAST_DELIVERY_FAILED, "Failed to deliver broadcast to the app.")
             }
             LEAKCANARY_ERROR_LOGCAT_PARSING_FAILURE -> {
-              handleLeakCanaryFatalError(LeakCanaryProcessingErrorCode.PARSING_FAILURE, "Failed to parse LeakCanary logcat trace.")
+              // Logcat is read only for LeakCanary:Manual traces, which send no failure telemetry.
+              // TODO(b/595113088): skip a broken Manual trace with a warning balloon instead of stopping the recording.
+              handleLeakCanaryFatalError(
+                LeakCanaryProcessingErrorCode.PARSING_FAILURE,
+                "Failed to parse LeakCanary logcat trace.",
+                isProcessingError = false,
+              )
             }
             LEAKCANARY_ERROR_UNSUPPORTED_VERSION -> {
               if (usesOnDeviceEvents) {
@@ -743,22 +770,18 @@ class LeakCanaryModel(
             }
             LEAKCANARY_ERROR_ON_DEVICE_HEAP_DUMP_FAILED -> {
               if (usesOnDeviceEvents) {
-                handleOnDeviceWarning(
-                  LeakCanaryProcessingErrorCode.HEAP_DUMP_GENERATION_FAILED,
-                  ON_DEVICE_HEAP_DUMP_FAILED_MESSAGE,
-                  event.timestamp,
-                )
+                handleOnDeviceWarning(LeakCanaryWarningCode.ON_DEVICE_HEAP_DUMP_FAILED, ON_DEVICE_HEAP_DUMP_FAILED_MESSAGE, event.timestamp)
               }
             }
             LEAKCANARY_ERROR_ON_DEVICE_SAVE_FAILED -> {
               if (usesOnDeviceEvents) {
-                handleOnDeviceWarning(LeakCanaryProcessingErrorCode.ON_DEVICE_SAVE_FAILED, ON_DEVICE_SAVE_FAILED_MESSAGE, event.timestamp)
+                handleOnDeviceWarning(LeakCanaryWarningCode.ON_DEVICE_SAVE_FAILED, ON_DEVICE_SAVE_FAILED_MESSAGE, event.timestamp)
               }
             }
             LEAKCANARY_ERROR_ON_DEVICE_RESULT_READ_FAILED -> {
               if (usesOnDeviceEvents) {
                 handleOnDeviceWarning(
-                  LeakCanaryProcessingErrorCode.ON_DEVICE_RESULT_READ_FAILED,
+                  LeakCanaryWarningCode.ON_DEVICE_RESULT_READ_FAILED,
                   ON_DEVICE_RESULT_READ_FAILED_MESSAGE,
                   event.timestamp,
                 )
@@ -878,7 +901,7 @@ class LeakCanaryModel(
     logger.info("Adding ${analysis.leaks.size} leaks from a LeakCanary:Manual trace.")
     addLeaks(analysis.leaks)
     selectFirstLeakIfNoneSelected()
-    trackLeakAnalysisTelemetry(analysis, null, null, null, System.currentTimeMillis() - lastAnalysisTimestampMs)
+    myTaskTracker.trackLeakCanaryManualTrace()
   }
 
   /**
@@ -929,9 +952,10 @@ class LeakCanaryModel(
       return
     }
     onDeviceAnswerWaitNs = null
+    // TODO(b/595106432): send a warning for both timeouts below. Today the lost result sends no telemetry.
     if (_isStopping.value) {
       logger.warn("No LeakCanary result or progress for 60 seconds after Stop. Stopping the recording.")
-      stopListening()
+      stopListening(StopReason.TIMEOUT)
     } else {
       logger.warn("No LeakCanary result or progress for 60 seconds after the forced heap dump. Enabling Force dump again.")
       // Progress may have stopped partway, so clear it. Otherwise Force dump stays grey.
@@ -1004,7 +1028,7 @@ class LeakCanaryModel(
     selectFirstLeakIfNoneSelected()
 
     if (_isStopping.value) {
-      stopListening()
+      stopListening(StopReason.AFTER_STOP)
     }
   }
 
@@ -1192,6 +1216,8 @@ class LeakCanaryModel(
     heapDumpAnalysisTimeMs: Long?,
     totalRecordingTimeMs: Long,
   ) {
+    // A heap dump keeps running after a stop. Don't send its late result for a recording that already ended.
+    if (!isRecording.value) return
     var totalRetainedBytes = 0L
     var noCount = 0
     var maybeCount = 0
@@ -1247,13 +1273,14 @@ class LeakCanaryModel(
   }
 
   /**
-   * Shows the error and stops the recording. Sends "processing failed" telemetry only when [isProcessingError] is true. For other kinds of
-   * errors, like a start failure, set it to false. The caller then sends the matching telemetry itself.
+   * Shows the error and stops the recording. Sends "processing failed" telemetry only when [isProcessingError] is true and the recording is
+   * still running. For other kinds of errors, like a start failure, set it to false. The caller then sends the matching telemetry itself.
    */
   fun handleLeakCanaryFatalError(error: LeakCanaryProcessingErrorCode, message: String, isProcessingError: Boolean = true) {
     logger.error("LeakCanary Fatal Error ($error): $message")
     _isForceDumpExecuting.value = false // Re-enable the Force Dump button on fatal error
-    if (isProcessingError) {
+    // A heap dump keeps running after a stop. Don't send its late failure for a recording that already ended.
+    if (isProcessingError && isRecording.value) {
       myTaskTracker.trackProcessingTaskFailed(TaskProcessingFailedMetadata(leakCanaryProcessingStatus = error))
     }
 
@@ -1263,17 +1290,17 @@ class LeakCanaryModel(
     )
 
     // Safely tear down the task
-    stopListening(isUserInitiated = false)
+    stopListening(StopReason.FATAL)
   }
 
   /**
    * Shows a warning and sends telemetry for a failed heap dump or result on the device. The recording keeps running. Like a result, it ends
    * the wait after Force dump or Stop, enables Force dump again, finishes a pending Stop, and makes Studio ignore progress sent before it.
    */
-  private fun handleOnDeviceWarning(error: LeakCanaryProcessingErrorCode, message: String, eventTimestampNs: Long) {
-    logger.warn("LeakCanary warning ($error): $message")
+  private fun handleOnDeviceWarning(warning: LeakCanaryWarningCode, message: String, eventTimestampNs: Long) {
+    logger.warn("LeakCanary warning ($warning): $message")
     lastOnDeviceResultTimestampNs = maxOf(lastOnDeviceResultTimestampNs, eventTimestampNs)
-    myTaskTracker.trackProcessingTaskFailed(TaskProcessingFailedMetadata(leakCanaryProcessingStatus = error))
+    myTaskTracker.trackLeakCanaryWarning(warning)
     profilers.ideServices.showNotification(
       Notification(Notification.Severity.WARNING, LEAKCANARY_WARNING_TITLE, escapeXmlEntities(message), null)
     )
@@ -1281,7 +1308,7 @@ class LeakCanaryModel(
     onDeviceAnswerWaitNs = null
     setAnalysisProgress(0)
     if (_isStopping.value) {
-      stopListening()
+      stopListening(StopReason.AFTER_STOP)
     }
   }
 
@@ -1415,5 +1442,15 @@ class LeakCanaryModel(
   /** Tracks the completion of a LeakCanary memory analysis, logging the specific leak metrics. */
   private fun TaskTracker.trackLeakCanaryAnalysis(leakAnalysis: LeakCanaryLeakAnalysis) {
     profilers.ideServices.featureTracker.trackLeakCanaryEvent(this.taskMetadata, leakAnalysis)
+  }
+
+  /** Tracks a problem after which the recording keeps running. */
+  private fun TaskTracker.trackLeakCanaryWarning(warningCode: LeakCanaryWarningCode) {
+    profilers.ideServices.featureTracker.trackLeakCanaryWarning(this.taskMetadata, warningCode)
+  }
+
+  /** Tracks that a LeakCanary:Manual trace was shown. */
+  private fun TaskTracker.trackLeakCanaryManualTrace() {
+    profilers.ideServices.featureTracker.trackLeakCanaryManualTrace(this.taskMetadata)
   }
 }

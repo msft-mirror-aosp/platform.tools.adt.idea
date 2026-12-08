@@ -20,9 +20,11 @@ import com.android.tools.adtui.model.FakeTimer
 import com.android.tools.adtui.model.Range
 import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
 import com.android.tools.idea.transport.faketransport.FakeTransportService
+import com.android.tools.idea.transport.faketransport.commands.CommandHandler
 import com.android.tools.profiler.proto.Commands
 import com.android.tools.profiler.proto.Common
 import com.android.tools.profiler.proto.LeakCanary
+import com.android.tools.profilers.FakeFeatureTracker
 import com.android.tools.profilers.FakeIdeProfilerServices
 import com.android.tools.profilers.ProfilerClient
 import com.android.tools.profilers.SessionArtifactUtils
@@ -31,12 +33,19 @@ import com.android.tools.profilers.WithFakeTimer
 import com.android.tools.profilers.sessions.SessionItem
 import com.android.tools.profilers.taskbased.home.StartTaskSelectionError.StartTaskSelectionErrorCode
 import com.android.tools.profilers.tasks.ProfilerTaskType
+import com.android.tools.profilers.tasks.analytics.LeakCanaryPreStartCheckResult
+import com.android.tools.profilers.tasks.analytics.LeakCanaryStartErrorCode
+import com.android.tools.profilers.tasks.analytics.LeakCanaryUiAction
+import com.android.tools.profilers.tasks.analytics.TaskAttachmentPoint
+import com.android.tools.profilers.tasks.analytics.TaskFinishedState
 import com.android.tools.profilers.tasks.args.singleartifact.cpu.CpuTaskArgs
 import com.android.tools.profilers.tasks.args.singleartifact.leakcanary.LeakCanaryTaskArgs
 import com.android.tools.profilers.tasks.taskhandlers.TaskHandlerTestUtils
 import com.google.common.truth.Truth
 import com.google.common.truth.Truth.assertThat
 import com.intellij.testFramework.ApplicationRule
+import com.intellij.testFramework.LoggedErrorProcessor
+import java.util.Collections
 import java.util.concurrent.Executors
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -162,6 +171,11 @@ class LeakCanaryTaskHandlerTest : WithFakeTimer {
     leakCanaryTaskHandler.stopTask()
     // After stage exit we get all events
     assertEquals(4, stage.leaks.value.size) // 4 events are sent
+    // Leaving the task while no analysis runs is a normal finish, not a Stop click.
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+    assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+    assertEquals(0, tracker.getLeakCanaryUiActionCount(LeakCanaryUiAction.STOP_RECORDING_CLICKED))
 
     val infoEvents =
       LeakCanaryModel.getLeakCanaryAnalysisInfo(
@@ -252,25 +266,217 @@ class LeakCanaryTaskHandlerTest : WithFakeTimer {
 
   @Test
   fun `check before recording saves the library version`() {
-    transportService.setCommandHandler(
-      Commands.Command.CommandType.GET_LEAKCANARY_THRESHOLD,
-      FakeLeakCanaryCommandHandler(timer, profilers, listOf(), 0, studioLeakCanaryVersion = "1.1.0"),
-    )
-    val device = FakeTransportService.FAKE_DEVICE
-    val process = FakeTransportService.FAKE_PROCESS
     val streamId = FakeTransportService.FAKE_DEVICE_ID
-    doReturn(streamId).`when`(profilers).getStreamId(device)
+    val pid = FakeTransportService.FAKE_PROCESS.pid
     val preferences = ideProfilerServices.temporaryProfilerPreferences
 
+    runPreStartCheck(threshold = 5, version = "1.1.0", isDone = { loadStudioLeakCanaryVersion(preferences, streamId, pid) != null })
+
+    assertEquals("1.1.0", loadStudioLeakCanaryVersion(preferences, streamId, pid))
+  }
+
+  @Test
+  fun `check that passes sends PASSED and no start failure`() {
+    runPreStartCheck(threshold = 5)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(listOf(LeakCanaryPreStartCheckResult.PASSED), tracker.leakCanaryPreStartChecks)
+    assertEquals(0, tracker.taskStartFailedCount)
+  }
+
+  @Test
+  fun `check without the library sends LIBRARY_NOT_INSTALLED_TIMEOUT and no start failure`() {
+    runPreStartCheck(threshold = 0)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(listOf(LeakCanaryPreStartCheckResult.LIBRARY_NOT_INSTALLED_TIMEOUT), tracker.leakCanaryPreStartChecks)
+    assertEquals(0, tracker.taskStartFailedCount)
+  }
+
+  @Test
+  fun `check with reflection failure sends LIBRARY_REFLECTION_FAILED and no start failure`() {
+    runPreStartCheck(threshold = -1)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(listOf(LeakCanaryPreStartCheckResult.LIBRARY_REFLECTION_FAILED), tracker.leakCanaryPreStartChecks)
+    assertEquals(0, tracker.taskStartFailedCount)
+  }
+
+  @Test
+  fun `check with a failed command send sends COMMAND_SEND_FAILED and no start failure`() {
+    runPreStartCheck(threshold = null)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(listOf(LeakCanaryPreStartCheckResult.COMMAND_SEND_FAILED), tracker.leakCanaryPreStartChecks)
+    assertEquals(0, tracker.taskStartFailedCount)
+  }
+
+  @Test
+  fun `each check sends one result, also when another process is selected before it finishes`() {
+    // The same pid with another name is another process for the check, and the fake events still match it.
+    // The second check starts before the first one gets its reply.
+    val otherProcess = FakeTransportService.FAKE_PROCESS.toBuilder().setName("com.other.app").build()
+
+    runPreStartCheck(threshold = 5, processes = listOf(FakeTransportService.FAKE_PROCESS, otherProcess))
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(listOf(LeakCanaryPreStartCheckResult.PASSED, LeakCanaryPreStartCheckResult.PASSED), tracker.leakCanaryPreStartChecks)
+    assertEquals(0, tracker.taskStartFailedCount)
+  }
+
+  @Test
+  fun `failed process start sends one task entered and one start failure with the real task`() {
+    val session = useStartupSession()
+
+    enterStartupTask(threshold = 0)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.taskEnteredCount)
+    assertEquals(1, tracker.taskStartFailedCount)
+    assertEquals(LeakCanaryStartErrorCode.LIBRARY_NOT_INSTALLED_TIMEOUT, tracker.lastTaskStartFailedMetadata?.leakCanaryStartStatus)
+    assertEquals(session.sessionId, tracker.lastTaskMetadata?.taskId)
+    assertEquals(TaskAttachmentPoint.NEW_PROCESS, tracker.lastTaskMetadata?.taskAttachmentPoint)
+    assertEquals(ProfilerTaskType.LEAKCANARY, tracker.lastTaskMetadata?.taskType)
+  }
+
+  @Test
+  fun `failed process start with reflection failure sends LIBRARY_REFLECTION_FAILED`() {
+    useStartupSession()
+
+    enterStartupTask(threshold = -1)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(LeakCanaryStartErrorCode.LIBRARY_REFLECTION_FAILED, tracker.lastTaskStartFailedMetadata?.leakCanaryStartStatus)
+  }
+
+  @Test
+  fun `failed process start with a failed command send sends COMMAND_SEND_FAILED`() {
+    useStartupSession()
+
+    enterStartupTask(threshold = null)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.taskEnteredCount)
+    assertEquals(1, tracker.taskStartFailedCount)
+    assertEquals(LeakCanaryStartErrorCode.COMMAND_SEND_FAILED, tracker.lastTaskStartFailedMetadata?.leakCanaryStartStatus)
+  }
+
+  @Test
+  fun `successful process start sends one task entered and no start failure`() {
+    useStartupSession()
+    val handler = FakeLeakCanaryCommandHandler(timer, profilers, listOf(), 0)
+    transportService.setCommandHandler(Commands.Command.CommandType.START_LEAKCANARY_TASK, handler)
+    transportService.setCommandHandler(Commands.Command.CommandType.STOP_LEAKCANARY_TASK, handler)
+
+    enterStartupTask(threshold = 5)
+
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.taskEnteredCount)
+    assertEquals(0, tracker.taskStartFailedCount)
+  }
+
+  /**
+   * Runs the check that happens when a process is selected, for each process in turn, and waits for all results.
+   *
+   * All checks run first, then the app replies to each one. So every check has sent its command before its reply comes, and a check never
+   * misses its reply. A null [threshold] makes the command send fail.
+   */
+  private fun runPreStartCheck(
+    threshold: Int?,
+    version: String = "",
+    processes: List<Common.Process> = listOf(FakeTransportService.FAKE_PROCESS),
+    isDone: () -> Boolean = { (ideProfilerServices.featureTracker as FakeFeatureTracker).leakCanaryPreStartChecks.size >= processes.size },
+  ) {
+    val recorder = RecordingCommandHandler(timer)
+    transportService.setCommandHandler(
+      Commands.Command.CommandType.GET_LEAKCANARY_THRESHOLD,
+      if (threshold == null) FailingCommandHandler(timer) else recorder,
+    )
+    val device = FakeTransportService.FAKE_DEVICE
+    doReturn(FakeTransportService.FAKE_DEVICE_ID).`when`(profilers).getStreamId(device)
+
     runWithPolling {
-      leakCanaryTaskHandler.checkSupportForDeviceAndProcess(device, process)
+      // The pool executor runs inline, so each command is sent when this returns.
+      processes.forEach { leakCanaryTaskHandler.checkSupportForDeviceAndProcess(device, it) }
+      if (threshold != null) {
+        var replyTimestamp = System.currentTimeMillis()
+        recorder.commandIds.toList().forEach { commandId ->
+          // Each reply needs a newer timestamp, or the poller can skip it.
+          replyTimestamp = maxOf(System.currentTimeMillis(), replyTimestamp + 1)
+          val reply = thresholdReply(commandId, threshold, version, replyTimestamp)
+          transportService.addEventToStream(FakeTransportService.FAKE_DEVICE_ID, reply)
+        }
+      }
       val deadline = System.currentTimeMillis() + 10_000
-      while (loadStudioLeakCanaryVersion(preferences, streamId, process.pid) == null && System.currentTimeMillis() < deadline) {
+      while (!isDone() && System.currentTimeMillis() < deadline) {
         Thread.sleep(10)
       }
     }
+  }
 
-    assertEquals("1.1.0", loadStudioLeakCanaryVersion(preferences, streamId, process.pid))
+  private fun thresholdReply(commandId: Int, threshold: Int, version: String, timestamp: Long): Common.Event =
+    Common.Event.newBuilder()
+      .setPid(profilers.session.pid)
+      .setCommandId(commandId)
+      .setTimestamp(timestamp)
+      .setKind(Common.Event.Kind.LEAKCANARY_THRESHOLD)
+      .setLeakcanaryThreshold(Common.LeakCanaryThresholdData.newBuilder().setThreshold(threshold).setStudioLeakcanaryVersion(version))
+      .build()
+
+  /** Saves the id of each command and sends no reply. */
+  private class RecordingCommandHandler(timer: FakeTimer) : CommandHandler(timer) {
+    val commandIds: MutableList<Int> = Collections.synchronizedList(mutableListOf())
+
+    override fun handleCommand(command: Commands.Command, events: MutableList<Common.Event>) {
+      commandIds.add(command.commandId)
+    }
+  }
+
+  /** Fails every command, like a command that could not be sent. */
+  private class FailingCommandHandler(timer: FakeTimer) : CommandHandler(timer) {
+    override fun handleCommand(command: Commands.Command, events: MutableList<Common.Event>) {
+      throw RuntimeException("Command send failed in test")
+    }
+  }
+
+  /** Makes the selected session a live Process start session, and returns it. */
+  private fun useStartupSession(): Common.Session {
+    val session =
+      Common.Session.newBuilder()
+        .setStartTimestamp(System.currentTimeMillis())
+        .setPid(FakeTransportService.FAKE_PROCESS.pid)
+        .setSessionId(FakeTransportService.FAKE_PROCESS.pid.toLong())
+        .setStreamId(FakeTransportService.FAKE_DEVICE_ID)
+        .setEndTimestamp(Long.MAX_VALUE)
+        .build()
+    val metadata = Common.SessionMetaData.newBuilder().setType(Common.SessionMetaData.SessionType.FULL).setIsStartupTask(true).build()
+    // Read the spied sessions manager before stubbing, so no call on a spy happens in the middle of a stubbing.
+    val sessionsManager = profilers.sessionsManager
+    doReturn(session).`when`(profilers).session
+    doReturn(session).`when`(sessionsManager).selectedSession
+    doReturn(true).`when`(sessionsManager).isSessionAlive
+    sessionsManager.mySessionMetaDatas[session.sessionId] = metadata
+    return session
+  }
+
+  /**
+   * Enters the LeakCanary task as a Process start, with the app answering the threshold check with [threshold]. A null [threshold] makes
+   * the command send fail.
+   */
+  private fun enterStartupTask(threshold: Int?) {
+    transportService.setCommandHandler(
+      Commands.Command.CommandType.GET_LEAKCANARY_THRESHOLD,
+      if (threshold == null) FailingCommandHandler(timer)
+      else FakeLeakCanaryCommandHandler(timer, profilers, listOf(), 0, retainedObjectThreshold = threshold),
+    )
+    // A failed start logs an error. A logged error fails the test unless it is caught here.
+    LoggedErrorProcessor.executeWith<RuntimeException>(
+      object : LoggedErrorProcessor() {
+        override fun processError(category: String, message: String, details: Array<out String>, t: Throwable?): Set<Action> = Action.NONE
+      }
+    ) {
+      runWithPolling { leakCanaryTaskHandler.enter(LeakCanaryTaskArgs(true, null)) }
+    }
   }
 
   private fun thresholdEvent(version: String): Common.Event =
@@ -426,7 +632,7 @@ class LeakCanaryTaskHandlerTest : WithFakeTimer {
     assertThat(stage.leaks.value.size).isEqualTo(1) // Check whether 1 leak detected as per log file
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[0]))
       .isEqualTo("GlobalLeakingObject.leakedActivity5") // Check if leak report contains the activity class name.
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
 
     val infoEvents =
       LeakCanaryModel.getLeakCanaryAnalysisInfo(
@@ -466,7 +672,7 @@ class LeakCanaryTaskHandlerTest : WithFakeTimer {
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[2])).isEqualTo("GlobalLeakingObject.leakedFragment3")
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[3])).isEqualTo("GlobalLeakingObject.leakedFragment4")
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[4])).isEqualTo("GlobalLeakingObject.leakedFragment5")
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
 
     val infoEvents =
       LeakCanaryModel.getLeakCanaryAnalysisInfo(
@@ -506,7 +712,7 @@ class LeakCanaryTaskHandlerTest : WithFakeTimer {
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[2])).isEqualTo("GlobalLeakingObject.leakedFragmentView3")
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[3])).isEqualTo("GlobalLeakingObject.leakedFragmentView4")
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[4])).isEqualTo("GlobalLeakingObject.leakedFragmentView5")
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
 
     val infoEvents =
       LeakCanaryModel.getLeakCanaryAnalysisInfo(
@@ -546,7 +752,7 @@ class LeakCanaryTaskHandlerTest : WithFakeTimer {
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[2])).isEqualTo("GlobalLeakingObject.leakedViewModel3")
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[3])).isEqualTo("GlobalLeakingObject.leakedViewModel4")
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[4])).isEqualTo("GlobalLeakingObject.leakedViewModel5")
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
 
     val infoEvents =
       LeakCanaryModel.getLeakCanaryAnalysisInfo(
@@ -586,7 +792,7 @@ class LeakCanaryTaskHandlerTest : WithFakeTimer {
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[2])).isEqualTo("GlobalLeakingObject.leakedService3")
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[3])).isEqualTo("GlobalLeakingObject.leakedService4")
     assertThat(LeakCanaryModel.getLeakClassName(stage.leaks.value[4])).isEqualTo("GlobalLeakingObject.leakedService5")
-    stage.stopListening()
+    stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
 
     val infoEvents =
       LeakCanaryModel.getLeakCanaryAnalysisInfo(

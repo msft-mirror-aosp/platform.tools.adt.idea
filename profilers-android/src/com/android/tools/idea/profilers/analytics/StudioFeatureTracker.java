@@ -52,6 +52,8 @@ import com.android.tools.profilers.sessions.SessionArtifact;
 import com.android.tools.profilers.sessions.SessionItem;
 import com.android.tools.profilers.sessions.SessionsManager;
 import com.android.tools.profilers.tasks.ProfilerTaskType;
+import com.android.tools.profilers.tasks.analytics.LeakCanaryPreStartCheckResult;
+import com.android.tools.profilers.tasks.analytics.LeakCanaryWarningCode;
 import com.android.tools.profilers.tasks.analytics.TaskAttachmentPoint;
 import com.android.tools.profilers.tasks.analytics.TaskDataOrigin;
 import com.android.tools.profilers.tasks.analytics.TaskFinishedState;
@@ -860,6 +862,46 @@ public final class StudioFeatureTracker implements FeatureTracker {
     LeakCanaryTaskMetadata.Builder builder = LeakCanaryTaskMetadata.newBuilder()
       .setAutoInjectPopupShown(true);
     newTracker(AndroidProfilerEvent.Type.LEAKCANARY_EVENT).setLeakCanaryMetadata(builder.build()).track();
+  }
+
+  @Override
+  public void trackLeakCanaryWarning(com.android.tools.profilers.tasks.analytics.@NotNull TaskMetadata taskMetadata,
+                                     @NotNull LeakCanaryWarningCode warningCode) {
+    newTracker(AndroidProfilerEvent.Type.LEAKCANARY_EVENT).setLeakCanaryMetadata(buildLeakCanaryWarningMetadata(taskMetadata, warningCode))
+      .track();
+  }
+
+  @Override
+  public void trackLeakCanaryPreStartCheck(@NotNull LeakCanaryPreStartCheckResult checkResult) {
+    newTracker(AndroidProfilerEvent.Type.LEAKCANARY_EVENT).setLeakCanaryMetadata(buildLeakCanaryPreStartCheckMetadata(checkResult)).track();
+  }
+
+  @Override
+  public void trackLeakCanaryManualTrace(com.android.tools.profilers.tasks.analytics.@NotNull TaskMetadata taskMetadata) {
+    newTracker(AndroidProfilerEvent.Type.LEAKCANARY_EVENT).setLeakCanaryMetadata(buildLeakCanaryManualTraceMetadata(taskMetadata)).track();
+  }
+
+  LeakCanaryTaskMetadata buildLeakCanaryWarningMetadata(com.android.tools.profilers.tasks.analytics.@NotNull TaskMetadata taskMetadata,
+                                                        @NotNull LeakCanaryWarningCode warningCode) {
+    return LeakCanaryTaskMetadata.newBuilder()
+      .setTaskId(taskMetadata.getTaskId())
+      .setWarning(TaskMetadataMappersKt.toStatsProto(warningCode))
+      .build();
+  }
+
+  LeakCanaryTaskMetadata buildLeakCanaryPreStartCheckMetadata(@NotNull LeakCanaryPreStartCheckResult checkResult) {
+    // No task id: the check runs before a task exists.
+    return LeakCanaryTaskMetadata.newBuilder()
+      .setPreStartCheck(TaskMetadataMappersKt.toStatsProto(checkResult))
+      .build();
+  }
+
+  LeakCanaryTaskMetadata buildLeakCanaryManualTraceMetadata(
+    com.android.tools.profilers.tasks.analytics.@NotNull TaskMetadata taskMetadata) {
+    return LeakCanaryTaskMetadata.newBuilder()
+      .setTaskId(taskMetadata.getTaskId())
+      .setManualTraceReceived(true)
+      .build();
   }
 
   TaskFailedMetadata.TaskProcessingFailedMetadata buildStatsTaskProcessingFailedMetadata(TaskProcessingFailedMetadata metadata) {

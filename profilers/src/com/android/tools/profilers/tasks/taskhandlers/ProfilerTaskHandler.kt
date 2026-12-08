@@ -53,20 +53,7 @@ abstract class ProfilerTaskHandler(private val sessionsManager: SessionsManager)
    */
   open fun enter(args: TaskArgs): Boolean {
     myTaskTracker = TaskTracker.createTaskTracker(sessionsManager.studioProfilers)
-
-    val isLegacyAllocations = args is LegacyJavaKotlinAllocationsTaskArgs
-    val isLiveTaskInEditor =
-      ProfilerInEditorUtils.isLiveTaskInEditorEnabled(
-        sessionsManager.studioProfilers.ideServices.featureConfig,
-        sessionsManager.currentTaskType,
-        isLegacyAllocations,
-      )
-    // If entering a new live task in the editor, anticipate the tab that is about to be opened unless one already exists.
-    val profilerTabsCount =
-      sessionsManager.studioProfilers.ideServices.profilerTabsCount +
-        if (isLiveTaskInEditor && !sessionsManager.studioProfilers.ideServices.hasLiveProfilerTab) 1 else 0
-
-    myTaskTracker.trackTaskEntered(profilerTabsCount)
+    myTaskTracker.trackTaskEntered(computeProfilerTabsCount(args))
 
     if (sessionsManager.isSessionAlive) {
       startTask(args)
@@ -75,6 +62,20 @@ abstract class ProfilerTaskHandler(private val sessionsManager: SessionsManager)
     }
 
     return true
+  }
+
+  /** Returns the number of profiler tabs to send with the task entered telemetry. */
+  protected fun computeProfilerTabsCount(args: TaskArgs): Int {
+    val isLegacyAllocations = args is LegacyJavaKotlinAllocationsTaskArgs
+    val isLiveTaskInEditor =
+      ProfilerInEditorUtils.isLiveTaskInEditorEnabled(
+        sessionsManager.studioProfilers.ideServices.featureConfig,
+        sessionsManager.currentTaskType,
+        isLegacyAllocations,
+      )
+    // If entering a new live task in the editor, anticipate the tab that is about to be opened unless one already exists.
+    return sessionsManager.studioProfilers.ideServices.profilerTabsCount +
+      if (isLiveTaskInEditor && !sessionsManager.studioProfilers.ideServices.hasLiveProfilerTab) 1 else 0
   }
 
   /**
