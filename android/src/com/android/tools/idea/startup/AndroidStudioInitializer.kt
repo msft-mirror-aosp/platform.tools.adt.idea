@@ -27,12 +27,15 @@ import com.android.tools.idea.sdk.IdeSdks
 import com.android.tools.idea.stats.AndroidStudioUsageTracker
 import com.intellij.concurrency.JobScheduler
 import com.intellij.ide.ApplicationInitializedListener
+import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.invokeLater
 import com.intellij.openapi.diagnostic.thisLogger
+import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.updateSettings.impl.pluginsAdvertisement.PluginSuggestionProvider
 import com.intellij.util.application
+import com.intellij.workspaceModel.ide.OptionalExclusionContributor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.jetbrains.android.sdk.AndroidSdkUtils
@@ -73,6 +76,11 @@ class AndroidStudioInitializer(private val coroutineScope: CoroutineScope) : App
     setupAndroidSdkForTests()
     // these clutter the UX by suggesting paid JetBrains' products to users. As an example see b/409203679
     removePluginSuggestionProviderExtension()
+    // CidrOptionalExclusionContributor (from cidr-base) unconditionally intercepts MarkExcludeRootAction
+    // for all projects, but Android Studio does not use OCRootsSynchronizer / CidrWorkspace and leaves
+    // cidr.workspace.sync.explicit.roots.each.reload=true, turning Mark Directory As -> Excluded into a
+    // no-op (b/590985080).
+    removeCidrOptionalExclusionContributorExtension()
   }
 
   /** Sets up collection of Android Studio specific analytics. */
@@ -100,5 +108,22 @@ class AndroidStudioInitializer(private val coroutineScope: CoroutineScope) : App
   private fun removePluginSuggestionProviderExtension() {
     val ep = application.extensionArea.getExtensionPoint<PluginSuggestionProvider>("com.intellij.pluginSuggestionProvider")
     ep.unregisterExtensions({ _, _ -> false }, false)
+  }
+
+  private fun removeCidrOptionalExclusionContributorExtension() {
+    val cidrBaseLoaded = PluginManagerCore.isLoaded(PluginId.getId("com.intellij.cidr.base"))
+    val epName = "com.intellij.workspaceModel.optionalExclusionContributor"
+    val ep = application.extensionArea.getExtensionPointIfRegistered<OptionalExclusionContributor>(epName)
+    if (ep == null) {
+      if (cidrBaseLoaded) {
+        thisLogger().warn("Extension point $epName is not registered")
+      }
+      return
+    }
+    val contributorClass = "com.jetbrains.cidr.project.CidrOptionalExclusionContributor"
+    val removed = ep.unregisterExtensions({ className, _ -> className != contributorClass }, /* stopAfterFirstMatch= */ true)
+    if (!removed && cidrBaseLoaded) {
+      thisLogger().warn("$contributorClass was not found on $epName")
+    }
   }
 }

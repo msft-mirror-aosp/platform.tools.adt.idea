@@ -1,6 +1,6 @@
 load("@rules_java//java:defs.bzl", "java_binary")
 load("//tools/adt/idea/studio:studio.bzl", "studio_data")
-load("//tools/base/bazel:bazel.bzl", "iml_module")
+load("//tools/base/bazel:bazel.bzl", "iml_module", "iml_test")
 load("//tools/base/bazel:jvm_import.bzl", "jvm_import")
 load("//tools/base/bazel:kotlin.bzl", "kotlin_library")
 load("//tools/base/bazel:maven.bzl", "maven_repository")
@@ -299,6 +299,8 @@ iml_module(
     test_friends = ["//tools/adt/idea/android:intellij.android.core"],
     test_jvm_flags = [
         "-Djdk.attach.allowAttachSelf=true",
+        # Run in the dedicated :AndroidStudioOptionalExclusionTest iml_test target with CIDR plugins.
+        "-Dtest_exclude_filter=com.android.tools.idea.startup.AndroidStudioOptionalExclusionTest",
     ],
     test_resources = ["testResources"],
     test_shard_count = 5,
@@ -328,6 +330,23 @@ iml_module(
         "@intellij//:com.intellij.properties",
         "@intellij//:com.intellij.platform.images",
         "@intellij//:intellij.java",
+    ],
+)
+
+# Runs AndroidStudioOptionalExclusionTest with the bundled CIDR plugins on the runtime classpath
+# without adding CIDR plugins to intellij.android.core.tests (which is depended on by many
+# downstream test modules such as intellij.android.core.run).
+iml_test(
+    name = "AndroidStudioOptionalExclusionTest",
+    jvm_flags = [
+        "-Djdk.attach.allowAttachSelf=true",
+    ],
+    module = ":intellij.android.core.tests",
+    tags = ["block-network"],
+    test_class = "com.android.tools.idea.startup.AndroidStudioOptionalExclusionTestSuite",
+    runtime_deps = [
+        "@intellij//:com.intellij.cidr.base",
+        "@intellij//:com.intellij.cidr.debugger",
     ],
 )
 
