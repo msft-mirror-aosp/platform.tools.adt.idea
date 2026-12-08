@@ -16,14 +16,78 @@
 package com.android.tools.adtui.compose
 
 import androidx.compose.runtime.Composable
+import java.util.concurrent.atomic.AtomicLong
 import javax.swing.JComponent
 import org.jetbrains.jewel.bridge.JewelComposeNoThemePanel
 import org.jetbrains.jewel.foundation.ExperimentalJewelApi
 import org.jetbrains.jewel.foundation.enableNewSwingCompositing
 
+/**
+ * Creates a Swing component that shows [content] in the Studio theme.
+ *
+ * Every panel gets an instance ID, readable through [composePanelInstanceId], that says which panel it is: [panelId] followed by a number
+ * that no other panel gets in this Studio process, as in `avd.AddDeviceWizard#3`. While the panel is in a window, its Recomposer is in
+ * [ComposePanelRecomposers] under that ID.
+ *
+ * @param panelId a name for what this panel shows, such as `avd.AddDeviceWizard`. It should be the same on every run and different for
+ *   every panel a feature has. When null, the panel is named after the class that creates it, so several panels created by one class share
+ *   a name.
+ */
 @Suppress("FunctionName", "UnstableApiUsage")
 @OptIn(ExperimentalJewelApi::class)
-fun StudioComposePanel(content: @Composable () -> Unit): JComponent {
+fun StudioComposePanel(panelId: String? = null, content: @Composable () -> Unit): JComponent {
   enableNewSwingCompositing()
-  return JewelComposeNoThemePanel(focusOnClickInside = true) { StudioTheme(content) }
+  val instanceId = "${panelId ?: callerClassName()}#${panelCounter.incrementAndGet()}"
+  val panel = JewelComposeNoThemePanel(focusOnClickInside = true) { StudioTheme(content) }
+  panel.putClientProperty(INSTANCE_ID_KEY, instanceId)
+  ComposePanelRecomposers.track(panel, instanceId)
+  return panel
 }
+
+/** The instance ID of a panel created by [StudioComposePanel], such as `avd.AddDeviceWizard#3`, or null for any other component. */
+val JComponent.composePanelInstanceId: String?
+  get() = getClientProperty(INSTANCE_ID_KEY) as? String
+
+private const val INSTANCE_ID_KEY = "com.android.tools.adtui.compose.panelInstanceId"
+
+/** Counts panels across the whole process. It restarts with Studio, so instance IDs are unique within one session only. */
+private val panelCounter = AtomicLong()
+
+/**
+ * Packages whose classes can be on the call stack between a feature and [StudioComposePanel] without being the feature: shared helpers in
+ * this module such as [ComposeWizard], the UI frameworks, and the language runtimes.
+ */
+private val PLUMBING_PACKAGES =
+  listOf(
+    "com.android.tools.adtui.compose.",
+    "androidx.compose.",
+    "org.jetbrains.jewel.",
+    "org.jetbrains.skiko.",
+    "com.intellij.",
+    "kotlin.",
+    "kotlinx.",
+    "java.",
+    "javax.",
+    "jdk.",
+    "sun.",
+  )
+
+/**
+ * The name, without the package, of the nearest class on the call stack that is outside [PLUMBING_PACKAGES].
+ *
+ * A nested or anonymous class keeps the `$` part of its name, as in `MyDialog$Buttons` or `MyDialog$1`. That part tells such classes apart,
+ * and it is the same on every run.
+ */
+private fun callerClassName(): String {
+  val className =
+    StackWalker.getInstance().walk { frames ->
+      frames.map { it.className }.filter { name -> PLUMBING_PACKAGES.none { name.startsWith(it) } }.findFirst().orElse("")
+    }
+  return shortClassName(className).ifEmpty { "unknown" }
+}
+
+/**
+ * [className] without its package, and without the suffix that the JVM gives a lambda class, as in `MyDialog$$Lambda/0x00000000a708d9b8`.
+ * The suffix doesn't say which lambda it is, and its address is different on every run.
+ */
+internal fun shortClassName(className: String): String = className.substringBefore("\$\$Lambda").substringAfterLast('.')
