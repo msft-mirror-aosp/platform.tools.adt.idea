@@ -21,13 +21,18 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.project.DumbAwareAction
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.updateSettings.impl.PlatformUpdates
 import com.intellij.openapi.updateSettings.impl.UpdateChain
 import com.intellij.openapi.updateSettings.impl.UpdateCheckerService
 import com.intellij.openapi.updateSettings.impl.UpdateSettings
 import com.intellij.openapi.updateSettings.impl.parseUpdateData
 import com.intellij.openapi.util.BuildNumber
+import com.intellij.ui.dsl.builder.bind
+import com.intellij.ui.dsl.builder.panel
 
 /**
  * Internal test action that triggers an Android Studio update check returning a fake available platform update. IntelliJ has their own
@@ -44,16 +49,22 @@ internal class TriggerFakeUpdateCheckAction : DumbAwareAction() {
   }
 
   override fun actionPerformed(e: AnActionEvent) {
-    val settingsCopy = UpdateSettings()
-    settingsCopy.state.copyFrom(UpdateSettings.getInstance().state)
-    settingsCopy.isCheckNeeded = true
-    AndroidStudioUpdateCheckerService.getInstance()
-      ?.updateAndShowResult(
-        project = e.project,
-        customSettings = settingsCopy,
-        getPlatformUpdates = { settings, _ -> createFakePlatformUpdates(settings = settings) },
-        saveLastCheckedInfo = false,
-      )
+    val service = AndroidStudioUpdateCheckerService.getInstance() ?: return
+    val dialog = FakeUpdateCheckDialog(e.project)
+    if (!dialog.showAndGet()) return
+
+    val getFakeUpdates: (UpdateSettings, ProgressIndicator?) -> PlatformUpdates = { settings, _ ->
+      createFakePlatformUpdates(settings = settings)
+    }
+    when (dialog.selectedCheckType) {
+      CheckType.SCHEDULED -> service.triggerScheduledCheck(getPlatformUpdates = getFakeUpdates)
+      CheckType.MANUAL ->
+        service.updateAndShowResult(
+          project = e.project,
+          getPlatformUpdates = getFakeUpdates,
+          saveLastCheckedInfo = false,
+        )
+    }
   }
 
   private fun createFakePlatformUpdates(
@@ -88,5 +99,32 @@ internal class TriggerFakeUpdateCheckAction : DumbAwareAction() {
     val build = channel.builds.single()
     val patches = UpdateChain(listOf(currentBuild, build.number), "74")
     return PlatformUpdates.Loaded(newBuild = build, updatedChannel = channel, patches = patches)
+  }
+}
+
+private enum class CheckType {
+  SCHEDULED,
+  MANUAL,
+}
+
+private class FakeUpdateCheckDialog(project: Project?) : DialogWrapper(project) {
+  var selectedCheckType = CheckType.SCHEDULED
+
+  init {
+    title = "Trigger Fake Update Check"
+    setOKButtonText("Run")
+    init()
+  }
+
+  override fun createCenterPanel() = panel {
+    buttonsGroup("Choose an update check type:") {
+        row {
+          radioButton("Fake scheduled check", CheckType.SCHEDULED).comment("Simulates an automatic background update check.")
+        }
+        row {
+          radioButton("Fake manual check", CheckType.MANUAL).comment("Simulates clicking the Check for Updates button in Settings.")
+        }
+      }
+      .bind(::selectedCheckType)
   }
 }

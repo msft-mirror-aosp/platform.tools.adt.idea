@@ -47,7 +47,7 @@ class UpdateAndroidStudioActionTest {
   @Test
   fun update_invisibleWhenFlagDisabled() {
     StudioFlags.AUTOMATED_UPDATES_FLOW.overrideForTest(false, projectRule.disposable)
-    val action = UpdateAndroidStudioAction()
+    val action = UpdateAndroidStudioAction(isUpdateAvailable = { true })
     val event = TestActionEvent.createTestEvent()
     action.update(event)
 
@@ -55,9 +55,19 @@ class UpdateAndroidStudioActionTest {
   }
 
   @Test
-  fun update_visibleWhenFlagEnabled() {
+  fun update_invisibleWhenFlagEnabledAndNoUpdateAvailable() {
     StudioFlags.AUTOMATED_UPDATES_FLOW.overrideForTest(true, projectRule.disposable)
-    val action = UpdateAndroidStudioAction()
+    val action = UpdateAndroidStudioAction(isUpdateAvailable = { false })
+    val event = TestActionEvent.createTestEvent()
+    action.update(event)
+
+    assertThat(event.presentation.isEnabledAndVisible).isFalse()
+  }
+
+  @Test
+  fun update_visibleWhenFlagEnabledAndUpdateAvailable() {
+    StudioFlags.AUTOMATED_UPDATES_FLOW.overrideForTest(true, projectRule.disposable)
+    val action = UpdateAndroidStudioAction(isUpdateAvailable = { true })
     val event = TestActionEvent.createTestEvent()
     action.update(event)
 
@@ -69,7 +79,7 @@ class UpdateAndroidStudioActionTest {
   fun customComponent_createsPillButtonAndOpensDialogOnClick() {
     StudioFlags.AUTOMATED_UPDATES_FLOW.overrideForTest(true, projectRule.disposable)
     var dialogOpenedCount = 0
-    val action = UpdateAndroidStudioAction { _: Project? -> dialogOpenedCount++ }
+    val action = UpdateAndroidStudioAction(showUpdateDialog = { _: Project? -> dialogOpenedCount++ }, isUpdateAvailable = { true })
     val event = TestActionEvent.createTestEvent()
     action.update(event)
 

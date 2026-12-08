@@ -36,15 +36,18 @@ import javax.swing.JComponent
 import javax.swing.JPanel
 import org.jetbrains.annotations.VisibleForTesting
 
-class UpdateAndroidStudioAction internal constructor(private val showUpdateDialog: (Project?) -> Unit) :
-  DumbAwareAction(), CustomComponentAction {
+class UpdateAndroidStudioAction
+internal constructor(
+  private val showUpdateDialog: (Project?) -> Unit = { project -> UpdateDialog(project).show() },
+  private val isUpdateAvailable: () -> Boolean = { AndroidStudioUpdateCheckerService.getInstance()?.isUpdateAvailable == true },
+) : DumbAwareAction(), CustomComponentAction {
 
-  constructor() : this({ project -> UpdateDialog(project).show() })
+  constructor() : this(showUpdateDialog = { project -> UpdateDialog(project).show() })
 
   override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
   override fun update(e: AnActionEvent) {
-    e.presentation.isEnabledAndVisible = StudioFlags.AUTOMATED_UPDATES_FLOW.get()
+    e.presentation.isEnabledAndVisible = StudioFlags.AUTOMATED_UPDATES_FLOW.get() && isUpdateAvailable()
   }
 
   override fun actionPerformed(e: AnActionEvent) {

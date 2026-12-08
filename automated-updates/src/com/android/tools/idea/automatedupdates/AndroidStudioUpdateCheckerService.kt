@@ -18,6 +18,7 @@
 package com.android.tools.idea.automatedupdates
 
 import com.android.tools.idea.flags.StudioFlags
+import com.intellij.ide.ActivityTracker
 import com.intellij.ide.IdeBundle
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationInfo
@@ -43,6 +44,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit.DAYS
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.TimeUnit.MINUTES
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
 /**
@@ -69,6 +71,10 @@ internal constructor(
   private var scheduledCheck: ScheduledFuture<*>? = null
   private var isDisposed = false
   private var isDialogShowing = false
+  private val _isUpdateAvailable = AtomicBoolean(false)
+
+  val isUpdateAvailable: Boolean
+    get() = _isUpdateAvailable.get()
 
   override fun queueNextCheck() {
     if (!StudioFlags.AUTOMATED_UPDATES_FLOW.get()) {
@@ -124,7 +130,10 @@ internal constructor(
     LOG.info("Next update check scheduled for ${MILLISECONDS.toMinutes(delay)} minutes")
   }
 
-  /** Runs a user-initiated update check (for example, from Settings > Updates) and opens [UpdateDialog] if an update is found. */
+  /**
+   * Runs a user-initiated update check (for example, from Settings > Updates), marks an update as available (showing the toolbar button),
+   * and opens [UpdateDialog] if an update is found.
+   */
   @RequiresEdt
   fun updateAndShowResult(project: Project?, customSettings: UpdateSettings? = null) {
     updateAndShowResult(project, customSettings, getPlatformUpdates)
@@ -156,15 +165,37 @@ internal constructor(
         }
       )
     val app = ApplicationManager.getApplication()
-    if (updateFound && !app.isDisposed && project?.isDisposed != true) {
-      showUpdateDialog(project)
+    if (updateFound && !app.isDisposed) {
+      markUpdateAvailable()
+      if (project?.isDisposed != true) {
+        showUpdateDialog(project)
+      }
     } else {
       // TODO(b/579027849): show no-updates or error UI for user-initiated checks
     }
   }
 
+  /** For use with [TriggerFakeUpdateCheckAction]. Runs a one-off background check with injected updates without rescheduling. */
+  @Synchronized
+  internal fun triggerScheduledCheck(getPlatformUpdates: (UpdateSettings, ProgressIndicator?) -> PlatformUpdates) {
+    if (isDisposed) return
+    scheduledExecutor.execute {
+      checkUpdates(
+        getPlatformUpdates = getPlatformUpdates,
+        saveLastCheckedInfo = false,
+        ignoreCheckNeededSetting = true,
+        reschedule = false,
+      )
+    }
+  }
+
   /** Triggers an update check and queues the next periodic check */
-  private fun checkUpdates() {
+  private fun checkUpdates(
+    getPlatformUpdates: (UpdateSettings, ProgressIndicator?) -> PlatformUpdates = this.getPlatformUpdates,
+    saveLastCheckedInfo: Boolean = true,
+    ignoreCheckNeededSetting: Boolean = false,
+    reschedule: Boolean = true,
+  ) {
     val settings = UpdateSettings.getInstance()
     val app = ApplicationManager.getApplication()
     try {
@@ -173,18 +204,26 @@ internal constructor(
         {
           // Make a copy here because the ignored build numbers can be edited from settings on EDT. This is inside the invokeAndWait because
           // checkUpdates happens in the background
-          if (!app.isDisposed && settings.isCheckNeeded) {
-            settingsSnapshot = UpdateSettings().apply { state.copyFrom(settings.state) }
+          if (!app.isDisposed && (ignoreCheckNeededSetting || settings.isCheckNeeded)) {
+            settingsSnapshot =
+              UpdateSettings().apply {
+                state.copyFrom(settings.state)
+                isCheckNeeded = true
+              }
           }
         },
         ModalityState.any(),
       )
       val snapshot = settingsSnapshot ?: return
-      if (fetchPlatformUpdates(snapshot) != null) {
+      val updateFound =
+        fetchPlatformUpdates(snapshot, getPlatformUpdates = getPlatformUpdates, saveLastCheckedInfo = saveLastCheckedInfo) != null
+      if (updateFound && !app.isDisposed) {
+        // Re-check settings.isCheckNeeded on the EDT to avoid a cross-thread data race, since it is mutated from Settings on the EDT and
+        // automatic checks could have been disabled while the fetch was in flight.
         app.invokeLater(
           {
-            if (settings.isCheckNeeded) {
-              showUpdateDialog(project = null)
+            if (ignoreCheckNeededSetting || settings.isCheckNeeded) {
+              markUpdateAvailable()
             }
           },
           app.disposed,
@@ -192,9 +231,23 @@ internal constructor(
       }
     } finally {
       // TODO(b/579027849): check plugins
-      if (!app.isDisposed && settings.isCheckNeeded) {
-        queueNextCheck()
+      if (reschedule && !app.isDisposed) {
+        // EDT check for same reason as above
+        app.invokeLater(
+          {
+            if (settings.isCheckNeeded) {
+              queueNextCheck()
+            }
+          },
+          app.disposed,
+        )
       }
+    }
+  }
+
+  private fun markUpdateAvailable() {
+    if (_isUpdateAvailable.compareAndSet(false, true)) {
+      ActivityTracker.getInstance().inc()
     }
   }
 

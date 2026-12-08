@@ -21,6 +21,7 @@ import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.testing.disposable
 import com.android.tools.idea.testing.flags.overrideForTest
 import com.google.common.truth.Truth.assertThat
+import com.intellij.ide.ActivityTracker
 import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.project.Project
@@ -95,7 +96,7 @@ class AndroidStudioUpdateCheckerServiceTest {
   }
 
   @Test
-  fun scheduledCheck_whenCheckDisabledInFlight_doesNotShowDialogOrReschedule() {
+  fun scheduledCheck_whenCheckDisabledInFlight_doesNotMarkUpdateAvailableOrReschedule() {
     val settings = UpdateSettings.getInstance()
     settings.isCheckNeeded = true
     settings.state.lastTimeChecked = 0L
@@ -129,7 +130,84 @@ class AndroidStudioUpdateCheckerServiceTest {
 
     assertThat(scheduler.scheduledTasks).hasSize(1)
     assertThat(scheduler.scheduledTasks.single().getDelay(TimeUnit.MILLISECONDS)).isEqualTo(0L)
+    assertThat(service.isUpdateAvailable).isFalse()
     assertThat(dialogCount.get()).isEqualTo(0)
+  }
+
+  @Test
+  fun scheduledCheck_whenUpdateFound_marksUpdateAvailableWithoutShowingDialog() {
+    val settings = UpdateSettings.getInstance()
+    settings.isCheckNeeded = true
+    settings.state.lastTimeChecked = 0L
+
+    val scheduler = RecordingScheduledExecutorService(backgroundExecutor)
+    val dialogCount = AtomicInteger(0)
+    val service =
+      createService(
+        scheduledExecutor = scheduler,
+        getPlatformUpdates = { _, _ -> createFakeLoadedUpdate() },
+        showDialog = { dialogCount.incrementAndGet() },
+      )
+    assertThat(service.isUpdateAvailable).isFalse()
+
+    val initialActivityCount = ActivityTracker.getInstance().count
+    service.scheduleFirstCheck(settings)
+    backgroundExecutor.submit {}.get(5, TimeUnit.SECONDS)
+    runInEdtAndWait { PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue() }
+
+    assertThat(service.isUpdateAvailable).isTrue()
+    assertThat(ActivityTracker.getInstance().count).isGreaterThan(initialActivityCount)
+    assertThat(dialogCount.get()).isEqualTo(0)
+    assertThat(scheduler.scheduledTasks).hasSize(2)
+    assertThat(scheduler.scheduledTasks[0].getDelay(TimeUnit.MILLISECONDS)).isEqualTo(0L)
+    assertThat(scheduler.scheduledTasks[1].getDelay(TimeUnit.MILLISECONDS)).isGreaterThan(0L)
+  }
+
+  @Test
+  fun scheduledCheck_whenNoUpdateFound_doesNotMarkUpdateAvailableOrShowDialog() {
+    val settings = UpdateSettings.getInstance()
+    settings.isCheckNeeded = true
+    settings.state.lastTimeChecked = 0L
+
+    val scheduler = RecordingScheduledExecutorService(backgroundExecutor)
+    val dialogCount = AtomicInteger(0)
+    val service =
+      createService(
+        scheduledExecutor = scheduler,
+        getPlatformUpdates = { _, _ -> PlatformUpdates.Empty },
+        showDialog = { dialogCount.incrementAndGet() },
+      )
+
+    service.scheduleFirstCheck(settings)
+    backgroundExecutor.submit {}.get(5, TimeUnit.SECONDS)
+    runInEdtAndWait { PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue() }
+
+    assertThat(service.isUpdateAvailable).isFalse()
+    assertThat(dialogCount.get()).isEqualTo(0)
+    assertThat(scheduler.scheduledTasks).hasSize(2)
+  }
+
+  @Test
+  fun triggerScheduledCheck_marksUpdateAvailableWithoutShowingDialogSavingOrRescheduling() {
+    val settings = UpdateSettings.getInstance()
+    settings.isCheckNeeded = false
+    settings.state.lastTimeChecked = 0L
+
+    val scheduler = RecordingScheduledExecutorService(backgroundExecutor)
+    val dialogCount = AtomicInteger(0)
+    val service = createService(scheduledExecutor = scheduler, showDialog = { dialogCount.incrementAndGet() })
+
+    val initialActivityCount = ActivityTracker.getInstance().count
+    service.triggerScheduledCheck(getPlatformUpdates = { _, _ -> createFakeLoadedUpdate() })
+    backgroundExecutor.submit {}.get(5, TimeUnit.SECONDS)
+    runInEdtAndWait { PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue() }
+
+    assertThat(service.isUpdateAvailable).isTrue()
+    assertThat(ActivityTracker.getInstance().count).isGreaterThan(initialActivityCount)
+    assertThat(dialogCount.get()).isEqualTo(0)
+    assertThat(settings.lastTimeChecked).isEqualTo(0L)
+    assertThat(settings.isCheckNeeded).isFalse()
+    assertThat(scheduler.scheduledTasks).isEmpty()
   }
 
   @Test
@@ -159,6 +237,7 @@ class AndroidStudioUpdateCheckerServiceTest {
     service.queueNextCheck()
     assertThat(scheduler.scheduledTasks).hasSize(1)
     scheduler.scheduledTasks.single().run()
+    runInEdtAndWait { PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue() }
 
     assertThat(fetchCount.get()).isEqualTo(0)
     assertThat(settings.lastTimeChecked).isEqualTo(0L)
@@ -184,6 +263,7 @@ class AndroidStudioUpdateCheckerServiceTest {
     runInEdtAndWait { service.updateAndShowResult(projectRule.project, settings) }
 
     assertThat(settings.lastTimeChecked).isEqualTo(0L)
+    assertThat(service.isUpdateAvailable).isFalse()
     assertThat(dialogCount.get()).isEqualTo(0)
   }
 
@@ -204,6 +284,24 @@ class AndroidStudioUpdateCheckerServiceTest {
     runInEdtAndWait { service.updateAndShowResult(projectRule.project, settings) }
 
     assertThat(settings.lastTimeChecked).isEqualTo(0L)
+    assertThat(service.isUpdateAvailable).isFalse()
+  }
+
+  @Test
+  fun updateAndShowResult_whenNoUpdateFound_doesNotMarkUpdateAvailableOrShowDialog() {
+    val settings = UpdateSettings.getInstance()
+    settings.isCheckNeeded = true
+    val dialogCount = AtomicInteger(0)
+    val service =
+      createService(
+        getPlatformUpdates = { _, _ -> PlatformUpdates.Empty },
+        showDialog = { dialogCount.incrementAndGet() },
+      )
+
+    runInEdtAndWait { service.updateAndShowResult(projectRule.project, settings) }
+
+    assertThat(service.isUpdateAvailable).isFalse()
+    assertThat(dialogCount.get()).isEqualTo(0)
   }
 
   @Test
@@ -234,45 +332,6 @@ class AndroidStudioUpdateCheckerServiceTest {
   }
 
   @Test
-  fun scheduledCheck_whileDialogAlreadyShowing_skipsDuplicateDialog() {
-    val settings = UpdateSettings.getInstance()
-    settings.isCheckNeeded = true
-    settings.state.lastTimeChecked = 0L
-
-    val scheduler = RecordingScheduledExecutorService(backgroundExecutor)
-    val fetchCount = AtomicInteger(0)
-    val dialogCount = AtomicInteger(0)
-    lateinit var service: AndroidStudioUpdateCheckerService
-
-    service =
-      createService(
-        scheduledExecutor = scheduler,
-        getPlatformUpdates = { _, _ ->
-          fetchCount.incrementAndGet()
-          createFakeLoadedUpdate()
-        },
-        showDialog = {
-          if (dialogCount.incrementAndGet() == 1) {
-            // Simulate a periodic check completing and dispatching onto EDT while the dialog is open.
-            settings.state.lastTimeChecked = 0L
-            service.scheduleFirstCheck(settings)
-            val checkDone = backgroundExecutor.submit {}
-            PlatformTestUtil.waitWithEventsDispatching("Waiting for scheduled check", { checkDone.isDone }, 5)
-            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
-          }
-        },
-      )
-
-    runInEdtAndWait { service.updateAndShowResult(projectRule.project, settings) }
-
-    assertThat(fetchCount.get()).isEqualTo(2)
-    assertThat(dialogCount.get()).isEqualTo(1)
-    assertThat(scheduler.scheduledTasks).hasSize(2)
-    assertThat(scheduler.scheduledTasks[0].getDelay(TimeUnit.MILLISECONDS)).isEqualTo(0L)
-    assertThat(scheduler.scheduledTasks[1].getDelay(TimeUnit.MILLISECONDS)).isGreaterThan(0L)
-  }
-
-  @Test
   fun updateAndShowResult_withDefaultSettingsAndAutoCheckDisabled_stillChecksAndShowsDialog() {
     val settings = UpdateSettings.getInstance()
     settings.isCheckNeeded = false
@@ -287,10 +346,14 @@ class AndroidStudioUpdateCheckerServiceTest {
         },
         showDialog = { dialogCount.incrementAndGet() },
       )
+    assertThat(service.isUpdateAvailable).isFalse()
 
+    val initialActivityCount = ActivityTracker.getInstance().count
     runInEdtAndWait { service.updateAndShowResult(projectRule.project) }
 
     assertThat(receivedCheckNeeded).isTrue()
+    assertThat(service.isUpdateAvailable).isTrue()
+    assertThat(ActivityTracker.getInstance().count).isGreaterThan(initialActivityCount)
     assertThat(dialogCount.get()).isEqualTo(1)
     assertThat(settings.isCheckNeeded).isFalse()
   }
