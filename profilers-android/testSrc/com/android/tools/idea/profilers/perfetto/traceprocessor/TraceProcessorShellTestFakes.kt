@@ -20,6 +20,9 @@ import com.android.tools.sherlock.common.system.server.Client
 import com.android.tools.sherlock.common.system.server.TraceCapture
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.util.Disposer
+import java.util.concurrent.TimeUnit
 
 /** Table-backed [QueryEngine.Result] for unit-testing SQL row mappers without spawning `trace_processor_shell`. */
 internal class TableQueryResult(
@@ -64,4 +67,15 @@ internal class FakeShellClient(
     closed = true
     onClose()
   }
+}
+
+/** Creates a [TraceProcessorShellService] and its backing [TraceProcessorShellSessionManager] registered with [parentDisposable]. */
+internal fun createTestShellService(
+  parentDisposable: Disposable,
+  clientStarter: (String) -> Client,
+): Pair<TraceProcessorShellService, TraceProcessorShellSessionManager> {
+  val manager = TraceProcessorShellSessionManager(clockNanos = { 1_000L }, clientStarter = clientStarter)
+  val service = TraceProcessorShellService(FakeTicker(10, TimeUnit.MILLISECONDS), manager)
+  Disposer.register(parentDisposable, service)
+  return service to manager
 }
