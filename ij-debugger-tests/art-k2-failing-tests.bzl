@@ -28,7 +28,7 @@ _tests = [
     "K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testFinallyBlock",  # b/590199136
     "K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testFunLiteral",  # b/578038532
     "K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testFunctionCallStoredToVariable",  # b/578038532
-    "K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testIdea362864",
+    "K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testIdea362864",  # IDEA-396940
     "K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testInitBlocks",  # b/495501447
     "K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testInsideCallChain",  # b/578038532
     "K2IdeK2CodeKotlinSteppingTestGenerated$Custom.testLambdaWithImplicitReturn",  # b/578038532
