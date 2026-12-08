@@ -21,10 +21,20 @@ import io.grpc.Status
 import io.grpc.StatusRuntimeException
 import io.grpc.protobuf.StatusProto
 import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.logging.Handler
 import java.util.logging.Level
 import java.util.logging.LogRecord
 import java.util.logging.Logger
+import javax.net.ssl.SSLHandshakeException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Test
@@ -94,9 +104,32 @@ class RunGrpcCatchingTest {
   }
 
   @Test
+  fun `runGrpcCatching when block throws network IOException should return NetworkFailure`() = runBlocking {
+    val ready = LoadingState.Ready("hello")
+    for (exception in
+      listOf(
+        UnknownHostException("host"),
+        SocketException("socket"),
+        SocketTimeoutException("timeout"),
+        SSLHandshakeException("tls"),
+      )) {
+      val result = runGrpcCatching(ready) { throw exception }
+      Truth.assertWithMessage(exception.javaClass.simpleName).that(result).isInstanceOf(LoadingState.NetworkFailure::class.java)
+    }
+  }
+
+  @Test
   fun `runGrpcCatching when block throws IOException should return UnknownFailure`() = runBlocking {
     val ready = LoadingState.Ready("hello")
     val result = runGrpcCatching(ready) { throw IOException() }
+    Truth.assertThat(result).isInstanceOf(LoadingState.UnknownFailure::class.java)
+  }
+
+  @Test
+  fun `runGrpcCatching when block throws a cancellation that is not its own should return UnknownFailure`() = runBlocking {
+    val ready = LoadingState.Ready("hello")
+    // As when what the block waits for was cancelled. The request itself goes on, so its caller is to be told that it failed.
+    val result = runGrpcCatching(ready) { throw CancellationException("The login was cancelled") }
     Truth.assertThat(result).isInstanceOf(LoadingState.UnknownFailure::class.java)
   }
 
@@ -111,6 +144,29 @@ class RunGrpcCatchingTest {
     Truth.assertThat(log.level).isEqualTo(Level.WARNING)
     Truth.assertThat(log.message).isEqualTo("callGrpcHelper - Got exception: null")
   }
+
+  @Test
+  fun `runGrpcCatching when its coroutine is cancelled should not report a failure`() =
+    runBlocking<Unit> {
+      // On the dispatcher runGrpcCatching runs its block on, and on another one.
+      for (dispatcher in listOf(Dispatchers.IO, Dispatchers.Default)) {
+        val started = CompletableDeferred<Unit>()
+        var result: LoadingState.Done<String>? = null
+        val call =
+          launch(dispatcher) {
+            result =
+              runGrpcCatching(LoadingState.Ready("hello")) {
+                started.complete(Unit)
+                awaitCancellation()
+              }
+          }
+        started.await()
+        call.cancelAndJoin()
+
+        Truth.assertWithMessage("result on $dispatcher").that(result).isNull()
+      }
+      Truth.assertThat(logs).isEmpty()
+    }
 
   private suspend fun callGrpcHelper(ready: LoadingState.Done<String>) = runGrpcCatching(ready) { throw RuntimeException() }
 }
