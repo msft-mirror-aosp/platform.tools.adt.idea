@@ -47,6 +47,25 @@ public abstract class ResourceRepositoryRClass extends AndroidRClassBase {
     @NotNull
     CacheableResourceRepository getResourceRepository();
     @NotNull AndroidLightField.FieldModifier getFieldModifier();
+
+    /**
+     * Optional additional {@link ModificationTracker} for data backing fields generated from this source
+     * (such as compiled {@code R.class} IDs), tracked independently from the resource repository's
+     * modification count.
+     */
+    @Nullable
+    default ModificationTracker getBackingClassModificationTracker() {
+      return null;
+    }
+
+    /**
+     * Returns the backing compiled R-class resources for this source, lazily refreshing them if needed,
+     * or {@code null} if this source does not use compiled backing IDs.
+     */
+    @Nullable
+    default RClassResources getBackingClassResources() {
+      return null;
+    }
   }
 
   public enum Transitivity {
