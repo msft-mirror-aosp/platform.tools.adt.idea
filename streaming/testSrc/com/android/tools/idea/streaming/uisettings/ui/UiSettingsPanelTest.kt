@@ -26,8 +26,13 @@ import com.android.tools.idea.streaming.uisettings.testutil.DANISH_LANGUAGE
 import com.android.tools.idea.streaming.uisettings.testutil.RUSSIAN_LANGUAGE
 import com.google.common.truth.Truth.assertThat
 import com.intellij.testFramework.DisposableRule
+import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RuleChain
+import com.intellij.testFramework.RunsInEdt
 import java.awt.Dimension
+import java.awt.event.FocusEvent
+import java.awt.event.InputEvent
+import java.awt.event.MouseEvent
 import javax.swing.JCheckBox
 import javax.swing.JComboBox
 import javax.swing.JLabel
@@ -38,11 +43,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestName
 
+@RunsInEdt
 class UiSettingsPanelTest {
   private val nameRule = TestName()
   private val disposableRule = DisposableRule()
 
-  @get:Rule val ruleChain = RuleChain(nameRule, disposableRule)
+  @get:Rule val ruleChain = RuleChain(nameRule, disposableRule, EdtRule())
 
   private lateinit var model: UiSettingsModel
   private lateinit var panel: UiSettingsPanel
@@ -206,6 +212,158 @@ class UiSettingsPanelTest {
 
     slider.value = 0
     waitForCondition(1.seconds) { lastCommand == "density=408" }
+  }
+
+  @Test
+  fun testSliderFlushWhenAdjusting() {
+    // Non-Wayland panels do not install the workaround and do not commit mid-drag when dragging outside the slider.
+    panel.size = Dimension(400, 300)
+    ui.layout()
+    val nonWaylandSlider = panel.getDescendant<JSlider> { it.name == FONT_SCALE_TITLE }
+    nonWaylandSlider.valueIsAdjusting = true
+    nonWaylandSlider.value = FontScale.entries.size - 1
+    nonWaylandSlider.dispatchEvent(
+      MouseEvent(nonWaylandSlider, MouseEvent.MOUSE_DRAGGED, 0L, InputEvent.BUTTON1_DOWN_MASK, nonWaylandSlider.width / 2, -2, 0, false)
+    )
+    assertThat(lastCommand).isEmpty()
+    nonWaylandSlider.valueIsAdjusting = false
+
+    val waylandModel = createModel()
+    val waylandPanel = UiSettingsPanel(waylandModel, deviceTypeFromTestName, isWaylandToolkit = true)
+    val waylandUi = FakeUi(waylandPanel, parentDisposable = disposableRule.disposable)
+    waylandPanel.size = Dimension(400, 300)
+    waylandUi.layout()
+    lastCommand = ""
+    val fontSlider = waylandPanel.getDescendant<JSlider> { it.name == FONT_SCALE_TITLE }
+    val densitySlider = waylandPanel.getDescendant<JSlider> { it.name == DENSITY_TITLE }
+    val densities = GoogleDensityRange.computeDensityRange(Dimension(1344, 2992), 480)
+
+    // Moving while button 1 is pressed does not flush; moving with button 1 released flushes and clears valueIsAdjusting.
+    fontSlider.valueIsAdjusting = true
+    fontSlider.value = FontScale.entries.size - 1
+    assertThat(lastCommand).isEmpty()
+    val pressedMove = MouseEvent(fontSlider, MouseEvent.MOUSE_MOVED, 0L, InputEvent.BUTTON1_DOWN_MASK, 0, 0, 0, false)
+    fontSlider.dispatchEvent(pressedMove)
+    assertThat(lastCommand).isEmpty()
+    assertThat(fontSlider.valueIsAdjusting).isTrue()
+    fontSlider.dispatchEvent(MouseEvent(fontSlider, MouseEvent.MOUSE_MOVED, 0L, 0, 0, 0, 0, false))
+    assertThat(lastCommand).isEqualTo("fontScale=200")
+    assertThat(fontSlider.valueIsAdjusting).isFalse()
+
+    // mouseEntered and mouseExited with button 1 released flush and clear valueIsAdjusting.
+    lastCommand = ""
+    fontSlider.valueIsAdjusting = true
+    fontSlider.value = 0
+    fontSlider.dispatchEvent(MouseEvent(fontSlider, MouseEvent.MOUSE_ENTERED, 0L, 0, 0, 0, 0, false))
+    assertThat(lastCommand).isEqualTo("fontScale=85")
+    assertThat(fontSlider.valueIsAdjusting).isFalse()
+
+    lastCommand = ""
+    fontSlider.valueIsAdjusting = true
+    fontSlider.value = FontScale.entries.size - 1
+    fontSlider.dispatchEvent(MouseEvent(fontSlider, MouseEvent.MOUSE_EXITED, 0L, 0, 0, 0, 0, false))
+    assertThat(lastCommand).isEqualTo("fontScale=200")
+    assertThat(fontSlider.valueIsAdjusting).isFalse()
+
+    // Dragging inside the slider does not commit yet; dragging or exiting outside while button 1 is down commits immediately.
+    lastCommand = ""
+    fontSlider.valueIsAdjusting = true
+    fontSlider.value = 0
+    fontSlider.dispatchEvent(
+      MouseEvent(
+        fontSlider,
+        MouseEvent.MOUSE_DRAGGED,
+        0L,
+        InputEvent.BUTTON1_DOWN_MASK,
+        fontSlider.width / 2,
+        fontSlider.height / 2,
+        0,
+        false,
+      )
+    )
+    assertThat(lastCommand).isEmpty()
+    fontSlider.dispatchEvent(
+      MouseEvent(fontSlider, MouseEvent.MOUSE_DRAGGED, 0L, InputEvent.BUTTON1_DOWN_MASK, fontSlider.width / 2, -2, 0, false)
+    )
+    assertThat(lastCommand).isEqualTo("fontScale=85")
+    assertThat(fontSlider.valueIsAdjusting).isTrue()
+    // Subsequent value changes while dragged outside commit through the change listener:
+    fontSlider.value = FontScale.entries.size - 1
+    assertThat(lastCommand).isEqualTo("fontScale=200")
+    // Dragging back inside clears dragOutside; mouseExited with button 1 down sets it again so subsequent value changes commit:
+    lastCommand = ""
+    fontSlider.dispatchEvent(
+      MouseEvent(
+        fontSlider,
+        MouseEvent.MOUSE_DRAGGED,
+        0L,
+        InputEvent.BUTTON1_DOWN_MASK,
+        fontSlider.width / 2,
+        fontSlider.height / 2,
+        0,
+        false,
+      )
+    )
+    fontSlider.value = 0
+    assertThat(lastCommand).isEmpty()
+    fontSlider.dispatchEvent(
+      MouseEvent(fontSlider, MouseEvent.MOUSE_EXITED, 0L, InputEvent.BUTTON1_DOWN_MASK, -2, fontSlider.height / 2, 0, false)
+    )
+    assertThat(lastCommand).isEqualTo("fontScale=85")
+    fontSlider.value = FontScale.entries.size - 1
+    assertThat(lastCommand).isEqualTo("fontScale=200")
+    assertThat(fontSlider.valueIsAdjusting).isTrue()
+    fontSlider.valueIsAdjusting = false
+
+    // Flushing after a dropped mouseReleased clears the UI's internal drag state (not just valueIsAdjusting).
+    fontSlider.value = 0
+    lastCommand = ""
+    val sliderPos = waylandUi.getPosition(fontSlider)
+    val centerY = sliderPos.y + fontSlider.height / 2
+    waylandUi.mouse.press(sliderPos.x + 2, centerY)
+    waylandUi.mouse.dragTo(sliderPos.x + fontSlider.width - 2, centerY)
+    assertThat(fontSlider.valueIsAdjusting).isTrue()
+    assertThat(fontSlider.value).isGreaterThan(0)
+    // Drop mouseReleased and flush via mouseMoved with no buttons down:
+    waylandUi.mouse.moveTo(sliderPos.x + fontSlider.width / 2, centerY)
+    assertThat(fontSlider.valueIsAdjusting).isFalse()
+    assertThat(lastCommand).isEqualTo("fontScale=${FontScale.scaleMap[fontSlider.value]}")
+    // Resetting the slider and sending another drag must not move it (proving the UI is no longer dragging):
+    fontSlider.value = 0
+    waylandUi.mouse.dragTo(sliderPos.x + fontSlider.width - 2, centerY)
+    assertThat(fontSlider.value).isEqualTo(0)
+    waylandUi.mouse.release()
+
+    // Temporary focus loss does not flush; permanent focus loss does.
+    lastCommand = ""
+    densitySlider.valueIsAdjusting = true
+    densitySlider.value = densities.lastIndex
+    densitySlider.focusListeners.forEach { it.focusLost(FocusEvent(densitySlider, FocusEvent.FOCUS_LOST, true)) }
+    assertThat(lastCommand).isEmpty()
+    assertThat(densitySlider.valueIsAdjusting).isTrue()
+    densitySlider.focusListeners.forEach { it.focusLost(FocusEvent(densitySlider, FocusEvent.FOCUS_LOST)) }
+    assertThat(lastCommand).isEqualTo("density=672")
+    assertThat(densitySlider.valueIsAdjusting).isFalse()
+
+    // Disabled slider fallback: BasicSliderUI ignores mouseReleased when disabled, so valueIsAdjusting must still be cleared.
+    lastCommand = ""
+    fontSlider.isEnabled = false
+    fontSlider.valueIsAdjusting = true
+    fontSlider.value = FontScale.entries.size - 1
+    fontSlider.mouseMotionListeners.forEach {
+      it.mouseMoved(MouseEvent(fontSlider, MouseEvent.MOUSE_MOVED, 0L, 0, 0, 0, 0, false))
+    }
+    assertThat(lastCommand).isEqualTo("fontScale=200")
+    assertThat(fontSlider.valueIsAdjusting).isFalse()
+    fontSlider.isEnabled = true
+
+    // Removing the panel (e.g. closing the popup) flushes any pending adjustment.
+    lastCommand = ""
+    fontSlider.valueIsAdjusting = true
+    fontSlider.value = 0
+    waylandPanel.parent.remove(waylandPanel)
+    assertThat(lastCommand).isEqualTo("fontScale=85")
+    assertThat(fontSlider.valueIsAdjusting).isFalse()
   }
 
   @Test
