@@ -73,7 +73,6 @@ org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGe
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$StepIntoOnly.testSyntheticMethodsSkip
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$StepOut.testStepOutConstructorWithValueClassParam
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$StepOver$Coroutines.testSequenceNested2
-org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$StepOver$Uncategorized.testKt15652
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$StepOver$Uncategorized.testStepOverConstructorWithValueClassParam
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinSteppingTestGenerated$StepOver$Uncategorized.testStopInNamelessFunInInlineCall
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IdeK2CodeKotlinVariablePrintingTestGenerated.testOptimisedVariablesInSuspendContexts
@@ -118,7 +117,6 @@ org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestG
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$StepIntoOnly.testSyntheticMethodsSkip
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$StepOut.testStepOutConstructorWithValueClassParam
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$StepOver$Coroutines.testSequenceNested2
-org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$StepOver$Uncategorized.testKt15652
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$StepOver$Uncategorized.testStepOverConstructorWithValueClassParam
 org.jetbrains.kotlin.idea.k2.debugger.test.cases.K2IndyLambdaKotlinSteppingTestGenerated$StepOver$Uncategorized.testStopInNamelessFunInInlineCall
 
