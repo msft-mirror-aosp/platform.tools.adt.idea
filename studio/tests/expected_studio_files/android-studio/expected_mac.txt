@@ -2066,7 +2066,6 @@ Android Studio Preview.app/Contents/plugins/android/lib/manifest-merger.jar
 Android Studio Preview.app/Contents/plugins/android/lib/memory-usage.jar
 Android Studio Preview.app/Contents/plugins/android/lib/native-osx-x86_64-1.24.0.jar
 Android Studio Preview.app/Contents/plugins/android/lib/network_inspector_java_proto.jar
-Android Studio Preview.app/Contents/plugins/android/lib/okio-jvm-3.17.0.jar
 Android Studio Preview.app/Contents/plugins/android/lib/opencensus-api-0.31.1.jar
 Android Studio Preview.app/Contents/plugins/android/lib/opencensus-contrib-http-util-0.31.1.jar
 Android Studio Preview.app/Contents/plugins/android/lib/org.eclipse.elk.alg.layered-0.3.0.jar

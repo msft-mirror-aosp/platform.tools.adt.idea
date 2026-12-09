@@ -2055,7 +2055,6 @@ android-studio/plugins/android/lib/manifest-merger.jar
 android-studio/plugins/android/lib/memory-usage.jar
 android-studio/plugins/android/lib/native-windows-x86_64-1.24.0.jar
 android-studio/plugins/android/lib/network_inspector_java_proto.jar
-android-studio/plugins/android/lib/okio-jvm-3.17.0.jar
 android-studio/plugins/android/lib/opencensus-api-0.31.1.jar
 android-studio/plugins/android/lib/opencensus-contrib-http-util-0.31.1.jar
 android-studio/plugins/android/lib/org.eclipse.elk.alg.layered-0.3.0.jar

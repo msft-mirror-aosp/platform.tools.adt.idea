@@ -547,6 +547,7 @@ studio_plugin(
         "@intellij//:intellij.libraries.kotlinc.analysis.api.platform.interface",
         "@intellij//:intellij.libraries.kotlinc.symbol.light.classes",
         "@intellij//:intellij.libraries.skiko",
+        "@intellij//:intellij.libraries.squareup.okio.jvm",
         "@intellij//:intellij.libraries.stream",
         "@intellij//:intellij.platform.buildView",
         "@intellij//:intellij.platform.compose",
