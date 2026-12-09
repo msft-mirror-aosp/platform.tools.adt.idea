@@ -56,6 +56,14 @@ class CppStandardConfigurationStep : ConfigurationStep {
     cppStandard = standard
   }
 
+  /** The C++ standards offered for [template]. Game Activity uses `std::make_unique`, so it needs C++14 or later. */
+  fun availableStandards(template: TemplateDefinition): List<CppStandardType> =
+    if (template.metadata.shortName == WizardConstants.TemplateNames.CPP_GAME_ACTIVITY) {
+      CppStandardType.entries - CppStandardType.`C++11`
+    } else {
+      CppStandardType.entries
+    }
+
   override fun appliesTo(template: TemplateDefinition): Boolean = template.metadata.arguments.any { it.id == WizardConstants.KEY_CPP_FLAGS }
 
   override fun arguments(): Map<String, String> = mapOf(WizardConstants.KEY_CPP_FLAGS to cppStandard.compilerFlag)
@@ -92,7 +100,7 @@ private fun TemplateEngineCppStandardStep(viewModel: ConfigureProjectViewModel, 
       )
       Dropdown(
         menuContent = {
-          CppStandardType.entries.forEach { standard ->
+          step.availableStandards(viewModel.effectiveTemplate).forEach { standard ->
             selectableItem(selected = standard == step.cppStandard, onClick = { step.updateCppStandard(standard) }) {
               Text(standard.name)
             }

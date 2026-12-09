@@ -379,6 +379,19 @@ class ConfigureProjectViewModelTest {
   }
 
   @Test
+  fun testCpp11NotOfferedForGameActivity() {
+    val cppStep = CppStandardConfigurationStep()
+    val nativeCpp = TemplateEngineTestUtils.createTestTemplateDefinition(name = "Native C++", shortName = "cpp-empty-activity")
+    val gameActivity = TemplateEngineTestUtils.createTestTemplateDefinition(name = "Game Activity (C++)", shortName = "cpp-game-activity")
+
+    assertThat(cppStep.availableStandards(nativeCpp)).containsExactlyElementsIn(CppStandardType.entries).inOrder()
+    // Game Activity uses std::make_unique, which needs C++14
+    assertThat(cppStep.availableStandards(gameActivity))
+      .containsExactly(CppStandardType.`Toolchain Default`, CppStandardType.`C++14`, CppStandardType.`C++17`)
+      .inOrder()
+  }
+
+  @Test
   fun testBuildConfigurationHelpTooltipDefault() {
     assertThat(viewModel.buildConfigurationHelpDescription)
       .isEqualTo(AndroidBundle.message("android.wizard.project.help.buildconfigurationlanguage.description"))

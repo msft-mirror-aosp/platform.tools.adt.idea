@@ -22,6 +22,7 @@ import java.awt.Dimension
 object WizardConstants {
   object TemplateNames {
     const val EMPTY_ACTIVITY = "empty-activity"
+    const val CPP_GAME_ACTIVITY = "cpp-game-activity"
   }
 
   /** Documentation of the C++ standards supported by the NDK, linked from the C++ configuration step. */
