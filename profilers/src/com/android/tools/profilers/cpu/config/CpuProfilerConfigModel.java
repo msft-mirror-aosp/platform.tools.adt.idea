@@ -15,7 +15,6 @@
  */
 package com.android.tools.profilers.cpu.config;
 
-import com.android.sdklib.AndroidVersion;
 import com.android.tools.adtui.model.AspectObserver;
 import com.android.tools.profiler.proto.Common;
 import com.android.tools.profilers.StudioProfilers;
@@ -23,24 +22,22 @@ import com.android.tools.profilers.cpu.CpuProfilerAspect;
 import com.android.tools.profilers.cpu.CpuProfilerStage;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * This class is responsible for managing the profiling configuration for the CPU profiler. It is shared between
  * {@link CpuProfilerStage} and CpuProfilingConfigurationsDialog.
  */
 public class CpuProfilerConfigModel {
-  private static final String LAST_SELECTED_CONFIGURATION_NAME = "last.selected.configuration.name";
-
   /**
-   * Represents the selected configuration or the configuration being used in the case of ongoing trace recording.
-   * While a trace recording in progress, it is not possible to change {@link #myProfilingConfiguration}, i.e it is achieved
-   * by disabling the dropdown in UI. Thus, in most cases the selected configuration is the same as
-   * the configuration used for the ongoing recording.
+   * The configuration to record with, or of the recording in progress. Callers must call
+   * {@link #setProfilingConfiguration(ProfilingConfiguration)} before {@link #getProfilingConfiguration()}.
    */
+  @Nullable
   private ProfilingConfiguration myProfilingConfiguration;
 
   /**
@@ -92,13 +89,12 @@ public class CpuProfilerConfigModel {
 
   @NotNull
   public ProfilingConfiguration getProfilingConfiguration() {
-    return myProfilingConfiguration;
+    return Objects.requireNonNull(myProfilingConfiguration, "The profiling configuration must be set before it is read.");
   }
 
   public void setProfilingConfiguration(@NotNull ProfilingConfiguration configuration) {
     myProfilingConfiguration = configuration;
     myProfilerStage.getAspect().changed(CpuProfilerAspect.PROFILING_CONFIGURATION);
-    myProfilers.getIdeServices().getTemporaryProfilerPreferences().setValue(LAST_SELECTED_CONFIGURATION_NAME, configuration.getName());
   }
 
   @NotNull
@@ -134,33 +130,6 @@ public class CpuProfilerConfigModel {
 
     List<ProfilingConfiguration> defaultConfigs = myProfilers.getIdeServices().getDefaultCpuProfilerConfigs(featureLevel);
     myDefaultProfilingConfigurations = filterConfigurations(defaultConfigs, true);
-
-    // Anytime before we check the device feature level we need to validate we have a device. The device will be null in test
-    // causing a null pointer exception here.
-    boolean isSimpleperfEnabled = selectedDevice != null && selectedDevice.getFeatureLevel() >= AndroidVersion.VersionCodes.O;
-    if (myProfilingConfiguration == null) {
-      // First we try to get the last selected config.
-      String selectedConfigName =
-        myProfilers.getIdeServices().getTemporaryProfilerPreferences().getValue(LAST_SELECTED_CONFIGURATION_NAME, "");
-      ProfilingConfiguration selectedConfig =
-        Stream.concat(defaultConfigs.stream(), savedConfigs.stream())
-              .filter(c -> c.getName().equals(selectedConfigName))
-              .findFirst()
-              .orElse(null);
-      if (selectedConfig != null) {
-        myProfilingConfiguration = selectedConfig;
-      }
-      else if (isSimpleperfEnabled) {
-        // If simpleperf is supported, we select it.
-        myProfilingConfiguration =
-          defaultConfigs.stream().filter(pref -> pref instanceof SimpleperfConfiguration).findFirst().orElse(null);
-      }
-      else {
-        // Otherwise, we select ART instrumented.
-        myProfilingConfiguration =
-          defaultConfigs.stream().filter(pref -> pref instanceof ArtInstrumentedConfiguration).findFirst().orElse(null);
-      }
-    }
   }
 
   private List<ProfilingConfiguration> filterConfigurations(List<ProfilingConfiguration> configurations, boolean filterOnDevice) {

@@ -36,7 +36,6 @@ import com.android.tools.profiler.proto.Trace;
 import com.android.tools.profiler.proto.Trace.TraceInitiationType;
 import com.android.tools.profilers.InterimStage;
 import com.android.tools.profilers.LogUtils;
-import com.android.tools.profilers.ProfilerAspect;
 import com.android.tools.profilers.ProfilerCaptureFileUtils;
 import com.android.tools.profilers.RecordingOption;
 import com.android.tools.profilers.RecordingOptionsModel;
@@ -256,11 +255,6 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
     getStudioProfilers().getUpdater().register(myRecordingScreenModel);
 
     getStudioProfilers().getIdeServices().getFeatureTracker().trackEnterStage(getStageType());
-
-    getStudioProfilers().addDependency(this).onChange(ProfilerAspect.PROCESSES, myProfilerConfigModel::updateProfilingConfigurations);
-
-    myProfilerConfigModel.updateProfilingConfigurations();
-    setupRecordingOptions();
   }
 
   @Override
@@ -361,10 +355,13 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
     LogUtils.log(getClass(), "CPU capture stop attempted");
 
     setCaptureState(CaptureState.STOPPING);
-    CpuProfiler.stopTracing(getStudioProfilers(), mySession, myInProgressTraceInfo.getConfiguration(), this::stopCapturingCallback, null, listener -> myListenerTracker.trackListener(listener, true));
+    Trace.TraceConfiguration traceConfiguration = myInProgressTraceInfo.getConfiguration();
+    CpuProfiler.stopTracing(getStudioProfilers(), mySession, traceConfiguration,
+                            status -> stopCapturingCallback(traceConfiguration, status),
+                            null, listener -> myListenerTracker.trackListener(listener, true));
   }
 
-  private void stopCapturingCallback(@NotNull Trace.TraceStopStatus status) {
+  private void stopCapturingCallback(@NotNull Trace.TraceConfiguration traceConfiguration, @NotNull Trace.TraceStopStatus status) {
     // Whether the stop was successful or resulted in failure, call setFinished() to indicate
     // that the recording has stopped so that the user is able to start a new capture.
     myRecordingOptionsModel.setFinished();
@@ -377,7 +374,7 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
     }
 
     cleanupFailedCapture();
-    trackAndLogTraceStopFailures(status);
+    trackAndLogTraceStopFailures(traceConfiguration, status);
     setCaptureState(CaptureState.IDLE);
   }
 
@@ -385,8 +382,8 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
    * Populate CpuCaptureMetadata attributes. Also, track the session-based era metrics.
    * @return: CpuCaptureMetadata
    */
-  private void trackAndLogTraceStopFailures(@NotNull Trace.TraceStopStatus status) {
-    CpuCaptureMetadata captureMetadata = new CpuCaptureMetadata(myProfilerConfigModel.getProfilingConfiguration());
+  private void trackAndLogTraceStopFailures(@NotNull Trace.TraceConfiguration traceConfiguration, @NotNull Trace.TraceStopStatus status) {
+    CpuCaptureMetadata captureMetadata = new CpuCaptureMetadata(ProfilingConfiguration.fromProto(traceConfiguration, isTraceboxEnabled));
     long estimateDurationMs = TimeUnit.NANOSECONDS.toMillis(currentTimeNs() - myCaptureStartTimeNs);
     // Set the estimate duration of the capture, i.e. the time difference between device time when user clicked start and stop.
     // If the capture is successful, we can track a more accurate time, calculated from the capture itself.
@@ -507,15 +504,8 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
         // When going to `CAPTURING` state need to keep the recording options model in sync.
         // This is needed when a startup recording or API recording has started.
         if (!myRecordingOptionsModel.isRecording()) {
-          if (isApiInitiatedTracingInProgress()) {
-            RecordingOption option = addConfiguration(myApiInitiatedTracingConfig);
-            myRecordingOptionsModel.getCustomConfigurationModel().setSelectedItem(option);
-            myRecordingOptionsModel.selectCurrentCustomConfiguration();
-          }
-          else if (getCaptureInitiationType().equals(TraceInitiationType.INITIATED_BY_STARTUP)) {
-            myRecordingOptionsModel.selectOptionBy(
-              option -> option.getTitle().equals(myProfilerConfigModel.getProfilingConfiguration().getName()));
-          }
+          selectRecordingOption(isApiInitiatedTracingInProgress() ? myApiInitiatedTracingConfig
+                                                                  : myProfilerConfigModel.getProfilingConfiguration());
         }
         myRecordingOptionsModel.setRecording();
       }
@@ -569,33 +559,21 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
   }
 
   /**
-   * In the Task-Based UX, the recording config will be set by the respective task handler in the RecordingModel,
-   * allowing us to invoke the start() method of the RecordingModel to start the recording.
+   * Records with the configuration set on {@link #getProfilerConfigModel()}.
    */
   public void startCpuRecording() {
+    selectRecordingOption(myProfilerConfigModel.getProfilingConfiguration());
     getRecordingModel().start();
   }
 
-  /**
-   * In the Task-Based UX, the recording config will be set by the respective task handler in the RecordingModel,
-   * allowing us to invoke the stop() method of the RecordingModel to stop the recording.
-   */
   public void stopCpuRecording() {
     getRecordingModel().stop();
   }
 
-  private void setupRecordingOptions() {
-    List<ProfilingConfiguration> configurations = myProfilerConfigModel.getTaskProfilingConfigurations();
-
-    for (ProfilingConfiguration configuration : configurations) {
-      ProfilingTechnology tech = ProfilingTechnology.fromConfig(configuration);
-      myRecordingOptionsModel.addBuiltInOptions(
-        new RecordingOption(configuration.getName(), tech.getDescription(), () -> startRecordingConfig(configuration),
-                            this::stopCapturing));
-    }
-    refreshRecordingConfigurations();
-    myRecordingOptionsModel.selectOptionBy(
-      recordingOption -> recordingOption.getTitle().equals(myProfilerConfigModel.getProfilingConfiguration().getName()));
+  private void selectRecordingOption(@NotNull ProfilingConfiguration config) {
+    RecordingOption option = new RecordingOption(config.getName(), "", this::startCapturing, this::stopCapturing);
+    myRecordingOptionsModel.addBuiltInOptions(option);
+    myRecordingOptionsModel.selectBuiltInOption(option);
   }
 
   /**
@@ -658,7 +636,7 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
           }
           else {
             cleanupFailedCapture();
-            trackAndLogTraceStopFailures(trace.getStopStatus());
+            trackAndLogTraceStopFailures(trace.getConfiguration(), trace.getStopStatus());
           }
         }
       }
@@ -681,10 +659,6 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
         else {
           setCaptureState(CaptureState.IDLE);
         }
-
-        // When API-initiated tracing ends, we want to update the config combo box back to the entry before API tracing.
-        // This is done by fire aspect PROFILING_CONFIGURATION.
-        getAspect().changed(CpuProfilerAspect.PROFILING_CONFIGURATION);
       }
     }
 
@@ -711,16 +685,9 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
         state = CaptureState.STOPPING;
       }
 
-      if (myInProgressTraceInfo.getConfiguration().getInitiationType() == TraceInitiationType.INITIATED_BY_API) {
-        // For API-initiated tracing, we want to update the config combo box to show myApiInitiatedTracingConfig.
-        // Don't update the myProfilerConfigModel. First, this config is by definition transitory. Passing the reference outside
-        // CpuProfilerStage may indicate a longer life span. Second, it is not a real configuration. For example, each
-        // configuration's name should be unique, but all API-initiated captures should show the same text even if they
-        // are different such as in sample interval.
-        getAspect().changed(CpuProfilerAspect.PROFILING_CONFIGURATION);
-      }
-      else {
-        // Updates myProfilerConfigModel to the ongoing profiler configuration.
+      if (myInProgressTraceInfo.getConfiguration().getInitiationType() != TraceInitiationType.INITIATED_BY_API) {
+        // Updates myProfilerConfigModel to the ongoing profiler configuration. API-initiated tracing is transitory and is not stored
+        // in myProfilerConfigModel.
         myProfilerConfigModel.setProfilingConfiguration(ProfilingConfiguration.fromProto(traceInfo.getConfiguration(), isTraceboxEnabled));
       }
       setCaptureState(state);

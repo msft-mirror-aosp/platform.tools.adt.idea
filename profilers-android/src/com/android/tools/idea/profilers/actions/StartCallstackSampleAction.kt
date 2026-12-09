@@ -28,8 +28,8 @@ class StartCallstackSampleAction : AnAction() {
     val project = e.project!!
     val profilers = AndroidProfilerToolWindowFactory.getProfilerToolWindow(project)!!.profilers
     val stage = CpuProfilerStage(profilers)
-    stage.profilerConfigModel.profilingConfiguration = SimpleperfConfiguration(CpuProfilerConfig.Technology.SAMPLED_NATIVE.name)
+    stage.profilerConfigModel.profilingConfiguration = SimpleperfConfiguration(CpuProfilerConfig.Technology.SAMPLED_NATIVE.getName())
     profilers.stage = stage
-    stage.recordingModel.start()
+    stage.startCpuRecording()
   }
 }

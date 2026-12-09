@@ -335,6 +335,20 @@ class JavaKotlinMethodRecordingTaskHandlerTest(private val myExposureLevel: Expo
   }
 
   @Test
+  fun testSetupStageUsesSavedTaskConfiguration() {
+    TaskHandlerTestUtils.startSession(
+      myExposureLevel,
+      myProfilers,
+      myTransportService,
+      myTimer,
+      Common.ProfilerTaskType.JAVA_KOTLIN_METHOD_RECORDING,
+    )
+    myJavaKotlinMethodRecordingTaskHandler.setupStage()
+    assertThat(myJavaKotlinMethodRecordingTaskHandler.stage!!.profilerConfigModel.profilingConfiguration)
+      .isSameAs(FakeIdeProfilerServices.ART_INSTRUMENTED_CONFIG)
+  }
+
+  @Test
   fun testGetTaskName() {
     assertThat(myJavaKotlinMethodRecordingTaskHandler.getTaskName()).isEqualTo("Java/Kotlin Method Recording")
   }

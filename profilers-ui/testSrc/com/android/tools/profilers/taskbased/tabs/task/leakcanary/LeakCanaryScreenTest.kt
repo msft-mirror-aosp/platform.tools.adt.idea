@@ -39,15 +39,25 @@ import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
 import com.android.tools.idea.transport.faketransport.FakeTransportService
 import com.android.tools.leakcanarylib.data.Analysis
 import com.android.tools.leakcanarylib.data.AnalysisSuccess
+import com.android.tools.profiler.proto.Commands
+import com.android.tools.profilers.FakeIdeProfilerComponents
 import com.android.tools.profilers.FakeIdeProfilerServices
+import com.android.tools.profilers.IdeProfilerComponents
+import com.android.tools.profilers.IdeProfilerServices
 import com.android.tools.profilers.ProfilerClient
 import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.WithFakeTimer
+import com.android.tools.profilers.cpu.config.CpuProfilerConfigModel
+import com.android.tools.profilers.cpu.config.LeakCanaryConfiguration
+import com.android.tools.profilers.cpu.config.LeakCanaryMode
+import com.android.tools.profilers.cpu.config.ProfilingConfiguration
+import com.android.tools.profilers.cpu.config.UnspecifiedConfiguration
 import com.android.tools.profilers.leakcanary.LeakCanaryModel
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings
 import com.android.tools.profilers.taskbased.tabs.task.leakcanary.leakdetails.copyLeakToClipboard
 import com.google.common.truth.Truth
 import com.intellij.testFramework.ApplicationRule
+import java.util.function.Consumer
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Before
@@ -511,5 +521,46 @@ class LeakCanaryScreenTest : WithFakeTimer {
     composeTestRule.onAllNodesWithTag("leakListRow", useUnmergedTree = true).assertCountEquals(2)
     composeTestRule.onNodeWithTag("dalvik.system.PathClassLoader").isDisplayed()
     composeTestRule.onNodeWithTag("com.amaze.filemanager.ui.fragments.TabFragment").isDisplayed()
+  }
+
+  @Test
+  fun `clicking edit configuration sets fallback config when leakcanary config is missing`() {
+    var includeLeakCanaryConfig = true
+    val services =
+      object : FakeIdeProfilerServices() {
+        override fun getTaskCpuProfilerConfigs(apiLevel: Int): List<ProfilingConfiguration> {
+          val base = super.getTaskCpuProfilerConfigs(apiLevel)
+          return if (includeLeakCanaryConfig) {
+            base + LeakCanaryConfiguration("LeakCanary").apply { source = LeakCanaryMode.STUDIO }
+          } else {
+            base
+          }
+        }
+      }
+    val localProfilers = StudioProfilers(ProfilerClient(grpcChannel.channel), services, timer)
+    val localModel = LeakCanaryModel(localProfilers, null, Dispatchers.Unconfined)
+    localModel.setLeakCanaryMode(Commands.StartLeakCanaryTaskData.LeakCanaryMode.ON_HOST)
+    Truth.assertThat(localModel.isBannerVisible.value).isTrue()
+
+    includeLeakCanaryConfig = false
+    var capturedModel: CpuProfilerConfigModel? = null
+    val components =
+      object : IdeProfilerComponents by FakeIdeProfilerComponents() {
+        override fun openCpuProfilingConfigurationsDialog(
+          model: CpuProfilerConfigModel,
+          deviceLevel: Int,
+          callbackDialog: Consumer<ProfilingConfiguration>,
+          ideProfilerServices: IdeProfilerServices,
+        ) {
+          capturedModel = model
+        }
+      }
+
+    composeTestRule.setContent { LeakCanaryScreen(leakCanaryModel = localModel, ideProfilerComponents = components) }
+    composeTestRule.onNodeWithText(TaskBasedUxStrings.LEAKCANARY_EDIT_CONFIGURATION).performClick()
+
+    val model = checkNotNull(capturedModel)
+    Truth.assertThat(model.profilingConfiguration).isInstanceOf(UnspecifiedConfiguration::class.java)
+    Truth.assertThat(model.taskProfilingConfigurations).isNotEmpty()
   }
 }

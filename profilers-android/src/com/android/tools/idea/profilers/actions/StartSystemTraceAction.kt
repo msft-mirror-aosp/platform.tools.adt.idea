@@ -32,6 +32,6 @@ class StartSystemTraceAction : AnAction() {
     stage.profilerConfigModel.profilingConfiguration =
       PerfettoSystemTraceConfiguration(CpuProfilerConfig.Technology.SYSTEM_TRACE.getName(), StudioFlags.PROFILER_TRACEBOX.get())
     profilers.stage = stage
-    stage.recordingModel.start()
+    stage.startCpuRecording()
   }
 }

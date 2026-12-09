@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import com.android.tools.profilers.IdeProfilerComponents
 import com.android.tools.profilers.cpu.CpuProfilerStage
 import com.android.tools.profilers.cpu.config.CpuProfilerConfigModel
+import com.android.tools.profilers.cpu.config.ProfilingConfiguration
+import com.android.tools.profilers.cpu.config.UnspecifiedConfiguration
 import com.android.tools.profilers.leakcanary.LeakCanaryModel
 import com.android.tools.profilers.taskbased.common.dividers.ToolWindowHorizontalDivider
 import com.android.tools.profilers.taskbased.common.dividers.ToolWindowVerticalDivider
@@ -146,11 +148,9 @@ fun LeakCanaryScreen(leakCanaryModel: LeakCanaryModel, ideProfilerComponents: Id
           val configModel = CpuProfilerConfigModel(leakCanaryModel.studioProfilers, dummyStage)
           val leakConfig =
             leakCanaryModel.studioProfilers.ideServices.getTaskCpuProfilerConfigs(0).find {
-              it.traceType == com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType.LEAKCANARY
+              it.traceType == ProfilingConfiguration.TraceType.LEAKCANARY
             }
-          if (leakConfig != null) {
-            configModel.profilingConfiguration = leakConfig
-          }
+          configModel.profilingConfiguration = leakConfig ?: UnspecifiedConfiguration("")
           ideProfilerComponents.openCpuProfilingConfigurationsDialog(configModel, 0, {}, leakCanaryModel.studioProfilers.ideServices)
           leakCanaryModel.updateModeFromSettings()
         },

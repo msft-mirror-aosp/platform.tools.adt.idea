@@ -33,7 +33,7 @@ import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.Utils
 import com.android.tools.profilers.cpu.CpuProfilerStage
 import com.android.tools.profilers.cpu.config.PerfettoSystemTraceConfiguration
-import com.android.tools.profilers.cpu.config.ProfilingConfiguration
+import com.android.tools.profilers.cpu.config.SimpleperfConfiguration
 import com.google.common.truth.Truth.assertThat
 import com.intellij.mock.MockProjectEx
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
@@ -79,10 +79,6 @@ class ProfilerCpuActionsTest {
     whenever(mockToolWindowManager.getToolWindow(AndroidProfilerToolWindowFactory.ID)).thenReturn(mockToolWindow)
     project.registerService(ToolWindowManager::class.java, mockToolWindowManager)
 
-    ideServices.addCustomProfilingConfiguration(
-      CpuProfilerConfig.Technology.SYSTEM_TRACE.getName(),
-      ProfilingConfiguration.TraceType.PERFETTO,
-    )
     val startTrace = transportService.getRegisteredCommand(Commands.Command.CommandType.START_TRACE) as StartTrace
     startTrace.startStatus = Trace.TraceStartStatus.newBuilder().setStatus(Trace.TraceStartStatus.Status.SUCCESS).build()
     val stopTrace = transportService.getRegisteredCommand(Commands.Command.CommandType.STOP_TRACE) as StopTrace
@@ -114,6 +110,20 @@ class ProfilerCpuActionsTest {
     val config = stage.profilerConfigModel.profilingConfiguration
     assertThat(config).isInstanceOf(PerfettoSystemTraceConfiguration::class.java)
     assertThat(config.name).isEqualTo(CpuProfilerConfig.Technology.SYSTEM_TRACE.getName())
+    assertThat(stage.recordingModel.isRecording).isTrue()
+  }
+
+  @Test
+  fun testStartCallstackSampleAction() {
+    val action = StartCallstackSampleAction()
+    val event = TestActionEvent.createTestEvent(SimpleDataContext.getProjectContext(project))
+
+    action.actionPerformed(event)
+
+    val stage = profilers.stage as CpuProfilerStage
+    val config = stage.profilerConfigModel.profilingConfiguration
+    assertThat(config).isInstanceOf(SimpleperfConfiguration::class.java)
+    assertThat(config.name).isEqualTo(CpuProfilerConfig.Technology.SAMPLED_NATIVE.getName())
     assertThat(stage.recordingModel.isRecording).isTrue()
   }
 

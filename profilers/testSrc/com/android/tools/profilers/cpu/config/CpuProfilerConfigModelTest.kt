@@ -28,6 +28,7 @@ import com.android.tools.profilers.cpu.CpuProfilerAspect
 import com.android.tools.profilers.cpu.CpuProfilerStage
 import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType
 import com.google.common.truth.Truth.assertThat
+import kotlin.test.assertFailsWith
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -168,10 +169,16 @@ class CpuProfilerConfigModelTest {
   }
 
   @Test
+  fun profilingConfigIsNotPickedByUpdate() {
+    setDevice(AndroidVersion.VersionCodes.O)
+    model!!.updateProfilingConfigurations()
+    assertFailsWith<NullPointerException> { model!!.profilingConfiguration }
+  }
+
+  @Test
   fun profilingConfigIsNotCustomByDefault() {
     myServices.addCustomProfilingConfiguration("FakeConfig", TraceType.ART)
     model!!.updateProfilingConfigurations()
-    assertThat(isDefault(model!!.profilingConfiguration)).isTrue()
 
     val customConfigs = model!!.customProfilingConfigurations
     assertThat(customConfigs).hasSize(1)

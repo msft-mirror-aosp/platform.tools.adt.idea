@@ -22,10 +22,12 @@ import com.android.tools.profilers.sessions.SessionArtifact
 import com.android.tools.profilers.sessions.SessionsManager
 
 class JavaKotlinMethodRecordingTaskHandler(private val sessionsManager: SessionsManager) : CpuTaskHandler(sessionsManager) {
-  override fun getCpuRecordingConfig(): ProfilingConfiguration {
-    val inEditorEnabled = sessionsManager.studioProfilers.ideServices.featureConfig.isMethodTraceInEditorEnabled
-    return ArtInstrumentedConfiguration.create("Java/Kotlin Method Trace", inEditorEnabled)
-  }
+  override fun getCpuRecordingConfig(): ProfilingConfiguration =
+    getSavedTaskConfigs().filterIsInstance<ArtInstrumentedConfiguration>().firstOrNull()
+      ?: ArtInstrumentedConfiguration.create(
+        "Java/Kotlin Method Trace",
+        sessionsManager.studioProfilers.ideServices.featureConfig.isMethodTraceInEditorEnabled,
+      )
 
   override fun supportsArtifact(artifact: SessionArtifact<*>?) =
     artifact is CpuCaptureSessionArtifact &&

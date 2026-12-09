@@ -321,6 +321,14 @@ class CallstackSampleTaskHandlerTest(private val myExposureLevel: ExposureLevel)
   }
 
   @Test
+  fun testSetupStageUsesSavedTaskConfiguration() {
+    TaskHandlerTestUtils.startSession(myExposureLevel, myProfilers, myTransportService, myTimer, Common.ProfilerTaskType.CALLSTACK_SAMPLE)
+    myCallstackSampleTaskHandler.setupStage()
+    assertThat(myCallstackSampleTaskHandler.stage!!.profilerConfigModel.profilingConfiguration)
+      .isSameAs(FakeIdeProfilerServices.SIMPLEPERF_CONFIG)
+  }
+
+  @Test
   fun testGetTaskName() {
     assertThat(myCallstackSampleTaskHandler.getTaskName()).isEqualTo("Callstack Sample")
   }

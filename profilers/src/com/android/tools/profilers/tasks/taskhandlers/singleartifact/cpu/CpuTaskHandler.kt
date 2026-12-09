@@ -101,4 +101,9 @@ abstract class CpuTaskHandler(private val sessionsManager: SessionsManager) : Si
     config != null && device.featureLevel >= config.requiredDeviceLevel
 
   protected abstract fun getCpuRecordingConfig(): ProfilingConfiguration?
+
+  protected fun getSavedTaskConfigs(): List<ProfilingConfiguration> {
+    val profilers = sessionsManager.studioProfilers
+    return profilers.ideServices.getTaskCpuProfilerConfigs(profilers.device?.featureLevel ?: 0)
+  }
 }

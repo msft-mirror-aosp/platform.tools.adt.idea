@@ -21,7 +21,8 @@ import com.android.tools.profilers.sessions.SessionArtifact
 import com.android.tools.profilers.sessions.SessionsManager
 
 class CallstackSampleTaskHandler(sessionsManager: SessionsManager) : CpuTaskHandler(sessionsManager) {
-  override fun getCpuRecordingConfig() = SimpleperfConfiguration(getTaskName())
+  override fun getCpuRecordingConfig() =
+    getSavedTaskConfigs().filterIsInstance<SimpleperfConfiguration>().firstOrNull() ?: SimpleperfConfiguration(getTaskName())
 
   override fun supportsArtifact(artifact: SessionArtifact<*>?) =
     artifact is CpuCaptureSessionArtifact &&
