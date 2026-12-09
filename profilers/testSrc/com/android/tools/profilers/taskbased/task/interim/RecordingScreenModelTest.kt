@@ -112,14 +112,10 @@ class RecordingScreenModelTest {
   }
 
   companion object {
-    /**
-     * Creates a "valid" (see: RecordingOptionsModel#isValid) RecordingOption, selects it, and then sets isRecording is true, fulfilling all
-     * conditions for RecordingOptionsModel#canStop to return true.
-     */
     fun startFakeRecording(recordingModel: RecordingOptionsModel) {
       val recordingOption = RecordingOption("", "", {}, {})
-      recordingModel.customConfigurationModel.addElement(recordingOption)
-      recordingModel.selectedOption = recordingOption
+      recordingModel.addBuiltInOptions(recordingOption)
+      recordingModel.selectBuiltInOption(recordingOption)
       recordingModel.setRecording()
     }
   }

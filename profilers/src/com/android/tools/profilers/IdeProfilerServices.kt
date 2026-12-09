@@ -155,23 +155,11 @@ interface IdeProfilerServices {
   ): T?
 
   /**
-   * Returns the profiling configurations saved by the user for a project. apiLevel is the Android API level for the selected device, so
-   * that it return only the appropriate configurations that are available to run on a particular device.
-   */
-  fun getUserCpuProfilerConfigs(apiLevel: Int): List<ProfilingConfiguration>
-
-  /**
    * Returns the profiling configurations saved by the user for a project in task-based UX. apiLevel is the Android API level for the
    * selected device, and the apiLevel is used to return only the appropriate configurations that are available to run on a particular
    * device.
    */
   fun getTaskCpuProfilerConfigs(apiLevel: Int): List<ProfilingConfiguration>
-
-  /**
-   * Returns the default profiling configurations. apiLevel is the Android API level for the selected device, so that it return only the
-   * appropriate configurations that are available to run on a particular device.
-   */
-  fun getDefaultCpuProfilerConfigs(apiLevel: Int): List<ProfilingConfiguration>
 
   /** Returns whether the provided task type can be performed on startup. */
   fun isTaskSupportedOnStartup(taskType: ProfilerTaskType): Boolean
@@ -187,12 +175,6 @@ interface IdeProfilerServices {
 
   /** Closes the task tab associated with the given [ProfilerTaskType]. */
   fun closeTaskTab(taskType: ProfilerTaskType)
-
-  /**
-   * Whether a native CPU profiling configuration is preferred over a Java one. Native configurations can be preferred for native projects,
-   * for instance.
-   */
-  val isNativeProfilingConfigurationPreferred: Boolean
 
   /** Get the native allocations memory sampling rate. */
   val nativeAllocationsMemorySamplingRate: Int

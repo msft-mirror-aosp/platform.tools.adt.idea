@@ -411,7 +411,6 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
       // where creating the CpuCaptureStage failed.
       getStudioProfilers().getIdeServices().runAsync(
         () -> {
-          myRecordingOptionsModel.setLoading(true);
           Trace.TraceInfo traceInfo = myCompletedTraceIdToInfoMap.get(traceId).getTraceInfo();
           ProfilingConfiguration config = ProfilingConfiguration.fromProto(traceInfo.getConfiguration(), isTraceboxEnabled);
           ProfilingConfiguration.TraceType traceType = config.getTraceType();
@@ -442,7 +441,6 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
           return Pair.create(stage, false);
         },
         result -> {
-          myRecordingOptionsModel.setLoading(false);
           CpuCaptureStage stage = result.first;
           boolean wasStandaloneOpened = result.second;
 
@@ -526,15 +524,6 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
     return myCpuDataProvider.getThreadStates();
   }
 
-  /**
-   * Clears and reapplies the custom configuration options on the recording options model.
-   */
-  public void refreshRecordingConfigurations() {
-    myRecordingOptionsModel.clearConfigurations();
-    // Add custom configs.
-    myProfilerConfigModel.getCustomProfilingConfigurationsDeviceFiltered().forEach(this::addConfiguration);
-  }
-
   private CpuCaptureMetadata getCpuCaptureMetadata(ProfilingConfiguration config, Trace.TraceInfo traceInfo) {
     CpuCaptureMetadata metadata = new CpuCaptureMetadata(config);
     metadata.setCpuProfilerEntryPoint(myEntryPoint);
@@ -544,18 +533,6 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
     }
 
     return metadata;
-  }
-
-  private RecordingOption addConfiguration(ProfilingConfiguration config) {
-    RecordingOption option =
-      new RecordingOption(config.getName(), "", () -> startRecordingConfig(config), this::stopCapturing);
-    myRecordingOptionsModel.addConfigurations(option);
-    return option;
-  }
-
-  private void startRecordingConfig(ProfilingConfiguration config) {
-    myProfilerConfigModel.setProfilingConfiguration(config);
-    startCapturing();
   }
 
   /**

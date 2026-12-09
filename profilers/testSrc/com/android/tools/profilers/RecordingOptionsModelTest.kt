@@ -17,15 +17,11 @@ package com.android.tools.profilers
 
 import com.android.tools.adtui.model.AspectObserver
 import com.google.common.truth.Truth.assertThat
-import org.junit.Assume.assumeTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.junit.runners.Parameterized
 
-@RunWith(Parameterized::class)
-class RecordingOptionsModelTest(configs: Array<RecordingOption>) {
+class RecordingOptionsModelTest {
   val observer = AspectObserver()
-  val model = RecordingOptionsModel(BuiltIns, configs)
+  val model = RecordingOptionsModel(BuiltIns)
 
   @Test
   fun `cannot start concurrent recordings`() {
@@ -68,23 +64,12 @@ class RecordingOptionsModelTest(configs: Array<RecordingOption>) {
     }
 
   @Test
-  fun `selection within custom configs does not update current option until explicitly done so`() {
-    assumeTrue(model.customConfigurationModel.size > 0)
-    model.selectBuiltInOption(model.builtInOptions[0])
-    model.customConfigurationModel.selectedItem = CustomConfigs[1]
-    assertThat(model.selectedOption).isEqualTo(model.builtInOptions[0])
-    model.selectCurrentCustomConfiguration()
-    assertThat(model.selectedOption).isEqualTo(CustomConfigs[1])
-  }
-
-  @Test
   fun `starting and stopping recording performs the actions`() {
     var state = ""
     var recording = false
-    val config = RecordingOption("My config", "My config desc", { state = "Recording" }, { state = "Attempted to stop" })
-    model.customConfigurationModel.addElement(config)
-    model.customConfigurationModel.selectedItem = config
-    model.selectCurrentCustomConfiguration()
+    val option = RecordingOption("My option", "My option desc", { state = "Recording" }, { state = "Attempted to stop" })
+    model.addBuiltInOptions(option)
+    model.selectBuiltInOption(option)
     model.addDependency(observer).onChange(RecordingOptionsModel.Aspect.RECORDING_CHANGED) { recording = model.isRecording }
 
     assertThat(state).isEqualTo("")
@@ -114,84 +99,6 @@ class RecordingOptionsModelTest(configs: Array<RecordingOption>) {
     assertThat(recording).isFalse()
   }
 
-  @Test
-  fun `changing config list triggers observers`() {
-    assumeTrue(model.customConfigurationModel.size == 0)
-    var calls = 0
-    model.addDependency(observer).onChange(RecordingOptionsModel.Aspect.CONFIGURATIONS_EMPTINESS_CHANGED) { calls++ }
-
-    assertThat(calls).isEqualTo(0)
-    model.customConfigurationModel.addElement(CustomConfigs[0])
-    assertThat(calls).isEqualTo(1)
-    model.customConfigurationModel.addElement(CustomConfigs[1])
-    assertThat(calls).isEqualTo(1)
-    model.customConfigurationModel.removeElementAt(0)
-    assertThat(calls).isEqualTo(1)
-    model.customConfigurationModel.removeElementAt(0)
-    assertThat(calls).isEqualTo(2)
-  }
-
-  @Test
-  fun `custom configurations select first one by default`() {
-    assumeTrue(model.customConfigurationModel.size == 0)
-    model.customConfigurationModel.addElement(CustomConfigs[0])
-    model.customConfigurationModel.addElement(CustomConfigs[1])
-    assertThat(model.customConfigurationModel.selectedItem).isEqualTo(CustomConfigs[0])
-    model.selectCurrentCustomConfiguration()
-    assertThat(model.selectedOption).isEqualTo(CustomConfigs[0])
-  }
-
-  @Test
-  fun `clear configurations clears configurations`() {
-    assumeTrue(model.customConfigurationModel.size == 0)
-    model.customConfigurationModel.addElement(CustomConfigs[0])
-    assertThat(model.customConfigurationModel.size).isEqualTo(1)
-    model.clearConfigurations()
-    assertThat(model.customConfigurationModel.size).isEqualTo(0)
-  }
-
-  @Test
-  fun selectOptionBy() {
-    // Select built-in option.
-    model.selectOptionBy { recordingOption -> recordingOption.title == "Built in 3" }
-    assertThat(model.selectedOption).isEqualTo(BuiltIns[2])
-
-    // Select custom option.
-    model.selectOptionBy { recordingOption -> recordingOption.title == "Config 2" }
-    if (model.customConfigurationModel.size > 0) {
-      assertThat(model.selectedOption).isEqualTo(CustomConfigs[1])
-    } else {
-      // First built-in option is selected if no match.
-      assertThat(model.selectedOption).isEqualTo(BuiltIns[0])
-    }
-  }
-
-  @Test
-  fun `switching custom option dropdown selection changes model selection`() {
-    // Make the custom configs considered valid so setting the selectedOption is allowed.
-    model.addConfigurations(CustomConfigs[0])
-    model.addConfigurations(CustomConfigs[1])
-
-    // Simulate selection of custom recording option.
-    model.selectedOption = CustomConfigs[1]
-    model.selectCurrentCustomConfiguration()
-
-    // Change selected custom option in dropdown.
-    model.customConfigurationModel.selectedItem = CustomConfigs[0]
-    // Make sure that the change in custom dropdown reflects the
-    // overall model option selection.
-    assertThat(model.selectedOption).isEqualTo(CustomConfigs[0])
-
-    // Change selected custom option in dropdown again.
-    model.customConfigurationModel.selectedItem = CustomConfigs[1]
-    // Make sure that the change in custom dropdown reflects the
-    // overall model option selection.
-    assertThat(model.selectedOption).isEqualTo(CustomConfigs[1])
-
-    // Clean up custom configurations.
-    model.clearConfigurations()
-  }
-
   companion object {
     val BuiltIns =
       arrayOf(
@@ -199,10 +106,5 @@ class RecordingOptionsModelTest(configs: Array<RecordingOption>) {
         RecordingOption("Built in 2", "Description 2", {}),
         RecordingOption("Built in 3", "Description 3", {}, {}),
       )
-    val CustomConfigs = arrayOf(RecordingOption("Config 1", "Description 1'", {}, {}), RecordingOption("Config 2", "Description 2'", {}))
-
-    @Parameterized.Parameters
-    @JvmStatic
-    fun configs(): List<Array<Array<RecordingOption>>> = listOf(arrayOf(), CustomConfigs).map { arrayOf(it) }
   }
 }

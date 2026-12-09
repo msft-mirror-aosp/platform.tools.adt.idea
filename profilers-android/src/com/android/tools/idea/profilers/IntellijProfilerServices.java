@@ -63,7 +63,6 @@ import com.android.tools.profilers.stacktrace.NativeFrameSymbolizer;
 import com.android.tools.profilers.taskbased.home.selections.deviceprocesses.ProcessListModel;
 import com.android.tools.profilers.tasks.ProfilerTaskType;
 import com.google.common.annotations.VisibleForTesting;
-import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.intellij.execution.RunManager;
@@ -452,12 +451,6 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
   }
 
   @Override
-  public List<ProfilingConfiguration> getUserCpuProfilerConfigs(int apiLevel) {
-    CpuProfilerConfigsState configsState = CpuProfilerConfigsState.getInstance(myProject);
-    return CpuProfilerConfigConverter.toProfilingConfiguration(configsState.getUserConfigs(), apiLevel);
-  }
-
-  @Override
   public List<ProfilingConfiguration> getTaskCpuProfilerConfigs(int apiLevel) {
     CpuProfilerConfigsState configsState = CpuProfilerConfigsState.getInstance(myProject);
     List<ProfilingConfiguration> configs = CpuProfilerConfigConverter.toProfilingConfiguration(configsState.getSavedTaskConfigsIfPresentOrDefault(), apiLevel);
@@ -465,11 +458,6 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
       return ContainerUtil.filter(configs, c -> c.getTraceType() != ProfilingConfiguration.TraceType.LEAKCANARY);
     }
     return configs;
-  }
-
-  @Override
-  public List<ProfilingConfiguration> getDefaultCpuProfilerConfigs(int apiLevel) {
-    return CpuProfilerConfigConverter.toProfilingConfiguration(CpuProfilerConfigsState.getDefaultConfigs(), apiLevel);
   }
 
   @Override
@@ -528,19 +516,6 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
     if (profilerToolWindow != null) {
       profilerToolWindow.closeTaskTab(taskType);
     }
-  }
-
-  @Override
-  public boolean isNativeProfilingConfigurationPreferred() {
-    // File extensions that we consider native. We can add more later if we feel that's necessary.
-    ImmutableList<String> nativeExtensions = ImmutableList.of("c", "cc", "cpp", "cxx", "c++", "h", "hh", "hpp", "hxx", "h++");
-    // If the user is viewing at least one (IntelliJ allows the user to view multiple files at the same time) native file,
-    // we want to give preference to a native CPU profiling configuration.
-    return Arrays.stream(FileEditorManager.getInstance(myProject).getSelectedFiles())
-      .anyMatch(file -> {
-        String extension = file.getExtension();
-        return extension != null && nativeExtensions.contains(StringUtil.toLowerCase(extension));
-      });
   }
 
   @NotNull
