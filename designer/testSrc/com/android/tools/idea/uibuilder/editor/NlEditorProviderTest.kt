@@ -20,6 +20,7 @@ import com.android.SdkConstants.ATTR_TEXT
 import com.android.SdkConstants.BUTTON
 import com.android.SdkConstants.LINEAR_LAYOUT
 import com.android.SdkConstants.TAG_NAVIGATION
+import com.android.testutils.delayUntilCondition
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.idea.common.SyncNlModel
 import com.android.tools.idea.common.api.InsertType
@@ -34,6 +35,7 @@ import com.android.tools.idea.uibuilder.model.NlComponentRegistrar
 import com.android.tools.idea.uibuilder.model.createChild
 import com.google.common.truth.Truth.assertThat
 import com.intellij.ide.util.PsiNavigationSupport
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileEditor.FileEditorStateLevel
@@ -42,8 +44,12 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.xml.XmlFile
 import com.intellij.testFramework.PlatformTestUtil
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import javax.swing.JViewport
+import javax.swing.SwingUtilities
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -96,27 +102,7 @@ class NlEditorProviderTest {
 
   @Test
   fun testSplitViewComponentSelectionAndNavigation() = runBlocking {
-    @Language("XML")
-    val fileContents =
-      """
-      <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-          android:layout_width="match_parent"
-          android:layout_height="match_parent"
-          android:orientation="vertical">
-          <TextView
-              android:id="@+id/textView"
-              android:layout_width="wrap_content"
-              android:layout_height="wrap_content"
-              android:text="Hello World" />
-          <Button
-              android:id="@+id/button"
-              android:layout_width="wrap_content"
-              android:layout_height="wrap_content"
-              android:text="Click Me" />
-      </LinearLayout>
-      """
-        .trimIndent()
-    val file = projectRule.fixture.addFileToProject("res/layout/my_layout.xml", fileContents) as XmlFile
+    val file = projectRule.fixture.addFileToProject("res/layout/my_layout.xml", splitViewLayoutContent()) as XmlFile
 
     projectRule.fixture.configureFromExistingVirtualFile(file.virtualFile)
     waitForResourceRepositoryUpdates(projectRule.module)
@@ -154,6 +140,51 @@ class NlEditorProviderTest {
       assertThat(editor.isSplitMode()).isTrue()
       assertThat(editor.textEditor.editor.caretModel.offset).isEqualTo(textViewComponent.tagDeprecated.textOffset)
     }
+  }
+
+  @Test
+  fun testSplitViewCaretMoveWithoutReadLock(): Unit = runBlocking {
+    val file = projectRule.fixture.addFileToProject("res/layout/my_layout_ui.xml", splitViewLayoutContent()) as XmlFile
+
+    projectRule.fixture.configureFromExistingVirtualFile(file.virtualFile)
+    waitForResourceRepositoryUpdates(projectRule.module)
+
+    val editor = provider.createFileEditor(projectRule.project, file.virtualFile, null, this) as DesignToolsSplitEditor
+    Disposer.register(projectRule.testRootDisposable, editor)
+    createdEditors.add(editor)
+
+    val surface =
+      withContext(Dispatchers.EDT) {
+        editor.selectSplitMode(userExplicitlyTriggered = false)
+        editor.designerEditor.component.surface
+      }
+    // Wait for DesignToolsSplitEditor's async model initialization before replacing it with a
+    // SyncNlModel that does not depend on RenderExecutor.
+    delayUntilCondition(delayPerIterationMs = 50, timeout = 30.seconds) {
+      withContext(Dispatchers.EDT) { surface.models.isNotEmpty() }
+    }
+    val (buttonComponent, buttonOffset) =
+      withContext(Dispatchers.EDT) {
+        surface.removeModels(surface.models)
+        val model = attachSyncedModelToSurface(editor, file)
+        model.treeReader.find("button")!! to editor.textEditor.editor.document.text.indexOf("<Button") + 1
+      }
+
+    // Use raw SwingUtilities.invokeLater instead of withContext(Dispatchers.EDT) (which grants
+    // read access via WriteIntentReadAction) or Dispatchers.UI (which forbids runReadAction).
+    // This matches production AWT/key-event EDT dispatch and guards the no-read-lock precondition.
+    val done = CompletableFuture<Unit>()
+    SwingUtilities.invokeLater {
+      try {
+        assertThat(ApplicationManager.getApplication().isReadAccessAllowed).isFalse()
+        editor.textEditor.editor.caretModel.moveToOffset(buttonOffset)
+        assertThat(surface.selectionModel.selection).containsExactly(buttonComponent)
+        done.complete(Unit)
+      } catch (t: Throwable) {
+        done.completeExceptionally(t)
+      }
+    }
+    done.get(10, TimeUnit.SECONDS)
   }
 
   @Test
@@ -315,6 +346,27 @@ class NlEditorProviderTest {
     editor.designerEditor.component.surface.addModelsWithoutRender(listOf(model))
     return model
   }
+
+  @Language("XML")
+  private fun splitViewLayoutContent(): String =
+    """
+    <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+        <TextView
+            android:id="@+id/textView"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Hello World" />
+        <Button
+            android:id="@+id/button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Click Me" />
+    </LinearLayout>
+    """
+      .trimIndent()
 
   @Language("XML")
   private fun layoutContent(): String {
