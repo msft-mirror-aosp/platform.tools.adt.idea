@@ -475,7 +475,7 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
     internal var globalXRange = Range(-Double.MAX_VALUE, Double.MAX_VALUE)
     internal var rootVisible = true
     internal var nodeSelectionEnabled = false
-    internal var reducer: HTreeChartReducer<N> = DefaultHTreeChartReducer()
+    internal val reducer: HTreeChartReducer<N> = DefaultHTreeChartReducer()
     internal var customNodeHeightPx = 0
     internal var nodeXPaddingPx = PADDING
     internal var nodeYPaddingPx = PADDING
@@ -490,8 +490,6 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
      * @param globalXRange the bounding range of chart's visible area, if it's not set, it assumes that there is no bounding range of chart.
      */
     fun setGlobalXRange(globalXRange: Range) = this.also { this.globalXRange = globalXRange }
-
-    @VisibleForTesting fun setReducer(reducer: HTreeChartReducer<N>) = this.also { this.reducer = reducer }
 
     fun setCustomNodeHeightPx(customNodeHeightPx: Int) = this.also { this.customNodeHeightPx = customNodeHeightPx }
 
