@@ -452,7 +452,7 @@ android-studio/jbr/lib/server/libjsig.so
 android-studio/jbr/lib/server/libjvm.so
 android-studio/jbr/lib/tzdb.dat
 android-studio/jbr/release
-android-studio/lib/build-marker-AI-263.7307.200.__BUILD_NUMBER__
+android-studio/lib/build-marker-AI-263.8311.190.__BUILD_NUMBER__
 android-studio/lib/external-system-rt.jar
 android-studio/lib/externalProcess-rt.jar
 android-studio/lib/fleet.andel.jar
@@ -1155,6 +1155,7 @@ android-studio/plugins/Kotlin/lib/modules/intellij.kotlin.compilerPlugins.suppor
 android-studio/plugins/Kotlin/lib/modules/intellij.kotlin.compilerPlugins.support.jar
 android-studio/plugins/Kotlin/lib/modules/intellij.kotlin.compilerPlugins.support.maven.jar
 android-studio/plugins/Kotlin/lib/modules/intellij.kotlin.compilerReferenceIndex.jar
+android-studio/plugins/Kotlin/lib/modules/intellij.kotlin.compilerReferenceIndex.maven.jar
 android-studio/plugins/Kotlin/lib/modules/intellij.kotlin.completion.api.jar
 android-studio/plugins/Kotlin/lib/modules/intellij.kotlin.completion.impl.jar
 android-studio/plugins/Kotlin/lib/modules/intellij.kotlin.completion.ml.jar
@@ -3103,7 +3104,7 @@ android-studio/plugins/platform-problemView-plugin/lib/modules/intellij.platform
 android-studio/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.collector.jar
 android-studio/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.core.jar
 android-studio/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.frontend.jar
-android-studio/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.security.frontend.jar
+android-studio/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.security.backend.jar
 android-studio/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.security.jar
 android-studio/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.shared.jar
 android-studio/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.ui.jar

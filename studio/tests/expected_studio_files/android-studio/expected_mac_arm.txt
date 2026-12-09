@@ -1153,6 +1153,7 @@ Android Studio Preview.app/Contents/plugins/Kotlin/lib/modules/intellij.kotlin.c
 Android Studio Preview.app/Contents/plugins/Kotlin/lib/modules/intellij.kotlin.compilerPlugins.support.jar
 Android Studio Preview.app/Contents/plugins/Kotlin/lib/modules/intellij.kotlin.compilerPlugins.support.maven.jar
 Android Studio Preview.app/Contents/plugins/Kotlin/lib/modules/intellij.kotlin.compilerReferenceIndex.jar
+Android Studio Preview.app/Contents/plugins/Kotlin/lib/modules/intellij.kotlin.compilerReferenceIndex.maven.jar
 Android Studio Preview.app/Contents/plugins/Kotlin/lib/modules/intellij.kotlin.completion.api.jar
 Android Studio Preview.app/Contents/plugins/Kotlin/lib/modules/intellij.kotlin.completion.impl.jar
 Android Studio Preview.app/Contents/plugins/Kotlin/lib/modules/intellij.kotlin.completion.ml.jar
@@ -3107,7 +3108,7 @@ Android Studio Preview.app/Contents/plugins/platform-problemView-plugin/lib/modu
 Android Studio Preview.app/Contents/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.collector.jar
 Android Studio Preview.app/Contents/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.core.jar
 Android Studio Preview.app/Contents/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.frontend.jar
-Android Studio Preview.app/Contents/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.security.frontend.jar
+Android Studio Preview.app/Contents/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.security.backend.jar
 Android Studio Preview.app/Contents/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.security.jar
 Android Studio Preview.app/Contents/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.shared.jar
 Android Studio Preview.app/Contents/plugins/platform-problemView-plugin/lib/modules/intellij.platform.problemView.ui.jar
