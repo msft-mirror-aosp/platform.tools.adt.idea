@@ -15,6 +15,7 @@
  */
 package org.jetbrains.android.exportSignedPackage
 
+import com.android.ide.common.signing.SigningKeyValidator
 import com.android.testutils.MockitoThreadLocalsCleaner
 import com.android.testutils.file.createInMemoryFileSystem
 import com.android.testutils.file.recordExistingFile
@@ -29,8 +30,11 @@ import com.intellij.facet.FacetManager
 import com.intellij.facet.FacetManagerFactory
 import com.intellij.ide.passwordSafe.PasswordSafe
 import com.intellij.ide.passwordSafe.impl.TestPasswordSafeImpl
+import com.intellij.ide.wizard.CommitStepCancelledException
 import com.intellij.ide.wizard.CommitStepException
 import com.intellij.openapi.module.Module
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.LightPlatformTestCase
 import com.intellij.util.concurrency.SameThreadExecutor
@@ -40,12 +44,15 @@ import java.io.File
 import java.math.BigInteger
 import java.nio.file.FileSystem
 import java.nio.file.Files
+import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.spec.ECGenParameterSpec
 import java.util.Date
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.jetbrains.android.exportSignedPackage.KeystoreStep.KEY_PASSWORD_KEY
 import org.jetbrains.android.exportSignedPackage.KeystoreStep.KEY_STORE_PASSWORD_KEY
@@ -54,6 +61,9 @@ import org.jetbrains.android.facet.AndroidFacet
 import org.jetbrains.android.facet.AndroidFacetConfiguration
 import org.junit.Assert.assertThrows
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
+import org.mockito.kotlin.any
 import org.mockito.kotlin.whenever
 
 private const val KEY_ALIAS = "testkey"
@@ -89,20 +99,36 @@ class KeystoreStepTest : LightPlatformTestCase() {
   private fun createKeyStore(keyStorePassword: String = KEY_STORE_PASSWORD): KeyStore =
     KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, keyStorePassword.toCharArray()) }
 
-  private fun KeyStore.addKey(alias: String = KEY_ALIAS, password: String = KEY_PASSWORD) {
+  private fun KeyStore.addKey(alias: String = KEY_ALIAS, password: String = KEY_PASSWORD, rsaBits: Int = 2048) {
     val keyPairGenerator = KeyPairGenerator.getInstance("RSA")
-    keyPairGenerator.initialize(2048)
-    val keyPair = keyPairGenerator.generateKeyPair()
+    keyPairGenerator.initialize(rsaBits)
+    val sigAlg = if (rsaBits > 3072) "SHA512withRSA" else "SHA256withRSA"
+    addKeyPair(alias, password, keyPairGenerator.generateKeyPair(), sigAlg)
+  }
 
+  private fun KeyStore.addDsaKey(alias: String = KEY_ALIAS, password: String = KEY_PASSWORD, dsaBits: Int = 1024) {
+    val keyPairGenerator = KeyPairGenerator.getInstance("DSA")
+    keyPairGenerator.initialize(dsaBits)
+    addKeyPair(alias, password, keyPairGenerator.generateKeyPair(), "SHA256withDSA")
+  }
+
+  private fun KeyStore.addEcKey(alias: String = KEY_ALIAS, password: String = KEY_PASSWORD, curveName: String = "secp256r1") {
+    val keyPairGenerator = KeyPairGenerator.getInstance("EC", BouncyCastleProvider())
+    keyPairGenerator.initialize(ECGenParameterSpec(curveName))
+    addKeyPair(alias, password, keyPairGenerator.generateKeyPair(), "SHA256withECDSA")
+  }
+
+  private fun KeyStore.addKeyPair(alias: String, password: String, keyPair: KeyPair, signatureAlgorithm: String) {
+    val bcProvider = BouncyCastleProvider()
     val issuer = X500Name("CN=Test")
     val serial = BigInteger.valueOf(1)
     val notBefore = Date()
     val notAfter = Date(notBefore.time + 365L * 24 * 60 * 60 * 1000)
 
     val certBuilder = JcaX509v3CertificateBuilder(issuer, serial, notBefore, notAfter, issuer, keyPair.public)
-    val signer = JcaContentSignerBuilder("SHA256WithRSAEncryption").build(keyPair.private)
+    val signer = JcaContentSignerBuilder(signatureAlgorithm).setProvider(bcProvider).build(keyPair.private)
     val certHolder = certBuilder.build(signer)
-    val cert = JcaX509CertificateConverter().getCertificate(certHolder)
+    val cert = JcaX509CertificateConverter().setProvider(bcProvider).getCertificate(certHolder)
 
     setKeyEntry(alias, keyPair.private, password.toCharArray(), arrayOf(cert))
   }
@@ -630,6 +656,208 @@ class KeystoreStepTest : LightPlatformTestCase() {
     } finally {
       tempDir.toFile().deleteRecursively()
     }
+  }
+
+  fun testWeakRsa1024KeyTriggersWarningAndContinueAdvances() {
+    val weakKeyStore = createKeyStore().apply { addKey(rsaBits = 1024) }
+    val wizard = setupWizardHelper()
+    whenever(wizard.targetType).thenReturn(ExportSignedPackageWizard.BUNDLE)
+
+    val observedWarnings = mutableListOf<SigningKeyValidator.ValidationResult>()
+    val keystoreStep =
+      object : KeystoreStep(wizard, facets, SameThreadExecutor.INSTANCE) {
+        override fun confirmWeakSigningKey(result: SigningKeyValidator.ValidationResult): Boolean {
+          observedWarnings.add(result)
+          return true
+        }
+      }
+    configureStepWithKeyStore(keystoreStep, weakKeyStore)
+
+    keystoreStep.commitForNext()
+
+    Truth.assertThat(observedWarnings).hasSize(1)
+    Truth.assertThat(observedWarnings.single().isWeak).isTrue()
+    Truth.assertThat(observedWarnings.single().algorithm).isEqualTo("RSA")
+    Truth.assertThat(observedWarnings.single().keySizeBits).isEqualTo(1024)
+    verify(wizard).setCertificate(any())
+    verify(wizard).setPrivateKey(any())
+    verify(wizard).setGradleSigningInfo(any())
+  }
+
+  fun testWeakRsa1024KeyCancelPreventsAdvancingWithoutSettingSigningInfo() {
+    val weakKeyStore = createKeyStore().apply { addKey(rsaBits = 1024) }
+    val wizard = setupWizardHelper()
+    whenever(wizard.targetType).thenReturn(ExportSignedPackageWizard.BUNDLE)
+
+    val observedWarnings = mutableListOf<SigningKeyValidator.ValidationResult>()
+    val keystoreStep =
+      object : KeystoreStep(wizard, facets, SameThreadExecutor.INSTANCE) {
+        override fun confirmWeakSigningKey(result: SigningKeyValidator.ValidationResult): Boolean {
+          observedWarnings.add(result)
+          return false
+        }
+      }
+    configureStepWithKeyStore(keystoreStep, weakKeyStore)
+
+    assertThrows(CommitStepCancelledException::class.java) { keystoreStep.commitForNext() }
+
+    Truth.assertThat(observedWarnings).hasSize(1)
+    Truth.assertThat(observedWarnings.single().algorithm).isEqualTo("RSA")
+    Truth.assertThat(observedWarnings.single().keySizeBits).isEqualTo(1024)
+    verify(wizard, never()).setCertificate(any())
+    verify(wizard, never()).setPrivateKey(any())
+    verify(wizard, never()).setGradleSigningInfo(any())
+  }
+
+  fun testWeakDsa1024KeyTriggersWarningForCancelAndContinue() {
+    val dsaKeyStore = createKeyStore().apply { addDsaKey(dsaBits = 1024) }
+
+    // Cancel path
+    val cancelWizard = setupWizardHelper()
+    whenever(cancelWizard.targetType).thenReturn(ExportSignedPackageWizard.APK)
+    val cancelWarnings = mutableListOf<SigningKeyValidator.ValidationResult>()
+    val cancelStep =
+      object : KeystoreStep(cancelWizard, facets, SameThreadExecutor.INSTANCE) {
+        override fun confirmWeakSigningKey(result: SigningKeyValidator.ValidationResult): Boolean {
+          cancelWarnings.add(result)
+          return false
+        }
+      }
+    configureStepWithKeyStore(cancelStep, dsaKeyStore)
+
+    assertThrows(CommitStepCancelledException::class.java) { cancelStep.commitForNext() }
+    Truth.assertThat(cancelWarnings).hasSize(1)
+    Truth.assertThat(cancelWarnings.single().algorithm).isEqualTo("DSA")
+    Truth.assertThat(cancelWarnings.single().keySizeBits).isEqualTo(1024)
+    verify(cancelWizard, never()).setCertificate(any())
+
+    // Continue path
+    val continueWizard = setupWizardHelper()
+    whenever(continueWizard.targetType).thenReturn(ExportSignedPackageWizard.APK)
+    val continueWarnings = mutableListOf<SigningKeyValidator.ValidationResult>()
+    val continueStep =
+      object : KeystoreStep(continueWizard, facets, SameThreadExecutor.INSTANCE) {
+        override fun confirmWeakSigningKey(result: SigningKeyValidator.ValidationResult): Boolean {
+          continueWarnings.add(result)
+          return true
+        }
+      }
+    configureStepWithKeyStore(continueStep, dsaKeyStore)
+
+    continueStep.commitForNext()
+    Truth.assertThat(continueWarnings).hasSize(1)
+    Truth.assertThat(continueWarnings.single().algorithm).isEqualTo("DSA")
+    verify(continueWizard).setCertificate(any())
+  }
+
+  fun testStrongKeysAdvanceWithoutWarning() {
+    val strongKeyStores =
+      listOf(
+        "RSA-2048" to createKeyStore().apply { addKey(rsaBits = 2048) },
+        "RSA-4096" to createKeyStore().apply { addKey(rsaBits = 4096) },
+        "EC-256" to createKeyStore().apply { addEcKey(curveName = "secp256r1") },
+      )
+
+    for ((label, strongKeyStore) in strongKeyStores) {
+      val wizard = setupWizardHelper()
+      whenever(wizard.targetType).thenReturn(ExportSignedPackageWizard.BUNDLE)
+      val keystoreStep =
+        object : KeystoreStep(wizard, facets, SameThreadExecutor.INSTANCE) {
+          override fun confirmWeakSigningKey(result: SigningKeyValidator.ValidationResult): Boolean {
+            throw AssertionError("Unexpected weak-key warning for $label: $result")
+          }
+        }
+      configureStepWithKeyStore(keystoreStep, strongKeyStore)
+
+      keystoreStep.commitForNext()
+      verify(wizard).setCertificate(any())
+    }
+  }
+
+  fun testWeakKeyWarningDialogButtonsAndWizardNoDoubleDialog() {
+    val tempDir = Files.createTempDirectory("weak_key_wizard_test")
+    try {
+      val ksPath = tempDir.resolve("weak.jks")
+      val weakKeyStore = createKeyStore().apply { addKey(rsaBits = 1024) }
+      Files.newOutputStream(ksPath).use { weakKeyStore.store(it, KEY_STORE_PASSWORD.toCharArray()) }
+
+      val settings = GenerateSignedApkSettings()
+      settings.KEY_STORE_PATH = ksPath.toString()
+      settings.KEY_ALIAS = KEY_ALIAS
+      settings.REMEMBER_PASSWORDS = false
+      ideComponents.replaceProjectService(GenerateSignedApkSettings::class.java, settings)
+
+      val dialogMessages = mutableListOf<String>()
+      var nextDialogReturnCode = 0 // 0 = Cancel (primary/default), -1 = Escape, 1 = Continue Anyway
+      val previousDialog =
+        TestDialogManager.setTestDialog(
+          TestDialog { message ->
+            dialogMessages.add(message)
+            nextDialogReturnCode
+          }
+        )
+      try {
+        val wizard =
+          object : ExportSignedPackageWizard(project, mutableListOf(myAndroidFacet1)) {
+            override fun updateStep() = Unit
+
+            fun selectKeystoreStep(): KeystoreStep {
+              myCurrentStep = 1
+              return (mySteps[1] as KeystoreStep).also { it._init() }
+            }
+          }
+        Disposer.register(testRootDisposable, wizard.disposable)
+        val keystoreStep = wizard.selectKeystoreStep()
+        keystoreStep.keyStorePathField.text = ksPath.toString()
+        keystoreStep.keyStorePasswordField.text = KEY_STORE_PASSWORD
+        keystoreStep.keyAliasField.text = KEY_ALIAS
+        keystoreStep.keyPasswordField.text = KEY_PASSWORD
+
+        // 1) Primary "Cancel" button (index 0) cancels cleanly with only 1 dialog (no error popup)
+        nextDialogReturnCode = 0
+        Truth.assertThat(wizard.commitCurrentStep()).isFalse()
+        Truth.assertThat(dialogMessages).hasSize(1)
+        Truth.assertThat(dialogMessages.single()).contains("RSA (1024 bits)")
+        Truth.assertThat(dialogMessages.single()).contains("Create new...")
+        Truth.assertThat(dialogMessages.single()).contains("Play App Signing")
+        Truth.assertThat(dialogMessages.single()).contains("v3")
+        Truth.assertThat(dialogMessages.single()).contains(SigningKeyValidator.APP_SIGNING_DOCS_URL)
+        Truth.assertThat(wizard.certificate).isNull()
+        Truth.assertThat(wizard.gradleSigningInfo).isNull()
+
+        // 2) Dismissing with Escape (-1) also cancels cleanly with no error popup
+        dialogMessages.clear()
+        nextDialogReturnCode = -1
+        Truth.assertThat(wizard.commitCurrentStep()).isFalse()
+        Truth.assertThat(dialogMessages).hasSize(1)
+        Truth.assertThat(wizard.certificate).isNull()
+
+        // 3) Secondary "Continue Anyway" button (index 1) proceeds and stores certificate
+        dialogMessages.clear()
+        nextDialogReturnCode = 1
+        Truth.assertThat(wizard.commitCurrentStep()).isTrue()
+        Truth.assertThat(dialogMessages).hasSize(1)
+        Truth.assertThat(wizard.certificate).isNotNull()
+        Truth.assertThat(wizard.gradleSigningInfo).isNotNull()
+      } finally {
+        TestDialogManager.setTestDialog(previousDialog)
+      }
+    } finally {
+      tempDir.toFile().deleteRecursively()
+    }
+  }
+
+  private fun configureStepWithKeyStore(keystoreStep: KeystoreStep, keyStore: KeyStore) {
+    keystoreStep.myFileSystem =
+      createInMemoryFileSystem().apply {
+        val keystorePath = someRoot.resolve(testKeyStorePath).recordExistingFile()
+        keyStore.store(keystorePath.outputStream(), KEY_STORE_PASSWORD.toCharArray())
+      }
+    keystoreStep.keyStorePathField.text = testKeyStorePath
+    keystoreStep.keyStorePasswordField.text = KEY_STORE_PASSWORD
+    keystoreStep.keyAliasField.text = KEY_ALIAS
+    keystoreStep.keyPasswordField.text = KEY_PASSWORD
+    keystoreStep._init()
   }
 
   private class FakeAndroidFacet(module: Module) : AndroidFacet(module, NAME, AndroidFacetConfiguration())

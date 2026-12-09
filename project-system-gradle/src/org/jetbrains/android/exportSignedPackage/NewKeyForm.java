@@ -1,13 +1,17 @@
 package org.jetbrains.android.exportSignedPackage;
 
 import com.android.ide.common.signing.KeystoreHelper;
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.collect.ImmutableSet;
 import com.intellij.ide.wizard.CommitStepException;
 import com.intellij.openapi.diagnostic.Logger;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.util.text.TextWithMnemonic;
 import com.intellij.ui.IdeBorderFactory;
+import com.intellij.ui.dsl.listCellRenderer.BuilderKt;
 import com.intellij.uiDesigner.core.GridConstraints;
 import com.intellij.uiDesigner.core.GridLayoutManager;
 import com.intellij.uiDesigner.core.Spacer;
@@ -42,7 +46,11 @@ public abstract class NewKeyForm {
   private JTextField myAliasField;
   private JPasswordField myKeyPasswordField;
   private JPasswordField myConfirmKeyPasswordField;
+  @VisibleForTesting
+  static final Set<Integer> SUPPORTED_KEY_SIZES = ImmutableSet.of(KeystoreHelper.DEFAULT_KEY_SIZE, 3072, 2048);
+
   private JSpinner myValiditySpinner;
+  private JComboBox<Integer> myKeySizeCombo;
   private JTextField myFirstAndLastNameField;
   private JTextField myOrganizationUnitField;
   private JTextField myCityField;
@@ -59,6 +67,9 @@ public abstract class NewKeyForm {
     setupUI();
     myValiditySpinner.setModel(new SpinnerNumberModel(25, 1, 1000, 1));
     ((JSpinner.DefaultEditor)myValiditySpinner.getEditor()).getTextField().setColumns(2);
+    myKeySizeCombo.setModel(new DefaultComboBoxModel<>(SUPPORTED_KEY_SIZES.toArray(new Integer[0])));
+    myKeySizeCombo.setSelectedItem(KeystoreHelper.DEFAULT_KEY_SIZE);
+    myKeySizeCombo.setRenderer(BuilderKt.textListCellRenderer("", NewKeyForm::formatKeySize));
   }
 
   private int getValidity() {
@@ -66,11 +77,45 @@ public abstract class NewKeyForm {
     return model.getNumber().intValue();
   }
 
+  public int getKeySize() {
+    Integer selected = (Integer)myKeySizeCombo.getSelectedItem();
+    return selected != null ? selected : KeystoreHelper.DEFAULT_KEY_SIZE;
+  }
+
+  @VisibleForTesting
+  void setKeySize(int keySize) {
+    myKeySizeCombo.setSelectedItem(keySize);
+  }
+
+  @VisibleForTesting
+  @NotNull
+  JComboBox<Integer> getKeySizeCombo() {
+    return myKeySizeCombo;
+  }
+
+  @VisibleForTesting
+  void setKeyFieldsForTesting(@NotNull String alias, @NotNull String password, @NotNull String firstAndLastName) {
+    myAliasField.setText(alias);
+    myKeyPasswordField.setText(password);
+    myConfirmKeyPasswordField.setText(password);
+    myFirstAndLastNameField.setText(firstAndLastName);
+  }
+
+  @VisibleForTesting
+  @NotNull
+  static String formatKeySize(@NotNull Integer keySize) {
+    if (keySize.intValue() == KeystoreHelper.DEFAULT_KEY_SIZE) {
+      return AndroidBundle.message("android.export.package.key.size.recommended", keySize.toString());
+    }
+    return keySize.toString();
+  }
+
   public void init() {
     myAliasField.setText(generateAlias());
 
     myKeyPasswordField.setName("myKeyPasswordField");
     myConfirmKeyPasswordField.setName("myConfirmKeyPasswordField");
+    myKeySizeCombo.setName("myKeySizeCombo");
   }
 
   public JPanel getContentPanel() {
@@ -154,6 +199,15 @@ public abstract class NewKeyForm {
     myContentPanel.add(myValiditySpinner, new GridConstraints(2, 1, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_NONE,
                                                               GridConstraints.SIZEPOLICY_WANT_GROW, GridConstraints.SIZEPOLICY_FIXED,
                                                               new Dimension(60, -1), null, null, 0, false));
+    final JLabel keySizeLabel = new JLabel();
+    loadLabelText(keySizeLabel, AndroidBundle.message("android.export.package.key.size.label"));
+    myContentPanel.add(keySizeLabel, new GridConstraints(2, 2, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_NONE,
+                                                         GridConstraints.SIZEPOLICY_FIXED, GridConstraints.SIZEPOLICY_FIXED, null, null, null,
+                                                         0, false));
+    myKeySizeCombo = new JComboBox<>();
+    myContentPanel.add(myKeySizeCombo, new GridConstraints(2, 3, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_HORIZONTAL,
+                                                           GridConstraints.SIZEPOLICY_CAN_GROW | GridConstraints.SIZEPOLICY_WANT_GROW,
+                                                           GridConstraints.SIZEPOLICY_FIXED, null, null, null, 0, false));
     myCertificatePanel = new JPanel();
     myCertificatePanel.setLayout(new GridLayoutManager(6, 2, new Insets(0, 0, 0, 0), -1, -1));
     myContentPanel.add(myCertificatePanel, new GridConstraints(3, 0, 1, 4, GridConstraints.ANCHOR_CENTER, GridConstraints.FILL_BOTH,
@@ -241,6 +295,7 @@ public abstract class NewKeyForm {
     label8.setLabelFor(myCountryCodeField);
     label9.setLabelFor(myOrganizationField);
     label10.setLabelFor(myConfirmKeyPasswordField);
+    keySizeLabel.setLabelFor(myKeySizeCombo);
   }
 
   private void loadLabelText(JLabel component, String text) {
@@ -284,14 +339,41 @@ public abstract class NewKeyForm {
     String keyPassword = new String(getKeyPassword());
     String keyAlias = getKeyAlias();
     String dname = getDName();
+    int validity = getValidity();
+    int keySize = getKeySize();
     assert dname != null;
 
+    // KeyPairGenerator.generateKeyPair() does not honor ProgressIndicator cancellation, so keep
+    // the modal task non-cancelable to avoid leaving an orphaned keystore write running on disk.
+    CreatedKeyEntry created = ProgressManager.getInstance().runProcessWithProgressSynchronously(
+      () -> createAndLoadKey(keystoreLocation, keystorePassword, keyAlias, keyPassword, dname, validity, keySize),
+      AndroidBundle.message("android.export.package.creating.key.title"),
+      /* canBeCanceled= */ false,
+      getProject());
+
+    if (!created.warningOutput.isEmpty()) {
+      String prefix = AndroidBundle.message("android.create.new.key.error.prefix");
+      Messages.showErrorDialog(myContentPanel, prefix + '\n' + created.warningOutput);
+    }
+    myKeyStore = created.keyStore;
+    myPrivateKey = created.privateKey;
+    myCertificate = created.certificate;
+  }
+
+  @NotNull
+  private static CreatedKeyEntry createAndLoadKey(@NotNull String keystoreLocation,
+                                                  @NotNull String keystorePassword,
+                                                  @NotNull String keyAlias,
+                                                  @NotNull String keyPassword,
+                                                  @NotNull String dname,
+                                                  int validity,
+                                                  int keySize) throws CommitStepException {
     boolean createdStore = false;
     final StringBuilder errorBuilder = new StringBuilder();
     final StringBuilder outBuilder = new StringBuilder();
     try {
       createdStore = KeystoreHelper
-        .createNewStore(null, new File(keystoreLocation), keystorePassword, keyPassword, keyAlias, dname, getValidity(), 2048);
+        .createNewStore(null, new File(keystoreLocation), keystorePassword, keyPassword, keyAlias, dname, validity, keySize);
     }
     catch (Exception e) {
       LOG.info(e);
@@ -308,13 +390,7 @@ public abstract class NewKeyForm {
     normalizeBuilder(errorBuilder);
     normalizeBuilder(outBuilder);
 
-    if (createdStore) {
-      if (errorBuilder.length() > 0) {
-        String prefix = AndroidBundle.message("android.create.new.key.error.prefix");
-        Messages.showErrorDialog(myContentPanel, prefix + '\n' + errorBuilder.toString());
-      }
-    }
-    else {
+    if (!createdStore) {
       if (errorBuilder.length() > 0) {
         throw new CommitStepException(errorBuilder.toString());
       }
@@ -323,7 +399,7 @@ public abstract class NewKeyForm {
       }
       throw new CommitStepException(AndroidBundle.message("android.cannot.create.new.key.error"));
     }
-    loadKeystoreAndKey(keystoreLocation, keystorePassword, keyAlias, keyPassword);
+    return loadKeystoreAndKey(keystoreLocation, keystorePassword, keyAlias, keyPassword, errorBuilder.toString());
   }
 
   @NotNull
@@ -345,14 +421,18 @@ public abstract class NewKeyForm {
   @NotNull
   protected abstract String getKeyStoreLocation();
 
-  private void loadKeystoreAndKey(String keystoreLocation, String keystorePassword, String keyAlias, String keyPassword)
+  @NotNull
+  private static CreatedKeyEntry loadKeystoreAndKey(String keystoreLocation,
+                                                    String keystorePassword,
+                                                    String keyAlias,
+                                                    String keyPassword,
+                                                    @NotNull String warningOutput)
     throws CommitStepException {
     FileInputStream fis = null;
     try {
       KeyStore keyStore = KeyStore.getInstance(KeyStore.getDefaultType());
       fis = new FileInputStream(new File(keystoreLocation));
       keyStore.load(fis, keystorePassword.toCharArray());
-      myKeyStore = keyStore;
       KeyStore.PrivateKeyEntry entry = (KeyStore.PrivateKeyEntry)keyStore.getEntry(
         keyAlias, new KeyStore.PasswordProtection(keyPassword.toCharArray()));
       if (entry == null) {
@@ -363,8 +443,7 @@ public abstract class NewKeyForm {
       if (privateKey == null || certificate == null) {
         throw new CommitStepException(AndroidBundle.message("android.extract.package.cannot.find.key.error", keyAlias));
       }
-      myPrivateKey = privateKey;
-      myCertificate = (X509Certificate)certificate;
+      return new CreatedKeyEntry(keyStore, privateKey, (X509Certificate)certificate, warningOutput);
     }
     catch (Exception e) {
       throw new CommitStepException(AndroidBundle.message("android.extract.package.error.0.message", e.getMessage()));
@@ -399,5 +478,22 @@ public abstract class NewKeyForm {
   @Nullable
   public X509Certificate getCertificate() {
     return myCertificate;
+  }
+
+  private static final class CreatedKeyEntry {
+    final KeyStore keyStore;
+    final PrivateKey privateKey;
+    final X509Certificate certificate;
+    final String warningOutput;
+
+    CreatedKeyEntry(@NotNull KeyStore keyStore,
+                    @NotNull PrivateKey privateKey,
+                    @NotNull X509Certificate certificate,
+                    @NotNull String warningOutput) {
+      this.keyStore = keyStore;
+      this.privateKey = privateKey;
+      this.certificate = certificate;
+      this.warningOutput = warningOutput;
+    }
   }
 }
