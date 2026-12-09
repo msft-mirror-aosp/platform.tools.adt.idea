@@ -39,6 +39,7 @@ import java.io.File
 import org.jetbrains.annotations.SystemIndependent
 import org.jetbrains.annotations.VisibleForTesting
 import org.jetbrains.plugins.gradle.execution.build.CachedModuleDataFinder
+import org.jetbrains.plugins.gradle.model.projectModel.gradleModuleEntity
 import org.jetbrains.plugins.gradle.util.GradleConstants
 import org.jetbrains.plugins.gradle.util.gradleIdentityPathOrNull
 import org.jetbrains.plugins.gradle.util.gradlePathOrNull
@@ -148,9 +149,27 @@ fun createGradleProjectPath(gradlePath: String, externalSystemId: String, isSour
   }
 }
 
-fun Module.getGradleIdentityPath(): String? {
+private fun Module.getGradleIdentityPathFromEntityStorage(storage: EntityStorage): String? {
+  val moduleEntity = findModuleEntity(storage) ?: return null
+  moduleEntity.gradleModuleEntity?.gradleProjectId?.identityPath?.let {
+    return it
+  }
+  val sourceSetPath = moduleEntity.gradleProjectPath?.gradleProjectPath as? GradleSourceSetProjectPath ?: return null
+  return storage.resolve(GradleProjectPathSymbolicId(sourceSetPath.toHolder()))?.module?.gradleModuleEntity?.gradleProjectId?.identityPath
+}
+
+internal fun Module.getGradleIdentityPath(storage: EntityStorage): String? {
+  if (isDisposed || project.isDisposed) return null
+  getGradleIdentityPathFromEntityStorage(storage)?.let {
+    return it
+  }
   @Suppress("UnstableApiUsage")
   return CachedModuleDataFinder.getGradleModuleData(this)?.moduleData?.gradleIdentityPathOrNull
+}
+
+fun Module.getGradleIdentityPath(): String? {
+  if (isDisposed || project.isDisposed) return null
+  return getGradleIdentityPath(WorkspaceModel.getInstance(project).currentSnapshot)
 }
 
 internal fun Module.getGradleProjectPath(storage: EntityStorage): GradleProjectPath? {
