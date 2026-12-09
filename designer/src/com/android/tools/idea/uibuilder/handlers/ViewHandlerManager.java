@@ -34,8 +34,10 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Maps;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.NonBlockingReadAction;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.components.Service;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.project.IndexNotReadyException;
@@ -43,15 +45,21 @@ import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.search.GlobalSearchScope;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import org.jetbrains.android.facet.AndroidFacet;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.jetbrains.annotations.TestOnly;
 
 /**
  * Tracks and provides {@link ViewHandler} instances in this project
@@ -74,7 +82,17 @@ public final class ViewHandlerManager implements Disposable {
   private static final Runnable SUPER_CLASS_LOOKUP = () -> {};
 
   private final Project myProject;
+  private volatile boolean myDisposed = false;
   private final Map<String, ViewHandler> myHandlers = Collections.synchronizedMap(Maps.newHashMap());
+  /**
+   * The callbacks of the callers that got {@link #TEMP} while the background lookup of a tag is running. Guarded by {@link #myHandlers}, so
+   * a callback is either registered before the result is stored, or the caller gets the result.
+   * The owning lookup (the one that inserted {@link #TEMP}) always drains and notifies this map via {@link #finishLookup}, even if a
+   * non-owning lookup replaces {@link #TEMP} in {@link #myHandlers} first.
+   */
+  private final Map<String, Set<Runnable>> myPendingCallbacks = new HashMap<>();
+  private final ExecutorService myCallbackExecutor =
+    AppExecutorUtil.createBoundedApplicationPoolExecutor("ViewHandlerManager", 1);
   private final Map<ViewHandler, List<ViewAction>> myToolbarActions = Maps.newHashMap();
   private final Map<ViewHandler, List<ViewAction>> myMenuActions = Maps.newHashMap();
 
@@ -113,7 +131,8 @@ public final class ViewHandlerManager implements Disposable {
    * @param component the component to find a handler for
    * @param handlerUpdated if a component handler lookup require an index lookup, the lookup is
    *                       performed on a background thread and <code>null</code> is returned.
-   *                       This callback is called if the background finds a handler.
+   *                       This callback is invoked on a background thread without read access
+   *                       (possibly after the caller is disposed) if the background lookup finds a handler.
    * @return the corresponding view handler, or null if not found or an index lookup was delayed
    */
   @Nullable
@@ -128,7 +147,8 @@ public final class ViewHandlerManager implements Disposable {
    * @param component the component to find a handler for
    * @param handlerUpdated if a component handler lookup require an index lookup, the lookup is
    *                       performed on a background thread and {@link #TEMP} is returned.
-   *                       This callback is called if the background finds a handler.
+   *                       This callback is invoked on a background thread without read access
+   *                       (possibly after the caller is disposed) if the background lookup finds a handler.
    * If there is no custom handler found returns an instance of {@link ViewHandler} ({@link #TEMP} if an index lookup was delayed).
    */
   @NotNull
@@ -166,7 +186,8 @@ public final class ViewHandlerManager implements Disposable {
    * @param viewTag the tag to look up
    * @param handlerUpdated if a component handler lookup require an index lookup, the lookup is
    *                       performed on a background thread and <code>null</code> is returned.
-   *                       This callback is called if the background finds a handler.
+   *                       This callback is invoked on a background thread without read access
+   *                       (possibly after the caller is disposed) if the background lookup finds a handler.
    * @return the corresponding view handler, or null if not found or an index lookup was delayed
    */
   @Nullable
@@ -181,25 +202,51 @@ public final class ViewHandlerManager implements Disposable {
    * @param viewTag the tag to look up
    * @param handlerUpdated if a component handler lookup require an index lookup, the lookup is
    *                       performed on a background thread and {@link #TEMP} is returned.
-   *                       This callback is called if the background finds a handler.
+   *                       This callback is invoked on a background thread without read access
+   *                       (possibly after the caller is disposed) if the background lookup finds a handler.
    * If there is no custom handler found returns an instance of {@link ViewHandler} ({@link #TEMP} if an index lookup was delayed).
    */
   @NotNull
   public ViewHandler getHandlerOrDefault(@NotNull String viewTag, @NotNull Runnable handlerUpdated) {
     ViewHandler handler = myHandlers.get(viewTag);
+    if (handler == TEMP && handlerUpdated != SUPER_CLASS_LOOKUP) {
+      // A background lookup is running. Notify this caller as well when it finishes:
+      handler = awaitLookup(viewTag, handlerUpdated);
+      if (handler != null) {
+        return handler;
+      }
+    }
     if (handler == null || (handler == TEMP && handlerUpdated == SUPER_CLASS_LOOKUP)) {
       if (viewTag.indexOf('.') != -1) {
         String tag = NlComponentHelper.INSTANCE.viewClassToTag(viewTag);
         if (!tag.equals(viewTag)) {
           handler = getHandlerOrDefault(tag, handlerUpdated);
           // Alias fully qualified widget name to tag
-          myHandlers.put(viewTag, handler);
+          if (handler == NONE) {
+            if (myHandlers.get(tag) == NONE) {
+              myHandlers.putIfAbsent(viewTag, NONE);
+            }
+          }
+          else if (handler != TEMP) {
+            myHandlers.put(viewTag, handler);
+          }
           return handler;
         }
       }
 
       handler = createHandler(viewTag, handlerUpdated);
-      myHandlers.put(viewTag, handler);
+      if (handler == null) {
+        return NONE;
+      }
+      // TEMP is stored by createHandler() before the background lookup starts, and the lookup stores its own
+      // result. Don't store TEMP here, or a result the lookup already stored could be overwritten.
+      if (handler == NONE) {
+        // Don't overwrite an in-flight TEMP or already-cached handler with NONE from a non-owning lookup:
+        myHandlers.putIfAbsent(viewTag, NONE);
+      }
+      else if (handler != TEMP) {
+        myHandlers.put(viewTag, handler);
+      }
     }
     return handler;
   }
@@ -221,7 +268,8 @@ public final class ViewHandlerManager implements Disposable {
    * @param strict         if true, only consider parents of the component, not the component itself
    * @param handlerUpdated if a component handler lookup require an index lookup, the lookup is
    *                       performed on a background thread and <code>null</code> is returned.
-   *                       This callback is called if the background finds a handler.
+   *                       This callback is invoked on a background thread without read access
+   *                       (possibly after the caller is disposed) if the background lookup finds a handler.
    */
   @Nullable
   public ViewGroupHandler findLayoutHandler(@NotNull NlComponent component, boolean strict, @NotNull Runnable handlerUpdated) {
@@ -241,7 +289,7 @@ public final class ViewHandlerManager implements Disposable {
     return null;
   }
 
-  @NotNull
+  @Nullable
   private ViewHandler createHandler(@NotNull String viewTag, @NotNull Runnable handlerUpdated) {
     // Check if there are any built-in handlers. Do not bother with reflection in these cases.
     ViewHandler builtInHandler = BuiltinViewHandlerProvider.INSTANCE.findHandler(viewTag);
@@ -281,78 +329,167 @@ public final class ViewHandlerManager implements Disposable {
     // We were not able to find built-in or extension defined handlers. We also could not get them via reflection. The last step is
     // to try searching in the users source code and try to use that one.
     if (handlerUpdated == SUPER_CLASS_LOOKUP || !ApplicationManager.getApplication().isDispatchThread()) {
-      return createViaIndexLookup(viewTag, null);
+      return createViaIndexLookup(viewTag);
     }
 
-    // Find the handler on a background thread.
-    ApplicationManager.getApplication().executeOnPooledThread(() -> createViaIndexLookup(viewTag, handlerUpdated));
+    // Put TEMP before starting the background lookup so the background result is never overwritten by TEMP:
+    synchronized (myHandlers) {
+      ViewHandler existing = myHandlers.putIfAbsent(viewTag, TEMP);
+      if (existing != null && existing != TEMP) {
+        return existing;
+      }
+      myPendingCallbacks.computeIfAbsent(viewTag, tag -> new LinkedHashSet<>()).add(handlerUpdated);
+      if (existing == TEMP) {
+        // Another caller already started the lookup:
+        return TEMP;
+      }
+    }
+    startIndexLookup(viewTag);
 
     // Return a temporary ViewHandler, that will be replaced when the index lookup finishes.
     return TEMP;
   }
 
-  @NotNull
-  private ViewHandler createViaIndexLookup(@NotNull String viewTag, @Nullable Runnable handlerUpdated) {
-    if (myProject.isDisposed()) {
-      return NONE;
+  /**
+   * Returns the handler of {@code viewTag}, or {@code null} if no lookup is currently active. If the background lookup is still running,
+   * {@code handlerUpdated} is called when it finishes, like the callback of the caller that started the lookup.
+   */
+  @Nullable
+  private ViewHandler awaitLookup(@NotNull String viewTag, @NotNull Runnable handlerUpdated) {
+    synchronized (myHandlers) {
+      ViewHandler handler = myHandlers.get(viewTag);
+      if (handler == TEMP) {
+        myPendingCallbacks.computeIfAbsent(viewTag, tag -> new LinkedHashSet<>()).add(handlerUpdated);
+      }
+      return handler;
     }
+  }
+
+  /**
+   * Completes an owning lookup for {@code viewTag}: updates {@link #myHandlers} if {@link #TEMP} is still present (removing it when
+   * {@code handler} is {@code null}), drains {@link #myPendingCallbacks}, and notifies callers if {@link #myHandlers} now holds a real
+   * handler.
+   */
+  private void finishLookup(@NotNull String viewTag, @Nullable ViewHandler handler) {
+    Set<Runnable> callbacks;
+    ViewHandler stored;
+    synchronized (myHandlers) {
+      if (handler != null) {
+        myHandlers.replace(viewTag, TEMP, handler);
+      }
+      else if (myHandlers.get(viewTag) == TEMP) {
+        myHandlers.remove(viewTag);
+      }
+      stored = myHandlers.get(viewTag);
+      callbacks = myPendingCallbacks.remove(viewTag);
+    }
+    if (stored != null && stored != TEMP && stored != NONE && callbacks != null && !callbacks.isEmpty()) {
+      myCallbackExecutor.execute(() -> notifyCallbacks(callbacks));
+    }
+  }
+
+  private static void notifyCallbacks(@Nullable Set<Runnable> callbacks) {
+    if (callbacks == null) {
+      return;
+    }
+    for (Runnable callback : callbacks) {
+      try {
+        callback.run();
+      }
+      catch (Exception e) {
+        if (!(e instanceof ControlFlowException || e instanceof CancellationException)) {
+          Logger.getInstance(ViewHandlerManager.class).warn(e);
+        }
+      }
+    }
+  }
+
+  private void startIndexLookup(@NotNull String viewTag) {
+    if (myDisposed || myProject.isDisposed()) {
+      finishLookup(viewTag, null);
+      return;
+    }
+    try {
+      createIndexLookupReadAction(viewTag)
+        .inSmartMode(myProject)
+        .expireWhen(() -> myDisposed || myProject.isDisposed())
+        .submit(AppExecutorUtil.getAppExecutorService())
+        .onSuccess(result -> finishLookup(viewTag, result))
+        .onError(t -> {
+          if (t instanceof ControlFlowException || t instanceof CancellationException) {
+            finishLookup(viewTag, null);
+          }
+          else {
+            Logger.getInstance(ViewHandlerManager.class).warn(t);
+            finishLookup(viewTag, NONE);
+          }
+        });
+    }
+    catch (Throwable t) {
+      finishLookup(viewTag, null);
+      throw t;
+    }
+  }
+
+  @Nullable
+  private ViewHandler createViaIndexLookup(@NotNull String viewTag) {
+    if (myDisposed || myProject.isDisposed()) {
+      return null;
+    }
+    try {
+      return createIndexLookupReadAction(viewTag).executeSynchronously();
+    }
+    catch (IndexNotReadyException ignore) {
+      return null;
+    }
+  }
+
+  @NotNull
+  private NonBlockingReadAction<ViewHandler> createIndexLookupReadAction(@NotNull String viewTag) {
     Logger.getInstance(ViewHandler.class).debug("Looking for user code defined handlers for " + viewTag);
     return ReadAction.nonBlocking(() -> {
-        if (myProject.isDisposed()) {
-          return NONE;
-        }
+      if (myDisposed || myProject.isDisposed()) {
+        return NONE;
+      }
 
-        try {
-          PsiClass[] viewClasses = findClassesForViewTag(myProject, viewTag);
-          if (viewClasses.length > 0) {
-            String handlerName = viewTag + HANDLER_CLASS_SUFFIX;
-            PsiClass[] handlerClasses = JavaPsiFacade.getInstance(myProject).findClasses(handlerName, GlobalSearchScope.allScope(myProject));
+      PsiClass[] viewClasses = findClassesForViewTag(myProject, viewTag);
+      if (viewClasses.length > 0) {
+        String handlerName = viewTag + HANDLER_CLASS_SUFFIX;
+        PsiClass[] handlerClasses = JavaPsiFacade.getInstance(myProject).findClasses(handlerName, GlobalSearchScope.allScope(myProject));
 
-            if (handlerClasses.length == 0) {
-              // No view handler found for this class; look up the custom view and get the handler for its
-              // parent view instead. For example, if you've customized a LinearLayout by subclassing it, then
-              // if you don't provide a ViewHandler for the subclass, we dall back to the LinearLayout's
-              // ViewHandler instead.
-              for (PsiClass cls : viewClasses) {
-                PsiClass superClass = cls.getSuperClass();
-                if (superClass != null) {
-                  String fqn = superClass.getQualifiedName();
-                  if (fqn != null) {
-                    // When making a lookup of the super class, we don't want the original caller to be notified by handlerUpdated,
-                    // and we don't want to start an index lookup on another thread. Indicate that by passing the constant RECURSIVE_CALLBACK.
-                    ViewHandler handler = getHandlerOrDefault(NlComponentHelper.INSTANCE.viewClassToTag(fqn), SUPER_CLASS_LOOKUP);
-                    if (handler == TEMP) {
-                      Logger.getInstance(ViewHandler.class).warn("Unexpectedly got: TEMP for: " + viewTag);
-                      handler = NONE;
-                    }
-                    if (handler != NONE && handlerUpdated != null) {
-                      handlerUpdated.run();
-                    }
-                    myHandlers.put(viewTag, handler);
-                    return handler;
-                  }
+        if (handlerClasses.length == 0) {
+          // No view handler found for this class; look up the custom view and get the handler for its
+          // parent view instead. For example, if you've customized a LinearLayout by subclassing it, then
+          // if you don't provide a ViewHandler for the subclass, we fall back to the LinearLayout's
+          // ViewHandler instead.
+          for (PsiClass cls : viewClasses) {
+            PsiClass superClass = cls.getSuperClass();
+            if (superClass != null) {
+              String fqn = superClass.getQualifiedName();
+              if (fqn != null) {
+                // When making a lookup of the super class, we don't want the original caller to be notified by handlerUpdated,
+                // and we don't want to start an index lookup on another thread. Indicate that by passing the constant SUPER_CLASS_LOOKUP.
+                ViewHandler handler = getHandlerOrDefault(NlComponentHelper.INSTANCE.viewClassToTag(fqn), SUPER_CLASS_LOOKUP);
+                if (handler == TEMP) {
+                  Logger.getInstance(ViewHandler.class).warn("Unexpectedly got: TEMP for: " + viewTag);
+                  return NONE;
                 }
-              }
-            }
-            else {
-              for (PsiClass cls : handlerClasses) {
-                // Look for bytecode and instantiate if possible, then return
-                // TODO: Instantiate
-                Logger.getInstance(ViewHandler.class).debug(String.format(
-                  "Found view handler %s  of type %s", cls.getQualifiedName(), cls.getClass().getName()));
+                return handler;
               }
             }
           }
         }
-        catch (IndexNotReadyException ignore) {
-          // TODO: Fix the bug: b.android.com/210064
-          myHandlers.put(viewTag, NONE);
-          return NONE;
+        else {
+          for (PsiClass cls : handlerClasses) {
+            // Look for bytecode and instantiate if possible, then return
+            // TODO: Instantiate
+            Logger.getInstance(ViewHandler.class).debug(String.format(
+              "Found view handler %s  of type %s", cls.getQualifiedName(), cls.getClass().getName()));
+          }
         }
-        myHandlers.put(viewTag, NONE);
-        return NONE;
-      })
-      .executeSynchronously();
+      }
+      return NONE;
+    });
   }
 
   /**
@@ -401,14 +538,26 @@ public final class ViewHandlerManager implements Disposable {
 
   @Override
   public void dispose() {
-    myHandlers.clear();
+    myDisposed = true;
+    clearCache();
   }
 
   /**
-   * Clears the internal handler cache. Only for testing.
+   * Clears the internal handler cache.
    */
-  @TestOnly
+  @VisibleForTesting
   void clearCache() {
-    myHandlers.clear();
+    synchronized (myHandlers) {
+      myHandlers.clear();
+      myPendingCallbacks.clear();
+    }
+  }
+
+  /**
+   * Waits for all callbacks already queued on {@link #myCallbackExecutor} to finish.
+   */
+  @VisibleForTesting
+  void waitForPendingCallbacks() throws Exception {
+    myCallbackExecutor.submit(() -> {}).get(10, TimeUnit.SECONDS);
   }
 }

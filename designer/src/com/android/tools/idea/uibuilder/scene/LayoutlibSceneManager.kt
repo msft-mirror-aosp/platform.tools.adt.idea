@@ -53,6 +53,7 @@ import com.intellij.util.concurrency.EdtExecutorService
 import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
 import com.intellij.util.ui.UIUtil
 import java.awt.event.KeyEvent
+import java.lang.ref.WeakReference
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
@@ -91,6 +92,20 @@ open class LayoutlibSceneManager(
   ),
   InteractiveSceneManager {
   private var areListenersRegistered = false
+  private val updateTargetsAgain: Runnable = run {
+    val managerRef = WeakReference(this)
+    Runnable {
+      EdtExecutorService.getInstance().execute {
+        val manager = managerRef.get() ?: return@execute
+        if (!manager.isDisposed()) {
+          runReadActionBlocking {
+            manager.updateTargets()
+            manager.scene.needsRebuildList()
+          }
+        }
+      }
+    }
+  }
 
   public override val designSurface: NlDesignSurface
     get() = super.designSurface as NlDesignSurface
@@ -352,9 +367,8 @@ open class LayoutlibSceneManager(
   }
 
   private fun updateTargets() {
-    val updateAgain = Runnable { this.updateTargets() }
     scene.root?.let {
-      updateTargetProviders(it, updateAgain)
+      updateTargetProviders(it, updateTargetsAgain)
       it.updateTargets()
     }
   }
