@@ -1035,7 +1035,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
       sdkFixture.repoManager.setLocalPackages(FakeLocalPackage(packagePath))
 
       activateJob.await()
-      assertThat(handle.state).isInstanceOf(DeviceState.Connected::class.java)
+      yieldUntil { handle.state is DeviceState.Connected }
       verify(mockConnection).startAvdProcess(anyOrNull(), any(), any(), any())
     } finally {
       Disposer.dispose(disposable)
