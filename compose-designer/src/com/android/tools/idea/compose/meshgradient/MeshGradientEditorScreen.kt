@@ -74,6 +74,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -195,7 +196,12 @@ internal fun ColumnScope.GeneratedCodeSection(
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Text(message("gradient.editor.code.title"), style = JewelTheme.typography.h4TextStyle, fontWeight = FontWeight.SemiBold)
+    Text(
+      message("gradient.editor.code.title"),
+      style = JewelTheme.typography.h4TextStyle,
+      fontWeight = FontWeight.SemiBold,
+      modifier = Modifier.semantics { heading() },
+    )
     CopyCodeButton(currentGeneratedCode)
   }
 
@@ -491,7 +497,12 @@ internal fun MeshGradientEditorScreen(project: Project, state: GradientEditorSta
         Divider(orientation = Orientation.Horizontal)
 
         // 3. Color Palette
-        Text(message("gradient.editor.palette.title"), style = JewelTheme.typography.h4TextStyle, fontWeight = FontWeight.SemiBold)
+        Text(
+          message("gradient.editor.palette.title"),
+          style = JewelTheme.typography.h4TextStyle,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.semantics { heading() },
+        )
         ColorPalette(state)
       }
     }

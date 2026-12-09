@@ -26,14 +26,17 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -284,5 +287,20 @@ class ColorPaletteTest {
       "Expected BringIntoViewSpec to keep bottom focus outline (${focusedBounds.bottom} + $outlineWidthPx) within scroll viewport bottom (${scrollBounds.bottom})",
       focusedBounds.bottom + outlineWidthPx <= scrollBounds.bottom + 0.5f,
     )
+  }
+
+  @Test
+  fun colorPaletteTitleExposesHeadingSemantics() {
+    val state = GradientEditorState()
+    composeTestRule.setContent {
+      MeshGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+    }
+
+    composeTestRule.waitForIdle()
+    val titleNode = composeTestRule.onNodeWithText(message("gradient.editor.palette.title")).assertIsDisplayed()
+    assertTrue(SemanticsProperties.Heading in titleNode.fetchSemanticsNode().config)
+
+    val showPointsNode = composeTestRule.onNodeWithText(message("gradient.editor.mesh.show.points")).assertIsDisplayed()
+    assertFalse(SemanticsProperties.Heading in showPointsNode.fetchSemanticsNode().config)
   }
 }

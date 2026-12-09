@@ -50,6 +50,7 @@ import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -130,7 +131,12 @@ fun StandardGradientEditorScreen(project: Project, state: GradientEditorState, i
 @Composable
 private fun ColorStopsSection(state: GradientEditorState) {
   Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-    Text(message("gradient.editor.brush.colors"), style = JewelTheme.typography.h4TextStyle, fontWeight = FontWeight.SemiBold)
+    Text(
+      message("gradient.editor.brush.colors"),
+      style = JewelTheme.typography.h4TextStyle,
+      fontWeight = FontWeight.SemiBold,
+      modifier = Modifier.semantics { heading() },
+    )
     Spacer(Modifier.weight(1f))
     CheckboxRow(
       text = message("gradient.editor.brush.explicit.stops"),
