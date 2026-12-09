@@ -123,17 +123,45 @@ class NumericFieldControllerTest {
   }
 
   @Test
-  fun invalidTextIsKeptAndReportedWhenEditingEnds() {
+  fun invalidTextIsReportedImmediatelyAndKeptWhenEditingEnds() {
     val controller = floatController(10f)
     controller.onFocusChanged(true)
+    assertFalse(controller.isInvalid)
+
+    controller.type("")
+    assertTrue("Empty required text is reported invalid while focused", controller.isInvalid)
+
+    controller.type(".")
+    assertTrue("Lone decimal separator is reported invalid while focused", controller.isInvalid)
+
     controller.type("-")
-    assertFalse("Invalid text is not reported while typing", controller.isInvalid)
+    assertTrue("Incomplete negative text is reported invalid while focused", controller.isInvalid)
 
     controller.onFocusChanged(false)
-
     assertTrue(updates.isEmpty())
     assertEquals("-", controller.text)
+    assertTrue("Invalid text remains invalid after focus leaves", controller.isInvalid)
+
+    controller.onFocusChanged(true)
+    controller.type("12")
+    assertFalse("Typing valid text clears invalid state", controller.isInvalid)
+    controller.onValueChanged(12f)
+    assertFalse(controller.isInvalid)
+
+    controller.type("-")
     assertTrue(controller.isInvalid)
+    controller.revert()
+    assertFalse("Reverting clears invalid state", controller.isInvalid)
+    assertEquals("10", controller.text)
+
+    val optionalController = floatController(10f, allowAuto = true)
+    optionalController.onFocusChanged(true)
+    optionalController.type("")
+    assertFalse("Emptying an optional field remains valid", optionalController.isInvalid)
+    optionalController.type(".")
+    assertTrue("Unparseable text in an optional field is reported invalid while focused", optionalController.isInvalid)
+    optionalController.type("-")
+    assertTrue("Incomplete negative text in an optional field is reported invalid while focused", optionalController.isInvalid)
   }
 
   @Test
@@ -157,9 +185,11 @@ class NumericFieldControllerTest {
 
     controller.type("")
     assertTrue("Blank text is not committed while typing", updates.isEmpty())
+    assertFalse("Emptying an optional field remains valid while focused", controller.isInvalid)
 
     controller.onFocusChanged(false)
     assertEquals(listOf<Float?>(null), updates)
+    assertFalse(controller.isInvalid)
   }
 
   @Test

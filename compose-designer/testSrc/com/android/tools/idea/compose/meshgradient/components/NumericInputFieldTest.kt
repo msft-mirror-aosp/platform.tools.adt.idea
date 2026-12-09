@@ -99,6 +99,7 @@ class NumericInputFieldTest {
     field.assertIsFocused()
   }
 
+  @OptIn(ExperimentalTestApi::class)
   @Test
   fun semanticsExposeContentDescriptionAutoPlaceholderAndInvalidError() {
     var value by mutableStateOf<Float?>(null)
@@ -120,13 +121,78 @@ class NumericInputFieldTest {
 
     field.performSemanticsAction(SemanticsActions.RequestFocus)
     field.performTextReplacement("-")
-    assertFalse(
-      "Typing an incomplete negative number does not report an error yet",
-      SemanticsProperties.Error in field.fetchSemanticsNode().config,
-    )
+    composeTestRule.waitForIdle()
+    field.assertIsFocused()
+    assertEquals(message("gradient.editor.input.invalid"), field.fetchSemanticsNode().config[SemanticsProperties.Error])
 
     field.performImeAction()
     composeTestRule.waitForIdle()
     assertEquals(message("gradient.editor.input.invalid"), field.fetchSemanticsNode().config[SemanticsProperties.Error])
+
+    field.performTextReplacement("12")
+    composeTestRule.waitForIdle()
+    assertFalse(SemanticsProperties.Error in field.fetchSemanticsNode().config)
+
+    field.performTextReplacement("-")
+    composeTestRule.waitForIdle()
+    assertEquals(message("gradient.editor.input.invalid"), field.fetchSemanticsNode().config[SemanticsProperties.Error])
+
+    field.performKeyInput { pressKey(Key.Escape) }
+    composeTestRule.waitForIdle()
+    field.assertIsFocused()
+    assertFalse(SemanticsProperties.Error in field.fetchSemanticsNode().config)
+  }
+
+  @Test
+  fun clearingRequiredFieldSetsErrorWhileFocusedUnlikeOptionalField() {
+    var dimension by mutableIntStateOf(3)
+    var requiredFloat by mutableStateOf(1f)
+    var optionalFloat by mutableStateOf<Float?>(2f)
+    composeTestRule.setContent {
+      Column {
+        DimensionInputField(
+          value = dimension,
+          min = 2,
+          max = 10,
+          paramName = "R",
+          contentDescription = "Rows",
+          onUpdate = { dimension = it },
+        )
+        FloatInputField(
+          value = requiredFloat,
+          paramName = "X",
+          contentDescription = "Required X",
+          onUpdate = { requiredFloat = it },
+        )
+        OptionalFloatInputField(
+          value = optionalFloat,
+          autoPlaceholder = "Auto",
+          paramName = "Y",
+          contentDescription = "Optional Y",
+          onUpdate = { optionalFloat = it },
+        )
+      }
+    }
+
+    val rowsField = composeTestRule.onNodeWithContentDescription("Rows")
+    rowsField.performSemanticsAction(SemanticsActions.RequestFocus)
+    rowsField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    rowsField.assertIsFocused()
+    assertEquals(message("gradient.editor.input.invalid"), rowsField.fetchSemanticsNode().config[SemanticsProperties.Error])
+
+    val requiredFloatField = composeTestRule.onNodeWithContentDescription("Required X")
+    requiredFloatField.performSemanticsAction(SemanticsActions.RequestFocus)
+    requiredFloatField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    requiredFloatField.assertIsFocused()
+    assertEquals(message("gradient.editor.input.invalid"), requiredFloatField.fetchSemanticsNode().config[SemanticsProperties.Error])
+
+    val optionalFloatField = composeTestRule.onNodeWithContentDescription("Optional Y")
+    optionalFloatField.performSemanticsAction(SemanticsActions.RequestFocus)
+    optionalFloatField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    optionalFloatField.assertIsFocused()
+    assertFalse(SemanticsProperties.Error in optionalFloatField.fetchSemanticsNode().config)
   }
 }

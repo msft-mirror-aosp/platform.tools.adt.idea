@@ -209,18 +209,12 @@ internal class NumericFieldController<T : Any>(
   /** Value when the field gained focus, restored by [revert]. */
   private var valueAtFocus: T? = initialValue
 
-  /** Whether an explicit [commit] while focused found invalid text. Cleared when the user edits or reverts the text. */
-  private var showInvalidWhileFocused: Boolean by mutableStateOf(false)
-
   private val text: String
     get() = textState.text.toString()
 
-  /**
-   * Whether the text is not a valid value. Only reported when the field is not focused or after an explicit [commit], so typing is not
-   * interrupted.
-   */
+  /** Whether the text is not a valid value. */
   val isInvalid: Boolean
-    get() = (!isFocused || showInvalidWhileFocused) && format.commit(text, value, allowAuto) == NumericCommit.Invalid
+    get() = format.commit(text, value, allowAuto) == NumericCommit.Invalid
 
   /** Reports a new current value, updating the text unless the user is editing it. */
   fun onValueChanged(newValue: T?) {
@@ -233,7 +227,6 @@ internal class NumericFieldController<T : Any>(
 
   /** Called after every change of the text. */
   fun onTextChanged() {
-    showInvalidWhileFocused = false
     if (!commitWhileEditing || !isFocused) return
     val next = format.editCommit(text, value) ?: return
     syncedText = text
@@ -245,7 +238,6 @@ internal class NumericFieldController<T : Any>(
     if (focused == isFocused) return
     isFocused = focused
     if (focused) {
-      showInvalidWhileFocused = false
       valueAtFocus = value
     } else {
       commit()
@@ -254,7 +246,6 @@ internal class NumericFieldController<T : Any>(
 
   /** Discards the edits made since the field gained focus (or since the last explicit [commit]). */
   fun revert() {
-    showInvalidWhileFocused = false
     val original = if (isFocused) valueAtFocus else value
     display(original)
     if (format.format(original) != format.format(value)) {
@@ -266,14 +257,12 @@ internal class NumericFieldController<T : Any>(
   /** Commits the current text, updating the baseline restored by a subsequent [revert]. */
   fun commit() {
     when (val result = format.commit(text, value, allowAuto)) {
-      NumericCommit.Invalid -> showInvalidWhileFocused = true
+      NumericCommit.Invalid -> Unit
       NumericCommit.Unchanged -> {
-        showInvalidWhileFocused = false
         display(value)
         valueAtFocus = value
       }
       is NumericCommit.Changed -> {
-        showInvalidWhileFocused = false
         display(result.value)
         valueAtFocus = result.value
         onUpdate(result.value)
