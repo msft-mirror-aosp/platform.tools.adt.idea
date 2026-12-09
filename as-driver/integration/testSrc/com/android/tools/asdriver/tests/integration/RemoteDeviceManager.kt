@@ -18,6 +18,7 @@ package com.android.tools.asdriver.tests.integration
 import com.android.adblib.AdbSession
 import com.android.adblib.AdbSessionHost
 import com.android.tools.testlib.TestLogger
+import com.google.cloud.devicestreaming.v1.clientInfo
 import com.google.common.util.concurrent.MoreExecutors
 import com.google.gson.JsonParser
 import com.google.services.firebase.directaccess.client.DirectAccessConnectionManager
@@ -60,7 +61,15 @@ class RemoteDeviceManager constructor(deviceModel: String, apiLevel: String) : A
   private val apiLevel: String
 
   init {
-    directAccessReservationManager = DirectAccessReservationManager(cloudProjectId, scope, true, channel, oAuthTokenFetcher)
+    directAccessReservationManager =
+      DirectAccessReservationManager(
+        cloudProjectId,
+        scope,
+        true,
+        channel,
+        clientInfo = clientInfo { client = "as-driver" },
+        oAuthTokenFetcher = oAuthTokenFetcher,
+      )
     adbSession = AdbSession.create(AdbSessionHost())
     directAccessConnectionManager =
       DirectAccessConnectionManager(scope, adbSession, true, oAuthTokenFetcher, channel, directAccessReservationManager)
