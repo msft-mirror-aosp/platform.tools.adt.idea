@@ -18,24 +18,8 @@ package com.android.tools.idea.gradle.project.sync.idea
 import com.intellij.openapi.externalSystem.model.project.ExternalSystemSourceType
 import java.io.File
 import java.nio.file.Path
-import kotlin.io.path.absolute
 import org.jetbrains.plugins.gradle.model.ExternalSourceDirectorySet
 import org.jetbrains.plugins.gradle.model.ExternalSourceSet
-
-internal fun findCommonAncestor(file1: File, file2: File): File {
-  val path1 = file1.toPath().absolute().normalize()
-  val path2 = file2.toPath().absolute().normalize()
-  if (path1.root != path2.root) return File("/")
-
-  @Suppress("PathAsIterable") // Yes, I actually want to iterate the parts of the paths
-  return path1
-    .zip(path2)
-    .fold(path1.root) { acc, (part1, part2) ->
-      if (part1 != part2) return@fold acc
-      acc.resolve(part1)
-    }
-    .toFile()
-}
 
 internal fun SyncContributorAndroidProjectContext.addSourceSetToIndex(sourceSet: SourceSetData) {
   addSourceMapToIndex(sourceSet.second)
