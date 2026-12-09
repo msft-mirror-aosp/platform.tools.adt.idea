@@ -143,7 +143,7 @@ class PerfettoHeapDumpDetectorTest {
   fun `trace with only process stats`() {
     val trace = writeTrace(listOf("linux.process_stats"), heapGraphPackets = listOf(PID to 100L))
 
-    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isEqualTo(0)
+    assertThat(PerfettoHeapDumpDetector.countHeapDumps(trace)).isNull()
   }
 
   @Test
