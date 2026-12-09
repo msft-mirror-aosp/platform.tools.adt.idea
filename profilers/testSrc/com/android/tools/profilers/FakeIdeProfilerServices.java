@@ -187,8 +187,13 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
   }
 
   private boolean myProfilerHomeTabV2Enabled = true;
+  private boolean myDeobfuscationForCallstackSampleEnabled = false;
   private boolean myDeobfuscationForNativeAllocationsEnabled = true;
   private boolean myDeobfuscationForHeapDumpsEnabled = true;
+
+  public void enableDeobfuscationForCallstackSample(boolean enabled) {
+    myDeobfuscationForCallstackSampleEnabled = enabled;
+  }
 
   public void enableDeobfuscationForNativeAllocations(boolean enabled) {
     myDeobfuscationForNativeAllocationsEnabled = enabled;
@@ -326,6 +331,11 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
       @Override
       public boolean isPerformanceMonitoringEnabled() {
         return false;
+      }
+
+      @Override
+      public boolean isDeobfuscationForCallstackSampleEnabled() {
+        return myDeobfuscationForCallstackSampleEnabled;
       }
 
       @Override

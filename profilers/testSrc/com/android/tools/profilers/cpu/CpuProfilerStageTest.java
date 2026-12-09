@@ -49,6 +49,7 @@ import com.intellij.openapi.util.io.FileUtil;
 import java.io.File;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -525,6 +526,100 @@ public final class CpuProfilerStageTest extends AspectObserver {
     assertThat(myServices.getOpenedFile()).isNotNull();
     assertThat(myServices.getOpenedFile().getName()).matches("stack-sampling-\\d{8}T\\d{6}\\.trace");
     assertThat(myServices.getClosedTaskTab()).isEqualTo(com.android.tools.profilers.tasks.ProfilerTaskType.CALLSTACK_SAMPLE);
+  }
+
+  @Test
+  public void simpleperfStartCapturingIncludesProguardMappingWhenFlagEnabledAndDeployedByStudio() throws InterruptedException {
+    myServices.enableDeobfuscationForCallstackSample(true);
+    myServices.setAppDeployedByStudio(true);
+    String processName = myStage.getStudioProfilers().getProcess().getName();
+    myServices.setProguardMappings(Map.of(processName, "/path/to/mapping.txt"));
+    myStage.getProfilerConfigModel().setProfilingConfiguration(new SimpleperfConfiguration("My Config"));
+
+    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
+
+    List<Trace.TraceInfo> traces =
+      CpuProfiler.getTraceInfoFromSession(myStage.getStudioProfilers().getClient(), myStage.getStudioProfilers().getSession());
+    assertThat(traces).hasSize(1);
+    assertThat(traces.get(0).getConfiguration().getSimpleperfOptions().getProguardMappingFilesList())
+      .containsExactly("/path/to/mapping.txt");
+    assertThat(myServices.getLastRequestedProguardMappingDeviceSerial()).isEqualTo(myStage.getStudioProfilers().getDevice().getSerial());
+    assertThat(myServices.getLastRequestedProguardMappingPackageName()).isEqualTo(processName);
+  }
+
+  @Test
+  public void simpleperfStartCapturingSkipsProguardMappingWhenFlagDisabled() throws InterruptedException {
+    myServices.enableDeobfuscationForCallstackSample(false);
+    myServices.setAppDeployedByStudio(true);
+    String processName = myStage.getStudioProfilers().getProcess().getName();
+    myServices.setProguardMappings(Map.of(processName, "/path/to/mapping.txt"));
+    myStage.getProfilerConfigModel().setProfilingConfiguration(new SimpleperfConfiguration("My Config"));
+
+    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
+
+    List<Trace.TraceInfo> traces =
+      CpuProfiler.getTraceInfoFromSession(myStage.getStudioProfilers().getClient(), myStage.getStudioProfilers().getSession());
+    assertThat(traces).hasSize(1);
+    assertThat(traces.get(0).getConfiguration().getSimpleperfOptions().getProguardMappingFilesList()).isEmpty();
+    assertThat(myServices.getLastRequestedProguardMappingPackageName()).isNull();
+  }
+
+  @Test
+  public void simpleperfStartCapturingSkipsProguardMappingWhenNotDeployedByStudio() throws InterruptedException {
+    myServices.enableDeobfuscationForCallstackSample(true);
+    myServices.setAppDeployedByStudio(false);
+    String processName = myStage.getStudioProfilers().getProcess().getName();
+    myServices.setProguardMappings(Map.of(processName, "/path/to/mapping.txt"));
+    myStage.getProfilerConfigModel().setProfilingConfiguration(new SimpleperfConfiguration("My Config"));
+
+    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
+
+    List<Trace.TraceInfo> traces =
+      CpuProfiler.getTraceInfoFromSession(myStage.getStudioProfilers().getClient(), myStage.getStudioProfilers().getSession());
+    assertThat(traces).hasSize(1);
+    assertThat(traces.get(0).getConfiguration().getSimpleperfOptions().getProguardMappingFilesList()).isEmpty();
+  }
+
+  @Test
+  public void simpleperfStartCapturingStripsSubprocessSuffixForProguardMappingLookup() throws InterruptedException {
+    Common.Process subprocess = FakeTransportService.FAKE_PROCESS.toBuilder()
+      .setPid(FAKE_PID + 1)
+      .setName("com.example.app:remote")
+      .build();
+    myTransportService.addProcess(FakeTransportService.FAKE_DEVICE, subprocess);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    myStage.getStudioProfilers().setProcess(FakeTransportService.FAKE_DEVICE, subprocess);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    myStage = new CpuProfilerStage(myStage.getStudioProfilers());
+    myStage.getStudioProfilers().setStage(myStage);
+
+    myServices.enableDeobfuscationForCallstackSample(true);
+    myServices.setAppDeployedByStudio(true);
+    myServices.setProguardMappings(Map.of("com.example.app", "/path/to/mapping.txt"));
+    myStage.getProfilerConfigModel().setProfilingConfiguration(new SimpleperfConfiguration("My Config"));
+
+    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
+
+    List<Trace.TraceInfo> traces =
+      CpuProfiler.getTraceInfoFromSession(myStage.getStudioProfilers().getClient(), myStage.getStudioProfilers().getSession());
+    assertThat(traces).hasSize(1);
+    assertThat(traces.get(0).getConfiguration().getSimpleperfOptions().getProguardMappingFilesList())
+      .containsExactly("/path/to/mapping.txt");
+    assertThat(myServices.getLastRequestedProguardMappingPackageName()).isEqualTo("com.example.app");
+  }
+
+  @Test
+  public void nonSimpleperfStartCapturingDoesNotQueryProguardMapping() throws InterruptedException {
+    myServices.enableDeobfuscationForCallstackSample(true);
+    myServices.setAppDeployedByStudio(true);
+    String processName = myStage.getStudioProfilers().getProcess().getName();
+    myServices.setProguardMappings(Map.of(processName, "/path/to/mapping.txt"));
+    myStage.getProfilerConfigModel().setProfilingConfiguration(
+      ArtInstrumentedConfiguration.create("My ART Config", myServices.getFeatureConfig().isMethodTraceInEditorEnabled()));
+
+    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
+
+    assertThat(myServices.getLastRequestedProguardMappingPackageName()).isNull();
   }
 
   @Test

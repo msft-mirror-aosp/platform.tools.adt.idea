@@ -436,6 +436,10 @@ public final class StudioFlags {
     PROFILER, "trace.processor.shell", "Use Perfetto trace_processor_shell in Sherlock",
     "Uses Perfetto's trace_processor_shell over stdio instead of the custom gRPC trace processor wrapper");
 
+  public static final Flag<Boolean> PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE = new BooleanFlag(
+    PROFILER, "deobfuscation.for.callstack.sample", "Deobfuscation for Callstack Sample",
+    "Enable R8 deobfuscation for Callstack Sample traces of apps deployed by Android Studio");
+
   public static final Flag<Boolean> PROFILER_DEOBFUSCATION_FOR_NATIVE_ALLOCATIONS = new BooleanFlag(
     PROFILER, "deobfuscation.for.native.allocations", "Symbolization/Deobfuscation for Native Allocations",
     "Enable symbolization and deobfuscation for native allocations captures");

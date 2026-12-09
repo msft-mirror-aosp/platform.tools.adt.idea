@@ -91,6 +91,25 @@ class MappingFilesLocatorTest {
     assertThat(source.getMappings()).isEmpty()
   }
 
+  @Test
+  fun getLastModifiedMillisReturnsTimestampForRegularFile() {
+    val mapFile = temporaryFolder.newFile("mapping.txt")
+    mapFile.setLastModified(1234000L)
+
+    assertThat(MappingFilesLocator.getLastModifiedMillis(mapFile.absolutePath)).isEqualTo(mapFile.lastModified())
+  }
+
+  @Test
+  fun getLastModifiedMillisReturnsNullForInvalidPaths() {
+    val dir = temporaryFolder.newFolder("mapping_dir")
+    val missingPath = temporaryFolder.root.toPath().resolve("nonexistent.txt").toString()
+
+    assertThat(MappingFilesLocator.getLastModifiedMillis("")).isNull()
+    assertThat(MappingFilesLocator.getLastModifiedMillis(dir.absolutePath)).isNull()
+    assertThat(MappingFilesLocator.getLastModifiedMillis(missingPath)).isNull()
+    assertThat(MappingFilesLocator.getLastModifiedMillis("invalid\u0000path")).isNull()
+  }
+
   /** Helper to supply mapping files for testing. */
   private class DynamicR8MappingSource : R8MappingSource {
     private val mappings = mutableListOf<ProfilerR8MappingToken.R8Mapping>()

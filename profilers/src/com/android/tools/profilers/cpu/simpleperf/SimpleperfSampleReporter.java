@@ -36,12 +36,16 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import org.jetbrains.annotations.NotNull;
 
 public final class SimpleperfSampleReporter implements TracePreProcessor {
+  private static final String PROGUARD_MAPPING_FILE_FLAG = "--proguard-mapping-file";
+
   @NotNull private final DeviceInfo myDeviceInfo;
 
   public SimpleperfSampleReporter(@NotNull DeviceInfo deviceInfo) {
@@ -57,15 +61,20 @@ public final class SimpleperfSampleReporter implements TracePreProcessor {
    * the output if conversion is made successfully. If there is a failure while converting the raw trace to the format supported by
    * {@link SimpleperfTraceParser}, return {@link #FAILURE}.
    *
-   * @param trace      The raw trace data.
-   * @param symbolDirs A list of paths used to find symbols for the given trace.
-   *                   Note: They're passed to simpleperf report-sample command using the --symdir flag.
-   *                   One --symdir flag should be passed for each directory provided. If null the --symdir flag is not passed.
+   * @param trace                The raw trace data.
+   * @param symbolDirs           A list of paths used to find symbols for the given trace.
+   *                             Note: They're passed to simpleperf report-sample command using the --symdir flag.
+   *                             One --symdir flag should be passed for each directory provided.
+   * @param proguardMappingFiles A list of Proguard/R8 mapping file paths used to deobfuscate the trace.
+   *                             Passed to simpleperf report-sample using the --proguard-mapping-file flag.
+   *                             Invalid, non-existent, or unreadable paths are skipped.
    * @return
    */
   @Override
   @NotNull
-  public ByteString preProcessTrace(@NotNull ByteString trace, @NotNull List<String> symbolDirs) {
+  public ByteString preProcessTrace(@NotNull ByteString trace,
+                                    @NotNull List<String> symbolDirs,
+                                    @NotNull List<String> proguardMappingFiles) {
     try {
       if (trace.isEmpty()) {
         getLogger().error("Simpleperf preprocessing exited unsuccessfully. Input trace is empty.");
@@ -76,22 +85,10 @@ public final class SimpleperfSampleReporter implements TracePreProcessor {
       File processedTraceFile = FileUtil.createTempFile(
         String.format("%s%ctrace-%d", FileUtil.getTempDirectory(), File.separatorChar, System.currentTimeMillis()), ".trace", true);
 
-      List<String> command = getReportSampleCommand(trace, processedTraceFile, symbolDirs);
-      getLogger().info("Running simpleperf command: " + command);
-      Process reportSample = new ProcessBuilder(command).start();
-      reportSample.waitFor();
-
-      boolean reportSampleSuccess = reportSample.exitValue() == 0;
-      if (!reportSampleSuccess) {
-        String error = new BufferedReader(new InputStreamReader(reportSample.getErrorStream())).readLine();
-        getLogger().warn("simpleperf report-sample exited unsuccessfully. " + error);
-        logPreprocessError(CpuCaptureMetadata.CaptureStatus.PREPROCESS_FAILED_SIMPLEPERF_ERRORS_AT_EXIT);
-        return FAILURE;
-      }
-
-      ByteString processedTrace = ByteString.copyFrom(Files.readAllBytes(processedTraceFile.toPath()));
-      processedTraceFile.delete();
-      return processedTrace;
+      File inputTraceFile = tempFileFromByteString(trace);
+      List<String> baseCommand = buildBaseReportSampleCommand(inputTraceFile, processedTraceFile, symbolDirs);
+      List<String> mappingArgs = buildProguardMappingArgs(proguardMappingFiles);
+      return runReportSampleWithFallback(baseCommand, mappingArgs, processedTraceFile);
     }
     catch (IOException e) {
       getLogger().warn(String.format("I/O error when trying to execute simpleperf report-sample:\n%s", e.getMessage()));
@@ -106,15 +103,55 @@ public final class SimpleperfSampleReporter implements TracePreProcessor {
   }
 
   @VisibleForTesting
-  List<String> getReportSampleCommand(@NotNull ByteString trace, @NotNull File processedTrace, @NotNull List<String> symbolDirs)
+  @NotNull
+  ByteString runReportSampleWithFallback(@NotNull List<String> baseCommand,
+                                         @NotNull List<String> mappingArgs,
+                                         @NotNull File processedTraceFile)
+    throws IOException, InterruptedException {
+    List<String> command = new ArrayList<>(baseCommand.size() + mappingArgs.size());
+    command.addAll(baseCommand);
+    command.addAll(mappingArgs);
+
+    Process reportSample = runReportSample(command);
+    if (reportSample.exitValue() != 0 && !mappingArgs.isEmpty()) {
+      String error = readFirstErrorLine(reportSample);
+      getLogger().warn("simpleperf report-sample failed with Proguard mapping file(s), retrying without deobfuscation. " + error);
+      reportSample = runReportSample(baseCommand);
+    }
+    if (reportSample.exitValue() != 0) {
+      String error = readFirstErrorLine(reportSample);
+      getLogger().warn("simpleperf report-sample exited unsuccessfully. " + error);
+      logPreprocessError(CpuCaptureMetadata.CaptureStatus.PREPROCESS_FAILED_SIMPLEPERF_ERRORS_AT_EXIT);
+      return FAILURE;
+    }
+
+    ByteString processedTrace = ByteString.copyFrom(Files.readAllBytes(processedTraceFile.toPath()));
+    processedTraceFile.delete();
+    return processedTrace;
+  }
+
+  @VisibleForTesting
+  List<String> getReportSampleCommand(@NotNull ByteString trace,
+                                      @NotNull File processedTrace,
+                                      @NotNull List<String> symbolDirs,
+                                      @NotNull List<String> proguardMappingFiles)
     throws IOException {
+    List<String> command = buildBaseReportSampleCommand(tempFileFromByteString(trace), processedTrace, symbolDirs);
+    command.addAll(buildProguardMappingArgs(proguardMappingFiles));
+    return command;
+  }
+
+  @NotNull
+  private List<String> buildBaseReportSampleCommand(@NotNull File inputTrace,
+                                                    @NotNull File processedTrace,
+                                                    @NotNull List<String> symbolDirs) {
     List<String> command = new ArrayList<>();
     command.add(getSimpleperfBinaryPath());
     command.add("report-sample");
     command.add("--protobuf");
     command.add("--show-callchain");
     command.add("-i");
-    command.add(tempFileFromByteString(trace).getAbsolutePath());
+    command.add(inputTrace.getAbsolutePath());
     command.add("-o");
     command.add(processedTrace.getAbsolutePath());
     for (String path : symbolDirs) {
@@ -122,6 +159,44 @@ public final class SimpleperfSampleReporter implements TracePreProcessor {
       command.add(path);
     }
     return command;
+  }
+
+  @NotNull
+  private static List<String> buildProguardMappingArgs(@NotNull List<String> proguardMappingFiles) {
+    List<String> args = new ArrayList<>();
+    for (String mappingFile : proguardMappingFiles) {
+      if (mappingFile == null || mappingFile.isEmpty()) {
+        continue;
+      }
+      try {
+        Path mappingPath = Paths.get(mappingFile);
+        if (Files.isRegularFile(mappingPath) && Files.isReadable(mappingPath)) {
+          args.add(PROGUARD_MAPPING_FILE_FLAG);
+          args.add(mappingFile);
+        }
+        else {
+          getLogger().warn("Skipping missing or unreadable Proguard mapping file: " + mappingFile);
+        }
+      }
+      catch (InvalidPathException e) {
+        getLogger().warn("Skipping invalid Proguard mapping file path: " + mappingFile, e);
+      }
+    }
+    return args;
+  }
+
+  @NotNull
+  private static Process runReportSample(@NotNull List<String> command) throws IOException, InterruptedException {
+    getLogger().info("Running simpleperf command: " + command);
+    Process reportSample = new ProcessBuilder(command).start();
+    reportSample.waitFor();
+    return reportSample;
+  }
+
+  private static String readFirstErrorLine(@NotNull Process process) throws IOException {
+    try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getErrorStream()))) {
+      return reader.readLine();
+    }
   }
 
   @VisibleForTesting

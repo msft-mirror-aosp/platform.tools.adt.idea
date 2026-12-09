@@ -31,9 +31,6 @@ import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.UserDataHolderEx
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.util.concurrency.AppExecutorUtil
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Paths
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 
@@ -120,7 +117,7 @@ internal constructor(
       val mappingPath = mappingLocator.getMappings()[applicationId]
       val record =
         mappingPath?.let { path ->
-          getLastModifiedMillis(path)?.let { DeployedProguardMapping(path, it) }
+          MappingFilesLocator.getLastModifiedMillis(path)?.let { DeployedProguardMapping(path, it) }
         } ?: DeployedProguardMapping(null)
       val mappings = getDeployedProguardMappings(project)
       for (device in info.devices) {
@@ -149,19 +146,12 @@ internal constructor(
       val deployedMapping =
         project.getUserData(DEPLOYED_PROGUARD_MAPPINGS_KEY)?.get(DevicePackageKey(deviceSerial, packageName)) ?: return null
       val path = deployedMapping.mappingPath ?: return null
-      if (getLastModifiedMillis(path) != deployedMapping.lastModifiedMillis) {
+      if (MappingFilesLocator.getLastModifiedMillis(path) != deployedMapping.lastModifiedMillis) {
         Logger.getInstance(ProfilerExecutionListener::class.java)
           .info("R8 mapping file for $packageName on device '$deviceSerial' was modified or deleted since deployment: $path")
         return null
       }
       return path
     }
-
-    private fun getLastModifiedMillis(path: String): Long? =
-      try {
-        Files.getLastModifiedTime(Paths.get(path)).toMillis()
-      } catch (_: IOException) {
-        null
-      }
   }
 }

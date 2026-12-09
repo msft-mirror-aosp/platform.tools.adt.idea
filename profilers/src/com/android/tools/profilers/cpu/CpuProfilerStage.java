@@ -42,6 +42,7 @@ import com.android.tools.profilers.RecordingOption;
 import com.android.tools.profilers.RecordingOptionsModel;
 import com.android.tools.profilers.StreamingStage;
 import com.android.tools.profilers.StudioProfilers;
+import com.android.tools.profilers.TraceDeobfuscator;
 import com.android.tools.profilers.cpu.adapters.CpuDataProvider;
 import com.android.tools.profilers.cpu.config.ArtInstrumentedConfiguration;
 import com.android.tools.profilers.cpu.config.CpuProfilerConfigModel;
@@ -306,8 +307,19 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
       .setInitiationType(TraceInitiationType.INITIATED_BY_UI)
       .setTempPath(traceFilePath);
 
-    config.addOptions(configurationBuilder, Map.of(AdditionalOptions.APP_PKG_NAME, process.getName(), AdditionalOptions.SYMBOL_DIRS,
-                                                   getStudioProfilers().getIdeServices().getNativeSymbolsDirectories()));
+    Map<AdditionalOptions, Object> additionalOptions = new HashMap<>();
+    additionalOptions.put(AdditionalOptions.APP_PKG_NAME, process.getName());
+    additionalOptions.put(AdditionalOptions.SYMBOL_DIRS,
+                          getStudioProfilers().getIdeServices().getNativeSymbolsDirectories());
+    if (config.getTraceType() == ProfilingConfiguration.TraceType.SIMPLEPERF &&
+        getStudioProfilers().getIdeServices().getFeatureConfig().isDeobfuscationForCallstackSampleEnabled()) {
+      Map<String, String> proguardMaps = TraceDeobfuscator.resolveProguardMap(
+        getStudioProfilers().getIdeServices(), process.getName(), getStudioProfilers().getDevice().getSerial());
+      if (!proguardMaps.isEmpty()) {
+        additionalOptions.put(AdditionalOptions.PROGUARD_MAPPING_FILES, List.copyOf(proguardMaps.values()));
+      }
+    }
+    config.addOptions(configurationBuilder, additionalOptions);
 
     boolean isMethodTraceInEditorEnabled = getStudioProfilers().getIdeServices().getFeatureConfig().isMethodTraceInEditorEnabled();
     if (configurationBuilder.hasArtOptions()) {

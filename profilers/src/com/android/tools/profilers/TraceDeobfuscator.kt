@@ -19,11 +19,11 @@ import com.intellij.openapi.diagnostic.Logger
 import java.io.File
 
 /**
- * Makes the names in a recorded Perfetto trace readable before it is opened. It adds the R8 mapping of the app that Android Studio deployed
- * and, if asked, native symbols, through [IdeProfilerServices.symbolizeAndDeobfuscateTrace].
+ * Resolves R8 mapping files for apps deployed by Android Studio and deobfuscates recorded traces.
  *
- * It is not tied to the memory tasks, so any task that records a Perfetto trace of an app can use it; it only has to say whether its trace
- * has native frames.
+ * [deobfuscate] adds the R8 mapping and, if asked, native symbols to a recorded Perfetto trace through
+ * [IdeProfilerServices.symbolizeAndDeobfuscateTrace]. [resolveProguardMap] exposes the mapping lookup for other trace formats (such as
+ * Simpleperf) that apply the mapping file themselves.
  */
 object TraceDeobfuscator {
   private val logger = Logger.getInstance(TraceDeobfuscator::class.java)
@@ -53,7 +53,8 @@ object TraceDeobfuscator {
    * Returns the R8 mapping of [appName]'s package, keyed by the package name, or an empty map. Custom (global) process names, and apps not
    * deployed by Android Studio with minification enabled, have no mapping.
    */
-  private fun resolveProguardMap(services: IdeProfilerServices, appName: String, deviceSerial: String): Map<String, String> {
+  @JvmStatic
+  fun resolveProguardMap(services: IdeProfilerServices, appName: String, deviceSerial: String): Map<String, String> {
     val packageName = appName.substringBefore(':')
     if (packageName.isEmpty() || deviceSerial.isEmpty()) {
       return emptyMap()

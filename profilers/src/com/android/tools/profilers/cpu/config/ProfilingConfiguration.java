@@ -39,7 +39,8 @@ public abstract class ProfilingConfiguration implements OptionsProvider {
 
   public enum AdditionalOptions {
     SYMBOL_DIRS,
-    APP_PKG_NAME
+    APP_PKG_NAME,
+    PROGUARD_MAPPING_FILES
   }
 
   public enum TraceType {

@@ -1035,6 +1035,11 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
     }
 
     @Override
+    public boolean isDeobfuscationForCallstackSampleEnabled() {
+      return StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.get();
+    }
+
+    @Override
     public boolean isDeobfuscationForHeapDumpsEnabled() {
       return StudioFlags.PROFILER_DEOBFUSCATION_FOR_HEAP_DUMPS.get();
     }

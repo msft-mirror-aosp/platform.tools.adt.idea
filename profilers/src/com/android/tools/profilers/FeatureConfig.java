@@ -41,6 +41,7 @@ public interface FeatureConfig {
   boolean isLeakCanaryInEditorEnabled();
   boolean isProfilerHomeTabV2Enabled();
   boolean isRecordPerfettoHeapDumpEnabled();
+  boolean isDeobfuscationForCallstackSampleEnabled();
   boolean isDeobfuscationForHeapDumpsEnabled();
   boolean isDeobfuscationForNativeAllocationsEnabled();
 

@@ -15,17 +15,25 @@
  */
 package com.android.tools.idea.profilers.eventpreprocessor
 
+import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.protobuf.ByteString
 import com.android.tools.profiler.proto.Common
 import com.android.tools.profiler.proto.Trace
 import com.android.tools.profiler.proto.Transport
 import com.android.tools.profilers.cpu.FakeTracePreProcessor
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.util.io.FileUtil
+import org.junit.After
 import org.junit.Test
 
 class SimpleperfPipelinePreprocessorTest {
   companion object {
     const val TRACE_ID = 1234L
+  }
+
+  @After
+  fun tearDown() {
+    StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.clearOverride()
   }
 
   private val validEvent =
@@ -86,5 +94,85 @@ class SimpleperfPipelinePreprocessorTest {
     assertThat(fakePreprocessor.isTracePreProcessed).isTrue()
     val bytesRequest = Transport.BytesRequest.newBuilder().setId(TRACE_ID.toString()).build()
     assertThat(pipelinePreprocessor.shouldPreprocess(bytesRequest)).isFalse()
+  }
+
+  private fun traceStartEventWithMapping(mappingPath: String): Common.Event =
+    Common.Event.newBuilder()
+      .setTraceData(
+        Trace.TraceData.newBuilder()
+          .setTraceStarted(
+            Trace.TraceData.TraceStarted.newBuilder()
+              .setTraceInfo(
+                Trace.TraceInfo.newBuilder()
+                  .setTraceId(TRACE_ID)
+                  .setConfiguration(
+                    Trace.TraceConfiguration.newBuilder()
+                      .setSimpleperfOptions(
+                        Trace.SimpleperfOptions.newBuilder().addSymbolDirs("/sym/dir").addProguardMappingFiles(mappingPath)
+                      )
+                  )
+              )
+          )
+      )
+      .build()
+
+  @Test
+  fun proguardMappingFilesAndSymbolDirsAreForwardedToPreProcessor() {
+    StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.override(true)
+    val mappingFile = FileUtil.createTempFile("mapping", ".txt", true)
+    val fakePreprocessor = FakeTracePreProcessor()
+    val pipelinePreprocessor = SimpleperfPipelinePreprocessor(fakePreprocessor)
+    pipelinePreprocessor.preprocessEvent(traceStartEventWithMapping(mappingFile.absolutePath))
+    pipelinePreprocessor.preprocessBytes(TRACE_ID.toString(), ByteString.copyFromUtf8("DATA"))
+    assertThat(fakePreprocessor.isTracePreProcessed).isTrue()
+    assertThat(fakePreprocessor.symbolDirs).containsExactly("/sym/dir")
+    assertThat(fakePreprocessor.proguardMappingFiles).containsExactly(mappingFile.absolutePath)
+  }
+
+  @Test
+  fun proguardMappingFilesAreIgnoredWhenFlagDisabled() {
+    StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.override(false)
+    val mappingFile = FileUtil.createTempFile("mapping", ".txt", true)
+    val fakePreprocessor = FakeTracePreProcessor()
+    val pipelinePreprocessor = SimpleperfPipelinePreprocessor(fakePreprocessor)
+    pipelinePreprocessor.preprocessEvent(traceStartEventWithMapping(mappingFile.absolutePath))
+    pipelinePreprocessor.preprocessBytes(TRACE_ID.toString(), ByteString.copyFromUtf8("DATA"))
+    assertThat(fakePreprocessor.isTracePreProcessed).isTrue()
+    assertThat(fakePreprocessor.symbolDirs).containsExactly("/sym/dir")
+    assertThat(fakePreprocessor.proguardMappingFiles).isEmpty()
+  }
+
+  @Test
+  fun modifiedProguardMappingFileDuringRecordingIsSkipped() {
+    StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.override(true)
+    val mappingFile = FileUtil.createTempFile("mapping", ".txt", true)
+    val fakePreprocessor = FakeTracePreProcessor()
+    val pipelinePreprocessor = SimpleperfPipelinePreprocessor(fakePreprocessor)
+    pipelinePreprocessor.preprocessEvent(traceStartEventWithMapping(mappingFile.absolutePath))
+
+    // Simulate a rebuild overwriting mapping.txt while recording is in progress.
+    mappingFile.writeText("com.example.New -> a:\n")
+    assertThat(mappingFile.setLastModified(mappingFile.lastModified() + 5_000L)).isTrue()
+
+    pipelinePreprocessor.preprocessBytes(TRACE_ID.toString(), ByteString.copyFromUtf8("DATA"))
+    assertThat(fakePreprocessor.isTracePreProcessed).isTrue()
+    assertThat(fakePreprocessor.symbolDirs).containsExactly("/sym/dir")
+    assertThat(fakePreprocessor.proguardMappingFiles).isEmpty()
+  }
+
+  @Test
+  fun deletedProguardMappingFileDuringRecordingIsSkipped() {
+    StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.override(true)
+    val mappingFile = FileUtil.createTempFile("mapping", ".txt", true)
+    val fakePreprocessor = FakeTracePreProcessor()
+    val pipelinePreprocessor = SimpleperfPipelinePreprocessor(fakePreprocessor)
+    pipelinePreprocessor.preprocessEvent(traceStartEventWithMapping(mappingFile.absolutePath))
+
+    assertThat(mappingFile.delete()).isTrue()
+
+    pipelinePreprocessor.preprocessBytes(TRACE_ID.toString(), ByteString.copyFromUtf8("DATA"))
+    assertThat(fakePreprocessor.isTracePreProcessed).isTrue()
+    assertThat(fakePreprocessor.symbolDirs).containsExactly("/sym/dir")
+    assertThat(fakePreprocessor.proguardMappingFiles).isEmpty()
   }
 }

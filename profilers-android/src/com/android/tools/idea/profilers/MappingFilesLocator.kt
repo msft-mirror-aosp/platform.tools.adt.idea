@@ -17,9 +17,13 @@ package com.android.tools.idea.profilers
 
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.project.Project
+import java.io.IOException
 import java.lang.ref.WeakReference
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.attribute.BasicFileAttributes
 
 fun interface R8MappingSource {
   fun getMappings(): List<ProfilerR8MappingToken.R8Mapping>
@@ -52,7 +56,7 @@ class MappingFilesLocator(private val source: R8MappingSource) {
 
     val result = mutableMapOf<String, String>()
     for ((pkg, mappings) in byPackage) {
-      val chosen = mappings.maxByOrNull { getFileModifiedTime(it.text) }
+      val chosen = mappings.maxByOrNull { getLastModifiedMillis(it.text) ?: 0L }
       if (chosen != null) {
         result[pkg] = chosen.text.toAbsolutePath().toString()
       }
@@ -60,11 +64,26 @@ class MappingFilesLocator(private val source: R8MappingSource) {
     return result
   }
 
-  private fun getFileModifiedTime(path: Path): Long {
-    return try {
-      Files.getLastModifiedTime(path).toMillis()
-    } catch (e: Exception) {
-      0L
+  companion object {
+    /** Returns the last-modified timestamp (epoch millis) if [path] points to an existing regular file, or null otherwise. */
+    @JvmStatic
+    fun getLastModifiedMillis(path: Path): Long? =
+      try {
+        val attrs = Files.readAttributes(path, BasicFileAttributes::class.java)
+        if (attrs.isRegularFile) attrs.lastModifiedTime().toMillis() else null
+      } catch (_: IOException) {
+        null
+      }
+
+    /** Returns the last-modified timestamp (epoch millis) if [path] points to an existing regular file, or null otherwise. */
+    @JvmStatic
+    fun getLastModifiedMillis(path: String): Long? {
+      if (path.isEmpty()) return null
+      return try {
+        getLastModifiedMillis(Paths.get(path))
+      } catch (_: InvalidPathException) {
+        null
+      }
     }
   }
 }
