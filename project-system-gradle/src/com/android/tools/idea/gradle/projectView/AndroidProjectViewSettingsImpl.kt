@@ -20,9 +20,10 @@ import com.android.tools.idea.flags.StudioFlags
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent
 import com.google.wireless.android.sdk.stats.ProjectViewDefaultViewEvent
 import com.intellij.openapi.components.BaseState
-import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.components.RoamingType
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.SettingsCategory
+import com.intellij.openapi.components.SimplePersistentStateComponent
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.service
 import com.intellij.util.xmlb.annotations.OptionTag
@@ -30,10 +31,11 @@ import com.intellij.util.xmlb.annotations.OptionTag
 @Service(Service.Level.APP)
 @com.intellij.openapi.components.State(
   name = "AndroidProjectViewSettings",
-  storages = [Storage("androidProjectWindow.xml", roamingType = RoamingType.LOCAL)],
+  storages = [Storage("androidProjectWindow.xml", roamingType = RoamingType.DEFAULT)],
+  category = SettingsCategory.UI,
 )
-class AndroidProjectViewSettingsImpl : AndroidProjectViewSettings, PersistentStateComponent<ProjectViewSettingsState> {
-  private var state = ProjectViewSettingsState()
+class AndroidProjectViewSettingsImpl :
+  SimplePersistentStateComponent<ProjectViewSettingsState>(ProjectViewSettingsState()), AndroidProjectViewSettings {
 
   override var defaultToProjectView: Boolean
     get() = state.defaultToProjectView
@@ -43,17 +45,6 @@ class AndroidProjectViewSettingsImpl : AndroidProjectViewSettings, PersistentSta
         trackDefaultViewSetting(newValue)
       }
     }
-
-  override fun getState(): ProjectViewSettingsState = state
-
-  override fun loadState(newState: ProjectViewSettingsState) {
-    state = newState
-  }
-
-  override fun initializeComponent() {
-    defaultToProjectView = state.defaultToProjectView
-    super.initializeComponent()
-  }
 
   // Used by AdvancedSettingsImpl to configure the visibility of this setting
   fun isDefaultToProjectViewVisible(): Boolean {
