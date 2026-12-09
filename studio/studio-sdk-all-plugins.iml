@@ -273,6 +273,7 @@
     <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.kotlin.compilerPlugins.support.gradle" level="project" />
     <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.kotlin.compilerPlugins.support.maven" level="project" />
     <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.kotlin.compilerReferenceIndex" level="project" />
+    <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.kotlin.compilerReferenceIndex.maven" level="project" />
     <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.kotlin.completion.api" level="project" />
     <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.kotlin.completion.impl" level="project" />
     <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.kotlin.completion.ml" level="project" />
@@ -570,7 +571,7 @@
     <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.platform.problemView.core" level="project" />
     <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.platform.problemView.frontend" level="project" />
     <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.platform.problemView.security" level="project" />
-    <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.platform.problemView.security.frontend" level="project" />
+    <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.platform.problemView.security.backend" level="project" />
     <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.platform.problemView.shared" level="project" />
     <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.platform.problemView.ui" level="project" />
     <orderEntry type="library" scope="RUNTIME" name="studio-plugin-intellij.platform.progress.backend" level="project" />
