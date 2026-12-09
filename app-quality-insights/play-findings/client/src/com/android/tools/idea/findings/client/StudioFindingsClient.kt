@@ -140,7 +140,7 @@ private fun ProtoFindingData.toFindingContext(): FindingContext {
 private fun ProtoInAppLocation.toDomain(): AffectedScope? =
   when (locationTypeCase) {
     ProtoInAppLocation.LocationTypeCase.ARTIFACT -> AffectedScope.Artifact(artifact.versionCode)
-    ProtoInAppLocation.LocationTypeCase.RELEASE -> AffectedScope.Release(release.releaseName)
+    ProtoInAppLocation.LocationTypeCase.RELEASE -> AffectedScope.Release(release.displayName)
     else -> {
       LOG.warn("Encountered unknown location type: $locationTypeCase")
       null

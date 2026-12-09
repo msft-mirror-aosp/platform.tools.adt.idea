@@ -578,5 +578,5 @@ private fun createArtifactLocation(versionCode: String): ProtoInAppLocation {
 }
 
 private fun createReleaseLocation(releaseName: String): ProtoInAppLocation {
-  return ProtoInAppLocation.newBuilder().setRelease(ProtoInAppLocation.Release.newBuilder().setReleaseName(releaseName)).build()
+  return ProtoInAppLocation.newBuilder().setRelease(ProtoInAppLocation.Release.newBuilder().setDisplayName(releaseName)).build()
 }

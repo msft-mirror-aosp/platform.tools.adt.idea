@@ -336,5 +336,5 @@ private fun AffectedScope.toProto(): ProtoInAppLocation =
     is AffectedScope.Artifact ->
       ProtoInAppLocation.newBuilder().setArtifact(ProtoInAppLocation.Artifact.newBuilder().setVersionCode(versionCode)).build()
     is AffectedScope.Release ->
-      ProtoInAppLocation.newBuilder().setRelease(ProtoInAppLocation.Release.newBuilder().setReleaseName(releaseName)).build()
+      ProtoInAppLocation.newBuilder().setRelease(ProtoInAppLocation.Release.newBuilder().setDisplayName(releaseName)).build()
   }
