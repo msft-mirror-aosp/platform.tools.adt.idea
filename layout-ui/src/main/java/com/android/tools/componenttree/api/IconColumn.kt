@@ -93,7 +93,7 @@ class SingleTypeIconColumn<T>(
  * The [emptyIcon] is used to determine the width of the column and should be specified if the icons from [getIcon] and [getHoverIcon] are
  * not of size 16*16.
  */
-abstract class IconColumn(override val name: String, private val emptyIcon: Icon = EmptyIcon.ICON_16) : BadgeItem {
+abstract class IconColumn(override val name: String, internal val emptyIcon: Icon = EmptyIcon.ICON_16) : BadgeItem {
 
   override var renderer: BadgeRenderer? = null
 

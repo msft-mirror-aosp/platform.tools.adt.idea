@@ -32,4 +32,11 @@ interface BadgeItem : ColumnInfo {
 
   /** BadgeItems cannot display enabled/disabled badges */
   override fun isActionEnabled(item: Any): Boolean = true
+
+  /**
+   * True if this badge reads data that requires the read lock (e.g. PSI), so it is painted from a snapshot. See
+   * [ComponentTreeBuilder.withLockFreePainting].
+   */
+  val requiresReadLock: Boolean
+    get() = false
 }
