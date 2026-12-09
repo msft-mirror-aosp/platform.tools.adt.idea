@@ -16,6 +16,7 @@
 package com.android.tools.idea.editors.strings.table;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.intellij.openapi.actionSystem.DataSink;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.ui.components.JBScrollPane;
 import java.awt.Component;
@@ -606,7 +607,9 @@ public class FrozenColumnTable<M extends TableModel> {
       Point point = event.getPoint();
       FrozenColumnTable<M> source = subTable.getFrozenColumnTable();
       int viewRowIndex = subTable.rowAtPoint(point);
-      int viewColumnIndex = myConverter.applyAsInt(subTable.columnAtPoint(point));
+      int subColumnIndex = subTable.columnAtPoint(point);
+      // Keep -1 (outside of the columns): the scrollable table's converter would map it to the last frozen column.
+      int viewColumnIndex = subColumnIndex < 0 ? -1 : myConverter.applyAsInt(subColumnIndex);
       FrozenColumnTableEvent frozenColumnTableEvent = new FrozenColumnTableEvent(source, viewRowIndex, viewColumnIndex, point, subTable);
 
       source.getListeners().forEach(listener -> listener.cellPopupTriggered(frozenColumnTableEvent));
@@ -1129,6 +1132,10 @@ public class FrozenColumnTable<M extends TableModel> {
 
   boolean isPastePossible() {
     return false;
+  }
+
+  /** Adds the data of the selection to the data context of the sub tables. Overridden by subclasses that provide data. */
+  void uiDataSnapshot(@NotNull DataSink sink) {
   }
 
   /** Returns whether a cell editor is open in either sub table. */

@@ -23,6 +23,8 @@ import com.android.tools.idea.res.ResourceNotificationManager.ResourceVersion
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.util.androidFacet
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
+import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.fileEditor.FileEditorStateLevel
 import com.intellij.openapi.util.Disposer
@@ -122,6 +124,12 @@ class StringResourceEditorTest {
   @Test
   fun file() {
     assertThat(editor.file).isEqualTo(stringsVirtualFile)
+  }
+
+  @Test
+  fun providesFileEditorAndModule() {
+    assertThat(editor.getData(PlatformDataKeys.FILE_EDITOR.name)).isSameAs(editor)
+    assertThat(editor.getData(PlatformCoreDataKeys.MODULE.name)).isEqualTo(projectRule.module)
   }
 
   @Test

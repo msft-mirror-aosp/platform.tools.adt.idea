@@ -17,6 +17,7 @@ package com.android.tools.idea.editors.strings;
 
 import static com.android.testutils.AsyncTestUtils.waitForCondition;
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 import static org.mockito.Mockito.when;
 
 import com.android.ide.common.rendering.api.ResourceNamespace;
@@ -57,13 +58,20 @@ import com.intellij.ide.DataManager;
 import com.intellij.ide.PasteProvider;
 import com.intellij.ide.impl.HeadlessDataManager;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.ActionPopupMenu;
 import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.DataProvider;
+import com.intellij.openapi.actionSystem.DefaultActionGroup;
+import com.intellij.openapi.actionSystem.PlatformCoreDataKeys;
 import com.intellij.openapi.actionSystem.PlatformDataKeys;
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.command.undo.UndoManager;
 import com.intellij.openapi.editor.Document;
@@ -94,6 +102,7 @@ import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.impl.PsiDocumentTransactionListener;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
+import com.intellij.testFramework.TestActionEvent;
 import com.intellij.util.concurrency.SameThreadExecutor;
 import com.intellij.util.ref.GCUtil;
 import java.awt.Component;
@@ -117,7 +126,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.AbstractButton;
 import javax.swing.CellEditor;
 import javax.swing.DefaultCellEditor;
-import javax.swing.JMenuItem;
 import javax.swing.JTable;
 import javax.swing.SwingUtilities;
 import org.jetbrains.android.AndroidTestCase;
@@ -1068,49 +1076,37 @@ public final class StringResourceViewPanelTest extends AndroidTestCase {
   }
 
   public void testDeleteActionTextAndVisibilityForSelection() {
-    DeleteStringAction action = new DeleteStringAction(myPanel);
-    JMenuItem item = new JMenuItem();
     int frColumn = findLocaleColumn("fr");
     assertThat(myTable.getValueAt(0, frColumn)).isEqualTo("");
     assertThat(myTable.getValueAt(1, frColumn)).isEqualTo("Key 2 fr");
 
     // A single cell without a value:
     myTable.selectCellAt(0, frColumn);
-    action.update(item, 0, frColumn);
-    assertThat(item.isVisible()).isFalse();
+    assertThat(update("TranslationsEditor.Delete", createCellPopupDataContext()).getPresentation().isVisible()).isFalse();
 
     // A selection where only a cell other than the lead cell has a value:
     selectRange(1, frColumn, 0, frColumn);
     assertThat(myTable.getSelectedModelRowIndex()).isEqualTo(0);
-    action.update(item, 0, frColumn);
-    assertThat(item.isVisible()).isTrue();
-    assertThat(item.getText()).isEqualTo("Delete String(s)");
+    AnActionEvent delete = update("TranslationsEditor.Delete", createCellPopupDataContext());
+    assertThat(delete.getPresentation().isVisible()).isTrue();
+    assertThat(delete.getPresentation().getText()).isEqualTo("Delete String(s)");
 
     // A selection of several columns without any value (key1 has no "fr" and no "hi" value):
     int hiColumn = findLocaleColumn("hi");
     assertThat(hiColumn).isEqualTo(frColumn + 1);
     selectRange(0, frColumn, 0, hiColumn);
-    action.update(item, 0, frColumn);
-    assertThat(item.isVisible()).isFalse();
+    assertThat(DeleteStringAction.getText(myTable)).isNull();
 
     // A selection containing a key column, even if the lead cell is a string value:
     selectRange(0, StringResourceTableModel.UNTRANSLATABLE_COLUMN, 1, frColumn);
-    action.update(item, 1, frColumn);
-    assertThat(item.isVisible()).isTrue();
-    assertThat(item.getText()).isEqualTo("Delete Key(s)");
+    delete = update("TranslationsEditor.Delete", createCellPopupDataContext());
+    assertThat(delete.getPresentation().isVisible()).isTrue();
+    assertThat(delete.getPresentation().getText()).isEqualTo("Delete Key(s)");
 
-    // Nothing selected: the cell under the mouse is selected.
-    myTable.clearSelection();
-    action.update(item, 1, frColumn);
-    assertThat(myTable.getSelectedModelCells()).containsExactly(new FrozenColumnTable.ModelCell(1, frColumn));
-    assertThat(item.isVisible()).isTrue();
-    assertThat(item.getText()).isEqualTo("Delete String(s)");
-
-    // Key column selected with no row, right-clicking empty space: hidden.
+    // A key column selected with no row selected: hidden.
     myTable.clearSelection();
     myTable.gotoColumn(StringResourceTableModel.KEY_COLUMN, false);
-    action.update(item, -1, -1);
-    assertThat(item.isVisible()).isFalse();
+    assertThat(DeleteStringAction.getText(myTable)).isNull();
   }
 
   public void testRemoveLocalesOfSelectedColumns() {
@@ -1121,7 +1117,7 @@ public final class StringResourceViewPanelTest extends AndroidTestCase {
         removedLocales.add(locale);
       }
     };
-    RemoveLocaleMouseListener listener = new RemoveLocaleMouseListener(myPanel, () -> myStringResourceWriter);
+    AnAction action = ActionManager.getInstance().getAction("TranslationsEditor.RemoveLocale");
     StringResourceTableModel model = myTable.getModel();
     int enColumn = findLocaleColumn("en");
     int frColumn = findLocaleColumn("fr");
@@ -1129,20 +1125,23 @@ public final class StringResourceViewPanelTest extends AndroidTestCase {
     TestDialogManager.setTestDialog(TestDialog.OK, getTestRootDisposable());
 
     // Not a locale column:
-    assertThat(listener.createRemoveLocalesMenuItem(StringResourceTableModel.DEFAULT_VALUE_COLUMN)).isNull();
+    assertThat(update("TranslationsEditor.RemoveLocale", createLocaleHeaderPopupDataContext(StringResourceTableModel.DEFAULT_VALUE_COLUMN))
+                 .getPresentation().isVisible()).isFalse();
 
     // Without a selection:
-    JMenuItem item = notNull(listener.createRemoveLocalesMenuItem(frColumn));
-    assertThat(item.getText()).isEqualTo("Remove Locale");
-    item.doClick();
+    AnActionEvent event = update("TranslationsEditor.RemoveLocale", createLocaleHeaderPopupDataContext(frColumn));
+    assertThat(event.getPresentation().isVisible()).isTrue();
+    assertThat(event.getPresentation().getText()).isEqualTo("Remove Locale");
+    action.actionPerformed(event);
     assertThat(removedLocales).containsExactly(model.getLocale(frColumn));
     removedLocales.clear();
 
     // Several selected locale columns, and the header of one of them (confirmed in the dialog):
     selectRange(0, enColumn, 1, enColumn + 2);
-    item = notNull(listener.createRemoveLocalesMenuItem(enColumn + 1));
-    assertThat(item.getText()).isEqualTo("Remove 3 Locales");
-    item.doClick();
+    event = update("TranslationsEditor.RemoveLocale", createLocaleHeaderPopupDataContext(enColumn + 1));
+    assertThat(event.getPresentation().isVisible()).isTrue();
+    assertThat(event.getPresentation().getText()).isEqualTo("Remove 3 Locales");
+    action.actionPerformed(event);
     assertThat(removedLocales)
       .containsExactly(model.getLocale(enColumn), model.getLocale(enColumn + 1), model.getLocale(enColumn + 2))
       .inOrder();
@@ -1151,29 +1150,80 @@ public final class StringResourceViewPanelTest extends AndroidTestCase {
     // Declining the confirmation removes nothing:
     TestDialogManager.setTestDialog(TestDialog.NO, getTestRootDisposable());
     selectRange(0, enColumn, 1, enColumn + 2);
-    notNull(listener.createRemoveLocalesMenuItem(enColumn + 1)).doClick();
+    action.actionPerformed(update("TranslationsEditor.RemoveLocale", createLocaleHeaderPopupDataContext(enColumn + 1)));
     assertThat(removedLocales).isEmpty();
     TestDialogManager.setTestDialog(TestDialog.OK, getTestRootDisposable());
 
     // The header of a locale column outside of the selection:
     selectRange(0, enColumn, 1, enColumn + 2);
-    item = notNull(listener.createRemoveLocalesMenuItem(frColumn));
-    assertThat(item.getText()).isEqualTo("Remove Locale");
-    item.doClick();
+    event = update("TranslationsEditor.RemoveLocale", createLocaleHeaderPopupDataContext(frColumn));
+    assertThat(event.getPresentation().getText()).isEqualTo("Remove Locale");
+    action.actionPerformed(event);
     assertThat(removedLocales).containsExactly(model.getLocale(frColumn));
     removedLocales.clear();
 
     // Only one locale column among the selected columns:
     selectRange(0, StringResourceTableModel.KEY_COLUMN, 0, enColumn);
-    item = notNull(listener.createRemoveLocalesMenuItem(enColumn));
-    assertThat(item.getText()).isEqualTo("Remove Locale");
-    item.doClick();
+    event = update("TranslationsEditor.RemoveLocale", createLocaleHeaderPopupDataContext(enColumn));
+    assertThat(event.getPresentation().getText()).isEqualTo("Remove Locale");
+    action.actionPerformed(event);
     assertThat(removedLocales).containsExactly(model.getLocale(enColumn));
+    removedLocales.clear();
+
+    // Clearing the selection after opening the header popup still removes the snapshot locales:
+    selectRange(0, enColumn, 1, enColumn + 2);
+    DataContext headerContext = createLocaleHeaderPopupDataContext(enColumn + 1);
+    myTable.clearSelection();
+    action.actionPerformed(update("TranslationsEditor.RemoveLocale", headerContext));
+    assertThat(removedLocales)
+      .containsExactly(model.getLocale(enColumn), model.getLocale(enColumn + 1), model.getLocale(enColumn + 2))
+      .inOrder();
+  }
+
+  public void testRemoveLocalesOfSelectionOutsideHeaderPopupAsksForConfirmation() {
+    List<Locale> removedLocales = new ArrayList<>();
+    myStringResourceWriter = new StringResourceWriterDelegate(StringResourceWriter.INSTANCE) {
+      @Override
+      public void removeLocale(@NotNull Locale locale, @NotNull AndroidFacet facet, @NotNull Object requestor) {
+        removedLocales.add(locale);
+      }
+    };
+    AnAction action = ActionManager.getInstance().getAction("TranslationsEditor.RemoveLocale");
+    StringResourceTableModel model = myTable.getModel();
+    int frColumn = findLocaleColumn("fr");
+    // Like a keyboard shortcut or Find Action in the editor: no locales of a header popup.
+    DataContext context = SimpleDataContext.builder().add(PopupDataKeys.PANEL, myPanel).add(PopupDataKeys.TABLE, myTable).build();
+    List<String> messages = new ArrayList<>();
+    TestDialogManager.setTestDialog(message -> {
+      messages.add(message);
+      return Messages.NO;
+    }, getTestRootDisposable());
+
+    // Without a selection:
+    myTable.clearSelection();
+    assertThat(update("TranslationsEditor.RemoveLocale", context).getPresentation().isEnabledAndVisible()).isFalse();
+
+    // Not a locale column:
+    myTable.selectCellAt(0, StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+    assertThat(update("TranslationsEditor.RemoveLocale", context).getPresentation().isEnabledAndVisible()).isFalse();
+
+    // A cell of a locale column; declining the confirmation removes nothing:
+    myTable.selectCellAt(0, frColumn);
+    AnActionEvent event = update("TranslationsEditor.RemoveLocale", context);
+    assertThat(event.getPresentation().isEnabledAndVisible()).isTrue();
+    assertThat(event.getPresentation().getText()).isEqualTo("Remove Locale");
+    action.actionPerformed(event);
+    assertThat(messages).containsExactly("Remove the locale " + model.getLocale(frColumn) + "? This deletes its values folder.");
+    assertThat(removedLocales).isEmpty();
+
+    TestDialogManager.setTestDialog(TestDialog.OK, getTestRootDisposable());
+    action.actionPerformed(update("TranslationsEditor.RemoveLocale", context));
+    assertThat(removedLocales).containsExactly(model.getLocale(frColumn));
   }
 
   public void testRemoveLocalesUndoesMultipleLocalesInOneStep() {
     UndoManager undoManager = UndoManager.getInstance(getProject());
-    RemoveLocaleMouseListener listener = new RemoveLocaleMouseListener(myPanel, () -> myStringResourceWriter);
+    AnAction action = ActionManager.getInstance().getAction("TranslationsEditor.RemoveLocale");
     int enColumn = findLocaleColumn("en");
     int nextColumn = enColumn + 1;
     Locale nextLocale = notNull(myTable.getModel().getLocale(nextColumn));
@@ -1187,9 +1237,9 @@ public final class StringResourceViewPanelTest extends AndroidTestCase {
     TestDialogManager.setTestDialog(TestDialog.OK, getTestRootDisposable());
 
     selectRange(0, enColumn, 0, nextColumn);
-    JMenuItem item = notNull(listener.createRemoveLocalesMenuItem(enColumn));
-    assertThat(item.getText()).isEqualTo("Remove 2 Locales");
-    item.doClick();
+    AnActionEvent event = update("TranslationsEditor.RemoveLocale", createLocaleHeaderPopupDataContext(enColumn));
+    assertThat(event.getPresentation().getText()).isEqualTo("Remove 2 Locales");
+    action.actionPerformed(event);
 
     assertThat(resDir.findChild("values-en")).isNull();
     assertThat(resDir.findChild(nextFolder)).isNull();
@@ -1204,7 +1254,7 @@ public final class StringResourceViewPanelTest extends AndroidTestCase {
 
   public void testRemoveOneLocaleUndoesInOneStepNamedAfterLocale() {
     UndoManager undoManager = UndoManager.getInstance(getProject());
-    RemoveLocaleMouseListener listener = new RemoveLocaleMouseListener(myPanel, () -> myStringResourceWriter);
+    AnAction action = ActionManager.getInstance().getAction("TranslationsEditor.RemoveLocale");
     int frColumn = findLocaleColumn("fr");
     Locale fr = notNull(myTable.getModel().getLocale(frColumn));
     VirtualFile resDir = myRepository.getResourceDirs().iterator().next();
@@ -1217,9 +1267,9 @@ public final class StringResourceViewPanelTest extends AndroidTestCase {
     }, getTestRootDisposable());
 
     myTable.clearSelection();
-    JMenuItem item = notNull(listener.createRemoveLocalesMenuItem(frColumn));
-    assertThat(item.getText()).isEqualTo("Remove Locale");
-    item.doClick();
+    AnActionEvent event = update("TranslationsEditor.RemoveLocale", createLocaleHeaderPopupDataContext(frColumn));
+    assertThat(event.getPresentation().getText()).isEqualTo("Remove Locale");
+    action.actionPerformed(event);
     assertThat(dialogs.get()).isEqualTo(0);
     // Confirms the undo of the deleted folder:
     TestDialogManager.setTestDialog(TestDialog.OK, getTestRootDisposable());
@@ -1232,33 +1282,74 @@ public final class StringResourceViewPanelTest extends AndroidTestCase {
   }
 
   public void testGoToDeclarationUsesLeadCell() {
-    GoToDeclarationAction action = new GoToDeclarationAction(getProject());
-    JMenuItem item = new JMenuItem();
     StringResourceTableModel model = myTable.getModel();
     int enColumn = findLocaleColumn("en");
     int frColumn = findLocaleColumn("fr");
 
     // A multi-cell selection with the lead cell at key2 in the column to the right of "en", right-clicked at key1 in "en":
     selectRange(0, enColumn, 1, enColumn + 1);
-    action.update(item, myTable, 0, enColumn);
-    assertThat(item.isVisible()).isTrue();
+    AnActionEvent goTo = update("TranslationsEditor.GoToDeclaration", createCellPopupDataContext());
+    assertThat(goTo.getPresentation().isVisible()).isTrue();
     ResourceItem leadItem = model.getStringResourceAt(1).getTranslationAsResourceItem(notNull(model.getLocale(enColumn + 1)));
     assertThat(leadItem).isNotNull();
-    assertThat(action.getItem()).isSameAs(leadItem);
+    assertThat(GoToDeclarationAction.getLeadItem(myTable)).isSameAs(leadItem);
 
     // The lead cell has no value (key1 has no "fr" value), even though the right-clicked cell has one:
     selectRange(1, frColumn, 0, frColumn);
-    action.update(item, myTable, 1, frColumn);
-    assertThat(item.isVisible()).isFalse();
-    assertThat(action.getItem()).isNull();
+    goTo = update("TranslationsEditor.GoToDeclaration", createCellPopupDataContext());
+    assertThat(goTo.getPresentation().isVisible()).isFalse();
+    assertThat(GoToDeclarationAction.getLeadItem(myTable)).isNull();
+  }
 
-    // Nothing selected: the cell under the mouse is selected.
+  private @NotNull DataContext createCellPopupDataContext() {
+    return myPanel.createCellPopupDataContext(myTable.getScrollableTable());
+  }
+
+  public void testCellPopupWithoutSelectionSelectsClickedCell() {
+    int frColumn = findLocaleColumn("fr");
+
+    // Nothing selected: the right-clicked cell gets selected, and the popup acts on it.
     myTable.clearSelection();
-    action.update(item, myTable, 2, StringResourceTableModel.DEFAULT_VALUE_COLUMN);
-    assertThat(myTable.getSelectedModelRowIndex()).isEqualTo(2);
-    assertThat(item.isVisible()).isTrue();
-    assertThat(action.getItem()).isSameAs(model.getStringResourceAt(2).getDefaultValueAsResourceItem());
-    assertThat(notNull(action.getItem()).getName()).isEqualTo("key3");
+    DataContext dataContext = myPanel.prepareCellPopup(myTable.getScrollableTable(), 1, frColumn);
+    assertThat(dataContext).isNotNull();
+    assertThat(myTable.getSelectedModelCells()).containsExactly(new FrozenColumnTable.ModelCell(1, frColumn));
+    AnActionEvent delete = update("TranslationsEditor.Delete", dataContext);
+    assertThat(delete.getPresentation().isVisible()).isTrue();
+    assertThat(delete.getPresentation().getText()).isEqualTo("Delete String(s)");
+
+    // Outside of the cells: no popup, and the selection is kept.
+    assertThat(myPanel.prepareCellPopup(myTable.getScrollableTable(), -1, -1)).isNull();
+    assertThat(myTable.getSelectedModelCells()).containsExactly(new FrozenColumnTable.ModelCell(1, frColumn));
+  }
+
+  public void testCellPopupMenuUsesRegisteredGroupAndPlace() {
+    int frColumn = findLocaleColumn("fr");
+    myTable.clearSelection();
+
+    ActionPopupMenu menu = myPanel.createCellPopupMenu(myTable.getScrollableTable(), 1, frColumn);
+    assertThat(menu).isNotNull();
+    assertThat(menu.getPlace()).isEqualTo(StringResourceViewPanel.CELL_POPUP_PLACE);
+    assertThat(menu.getActionGroup()).isSameAs(ActionManager.getInstance().getAction(StringResourceViewPanel.CELL_POPUP_GROUP_ID));
+    assertThat(myTable.getSelectedModelCells()).containsExactly(new FrozenColumnTable.ModelCell(1, frColumn));
+
+    // Outside of the cells: no popup.
+    assertThat(myPanel.createCellPopupMenu(myTable.getScrollableTable(), -1, -1)).isNull();
+  }
+
+  public void testLocaleHeaderPopupMenuUsesRegisteredGroupAndPlace() {
+    ActionPopupMenu menu = myPanel.createLocaleHeaderPopupMenu(myTable.getScrollableTable().getTableHeader(), findLocaleColumn("fr"));
+    assertThat(menu).isNotNull();
+    assertThat(menu.getPlace()).isEqualTo(StringResourceViewPanel.LOCALE_HEADER_POPUP_PLACE);
+    assertThat(menu.getActionGroup())
+      .isSameAs(ActionManager.getInstance().getAction(StringResourceViewPanel.LOCALE_HEADER_POPUP_GROUP_ID));
+
+    // A header without a locale: no popup.
+    assertThat(myPanel.createLocaleHeaderPopupMenu(myTable.getFrozenTable().getTableHeader(), StringResourceTableModel.KEY_COLUMN))
+      .isNull();
+  }
+
+  private @NotNull DataContext createLocaleHeaderPopupDataContext(int modelColumn) {
+    return myPanel.createLocaleHeaderPopupDataContext(myTable.getScrollableTable().getTableHeader(), modelColumn);
   }
 
   /** Selects the view rows and columns from the anchor cell to the lead cell, like a shift-click does. */
@@ -2358,6 +2449,307 @@ public final class StringResourceViewPanelTest extends AndroidTestCase {
 
     // The text field should not have grown after assigning the long Bengla text.
     assertThat(textField.getWidth()).isEqualTo(width);
+  }
+
+  public void testTranslationsEditorActionGroupsAreRegistered() {
+    assertThat(ActionManager.getInstance().getAction(StringResourceViewPanel.TOOLBAR_GROUP_ID)).isInstanceOf(DefaultActionGroup.class);
+    assertThat(getChildActionIds(StringResourceViewPanel.CELL_POPUP_GROUP_ID)).containsAllOf(
+      "TranslationsEditor.GoToDeclaration",
+      "TranslationsEditor.Delete",
+      "TranslationsEditor.CopyAllColumns").inOrder();
+    assertThat(getChildActionIds(StringResourceViewPanel.LOCALE_HEADER_POPUP_GROUP_ID)).contains("TranslationsEditor.RemoveLocale");
+  }
+
+  public void testPopupActionsAreDumbAware() {
+    // The Translations Editor works while indexing, and so do its popup menus (none of their actions need indices):
+    for (String id : List.of("TranslationsEditor.GoToDeclaration", "TranslationsEditor.Delete", "TranslationsEditor.CopyAllColumns",
+                             "TranslationsEditor.RemoveLocale")) {
+      assertWithMessage(id).that(DumbService.isDumbAware(ActionManager.getInstance().getAction(id))).isTrue();
+    }
+  }
+
+  public void testToolbarContainsToolbarGroupBeforeHelpAction() {
+    AnAction[] actions = ((DefaultActionGroup)notNull(myPanel.getToolbar()).getActionGroup()).getChildActionsOrStubs();
+    int last = actions.length - 1;
+
+    assertThat(actions[last]).isInstanceOf(BrowserHelpAction.class);
+    assertThat(actions[last - 1]).isSameAs(ActionManager.getInstance().getAction(StringResourceViewPanel.TOOLBAR_GROUP_ID));
+    // The documented place (TranslationDataKeys.TOOLBAR_PLACE), as a literal so that changing it fails here:
+    assertThat(notNull(myPanel.getToolbar()).getPlace()).isEqualTo("TranslationsEditorToolbar");
+  }
+
+  public void testToolbarDataContextHasNoTranslationDataKeys() {
+    useProductionDataManager();
+    selectRange(0, StringResourceTableModel.DEFAULT_VALUE_COLUMN, 1, findLocaleColumn("fr"));
+    DataContext dataContext = DataManager.getInstance().getDataContext(myPanel.getLoadingPanel());
+
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_STRING_KEYS)).isNull();
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_LOCALES)).isNull();
+  }
+
+  public void testComponentDataContextProvidesPanelAndTableToActions() {
+    useProductionDataManager();
+    myTable.selectCellAt(1, getModelColumn(Locale.create("en-rGB")));
+    List<String> actionIds = List.of("TranslationsEditor.GoToDeclaration", "TranslationsEditor.Delete", "TranslationsEditor.CopyAllColumns");
+
+    // Keymap shortcuts and Find Action build their data context from the focused component, such as the text fields below the table:
+    List<Component> components = List.of(myPanel.getLoadingPanel(), myPanel.myXmlTextField);
+    for (Component component : components) {
+      DataContext dataContext = DataManager.getInstance().getDataContext(component);
+      assertThat(dataContext.getData(PopupDataKeys.PANEL)).isSameAs(myPanel);
+      assertThat(dataContext.getData(PopupDataKeys.TABLE)).isSameAs(myTable);
+      for (String id : actionIds) {
+        assertWithMessage(id).that(update(id, dataContext).getPresentation().isVisible()).isTrue();
+      }
+    }
+
+    // Go to Declaration opens the declaration of the lead cell while the editor is open:
+    AnAction goToDeclaration = ActionManager.getInstance().getAction("TranslationsEditor.GoToDeclaration");
+    AnActionEvent goTo = update("TranslationsEditor.GoToDeclaration", DataManager.getInstance().getDataContext(myPanel.myXmlTextField));
+    FileEditorManager fileEditorManager = FileEditorManager.getInstance(getProject());
+    goToDeclaration.actionPerformed(goTo);
+    waitForGoToDeclaration();
+    assertThat(Arrays.stream(fileEditorManager.getOpenFiles()).map(file -> file.getParent().getName() + "/" + file.getName()).toList())
+      .containsExactly("values-en-rGB/strings.xml");
+    for (VirtualFile file : fileEditorManager.getOpenFiles()) {
+      fileEditorManager.closeFile(file);
+    }
+
+    // ...and does nothing once the editor is closed:
+    Disposer.dispose(myPanel);
+    goToDeclaration.actionPerformed(goTo);
+    waitForGoToDeclaration();
+    assertThat(fileEditorManager.getOpenFiles()).isEmpty();
+  }
+
+  /**
+   * Waits for Go to Declaration, which looks up the declaration in a non-blocking read action and opens it on the EDT.
+   */
+  private static void waitForGoToDeclaration() {
+    NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+    PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+  }
+
+  public void testKeyCellPopupProvidesStringKey() {
+    myTable.selectCellAt(1, StringResourceTableModel.KEY_COLUMN);
+    DataContext dataContext = myPanel.createCellPopupDataContext(myTable.getFrozenTable());
+
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_STRING_KEYS)).containsExactly("key2");
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_LOCALES)).isNull();
+  }
+
+  public void testValueCellPopupProvidesStringKeyWithoutLocale() {
+    myTable.selectCellAt(1, StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+    DataContext dataContext = myPanel.createCellPopupDataContext(myTable.getFrozenTable());
+
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_STRING_KEYS)).containsExactly("key2");
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_LOCALES)).isNull();
+  }
+
+  public void testCellPopupProvidesKeysAndLocalesOfSelection() {
+    int enColumn = findLocaleColumn("en");
+    int frColumn = findLocaleColumn("fr");
+    String otherLocale = notNull(myTable.getModel().getLocale(enColumn + 1)).qualifier.getFolderSegment();
+
+    // Several rows and several locale columns:
+    selectRange(0, enColumn, 2, enColumn + 1);
+    DataContext dataContext = createCellPopupDataContext();
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_STRING_KEYS)).containsExactly("key1", "key2", "key3").inOrder();
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_LOCALES)).containsExactly("en", otherLocale).inOrder();
+
+    // One row and several locale columns:
+    selectRange(0, enColumn, 0, enColumn + 1);
+    dataContext = createCellPopupDataContext();
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_STRING_KEYS)).containsExactly("key1");
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_LOCALES)).containsExactly("en", otherLocale).inOrder();
+
+    // Several rows and one locale column:
+    selectRange(1, frColumn, 2, frColumn);
+    dataContext = createCellPopupDataContext();
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_STRING_KEYS)).containsExactly("key2", "key3").inOrder();
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_LOCALES)).containsExactly("fr");
+
+    // Key and default value columns only: all locales.
+    selectRange(1, StringResourceTableModel.KEY_COLUMN, 2, StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+    dataContext = createCellPopupDataContext();
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_STRING_KEYS)).containsExactly("key2", "key3").inOrder();
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_LOCALES)).isNull();
+  }
+
+  public void testCellPopupProvidesKeysInViewOrderOfSortedTable() {
+    myTable.getFrozenTable().getRowSorter().toggleSortOrder(StringResourceTableModel.KEY_COLUMN);
+    assertThat(myTable.getColumnAt(StringResourceTableModel.KEY_COLUMN).subList(0, 3)).containsExactly("donottranslate_key1",
+                                                                                                         "donottranslate_key2",
+                                                                                                         "key1").inOrder();
+
+    selectRange(0, StringResourceTableModel.KEY_COLUMN, 2, StringResourceTableModel.KEY_COLUMN);
+    DataContext dataContext = createCellPopupDataContext();
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_STRING_KEYS))
+      .containsExactly("donottranslate_key1", "donottranslate_key2", "key1").inOrder();
+  }
+
+  public void testTableProvidesKeysAndLocalesOfSelection() {
+    useProductionDataManager();
+    int frColumn = findLocaleColumn("fr");
+    selectRange(1, StringResourceTableModel.DEFAULT_VALUE_COLUMN, 2, frColumn);
+
+    for (JTable table : List.of(myTable.getFrozenTable(), myTable.getScrollableTable())) {
+      DataContext dataContext = DataManager.getInstance().getDataContext(table);
+      assertThat(dataContext.getData(PlatformCoreDataKeys.MODULE)).isEqualTo(myFacet.getModule());
+      assertThat(dataContext.getData(TranslationDataKeys.KEY_STRING_KEYS)).containsExactly("key2", "key3").inOrder();
+      assertThat(dataContext.getData(TranslationDataKeys.KEY_LOCALES)).hasSize(frColumn - StringResourceTableModel.DEFAULT_VALUE_COLUMN);
+      assertThat(dataContext.getData(TranslationDataKeys.KEY_LOCALES)).contains("fr");
+    }
+
+    myTable.clearSelection();
+    DataContext dataContext = DataManager.getInstance().getDataContext(myTable.getScrollableTable());
+    assertThat(dataContext.getData(PlatformCoreDataKeys.MODULE)).isEqualTo(myFacet.getModule());
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_STRING_KEYS)).isNull();
+  }
+
+  public void testLocaleHeaderPopupProvidesLocale() {
+    int column = getModelColumn(Locale.create("en-rGB"));
+    DataContext dataContext = myPanel.createLocaleHeaderPopupDataContext(myTable.getScrollableTable().getTableHeader(), column);
+
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_LOCALES)).containsExactly("en-rGB");
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_STRING_KEYS)).isNull();
+
+    // The header of one of several selected locale columns: the same locales that "Remove N Locales" removes.
+    int enColumn = findLocaleColumn("en");
+    selectRange(0, enColumn, 1, enColumn + 2);
+    dataContext = myPanel.createLocaleHeaderPopupDataContext(myTable.getScrollableTable().getTableHeader(), enColumn + 1);
+    List<String> expected = myPanel.getHeaderPopupLocales(enColumn + 1).stream().map(locale -> locale.qualifier.getFolderSegment()).toList();
+    assertThat(expected).hasSize(3);
+    assertThat(dataContext.getData(TranslationDataKeys.KEY_LOCALES)).containsExactlyElementsIn(expected).inOrder();
+    assertThat(update("TranslationsEditor.RemoveLocale", dataContext).getPresentation().getText()).isEqualTo("Remove 3 Locales");
+  }
+
+  public void testCellPopupActions() {
+    // Key cell: "Go to Declaration" navigates to the default value; "Delete" deletes keys.
+    myTable.selectCellAt(1, StringResourceTableModel.KEY_COLUMN);
+    DataContext dataContext = myPanel.createCellPopupDataContext(myTable.getFrozenTable());
+
+    assertThat(update("TranslationsEditor.GoToDeclaration", dataContext).getPresentation().isVisible()).isTrue();
+    AnActionEvent delete = update("TranslationsEditor.Delete", dataContext);
+    assertThat(delete.getPresentation().isVisible()).isTrue();
+    assertThat(delete.getPresentation().getText()).isEqualTo("Delete Key(s)");
+    AnActionEvent copy = update("TranslationsEditor.CopyAllColumns", dataContext);
+    assertThat(copy.getPresentation().isVisible()).isTrue();
+    assertThat(copy.getPresentation().getText()).isEqualTo("Copy All Columns");
+
+    // Translation cell with a value: "Delete" deletes strings.
+    int column = getModelColumn(Locale.create("en-rGB"));
+    myTable.selectCellAt(1, column);
+    dataContext = myPanel.createCellPopupDataContext(myTable.getScrollableTable());
+
+    assertThat(update("TranslationsEditor.GoToDeclaration", dataContext).getPresentation().isVisible()).isTrue();
+    delete = update("TranslationsEditor.Delete", dataContext);
+    assertThat(delete.getPresentation().isVisible()).isTrue();
+    assertThat(delete.getPresentation().getText()).isEqualTo("Delete String(s)");
+
+    // Missing translation: neither "Go to Declaration" nor "Delete" is visible.
+    myTable.selectCellAt(2, column);
+    dataContext = myPanel.createCellPopupDataContext(myTable.getScrollableTable());
+
+    assertThat(update("TranslationsEditor.GoToDeclaration", dataContext).getPresentation().isVisible()).isFalse();
+    assertThat(update("TranslationsEditor.Delete", dataContext).getPresentation().isVisible()).isFalse();
+  }
+
+  public void testLocaleHeaderPopupActions() {
+    int column = getModelColumn(Locale.create("en-rGB"));
+    DataContext dataContext = myPanel.createLocaleHeaderPopupDataContext(myTable.getScrollableTable().getTableHeader(), column);
+
+    AnActionEvent removeLocale = update("TranslationsEditor.RemoveLocale", dataContext);
+    assertThat(removeLocale.getPresentation().isVisible()).isTrue();
+    assertThat(removeLocale.getPresentation().getText()).isEqualTo("Remove Locale");
+
+    dataContext = myPanel.createLocaleHeaderPopupDataContext(myTable.getFrozenTable().getTableHeader(), StringResourceTableModel.KEY_COLUMN);
+    assertThat(update("TranslationsEditor.RemoveLocale", dataContext).getPresentation().isVisible()).isFalse();
+  }
+
+  public void testRemoveLocaleActionRemovesLocale() {
+    VirtualFile resourceDirectory = myRepository.getResourceDirs().iterator().next();
+    int column = getModelColumn(Locale.create("en-rGB"));
+    DataContext dataContext = myPanel.createLocaleHeaderPopupDataContext(myTable.getScrollableTable().getTableHeader(), column);
+
+    AnActionEvent event = update("TranslationsEditor.RemoveLocale", dataContext);
+    ActionManager.getInstance().getAction("TranslationsEditor.RemoveLocale").actionPerformed(event);
+    PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+
+    assertThat(resourceDirectory.findChild("values-en-rGB")).isNull();
+    assertThat(resourceDirectory.findChild("values-fr")).isNotNull();
+    assertThat(resourceDirectory.findChild("values-en")).isNotNull();
+    assertThat(resourceDirectory.findChild("values")).isNotNull();
+    assertThat(myTable.getModel().getData().getLocaleList()).doesNotContain(Locale.create("en-rGB"));
+    assertThat(myTable.getModel().getData().getLocaleList()).contains(Locale.create("fr"));
+  }
+
+  public void testRemoveLocalesActionHasNoEffectIfPanelIsDisposedDuringConfirmation() {
+    VirtualFile resourceDirectory = myRepository.getResourceDirs().iterator().next();
+    List<String> foldersBefore = Arrays.stream(resourceDirectory.getChildren()).map(VirtualFile::getName).sorted().toList();
+    int enColumn = findLocaleColumn("en");
+    selectRange(0, enColumn, 1, enColumn + 2);
+    DataContext dataContext = myPanel.createLocaleHeaderPopupDataContext(myTable.getScrollableTable().getTableHeader(), enColumn + 1);
+    AnActionEvent event = update("TranslationsEditor.RemoveLocale", dataContext);
+    assertThat(event.getPresentation().getText()).isEqualTo("Remove 3 Locales");
+
+    // The editor is closed while the modal confirmation is open, and then the user confirms the removal.
+    TestDialog oldDialog = TestDialogManager.setTestDialog(message -> {
+      Disposer.dispose(myPanel);
+      return Messages.YES;
+    });
+    try {
+      ActionManager.getInstance().getAction("TranslationsEditor.RemoveLocale").actionPerformed(event);
+      PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+    }
+    finally {
+      TestDialogManager.setTestDialog(oldDialog);
+    }
+
+    assertThat(Disposer.isDisposed(myPanel)).isTrue();
+    assertThat(Arrays.stream(resourceDirectory.getChildren()).map(VirtualFile::getName).sorted().toList()).isEqualTo(foldersBefore);
+  }
+
+  public void testRemoveLocaleActionWithoutLocaleHasNoEffect() {
+    VirtualFile resourceDirectory = myRepository.getResourceDirs().iterator().next();
+    List<String> foldersBefore = Arrays.stream(resourceDirectory.getChildren()).map(VirtualFile::getName).sorted().toList();
+    int columnCountBefore = myTable.getModel().getColumnCount();
+    AnAction action = ActionManager.getInstance().getAction("TranslationsEditor.RemoveLocale");
+
+    // Header of the key column: no locale.
+    DataContext dataContext =
+      myPanel.createLocaleHeaderPopupDataContext(myTable.getFrozenTable().getTableHeader(), StringResourceTableModel.KEY_COLUMN);
+    action.actionPerformed(TestActionEvent.createTestEvent(action, dataContext));
+    // No popup data at all.
+    action.actionPerformed(TestActionEvent.createTestEvent(action, DataContext.EMPTY_CONTEXT));
+    PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+
+    assertThat(Arrays.stream(resourceDirectory.getChildren()).map(VirtualFile::getName).sorted().toList()).isEqualTo(foldersBefore);
+    assertThat(myTable.getModel().getColumnCount()).isEqualTo(columnCountBefore);
+  }
+
+  private static @NotNull List<String> getChildActionIds(@NotNull String groupId) {
+    ActionManager actionManager = ActionManager.getInstance();
+    AnAction group = actionManager.getAction(groupId);
+    assertThat(group).isInstanceOf(DefaultActionGroup.class);
+    return Arrays.stream(((DefaultActionGroup)group).getChildActionsOrStubs()).map(actionManager::getId).toList();
+  }
+
+  private static @NotNull AnActionEvent update(@NotNull String actionId, @NotNull DataContext dataContext) {
+    AnAction action = ActionManager.getInstance().getAction(actionId);
+    AnActionEvent event = TestActionEvent.createTestEvent(action, dataContext);
+    action.update(event);
+    return event;
+  }
+
+  private int getModelColumn(@NotNull Locale locale) {
+    StringResourceTableModel model = myTable.getModel();
+    for (int column = StringResourceTableModel.FIXED_COLUMN_COUNT; column < model.getColumnCount(); column++) {
+      if (locale.equals(model.getLocale(column))) {
+        return column;
+      }
+    }
+    throw new AssertionError("No column for " + locale);
   }
 
   @Nullable

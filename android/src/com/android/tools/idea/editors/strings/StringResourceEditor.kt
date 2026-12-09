@@ -22,6 +22,7 @@ import com.android.tools.idea.res.ResourceNotificationManager
 import com.intellij.codeHighlighting.BackgroundEditorHighlighter
 import com.intellij.ide.structureView.StructureViewBuilder
 import com.intellij.openapi.actionSystem.DataProvider
+import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.fileEditor.FileEditor
@@ -54,12 +55,11 @@ class StringResourceEditor private constructor(private val file: StringsVirtualF
   // We sometimes get extra calls to `selectNotify`. This ensures that we know when
   // those calls represent a real transition.
   private val selected = AtomicBoolean()
-  private val resourceChangeListener =
-    ResourceNotificationManager.ResourceChangeListener { reason ->
-      if (reason.contains(ResourceNotificationManager.Reason.RESOURCE_EDIT)) {
-        panel.reloadData()
-      }
+  private val resourceChangeListener = ResourceNotificationManager.ResourceChangeListener { reason ->
+    if (reason.contains(ResourceNotificationManager.Reason.RESOURCE_EDIT)) {
+      panel.reloadData()
     }
+  }
 
   @Volatile private var resourceVersion: ResourceNotificationManager.ResourceVersion? = null
 
@@ -126,9 +126,14 @@ class StringResourceEditor private constructor(private val file: StringsVirtualF
 
   override fun toString() = "StringResourceEditor ${panel.facet} ${System.identityHashCode(this)}"
 
-  override fun getData(dataId: String): Any? {
-    return if (PlatformDataKeys.FILE_EDITOR.`is`(dataId)) this else null
-  }
+  override fun getData(dataId: String): Any? =
+    when {
+      PlatformDataKeys.FILE_EDITOR.`is`(dataId) -> this
+      // For data contexts built from this FileEditor. Data contexts built from the component tree (the toolbar and popup actions) get
+      // the module from StringResourceViewPanel.ModuleLoadingPanel instead, so keep both in sync.
+      PlatformCoreDataKeys.MODULE.`is`(dataId) -> file.facet.takeUnless { it.isDisposed }?.module
+      else -> null
+    }
 
   private var versionCheckJob: Job? = null
 
@@ -138,16 +143,15 @@ class StringResourceEditor private constructor(private val file: StringsVirtualF
     manager.addListener(resourceChangeListener, facet, /* file= */ null, /* configuration= */ null)
 
     versionCheckJob?.cancel()
-    versionCheckJob =
-      scope.launch {
-        val oldVersion = resourceVersion
-        val newVersion = manager.getCurrentVersion(facet, /* file= */ null, /* configuration= */ null)
-        resourceVersion = newVersion
+    versionCheckJob = scope.launch {
+      val oldVersion = resourceVersion
+      val newVersion = manager.getCurrentVersion(facet, /* file= */ null, /* configuration= */ null)
+      resourceVersion = newVersion
 
-        if (selected.get() && oldVersion != null && oldVersion != newVersion) {
-          withContext(Dispatchers.EDT) { panel.reloadData() }
-        }
+      if (selected.get() && oldVersion != null && oldVersion != newVersion) {
+        withContext(Dispatchers.EDT) { panel.reloadData() }
       }
+    }
   }
 
   private fun removeListener() {

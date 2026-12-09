@@ -17,9 +17,11 @@ package com.android.tools.idea.editors.strings.table;
 
 import com.android.ide.common.resources.Locale;
 import com.android.tools.idea.editors.strings.StringResourceData;
+import com.android.tools.idea.editors.strings.TranslationDataKeys;
 import com.android.tools.idea.editors.strings.model.StringResourceKey;
 import com.android.tools.idea.editors.strings.table.filter.StringResourceTableColumnFilter;
 import com.android.tools.idea.editors.strings.table.filter.StringResourceTableRowFilter;
+import com.intellij.openapi.actionSystem.DataSink;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.ui.MessageType;
 import com.intellij.openapi.ui.popup.Balloon;
@@ -268,6 +270,43 @@ public class StringResourceTable extends FrozenColumnTable<StringResourceTableMo
     finally {
       fireSelectedCellChanged(/* force update even though the selected cell has not changed */ true);
     }
+  }
+
+  @Override
+  void uiDataSnapshot(@NotNull DataSink sink) {
+    if (hasSelectedCell()) {
+      provideTranslationData(sink, getSelectedModelRows(), getSelectedModelColumns());
+    }
+  }
+
+  /**
+   * Provides the {@link TranslationDataKeys} for the cells of the given model rows and columns: the distinct key names of the rows as
+   * {@link TranslationDataKeys#KEY_STRING_KEYS} and the locales of the locale columns as {@link TranslationDataKeys#KEY_LOCALES}, or no
+   * locales if no locale column is given (which means all locales).
+   *
+   * <p>The values are computed lazily, only when an action asks for them (possibly on a background thread), from the key and locale lists
+   * of the model at this time and copies of the given indices, so that snapshotting the data context on every action update stays cheap.
+   */
+  public void provideTranslationData(@NotNull DataSink sink, int @NotNull [] modelRows, int @NotNull [] modelColumns) {
+    // Capture the current key and locale lists (fresh copies, which a key rename or reload replaces rather than changes) and the indices,
+    // since the lazy values may be computed later on a background thread.
+    List<StringResourceKey> keyList = getModel().getKeys();
+    List<Locale> localeList = getModel().getLocales();
+    int[] rows = modelRows.clone();
+    int[] columns = modelColumns.clone();
+    sink.lazy(TranslationDataKeys.KEY_STRING_KEYS, () -> {
+      List<String> keys = Arrays.stream(rows).mapToObj(row -> keyList.get(row).getName()).distinct().toList();
+      return keys.isEmpty() ? null : keys;
+    });
+    sink.lazy(TranslationDataKeys.KEY_LOCALES, () -> {
+      List<String> locales = Arrays.stream(columns)
+        .filter(column -> column >= StringResourceTableModel.FIXED_COLUMN_COUNT)
+        .mapToObj(column -> localeList.get(column - StringResourceTableModel.FIXED_COLUMN_COUNT))
+        .map(locale -> locale.qualifier.getFolderSegment())
+        .distinct()
+        .toList();
+      return locales.isEmpty() ? null : locales;
+    });
   }
 
   /**

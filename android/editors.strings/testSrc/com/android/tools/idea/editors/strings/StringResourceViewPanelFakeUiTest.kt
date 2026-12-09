@@ -93,14 +93,15 @@ class StringResourceViewPanelFakeUiTest {
   @Test
   fun toolbarConstructedProperly() {
     val toolbar: ActionToolbar = stringResourceViewPanel.loadingPanel.getDescendant { it.component.name == "toolbar" }
-    assertThat(toolbar.actions).hasSize(7)
-    assertThat(toolbar.actions[0]).isInstanceOf(AddKeyAction::class.java)
-    assertThat(toolbar.actions[1]).isInstanceOf(RemoveKeysAction::class.java)
-    assertThat(toolbar.actions[2]).isInstanceOf(AddLocaleAction::class.java)
-    assertThat(toolbar.actions[3]).isInstanceOf(FilterKeysAction::class.java)
-    assertThat(toolbar.actions[4]).isInstanceOf(FilterLocalesAction::class.java)
-    assertThat(toolbar.actions[5]).isInstanceOf(ReloadStringResourcesAction::class.java)
-    assertThat(toolbar.actions[6]).isInstanceOf(BrowserHelpAction::class.java)
+    val actions = toolbar.actions
+    assertThat(actions.size).isAtLeast(7)
+    assertThat(actions[0]).isInstanceOf(AddKeyAction::class.java)
+    assertThat(actions[1]).isInstanceOf(RemoveKeysAction::class.java)
+    assertThat(actions[2]).isInstanceOf(AddLocaleAction::class.java)
+    assertThat(actions[3]).isInstanceOf(FilterKeysAction::class.java)
+    assertThat(actions[4]).isInstanceOf(FilterLocalesAction::class.java)
+    assertThat(actions[5]).isInstanceOf(ReloadStringResourcesAction::class.java)
+    assertThat(actions.last()).isInstanceOf(BrowserHelpAction::class.java)
   }
 
   @Test

@@ -96,6 +96,12 @@ public class StringResourceTableModel extends AbstractTableModel {
     return myKeys.get(row);
   }
 
+  /** Returns the locales of the locale columns, in column order. */
+  @NotNull
+  public List<Locale> getLocales() {
+    return myLocales;
+  }
+
   @Nullable
   public Locale getLocale(int column) {
     assert 0 <= column && column < getColumnCount() : column;

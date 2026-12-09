@@ -40,10 +40,20 @@ import com.android.tools.idea.editors.strings.table.StringResourceTableModel;
 import com.android.tools.idea.res.IdeResourceNameValidator;
 import com.android.tools.idea.res.StringResourceWriter;
 import com.google.common.annotations.VisibleForTesting;
+import com.intellij.ide.DataManager;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.actionSystem.ActionGroup;
 import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.ActionPlaces;
+import com.intellij.openapi.actionSystem.ActionPopupMenu;
 import com.intellij.openapi.actionSystem.ActionToolbar;
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.CustomizedDataContext;
+import com.intellij.openapi.actionSystem.DataContext;
+import com.intellij.openapi.actionSystem.DataSink;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
+import com.intellij.openapi.actionSystem.PlatformCoreDataKeys;
+import com.intellij.openapi.actionSystem.UiDataProvider;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
@@ -62,12 +72,13 @@ import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
+import javax.swing.AbstractAction;
 import javax.swing.GroupLayout;
 import javax.swing.GroupLayout.Group;
 import javax.swing.JComponent;
-import javax.swing.JMenuItem;
-import javax.swing.JPopupMenu;
 import javax.swing.JTextField;
 import javax.swing.LayoutFocusTraversalPolicy;
 import javax.swing.SwingConstants;
@@ -79,6 +90,14 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
 
 public class StringResourceViewPanel implements Disposable {
+  static final String TOOLBAR_GROUP_ID = TranslationDataKeys.TOOLBAR_GROUP_ID;
+  static final String CELL_POPUP_GROUP_ID = TranslationDataKeys.CELL_POPUP_GROUP_ID;
+  static final String LOCALE_HEADER_POPUP_GROUP_ID = TranslationDataKeys.LOCALE_HEADER_POPUP_GROUP_ID;
+
+  static final String CELL_POPUP_PLACE = ActionPlaces.getPopupPlace("TranslationsEditorCell");
+  static final String LOCALE_HEADER_POPUP_PLACE = ActionPlaces.getPopupPlace("TranslationsEditorLocaleHeader");
+  static final String TOOLBAR_PLACE = TranslationDataKeys.TOOLBAR_PLACE;
+
   private final AndroidFacet myFacet;
 
   private StringResourceTable myTable;
@@ -99,12 +118,9 @@ public class StringResourceViewPanel implements Disposable {
   private @Nullable Container myPanel;
   private final @NotNull JBLoadingPanel myLoadingPanel;
 
-  private GoToDeclarationAction myGoToAction;
-  private DeleteStringAction myDeleteAction;
-  private CopyAllSelectedAction myCopyAllAction;
-
   private final IdeResourceNameValidator myKeyNameValidator;
   private final Supplier<StringResourceWriter> myStringResourceWriterFactory;
+  private volatile boolean myDisposed;
 
   @VisibleForTesting
   StringResourceViewPanel(
@@ -133,7 +149,7 @@ public class StringResourceViewPanel implements Disposable {
     initTranslationTextField();
     initPanel();
 
-    myLoadingPanel = new JBLoadingPanel(new BorderLayout(), this, 200);
+    myLoadingPanel = new ModuleLoadingPanel();
     myLoadingPanel.setLoadingText("Loading string resource data");
     myLoadingPanel.setName("translationsEditor");
     myLoadingPanel.add(myPanel);
@@ -234,39 +250,156 @@ public class StringResourceViewPanel implements Disposable {
 
   @Override
   public void dispose() {
+    myDisposed = true;
+  }
+
+  boolean isDisposed() {
+    return myDisposed;
   }
 
   private void initTable() {
     myTable = new StringResourceTable();
 
-    myDeleteAction = new DeleteStringAction(this);
-    myGoToAction = new GoToDeclarationAction(getProject());
-    myCopyAllAction = CopyAllSelectedAction.create(myTable);
-
-    myTable.putInActionMap("delete", myDeleteAction);
+    myTable.putInActionMap("delete", new AbstractAction() {
+      @Override
+      public void actionPerformed(@Nullable ActionEvent event) {
+        deleteStrings();
+      }
+    });
     myTable.addFrozenColumnTableListener(new CellSelectionListener());
-    myTable.addFrozenColumnTableListener(new RemoveLocaleMouseListener(this, myStringResourceWriterFactory));
-
-    JPopupMenu menu = new JPopupMenu();
-    JMenuItem goTo = menu.add(myGoToAction);
-    JMenuItem delete = menu.add(myDeleteAction);
-    JMenuItem copy = menu.add(myCopyAllAction);
+    myTable.addFrozenColumnTableListener(new RemoveLocaleMouseListener(this));
 
     myTable.addFrozenColumnTableListener(new FrozenColumnTableListener() {
       @Override
       public void cellPopupTriggered(@NotNull FrozenColumnTableEvent event) {
-        myGoToAction.update(goTo, event);
-        myDeleteAction.update(delete, event);
-        myCopyAllAction.update(copy);
-
-        if (goTo.isVisible() || delete.isVisible()) {
-          Point point = event.getPoint();
-          menu.show(event.getSubcomponent(), point.x, point.y);
-        }
+        showCellPopupMenu(event);
       }
     });
 
     myScrollPane = myTable.getScrollPane();
+  }
+
+  private void showCellPopupMenu(@NotNull FrozenColumnTableEvent event) {
+    Component component = event.getSubcomponent();
+    ActionPopupMenu menu = createCellPopupMenu(component, event.getViewRowIndex(), event.getViewColumnIndex());
+    if (menu == null) {
+      return;
+    }
+
+    Point point = event.getPoint();
+    menu.getComponent().show(component, point.x, point.y);
+  }
+
+  /**
+   * Returns the {@link #CELL_POPUP_GROUP_ID} popup menu for a right-click on the cell at the given view coordinates (see
+   * {@link #prepareCellPopup}), or null if no menu should be shown.
+   */
+  @VisibleForTesting
+  @Nullable ActionPopupMenu createCellPopupMenu(@NotNull Component component, int viewRow, int viewColumn) {
+    DataContext dataContext = prepareCellPopup(component, viewRow, viewColumn);
+    if (dataContext == null) {
+      return null;
+    }
+    return createPopupMenu(CELL_POPUP_GROUP_ID, CELL_POPUP_PLACE, dataContext);
+  }
+
+  /**
+   * Returns the {@link #LOCALE_HEADER_POPUP_GROUP_ID} popup menu for a right-click on the header of the column at the given model index
+   * (see {@link #createLocaleHeaderPopupDataContext}), or null if no menu should be shown (the header isn't a locale column).
+   */
+  @Nullable ActionPopupMenu createLocaleHeaderPopupMenu(@NotNull Component component, int modelColumn) {
+    if (getHeaderPopupLocales(modelColumn).isEmpty()) {
+      return null;
+    }
+    return createPopupMenu(LOCALE_HEADER_POPUP_GROUP_ID, LOCALE_HEADER_POPUP_PLACE,
+                           createLocaleHeaderPopupDataContext(component, modelColumn));
+  }
+
+  private static @Nullable ActionPopupMenu createPopupMenu(@NotNull String groupId, @NotNull String place,
+                                                          @NotNull DataContext dataContext) {
+    ActionManager actionManager = ActionManager.getInstance();
+    if (!(actionManager.getAction(groupId) instanceof ActionGroup group)) {
+      return null;
+    }
+
+    ActionPopupMenu menu = actionManager.createActionPopupMenu(place, group);
+    menu.setDataContext(() -> dataContext);
+    return menu;
+  }
+
+  /**
+   * Prepares the popup menu for a right-click on the cell at the given view coordinates: selects that cell if nothing is selected, and
+   * returns the {@link DataContext} of the popup menu, or null if no menu should be shown (the click is outside of the cells).
+   */
+  @VisibleForTesting
+  @Nullable DataContext prepareCellPopup(@NotNull Component component, int viewRow, int viewColumn) {
+    if (viewRow < 0 || viewColumn < 0) {
+      return null;
+    }
+
+    // nothing is selected, select cell under mouse
+    if (!myTable.hasSelectedCell()) {
+      myTable.selectCellAt(viewRow, viewColumn);
+    }
+
+    return createCellPopupDataContext(component);
+  }
+
+  /**
+   * Returns the {@link DataContext} of the cell popup menu. It provides the {@link TranslationDataKeys} of the selection (see
+   * {@link StringResourceTable#provideTranslationData}), which all its actions act on, so callers must select the right-clicked cell first
+   * if nothing is selected (see {@link #prepareCellPopup}).
+   */
+  @VisibleForTesting
+  @NotNull DataContext createCellPopupDataContext(@NotNull Component component) {
+    int[] rows = myTable.getSelectedModelRows();
+    int[] columns = myTable.getSelectedModelColumns();
+    return createPopupDataContext(component, sink -> myTable.provideTranslationData(sink, rows, columns));
+  }
+
+  /**
+   * Returns the {@link DataContext} of the popup menu for the header of the column at the given model index. A popup menu on a locale
+   * column header provides the locales it applies to (see {@link #getHeaderPopupLocales}) as {@link TranslationDataKeys#KEY_LOCALES}.
+   */
+  @VisibleForTesting
+  @NotNull DataContext createLocaleHeaderPopupDataContext(@NotNull Component component, int modelColumn) {
+    List<Locale> locales = getHeaderPopupLocales(modelColumn);
+    List<String> qualifiers = locales.stream().map(locale -> locale.qualifier.getFolderSegment()).toList();
+    return createPopupDataContext(component, sink -> {
+      sink.set(PopupDataKeys.LOCALES, locales);
+      if (!qualifiers.isEmpty()) {
+        sink.set(TranslationDataKeys.KEY_LOCALES, qualifiers);
+      }
+    });
+  }
+
+  /**
+   * Returns the locales that the actions of a popup menu on the header of the column at {@code modelColumn} apply to: all selected locale
+   * columns if the header is one of them, or else the header's locale, or nothing if the header isn't a locale column. This depends on the
+   * current selection, which is cleared once {@link #reloadData()} replaces the table model.
+   */
+  @NotNull List<Locale> getHeaderPopupLocales(int modelColumn) {
+    StringResourceTableModel model = myTable.getModel();
+    if (modelColumn < 0 || modelColumn >= model.getColumnCount()) {
+      return List.of();
+    }
+    Locale locale = model.getLocale(modelColumn);
+    if (locale == null) {
+      return List.of();
+    }
+    int[] selectedColumns = myTable.getSelectedModelColumns();
+    if (!myTable.hasSelectedCell() || Arrays.stream(selectedColumns).noneMatch(column -> column == modelColumn)) {
+      return List.of(locale);
+    }
+    return Arrays.stream(selectedColumns).mapToObj(model::getLocale).filter(Objects::nonNull).toList();
+  }
+
+  private @NotNull DataContext createPopupDataContext(@NotNull Component component, @NotNull Consumer<DataSink> translationData) {
+    return CustomizedDataContext.withSnapshot(DataManager.getInstance().getDataContext(component), sink -> {
+      sink.set(PopupDataKeys.PANEL, this);
+      sink.set(PopupDataKeys.TABLE, myTable);
+      translationData.accept(sink);
+    });
   }
 
   private void initToolbar() {
@@ -277,9 +410,13 @@ public class StringResourceViewPanel implements Disposable {
     group.add(new FilterKeysAction());
     group.add(new FilterLocalesAction());
     group.add(new ReloadStringResourcesAction());
+    AnAction toolbarGroup = ActionManager.getInstance().getAction(TOOLBAR_GROUP_ID);
+    if (toolbarGroup != null) {
+      group.add(toolbarGroup);
+    }
     group.add(new BrowserHelpAction("Translations editor", "https://developer.android.com/r/studio-ui/translations-editor.html"));
 
-    ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar("TranslationsEditorToolbar", group, true);
+    ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar(TOOLBAR_PLACE, group, true);
 
     myToolbar = toolbar;
     myToolbarComponent = toolbar.getComponent();
@@ -377,6 +514,12 @@ public class StringResourceViewPanel implements Disposable {
     myPanel.setLayout(layout);
   }
 
+  /** Returns the writer that the actions of the panel change the string resources with. */
+  @NotNull
+  StringResourceWriter getStringResourceWriter() {
+    return myStringResourceWriterFactory.get();
+  }
+
   public void reloadData() {
     myLoadingPanel.setLoadingText("Updating string resource data");
     myLoadingPanel.startLoading();
@@ -392,6 +535,29 @@ public class StringResourceViewPanel implements Disposable {
   @NotNull
   JBLoadingPanel getLoadingPanel() {
     return myLoadingPanel;
+  }
+
+  /**
+   * The loading panel, which provides the module, panel, and table of the editor to actions of the toolbar, popups, Find Action, and
+   * keymap shortcuts. {@link StringResourceEditor} provides the module too, for data contexts built from the editor instead of the
+   * component tree, so keep both in sync.
+   */
+  private final class ModuleLoadingPanel extends JBLoadingPanel implements UiDataProvider {
+    private ModuleLoadingPanel() {
+      super(new BorderLayout(), StringResourceViewPanel.this, 200);
+    }
+
+    @Override
+    public void uiDataSnapshot(@NotNull DataSink sink) {
+      if (myDisposed || myFacet.isDisposed()) {
+        return;
+      }
+      sink.set(PlatformCoreDataKeys.MODULE, myFacet.getModule());
+      sink.set(PopupDataKeys.PANEL, StringResourceViewPanel.this);
+      if (myTable != null) {
+        sink.set(PopupDataKeys.TABLE, myTable);
+      }
+    }
   }
 
   @NotNull

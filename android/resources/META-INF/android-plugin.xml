@@ -62,6 +62,17 @@
     <action id="Android.OpenStringResourceEditor" class="com.android.tools.idea.actions.OpenStringResourceEditorAction">
       <add-to-group group-id="ProjectViewPopupMenu" anchor="after" relative-to-action="EditSource"/>
     </action>
+
+    <!-- Translations Editor -->
+    <group id="TranslationsEditor.ToolbarGroup"/>
+    <group id="TranslationsEditor.CellPopupGroup">
+      <action id="TranslationsEditor.GoToDeclaration" class="com.android.tools.idea.editors.strings.GoToDeclarationAction"/>
+      <action id="TranslationsEditor.Delete" class="com.android.tools.idea.editors.strings.DeleteStringAction"/>
+      <action id="TranslationsEditor.CopyAllColumns" class="com.android.tools.idea.editors.strings.CopyAllSelectedAction"/>
+    </group>
+    <group id="TranslationsEditor.LocaleHeaderPopupGroup">
+      <action id="TranslationsEditor.RemoveLocale" class="com.android.tools.idea.editors.strings.RemoveLocaleAction"/>
+    </group>
     <group id="AndroidToolsGroup" class="org.jetbrains.android.actions.AndroidToolsActionGroup" text="Android" icon="StudioIcons.Common.ANDROID_HEAD">
       <separator/>
       <group id="AndroidDeviceManagerPlaceholder"/>

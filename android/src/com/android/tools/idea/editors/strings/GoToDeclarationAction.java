@@ -17,81 +17,49 @@ package com.android.tools.idea.editors.strings;
 
 import com.android.ide.common.resources.Locale;
 import com.android.ide.common.resources.ResourceItem;
-import com.android.tools.idea.editors.strings.table.FrozenColumnTable;
-import com.android.tools.idea.editors.strings.table.FrozenColumnTableEvent;
+import com.android.tools.idea.editors.strings.table.StringResourceTable;
 import com.android.tools.idea.editors.strings.table.StringResourceTableModel;
 import com.android.tools.idea.res.IdeResourcesUtil;
-import com.google.common.annotations.VisibleForTesting;
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
+import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.xml.XmlTag;
 import com.intellij.util.concurrency.AppExecutorUtil;
-import java.awt.event.ActionEvent;
-import javax.swing.AbstractAction;
-import javax.swing.JMenuItem;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-public class GoToDeclarationAction extends AbstractAction {
-
-  private final Project myProject;
-
-  @Nullable private ResourceItem myItem;
-
-  public GoToDeclarationAction(@NotNull Project project) {
-    super("Go to Declaration");
-    myProject = project;
-  }
-
-  public void update(@NotNull JMenuItem goTo, @NotNull FrozenColumnTableEvent event) {
-    update(goTo, event.getSource(), event.getViewRowIndex(), event.getViewColumnIndex());
-  }
-
-  /**
-   * Updates the {@code goTo} menu item for the lead cell of the selection of {@code table}, like the text fields below the table. If
-   * nothing is selected, the cell at {@code viewRow} and {@code viewColumn} (under the mouse) is selected first.
-   */
-  @VisibleForTesting
-  void update(@NotNull JMenuItem goTo, @NotNull FrozenColumnTable<?> table, int viewRow, int viewColumn) {
-    // nothing is selected, select cell under mouse
-    if (!table.hasSelectedCell() && viewRow >= 0 && viewColumn >= 0) {
-      table.selectCellAt(viewRow, viewColumn);
-    }
-
-    myItem = null;
-    if (table.hasSelectedCell()) {
-      int row = table.getSelectedModelRowIndex();
-      int column = table.getSelectedModelColumnIndex();
-      StringResourceTableModel model = (StringResourceTableModel)table.getModel();
-      Locale locale = model.getLocale(column);
-      StringResource resource = model.getStringResourceAt(row);
-
-      myItem = locale == null ? resource.getDefaultValueAsResourceItem() : resource.getTranslationAsResourceItem(locale);
-    }
-
-    goTo.setVisible(myItem != null);
-  }
-
-  /** Returns the item that {@link #actionPerformed} goes to. */
-  @VisibleForTesting
-  @Nullable
-  ResourceItem getItem() {
-    return myItem;
+/**
+ * Navigates to the declaration of the string resource in the lead cell of the selection of the Translations Editor table.
+ */
+public class GoToDeclarationAction extends AnAction implements DumbAware {
+  @Override
+  public @NotNull ActionUpdateThread getActionUpdateThread() {
+    return ActionUpdateThread.EDT;
   }
 
   @Override
-  public void actionPerformed(@Nullable ActionEvent e) {
-    if (myItem == null) {
+  public void update(@NotNull AnActionEvent event) {
+    event.getPresentation().setEnabledAndVisible(getItem(event) != null);
+  }
+
+  @Override
+  public void actionPerformed(@NotNull AnActionEvent event) {
+    StringResourceViewPanel panel = event.getData(PopupDataKeys.PANEL);
+    ResourceItem item = getItem(event);
+    if (panel == null || item == null || panel.isDisposed()) {
       return;
     }
-    ResourceItem item = myItem;
+    Project project = panel.getProject();
     ReadAction.nonBlocking(() -> {
-      XmlTag tag = IdeResourcesUtil.getItemTag(myProject, item);
+      XmlTag tag = IdeResourcesUtil.getItemTag(project, item);
       if (tag == null) {
         return null;
       }
@@ -103,14 +71,43 @@ public class GoToDeclarationAction extends AbstractAction {
       if (virtualFile == null) {
         return null;
       }
-      return new OpenFileDescriptor(myProject, virtualFile, tag.getTextOffset());
+      return new OpenFileDescriptor(project, virtualFile, tag.getTextOffset());
     })
-    .expireWith(myProject)
+    .expireWith(panel)
     .finishOnUiThread(ModalityState.defaultModalityState(), descriptor -> {
-      if (descriptor != null) {
-        FileEditorManager.getInstance(myProject).openEditor(descriptor, true);
+      if (descriptor != null && !project.isDisposed() && !panel.isDisposed() && descriptor.getFile().isValid()) {
+        FileEditorManager.getInstance(project).openEditor(descriptor, true);
       }
     })
     .submit(AppExecutorUtil.getAppExecutorService());
+  }
+
+  private static @Nullable ResourceItem getItem(@NotNull AnActionEvent event) {
+    StringResourceViewPanel panel = event.getData(PopupDataKeys.PANEL);
+    return panel == null ? null : getLeadItem(panel.getTable());
+  }
+
+  /**
+   * Returns the {@link ResourceItem} declaring the default value or translation shown in the lead cell of the selection of {@code table},
+   * like the text fields below the table, or null if there is none.
+   */
+  static @Nullable ResourceItem getLeadItem(@NotNull StringResourceTable table) {
+    if (!table.hasSelectedCell()) {
+      return null;
+    }
+    return getItem(table.getModel(), table.getSelectedModelRowIndex(), table.getSelectedModelColumnIndex());
+  }
+
+  /**
+   * Returns the {@link ResourceItem} declaring the default value or translation shown in the given model cell, or null if there is none.
+   */
+  static @Nullable ResourceItem getItem(@NotNull StringResourceTableModel model, int modelRow, int modelColumn) {
+    if (modelRow < 0 || modelColumn < 0) {
+      return null;
+    }
+    Locale locale = model.getLocale(modelColumn);
+    StringResource resource = model.getStringResourceAt(modelRow);
+
+    return locale == null ? resource.getDefaultValueAsResourceItem() : resource.getTranslationAsResourceItem(locale);
   }
 }

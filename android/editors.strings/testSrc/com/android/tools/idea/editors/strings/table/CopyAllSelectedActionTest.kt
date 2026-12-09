@@ -16,9 +16,11 @@
 package com.android.tools.idea.editors.strings.table
 
 import com.android.tools.idea.editors.strings.CopyAllSelectedAction
+import com.android.tools.idea.editors.strings.PopupDataKeys
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.testFramework.ApplicationRule
-import java.awt.event.ActionEvent
-import javax.swing.JMenuItem
+import com.intellij.testFramework.TestActionEvent
 import javax.swing.table.DefaultTableModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -52,38 +54,42 @@ class CopyAllSelectedActionTest {
         }
   }
 
+  private fun createEvent(action: CopyAllSelectedAction): AnActionEvent =
+    TestActionEvent.createTestEvent(action, SimpleDataContext.getSimpleContext(PopupDataKeys.TABLE, frozenColumnTable))
+
   @Test
   fun copyWithoutSelection() {
     val onCopy: (String) -> Unit = { fail("Copy not expected. Received $it") }
-    val copyAction = CopyAllSelectedAction.forTesting(frozenColumnTable, onCopy)
-    val copyMenuItem = JMenuItem()
-    copyAction.update(copyMenuItem)
-    assertFalse(copyMenuItem.isVisible)
+    val copyAction = CopyAllSelectedAction.forTesting(onCopy)
+    val event = createEvent(copyAction)
+    copyAction.update(event)
+    assertFalse(event.presentation.isVisible)
 
-    copyAction.actionPerformed(ActionEvent("source", 1, ""))
+    copyAction.actionPerformed(event)
   }
 
   @Test
   fun copyContents() {
     var clipboard: String = ""
     val onCopy: (String) -> Unit = { clipboard = it }
-    val copyAction = CopyAllSelectedAction.forTesting(frozenColumnTable, onCopy)
+    val copyAction = CopyAllSelectedAction.forTesting(onCopy)
     frozenColumnTable.setRowSelectionInterval(0, 0)
 
-    val copyMenuItem = JMenuItem()
-    copyAction.update(copyMenuItem)
-    assertTrue(copyMenuItem.isVisible)
+    var event = createEvent(copyAction)
+    copyAction.update(event)
+    assertTrue(event.presentation.isVisible)
 
-    copyAction.actionPerformed(ActionEvent("source", 1, ""))
+    copyAction.actionPerformed(event)
     assertEquals("east\tapp/src/main/res\tfalse\teast\n", clipboard)
 
     // Multi selection copy
     frozenColumnTable.setRowSelectionInterval(0, 1)
 
-    copyAction.update(copyMenuItem)
-    assertTrue(copyMenuItem.isVisible)
+    event = createEvent(copyAction)
+    copyAction.update(event)
+    assertTrue(event.presentation.isVisible)
 
-    copyAction.actionPerformed(ActionEvent("source", 1, ""))
+    copyAction.actionPerformed(event)
     assertEquals("east\tapp/src/main/res\tfalse\teast\nwest\tapp/src/main/res\tfalse\twest\n", clipboard)
   }
 }

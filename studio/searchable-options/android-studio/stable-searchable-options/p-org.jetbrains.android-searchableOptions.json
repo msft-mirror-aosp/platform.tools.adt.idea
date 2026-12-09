@@ -835,7 +835,15 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Copy All Columns",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Copy Value",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Copy all columns of the selected rows in the Translations Editor",
       "path": "ActionManager"
     },
     {
@@ -880,6 +888,14 @@
     },
     {
       "hit": "Default TargetSdk to CompileSdk",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Delete",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Delete the selected strings or keys in the Translations Editor",
       "path": "ActionManager"
     },
     {
@@ -1039,7 +1055,15 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Go to Declaration",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Go to Related Dagger Items",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Go to the declaration of the selected string in the Translations Editor",
       "path": "ActionManager"
     },
     {
@@ -1563,7 +1587,15 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Remove Locale",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Remove Unused Resources...",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Remove the locale, or all selected locales, in the Translations Editor",
       "path": "ActionManager"
     },
     {

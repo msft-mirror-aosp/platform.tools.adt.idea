@@ -47,6 +47,7 @@ import com.intellij.util.IncorrectOperationException
 import java.io.IOException
 import org.jetbrains.android.facet.AndroidFacet
 import org.jetbrains.android.facet.ResourceFolderManager
+import org.jetbrains.android.util.AndroidBundle
 
 /** An object that can carry out various write operations related to string resources. */
 interface StringResourceWriter {
@@ -312,8 +313,9 @@ private object StringResourceWriterImpl : StringResourceWriter {
   }
 
   override fun removeLocale(locale: Locale, facet: AndroidFacet, requestor: Any) {
+    val commandName = AndroidBundle.message("android.translations.editor.remove.locale.command", locale)
     WriteIntentReadAction.run {
-      WriteCommandAction.writeCommandAction(facet.module.project).withName("Remove $locale Locale").withGlobalUndo().run<Nothing> {
+      WriteCommandAction.writeCommandAction(facet.module.project).withName(commandName).withGlobalUndo().run<Nothing> {
         val name: String = FolderConfiguration().apply { localeQualifier = locale.qualifier }.getFolderName(ResourceFolderType.VALUES)
 
         ResourceFolderManager.getInstance(facet)

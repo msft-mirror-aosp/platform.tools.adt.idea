@@ -17,24 +17,29 @@ package com.android.tools.idea.editors.strings
 
 import com.android.annotations.TestOnly
 import com.android.tools.idea.editors.strings.table.FrozenColumnTable
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.ide.CopyPasteManager
-import java.awt.event.ActionEvent
-import javax.swing.AbstractAction
-import javax.swing.JMenuItem
+import com.intellij.openapi.project.DumbAware
 
 /**
- * [Action] that copies all the columns from the currently selected rows in the [FrozenColumnTable].
+ * [AnAction] that copies all the columns from the currently selected rows in the [FrozenColumnTable].
  *
  * For testing a [sendToClipboard] handler method can be passed to handle the paste action.
  */
-internal class CopyAllSelectedAction
-private constructor(private val table: FrozenColumnTable<*>, private val sendToClipboard: (String) -> Unit) : AbstractAction() {
-  fun update(copyAllMenuItem: JMenuItem) {
-    copyAllMenuItem.text = "Copy All Columns"
-    copyAllMenuItem.isVisible = table.selectedRowCount > 0
+internal class CopyAllSelectedAction private constructor(private val sendToClipboard: (String) -> Unit) : AnAction(), DumbAware {
+  constructor() : this(CopyPasteManager::copyTextToClipboard)
+
+  override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+  override fun update(e: AnActionEvent) {
+    val table = e.getData(PopupDataKeys.TABLE)
+    e.presentation.isEnabledAndVisible = table != null && table.selectedRowCount > 0
   }
 
-  override fun actionPerformed(e: ActionEvent) {
+  override fun actionPerformed(e: AnActionEvent) {
+    val table = e.getData(PopupDataKeys.TABLE) ?: return
     val model = table.model
     val copyContent = StringBuilder()
     table.selectedModelRows.map { row ->
@@ -50,8 +55,6 @@ private constructor(private val table: FrozenColumnTable<*>, private val sendToC
   }
 
   companion object {
-    @TestOnly fun forTesting(table: FrozenColumnTable<*>, copyContent: (String) -> Unit) = CopyAllSelectedAction(table, copyContent)
-
-    @JvmStatic fun create(table: FrozenColumnTable<*>) = CopyAllSelectedAction(table) { CopyPasteManager.copyTextToClipboard(it) }
+    @TestOnly fun forTesting(copyContent: (String) -> Unit) = CopyAllSelectedAction(copyContent)
   }
 }

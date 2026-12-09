@@ -1249,6 +1249,31 @@ public final class FrozenColumnTableTest {
   }
 
   @Test
+  public void popupTriggerOutsideScrollableColumnsHasNoColumn() {
+    FrozenColumnTable<DefaultTableModel> frozenColumnTable = createDirectionsTable();
+    JTable scrollableTable = frozenColumnTable.getScrollableTable();
+    new FakeUi(frozenColumnTable.getScrollPane(), myRule.getDisposable());
+    List<FrozenColumnTableEvent> popupEvents = new ArrayList<>();
+    frozenColumnTable.addFrozenColumnTableListener(new FrozenColumnTableListener() {
+      @Override
+      public void cellPopupTriggered(@NotNull FrozenColumnTableEvent event) {
+        popupEvents.add(event);
+      }
+    });
+
+    // A popup trigger to the right of the last scrollable column must not map to the last frozen column:
+    Rectangle lastCell = scrollableTable.getCellRect(1, scrollableTable.getColumnCount() - 1, true);
+    int x = lastCell.x + lastCell.width + 10;
+    int y = lastCell.y + lastCell.height / 2;
+    assertThat(scrollableTable.columnAtPoint(new Point(x, y))).isEqualTo(-1);
+    scrollableTable.dispatchEvent(new MouseEvent(scrollableTable, MouseEvent.MOUSE_PRESSED, System.currentTimeMillis(),
+                                                 InputEvent.BUTTON3_DOWN_MASK, x, y, 1, true, MouseEvent.BUTTON3));
+
+    assertThat(popupEvents).hasSize(1);
+    assertThat(popupEvents.get(0).getViewColumnIndex()).isEqualTo(-1);
+  }
+
+  @Test
   public void rightClickKeepsSelectionWhenInsideIt() {
     FrozenColumnTable<DefaultTableModel> frozenColumnTable = createDirectionsTable();
     JTable frozenTable = frozenColumnTable.getFrozenTable();

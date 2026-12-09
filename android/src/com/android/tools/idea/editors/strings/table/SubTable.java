@@ -262,6 +262,7 @@ final class SubTable<M extends TableModel> extends JBTable implements UiDataProv
       sink.set(PlatformDataKeys.CUT_PROVIDER, this);
     }
     sink.set(PlatformDataKeys.PASTE_PROVIDER, this);
+    myFrozenColumnTable.uiDataSnapshot(sink);
   }
 
   @NotNull

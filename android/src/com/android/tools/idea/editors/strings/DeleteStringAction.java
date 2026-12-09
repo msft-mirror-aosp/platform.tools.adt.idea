@@ -18,62 +18,63 @@ package com.android.tools.idea.editors.strings;
 import com.android.ide.common.resources.Locale;
 import com.android.ide.common.resources.ResourceItem;
 import com.android.tools.idea.editors.strings.table.FrozenColumnTable;
-import com.android.tools.idea.editors.strings.table.FrozenColumnTableEvent;
 import com.android.tools.idea.editors.strings.table.StringResourceTable;
 import com.android.tools.idea.editors.strings.table.StringResourceTableModel;
-import com.google.common.annotations.VisibleForTesting;
-import java.awt.event.ActionEvent;
-import javax.swing.AbstractAction;
-import javax.swing.JMenuItem;
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.project.DumbAware;
+import org.jetbrains.android.util.AndroidBundle;
+import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-public class DeleteStringAction extends AbstractAction {
-
-  private final StringResourceViewPanel myPanel;
-
-  public DeleteStringAction(@NotNull StringResourceViewPanel panel) {
-    super("Delete");
-    myPanel = panel;
+/**
+ * Deletes the keys or strings currently selected in the Translations Editor table.
+ */
+public class DeleteStringAction extends AnAction implements DumbAware {
+  @Override
+  public @NotNull ActionUpdateThread getActionUpdateThread() {
+    return ActionUpdateThread.EDT;
   }
 
-  public void update(@NotNull JMenuItem delete, @NotNull FrozenColumnTableEvent event) {
-    update(delete, event.getViewRowIndex(), event.getViewColumnIndex());
+  @Override
+  public void update(@NotNull AnActionEvent event) {
+    StringResourceViewPanel panel = event.getData(PopupDataKeys.PANEL);
+    String text = panel == null ? null : getText(panel.getTable());
+    event.getPresentation().setEnabledAndVisible(text != null);
+    if (text != null) {
+      event.getPresentation().setText(text);
+    }
+  }
+
+  @Override
+  public void actionPerformed(@NotNull AnActionEvent event) {
+    StringResourceViewPanel panel = event.getData(PopupDataKeys.PANEL);
+    if (panel == null || panel.isDisposed() || panel.getProject().isDisposed() || panel.getFacet().isDisposed()) {
+      return;
+    }
+    panel.deleteStrings();
   }
 
   /**
-   * Updates the {@code delete} menu item for the whole selection: "Delete Key(s)" if a key column is selected, or else "Delete String(s)"
-   * if any selected cell has a value. If nothing is selected, the cell at {@code viewRow} and {@code viewColumn} (under the mouse) is
-   * selected first.
+   * Returns the text of the action for the current selection of the table, or null if the action should not be visible: "Delete Key(s)" if
+   * a key column is selected, or else "Delete String(s)" if any selected cell has a value.
    */
-  @VisibleForTesting
-  void update(@NotNull JMenuItem delete, int viewRow, int viewColumn) {
-    StringResourceTable table = myPanel.getTable();
-
-    // nothing is selected, select cell under mouse
-    if (!table.hasSelectedCell() && viewRow >= 0 && viewColumn >= 0) {
-      table.selectCellAt(viewRow, viewColumn);
-    }
-
+  static @Nullable @Nls String getText(@NotNull StringResourceTable table) {
     if (!table.hasSelectedCell()) {
-      delete.setVisible(false);
-      return;
+      return null;
     }
-
     if (StringResourceViewPanel.isKeyColumnSelected(table)) {
-      delete.setText("Delete Key(s)");
-      delete.setVisible(true);
-      return;
+      return AndroidBundle.message("android.translations.editor.delete.keys");
     }
 
     StringResourceTableModel model = table.getModel();
     if (table.anySelectedModelCell(cell -> hasValue(model, cell))) {
-      delete.setText("Delete String(s)");
-      delete.setVisible(true);
-      return;
+      return AndroidBundle.message("android.translations.editor.delete.strings");
     }
 
-    delete.setVisible(false);
+    return null;
   }
 
   private static boolean hasValue(@NotNull StringResourceTableModel model, @NotNull FrozenColumnTable.ModelCell cell) {
@@ -83,10 +84,5 @@ public class DeleteStringAction extends AbstractAction {
     ResourceItem item =
       locale == null ? resource.getDefaultValueAsResourceItem() : resource.getTranslationAsResourceItem(locale);
     return item != null;
-  }
-
-  @Override
-  public void actionPerformed(@Nullable ActionEvent event) {
-    myPanel.deleteStrings();
   }
 }
