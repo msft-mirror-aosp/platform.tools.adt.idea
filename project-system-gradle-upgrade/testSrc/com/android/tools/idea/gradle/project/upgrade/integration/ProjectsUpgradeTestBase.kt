@@ -218,7 +218,7 @@ abstract class ProjectsUpgradeTestBase {
         val file = it.first
         val expectedContent = file.readText()
         val relativePath = FileUtil.getRelativePath(goldenProjectRoot, file)
-        val actualContent = FileUtils.join(projectRoot, relativePath).readText()
+        val actualContent = FileUtils.join(projectRoot, relativePath!!).readText()
         it.second.invoke(relativePath, actualContent, expectedContent)
       }
   }

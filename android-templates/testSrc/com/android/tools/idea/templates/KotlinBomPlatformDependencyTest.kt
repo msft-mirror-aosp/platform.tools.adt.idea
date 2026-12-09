@@ -113,7 +113,7 @@ class KotlinBomPlatformDependencyTest {
     projectRule.load(TestProjectPaths.KOTLIN_WITH_VERSION_CATALOG, agpVersion.withKotlin("1.7.20"))
 
     generateModuleFiles(projectRule.project, moduleModel)
-    val moduleDir = FileUtils.join(projectRule.project.basePath, myModule)
+    val moduleDir = FileUtils.join(projectRule.project.basePath!!, myModule)
     // Adds a dependency that has a transitive dependency to kotlin-stdlib:1.8.0
     // to intentionally reproduce duplicated class without kotlin-bom as in
     // https://kotlinlang.org/docs/whatsnew18.html#bumping-the-minimum-supported-versions
@@ -128,7 +128,7 @@ class KotlinBomPlatformDependencyTest {
     projectRule.load(TestProjectPaths.KOTLIN_WITH_VERSION_CATALOG, agpVersion.withKotlin("1.8.10"))
 
     generateModuleFiles(projectRule.project, moduleModel)
-    val moduleDir = FileUtils.join(projectRule.project.basePath, myModule)
+    val moduleDir = FileUtils.join(projectRule.project.basePath!!, myModule)
     // Adds a dependency that has a transitive dependency to kotlin-stdlib:1.8.0
     recipeExecutor.addDependency("androidx.lifecycle:lifecycle-viewmodel-ktx:2.6.1", moduleDir = File(moduleDir))
     runWriteCommandAction(projectRule.project) { recipeExecutor.applyChanges() }
