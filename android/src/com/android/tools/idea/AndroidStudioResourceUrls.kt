@@ -15,7 +15,7 @@
  */
 package com.android.tools.idea
 
-import com.android.tools.analytics.InstallationId
+import com.android.tools.analytics.AnalyticsSettings
 import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.application.ex.ApplicationInfoEx
 import com.intellij.openapi.updateSettings.impl.ExternalUpdateManager
@@ -35,11 +35,13 @@ class AndroidStudioResourceUrls : ExternalProductResourceUrls {
 
   // We add the extra parameters below when querying updateMetadataUrl. On the server-side these are used for analytics, to aggregate
   // usage counts by build version number, operating system, etc. Do not remove any of these without checking the consuming code!
-  private val parameters = hashMapOf<String, String>()
-
-  init {
+  private fun createUpdateParameters(): Map<String, String> {
+    val parameters = hashMapOf<String, String>()
     parameters["build"] = ApplicationInfo.getInstance().build.asString()
-    parameters["uid"] = InstallationId.get()
+    val uid = AnalyticsSettings.userId
+    if (uid.isNotEmpty()) {
+      parameters["uid"] = uid
+    }
     parameters["os"] = SystemInfo.OS_NAME + ' ' + SystemInfo.OS_VERSION
     val updateManager = ExternalUpdateManager.ACTUAL
     if (updateManager != null) {
@@ -49,10 +51,11 @@ class AndroidStudioResourceUrls : ExternalProductResourceUrls {
     if (ApplicationInfoEx.getInstanceEx().isEAP) {
       parameters["eap"] = ""
     }
+    return parameters
   }
 
   override val updateMetadataUrl: Url
-    get() = Urls.newFromEncoded(UPDATE_BASE_URL).resolve("updates.xml").addParameters(parameters)
+    get() = Urls.newFromEncoded(UPDATE_BASE_URL).resolve("updates.xml").addParameters(createUpdateParameters())
 
   override fun computePatchUrl(from: BuildNumber, to: BuildNumber): Url {
     return Urls.newFromEncoded(UPDATE_BASE_URL).resolve(getPatchFileName(from, to))
