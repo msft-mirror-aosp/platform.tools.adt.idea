@@ -26,17 +26,10 @@ import com.android.tools.idea.gradle.model.IdeAndroidLibraryImpl
 import com.android.tools.idea.gradle.model.IdeArtifactLibrary
 import com.android.tools.idea.gradle.model.IdeJavaLibrary
 import com.android.tools.idea.gradle.model.IdeJavaLibraryImpl
-import com.android.tools.idea.gradle.model.IdePreResolvedModuleLibrary
-import com.android.tools.idea.gradle.model.IdeUnresolvedAndroidLibrary
-import com.android.tools.idea.gradle.model.IdeUnresolvedJavaLibrary
-import com.android.tools.idea.gradle.model.IdeUnresolvedKmpAndroidModuleLibrary
 import com.android.tools.idea.gradle.model.IdeUnresolvedLibrary
-import com.android.tools.idea.gradle.model.IdeUnresolvedModuleLibrary
 import com.android.tools.idea.gradle.model.IdeUnresolvedUnknownLibrary
 import com.android.tools.idea.gradle.model.LibraryReference
-import com.android.tools.idea.gradle.model.ResolverType
 import com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreDirect
-import com.android.tools.idea.gradle.model.impl.IdeDependencyCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeModuleSourceSet
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
 import com.google.common.cache.Cache
@@ -129,38 +122,11 @@ class InternedModels(private val buildRootDirectory: File?) {
   private val libraryReferencesByLibrary = ConcurrentHashMap<CachedAgpModels.Library, LibraryReference>()
   private val moduleLibraryIdentitiesByLibrary = ConcurrentHashMap<CachedAgpModels.Library, Optional<LibraryIdentity>>()
 
-  private class ArtifactClasspathRef(
-    val consumerId: ClasspathIdentifier,
-    val consumerVariantName: String,
-    val remappedClasspath: Lazy<IdeDependenciesCoreDirect>,
-    val dependencyIndex: Int,
-  ) : Comparable<ArtifactClasspathRef> {
-    override fun compareTo(other: ArtifactClasspathRef): Int =
-      compareValuesBy(
-        this,
-        other,
-        { it.consumerId.buildId.asString },
-        { it.consumerId.projectPath },
-        { it.consumerVariantName },
-        { it.consumerId.artifact.sourceSetName },
-        { it.consumerId.artifact.canBeConsumed },
-        { it.consumerId.classpathType.ordinal },
-      )
-  }
-
-  private class PreparedLibraryTable(
-    val libraryTable: IdeUnresolvedLibraryTableImpl,
-    val canonicalReferencesByProvisionalIndex: Array<LibraryReference>,
-  )
-
-  @Volatile private var preparedState: PreparedLibraryTable? = null
-
   var artifactToLibraryReferenceMap: Map<File, LibraryReference>? = null
     private set
 
-  private val projectReferenceToArtifactClasspathMap = ConcurrentHashMap<ClasspathIdentifier, ArtifactClasspathRef>()
+  internal val projectReferenceToArtifactClasspathMap = ConcurrentHashMap<ClasspathIdentifier, Pair<IdeDependenciesCoreDirect, Int>>()
 
-  /** Resolves a provisional [LibraryReference] returned by `intern*()` prior to canonical remapping. */
   fun lookup(reference: LibraryReference): IdeUnresolvedLibrary = librariesByReference.getValue(reference).model
 
   fun intern(string: String) = strings.getOrPut(string) { string }
@@ -168,9 +134,8 @@ class InternedModels(private val buildRootDirectory: File?) {
   fun internAndroidLibrary(key: IdeUnresolvedLibrary, factory: () -> IdeAndroidLibraryImpl) =
     createOrGetLibrary(LibraryIdentity.fromIdeModel(key), modelFactory = factory)
 
-  internal fun internAndroidLibraryV2(v2Library: CachedAgpModels.Library, factory: () -> IdeAndroidLibraryImpl): LibraryReference {
-    check(preparedState == null) { "Cannot intern libraries after prepare() has been called" }
-    return libraryReferencesByLibrary.computeIfAbsent(v2Library) {
+  internal fun internAndroidLibraryV2(v2Library: CachedAgpModels.Library, factory: () -> IdeAndroidLibraryImpl): LibraryReference =
+    libraryReferencesByLibrary.computeIfAbsent(v2Library) {
       val identity = LibraryIdentity.fromLibrary(v2Library)
       librariesByIdentity
         .compute(identity) { _, existing ->
@@ -191,7 +156,6 @@ class InternedModels(private val buildRootDirectory: File?) {
         }!!
         .reference
     }
-  }
 
   @VisibleForTesting
   fun internAndroidLibraryV2(v2Library: Library, factory: () -> IdeAndroidLibraryImpl): LibraryReference =
@@ -208,9 +172,8 @@ class InternedModels(private val buildRootDirectory: File?) {
 
   fun internModuleLibrary(key: LibraryIdentity, factory: () -> IdeUnresolvedLibrary) = createOrGetLibrary(key, modelFactory = factory)
 
-  internal fun internModuleLibraryV2(library: CachedAgpModels.Library, factory: () -> IdeUnresolvedLibrary?): LibraryIdentity? {
-    check(preparedState == null) { "Cannot intern libraries after prepare() has been called" }
-    return moduleLibraryIdentitiesByLibrary
+  internal fun internModuleLibraryV2(library: CachedAgpModels.Library, factory: () -> IdeUnresolvedLibrary?): LibraryIdentity? =
+    moduleLibraryIdentitiesByLibrary
       .computeIfAbsent(library) {
         val ideModel = factory() ?: return@computeIfAbsent Optional.empty()
         val identity = LibraryIdentity.fromIdeModel(ideModel)
@@ -218,7 +181,6 @@ class InternedModels(private val buildRootDirectory: File?) {
         Optional.of(identity)
       }
       .orElse(null)
-  }
 
   internal fun internUnknownLibraryV2(library: CachedAgpModels.Library, factory: () -> IdeUnresolvedUnknownLibrary): LibraryReference =
     internV2Library(library, factory)
@@ -260,13 +222,9 @@ class InternedModels(private val buildRootDirectory: File?) {
     key: LibraryIdentity,
     sourceLibrary: CachedAgpModels.Library? = null,
     modelFactory: () -> IdeUnresolvedLibrary,
-  ): LibraryReference {
-    check(preparedState == null) { "Cannot intern libraries after prepare() has been called" }
-    return librariesByIdentity.computeIfAbsent(key) { createEntry(modelFactory(), sourceLibrary) }.reference
-  }
+  ): LibraryReference = librariesByIdentity.computeIfAbsent(key) { createEntry(modelFactory(), sourceLibrary) }.reference
 
   private fun createEntry(model: IdeUnresolvedLibrary, sourceLibrary: CachedAgpModels.Library?): LibraryEntry {
-    check(preparedState == null) { "Cannot intern libraries after prepare() has been called" }
     val reference = LibraryReference(nextLibraryIndex.getAndIncrement())
     return LibraryEntry(reference, model, sourceLibrary).also { librariesByReference[reference] = it }
   }
@@ -297,124 +255,37 @@ class InternedModels(private val buildRootDirectory: File?) {
       }
   }
 
-  /**
-   * Returns the library table. When [prepare] has been called, returns libraries in deterministic canonical order matching
-   * [remapDependencies]; otherwise (e.g. test stub builders that do not run post-processors) preserves provisional indices so un-remapped
-   * references remain aligned.
-   */
+  // This will be initialized at the end, at which point we also name the libraries if there are any duplicates
   fun createLibraryTable(): IdeUnresolvedLibraryTableImpl {
-    preparedState?.let {
-      return it.libraryTable
-    }
     nameLibraries()
     return IdeUnresolvedLibraryTableImpl(List(librariesByReference.size) { librariesByReference.getValue(LibraryReference(it)).model })
   }
 
-  /**
-   * Prepares [ModelCache] for running any post-processors previously returned in [IdeModelWithPostProcessor] instances by finalizing
-   * library names and assigning deterministic canonical indices independent of concurrent interning order.
-   */
+  /** Prepares [ModelCache] for running any post-processors previously returned in [IdeModelWithPostProcessor] instances. */
   fun prepare() {
-    if (preparedState != null) return
-    // Assign deterministic display names first so every IdeArtifactLibrary has a unique name before canonical sorting.
-    nameLibraries()
-
-    val libraryCount = librariesByReference.size
-    val sortedEntries =
-      ArrayList<LibraryEntry>(libraryCount).apply {
-        for (provisionalIndex in 0 until libraryCount) {
-          add(librariesByReference.getValue(LibraryReference(provisionalIndex)))
+    artifactToLibraryReferenceMap =
+      createLibraryTable()
+        .libraries
+        .mapIndexed { index, ideLibrary ->
+          val reference = LibraryReference(index)
+          reference to ideLibrary
         }
-        sortWith(canonicalLibraryEntryComparator)
-      }
-
-    // Pre-allocate one shared canonical LibraryReference per unique library so materializing classpaths reuses them without per-edge
-    // copies.
-    val canonicalLibraries = ArrayList<IdeUnresolvedLibrary>(libraryCount)
-    val provisionalToCanonicalReferences = arrayOfNulls<LibraryReference>(libraryCount)
-    for (canonicalIndex in 0 until libraryCount) {
-      val entry = sortedEntries[canonicalIndex]
-      canonicalLibraries.add(entry.model)
-      val provisionalIndex = entry.reference.libraryIndex
-      provisionalToCanonicalReferences[provisionalIndex] =
-        if (provisionalIndex == canonicalIndex) entry.reference else LibraryReference(canonicalIndex)
-    }
-    @Suppress("UNCHECKED_CAST") val canonicalReferencesByProvisionalIndex = provisionalToCanonicalReferences as Array<LibraryReference>
-    val libraryTable = IdeUnresolvedLibraryTableImpl(canonicalLibraries)
-    preparedState = PreparedLibraryTable(libraryTable, canonicalReferencesByProvisionalIndex)
-
-    artifactToLibraryReferenceMap = buildMap {
-      for (canonicalIndex in 0 until libraryCount) {
-        val entry = sortedEntries[canonicalIndex]
-        val canonicalReference = canonicalReferencesByProvisionalIndex[entry.reference.libraryIndex]
-        when (val ideLibrary = entry.model) {
-          is IdeAndroidLibrary -> ideLibrary.runtimeJarFiles.forEach { put(it, canonicalReference) }
-          is IdeJavaLibrary -> put(ideLibrary.artifact, canonicalReference)
-          else -> Unit
-        }
-      }
-    }
-  }
-
-  /**
-   * Remaps provisional [LibraryReference] targets in [dependenciesCore] to the canonical indices assigned by [prepare], reusing the shared
-   * canonical [LibraryReference] instances and preserving existing objects when indices are already canonical.
-   */
-  internal fun remapDependencies(dependenciesCore: IdeDependenciesCoreDirect): IdeDependenciesCoreDirect {
-    val canonicalReferences =
-      checkNotNull(preparedState) { "InternedModels.prepare() must be called before remapping dependencies" }
-        .canonicalReferencesByProvisionalIndex
-    val provisionalDependencies = dependenciesCore.dependencies
-    if (provisionalDependencies.isEmpty()) return dependenciesCore
-    var anyReferenceChanged = false
-    val remappedDependencies =
-      ArrayList<IdeDependencyCoreImpl>(provisionalDependencies.size).apply {
-        for (dependency in provisionalDependencies) {
-          val provisionalReference = dependency.target
-          val canonicalReference =
-            if (provisionalReference.resolverType == ResolverType.GLOBAL) {
-              canonicalReferences[provisionalReference.libraryIndex]
-            } else {
-              provisionalReference
-            }
-          if (canonicalReference !== provisionalReference) {
-            anyReferenceChanged = true
-            add(IdeDependencyCoreImpl(canonicalReference, dependency.dependencies))
-          } else {
-            add(dependency)
+        .flatMap { (reference, ideLibrary) ->
+          when (ideLibrary) {
+            is IdeAndroidLibrary -> ideLibrary.runtimeJarFiles.map { it to reference }
+            is IdeJavaLibrary -> listOf(ideLibrary.artifact to reference)
+            else -> emptyList()
           }
         }
-      }
-    return if (anyReferenceChanged) IdeDependenciesCoreDirect(remappedDependencies) else dependenciesCore
+        .toMap()
   }
 
-  @VisibleForTesting
-  fun canonicalReference(provisionalReference: LibraryReference): LibraryReference {
-    if (provisionalReference.resolverType != ResolverType.GLOBAL) return provisionalReference
-    return checkNotNull(preparedState) { "InternedModels.prepare() must be called before resolving canonical references" }
-      .canonicalReferencesByProvisionalIndex[provisionalReference.libraryIndex]
+  internal fun addProjectReferenceToArtifactClasspath(id: ClasspathIdentifier, pair: Pair<IdeDependenciesCoreDirect, Int>) {
+    projectReferenceToArtifactClasspathMap.putIfAbsent(id, pair)
   }
 
-  internal fun addProjectReferenceToArtifactClasspath(
-    targetId: ClasspathIdentifier,
-    consumerId: ClasspathIdentifier,
-    consumerVariantName: String,
-    remappedClasspath: Lazy<IdeDependenciesCoreDirect>,
-    dependencyIndex: Int,
-  ) {
-    check(preparedState == null) { "Cannot register classpath references after prepare() has been called" }
-    val candidate = ArtifactClasspathRef(consumerId, consumerVariantName, remappedClasspath, dependencyIndex)
-    // Keep the smallest consumer ref so IdeDependenciesCoreRef picks the same referee regardless of thread arrival order.
-    projectReferenceToArtifactClasspathMap.compute(targetId) { _, existingReference ->
-      if (existingReference == null || candidate < existingReference) candidate else existingReference
-    }
-  }
-
-  internal fun getProjectReferenceToArtifactClasspath(classpathId: ClasspathIdentifier): Pair<IdeDependenciesCoreDirect, Int>? {
-    val classpathReference = projectReferenceToArtifactClasspathMap[classpathId] ?: return null
-    // Evaluating the shared Lazy guarantees IdeDependenciesCoreRef shares the exact canonical IdeDependenciesCoreDirect with its owner.
-    return classpathReference.remappedClasspath.value to classpathReference.dependencyIndex
-  }
+  internal fun getProjectReferenceToArtifactClasspath(classpathId: ClasspathIdentifier) =
+    projectReferenceToArtifactClasspathMap[classpathId]
 
   @VisibleForTesting fun getLibraryByKey(libraryIdentity: LibraryIdentity) = librariesByIdentity[libraryIdentity]?.reference
 
@@ -434,7 +305,7 @@ class InternedModels(private val buildRootDirectory: File?) {
 
     /**
      * Sorts library entries sharing a display name deterministically across syncs by their sorted capabilities, sorted attributes, and
-     * artifact path, falling back to IDE model fields when [LibraryEntry.sourceLibrary] is absent (e.g. optional bootclasspath SDK jars).
+     * artifact path.
      */
     private val libraryEntryComparator: Comparator<LibraryEntry> =
       compareBy<LibraryEntry, List<String>>(sortedCapabilitiesComparator) {
@@ -443,85 +314,6 @@ class InternedModels(private val buildRootDirectory: File?) {
         .thenBy(sortedAttributesComparator) {
           it.sourceLibrary?.libraryInfo?.sortedAttributes.orEmpty()
         }
-        .thenBy {
-          it.sourceLibrary?.artifact?.absolutePath
-            ?: when (val library = it.model) {
-              is IdeAndroidLibrary -> library.artifact?.path
-              is IdeJavaLibrary -> library.artifact.path
-              else -> null
-            }
-        }
-        .thenBy { (it.model as? IdeAndroidLibrary)?.folder?.path }
-        .thenBy { (it.model as? IdeArtifactLibrary)?.artifactAddress }
-
-    private fun IdeUnresolvedLibrary.typeOrder(): Int =
-      when (this) {
-        is IdeUnresolvedAndroidLibrary -> 0
-        is IdeUnresolvedJavaLibrary -> 1
-        is IdePreResolvedModuleLibrary -> 2
-        is IdeUnresolvedModuleLibrary -> 3
-        is IdeUnresolvedKmpAndroidModuleLibrary -> 4
-        is IdeUnresolvedUnknownLibrary -> 5
-      }
-
-    /**
-     * Strict total order over finalized [LibraryEntry] instances used by [prepare] (after [nameLibraries]) to assign canonical indices
-     * independent of concurrent thread arrival order. Exhaustive over the sealed [IdeUnresolvedLibrary] hierarchy.
-     */
-    private val canonicalLibraryEntryComparator: Comparator<LibraryEntry> =
-      compareBy<LibraryEntry> { it.model.typeOrder() }
-        .thenComparator { firstEntry, secondEntry ->
-          val secondModel = secondEntry.model
-          when (val firstModel = firstEntry.model) {
-            is IdeUnresolvedAndroidLibrary ->
-              compareValuesBy(
-                firstModel,
-                secondModel as IdeUnresolvedAndroidLibrary,
-                { it.name },
-                { it.artifactAddress },
-                { it.artifact?.path },
-                { it.folder?.path },
-              )
-            is IdeUnresolvedJavaLibrary ->
-              compareValuesBy(
-                firstModel,
-                secondModel as IdeUnresolvedJavaLibrary,
-                { it.name },
-                { it.artifactAddress },
-                { it.artifact.path },
-              )
-            is IdePreResolvedModuleLibrary ->
-              compareValuesBy(
-                firstModel,
-                secondModel as IdePreResolvedModuleLibrary,
-                { it.buildId },
-                { it.projectPath },
-                { it.variant },
-                { it.sourceSet.sourceSetName },
-                { it.sourceSet.canBeConsumed },
-                { it.lintJar?.path },
-              )
-            is IdeUnresolvedModuleLibrary ->
-              compareValuesBy(
-                firstModel,
-                secondModel as IdeUnresolvedModuleLibrary,
-                { it.buildId },
-                { it.projectPath },
-                { it.variant },
-                { it.artifact.path },
-                { it.lintJar?.path },
-              )
-            is IdeUnresolvedKmpAndroidModuleLibrary ->
-              compareValuesBy(
-                firstModel,
-                secondModel as IdeUnresolvedKmpAndroidModuleLibrary,
-                { it.buildId },
-                { it.projectPath },
-                { it.lintJar?.path },
-              )
-            is IdeUnresolvedUnknownLibrary -> compareValues(firstModel.key, (secondModel as IdeUnresolvedUnknownLibrary).key)
-          }
-        }
-        .then(libraryEntryComparator)
+        .thenBy { it.sourceLibrary?.artifact?.absolutePath.orEmpty() }
   }
 }

@@ -681,7 +681,6 @@ fun modelCacheV2Impl(
 
   fun createFromDependencies(
     classpathId: ClasspathIdentifier,
-    variantName: String,
     dependencies: DependencyGraphCompat?,
     libraries: Map<String, Library>,
     bootClasspath: Collection<String>,
@@ -854,9 +853,7 @@ fun modelCacheV2Impl(
       }
     }
 
-    fun createIdeDependencies(
-      artifactAddressesAndDependencies: MutableMap<LibraryIdentity, List<String>>
-    ): Pair<IdeDependenciesCoreDirect, Lazy<IdeDependenciesCoreDirect>> {
+    fun createIdeDependencies(artifactAddressesAndDependencies: MutableMap<LibraryIdentity, List<String>>): IdeDependenciesCoreImpl {
       val dependencyList = mutableListOf<IdeDependencyCoreImpl>()
       val indexed = mutableMapOf<LibraryIdentity, Int>()
 
@@ -892,27 +889,18 @@ fun modelCacheV2Impl(
       }
 
       val ideDependenciesCore = IdeDependenciesCoreDirect(dependencyList)
-      // Remap provisional library indices lazily once post-prepare() so consumer post-processing and any IdeDependenciesCoreRef share
-      // the same canonical IdeDependenciesCoreDirect instance.
-      val remappedDependenciesCore = lazy { internedModels.remapDependencies(ideDependenciesCore) }
       /* If we are computing the runtime classpath then save references to any module dependencies within the graph */
       if (classpathId.classpathType == ClasspathType.RUNTIME) {
-        // Key by consumer identity so parallel consumers tie-break deterministically when multiple modules depend on the same library.
-        projectIdToIndex.forEach { (targetClasspathId, targetDependencyIndex) ->
-          internedModels.addProjectReferenceToArtifactClasspath(
-            targetClasspathId,
-            classpathId,
-            variantName,
-            remappedDependenciesCore,
-            targetDependencyIndex,
-          )
+        projectIdToIndex.forEach { (id, index) ->
+          // Don't override stored classpath references, preferring the first classpath that we come across instead of the last.
+          internedModels.addProjectReferenceToArtifactClasspath(id, ideDependenciesCore to index)
         }
       }
 
-      return ideDependenciesCore to remappedDependenciesCore
+      return ideDependenciesCore
     }
 
-    fun createIdeDependenciesInstance(): Pair<IdeDependenciesCoreDirect, Lazy<IdeDependenciesCoreDirect>> {
+    fun createIdeDependenciesInstance(): IdeDependenciesCoreImpl {
       val seenDependencies = mutableMapOf<LibraryIdentity, List<String>>()
       val dependencyList =
         when (dependencies) {
@@ -942,37 +930,24 @@ fun modelCacheV2Impl(
       return IdeDependenciesCoreRef(classpathToIndex.first, classpathToIndex.second)
     }
 
-    val (dependenciesCore, remappedDependenciesCore) = createIdeDependenciesInstance()
+    val dependenciesCore = createIdeDependenciesInstance()
 
     IdeModelWithPostProcessor(
       dependenciesCore,
-      postProcessor = {
-        // When runtime dependencies were skipped (dependencies == null), prefer a shared consumer IdeDependenciesCoreRef; fall back to
-        // remappedDependenciesCore so any optional bootClasspath SDK jars still receive canonical library indices.
-        if (dependencies == null) createDependencyRef() ?: remappedDependenciesCore.value else remappedDependenciesCore.value
-      },
+      postProcessor = { if (dependencies == null) createDependencyRef() ?: dependenciesCore else dependenciesCore },
     )
   }
 
   /** Create [IdeDependencies] from [ArtifactDependencies]. */
   fun dependenciesFrom(
     classpathId: ClasspathIdentifier,
-    variantName: String,
     dependencies: DependencyGraphCompat?,
     libraries: Map<String, Library>,
     bootClasspath: Collection<String>,
     androidProjectPathResolver: AndroidProjectPathResolver,
     buildPathMap: Map<String, BuildId>,
   ): ModelResult<IdeModelWithPostProcessor<IdeDependenciesCoreImpl>> {
-    return createFromDependencies(
-      classpathId,
-      variantName,
-      dependencies,
-      libraries,
-      bootClasspath,
-      androidProjectPathResolver,
-      buildPathMap,
-    )
+    return createFromDependencies(classpathId, dependencies, libraries, bootClasspath, androidProjectPathResolver, buildPathMap)
   }
 
   fun List<UnresolvedDependency>.unresolvedDependenciesFrom(): List<IdeUnresolvedDependencyImpl> {
@@ -1102,7 +1077,6 @@ fun modelCacheV2Impl(
   fun androidArtifactWithDependenciesFrom(
     ownerBuildId: BuildId,
     ownerProjectPath: String,
-    variantName: String,
     artifact: IdeAndroidArtifactCoreImpl,
     artifactDependencies: ArtifactDependenciesCompat,
     libraries: Map<String, Library>,
@@ -1115,7 +1089,6 @@ fun modelCacheV2Impl(
       val compileClasspathCore =
         dependenciesFrom(
             ClasspathIdentifier(ownerBuildId, ownerProjectPath, artifactName, ClasspathType.COMPILE),
-            variantName,
             artifactDependencies.compileDependencies,
             libraries,
             bootClasspath,
@@ -1127,7 +1100,6 @@ fun modelCacheV2Impl(
       val runtimeClasspathCore =
         dependenciesFrom(
             ClasspathIdentifier(ownerBuildId, ownerProjectPath, artifactName, ClasspathType.RUNTIME),
-            variantName,
             artifactDependencies.runtimeDependencies,
             libraries,
             bootClasspath,
@@ -1188,7 +1160,6 @@ fun modelCacheV2Impl(
   fun javaArtifactWithDependenciesFrom(
     buildId: BuildId,
     projectPath: String,
-    variantName: String,
     artifact: IdeJavaArtifactCoreImpl,
     variantDependencies: ArtifactDependenciesCompat?,
     libraries: Map<String, Library>,
@@ -1202,7 +1173,6 @@ fun modelCacheV2Impl(
       val compileClasspathCore =
         dependenciesFrom(
             ClasspathIdentifier(buildId, projectPath, artifactName, ClasspathType.COMPILE),
-            variantName,
             variantDependencies.compileDependencies,
             libraries,
             bootClasspath,
@@ -1214,7 +1184,6 @@ fun modelCacheV2Impl(
       val runtimeClasspathCore =
         dependenciesFrom(
             ClasspathIdentifier(buildId, projectPath, artifactName, ClasspathType.RUNTIME),
-            variantName,
             variantDependencies.runtimeDependencies,
             libraries,
             bootClasspath,
@@ -1360,7 +1329,6 @@ fun modelCacheV2Impl(
   fun <T> testSuiteArtifactWithDependenciesFrom(
     buildId: BuildId,
     projectPath: String,
-    variantName: String,
     artifactName: IdeModuleSourceSet,
     artifactDependencies: ArtifactDependenciesCompat?,
     libraries: Map<String, Library>,
@@ -1388,7 +1356,6 @@ fun modelCacheV2Impl(
       val compileClasspathCore =
         dependenciesFrom(
             ClasspathIdentifier(buildId, projectPath, artifactName, ClasspathType.COMPILE),
-            variantName,
             artifactDependencies.compileDependencies,
             libraries,
             bootClasspath,
@@ -1400,7 +1367,6 @@ fun modelCacheV2Impl(
       val runtimeClasspathCore =
         dependenciesFrom(
             ClasspathIdentifier(buildId, projectPath, artifactName, ClasspathType.RUNTIME),
-            variantName,
             artifactDependencies.runtimeDependencies,
             libraries,
             bootClasspath,
@@ -1437,7 +1403,6 @@ fun modelCacheV2Impl(
   fun testSuiteHostArtifactWithDependenciesFrom(
     buildId: BuildId,
     projectPath: String,
-    variantName: String,
     artifact: IdeTestSuiteHostArtifactCoreImpl,
     artifactDependencies: ArtifactDependenciesCompat?,
     libraries: Map<String, Library>,
@@ -1448,7 +1413,6 @@ fun modelCacheV2Impl(
     testSuiteArtifactWithDependenciesFrom(
       buildId = buildId,
       projectPath = projectPath,
-      variantName = variantName,
       artifactName = artifact.name.toSourceSet(),
       artifactDependencies = artifactDependencies,
       libraries = libraries,
@@ -1472,7 +1436,6 @@ fun modelCacheV2Impl(
   fun testSuiteDeviceArtifactWithDependenciesFrom(
     buildId: BuildId,
     projectPath: String,
-    variantName: String,
     artifact: IdeTestSuiteDeviceArtifactCoreImpl,
     artifactDependencies: ArtifactDependenciesCompat?,
     libraries: Map<String, Library>,
@@ -1483,7 +1446,6 @@ fun modelCacheV2Impl(
     testSuiteArtifactWithDependenciesFrom(
       buildId = buildId,
       projectPath = projectPath,
-      variantName = variantName,
       artifactName = artifact.name.toSourceSet(),
       artifactDependencies = artifactDependencies,
       libraries = libraries,
@@ -1652,7 +1614,6 @@ fun modelCacheV2Impl(
           androidArtifactWithDependenciesFrom(
               ownerBuildId = ownerBuildId,
               ownerProjectPath = ownerProjectPath,
-              variantName = variant.name,
               artifact = it,
               artifactDependencies = variantDependencies.mainArtifact,
               libraries = variantDependencies.libraries,
@@ -1669,7 +1630,6 @@ fun modelCacheV2Impl(
           javaArtifactWithDependenciesFrom(
               buildId = ownerBuildId,
               projectPath = ownerProjectPath,
-              variantName = variant.name,
               artifact = it,
               variantDependencies = variantDependencies.hostTestArtifacts[it.name],
               libraries = variantDependencies.libraries,
@@ -1686,7 +1646,6 @@ fun modelCacheV2Impl(
           androidArtifactWithDependenciesFrom(
               ownerBuildId = ownerBuildId,
               ownerProjectPath = ownerProjectPath,
-              variantName = variant.name,
               artifact = it,
               artifactDependencies =
                 variantDependencies.deviceTestArtifacts[it.name]
@@ -1705,14 +1664,13 @@ fun modelCacheV2Impl(
           androidArtifactWithDependenciesFrom(
               ownerBuildId = ownerBuildId,
               ownerProjectPath = ownerProjectPath,
-              variantName = variant.name,
               artifact = it,
               artifactDependencies = variantDependencies.testFixturesArtifact!!,
               libraries = variantDependencies.libraries,
               bootClasspath = bootClasspath,
               androidProjectPathResolver = androidProjectPathResolver,
               buildPathMap = buildPathMap,
-              artifactName = TEST_FIXTURES,
+              TEST_FIXTURES,
             )
             .recordAndGet()
         }
@@ -1726,7 +1684,6 @@ fun modelCacheV2Impl(
               testSuiteHostArtifactWithDependenciesFrom(
                   buildId = ownerBuildId,
                   projectPath = ownerProjectPath,
-                  variantName = variant.name,
                   artifact = artifact,
                   artifactDependencies = suiteDependencies[artifact.sourceSetIdentifier],
                   libraries = variantDependencies.libraries,
@@ -1741,7 +1698,6 @@ fun modelCacheV2Impl(
               testSuiteDeviceArtifactWithDependenciesFrom(
                   buildId = ownerBuildId,
                   projectPath = ownerProjectPath,
-                  variantName = variant.name,
                   artifact = artifact,
                   artifactDependencies = suiteDependencies[artifact.sourceSetIdentifier],
                   libraries = variantDependencies.libraries,
