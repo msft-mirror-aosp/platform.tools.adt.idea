@@ -538,12 +538,15 @@ public class CpuCaptureParser {
         metadata.setRecordDurationMs(calculateRecordDurationMs(capture));
         metadata.setHasComposeTracingNodes(checkHasComposeTracingNodes(capture));
       } else {
-        LOGGER.warn("Unable to parse capture", throwable);
-        myServices.showNotification(CpuProfilerNotifications.getCaptureParseFailure(status));
-
         if (status == CpuCaptureMetadata.CaptureStatus.USER_ABORTED_PARSING) {
+          // The user chose to stop the parsing, so there is no failure to diagnose with a stack trace.
+          String reason = getErrorReason(throwable).getMessage();
+          LOGGER.info(reason != null && !reason.isEmpty() ? "Capture parsing aborted: " + reason : "Capture parsing aborted");
           myTaskTracker.trackTaskFinished(TaskFinishedState.USER_CANCELLED);
+        } else {
+          LOGGER.warn("Unable to parse capture", throwable);
         }
+        myServices.showNotification(CpuProfilerNotifications.getCaptureParseFailure(status));
       }
 
       // Don't report metrics for the same trace/capture twice. Can we track this in the metadata somehow?
