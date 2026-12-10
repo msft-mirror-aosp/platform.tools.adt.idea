@@ -11,6 +11,17 @@ and directory prefixes in `import` paths stripped for Android Studio builds:
 * `//depot/google3/google/play/androidpublisher/v3/`:
   `compute_findings_request.proto` and `compute_findings_response.proto`.
 
+## Finding data
+
+`Finding.finding_data` is a `google.protobuf.Struct`. The server makes it by
+printing the typed message for the finding's type, one of the per-type finding
+data messages, as ProtoJSON (`FindingDataStructConverter` in google3). Android
+Studio parses it back into that message, in `toTypedFindingData()` in
+`StudioFindingsClient.kt`.
+
+`Finding.deprecated_finding_data` is the typed field that `finding_data`
+replaces. Android Studio does not read it.
+
 ## How to port `.proto` files from google3
 1. Build the proto targets in `google3`:
    ```shell
@@ -18,6 +29,8 @@ and directory prefixes in `import` paths stripped for Android Studio builds:
    ```
 2. Copy the `.proto` files listed above into this directory and strip internal
    Google API options, imports, and comments.
+3. For a finding type with new finding data, add the type and its message to
+   `toTypedFindingData()`.
 
 * **Future automation:** In the future, we will automate this mirroring and
   annotation-stripping process using a script / Copybara workflow (similar to

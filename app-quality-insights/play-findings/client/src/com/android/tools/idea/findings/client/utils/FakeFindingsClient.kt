@@ -30,12 +30,16 @@ import com.google.play.developer.findings.v2main.DrmAppCompatFindingData
 import com.google.play.developer.findings.v2main.EdgeToEdgeCompatFindingData
 import com.google.play.developer.findings.v2main.Finding as ProtoFinding
 import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
+import com.google.play.developer.findings.v2main.FindingDataOrBuilder as ProtoFindingDataOrBuilder
 import com.google.play.developer.findings.v2main.InAppLocation as ProtoInAppLocation
 import com.google.play.developer.findings.v2main.LabCrashNoTelemetryFindingData
 import com.google.play.developer.findings.v2main.LabCrashSixteenKbFindingData
 import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
 import com.google.play.developer.findings.v2main.VitalsBadBehaviorFindingData
 import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
+import com.google.protobuf.MessageOrBuilder
+import com.google.protobuf.Struct
+import com.google.protobuf.util.JsonFormat
 import kotlinx.coroutines.delay
 
 /**
@@ -326,10 +330,23 @@ private fun createFinding(
     .setName(name)
     .setFindingType(type)
     .setFindingSeverity(severity.toProto())
-    .apply { if (protoData != null) setDeprecatedFindingData(protoData) }
+    .apply { if (protoData != null) setFindingDataFromTyped(protoData) }
     .addAllInAppLocations(affectedScopes.map { it.toProto() })
     .build()
     .toDomain()
+
+/**
+ * Sets `finding_data` from the typed [data], the way the Play Developer API does: to a struct that holds the JSON of the message for the
+ * data of the finding's type. It is not set if [data] is empty.
+ *
+ * This is for fake findings and tests, which describe the data of a finding with the typed messages. The client only reads `finding_data`.
+ */
+internal fun ProtoFinding.Builder.setFindingDataFromTyped(data: ProtoFindingDataOrBuilder): ProtoFinding.Builder {
+  val field = data.getOneofFieldDescriptor(ProtoFindingData.getDescriptor().oneofs.single()) ?: return this
+  val struct = Struct.newBuilder()
+  JsonFormat.parser().merge(JsonFormat.printer().print(data.getField(field) as MessageOrBuilder), struct)
+  return if (struct.fieldsCount > 0) setFindingData(struct) else this
+}
 
 private fun AffectedScope.toProto(): ProtoInAppLocation =
   when (this) {

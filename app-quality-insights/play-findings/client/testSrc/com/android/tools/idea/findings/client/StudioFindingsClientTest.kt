@@ -16,6 +16,7 @@
 package com.android.tools.idea.findings.client
 
 import com.android.tools.findings.client.PlayFindingsClient
+import com.android.tools.idea.findings.client.utils.setFindingDataFromTyped
 import com.android.tools.idea.findings.model.AffectedScope
 import com.android.tools.idea.findings.model.FindingCategory
 import com.android.tools.idea.findings.model.FindingContext
@@ -141,7 +142,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/e2e")
             .setFindingType(ProtoFinding.Type.EDGE_TO_EDGE_COMPAT)
             .setFindingSeverity(ProtoFinding.Severity.WARNING)
-            .setDeprecatedFindingData(
+            .setFindingDataFromTyped(
               ProtoFindingData.newBuilder()
                 .setEdgeToEdgeCompat(EdgeToEdgeCompatFindingData.newBuilder().setReviewMessage("Draw edge to edge"))
             )
@@ -170,7 +171,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/anomaly-hourly")
             .setFindingType(ProtoFinding.Type.VITALS_ANOMALY)
             .setFindingSeverity(ProtoFinding.Severity.INFO)
-            .setDeprecatedFindingData(
+            .setFindingDataFromTyped(
               ProtoFindingData.newBuilder()
                 .setVitalsAnomaly(
                   VitalsAnomalyFindingData.newBuilder()
@@ -186,7 +187,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/anomaly-daily")
             .setFindingType(ProtoFinding.Type.VITALS_ANOMALY)
             .setFindingSeverity(ProtoFinding.Severity.INFO)
-            .setDeprecatedFindingData(
+            .setFindingDataFromTyped(
               ProtoFindingData.newBuilder()
                 .setVitalsAnomaly(
                   VitalsAnomalyFindingData.newBuilder()
@@ -226,7 +227,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/bad-behavior")
             .setFindingType(ProtoFinding.Type.VITALS_BAD_BEHAVIOR)
             .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setDeprecatedFindingData(
+            .setFindingDataFromTyped(
               ProtoFindingData.newBuilder()
                 .setVitalsBadBehavior(
                   VitalsBadBehaviorFindingData.newBuilder()
@@ -260,7 +261,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/device-bad-behavior")
             .setFindingType(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR)
             .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setDeprecatedFindingData(
+            .setFindingDataFromTyped(
               ProtoFindingData.newBuilder()
                 .setVitalsDeviceBadBehavior(
                   VitalsDeviceBadBehaviorFindingData.newBuilder()
@@ -323,7 +324,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/lab-crash-no-telemetry")
             .setFindingType(ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY)
             .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setDeprecatedFindingData(
+            .setFindingDataFromTyped(
               ProtoFindingData.newBuilder()
                 .setLabCrashNoTelemetry(
                   LabCrashNoTelemetryFindingData.newBuilder().setErrorMessage("java.lang.NullPointerException: crash in lab")
@@ -336,7 +337,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/lab-crash-16kb")
             .setFindingType(ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB)
             .setFindingSeverity(ProtoFinding.Severity.BLOCKING)
-            .setDeprecatedFindingData(
+            .setFindingDataFromTyped(
               ProtoFindingData.newBuilder()
                 .setLabCrashSixteenKb(
                   LabCrashSixteenKbFindingData.newBuilder().setErrorMessage("dlopen failed: alignment error in libnative.so")
@@ -391,7 +392,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/r8-weak")
             .setFindingType(ProtoFinding.Type.APP_OPTIMIZATION_WEAK)
             .setFindingSeverity(ProtoFinding.Severity.WARNING)
-            .setDeprecatedFindingData(
+            .setFindingDataFromTyped(
               ProtoFindingData.newBuilder()
                 .setAppOptimizationWeak(
                   AppOptimizationWeakFindingData.newBuilder()
@@ -407,7 +408,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/r8-bad-behavior")
             .setFindingType(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR)
             .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setDeprecatedFindingData(
+            .setFindingDataFromTyped(
               ProtoFindingData.newBuilder()
                 .setAppOptimizationBadBehavior(
                   AppOptimizationBadBehaviorFindingData.newBuilder().setOptimizationScorePercent(12).setShrinkingScorePercent(18)
@@ -466,6 +467,44 @@ class StudioFindingsClientTest {
   }
 
   @Test
+  fun testFetchFindings_ReadsFindingDataObject(): Unit = runBlocking {
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/object",
+            "findingType": "EDGE_TO_EDGE_COMPAT",
+            "findingSeverity": "WARNING",
+            "findingData": { "reviewMessage": "From the object", "futureKey": "ignored" }
+          },
+          {
+            "name": "applications/com.example.app/findings/unreadable-object",
+            "findingType": "EDGE_TO_EDGE_COMPAT",
+            "findingSeverity": "WARNING",
+            "findingData": { "reviewMessage": { "unexpected": "object" } }
+          }
+        ]
+      }
+      """
+        .trimIndent()
+
+    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(jsonResponse)
+
+    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
+
+    val findings = (result as LoadingState.Ready).value
+    assertThat(findings).hasSize(2)
+    val descriptionWithoutData = "Your app does not support edge-to-edge display properly."
+
+    // The object is read as the data of the finding's type, ignoring keys that Studio does not know.
+    assertThat(findings[0].description).isEqualTo("From the object")
+
+    // A finding is shown without its data if Studio cannot read the object.
+    assertThat(findings[1].description).startsWith(descriptionWithoutData)
+  }
+
+  @Test
   fun testFetchFindings_UnknownTypePreserved() = runBlocking {
     val jsonResponse =
       """
@@ -475,7 +514,7 @@ class StudioFindingsClientTest {
             "name": "applications/com.example.app/findings/1",
             "findingType": "NEW_UNKNOWN_TYPE",
             "findingSeverity": "INFO",
-            "deprecatedFindingData": {
+            "findingData": {
               "someNewData": {
                 "someKey": "someValue"
               }
@@ -567,7 +606,7 @@ private fun createDrmFinding(
       setName(name)
       setFindingType(ProtoFinding.Type.DRM_APP_COMPAT)
       setFindingSeverity(severity)
-      setDeprecatedFindingData(ProtoFindingData.newBuilder().setDrmAppCompat(drmDataBuilder))
+      setFindingDataFromTyped(ProtoFindingData.newBuilder().setDrmAppCompat(drmDataBuilder))
       addAllInAppLocations(inAppLocations)
     }
     .build()
