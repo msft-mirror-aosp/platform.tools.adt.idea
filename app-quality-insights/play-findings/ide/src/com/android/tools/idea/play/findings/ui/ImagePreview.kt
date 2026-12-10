@@ -113,7 +113,7 @@ internal fun ImagePreview(
         }
       PreviewState.Error ->
         Text(
-          text = "Unable to load preview.",
+          text = "Unable to load preview. Refresh the findings and try again.",
           color = JewelTheme.globalColors.text.info,
           modifier = Modifier.testTag("image_status"),
         )

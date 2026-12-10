@@ -19,7 +19,11 @@ import com.android.tools.findings.client.PlayFindingsClient
 import com.android.tools.findings.client.PlayFindingsEndpoints
 import com.android.tools.idea.findings.model.AffectedScope
 import com.android.tools.idea.findings.model.AppFinding
+import com.android.tools.idea.findings.model.DeviceInfo
 import com.android.tools.idea.findings.model.FindingDetails
+import com.android.tools.idea.findings.model.FindingOccurrence
+import com.android.tools.idea.findings.model.StackTrace
+import com.android.tools.idea.findings.model.VisualEvidence
 import com.android.tools.idea.findings.model.getFindingDescription
 import com.android.tools.idea.findings.model.getFindingDisplayName
 import com.android.tools.idea.findings.model.toDomain
@@ -33,6 +37,10 @@ import com.google.play.androidpublisher.v3.ComputeFindingsResponse as ProtoCompu
 import com.google.play.developer.findings.v2main.Finding as ProtoFinding
 import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
 import com.google.play.developer.findings.v2main.InAppLocation as ProtoInAppLocation
+import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.ContinuityStep as ProtoContinuityStep
+import com.google.play.developer.findings.v2main.LargeScreensDeviceInfo as ProtoLargeScreensDeviceInfo
+import com.google.play.developer.findings.v2main.LargeScreensScreenCapture as ProtoLargeScreensScreenCapture
+import com.google.play.developer.findings.v2main.LargeScreensVisualEvent as ProtoLargeScreensVisualEvent
 import com.google.protobuf.InvalidProtocolBufferException
 import com.google.protobuf.Message
 import com.google.protobuf.util.JsonFormat
@@ -183,12 +191,110 @@ internal fun ProtoFinding.toDomain(): AppFinding {
   )
 }
 
-private fun ProtoFindingData.toFindingDetails(): FindingDetails {
-  // TODO(b/579509763): Populate FindingDetails for Vitals findings (VITALS_ANOMALY, VITALS_BAD_BEHAVIOR,
-  //  VITALS_DEVICE_BAD_BEHAVIOR) to either fetch device breakdowns and top crash/ANR stack traces via the
-  //  Play Developer Reporting API, or navigate the user to the Android Vitals tab with matching filters.
-  return FindingDetails.EMPTY
+private fun ProtoFindingData.toFindingDetails(): FindingDetails =
+  when (dataTypeCase) {
+    ProtoFindingData.DataTypeCase.LARGE_SCREENS_LAYOUT -> largeScreensLayout.eventsList.toVisualFindingDetails()
+    ProtoFindingData.DataTypeCase.LARGE_SCREENS_CAMERA_STRETCHED -> largeScreensCameraStretched.eventsList.toVisualFindingDetails()
+    ProtoFindingData.DataTypeCase.LARGE_SCREENS_CAMERA_SIDEWAYS -> largeScreensCameraSideways.eventsList.toVisualFindingDetails()
+    ProtoFindingData.DataTypeCase.LARGE_SCREENS_CONTINUITY ->
+      FindingDetails(
+        occurrences =
+          largeScreensContinuity.eventsList.mapNotNull { event ->
+            // The first step is the initial screen before any configuration change; the state is lost after the last step.
+            val lastStepIndex = event.stepsList.lastIndex
+            val visualEvidences =
+              event.stepsList.mapIndexedNotNull { stepIndex, step ->
+                val isIssueStep = stepIndex > 0 && stepIndex == lastStepIndex
+                step.capture.toVisualEvidence(
+                  label = if (stepIndex == 0) "Initial screen" else formatContinuityStepLabel(stepIndex, step, isIssueStep),
+                  highlighted = isIssueStep,
+                )
+              }
+            val device = if (event.hasDeviceInfo()) event.deviceInfo.toDomain() else null
+            if (visualEvidences.isEmpty() && device == null) {
+              null
+            } else {
+              FindingOccurrence(deviceInfo = device, visualEvidences = visualEvidences)
+            }
+          }
+      )
+    ProtoFindingData.DataTypeCase.LARGE_SCREENS_CRASH ->
+      FindingDetails(
+        occurrences =
+          largeScreensCrash.eventsList.mapNotNull { event ->
+            val stackTrace = event.stackTrace.takeIf { it.isNotBlank() }?.let { StackTrace(raw = it) }
+            val device = if (event.hasDeviceInfo()) event.deviceInfo.toDomain() else null
+            if (stackTrace == null && device == null) {
+              null
+            } else {
+              FindingOccurrence(deviceInfo = device, stackTrace = stackTrace)
+            }
+          }
+      )
+    // TODO(b/579509763): Populate FindingDetails for Vitals findings (VITALS_ANOMALY, VITALS_BAD_BEHAVIOR,
+    //  VITALS_DEVICE_BAD_BEHAVIOR) to either fetch device breakdowns and top crash/ANR stack traces via the
+    //  Play Developer Reporting API, or navigate the user to the Android Vitals tab with matching filters.
+    ProtoFindingData.DataTypeCase.VITALS_ANOMALY,
+    ProtoFindingData.DataTypeCase.VITALS_BAD_BEHAVIOR,
+    ProtoFindingData.DataTypeCase.VITALS_DEVICE_BAD_BEHAVIOR,
+    // The data of these types has no details to show.
+    ProtoFindingData.DataTypeCase.DRM_APP_COMPAT,
+    ProtoFindingData.DataTypeCase.EDGE_TO_EDGE_COMPAT,
+    ProtoFindingData.DataTypeCase.LAB_CRASH_NO_TELEMETRY,
+    ProtoFindingData.DataTypeCase.LAB_CRASH_SIXTEEN_KB,
+    ProtoFindingData.DataTypeCase.APP_OPTIMIZATION_WEAK,
+    ProtoFindingData.DataTypeCase.APP_OPTIMIZATION_BAD_BEHAVIOR,
+    ProtoFindingData.DataTypeCase.DATATYPE_NOT_SET -> FindingDetails.EMPTY
+  }
+
+private fun List<ProtoLargeScreensVisualEvent>.toVisualFindingDetails(): FindingDetails =
+  FindingDetails(
+    occurrences =
+      mapNotNull { event ->
+        val visualEvidences = event.capturesList.mapNotNull { capture -> capture.toVisualEvidence() }
+        val device = if (event.hasDeviceInfo()) event.deviceInfo.toDomain() else null
+        if (visualEvidences.isEmpty() && device == null) {
+          null
+        } else {
+          FindingOccurrence(deviceInfo = device, visualEvidences = visualEvidences)
+        }
+      }
+  )
+
+private fun ProtoLargeScreensScreenCapture.toVisualEvidence(label: String? = null, highlighted: Boolean = false): VisualEvidence? =
+  screenshotUrl
+    .takeIf { it.isNotBlank() }
+    ?.let { url ->
+      VisualEvidence(
+        url = url,
+        label = label,
+        uiHierarchyUrl = uiHierarchyDownloadUrl.takeIf { it.isNotBlank() },
+        highlighted = highlighted,
+      )
+    }
+
+private fun formatContinuityStepLabel(stepNumber: Int, step: ProtoContinuityStep, isIssueStep: Boolean): String {
+  val changeText =
+    when (step.configChange) {
+      ProtoContinuityStep.ConfigChange.FOLD -> "Fold"
+      ProtoContinuityStep.ConfigChange.UNFOLD -> "Unfold"
+      ProtoContinuityStep.ConfigChange.ROTATE -> "Rotate"
+      ProtoContinuityStep.ConfigChange.RESIZE -> "Resize"
+      ProtoContinuityStep.ConfigChange.CONFIG_CHANGE_UNSPECIFIED,
+      ProtoContinuityStep.ConfigChange.UNRECOGNIZED -> null
+    }
+  val base = if (changeText != null) "Step $stepNumber: $changeText" else "Step $stepNumber"
+  return if (isIssueStep) "$base (Issue detected)" else base
 }
+
+private fun ProtoLargeScreensDeviceInfo.toDomain(): DeviceInfo? =
+  DeviceInfo(
+      deviceBrandName = deviceBrand,
+      deviceModel = deviceModel,
+      androidVersion = androidVersion,
+      androidSdkVersion = if (hasAndroidSdkVersion()) androidSdkVersion else null,
+    )
+    .takeIf { it.displayName.isNotBlank() || it.androidVersionDisplayText.isNotBlank() }
 
 private fun ProtoInAppLocation.toDomain(): AffectedScope? =
   when (locationTypeCase) {

@@ -16,6 +16,7 @@
 package com.android.tools.idea.findings.model
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.google.play.developer.findings.v2main.AppOptimizationBadBehaviorFindingData
 import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData
 import com.google.play.developer.findings.v2main.DrmAppCompatFindingData
@@ -24,6 +25,10 @@ import com.google.play.developer.findings.v2main.Finding as ProtoFinding
 import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
 import com.google.play.developer.findings.v2main.LabCrashNoTelemetryFindingData
 import com.google.play.developer.findings.v2main.LabCrashSixteenKbFindingData
+import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData
+import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.StateLossType
+import com.google.play.developer.findings.v2main.LargeScreensLayoutFindingData
+import com.google.play.developer.findings.v2main.LargeScreensLayoutFindingData.LayoutIssueType
 import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
 import com.google.play.developer.findings.v2main.VitalsBadBehaviorFindingData
 import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
@@ -316,6 +321,129 @@ class FindingMapperTest {
         "Your app's code optimization, obfuscation, or shrinking score is below the 25% bad behavior threshold. " +
           "Scores under 25% may impact visibility and publishing capabilities on Google Play."
       )
+  }
+
+  @Test
+  fun testLargeScreensLayoutDisplayNameAndDescription() {
+    val type = ProtoFinding.Type.LARGE_SCREENS_LAYOUT
+    // The title and the first sentence of the description of each layout issue type.
+    val wordings =
+      mapOf(
+        LayoutIssueType.EXCESSIVE_WHITE_SPACE to ("Excessive empty or unused space" to "Layout contains excessive empty or unused space."),
+        LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN to
+          ("App does not use the entire screen" to "App content does not fill the available screen area."),
+        LayoutIssueType.OVERLAPPING to ("UI components overlap each other" to "UI elements or text overlap with each other."),
+        LayoutIssueType.IMAGES_OR_TEXT_ARE_TOO_LARGE_OR_BLOWN_UP to
+          ("Images or text scaled disproportionately large" to "Images or text appear disproportionately large or scaled up."),
+        LayoutIssueType.PIXELS_LOOK_BLURRED_OR_STRETCHED to
+          ("Low-resolution or blurry visual assets" to "Images or visual assets appear blurry or low-resolution."),
+        LayoutIssueType.CONTENT_CUT_OFF_ON_SCREEN to
+          ("Content is cut off on screen" to "Text or UI elements are cut off or clipped at screen edges."),
+        LayoutIssueType.BUTTONS_OR_CONTROLS_PLACEMENTS_ARE_NOT_UNIFORM to
+          ("Misaligned buttons or interactive controls" to "Buttons or interactive controls are inconsistently aligned."),
+        LayoutIssueType.IMAGES_OR_TEXT_ARE_STRETCHED to
+          ("Stretched images or distorted aspect ratios" to "Images or text appear stretched with distorted aspect ratios."),
+        LayoutIssueType.SUBNAVS_LOOK_CRUNCHED_OR_SQUISHED to
+          ("Cramped navigation bars or sub-menus" to "Navigation bars or sub-menus appear cramped or compressed."),
+        LayoutIssueType.BUTTONS_OR_CONTROLS_ARE_TOO_BIG to
+          ("Oversized buttons or interactive controls" to "Buttons or controls are oversized for large screen layouts."),
+        LayoutIssueType.EDGE_TO_EDGE to
+          ("Content or controls overlap system bars or display cutouts" to
+            "Content or controls overlap system bars, display cutouts, or navigation bars."),
+        LayoutIssueType.LAYOUT_ISSUE_TYPE_UNSPECIFIED to
+          ("Large screens layout issue" to "Layout issues detected on large screen devices."),
+      )
+    assertThat(wordings.keys).containsExactlyElementsIn(LayoutIssueType.values().toList() - LayoutIssueType.UNRECOGNIZED)
+
+    for ((issueType, wording) in wordings) {
+      val (title, summary) = wording
+      val data =
+        ProtoFindingData.newBuilder()
+          .setLargeScreensLayout(LargeScreensLayoutFindingData.newBuilder().setLayoutIssueType(issueType))
+          .build()
+      assertWithMessage(issueType.name).that(getFindingDisplayName(type, data)).isEqualTo(title)
+      assertWithMessage(issueType.name)
+        .that(getFindingDescription(type, data))
+        .isEqualTo("$summary Optimize your layouts for tablets, foldables, and desktop devices.")
+    }
+
+    // A finding without data is worded like one whose issue type is not specified.
+    assertThat(getFindingDisplayName(type)).isEqualTo("Large screens layout issue")
+    assertThat(getFindingDescription(type))
+      .isEqualTo("Layout issues detected on large screen devices. Optimize your layouts for tablets, foldables, and desktop devices.")
+    assertThat(type.toFindingCategory()).isEqualTo(FindingCategory.USER_EXPERIENCE)
+  }
+
+  @Test
+  fun testLargeScreensContinuityDisplayNameAndDescription() {
+    val type = ProtoFinding.Type.LARGE_SCREENS_CONTINUITY
+    // The title and the first sentence of the description of each state loss type.
+    val wordings =
+      mapOf(
+        StateLossType.TEXT_INPUT to
+          ("Entered text lost on configuration change" to "Text entered by the user is cleared across configuration changes."),
+        StateLossType.SELECTION to
+          ("Selection lost on configuration change" to
+            "User selections (such as checkboxes, switches, or selected items) are reset across configuration changes."),
+        StateLossType.SCROLL_POSITION to
+          ("Scroll position lost on configuration change" to "The scroll position is reset across configuration changes."),
+        StateLossType.MEDIA_POSITION to
+          ("Media playback state lost on configuration change" to
+            "Media playback position or state is reset across configuration changes."),
+        StateLossType.NAVIGATION to
+          ("Navigation state lost on configuration change" to "The current screen or back stack is lost across configuration changes."),
+        StateLossType.APP_RELAUNCHED to
+          ("App relaunched on configuration change" to
+            "The app restarts and returns to its launch screen across configuration changes, losing its state."),
+        StateLossType.STATE_LOSS_TYPE_UNSPECIFIED to
+          ("Large screens continuity issue" to
+            "App state is lost across configuration changes such as folding, unfolding, rotating, or resizing."),
+      )
+    assertThat(wordings.keys).containsExactlyElementsIn(StateLossType.values().toList() - StateLossType.UNRECOGNIZED)
+
+    for ((stateLossType, wording) in wordings) {
+      val (title, summary) = wording
+      val data =
+        ProtoFindingData.newBuilder()
+          .setLargeScreensContinuity(LargeScreensContinuityFindingData.newBuilder().setStateLossType(stateLossType))
+          .build()
+      assertWithMessage(stateLossType.name).that(getFindingDisplayName(type, data)).isEqualTo(title)
+      assertWithMessage(stateLossType.name)
+        .that(getFindingDescription(type, data))
+        .isEqualTo("$summary Preserve UI and app state across configuration changes and display resizing.")
+    }
+
+    // A finding without data is worded like one whose state loss type is not specified.
+    assertThat(getFindingDisplayName(type)).isEqualTo("Large screens continuity issue")
+    assertThat(getFindingDescription(type))
+      .isEqualTo(
+        "App state is lost across configuration changes such as folding, unfolding, rotating, or resizing. Preserve UI and app state across configuration changes and display resizing."
+      )
+    assertThat(type.toFindingCategory()).isEqualTo(FindingCategory.USER_EXPERIENCE)
+  }
+
+  @Test
+  fun testLargeScreensCameraAndCrashDisplayNameAndDescription() {
+    assertThat(ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED.toFindingCategory()).isEqualTo(FindingCategory.USER_EXPERIENCE)
+    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED))
+      .isEqualTo("Camera preview stretched on large screens")
+    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED))
+      .isEqualTo(
+        "Camera preview appears stretched or distorted on large screens or foldables. Use CameraX or configure proper aspect ratio handling for multi-window and large screen environments."
+      )
+
+    assertThat(ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS.toFindingCategory()).isEqualTo(FindingCategory.USER_EXPERIENCE)
+    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS)).isEqualTo("Camera preview sideways on large screens")
+    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS))
+      .isEqualTo(
+        "Camera preview is oriented sideways or rotated incorrectly on large screen devices. Ensure your camera display rotation accounts for device and display orientation."
+      )
+
+    // The stack traces are shown in the details panel as they are; the description does not name an exception.
+    assertThat(ProtoFinding.Type.LARGE_SCREENS_CRASH.toFindingCategory()).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
+    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_CRASH)).isEqualTo("App crash on large screens")
+    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_CRASH))
+      .isEqualTo("App crashed during testing on large screen devices.")
   }
 
   @Test

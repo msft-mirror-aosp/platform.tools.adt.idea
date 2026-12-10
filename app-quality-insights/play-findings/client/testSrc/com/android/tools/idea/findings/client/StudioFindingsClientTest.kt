@@ -18,11 +18,17 @@ package com.android.tools.idea.findings.client
 import com.android.tools.findings.client.PlayFindingsClient
 import com.android.tools.idea.findings.client.utils.setFindingDataFromTyped
 import com.android.tools.idea.findings.model.AffectedScope
+import com.android.tools.idea.findings.model.AppFinding
+import com.android.tools.idea.findings.model.DeviceInfo
 import com.android.tools.idea.findings.model.FindingCategory
 import com.android.tools.idea.findings.model.FindingDetails
+import com.android.tools.idea.findings.model.FindingOccurrence
 import com.android.tools.idea.findings.model.FindingSeverity
+import com.android.tools.idea.findings.model.StackTrace
+import com.android.tools.idea.findings.model.VisualEvidence
 import com.android.tools.idea.insights.LoadingState
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.google.play.androidpublisher.v3.ComputeFindingsResponse
 import com.google.play.developer.findings.v2main.AppOptimizationBadBehaviorFindingData
 import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData
@@ -34,6 +40,17 @@ import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
 import com.google.play.developer.findings.v2main.InAppLocation as ProtoInAppLocation
 import com.google.play.developer.findings.v2main.LabCrashNoTelemetryFindingData
 import com.google.play.developer.findings.v2main.LabCrashSixteenKbFindingData
+import com.google.play.developer.findings.v2main.LargeScreensCameraSidewaysFindingData
+import com.google.play.developer.findings.v2main.LargeScreensCameraStretchedFindingData
+import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData
+import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.ContinuityEvent
+import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.ContinuityStep
+import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.StateLossType
+import com.google.play.developer.findings.v2main.LargeScreensCrashFindingData
+import com.google.play.developer.findings.v2main.LargeScreensDeviceInfo as ProtoLargeScreensDeviceInfo
+import com.google.play.developer.findings.v2main.LargeScreensLayoutFindingData
+import com.google.play.developer.findings.v2main.LargeScreensScreenCapture
+import com.google.play.developer.findings.v2main.LargeScreensVisualEvent
 import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
 import com.google.play.developer.findings.v2main.VitalsBadBehaviorFindingData
 import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
@@ -441,6 +458,401 @@ class StudioFindingsClientTest {
     assertThat(findings[2].description).contains("code shrinking (18%)")
   }
 
+  /** Fetches a single Large Screens finding of [type] that the server sends with [data]. */
+  private suspend fun fetchLargeScreensFinding(type: ProtoFinding.Type, data: ProtoFindingData.Builder): AppFinding {
+    val response = ComputeFindingsResponse.newBuilder().addFindings(largeScreensFinding(type, data)).build()
+    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(JsonFormat.printer().print(response))
+    return (client.fetchFindings(FetchFindingsRequest("com.example.app")) as LoadingState.Ready).value.single()
+  }
+
+  @Test
+  fun testFetchFindings_LargeScreensLayout(): Unit = runBlocking {
+    val finding =
+      fetchLargeScreensFinding(
+        ProtoFinding.Type.LARGE_SCREENS_LAYOUT,
+        ProtoFindingData.newBuilder()
+          .setLargeScreensLayout(
+            LargeScreensLayoutFindingData.newBuilder()
+              .setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN)
+              .addEvents(
+                LargeScreensVisualEvent.newBuilder()
+                  .setDeviceInfo(PROTO_DEVICE)
+                  .addCaptures(
+                    capture(
+                      "https://lh3.googleusercontent.com/layout-screenshot=s0",
+                      uiHierarchyUrl = "https://lh3.googleusercontent.com/layout-hierarchy.xml?token=abc&sig=123",
+                    )
+                  )
+                  .addCaptures(capture("https://lh3.googleusercontent.com/layout-screenshot-2"))
+              )
+          ),
+      )
+
+    assertThat(finding.category).isEqualTo(FindingCategory.USER_EXPERIENCE)
+    assertThat(finding.displayName).isEqualTo("App does not use the entire screen")
+    assertThat(finding.description)
+      .isEqualTo("App content does not fill the available screen area. Optimize your layouts for tablets, foldables, and desktop devices.")
+    assertThat(finding.details.occurrences)
+      .containsExactly(
+        FindingOccurrence(
+          deviceInfo = DEVICE,
+          visualEvidences =
+            listOf(
+              VisualEvidence(
+                url = "https://lh3.googleusercontent.com/layout-screenshot=s0",
+                uiHierarchyUrl = "https://lh3.googleusercontent.com/layout-hierarchy.xml?token=abc&sig=123",
+              ),
+              VisualEvidence(url = "https://lh3.googleusercontent.com/layout-screenshot-2"),
+            ),
+        )
+      )
+    // The JSON payload keeps asset URLs unescaped ('=' is not written as \u003d) so they match VisualEvidence.
+    assertThat(finding.jsonPayload).contains("\"https://lh3.googleusercontent.com/layout-screenshot=s0\"")
+    assertThat(finding.jsonPayload).contains("https://lh3.googleusercontent.com/layout-hierarchy.xml?token=abc&sig=123")
+  }
+
+  @Test
+  fun testFetchFindings_LargeScreensCamera(): Unit = runBlocking {
+    val event = LargeScreensVisualEvent.newBuilder().setDeviceInfo(PROTO_DEVICE).addCaptures(capture("https://example.com/camera.png"))
+    val dataByType =
+      mapOf(
+        ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED to
+          ProtoFindingData.newBuilder()
+            .setLargeScreensCameraStretched(LargeScreensCameraStretchedFindingData.newBuilder().addEvents(event)),
+        ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS to
+          ProtoFindingData.newBuilder().setLargeScreensCameraSideways(LargeScreensCameraSidewaysFindingData.newBuilder().addEvents(event)),
+      )
+
+    for ((type, data) in dataByType) {
+      val finding = fetchLargeScreensFinding(type, data)
+
+      assertWithMessage(type.name).that(finding.category).isEqualTo(FindingCategory.USER_EXPERIENCE)
+      assertWithMessage(type.name)
+        .that(finding.details.occurrences)
+        .containsExactly(
+          FindingOccurrence(deviceInfo = DEVICE, visualEvidences = listOf(VisualEvidence(url = "https://example.com/camera.png")))
+        )
+    }
+  }
+
+  @Test
+  fun testFetchFindings_LargeScreensContinuity(): Unit = runBlocking {
+    val finding =
+      fetchLargeScreensFinding(
+        ProtoFinding.Type.LARGE_SCREENS_CONTINUITY,
+        ProtoFindingData.newBuilder()
+          .setLargeScreensContinuity(
+            LargeScreensContinuityFindingData.newBuilder()
+              .setStateLossType(StateLossType.SELECTION)
+              .addEvents(
+                ContinuityEvent.newBuilder()
+                  .setDeviceInfo(PROTO_DEVICE)
+                  .addSteps(
+                    ContinuityStep.newBuilder()
+                      .setCapture(capture("https://example.com/folded.png", uiHierarchyUrl = "https://example.com/folded.xml"))
+                  )
+                  .addSteps(
+                    ContinuityStep.newBuilder()
+                      .setConfigChange(ContinuityStep.ConfigChange.UNFOLD)
+                      .setCapture(capture("https://example.com/unfolded.png"))
+                  )
+              )
+          ),
+      )
+
+    assertThat(finding.category).isEqualTo(FindingCategory.USER_EXPERIENCE)
+    assertThat(finding.displayName).isEqualTo("Selection lost on configuration change")
+    assertThat(finding.details.occurrences)
+      .containsExactly(
+        FindingOccurrence(
+          deviceInfo = DEVICE,
+          visualEvidences =
+            listOf(
+              VisualEvidence(
+                url = "https://example.com/folded.png",
+                label = "Initial screen",
+                uiHierarchyUrl = "https://example.com/folded.xml",
+              ),
+              VisualEvidence(url = "https://example.com/unfolded.png", label = "Step 1: Unfold (Issue detected)", highlighted = true),
+            ),
+        )
+      )
+  }
+
+  @Test
+  fun testFetchFindings_LargeScreensCrash(): Unit = runBlocking {
+    val finding =
+      fetchLargeScreensFinding(
+        ProtoFinding.Type.LARGE_SCREENS_CRASH,
+        ProtoFindingData.newBuilder()
+          .setLargeScreensCrash(
+            LargeScreensCrashFindingData.newBuilder()
+              .addEvents(
+                LargeScreensCrashFindingData.CrashEvent.newBuilder()
+                  .setStackTrace("java.lang.IllegalStateException: Crash on fold")
+                  .setDeviceInfo(PROTO_DEVICE)
+              )
+          ),
+      )
+
+    assertThat(finding.category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
+    assertThat(finding.displayName).isEqualTo("App crash on large screens")
+    assertThat(finding.details.occurrences)
+      .containsExactly(
+        FindingOccurrence(deviceInfo = DEVICE, stackTrace = StackTrace(raw = "java.lang.IllegalStateException: Crash on fold"))
+      )
+  }
+
+  @Test
+  fun testToDomain_continuityStepLabelsAndHighlight() {
+    fun step(change: ContinuityStep.ConfigChange, url: String) =
+      ContinuityStep.newBuilder().setConfigChange(change).setCapture(LargeScreensScreenCapture.newBuilder().setScreenshotUrl(url))
+
+    val finding =
+      ProtoFinding.newBuilder()
+        .setName("applications/com.example.app/findings/ls-continuity-steps")
+        .setFindingType(ProtoFinding.Type.LARGE_SCREENS_CONTINUITY)
+        .setFindingDataFromTyped(
+          ProtoFindingData.newBuilder()
+            .setLargeScreensContinuity(
+              LargeScreensContinuityFindingData.newBuilder()
+                .addEvents(
+                  ContinuityEvent.newBuilder()
+                    .addSteps(
+                      ContinuityStep.newBuilder()
+                        .setCapture(LargeScreensScreenCapture.newBuilder().setScreenshotUrl("https://example.com/0"))
+                    )
+                    .addSteps(step(ContinuityStep.ConfigChange.FOLD, "https://example.com/1"))
+                    .addSteps(step(ContinuityStep.ConfigChange.ROTATE, "https://example.com/2"))
+                    .addSteps(step(ContinuityStep.ConfigChange.RESIZE, "https://example.com/3"))
+                    .addSteps(step(ContinuityStep.ConfigChange.CONFIG_CHANGE_UNSPECIFIED, "https://example.com/4"))
+                )
+            )
+        )
+        .build()
+        .toDomain()
+
+    assertThat(finding.details.occurrences.single().visualEvidences)
+      .containsExactly(
+        VisualEvidence(url = "https://example.com/0", label = "Initial screen"),
+        VisualEvidence(url = "https://example.com/1", label = "Step 1: Fold"),
+        VisualEvidence(url = "https://example.com/2", label = "Step 2: Rotate"),
+        VisualEvidence(url = "https://example.com/3", label = "Step 3: Resize"),
+        VisualEvidence(url = "https://example.com/4", label = "Step 4 (Issue detected)", highlighted = true),
+      )
+      .inOrder()
+  }
+
+  @Test
+  fun testToDomain_emptyDeviceInfoAndMissingSdkVersion() {
+    val finding =
+      ProtoFinding.newBuilder()
+        .setName("applications/com.example.app/findings/ls-device-edge-cases")
+        .setFindingType(ProtoFinding.Type.LARGE_SCREENS_LAYOUT)
+        .setFindingDataFromTyped(
+          ProtoFindingData.newBuilder()
+            .setLargeScreensLayout(
+              LargeScreensLayoutFindingData.newBuilder()
+                // Device without optional android_sdk_version -> androidSdkVersion is null.
+                .addEvents(
+                  LargeScreensVisualEvent.newBuilder()
+                    .setDeviceInfo(
+                      ProtoLargeScreensDeviceInfo.newBuilder()
+                        .setDeviceBrand("google")
+                        .setDeviceModel("pixel_tablet")
+                        .setAndroidVersion("15")
+                    )
+                    .addCaptures(LargeScreensScreenCapture.newBuilder().setScreenshotUrl("https://example.com/1.png"))
+                )
+                // Empty device_info with a capture -> occurrence kept with deviceInfo = null.
+                .addEvents(
+                  LargeScreensVisualEvent.newBuilder()
+                    .setDeviceInfo(ProtoLargeScreensDeviceInfo.getDefaultInstance())
+                    .addCaptures(LargeScreensScreenCapture.newBuilder().setScreenshotUrl("https://example.com/2.png"))
+                )
+                // Empty device_info with no captures -> empty occurrence is filtered out.
+                .addEvents(LargeScreensVisualEvent.newBuilder().setDeviceInfo(ProtoLargeScreensDeviceInfo.getDefaultInstance()))
+            )
+        )
+        .build()
+        .toDomain()
+
+    assertThat(finding.details.occurrences)
+      .containsExactly(
+        FindingOccurrence(
+          deviceInfo =
+            DeviceInfo(
+              deviceBrandName = "google",
+              deviceModel = "pixel_tablet",
+              androidVersion = "15",
+              androidSdkVersion = null,
+            ),
+          visualEvidences = listOf(VisualEvidence(url = "https://example.com/1.png")),
+        ),
+        FindingOccurrence(
+          deviceInfo = null,
+          visualEvidences = listOf(VisualEvidence(url = "https://example.com/2.png")),
+        ),
+      )
+      .inOrder()
+  }
+
+  @Test
+  fun testToDomain_largeScreensEventsWithMissingParts() {
+    val layout =
+      largeScreensFinding(
+          ProtoFinding.Type.LARGE_SCREENS_LAYOUT,
+          ProtoFindingData.newBuilder()
+            .setLargeScreensLayout(
+              LargeScreensLayoutFindingData.newBuilder()
+                // A capture without a screenshot URL is left out.
+                .addEvents(
+                  LargeScreensVisualEvent.newBuilder()
+                    .setDeviceInfo(PROTO_DEVICE)
+                    .addCaptures(LargeScreensScreenCapture.newBuilder().setUiHierarchyDownloadUrl("https://example.com/0.xml"))
+                    .addCaptures(capture("https://example.com/1.png"))
+                )
+                // An event with only a device is kept.
+                .addEvents(LargeScreensVisualEvent.newBuilder().setDeviceInfo(PROTO_DEVICE))
+            ),
+        )
+        .build()
+        .toDomain()
+
+    assertThat(layout.details.occurrences)
+      .containsExactly(
+        FindingOccurrence(deviceInfo = DEVICE, visualEvidences = listOf(VisualEvidence(url = "https://example.com/1.png"))),
+        FindingOccurrence(deviceInfo = DEVICE),
+      )
+      .inOrder()
+
+    val crash =
+      largeScreensFinding(
+          ProtoFinding.Type.LARGE_SCREENS_CRASH,
+          ProtoFindingData.newBuilder()
+            .setLargeScreensCrash(
+              LargeScreensCrashFindingData.newBuilder()
+                // A crash without a stack trace is kept for its device, and one without a device for its stack trace.
+                .addEvents(LargeScreensCrashFindingData.CrashEvent.newBuilder().setDeviceInfo(PROTO_DEVICE))
+                .addEvents(LargeScreensCrashFindingData.CrashEvent.newBuilder().setStackTrace("java.lang.IllegalStateException: boom"))
+                // An event with neither is left out.
+                .addEvents(LargeScreensCrashFindingData.CrashEvent.getDefaultInstance())
+            ),
+        )
+        .build()
+        .toDomain()
+
+    assertThat(crash.details.occurrences)
+      .containsExactly(
+        FindingOccurrence(deviceInfo = DEVICE),
+        FindingOccurrence(stackTrace = StackTrace(raw = "java.lang.IllegalStateException: boom")),
+      )
+      .inOrder()
+  }
+
+  @Test
+  fun testFetchFindings_LargeScreensFindingDataJson(): Unit = runBlocking {
+    // The JSON is written as the Play Developer API documents finding_data for this type, and not made from the typed messages.
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/layout",
+            "findingType": "LARGE_SCREENS_LAYOUT",
+            "findingSeverity": "WARNING",
+            "findingData": {
+              "layoutIssueType": "OVERLAPPING",
+              "events": [
+                {
+                  "deviceInfo": { "deviceBrand": "google", "deviceModel": "pixel_tablet", "androidVersion": "15", "androidSdkVersion": 35 },
+                  "captures": [
+                    { "screenshotUrl": "https://example.com/1.png", "uiHierarchyDownloadUrl": "https://example.com/1.xml" },
+                    { "screenshotUrl": "https://example.com/2.png" }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+      """
+        .trimIndent()
+    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(jsonResponse)
+
+    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
+
+    val finding = (result as LoadingState.Ready).value.single()
+    assertThat(finding.displayName).isEqualTo("UI components overlap each other")
+    assertThat(finding.details.occurrences)
+      .containsExactly(
+        FindingOccurrence(
+          deviceInfo = DeviceInfo(deviceBrandName = "google", deviceModel = "pixel_tablet", androidVersion = "15", androidSdkVersion = 35),
+          visualEvidences =
+            listOf(
+              VisualEvidence(url = "https://example.com/1.png", uiHierarchyUrl = "https://example.com/1.xml"),
+              VisualEvidence(url = "https://example.com/2.png"),
+            ),
+        )
+      )
+  }
+
+  @Test
+  fun testFetchFindings_LargeScreensFindingDataJsonWithUnknownEnumValues(): Unit = runBlocking {
+    // The enums of the Large Screens data can get new values. A value that Studio's compiled proto does not have is read as not set, and
+    // the events are still kept.
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/layout",
+            "findingType": "LARGE_SCREENS_LAYOUT",
+            "findingSeverity": "WARNING",
+            "findingData": {
+              "layoutIssueType": "SOME_FUTURE_TYPE",
+              "events": [ { "captures": [ { "screenshotUrl": "https://example.com/layout.png" } ] } ]
+            }
+          },
+          {
+            "name": "applications/com.example.app/findings/continuity",
+            "findingType": "LARGE_SCREENS_CONTINUITY",
+            "findingSeverity": "WARNING",
+            "findingData": {
+              "stateLossType": "SOME_FUTURE_TYPE",
+              "events": [
+                {
+                  "steps": [
+                    { "capture": { "screenshotUrl": "https://example.com/0.png" } },
+                    { "configChange": "SOME_FUTURE_CHANGE", "capture": { "screenshotUrl": "https://example.com/1.png" } },
+                    { "configChange": "FOLD", "capture": { "screenshotUrl": "https://example.com/2.png" } }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+      """
+        .trimIndent()
+    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(jsonResponse)
+
+    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
+
+    val (layout, continuity) = (result as LoadingState.Ready).value
+    assertThat(layout.displayName).isEqualTo("Large screens layout issue")
+    assertThat(layout.details.occurrences)
+      .containsExactly(FindingOccurrence(visualEvidences = listOf(VisualEvidence(url = "https://example.com/layout.png"))))
+    assertThat(continuity.displayName).isEqualTo("Large screens continuity issue")
+    assertThat(continuity.details.occurrences.single().visualEvidences)
+      .containsExactly(
+        VisualEvidence(url = "https://example.com/0.png", label = "Initial screen"),
+        VisualEvidence(url = "https://example.com/1.png", label = "Step 1"),
+        VisualEvidence(url = "https://example.com/2.png", label = "Step 2: Fold (Issue detected)", highlighted = true),
+      )
+      .inOrder()
+  }
+
   @Test
   fun testFetchFindings_Non200() = runBlocking {
     val mockResponse = mock(HttpResponse::class.java)
@@ -619,3 +1031,24 @@ private fun createArtifactLocation(versionCode: String): ProtoInAppLocation {
 private fun createReleaseLocation(releaseName: String): ProtoInAppLocation {
   return ProtoInAppLocation.newBuilder().setRelease(ProtoInAppLocation.Release.newBuilder().setDisplayName(releaseName)).build()
 }
+
+private val PROTO_DEVICE: ProtoLargeScreensDeviceInfo =
+  ProtoLargeScreensDeviceInfo.newBuilder()
+    .setDeviceBrand("samsung")
+    .setDeviceModel("sm-f946b")
+    .setAndroidVersion("14")
+    .setAndroidSdkVersion(34)
+    .build()
+
+/** [PROTO_DEVICE] in the client model. */
+private val DEVICE = DeviceInfo(deviceBrandName = "samsung", deviceModel = "sm-f946b", androidVersion = "14", androidSdkVersion = 34)
+
+private fun largeScreensFinding(type: ProtoFinding.Type, data: ProtoFindingData.Builder): ProtoFinding.Builder =
+  ProtoFinding.newBuilder()
+    .setName("applications/com.example.app/findings/large-screens")
+    .setFindingType(type)
+    .setFindingSeverity(ProtoFinding.Severity.WARNING)
+    .setFindingDataFromTyped(data)
+
+private fun capture(screenshotUrl: String, uiHierarchyUrl: String? = null): LargeScreensScreenCapture.Builder =
+  LargeScreensScreenCapture.newBuilder().setScreenshotUrl(screenshotUrl).apply { uiHierarchyUrl?.let { setUiHierarchyDownloadUrl(it) } }

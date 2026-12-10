@@ -19,6 +19,8 @@ import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData.
 import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData.ResourceShrinkingIssue
 import com.google.play.developer.findings.v2main.Finding as ProtoFinding
 import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
+import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.StateLossType
+import com.google.play.developer.findings.v2main.LargeScreensLayoutFindingData.LayoutIssueType
 import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
 import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
 import java.time.DateTimeException
@@ -77,11 +79,41 @@ internal fun getFindingDisplayName(type: ProtoFinding.Type, data: ProtoFindingDa
     ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED -> "App optimization not enabled"
     ProtoFinding.Type.APP_OPTIMIZATION_WEAK -> "Weak app optimization"
     ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR -> "DEX code optimization below threshold"
-    // TODO(b/517599039): Use the Large Screens finding data for more specific titles and descriptions.
-    ProtoFinding.Type.LARGE_SCREENS_LAYOUT -> "Large screens layout issue"
+    ProtoFinding.Type.LARGE_SCREENS_LAYOUT -> {
+      val issueType = if (data?.hasLargeScreensLayout() == true) data.largeScreensLayout.layoutIssueType else null
+      when (issueType) {
+        LayoutIssueType.EXCESSIVE_WHITE_SPACE -> "Excessive empty or unused space"
+        LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN -> "App does not use the entire screen"
+        LayoutIssueType.OVERLAPPING -> "UI components overlap each other"
+        LayoutIssueType.IMAGES_OR_TEXT_ARE_TOO_LARGE_OR_BLOWN_UP -> "Images or text scaled disproportionately large"
+        LayoutIssueType.PIXELS_LOOK_BLURRED_OR_STRETCHED -> "Low-resolution or blurry visual assets"
+        LayoutIssueType.CONTENT_CUT_OFF_ON_SCREEN -> "Content is cut off on screen"
+        LayoutIssueType.BUTTONS_OR_CONTROLS_PLACEMENTS_ARE_NOT_UNIFORM -> "Misaligned buttons or interactive controls"
+        LayoutIssueType.IMAGES_OR_TEXT_ARE_STRETCHED -> "Stretched images or distorted aspect ratios"
+        LayoutIssueType.SUBNAVS_LOOK_CRUNCHED_OR_SQUISHED -> "Cramped navigation bars or sub-menus"
+        LayoutIssueType.BUTTONS_OR_CONTROLS_ARE_TOO_BIG -> "Oversized buttons or interactive controls"
+        LayoutIssueType.EDGE_TO_EDGE -> "Content or controls overlap system bars or display cutouts"
+        null,
+        LayoutIssueType.LAYOUT_ISSUE_TYPE_UNSPECIFIED,
+        LayoutIssueType.UNRECOGNIZED -> "Large screens layout issue"
+      }
+    }
     ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED -> "Camera preview stretched on large screens"
     ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS -> "Camera preview sideways on large screens"
-    ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> "Large screen continuity issue"
+    ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> {
+      val stateLossType = if (data?.hasLargeScreensContinuity() == true) data.largeScreensContinuity.stateLossType else null
+      when (stateLossType) {
+        StateLossType.TEXT_INPUT -> "Entered text lost on configuration change"
+        StateLossType.SELECTION -> "Selection lost on configuration change"
+        StateLossType.SCROLL_POSITION -> "Scroll position lost on configuration change"
+        StateLossType.MEDIA_POSITION -> "Media playback state lost on configuration change"
+        StateLossType.NAVIGATION -> "Navigation state lost on configuration change"
+        StateLossType.APP_RELAUNCHED -> "App relaunched on configuration change"
+        null,
+        StateLossType.STATE_LOSS_TYPE_UNSPECIFIED,
+        StateLossType.UNRECOGNIZED -> "Large screens continuity issue"
+      }
+    }
     ProtoFinding.Type.LARGE_SCREENS_CRASH -> "App crash on large screens"
     ProtoFinding.Type.TYPE_UNSPECIFIED,
     ProtoFinding.Type.UNRECOGNIZED -> "Unknown Finding"
@@ -234,13 +266,57 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
       "$summary Scores under 25% may impact visibility and publishing capabilities on Google Play."
     }
 
-    ProtoFinding.Type.LARGE_SCREENS_LAYOUT ->
-      "Layout issues detected on large screen devices. Optimize your layouts for tablets, foldables, and desktop devices."
-    ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED -> "Camera preview appears stretched or distorted on large screens or foldables."
-    ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS -> "Camera preview is oriented sideways or rotated incorrectly on large screen devices."
-    ProtoFinding.Type.LARGE_SCREENS_CONTINUITY ->
-      "App state is lost across configuration changes such as folding, unfolding, rotation, or resizing on large screen devices."
+    ProtoFinding.Type.LARGE_SCREENS_LAYOUT -> {
+      val issueType = if (data?.hasLargeScreensLayout() == true) data.largeScreensLayout.layoutIssueType else null
+      val issueDesc =
+        when (issueType) {
+          LayoutIssueType.EXCESSIVE_WHITE_SPACE -> "Layout contains excessive empty or unused space."
+          LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN -> "App content does not fill the available screen area."
+          LayoutIssueType.OVERLAPPING -> "UI elements or text overlap with each other."
+          LayoutIssueType.IMAGES_OR_TEXT_ARE_TOO_LARGE_OR_BLOWN_UP -> "Images or text appear disproportionately large or scaled up."
+          LayoutIssueType.PIXELS_LOOK_BLURRED_OR_STRETCHED -> "Images or visual assets appear blurry or low-resolution."
+          LayoutIssueType.CONTENT_CUT_OFF_ON_SCREEN -> "Text or UI elements are cut off or clipped at screen edges."
+          LayoutIssueType.BUTTONS_OR_CONTROLS_PLACEMENTS_ARE_NOT_UNIFORM -> "Buttons or interactive controls are inconsistently aligned."
+          LayoutIssueType.IMAGES_OR_TEXT_ARE_STRETCHED -> "Images or text appear stretched with distorted aspect ratios."
+          LayoutIssueType.SUBNAVS_LOOK_CRUNCHED_OR_SQUISHED -> "Navigation bars or sub-menus appear cramped or compressed."
+          LayoutIssueType.BUTTONS_OR_CONTROLS_ARE_TOO_BIG -> "Buttons or controls are oversized for large screen layouts."
+          LayoutIssueType.EDGE_TO_EDGE -> "Content or controls overlap system bars, display cutouts, or navigation bars."
+          null,
+          LayoutIssueType.LAYOUT_ISSUE_TYPE_UNSPECIFIED,
+          LayoutIssueType.UNRECOGNIZED -> "Layout issues detected on large screen devices."
+        }
+      "$issueDesc Optimize your layouts for tablets, foldables, and desktop devices."
+    }
+
+    ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED -> {
+      "Camera preview appears stretched or distorted on large screens or foldables. Use CameraX or configure proper aspect ratio handling for multi-window and large screen environments."
+    }
+
+    ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS -> {
+      "Camera preview is oriented sideways or rotated incorrectly on large screen devices. Ensure your camera display rotation accounts for device and display orientation."
+    }
+
+    ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> {
+      val stateLossType = if (data?.hasLargeScreensContinuity() == true) data.largeScreensContinuity.stateLossType else null
+      val stateLossDesc =
+        when (stateLossType) {
+          StateLossType.TEXT_INPUT -> "Text entered by the user is cleared across configuration changes."
+          StateLossType.SELECTION ->
+            "User selections (such as checkboxes, switches, or selected items) are reset across configuration changes."
+          StateLossType.SCROLL_POSITION -> "The scroll position is reset across configuration changes."
+          StateLossType.MEDIA_POSITION -> "Media playback position or state is reset across configuration changes."
+          StateLossType.NAVIGATION -> "The current screen or back stack is lost across configuration changes."
+          StateLossType.APP_RELAUNCHED ->
+            "The app restarts and returns to its launch screen across configuration changes, losing its state."
+          null,
+          StateLossType.STATE_LOSS_TYPE_UNSPECIFIED,
+          StateLossType.UNRECOGNIZED -> "App state is lost across configuration changes such as folding, unfolding, rotating, or resizing."
+        }
+      "$stateLossDesc Preserve UI and app state across configuration changes and display resizing."
+    }
+
     ProtoFinding.Type.LARGE_SCREENS_CRASH -> "App crashed during testing on large screen devices."
+
     ProtoFinding.Type.TYPE_UNSPECIFIED,
     ProtoFinding.Type.UNRECOGNIZED -> null
   }

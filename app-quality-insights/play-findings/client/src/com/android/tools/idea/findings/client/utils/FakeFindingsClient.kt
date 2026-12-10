@@ -34,12 +34,16 @@ import com.google.play.developer.findings.v2main.FindingDataOrBuilder as ProtoFi
 import com.google.play.developer.findings.v2main.InAppLocation as ProtoInAppLocation
 import com.google.play.developer.findings.v2main.LabCrashNoTelemetryFindingData
 import com.google.play.developer.findings.v2main.LabCrashSixteenKbFindingData
+import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData
+import com.google.play.developer.findings.v2main.LargeScreensCrashFindingData
+import com.google.play.developer.findings.v2main.LargeScreensDeviceInfo
 import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
 import com.google.play.developer.findings.v2main.VitalsBadBehaviorFindingData
 import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
 import com.google.protobuf.MessageOrBuilder
 import com.google.protobuf.Struct
 import com.google.protobuf.util.JsonFormat
+import com.google.type.Date
 import kotlinx.coroutines.delay
 
 /**
@@ -198,7 +202,12 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         severity = FindingSeverity.INFO,
         protoData =
           ProtoFindingData.newBuilder()
-            .setVitalsAnomaly(VitalsAnomalyFindingData.newBuilder().setMetric("userPerceivedAnrRate").setMetricValue(0.042))
+            .setVitalsAnomaly(
+              VitalsAnomalyFindingData.newBuilder()
+                .setMetric("userPerceivedAnrRate")
+                .setMetricValue(0.042)
+                .setDailyDate(Date.newBuilder().setYear(2026).setMonth(11).setDay(30))
+            )
             .build(),
         affectedScopes = listOf(AffectedScope.Release("release-v1.0")),
       ),
@@ -217,6 +226,70 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
             )
             .build(),
         affectedScopes = listOf(AffectedScope.Release("release-v1.0")),
+      ),
+      // Large screen continuity (state loss on fold/unfold/resize). The event has no steps, as the fake client has no screenshots to show
+      // for them.
+      createFinding(
+        name = "applications/$TEST_PACKAGE_NAME/findings/15",
+        type = ProtoFinding.Type.LARGE_SCREENS_CONTINUITY,
+        severity = FindingSeverity.WARNING,
+        protoData =
+          ProtoFindingData.newBuilder()
+            .setLargeScreensContinuity(
+              LargeScreensContinuityFindingData.newBuilder()
+                .setStateLossType(LargeScreensContinuityFindingData.StateLossType.SELECTION)
+                .addEvents(
+                  LargeScreensContinuityFindingData.ContinuityEvent.newBuilder()
+                    .setDeviceInfo(
+                      LargeScreensDeviceInfo.newBuilder()
+                        .setDeviceBrand("Google")
+                        .setDeviceModel("Pixel Fold")
+                        .setAndroidVersion("14")
+                        .setAndroidSdkVersion(34)
+                    )
+                )
+            )
+            .build(),
+        affectedScopes = listOf(AffectedScope.Artifact("101")),
+      ),
+      // Large screen crash
+      createFinding(
+        name = "applications/$TEST_PACKAGE_NAME/findings/16",
+        type = ProtoFinding.Type.LARGE_SCREENS_CRASH,
+        severity = FindingSeverity.SEVERE,
+        protoData =
+          ProtoFindingData.newBuilder()
+            .setLargeScreensCrash(
+              LargeScreensCrashFindingData.newBuilder()
+                .addEvents(
+                  LargeScreensCrashFindingData.CrashEvent.newBuilder()
+                    .setDeviceInfo(
+                      LargeScreensDeviceInfo.newBuilder()
+                        .setDeviceBrand("Google")
+                        .setDeviceModel("Pixel Fold")
+                        .setAndroidVersion("14")
+                        .setAndroidSdkVersion(34)
+                    )
+                    .setStackTrace(
+                      "java.lang.NullPointerException: Attempt to invoke virtual method 'void android.widget.TextView.setText(java.lang.CharSequence)' on a null object reference\n" +
+                        "\tat com.example.app.ui.detail.DetailFragment.onViewCreated(DetailFragment.kt:74)\n" +
+                        "\tat androidx.fragment.app.Fragment.performViewCreated(Fragment.java:3146)\n" +
+                        "\tat androidx.fragment.app.FragmentStateManager.createView(FragmentStateManager.java:588)\n" +
+                        "\tat androidx.fragment.app.FragmentStateManager.moveToExpectedState(FragmentStateManager.java:272)\n" +
+                        "\tat androidx.fragment.app.FragmentManager.executeOpsTogether(FragmentManager.java:1943)\n" +
+                        "\tat androidx.fragment.app.FragmentManager.removeRedundantOperationsAndExecute(FragmentManager.java:1845)\n" +
+                        "\tat androidx.fragment.app.FragmentManager.execPendingActions(FragmentManager.java:1782)\n" +
+                        "\tat androidx.fragment.app.FragmentManager\$5.run(FragmentManager.java:562)\n" +
+                        "\tat android.os.Handler.handleCallback(Handler.java:958)\n" +
+                        "\tat android.os.Handler.dispatchMessage(Handler.java:99)\n" +
+                        "\tat android.os.Looper.loopOnce(Looper.java:230)\n" +
+                        "\tat android.os.Looper.loop(Looper.java:319)\n" +
+                        "\tat android.app.ActivityThread.main(ActivityThread.java:8919)"
+                    )
+                )
+            )
+            .build(),
+        affectedScopes = listOf(AffectedScope.Artifact("101")),
       ),
       createFinding(
         name = "applications/$TEST_PACKAGE_NAME/findings/18",

@@ -378,7 +378,9 @@ class FindingsDetailsPanelTest {
     retryUntilPassing(5.seconds) {
       composeTestRule.onNodeWithTag("image_panel", useUnmergedTree = true).assertIsDisplayed()
       composeTestRule.onNodeWithTag("image_preview", useUnmergedTree = true).assertDoesNotExist()
-      composeTestRule.onNodeWithTag("image_status", useUnmergedTree = true).assertTextEquals("Unable to load preview.")
+      composeTestRule
+        .onNodeWithTag("image_status", useUnmergedTree = true)
+        .assertTextEquals("Unable to load preview. Refresh the findings and try again.")
     }
   }
 
@@ -797,7 +799,7 @@ class FindingsDetailsPanelTest {
         name = "finding-device-only",
         category = FindingCategory.USER_EXPERIENCE,
         severity = FindingSeverity.WARNING,
-        displayName = "Large screen continuity issue",
+        displayName = "Large screens continuity issue",
         details =
           FindingDetails(
             occurrences =
