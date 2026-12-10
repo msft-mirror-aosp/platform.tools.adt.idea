@@ -43,7 +43,6 @@ EMULATOR_NEXT_PATH_JVM_FLAGS = select({
 })
 
 _SYSTEM_IMAGE_TO_SNAPSHOT = {
-    "//prebuilts/studio/sdk:system_image_android-30_default": "//tools/adt/idea/emulator-snapshots:emulator_quickboot_api_30_snapshot",
     "//prebuilts/studio/sdk:system_image_android-31_default": "//tools/adt/idea/emulator-snapshots:emulator_quickboot_api_31_snapshot",
     "//prebuilts/studio/sdk:system_image_android-33_default": "//tools/adt/idea/emulator-snapshots:emulator_quickboot_api_33_snapshot",
     "//prebuilts/studio/sdk:system_image_android-33_aosp_atd": "//tools/adt/idea/emulator-snapshots:emulator_quickboot_api_33_aosp_atd_snapshot",
