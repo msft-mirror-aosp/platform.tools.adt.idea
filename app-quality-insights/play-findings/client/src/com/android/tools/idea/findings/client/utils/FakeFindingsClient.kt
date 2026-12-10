@@ -334,7 +334,7 @@ private fun createFinding(
 private fun AffectedScope.toProto(): ProtoInAppLocation =
   when (this) {
     is AffectedScope.Artifact ->
-      ProtoInAppLocation.newBuilder().setArtifact(ProtoInAppLocation.Artifact.newBuilder().setVersionCode(versionCode)).build()
+      ProtoInAppLocation.newBuilder().setArtifact(ProtoInAppLocation.Artifact.newBuilder().setVersionCode(versionCode.toLong())).build()
     is AffectedScope.Release ->
       ProtoInAppLocation.newBuilder().setRelease(ProtoInAppLocation.Release.newBuilder().setDisplayName(releaseName)).build()
   }

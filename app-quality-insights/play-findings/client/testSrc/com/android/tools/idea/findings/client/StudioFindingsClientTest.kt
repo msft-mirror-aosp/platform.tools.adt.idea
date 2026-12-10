@@ -574,7 +574,7 @@ private fun createDrmFinding(
 }
 
 private fun createArtifactLocation(versionCode: String): ProtoInAppLocation {
-  return ProtoInAppLocation.newBuilder().setArtifact(ProtoInAppLocation.Artifact.newBuilder().setVersionCode(versionCode)).build()
+  return ProtoInAppLocation.newBuilder().setArtifact(ProtoInAppLocation.Artifact.newBuilder().setVersionCode(versionCode.toLong())).build()
 }
 
 private fun createReleaseLocation(releaseName: String): ProtoInAppLocation {

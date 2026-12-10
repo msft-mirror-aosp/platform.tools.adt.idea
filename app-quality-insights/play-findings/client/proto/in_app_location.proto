@@ -12,7 +12,7 @@ message InAppLocation {
   message Artifact {
     // The version code of the artifact.
     // Always set.
-    string version_code = 1;
+    int64 version_code = 1;
   }
 
   // A reference to a release.

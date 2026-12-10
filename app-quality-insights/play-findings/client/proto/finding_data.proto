@@ -34,15 +34,15 @@ message FindingData {
     // [Finding.Type.EDGE_TO_EDGE_COMPAT][google.play.developer.findings.{$api_version}.Finding.Type.EDGE_TO_EDGE_COMPAT].
     EdgeToEdgeCompatFindingData edge_to_edge_compat = 2;
 
-    // Data for Vitals Anomaly findings
+    // Data for vitals anomaly findings
     // [Finding.Type.VITALS_ANOMALY][google.play.developer.findings.{$api_version}.Finding.Type.VITALS_ANOMALY].
     VitalsAnomalyFindingData vitals_anomaly = 3;
 
-    // Data for Vitals Bad Behavior findings
+    // Data for vitals bad behavior findings
     // [Finding.Type.VITALS_BAD_BEHAVIOR][google.play.developer.findings.{$api_version}.Finding.Type.VITALS_BAD_BEHAVIOR].
     VitalsBadBehaviorFindingData vitals_bad_behavior = 4;
 
-    // Data for Vitals Device Bad Behavior findings
+    // Data for vitals device bad behavior findings
     // [Finding.Type.VITALS_DEVICE_BAD_BEHAVIOR][google.play.developer.findings.{$api_version}.Finding.Type.VITALS_DEVICE_BAD_BEHAVIOR].
     VitalsDeviceBadBehaviorFindingData vitals_device_bad_behavior = 5;
 
