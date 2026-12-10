@@ -67,7 +67,6 @@ _tests = [
     "K2IdeK2CodeKotlinSteppingTestGenerated$StepOver$Uncategorized.testStepOverConstructorWithValueClassParam",  # b/495501447
     "K2IdeK2CodeKotlinSteppingTestGenerated$StepOver$Uncategorized.testStopInNamelessFunInInlineCall",  # b/592681734
     "K2IdeK2CodeKotlinVariablePrintingTestGenerated.testOptimisedVariablesInSuspendContexts",
-    "K2IdeK2CodeXCoroutinesStackTraceTestGenerated.testSuspendMain",
 ]
 ART_K2_FAILING = [include_k2(test) for test in _tests]
 
