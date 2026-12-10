@@ -35,6 +35,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.jetbrains.annotations.NotNull;
@@ -313,11 +314,22 @@ public class AndroidSystem implements AutoCloseable, TestRule {
 
   /** Runs and returns an emulator using the given {@link Emulator.SystemImage}. */
   public Emulator runEmulator(Emulator.SystemImage systemImage, List<String> extraEmulatorFlags) throws IOException, InterruptedException {
+    return runEmulator(systemImage, extraEmulatorFlags, Map.of());
+  }
+
+  /** Runs and returns an emulator using the given {@link Emulator.SystemImage} and AVD config overrides. */
+  public Emulator runEmulator(
+    Emulator.SystemImage systemImage,
+    List<String> extraEmulatorFlags,
+    Map<String, String> avdConfigOverrides) throws IOException, InterruptedException {
     TestLogger.log("Emulator#runEmulator");
     String curEmulatorName = String.format("emu%d", emulators.size());
     Path systemImageDir = Workspace.getRoot(systemImage.path);
     boolean useSnapshot = System.getProperty("emulator.test.snapshot.path") != null;
-    Emulator.createEmulator(fileSystem, curEmulatorName, systemImageDir);
+    if (useSnapshot && !avdConfigOverrides.isEmpty()) {
+      throw new IllegalArgumentException("avdConfigOverrides cannot be used with snapshots");
+    }
+    Emulator.createEmulator(fileSystem, curEmulatorName, systemImageDir, avdConfigOverrides);
     // Increase grpc port by one after spawning an emulator to avoid conflict
     Emulator emulator = Emulator.start(fileSystem, sdk, display, curEmulatorName, nextPort++, extraEmulatorFlags, useSnapshot ? Emulator.BootMode.FROM_SNAPSHOT_NO_SNAPSHOT_SAVE : Emulator.BootMode.COLD_BOOT_NO_SNAPSHOT_SAVE);
     emulators.add(emulator);

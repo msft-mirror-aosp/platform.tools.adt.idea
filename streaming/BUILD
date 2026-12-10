@@ -1,4 +1,4 @@
-load("//tools/adt/idea/emulator-snapshots:emulator_test_env.bzl", "emulator_snapshot_data", "emulator_snapshot_jvm_flags")
+load("//tools/adt/idea/emulator-snapshots:emulator_test_env.bzl", "emulator_snapshot_data", "emulator_snapshot_jvm_flags", "emulator_test_jvm_flags")
 load("//tools/base/bazel:bazel.bzl", "iml_module", "iml_test")
 load("//tools/base/bazel:proto.bzl", "android_java_proto_library")
 
@@ -166,14 +166,17 @@ iml_test(
     name = "ScreenSharingAgentTest",
     size = "large",  # Involves starting an emulator, and running multiple tests on that emulator
     data = [
-        "//prebuilts/studio/sdk:emulator",
+        "//prebuilts/studio/sdk:emulator_next",
         "//prebuilts/studio/sdk:platform-tools",
-        "//prebuilts/studio/sdk:system_image_android-30_default",
+        "//prebuilts/studio/sdk:system_image_android-CANARY_r11_default",
         "//tools/adt/idea/streaming/integration/event-logger",
         "//tools/adt/idea/streaming/screen-sharing-agent",
         "//tools/adt/idea/streaming/screen-sharing-agent:native/x86_64/libscreen-sharing-agent.so",
-    ] + emulator_snapshot_data("//prebuilts/studio/sdk:system_image_android-30_default"),
-    jvm_flags = emulator_snapshot_jvm_flags("//prebuilts/studio/sdk:system_image_android-30_default"),
+    ],
+    jvm_flags = emulator_test_jvm_flags(
+        "//prebuilts/studio/sdk:system_image_android-CANARY_r11_default",
+        is_emu_next = True,
+    ),
     module = ":intellij.android.streaming.integration",
     tags = [
         "ci:studio-linux_very_flaky",  # b/303195243

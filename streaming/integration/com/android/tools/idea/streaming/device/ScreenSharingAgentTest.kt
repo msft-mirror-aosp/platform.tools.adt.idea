@@ -50,14 +50,25 @@ import java.awt.Point
 import java.awt.event.KeyEvent
 import java.awt.event.KeyEvent.VK_CONTROL
 import java.awt.event.KeyEvent.VK_SHIFT
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.nio.file.Files
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 import javax.swing.JScrollPane
 import kotlin.math.absoluteValue
 import kotlin.math.sign
 import kotlin.random.Random
 import kotlin.test.fail
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import org.jetbrains.android.sdk.AndroidSdkUtils
 import org.junit.AfterClass
 import org.junit.BeforeClass
@@ -90,13 +101,11 @@ class ScreenSharingAgentTest {
   fun keyEvents_letters_lowercase() {
     runEventLogger {
       fakeUi.keyboard.setFocus(deviceView)
-      adb.logcat {
-        for (char in 'a'..'z') {
-          fakeUi.keyboard.type(char.code)
-          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      for (char in 'a'..'z') {
+        fakeUi.keyboard.type(char.code)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-          waitForLogs(char.androidCode.downUp(), INPUT_TIMEOUT)
-        }
+        waitForLogs(char.androidCode.downUp(), INPUT_TIMEOUT)
       }
     }
   }
@@ -105,21 +114,19 @@ class ScreenSharingAgentTest {
   fun keyEvents_letters_uppercase() {
     runEventLogger {
       fakeUi.keyboard.setFocus(deviceView)
-      adb.logcat {
-        for (char in 'A'..'Z') {
-          fakeUi.keyboard.type(char.code)
-          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      for (char in 'A'..'Z') {
+        fakeUi.keyboard.type(char.code)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-          waitForLogs(
-            listOf(
-              ".*: KEY DOWN: $AKEYCODE_SHIFT_LEFT",
-              ".*: KEY DOWN: ${char.androidCode}",
-              ".*: KEY UP: ${char.androidCode}",
-              ".*: KEY UP: $AKEYCODE_SHIFT_LEFT",
-            ),
-            INPUT_TIMEOUT,
-          )
-        }
+        waitForLogs(
+          listOf(
+            ".*: KEY DOWN: $AKEYCODE_SHIFT_LEFT",
+            ".*: KEY DOWN: ${char.androidCode}",
+            ".*: KEY UP: ${char.androidCode}",
+            ".*: KEY UP: $AKEYCODE_SHIFT_LEFT",
+          ),
+          INPUT_TIMEOUT,
+        )
       }
     }
   }
@@ -128,13 +135,11 @@ class ScreenSharingAgentTest {
   fun keyEvents_digits() {
     runEventLogger {
       fakeUi.keyboard.setFocus(deviceView)
-      adb.logcat {
-        for (char in '0'..'9') {
-          fakeUi.keyboard.type(char.code)
-          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      for (char in '0'..'9') {
+        fakeUi.keyboard.type(char.code)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-          waitForLogs(char.androidCode.downUp(), INPUT_TIMEOUT)
-        }
+        waitForLogs(char.androidCode.downUp(), INPUT_TIMEOUT)
       }
     }
   }
@@ -159,13 +164,11 @@ class ScreenSharingAgentTest {
 
     runEventLogger {
       fakeUi.keyboard.setFocus(deviceView)
-      adb.logcat {
-        for ((hostKeyStroke, androidKeyCode) in navigationKeyStrokeCases) {
-          fakeUi.keyboard.pressAndRelease(hostKeyStroke)
-          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      for ((hostKeyStroke, androidKeyCode) in navigationKeyStrokeCases) {
+        fakeUi.keyboard.pressAndRelease(hostKeyStroke)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-          waitForLogs(androidKeyCode.downUp(), INPUT_TIMEOUT)
-        }
+        waitForLogs(androidKeyCode.downUp(), INPUT_TIMEOUT)
       }
     }
   }
@@ -183,13 +186,11 @@ class ScreenSharingAgentTest {
 
     runEventLogger {
       fakeUi.keyboard.setFocus(deviceView)
-      adb.logcat {
-        for ((hostKeyStroke, androidKeyCode) in controlCharacterCases) {
-          fakeUi.keyboard.pressAndRelease(hostKeyStroke)
-          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      for ((hostKeyStroke, androidKeyCode) in controlCharacterCases) {
+        fakeUi.keyboard.pressAndRelease(hostKeyStroke)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-          waitForLogs(androidKeyCode.downUp(), INPUT_TIMEOUT)
-        }
+        waitForLogs(androidKeyCode.downUp(), INPUT_TIMEOUT)
       }
     }
   }
@@ -203,25 +204,23 @@ class ScreenSharingAgentTest {
     // Before beginning the actual test, we will touch this point until we register a response from the app.
     val firstTouch = Point(90, 90)
     runEventLogger {
-      adb.logcat {
-        // Ensure that touch events can be received by the app. We don't really care if this first point takes a few tries.
-        executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
-          fakeUi.mouse.click(firstTouch.x, firstTouch.y)
+      // Ensure that touch events can be received by the app. We don't really care if this first point takes a few tries.
+      executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
+        fakeUi.mouse.click(firstTouch.x, firstTouch.y)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs(firstTouch.clickLogs(), INPUT_TIMEOUT)
+      }
+
+      // Now that we know touch events can be received by the app, conduct the real test.
+      for (x in 50..150 step 10) {
+        for (y in 150..250 step 10) {
+          // Don't reuse the point from the earlier part where we were just checking for the app's ability to receive touches.
+          if (firstTouch.x == x && firstTouch.y == y) continue
+
+          fakeUi.mouse.click(x, y)
           PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-          waitForLogs(firstTouch.clickLogs(), INPUT_TIMEOUT)
-        }
 
-        // Now that we know touch events can be received by the app, conduct the real test.
-        for (x in 50..150 step 10) {
-          for (y in 150..250 step 10) {
-            // Don't reuse the point from the earlier part where we were just checking for the app's ability to receive touches.
-            if (firstTouch.x == x && firstTouch.y == y) continue
-
-            fakeUi.mouse.click(x, y)
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-
-            waitForLogs(Point(x, y).clickLogs(), INPUT_TIMEOUT)
-          }
+          waitForLogs(Point(x, y).clickLogs(), INPUT_TIMEOUT)
         }
       }
     }
@@ -236,25 +235,25 @@ class ScreenSharingAgentTest {
     // Before beginning the actual test, we will touch this point until we register a response from the app.
     val firstTouch = Point(90, 90)
     runEventLogger {
-      adb.logcat {
-        // Ensure that touch events can be received by the app. We don't really care if this first point takes a few tries.
-        executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
-          fakeUi.mouse.click(firstTouch.x, firstTouch.y)
-          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-          waitForLogs(firstTouch.clickLogs(), INPUT_TIMEOUT)
-        }
+      // Ensure that touch events can be received by the app. We don't really care if this first point takes a few tries.
+      executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
+        fakeUi.mouse.click(firstTouch.x, firstTouch.y)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs(firstTouch.clickLogs(), INPUT_TIMEOUT)
+      }
 
-        // Build a set of points in the rectangle from (50, 150) to (150, 250) spaced out by 10 pixels in each dimension.
-        val pointsToTouch: List<Point> = (50..150 step 10).flatMap { x -> (150..250 step 10).map { y -> Point(x, y) } }
+      // Build a set of points in the rectangle from (50, 150) to (150, 250) spaced out by 10 pixels in each dimension.
+      val pointsToTouch: List<Point> = (50..150 step 10).flatMap { x -> (150..250 step 10).map { y -> Point(x, y) } }
 
-        // Seed our RNG so every instance of the test will behave the same.
-        val random = Random(42)
-        // Partition the space into disjoint "random" paths of <= 10 points for which we will press on the first,
-        // drag through the rest, and then release. This will give us a good variety of angles and distances to
-        // drag the pointer.
-        val paths = pointsToTouch.shuffled(random).chunked(10)
-        for (path in paths) {
-          fakeUi.mouse.press(path.first())
+      // Seed our RNG so every instance of the test will behave the same.
+      val random = Random(42)
+      // Partition the space into disjoint "random" paths of <= 10 points for which we will press on the first,
+      // drag through the rest, and then release. This will give us a good variety of angles and distances to
+      // drag the pointer.
+      val paths = pointsToTouch.shuffled(random).chunked(10)
+      for (path in paths) {
+        fakeUi.mouse.press(path.first())
+        try {
           PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
           waitForLog(path.first().pressLog(), INPUT_TIMEOUT)
 
@@ -263,11 +262,11 @@ class ScreenSharingAgentTest {
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
             waitForLog(p.dragToLog(), INPUT_TIMEOUT)
           }
-
+        } finally {
           fakeUi.mouse.release()
-          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-          waitForLog(path.last().releaseLog(), INPUT_TIMEOUT)
         }
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(path.last().releaseLog(), INPUT_TIMEOUT)
       }
     }
   }
@@ -281,56 +280,54 @@ class ScreenSharingAgentTest {
     val p1 = Point(60, 160)
     val p2 = Point(80, 180)
     runEventLogger {
-      adb.logcat {
-        executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
-          fakeUi.mouse.click(firstTouch.x, firstTouch.y)
-          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-          waitForLogs(firstTouch.clickLogs(), INPUT_TIMEOUT)
-        }
-
-        fakeUi.keyboard.setFocus(deviceView)
-        fakeUi.mouse.moveTo(p1)
+      executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
+        fakeUi.mouse.click(firstTouch.x, firstTouch.y)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        waitForLogs(
-          listOf(
-            ".*: MOTION EVENT: ACTION_HOVER_ENTER ${p1.coordinates} p=0\\.0",
-            ".*: MOTION EVENT: ACTION_HOVER_MOVE ${p1.coordinates} p=0\\.0",
-          ),
-          INPUT_TIMEOUT,
-        )
-
-        fakeUi.keyboard.press(VK_CONTROL)
-        try {
-          fakeUi.mouse.press(p1)
-          try {
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-            waitForLogs(
-              listOf(
-                ".*: MOTION EVENT: ACTION_HOVER_EXIT ${p1.coordinates} p=0\\.0",
-                ".*: TOUCH EVENT: ACTION_DOWN ${p1.coordinates} p=1\\.0",
-                ".*: TOUCH EVENT: ACTION_POINTER_DOWN\\(1\\) ${p1.coordinates} p=1\\.0 ${p1.mirroredCoordinates} p=1\\.0",
-              ),
-              INPUT_TIMEOUT,
-            )
-
-            fakeUi.mouse.dragTo(p2)
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-            waitForLog(".*: TOUCH EVENT: ACTION_MOVE ${p2.coordinates} p=1\\.0 ${p2.mirroredCoordinates} p=1\\.0", INPUT_TIMEOUT)
-          } finally {
-            fakeUi.mouse.release()
-          }
-        } finally {
-          fakeUi.keyboard.release(VK_CONTROL)
-        }
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        waitForLogs(
-          listOf(
-            ".*: TOUCH EVENT: ACTION_POINTER_UP\\(1\\) ${p2.coordinates} p=1\\.0 ${p2.mirroredCoordinates} p=0\\.0",
-            ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=1\\.0",
-          ),
-          INPUT_TIMEOUT,
-        )
+        waitForLogs(firstTouch.clickLogs(), INPUT_TIMEOUT)
       }
+
+      fakeUi.keyboard.setFocus(deviceView)
+      fakeUi.mouse.moveTo(p1)
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForLogs(
+        listOf(
+          ".*: MOTION EVENT: ACTION_HOVER_ENTER ${p1.coordinates} p=0\\.0",
+          ".*: MOTION EVENT: ACTION_HOVER_MOVE ${p1.coordinates} p=0\\.0",
+        ),
+        INPUT_TIMEOUT,
+      )
+
+      fakeUi.keyboard.press(VK_CONTROL)
+      try {
+        fakeUi.mouse.press(p1)
+        try {
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          waitForLogs(
+            listOf(
+              ".*: MOTION EVENT: ACTION_HOVER_EXIT ${p1.coordinates} p=0\\.0",
+              ".*: TOUCH EVENT: ACTION_DOWN ${p1.coordinates} p=1\\.0",
+              ".*: TOUCH EVENT: ACTION_POINTER_DOWN\\(1\\) ${p1.coordinates} p=1\\.0 ${p1.mirroredCoordinates} p=1\\.0",
+            ),
+            INPUT_TIMEOUT,
+          )
+
+          fakeUi.mouse.dragTo(p2)
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          waitForLog(".*: TOUCH EVENT: ACTION_MOVE ${p2.coordinates} p=1\\.0 ${p2.mirroredCoordinates} p=1\\.0", INPUT_TIMEOUT)
+        } finally {
+          fakeUi.mouse.release()
+        }
+      } finally {
+        fakeUi.keyboard.release(VK_CONTROL)
+      }
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForLogs(
+        listOf(
+          ".*: TOUCH EVENT: ACTION_POINTER_UP\\(1\\) ${p2.coordinates} p=1\\.0 ${p2.mirroredCoordinates} p=0\\.0",
+          ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=1\\.0",
+        ),
+        INPUT_TIMEOUT,
+      )
     }
   }
 
@@ -343,28 +340,26 @@ class ScreenSharingAgentTest {
     // Before beginning the actual test, we will scroll at this point until we register a response from the app.
     val firstScroll = Point(90, 90)
     runEventLogger {
-      adb.logcat {
-        // Ensure that motion events can be received by the app. We don't really care if this first point takes a few tries.
-        executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
-          fakeUi.mouse.wheel(firstScroll.x, firstScroll.y, -1) // Vertical scrolling on Android is backward
+      // Ensure that motion events can be received by the app. We don't really care if this first point takes a few tries.
+      executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
+        fakeUi.mouse.wheel(firstScroll.x, firstScroll.y, -1) // Vertical scrolling on Android is backward
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(firstScroll.scrollLog(v = ANDROID_SCROLL_ADJUSTMENT_FACTOR.toFloat()), INPUT_TIMEOUT)
+      }
+
+      // Now that we know motion events can be received by the app, conduct the real test.
+      for (x in 50..150 step 10) {
+        for (y in 150..250 step 10) {
+          val rotation = (((x + y) / 10) % 10 + 1).let { if (it % 2 == 0) it / 2 else (it + 1) / -2 }
+          fakeUi.mouse.wheel(x, y, rotation)
           PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-          waitForLog(firstScroll.scrollLog(v = ANDROID_SCROLL_ADJUSTMENT_FACTOR.toFloat()), INPUT_TIMEOUT)
-        }
 
-        // Now that we know motion events can be received by the app, conduct the real test.
-        for (x in 50..150 step 10) {
-          for (y in 150..250 step 10) {
-            val rotation = (((x + y) / 10) % 10 + 1).let { if (it % 2 == 0) it / 2 else (it + 1) / -2 }
-            fakeUi.mouse.wheel(x, y, rotation)
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-
-            val sign = -rotation.sign // On Android, scrolling vertically is upside-down compared to AWT.
-            var remainingRotation = (rotation * ANDROID_SCROLL_ADJUSTMENT_FACTOR).absoluteValue
-            while (remainingRotation > 0) {
-              val scrollAmount = remainingRotation.coerceAtMost(1.0)
-              waitForLog(Point(x, y).scrollLog(v = (scrollAmount * sign).toFloat()), INPUT_TIMEOUT)
-              remainingRotation -= scrollAmount
-            }
+          val sign = -rotation.sign // On Android, scrolling vertically is upside-down compared to AWT.
+          var remainingRotation = (rotation * ANDROID_SCROLL_ADJUSTMENT_FACTOR).absoluteValue
+          while (remainingRotation > 0) {
+            val scrollAmount = remainingRotation.coerceAtMost(1.0)
+            waitForLog(Point(x, y).scrollLog(v = (scrollAmount * sign).toFloat()), INPUT_TIMEOUT)
+            remainingRotation -= scrollAmount
           }
         }
       }
@@ -380,59 +375,175 @@ class ScreenSharingAgentTest {
     // Before beginning the actual test, we will touch this point until we register a response from the app.
     val firstScroll = Point(90, 90)
     runEventLogger {
-      adb.logcat {
-        // Ensure that motion events can be received by the app. We don't really care if this first point takes a few tries.
-        executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
-          fakeUi.mouse.wheel(firstScroll.x, firstScroll.y, -1) // Vertical scrolling on Android is backward
+      // Ensure that motion events can be received by the app. We don't really care if this first point takes a few tries.
+      executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
+        fakeUi.mouse.wheel(firstScroll.x, firstScroll.y, -1) // Vertical scrolling on Android is backward
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(firstScroll.scrollLog(v = ANDROID_SCROLL_ADJUSTMENT_FACTOR.toFloat()), INPUT_TIMEOUT)
+      }
+
+      // Now that we know motion events can be received by the app, conduct the real test.
+      for (x in 50..150 step 10) {
+        for (y in 150..250 step 10) {
+          val rotation = (((x + y) / 10) % 10 + 1).let { if (it % 2 == 0) it / 2 else (it + 1) / -2 }
+          // Java fakes horizontal scrolling by saying the shift key is down
+          fakeUi.keyboard.press(VK_SHIFT)
+          fakeUi.mouse.wheel(x, y, rotation)
+          fakeUi.keyboard.release(VK_SHIFT)
           PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-          waitForLog(firstScroll.scrollLog(v = ANDROID_SCROLL_ADJUSTMENT_FACTOR.toFloat()), INPUT_TIMEOUT)
-        }
 
-        // Now that we know motion events can be received by the app, conduct the real test.
-        for (x in 50..150 step 10) {
-          for (y in 150..250 step 10) {
-            val rotation = (((x + y) / 10) % 10 + 1).let { if (it % 2 == 0) it / 2 else (it + 1) / -2 }
-            // Java fakes horizontal scrolling by saying the shift key is down
-            fakeUi.keyboard.press(VK_SHIFT)
-            fakeUi.mouse.wheel(x, y, rotation)
-            fakeUi.keyboard.release(VK_SHIFT)
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-
-            val sign = rotation.sign
-            var remainingRotation = (rotation * ANDROID_SCROLL_ADJUSTMENT_FACTOR).absoluteValue
-            while (remainingRotation > 0) {
-              val scrollAmount = remainingRotation.coerceAtMost(1.0)
-              waitForLog(Point(x, y).scrollLog(h = (scrollAmount * sign).toFloat()), INPUT_TIMEOUT)
-              remainingRotation -= scrollAmount
-            }
+          val sign = rotation.sign
+          var remainingRotation = (rotation * ANDROID_SCROLL_ADJUSTMENT_FACTOR).absoluteValue
+          while (remainingRotation > 0) {
+            val scrollAmount = remainingRotation.coerceAtMost(1.0)
+            waitForLog(Point(x, y).scrollLog(h = (scrollAmount * sign).toFloat()), INPUT_TIMEOUT)
+            remainingRotation -= scrollAmount
           }
         }
       }
     }
   }
 
-  private fun runEventLogger(block: () -> Unit) {
-    try {
-      adb.logcat {}
-      adb.runCommand("shell", START_COMMAND, emulator = emulator) {
-        val logLine = Pattern.quote("Starting: Intent { flg=0x${NO_ANIMATIONS.toString(16)} cmp=$APP_PKG/.$ACTIVITY }")
-        waitForLog(logLine, LONG_DEVICE_OPERATION_TIMEOUT)
+  private fun runEventLogger(block: EventLogStream.() -> Unit) {
+    EventLogStream().use { eventStream ->
+      val port = eventStream.port
+      adb.runCommand("reverse", "tcp:$port", "tcp:$port", emulator = emulator) {
+        waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
       }
-      adb.logcat(clear = false) { waitForLog(".*: RESUMED", SHORT_DEVICE_OPERATION_TIMEOUT) }
-      block()
-    } finally {
-      adb.runCommand("shell", CLEAR_DATA_COMMAND, emulator = emulator) { waitForLog("Success", SHORT_DEVICE_OPERATION_TIMEOUT) }
+      var primaryFailure: Throwable? = null
+      try {
+        adb.runCommand("shell", "$START_COMMAND --ei port $port", emulator = emulator) {
+          val logLine = Pattern.quote("Starting: Intent { flg=0x${NO_ANIMATIONS.toString(16)} cmp=$APP_PKG/.$ACTIVITY (has extras) }")
+          waitForLog(logLine, LONG_DEVICE_OPERATION_TIMEOUT)
+        }
+        eventStream.waitForLog(".*: FOCUSED", SHORT_DEVICE_OPERATION_TIMEOUT)
+        eventStream.block()
+      } catch (t: Throwable) {
+        primaryFailure = t
+        throw t
+      } finally {
+        val stopFailure = runCatching {
+          adb.runCommand("shell", STOP_COMMAND, emulator = emulator) { waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT) }
+        }
+          .exceptionOrNull()
+        val reverseFailure = runCatching {
+          adb.runCommand("reverse", "--remove", "tcp:$port", emulator = emulator) { waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT) }
+        }
+          .exceptionOrNull()
+        val teardownFailures = listOfNotNull(stopFailure, reverseFailure)
+        if (primaryFailure != null) {
+          teardownFailures.forEach(primaryFailure::addSuppressed)
+        } else if (teardownFailures.isNotEmpty()) {
+          val first = teardownFailures.first()
+          teardownFailures.drop(1).forEach(first::addSuppressed)
+          throw first
+        }
+      }
+    }
+  }
+
+  private class EventLogStream : AutoCloseable {
+    private val serverSocket = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+    private val queue = LinkedBlockingQueue<String>()
+    @Volatile private var closed = false
+    @Volatile private var clientSocket: Socket? = null
+    private val readerThread =
+      Thread(
+          {
+            try {
+              val socket = serverSocket.accept()
+              clientSocket = socket
+              if (closed) {
+                socket.close()
+                return@Thread
+              }
+              socket.use { accepted ->
+                BufferedReader(InputStreamReader(accepted.getInputStream(), Charsets.UTF_8)).use { reader ->
+                  var line = reader.readLine()
+                  while (line != null) {
+                    queue.put(line)
+                    line = reader.readLine()
+                  }
+                }
+              }
+            } catch (_: IOException) {
+              // Closed during teardown.
+            } finally {
+              queue.offer(END_OF_STREAM)
+            }
+          },
+          "EventLogStreamReader",
+        )
+        .apply {
+          isDaemon = true
+          start()
+        }
+
+    val port: Int
+      get() = serverSocket.localPort
+
+    fun waitForLog(expectedRegex: String, timeout: Duration) {
+      waitForLogUntil(expectedRegex, TimeSource.Monotonic.markNow() + timeout, timeout)
+    }
+
+    fun waitForLogs(expectedRegexes: Iterable<String>, timeout: Duration) {
+      val deadline = TimeSource.Monotonic.markNow() + timeout
+      for (regex in expectedRegexes) {
+        waitForLogUntil(regex, deadline, timeout)
+      }
+    }
+
+    private fun waitForLogUntil(expectedRegex: String, deadline: TimeSource.Monotonic.ValueTimeMark, timeout: Duration) {
+      val pattern = Pattern.compile(expectedRegex)
+      val seen = mutableListOf<String>()
+      while (true) {
+        val remaining = deadline - TimeSource.Monotonic.markNow()
+        val line =
+          if (remaining > Duration.ZERO) {
+            queue.poll(remaining.inWholeMilliseconds.coerceAtLeast(1), TimeUnit.MILLISECONDS)
+          } else {
+            queue.poll()
+          }
+        if (line == null) {
+          if (deadline - TimeSource.Monotonic.markNow() <= Duration.ZERO) {
+            throw InterruptedException(
+              "Time out after $timeout while waiting for line matching '$expectedRegex' in:\n${seen.joinToString("\n")}"
+            )
+          }
+          continue
+        }
+        if (line == END_OF_STREAM) {
+          queue.offer(END_OF_STREAM)
+          throw IOException("EventLogStream closed while waiting for line matching '$expectedRegex' in:\n${seen.joinToString("\n")}")
+        }
+        if (pattern.matcher(line).matches()) {
+          return
+        }
+        seen.add(line)
+      }
+    }
+
+    override fun close() {
+      closed = true
+      try {
+        serverSocket.close()
+      } catch (_: IOException) {}
+      try {
+        clientSocket?.close()
+      } catch (_: IOException) {}
+    }
+
+    companion object {
+      private const val END_OF_STREAM = "\u0000"
     }
   }
 
   companion object {
-    private const val EVENT_LOGGER_TAG = "EventLogger"
-    private const val AGENT_TAG = "studio.screen.sharing"
     private const val APP_PKG = "com.android.tools.eventlogger"
     private const val ACTIVITY = "EventLoggingActivity"
     private const val NO_ANIMATIONS = 65536 // Intent.FLAG_ACTIVITY_NO_ANIMATION
     private const val START_COMMAND = "am start -n $APP_PKG/.$ACTIVITY -f $NO_ANIMATIONS"
-    private const val CLEAR_DATA_COMMAND = "pm clear $APP_PKG"
+    private const val STOP_COMMAND = "am force-stop $APP_PKG"
     private const val EVENT_LOGGER_INSTALLATION_MAX_RETRIES = 3
 
     // Long timeout for longer device operations like app installation
@@ -468,9 +579,9 @@ class ScreenSharingAgentTest {
       DeviceConfiguration(
         DeviceProperties.buildForTest {
           icon = StudioIcons.DeviceExplorer.PHYSICAL_DEVICE_PHONE
-          androidVersion = AndroidVersion(30, 0)
+          androidVersion = AndroidVersion(37, 0)
           manufacturer = "Google"
-          model = "Pixel 5"
+          model = "Pixel 10 Pro XL"
           isRemote = false
         }
       )
@@ -485,9 +596,38 @@ class ScreenSharingAgentTest {
       StudioFlags.DEVICE_MIRRORING_AGENT_LOG_LEVEL.overrideForTest("debug", disposable)
 
       adb = system.runAdb()
-      emulator = system.runEmulator(Emulator.SystemImage.API_30)
+      // Wait for the ADB server to finish initializing and generating ~/.android/adbkey before
+      // starting the emulator, so qemu-next doesn't generate a new key and kill the host ADB server.
+      adb.runCommand("devices") { waitForLog("List of devices attached", LONG_DEVICE_OPERATION_TIMEOUT) }
+      emulator =
+        system.runEmulator(
+          Emulator.SystemImage.API_CANARY_11,
+          emptyList(),
+          mapOf(
+            "hw.device.manufacturer" to "Google",
+            "hw.device.name" to "pixel_10_pro_xl",
+            "hw.lcd.density" to "480",
+            "hw.lcd.height" to "2992",
+            "hw.lcd.width" to "1344",
+          ),
+        )
       emulator.waitForBoot()
       adb.waitForDevice(emulator)
+
+      // Wait for post-boot broadcasts and resource overlays (e.g. device cutout overlay) to finish applying
+      // so EventLoggingActivity isn't relaunched mid-test.
+      adb.runCommand("shell", "am wait-for-broadcast-idle", emulator = emulator) {
+        waitForLog("All broadcast queues are idle!", 2.minutes)
+      }
+
+      // Disable window and transition animations so splash-screen / launch transitions don't swallow input.
+      adb.runCommand(
+        "shell",
+        "settings put global window_animation_scale 0 && settings put global transition_animation_scale 0 && settings put global animator_duration_scale 0",
+        emulator = emulator,
+      ) {
+        waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+      }
 
       // Disable input resampling on the emulator, because it may change our inputs and make them impossible to verify.
       adb.runCommand("shell", "su root setprop ro.input.resampling 0", emulator = emulator) {
@@ -534,12 +674,16 @@ class ScreenSharingAgentTest {
         Disposer.dispose(it)
         classDisposable = null
       }
-      emulator.close()
+      if (::emulator.isInitialized) {
+        emulator.close()
+      }
       // Don't tear this down if setup failed because it will create distracting stacks in the test failure.
       if (::deviceView.isInitialized) {
         waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { !deviceView.isConnected }
       }
-      adb.close()
+      if (::adb.isInitialized) {
+        adb.close()
+      }
     }
 
     private fun Component.wrapInScrollPane(width: Int, height: Int): JScrollPane {
@@ -558,13 +702,6 @@ class ScreenSharingAgentTest {
           in '0'..'9' -> this.code - '0'.code + AKEYCODE_0
           else -> throw IllegalArgumentException("Only alphanumeric characters are supported!")
         }
-
-    private fun Adb.logcat(clear: Boolean = true, block: Adb.() -> Unit) {
-      if (clear) {
-        runCommand("logcat", "-c", emulator = emulator).waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
-      }
-      runCommand("logcat", "$EVENT_LOGGER_TAG:D", "$AGENT_TAG:D", "*:S", emulator = emulator) { block() }
-    }
 
     private fun Int.downUp(): List<String> = listOf(".*: KEY DOWN: $this", ".*: KEY UP: $this")
 
