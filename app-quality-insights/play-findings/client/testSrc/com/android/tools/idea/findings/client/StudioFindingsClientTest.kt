@@ -40,6 +40,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.gson.JsonParser
 import com.google.play.developer.findings.v2main.Finding as ProtoFinding
+import com.google.play.developer.findings.v2main.InAppLocation as ProtoInAppLocation
 import com.google.protobuf.MessageOrBuilder
 import io.ktor.client.plugins.ResponseException
 import io.ktor.client.statement.HttpResponse
@@ -896,6 +897,156 @@ class StudioFindingsClientTest {
     // The JSON payload is the finding as sent by the server, so data unknown to Studio's compiled proto is kept for AI context.
     assertThat(finding.rawFindingJson).contains("\"findingType\":\"NEW_UNKNOWN_TYPE\"")
     assertThat(finding.rawFindingJson).contains("\"someNewData\":{\"someKey\":\"someValue\"}")
+  }
+
+  @Test
+  fun testFetchFindings_MergesDuplicateFindings(): Unit = runBlocking {
+    fun drmFinding(name: String, releaseName: String, versionCode: String, drmVersion: String = "1.0", extraField: String = "") =
+      """
+      {
+        "name": "applications/com.example.app/findings/$name",
+        "findingType": "DRM_APP_COMPAT",
+        "findingSeverity": "WARNING",
+        "findingData": { "drmPackageName": "com.bad.sdk", "drmVersion": "$drmVersion" },$extraField
+        "inAppLocations": [
+          { "release": { "displayName": "$releaseName" } },
+          { "artifact": { "versionCode": "$versionCode" } }
+        ]
+      }
+      """
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          ${drmFinding("production", releaseName = "1.0", versionCode = "101")},
+          ${drmFinding("other-version", releaseName = "1.0", versionCode = "101", drmVersion = "1.1")},
+          ${drmFinding("beta", releaseName = "1.0", versionCode = "101")},
+          ${drmFinding("internal", releaseName = "1.0-internal", versionCode = "102")},
+          ${drmFinding("unknown-field", releaseName = "1.0", versionCode = "101", extraField = """ "futureField": { "key": "value" }, """)}
+        ]
+      }
+      """
+
+    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(jsonResponse)
+
+    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
+
+    val findings = (result as LoadingState.Ready).value
+    // Findings that only differ in name and locations become the first of them; any other difference, even in a field unknown to the
+    // proto, keeps a finding separate.
+    assertThat(findings.map { it.name.substringAfterLast('/') }).containsExactly("production", "other-version", "unknown-field").inOrder()
+    // Each merged release stays paired only with its own artifact version code, and identical locations (beta) are deduplicated.
+    assertThat(findings[0].affectedScopes)
+      .containsExactly(AffectedScope.Release("1.0", listOf("101")), AffectedScope.Release("1.0-internal", listOf("102")))
+      .inOrder()
+    assertThat(findings[1].affectedScopes).containsExactly(AffectedScope.Release("1.0", listOf("101")))
+    // The JSON payload is the first of the merged findings as the server sent it, with the deduplicated locations of all of them.
+    assertThat(findings[0].rawFindingJson).contains("findings/production")
+    assertThat(findings[0].rawFindingJson)
+      .contains(
+        """"inAppLocations":[{"release":{"displayName":"1.0"}},{"artifact":{"versionCode":"101"}},""" +
+          """{"release":{"displayName":"1.0-internal"}},{"artifact":{"versionCode":"102"}}]"""
+      )
+  }
+
+  @Test
+  fun testToDomain_ReleaseWithoutNameKeepsArtifacts() {
+    val finding =
+      ProtoFinding.newBuilder()
+        .setFindingType(ProtoFinding.Type.DRM_APP_COMPAT)
+        .addInAppLocations(ProtoInAppLocation.newBuilder().setRelease(ProtoInAppLocation.Release.newBuilder().setDisplayName(" ")))
+        .addInAppLocations(ProtoInAppLocation.newBuilder().setArtifact(ProtoInAppLocation.Artifact.newBuilder().setVersionCode(101)))
+        .build()
+        .toDomain()
+
+    assertThat(finding.affectedScopes).containsExactly(AffectedScope.Artifact("101"))
+  }
+
+  @Test
+  fun testFetchFindings_SortsAndDeduplicatesReleaseVersionCodesNumerically(): Unit = runBlocking {
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/1",
+            "findingType": "EDGE_TO_EDGE_COMPAT",
+            "findingSeverity": "WARNING",
+            "findingData": { "reviewMessage": "Draw edge to edge" },
+            "inAppLocations": [
+              { "release": { "displayName": "1.0" } },
+              { "artifact": { "versionCode": "102" } },
+              { "artifact": { "versionCode": "20" } },
+              { "artifact": { "versionCode": "101" } }
+            ]
+          },
+          {
+            "name": "applications/com.example.app/findings/2",
+            "findingType": "EDGE_TO_EDGE_COMPAT",
+            "findingSeverity": "WARNING",
+            "findingData": { "reviewMessage": "Draw edge to edge" },
+            "inAppLocations": [
+              { "release": { "displayName": "1.0" } },
+              { "artifact": { "versionCode": "101" } },
+              { "artifact": { "versionCode": "102" } },
+              { "artifact": { "versionCode": "20" } }
+            ]
+          }
+        ]
+      }
+      """
+        .trimIndent()
+
+    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(jsonResponse)
+
+    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
+
+    val finding = (result as LoadingState.Ready).value.single()
+    assertThat(finding.affectedScopes).containsExactly(AffectedScope.Release("1.0", listOf("102", "101", "20")))
+  }
+
+  @Test
+  fun testFetchFindings_MergesDuplicateArtifactFindings(): Unit = runBlocking {
+    fun edgeToEdgeFinding(name: String, locationsField: String? = null, reviewMessage: String = "Draw edge to edge"): String {
+      val locationsEntry = if (locationsField == null) "" else """, "inAppLocations": $locationsField"""
+      return """
+      {
+        "name": "applications/com.example.app/findings/$name",
+        "findingType": "EDGE_TO_EDGE_COMPAT",
+        "findingSeverity": "WARNING",
+        "findingData": { "reviewMessage": "$reviewMessage" }$locationsEntry
+      }
+      """
+    }
+    fun artifactLocations(versionCode: String) = """[{ "artifact": { "versionCode": "$versionCode" } }]"""
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          ${edgeToEdgeFinding("artifact-101", locationsField = artifactLocations("101"))},
+          ${edgeToEdgeFinding("no-locations-omitted", locationsField = null)},
+          ${edgeToEdgeFinding("other-message", locationsField = artifactLocations("101"), reviewMessage = "Handle insets")},
+          ${edgeToEdgeFinding("artifact-102", locationsField = artifactLocations("102"))},
+          ${edgeToEdgeFinding("no-locations-null", locationsField = "null")},
+          ${edgeToEdgeFinding("no-locations-empty", locationsField = "[]")}
+        ]
+      }
+      """
+
+    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(jsonResponse)
+
+    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
+
+    val findings = (result as LoadingState.Ready).value
+    // Findings without locations (omitted, null, or empty) are never merged, and first-seen order is preserved across all entries.
+    assertThat(findings.map { it.name.substringAfterLast('/') })
+      .containsExactly("artifact-101", "no-locations-omitted", "other-message", "no-locations-null", "no-locations-empty")
+      .inOrder()
+    assertThat(findings[0].affectedScopes).containsExactly(AffectedScope.Artifact("101"), AffectedScope.Artifact("102")).inOrder()
+    assertThat(findings[1].affectedScopes).isEmpty()
+    assertThat(findings[2].affectedScopes).containsExactly(AffectedScope.Artifact("101"))
+    assertThat(findings[3].affectedScopes).isEmpty()
+    assertThat(findings[4].affectedScopes).isEmpty()
   }
 
   @Test

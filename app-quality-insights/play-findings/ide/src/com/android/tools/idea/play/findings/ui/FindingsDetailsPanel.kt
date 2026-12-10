@@ -19,6 +19,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,10 +35,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,19 +51,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.common.primaryContentBackground
 import com.android.tools.adtui.compose.StudioComposePanel
-import com.android.tools.idea.findings.model.AffectedScope
 import com.android.tools.idea.findings.model.AppFinding
 import com.android.tools.idea.findings.model.DeviceInfo
 import com.android.tools.idea.findings.model.FindingOccurrence
 import com.android.tools.idea.findings.model.VisualEvidence
 import com.android.tools.idea.insights.ui.DETAIL_PANEL_HORIZONTAL_SPACING
 import com.android.tools.idea.insights.ui.StackTraceConsoleView
+import com.android.tools.idea.play.findings.AffectedScopeChip
+import com.android.tools.idea.play.findings.AffectedScopeGroup
+import com.android.tools.idea.play.findings.formatAffectedScopeGroups
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
 import com.intellij.ui.JBColor
@@ -79,6 +89,7 @@ import org.jetbrains.jewel.ui.Orientation
 import org.jetbrains.jewel.ui.component.Divider
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.IconButton
+import org.jetbrains.jewel.ui.component.Link
 import org.jetbrains.jewel.ui.component.OutlinedButton
 import org.jetbrains.jewel.ui.component.TabData
 import org.jetbrains.jewel.ui.component.TabStrip
@@ -94,6 +105,7 @@ private val CONTENT_PADDING = CONTENT_PADDING_DP.dp
 private val SECTION_SPACING = 10.dp
 private val SUB_TAB_SECTION_SPACING = 8.dp
 private val MIN_STACK_TRACE_HEIGHT = 220.dp
+private val SCOPE_PILL_SHAPE = RoundedCornerShape(4.dp)
 
 internal sealed interface FindingDetailSubTab {
   enum class Type(val title: String) {
@@ -257,7 +269,7 @@ private fun FindingSummarySection(
     modifier = modifier,
     verticalArrangement = Arrangement.spacedBy(SECTION_SPACING),
   ) {
-    FindingAffectedScopesRow(affectedScopes = finding.affectedScopes)
+    FindingAffectedScopesRow(finding)
 
     Row(
       modifier = Modifier.fillMaxWidth().testTag("finding_description_row"),
@@ -286,39 +298,85 @@ private fun FindingSummarySection(
   }
 }
 
+/**
+ * Shows the affected releases and/or standalone version codes for [finding] as compact pills in a wrapping row, truncating long lists with
+ * an inline `"Show all (N)"` / `"Show less"` toggle.
+ */
 @Composable
-private fun FindingAffectedScopesRow(affectedScopes: List<AffectedScope>) {
-  val text = formatAffectedScopes(affectedScopes) ?: return
+private fun FindingAffectedScopesRow(finding: AppFinding) {
+  val groups = formatAffectedScopeGroups(finding.affectedScopes)
+  if (groups.isEmpty()) return
 
-  SelectionContainer {
-    Text(
-      text = text,
-      modifier = Modifier.fillMaxWidth().testTag("finding_affected_scopes"),
-    )
+  SelectionContainer(modifier = Modifier.fillMaxWidth().testTag("finding_affected_scopes")) {
+    Column(
+      modifier = Modifier.fillMaxWidth(),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      for (group in groups) {
+        key(group.label) {
+          AffectedScopeGroupRow(finding = finding, group = group)
+        }
+      }
+    }
   }
 }
 
-// TODO(b/517599039): Revisit this wording/formatting to group each release with its associated version code(s) once
-// InAppLocation.Release nests artifacts in the synced API proto.
-@VisibleForTesting
-internal fun formatAffectedScopes(affectedScopes: List<AffectedScope>): String? {
-  val releases =
-    affectedScopes.filterIsInstance<AffectedScope.Release>().map { it.releaseName.trim() }.filter { it.isNotEmpty() }.distinct()
-  val versionCodes =
-    affectedScopes.filterIsInstance<AffectedScope.Artifact>().map { it.versionCode.trim() }.filter { it.isNotEmpty() }.distinct()
-
-  return buildList {
-      if (releases.isNotEmpty()) {
-        val label = if (releases.size == 1) "Affected release" else "Affected releases"
-        add("$label: ${releases.joinToString(", ")}")
-      }
-      if (versionCodes.isNotEmpty()) {
-        val label = if (versionCodes.size == 1) "Affected version code" else "Affected version codes"
-        add("$label: ${versionCodes.joinToString(", ")}")
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AffectedScopeGroupRow(finding: AppFinding, group: AffectedScopeGroup) {
+  var expanded by remember(finding) { mutableStateOf(false) }
+  val visibleItems = if (expanded || !group.isCollapsible) group.items else group.items.take(group.maxCollapsedItems)
+  FlowRow(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    Text(
+      text = group.label,
+      modifier = Modifier.align(Alignment.CenterVertically).testTag("finding_affected_scopes_label"),
+    )
+    for (item in visibleItems) {
+      AffectedScopePill(item = item, modifier = Modifier.align(Alignment.CenterVertically))
+    }
+    if (group.isCollapsible) {
+      DisableSelection {
+        Link(
+          text = if (expanded) "Show less" else group.expandLabel,
+          onClick = { expanded = !expanded },
+          modifier = Modifier.align(Alignment.CenterVertically).testTag("finding_affected_scopes_toggle"),
+        )
       }
     }
-    .takeIf { it.isNotEmpty() }
-    ?.joinToString(" • ")
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AffectedScopePill(item: AffectedScopeChip, modifier: Modifier = Modifier) {
+  val secondaryColor = JewelTheme.globalColors.text.info
+  val labelText = buildAnnotatedString {
+    append(item.primaryText)
+    if (item.secondaryText != null) {
+      withStyle(SpanStyle(color = secondaryColor)) {
+        append(" (${item.secondaryText})")
+      }
+    }
+  }
+  Tooltip(
+    tooltip = { Text(item.tooltip) },
+    modifier = modifier,
+  ) {
+    Text(
+      text = labelText,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier =
+        Modifier.background(JewelTheme.globalColors.panelBackground, SCOPE_PILL_SHAPE)
+          .border(1.dp, JewelTheme.globalColors.borders.normal, SCOPE_PILL_SHAPE)
+          .padding(horizontal = 6.dp, vertical = 2.dp)
+          .testTag("finding_affected_scope_chip"),
+    )
+  }
 }
 
 /** Renders the occurrence selector, device/API metadata, and evidence sub-tabs (`Stack trace`, `Screenshots`) for [finding]. */

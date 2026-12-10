@@ -25,8 +25,9 @@ package com.android.tools.idea.findings.model
  * @property description Detailed description or explanation for the finding.
  * @property affectedScopes Scopes within the app that this finding refers to.
  * @property details What the details panel shows for the finding, read from its typed data. Empty for a finding without such data.
- * @property rawFindingJson The whole [com.google.play.developer.findings.v2main.Finding] as the JSON that the Play Developer API returned,
- *   including what Studio's proto does not know, and without the fields that are deprecated in the API. This is what is passed to Ask AI.
+ * @property rawFindingJson Server JSON for this [com.google.play.developer.findings.v2main.Finding] (preserving fields and types unknown to
+ *   Studio's proto, with deprecated fields removed), passed to Ask AI. For merged findings, `name` is taken from the first entry and
+ *   `inAppLocations` combines all grouped entries.
  */
 data class AppFinding(
   val name: String,

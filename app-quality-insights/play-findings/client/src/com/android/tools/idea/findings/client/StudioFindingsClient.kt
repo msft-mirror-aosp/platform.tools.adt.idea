@@ -47,11 +47,13 @@ import com.android.tools.idea.findings.proto.VitalsDeviceBadBehaviorFindingData
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.insights.LoadingState
 import com.google.gct.login2.fstLoginFeature
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.play.androidpublisher.v3.ComputeFindingsResponse as ProtoComputeFindingsResponse
 import com.google.play.developer.findings.v2main.Finding as ProtoFinding
-import com.google.play.developer.findings.v2main.InAppLocation as ProtoInAppLocation
+import com.google.protobuf.Descriptors
 import com.google.protobuf.InvalidProtocolBufferException
 import com.google.protobuf.Message
 import com.google.protobuf.util.JsonFormat
@@ -66,12 +68,15 @@ import org.jetbrains.annotations.VisibleForTesting
 
 private val LOG = Logger.getInstance(StudioFindingsClient::class.java)
 
-// JSON name of the findings field read from the response as JSON, taken from the proto so that it follows proto changes.
-private val FINDINGS_JSON_NAME =
-  ProtoComputeFindingsResponse.getDescriptor().findFieldByNumber(ProtoComputeFindingsResponse.FINDINGS_FIELD_NUMBER).jsonName
+// JSON names of the proto fields that are read from the response as JSON, taken from the protos so that they follow proto changes.
+private val FINDINGS_JSON_NAME = ProtoComputeFindingsResponse.getDescriptor().jsonName(ProtoComputeFindingsResponse.FINDINGS_FIELD_NUMBER)
+private val FINDING_NAME_JSON_NAME = ProtoFinding.getDescriptor().jsonName(ProtoFinding.NAME_FIELD_NUMBER)
+private val FINDING_LOCATIONS_JSON_NAME = ProtoFinding.getDescriptor().jsonName(ProtoFinding.IN_APP_LOCATIONS_FIELD_NUMBER)
 
 // JSON names of the fields of a finding that are deprecated in the API, taken from the proto so that they follow proto changes.
 private val DEPRECATED_FINDING_JSON_NAMES = ProtoFinding.getDescriptor().fields.filter { it.options.deprecated }.map { it.jsonName }
+
+private fun Descriptors.Descriptor.jsonName(fieldNumber: Int): String = findFieldByNumber(fieldNumber).jsonName
 
 /** Reads JSON into a proto, skipping the fields that Studio's compiled proto does not have. */
 private val JSON_PARSER = JsonFormat.parser().ignoringUnknownFields()
@@ -108,11 +113,12 @@ class StudioFindingsClient(private val playClient: PlayFindingsClient, parentDis
   }
 
   /**
-   * Fetches the findings for the specified application package from the Play Console.
+   * Fetches findings for the specified application package from the Play Console.
    *
    * Each finding is kept in two forms:
-   * - The JSON that the server sent, for Ask AI. It keeps what Studio does not know yet, without the deprecated fields.
-   * - The generated proto ([ProtoFinding]) parsed from that JSON, for what Studio shows.
+   * - The server JSON, used for grouping duplicates across scopes and passed (with deprecated fields stripped) to Ask AI so fields/types
+   *   unknown to Studio's compiled proto are preserved.
+   * - The parsed [ProtoFinding], used to render UI fields and affected scopes.
    */
   override suspend fun fetchFindings(request: FetchFindingsRequest): LoadingState.Done<List<AppFinding>> {
     val filterStr = request.filters.toFilterString()
@@ -120,7 +126,7 @@ class StudioFindingsClient(private val playClient: PlayFindingsClient, parentDis
     return withContext(Dispatchers.IO) {
       try {
         val responseBody = playClient.fetchFindings(request.packageName, filterStr.takeIf { it.isNotEmpty() })
-        val findings = responseBody.toFindingJsons().map(JsonObject::toDomain)
+        val findings = responseBody.toFindingJsons().toDeduplicatedAppFindings()
 
         LoadingState.Ready(findings)
       } catch (e: ResponseException) {
@@ -160,6 +166,54 @@ private fun String.toFindingJsons(): List<JsonObject> {
 @VisibleForTesting
 internal fun JsonObject.withoutDeprecatedFields(deprecatedFieldNames: Collection<String> = DEPRECATED_FINDING_JSON_NAMES): JsonObject =
   if (deprecatedFieldNames.none(::has)) this else deepCopy().apply { deprecatedFieldNames.forEach(::remove) }
+
+/**
+ * Converts finding JSON objects into [AppFinding]s in first-seen order, merging entries whose raw JSON is identical aside from `name` and
+ * `inAppLocations`.
+ *
+ * Comparing raw JSON avoids merging distinct issues that differ only in fields unknown to Studio's proto. Entries without `inAppLocations`
+ * are never merged, since app-level findings without locations can be distinct issues with identical JSON.
+ */
+private fun List<JsonObject>.toDeduplicatedAppFindings(): List<AppFinding> {
+  val groups = mutableListOf<MutableList<JsonObject>>()
+  val groupsByContent = mutableMapOf<JsonObject, MutableList<JsonObject>>()
+  for (finding in this) {
+    if (finding.inAppLocations().isEmpty()) {
+      groups += mutableListOf(finding)
+      continue
+    }
+    val contentKey =
+      finding.deepCopy().apply {
+        remove(FINDING_NAME_JSON_NAME)
+        remove(FINDING_LOCATIONS_JSON_NAME)
+      }
+    val existing = groupsByContent[contentKey]
+    if (existing != null) {
+      existing += finding
+    } else {
+      val newGroup = mutableListOf(finding)
+      groups += newGroup
+      groupsByContent[contentKey] = newGroup
+    }
+  }
+
+  // Keeps the first entry's fields while combining deduplicated affectedScopes (parsed per entry so each release stays paired with its own
+  // artifact version codes) and inAppLocations in rawFindingJson.
+  fun mergeGroup(group: List<JsonObject>): AppFinding {
+    val primary = group.first().toDomain()
+    if (group.size == 1) return primary
+
+    val extraScopes = group.drop(1).flatMap { it.toString().toProtoFinding().toAffectedScopes() }
+    val mergedLocations = JsonArray().apply { group.flatMap { it.inAppLocations() }.distinct().forEach(::add) }
+    val mergedRawJson =
+      group.first().deepCopy().apply { add(FINDING_LOCATIONS_JSON_NAME, mergedLocations) }.withoutDeprecatedFields().toString()
+    return primary.copy(affectedScopes = (primary.affectedScopes + extraScopes).distinct(), rawFindingJson = mergedRawJson)
+  }
+
+  return groups.map(::mergeGroup)
+}
+
+private fun JsonObject.inAppLocations(): List<JsonElement> = (get(FINDING_LOCATIONS_JSON_NAME) as? JsonArray)?.toList().orEmpty()
 
 /**
  * Parses this JSON of a single finding into the generated proto.
@@ -227,7 +281,7 @@ internal fun JsonObject.toDomain(): AppFinding {
     severity = protoFinding.findingSeverity.toDomain(),
     displayName = getFindingDisplayName(protoFinding.findingType, typedData),
     description = getFindingDescription(protoFinding.findingType, typedData) ?: "",
-    affectedScopes = protoFinding.inAppLocationsList.mapNotNull { it.toDomain() },
+    affectedScopes = protoFinding.toAffectedScopes(),
     details = typedData?.toFindingDetails() ?: FindingDetails.EMPTY,
     rawFindingJson = withoutDeprecatedFields().toString(),
   )
@@ -331,13 +385,32 @@ private fun ProtoLargeScreensDeviceInfo.toDomain(): DeviceInfo? =
     )
     .takeIf { it.displayName.isNotBlank() || it.androidVersionDisplayText.isNotBlank() }
 
-private fun ProtoInAppLocation.toDomain(): AffectedScope? =
-  when (locationTypeCase) {
-    // A version code that is not set reads as 0, which is not a version code.
-    ProtoInAppLocation.LocationTypeCase.ARTIFACT -> artifact.versionCode.takeIf { it > 0 }?.let { AffectedScope.Artifact(it.toString()) }
-    ProtoInAppLocation.LocationTypeCase.RELEASE -> AffectedScope.Release(release.displayName)
-    else -> {
-      LOG.warn("Encountered unknown location type: $locationTypeCase")
-      null
-    }
-  }
+/**
+ * Extracts the affected scopes from this finding's `in_app_locations`:
+ * - Release-specific (has a named release and optional artifacts): each release paired with those artifact version codes.
+ * - Artifact-specific (only artifacts, or only unnamed releases): one [AffectedScope.Artifact] per valid version code.
+ * - App-specific (no locations): empty list.
+ *
+ * Location types unknown to Studio's compiled proto are logged and ignored.
+ */
+private fun ProtoFinding.toAffectedScopes(): List<AffectedScope> {
+  inAppLocationsList
+    .filterNot { it.hasArtifact() || it.hasRelease() }
+    .forEach { LOG.warn("Encountered unknown location type: ${it.locationTypeCase}") }
+
+  // A version code that is not set reads as 0, which is not a version code. Sort numerically descending (newest first) for a stable
+  // display order and so identical releases with artifacts in different response orders deduplicate cleanly.
+  val versionCodes =
+    inAppLocationsList
+      .filter { it.hasArtifact() && it.artifact.versionCode > 0 }
+      .map { it.artifact.versionCode }
+      .distinct()
+      .sortedDescending()
+      .map { it.toString() }
+  // A release without a name is left out, so that the version codes are shown on their own instead of with a release that cannot be shown.
+  val releases =
+    inAppLocationsList
+      .filter { it.hasRelease() && it.release.displayName.isNotBlank() }
+      .map { AffectedScope.Release(it.release.displayName, versionCodes) }
+  return releases.ifEmpty { versionCodes.map { AffectedScope.Artifact(it) } }.distinct()
+}

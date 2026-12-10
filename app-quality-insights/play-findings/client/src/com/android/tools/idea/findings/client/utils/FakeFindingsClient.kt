@@ -127,7 +127,8 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
             .setDrmDisplayName("Worst SDK")
             .setDrmVersion("2.0")
             .build(),
-        affectedScopes = listOf(AffectedScope.Artifact("102")),
+        // Affects two releases, as findings merged from two releases do.
+        affectedScopes = listOf(AffectedScope.Release("release-v1.1", listOf("104")), AffectedScope.Release("release-v1.0", listOf("102"))),
       ),
       createFinding(
         name = "applications/$TEST_PACKAGE_NAME/findings/3",
@@ -281,7 +282,14 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
             .setResourceShrinkingIssue(AppOptimizationWeakFindingData.ResourceShrinkingIssue.newBuilder().setNotEnabled(true))
             .setAgpUpgradeRecommended(true)
             .build(),
-        affectedScopes = listOf(AffectedScope.Artifact("101")),
+        // Affects several releases, which the details panel truncates with an inline "Show all" toggle.
+        affectedScopes =
+          listOf(
+            AffectedScope.Release("release-v1.2-beta", listOf("106", "105")),
+            AffectedScope.Release("release-v1.1", listOf("104")),
+            AffectedScope.Release("release-v1.0", listOf("101")),
+            AffectedScope.Release("release-v0.9", listOf("98")),
+          ),
       ),
       createFinding(
         name = "applications/$TEST_PACKAGE_NAME/findings/22",
@@ -354,9 +362,9 @@ private fun createFinding(
       .setFindingType(type)
       .setFindingSeverity(severity.toProto())
       .apply { if (protoData != null) setFindingDataFromTyped(protoData) }
-      .addAllInAppLocations(affectedScopes.map { it.toProto() })
+      .addAllInAppLocations(affectedScopes.flatMap { it.toProto() }.distinct())
       .build()
-  return finding.toFindingJson().toDomain()
+  return finding.toFindingJson().toDomain().copy(affectedScopes = affectedScopes)
 }
 
 /**
@@ -378,10 +386,13 @@ internal fun ProtoFinding.Builder.setFindingDataFromTyped(data: MessageOrBuilder
   return if (struct.fieldsCount > 0) setFindingData(struct) else this
 }
 
-private fun AffectedScope.toProto(): ProtoInAppLocation =
+private fun AffectedScope.toProto(): List<ProtoInAppLocation> =
   when (this) {
-    is AffectedScope.Artifact ->
-      ProtoInAppLocation.newBuilder().setArtifact(ProtoInAppLocation.Artifact.newBuilder().setVersionCode(versionCode.toLong())).build()
+    is AffectedScope.Artifact -> listOf(artifactLocation(versionCode))
     is AffectedScope.Release ->
-      ProtoInAppLocation.newBuilder().setRelease(ProtoInAppLocation.Release.newBuilder().setDisplayName(releaseName)).build()
+      listOf(ProtoInAppLocation.newBuilder().setRelease(ProtoInAppLocation.Release.newBuilder().setDisplayName(releaseName)).build()) +
+        versionCodes.map { artifactLocation(it) }
   }
+
+private fun artifactLocation(versionCode: String): ProtoInAppLocation =
+  ProtoInAppLocation.newBuilder().setArtifact(ProtoInAppLocation.Artifact.newBuilder().setVersionCode(versionCode.toLong())).build()

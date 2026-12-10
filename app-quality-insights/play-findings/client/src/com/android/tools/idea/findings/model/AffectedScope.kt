@@ -28,6 +28,7 @@ sealed interface AffectedScope {
    * Represents a release location.
    *
    * @property releaseName The name of the affected release.
+   * @property versionCodes Version codes of the artifacts in this release that the finding applies to, if any.
    */
-  data class Release(val releaseName: String) : AffectedScope
+  data class Release(val releaseName: String, val versionCodes: List<String> = emptyList()) : AffectedScope
 }

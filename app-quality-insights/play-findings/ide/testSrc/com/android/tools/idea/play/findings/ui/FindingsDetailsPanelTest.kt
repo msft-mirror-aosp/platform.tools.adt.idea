@@ -110,24 +110,55 @@ class FindingsDetailsPanelTest {
     assertThat(panel.header.icon).isEqualTo(sampleFinding.severity.icon)
     composeTestRule.onNodeWithTag("finding_summary_section", useUnmergedTree = true).assertIsDisplayed()
     composeTestRule.onNodeWithTag("finding_occurrences_section", useUnmergedTree = true).assertDoesNotExist()
-    composeTestRule.onNodeWithTag("finding_affected_scopes", useUnmergedTree = true).assertTextEquals("Affected version code: 101")
+    composeTestRule.onNodeWithTag("finding_affected_scopes_label", useUnmergedTree = true).assertTextEquals("Version affected:")
+    composeTestRule.onNodeWithTag("finding_affected_scope_chip", useUnmergedTree = true).assertTextEquals("101")
     composeTestRule.onNodeWithTag("ask_ai_button", useUnmergedTree = true).assertIsDisplayed()
     composeTestRule.onNodeWithText("Ask AI", useUnmergedTree = true).assertIsDisplayed()
     composeTestRule.onNodeWithTag("finding_description", useUnmergedTree = true).assertTextEquals(sampleFinding.description)
   }
 
   @Test
-  fun testFormatAffectedScopes() {
-    assertThat(formatAffectedScopes(emptyList())).isNull()
-    assertThat(formatAffectedScopes(listOf(AffectedScope.Release("   "), AffectedScope.Artifact("   ")))).isNull()
-    assertThat(formatAffectedScopes(listOf(AffectedScope.Release(" 1.0.0 ")))).isEqualTo("Affected release: 1.0.0")
-    assertThat(formatAffectedScopes(listOf(AffectedScope.Release("1.0.0"), AffectedScope.Release("1.1.0"))))
-      .isEqualTo("Affected releases: 1.0.0, 1.1.0")
-    assertThat(formatAffectedScopes(listOf(AffectedScope.Artifact(" 101 ")))).isEqualTo("Affected version code: 101")
-    assertThat(formatAffectedScopes(listOf(AffectedScope.Artifact("101"), AffectedScope.Artifact("102"), AffectedScope.Artifact("101"))))
-      .isEqualTo("Affected version codes: 101, 102")
-    assertThat(formatAffectedScopes(listOf(AffectedScope.Artifact("101"), AffectedScope.Release("1.2.0"), AffectedScope.Artifact("102"))))
-      .isEqualTo("Affected release: 1.2.0 • Affected version codes: 101, 102")
+  fun testManyAffectedScopesShowInlinePreviewAndExpand() {
+    val panel = FindingsDetailsPanel(parentDisposable = disposableRule.disposable, project = projectRule.project)
+    composeTestRule.setContent { Box(Modifier.size(600.dp, 250.dp)) { panel.FindingsDetailsContent() } }
+
+    val fourReleases = (4 downTo 1).map { AffectedScope.Release("1.$it", listOf("10$it")) }
+    panel.updateFinding(sampleFinding.copy(affectedScopes = fourReleases))
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("finding_affected_scopes_label", useUnmergedTree = true).assertTextEquals("Releases affected:")
+    val collapsedChips = composeTestRule.onAllNodesWithTag("finding_affected_scope_chip", useUnmergedTree = true)
+    collapsedChips.assertCountEquals(3)
+    collapsedChips[0].assertTextEquals("1.4 (104)")
+    collapsedChips[1].assertTextEquals("1.3 (103)")
+    collapsedChips[2].assertTextEquals("1.2 (102)")
+    composeTestRule.onNodeWithTag("finding_affected_scopes_toggle").assertTextEquals("Show all (4)")
+
+    composeTestRule.onNodeWithTag("finding_affected_scopes_toggle").performClick()
+    composeTestRule.waitForIdle()
+
+    val expandedChips = composeTestRule.onAllNodesWithTag("finding_affected_scope_chip", useUnmergedTree = true)
+    expandedChips.assertCountEquals(4)
+    expandedChips[0].assertTextEquals("1.4 (104)")
+    expandedChips[1].assertTextEquals("1.3 (103)")
+    expandedChips[2].assertTextEquals("1.2 (102)")
+    expandedChips[3].assertTextEquals("1.1 (101)")
+    composeTestRule.onNodeWithTag("finding_affected_scopes_toggle").assertTextEquals("Show less")
+
+    composeTestRule.onNodeWithTag("finding_affected_scopes_toggle").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onAllNodesWithTag("finding_affected_scope_chip", useUnmergedTree = true).assertCountEquals(3)
+    composeTestRule.onNodeWithTag("finding_affected_scopes_toggle").assertTextEquals("Show all (4)")
+
+    // Expand again, then switch to another finding that affects the same releases; it starts collapsed.
+    composeTestRule.onNodeWithTag("finding_affected_scopes_toggle").performClick()
+    composeTestRule.waitForIdle()
+    panel.updateFinding(sampleFinding.copy(name = "finding-other", affectedScopes = fourReleases))
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onAllNodesWithTag("finding_affected_scope_chip", useUnmergedTree = true).assertCountEquals(3)
+    composeTestRule.onNodeWithTag("finding_affected_scopes_toggle").assertTextEquals("Show all (4)")
   }
 
   @Test
@@ -139,11 +170,11 @@ class FindingsDetailsPanelTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("finding_affected_scopes", useUnmergedTree = true).assertDoesNotExist()
 
-    panel.updateFinding(sampleFinding.copy(affectedScopes = listOf(AffectedScope.Release("1.2.0"), AffectedScope.Artifact("101"))))
+    panel.updateFinding(sampleFinding.copy(affectedScopes = listOf(AffectedScope.Release("1.2.0", listOf("101")))))
     composeTestRule.waitForIdle()
-    composeTestRule
-      .onNodeWithTag("finding_affected_scopes", useUnmergedTree = true)
-      .assertTextEquals("Affected release: 1.2.0 • Affected version code: 101")
+    composeTestRule.onNodeWithTag("finding_affected_scopes_label", useUnmergedTree = true).assertTextEquals("Release affected:")
+    composeTestRule.onNodeWithTag("finding_affected_scope_chip", useUnmergedTree = true).assertTextEquals("1.2.0 (101)")
+    composeTestRule.onNodeWithTag("finding_affected_scopes_toggle").assertDoesNotExist()
 
     val scopesBounds = composeTestRule.onNodeWithTag("finding_affected_scopes", useUnmergedTree = true).getUnclippedBoundsInRoot()
     val descriptionBounds = composeTestRule.onNodeWithTag("finding_description", useUnmergedTree = true).getUnclippedBoundsInRoot()
