@@ -25,8 +25,8 @@ package com.android.tools.idea.findings.model
  * @property description Detailed description or explanation for the finding.
  * @property affectedScopes Scopes within the app that this finding refers to.
  * @property details What the details panel shows for the finding, read from its typed data. Empty for a finding without such data.
- * @property jsonPayload Serialized JSON representation of the parsed [com.google.play.developer.findings.v2main.Finding] proto for AI
- *   context.
+ * @property rawFindingJson The whole [com.google.play.developer.findings.v2main.Finding] as the JSON that the Play Developer API returned,
+ *   including what Studio's proto does not know, and without the fields that are deprecated in the API. This is what is passed to Ask AI.
  */
 data class AppFinding(
   val name: String,
@@ -36,5 +36,5 @@ data class AppFinding(
   val description: String = "",
   val affectedScopes: List<AffectedScope> = emptyList(),
   val details: FindingDetails = FindingDetails.EMPTY,
-  val jsonPayload: String = "",
+  val rawFindingJson: String = "",
 )

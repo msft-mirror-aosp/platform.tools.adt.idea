@@ -20,7 +20,8 @@ Studio parses it back into that message, in `toTypedFindingData()` in
 `StudioFindingsClient.kt`.
 
 `Finding.deprecated_finding_data` is the typed field that `finding_data`
-replaces. Android Studio does not read it.
+replaces. Android Studio does not read it, and leaves it out of the JSON that
+it passes to Ask AI.
 
 ## How to port `.proto` files from google3
 1. Build the proto targets in `google3`:

@@ -24,6 +24,8 @@ import com.android.tools.idea.findings.model.FindingSeverity
 import com.android.tools.idea.insights.LoadingState
 import com.android.tools.idea.insights.Selection
 import com.android.tools.idea.insights.model.connection.Connection
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.google.play.developer.findings.v2main.AppOptimizationBadBehaviorFindingData
 import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData
 import com.google.play.developer.findings.v2main.DrmAppCompatFindingData
@@ -398,15 +400,24 @@ private fun createFinding(
   severity: FindingSeverity,
   protoData: ProtoFindingData? = null,
   affectedScopes: List<AffectedScope> = emptyList(),
-): AppFinding =
-  ProtoFinding.newBuilder()
-    .setName(name)
-    .setFindingType(type)
-    .setFindingSeverity(severity.toProto())
-    .apply { if (protoData != null) setFindingDataFromTyped(protoData) }
-    .addAllInAppLocations(affectedScopes.map { it.toProto() })
-    .build()
-    .toDomain()
+): AppFinding {
+  val finding =
+    ProtoFinding.newBuilder()
+      .setName(name)
+      .setFindingType(type)
+      .setFindingSeverity(severity.toProto())
+      .apply { if (protoData != null) setFindingDataFromTyped(protoData) }
+      .addAllInAppLocations(affectedScopes.map { it.toProto() })
+      .build()
+  return finding.toFindingJson().toDomain()
+}
+
+/**
+ * Returns this finding as the JSON object that the Play Developer API would send for it.
+ *
+ * This is for fake findings and tests, which describe a finding with the generated proto. The client converts findings from their JSON.
+ */
+internal fun ProtoFinding.toFindingJson(): JsonObject = JsonParser.parseString(JsonFormat.printer().print(this)).asJsonObject
 
 /**
  * Sets `finding_data` from the typed [data], the way the Play Developer API does: to a struct that holds the JSON of the message for the

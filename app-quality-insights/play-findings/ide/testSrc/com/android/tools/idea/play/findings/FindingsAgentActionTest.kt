@@ -131,7 +131,7 @@ class FindingsAgentActionTest {
     assetLoader.load("https://play.google.com/artifacts/1")
     networkFetchUrls.clear()
 
-    val jsonPayload =
+    val rawFindingJson =
       """{"learnMoreUrl":"https://developer.android.com/large-screens","reviewMessage":"See https://play.google.com/docs","steps":[{"screenshot":"https://play.google.com/artifacts/1","hierarchy":"https://play.google.com/artifacts/1.xml"},{"screenshot":"https://play.google.com/artifacts/broken.png","hierarchy":"https://play.google.com/artifacts/2.xml"},{"screenshot":"https://play.google.com/artifacts/3.png"}]}"""
     val finding =
       AppFinding(
@@ -139,7 +139,7 @@ class FindingsAgentActionTest {
         category = FindingCategory.USER_EXPERIENCE,
         severity = FindingSeverity.WARNING,
         displayName = "App does not use entire screen",
-        jsonPayload = jsonPayload,
+        rawFindingJson = rawFindingJson,
         details =
           FindingDetails(
             occurrences =
@@ -203,7 +203,7 @@ class FindingsAgentActionTest {
       }
     }
 
-    val jsonPayload =
+    val rawFindingJson =
       """{"note":"See https://example.com/1 in docs","first":"https://example.com/1","prefixOverlap":"https://example.com/10","duplicate":"https://example.com/1","blank":"https://example.com/blank.xml","video":"https://example.com/recording.mp4"}"""
     val finding =
       AppFinding(
@@ -211,7 +211,7 @@ class FindingsAgentActionTest {
         category = FindingCategory.USER_EXPERIENCE,
         severity = FindingSeverity.WARNING,
         displayName = "Layout issue",
-        jsonPayload = jsonPayload,
+        rawFindingJson = rawFindingJson,
         details =
           FindingDetails(
             occurrences =
@@ -257,14 +257,14 @@ class FindingsAgentActionTest {
       LoadedAsset("<node url=\"$url\"/>".toByteArray(), "text/xml")
     }
 
-    val jsonPayload = """{"captures":[{"xml":"$url1"},{"xml":"$url2"},{"xml":"$url3"}]}"""
+    val rawFindingJson = """{"captures":[{"xml":"$url1"},{"xml":"$url2"},{"xml":"$url3"}]}"""
     val finding =
       AppFinding(
         name = "findings/parallel_test",
         category = FindingCategory.USER_EXPERIENCE,
         severity = FindingSeverity.WARNING,
         displayName = "Layout issue",
-        jsonPayload = jsonPayload,
+        rawFindingJson = rawFindingJson,
         details =
           FindingDetails(
             occurrences =
@@ -318,7 +318,7 @@ class FindingsAgentActionTest {
         category = FindingCategory.USER_EXPERIENCE,
         severity = FindingSeverity.WARNING,
         displayName = "Layout issue",
-        jsonPayload = """{"captures":[${captures.joinToString(",") { "{\"png\":\"${it.url}\",\"xml\":\"${it.uiHierarchyUrl}\"}" }}]}""",
+        rawFindingJson = """{"captures":[${captures.joinToString(",") { "{\"png\":\"${it.url}\",\"xml\":\"${it.uiHierarchyUrl}\"}" }}]}""",
         details = FindingDetails(occurrences = occurrences),
       )
 
@@ -351,7 +351,7 @@ class FindingsAgentActionTest {
         category = FindingCategory.USER_EXPERIENCE,
         severity = FindingSeverity.WARNING,
         displayName = "Layout issue",
-        jsonPayload =
+        rawFindingJson =
           """{"a":"https://example.com/octet.xml","b":"https://example.com/untyped.xml","c":"https://example.com/error-page.png"}""",
         details =
           FindingDetails(
@@ -420,7 +420,7 @@ class FindingsAgentActionTest {
       disposableRule.disposable,
     )
 
-    val jsonPayload =
+    val rawFindingJson =
       """{"steps":[{"screenshot":"$screenshot1Url","hierarchy":"$hierarchy1Url"},{"screenshot":"$brokenScreenshotUrl","hierarchy":"$hierarchy2Url"},{"screenshot":"$screenshot2Url"}]}"""
     val finding =
       AppFinding(
@@ -428,7 +428,7 @@ class FindingsAgentActionTest {
         category = FindingCategory.USER_EXPERIENCE,
         severity = FindingSeverity.WARNING,
         displayName = "App does not use entire screen",
-        jsonPayload = jsonPayload,
+        rawFindingJson = rawFindingJson,
         details =
           FindingDetails(
             occurrences =
