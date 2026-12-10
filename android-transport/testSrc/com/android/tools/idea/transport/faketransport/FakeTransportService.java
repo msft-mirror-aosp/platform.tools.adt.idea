@@ -577,4 +577,11 @@ public class FakeTransportService extends TransportServiceGrpc.TransportServiceI
   public Transport.UnsetTaskDbRequest getLastUnsetTaskDbRequest() {
     return myLastUnsetTaskDbRequest;
   }
+
+  @Override
+  public void addTaskDbMetadata(Transport.AddTaskDbMetadataRequest request,
+                                StreamObserver<Transport.AddTaskDbMetadataResponse> responseObserver) {
+    responseObserver.onNext(Transport.AddTaskDbMetadataResponse.getDefaultInstance());
+    responseObserver.onCompleted();
+  }
 }
