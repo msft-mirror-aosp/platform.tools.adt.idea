@@ -1568,7 +1568,7 @@ fun modelCacheV2Impl(
             assetContext,
           )
         },
-      buildType = basicVariant.buildType?.deduplicate() ?: "",
+      buildType = basicVariant.buildType?.deduplicate(),
       productFlavors = basicVariant.productFlavors.deduplicateStrings().toList(),
       minSdkVersion = apiVersionFrom(variant.mainArtifact.minSdkVersion),
       targetSdkVersion = variant.mainArtifact.targetSdkVersionOverride?.let { it: ApiVersion -> apiVersionFrom(it) },

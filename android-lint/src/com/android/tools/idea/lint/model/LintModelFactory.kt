@@ -122,7 +122,7 @@ class LintModelFactory : LintModelModuleLoader {
           bootClassPath = project.bootClasspath.map { File(it) },
           javaSourceLevel = project.javaCompileOptions?.sourceCompatibility,
           compileTarget = project.compileTarget,
-          neverShrinking = isNeverShrinking(project),
+          neverShrinking = isNeverShrinking(project, variants),
           highlightGradualR8Api = project.agpFlags.highlightGradualR8Api,
           variants = variantList,
         )
@@ -277,9 +277,9 @@ class LintModelFactory : LintModelModuleLoader {
     )
   }
 
-  private fun getBuildType(multiVariantData: IdeMultiVariantData, variant: IdeVariant): IdeBuildType {
-    val buildTypeName = variant.buildType
-    return multiVariantData.buildTypes.first { it.buildType.name == buildTypeName }.buildType
+  private fun getBuildType(multiVariantData: IdeMultiVariantData, variant: IdeVariant): IdeBuildType? {
+    val buildTypeName = variant.buildType ?: return null
+    return multiVariantData.buildTypes.firstOrNull { it.buildType.name == buildTypeName }?.buildType
   }
 
   private fun getVariant(
@@ -310,8 +310,8 @@ class LintModelFactory : LintModelModuleLoader {
       sourceProviders = computeSourceProviders(project, variant),
       testSourceProviders = computeTestSourceProviders(project, variant),
       testFixturesSourceProviders = computeTestFixturesSourceProviders(project, variant),
-      debuggable = buildType.isDebuggable,
-      shrinkable = buildType.isMinifyEnabled,
+      debuggable = buildType?.isDebuggable ?: (project.projectType == IdeAndroidProjectType.PROJECT_TYPE_KOTLIN_MULTIPLATFORM),
+      shrinkable = buildType?.isMinifyEnabled ?: (variant.mainArtifact.codeShrinker != null),
       buildFeatures = getBuildFeatures(project, module.agpVersion),
       libraryResolver = libraryResolver,
       partialResultsDir = null,
@@ -462,7 +462,10 @@ class LintModelFactory : LintModelModuleLoader {
         providers.add(
           getSourceProvider(
             it,
-            debugOnly = project.multiVariantData!!.buildTypes.first { it.buildType.name == variant.buildType }.buildType.isDebuggable,
+            debugOnly =
+              variant.buildType?.let { buildTypeName ->
+                project.multiVariantData?.buildTypes?.firstOrNull { it.buildType.name == buildTypeName }?.buildType?.isDebuggable
+              } == true,
           )
         )
       }
@@ -526,8 +529,12 @@ class LintModelFactory : LintModelModuleLoader {
     }
   }
 
-  private fun isNeverShrinking(project: IdeAndroidProject): Boolean {
-    return project.multiVariantData!!.buildTypes.none { it.buildType.isMinifyEnabled }
+  private fun isNeverShrinking(project: IdeAndroidProject, variants: Collection<IdeVariant>): Boolean {
+    val buildTypes = project.multiVariantData?.buildTypes.orEmpty()
+    if (buildTypes.isNotEmpty()) {
+      return buildTypes.none { it.buildType.isMinifyEnabled }
+    }
+    return variants.none { it.mainArtifact.codeShrinker != null }
   }
 
   private fun useSupportLibraryVectorDrawables(variant: IdeVariant): Boolean {
@@ -644,7 +651,7 @@ class LintModelFactory : LintModelModuleLoader {
       get() = project.agpFlags.highlightGradualR8Api
 
     override fun neverShrinking(): Boolean {
-      return isNeverShrinking(project)
+      return isNeverShrinking(project, projectVariants)
     }
 
     // Lazy properties
@@ -721,10 +728,10 @@ class LintModelFactory : LintModelModuleLoader {
       get() = variant.resourceConfigurations
 
     override val debuggable: Boolean
-      get() = buildType.isDebuggable
+      get() = buildType?.isDebuggable ?: (project.projectType == IdeAndroidProjectType.PROJECT_TYPE_KOTLIN_MULTIPLATFORM)
 
     override val shrinkable: Boolean
-      get() = buildType.isMinifyEnabled
+      get() = buildType?.isMinifyEnabled ?: (variant.mainArtifact.codeShrinker != null)
 
     // Lazy properties
 

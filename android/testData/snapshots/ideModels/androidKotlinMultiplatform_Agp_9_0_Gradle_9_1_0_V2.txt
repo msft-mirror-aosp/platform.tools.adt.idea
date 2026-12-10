@@ -1818,7 +1818,6 @@ MODULE                        : Kotlin_Multiplatform.kmpFirstLib
         BuiltInKotlinDefaultEnabled   : true
     - basicVariant:               : androidMain
         testApplicationId             : com.example.kmpfirstlib.test
-        buildType                     :
     BootClassPath                 : <ANDROID_SDK>/platforms/android-36/android.jar
     DefaultConfig
         ProductFlavor
@@ -1852,17 +1851,6 @@ MODULE                        : Kotlin_Multiplatform.kmpFirstLib
                     ResourcesDirectories          : <ROOT>/kmpFirstLib/src/androidDeviceTest/resources [-]
                     ResDirectories                : <ROOT>/kmpFirstLib/src/androidDeviceTest/res [-]
                     AssetsDirectories             : <ROOT>/kmpFirstLib/src/androidDeviceTest/assets [-]
-    BuildTypes
-        BuildType
-            Name                          :
-            IsDebuggable                  : true
-            IsJniDebuggable               : false
-            IsPseudoLocalesEnabled        : false
-            IsRenderscriptDebuggable      : false
-            RenderscriptOptimLevel        : -1
-            IsMinifyEnabled               : false
-            IsZipAlignEnabled             : false
-        SourceProvider
     SigningConfigs
         SigningConfig
             Name                          : debug
@@ -1878,7 +1866,6 @@ MODULE                        : Kotlin_Multiplatform.kmpFirstLib
     IdeVariants
         IdeVariant
             Name                          : androidMain
-            BuildType                     :
             DisplayName                   : androidMain
             InstantAppCompatible          : false
             MinSdkVersion
@@ -2593,7 +2580,6 @@ MODULE                        : Kotlin_Multiplatform.kmpSecondLib
         GenerateManifestClass         : false
         BuiltInKotlinDefaultEnabled   : true
     - basicVariant:               : androidMain
-        buildType                     :
     BootClassPath                 : <ANDROID_SDK>/platforms/android-36/android.jar
     DefaultConfig
         ProductFlavor
@@ -2606,17 +2592,6 @@ MODULE                        : Kotlin_Multiplatform.kmpSecondLib
             ResDirectories                : <ROOT>/kmpSecondLib/src/androidMain/res [-]
             AssetsDirectories             : <ROOT>/kmpSecondLib/src/androidMain/assets [-]
         ExtraSourceProviders
-    BuildTypes
-        BuildType
-            Name                          :
-            IsDebuggable                  : true
-            IsJniDebuggable               : false
-            IsPseudoLocalesEnabled        : false
-            IsRenderscriptDebuggable      : false
-            RenderscriptOptimLevel        : -1
-            IsMinifyEnabled               : false
-            IsZipAlignEnabled             : false
-        SourceProvider
     SigningConfigs
     VariantBuildInformation
         VariantBuildInformation
@@ -2626,7 +2601,6 @@ MODULE                        : Kotlin_Multiplatform.kmpSecondLib
     IdeVariants
         IdeVariant
             Name                          : androidMain
-            BuildType                     :
             DisplayName                   : androidMain
             InstantAppCompatible          : false
             MinSdkVersion
@@ -2995,7 +2969,6 @@ MODULE                        : build-logic.lib-foo
         BuiltInKotlinDefaultEnabled   : true
     - basicVariant:               : androidMain
         testApplicationId             : com.buildlogic.lib.foo.test
-        buildType                     :
     BootClassPath                 : <ANDROID_SDK>/platforms/android-36/android.jar
     DefaultConfig
         ProductFlavor
@@ -3026,17 +2999,6 @@ MODULE                        : build-logic.lib-foo
                     ResourcesDirectories          : <ROOT>/build-logic/lib-foo/src/androidDeviceTest/resources [-]
                     ResDirectories                : <ROOT>/build-logic/lib-foo/src/androidDeviceTest/res [-]
                     AssetsDirectories             : <ROOT>/build-logic/lib-foo/src/androidDeviceTest/assets [-]
-    BuildTypes
-        BuildType
-            Name                          :
-            IsDebuggable                  : true
-            IsJniDebuggable               : false
-            IsPseudoLocalesEnabled        : false
-            IsRenderscriptDebuggable      : false
-            RenderscriptOptimLevel        : -1
-            IsMinifyEnabled               : false
-            IsZipAlignEnabled             : false
-        SourceProvider
     SigningConfigs
         SigningConfig
             Name                          : debug
@@ -3052,7 +3014,6 @@ MODULE                        : build-logic.lib-foo
     IdeVariants
         IdeVariant
             Name                          : androidMain
-            BuildType                     :
             DisplayName                   : androidMain
             InstantAppCompatible          : false
             MinSdkVersion

@@ -564,8 +564,12 @@ public final class GradleApkProvider implements ApkProvider {
 
     final String message =
       AndroidBundle.message("run.error.apk.not.signed", gradleAndroidModel.getSelectedVariant().getDisplayName());
+    String buildType = gradleAndroidModel.getSelectedVariant().getBuildType();
+    if (buildType == null) {
+      return ValidationError.fatal(message);
+    }
     UnsignedApkQuickFix quickfix = UnsignedApkQuickFix.create(module,
-                                                              gradleAndroidModel.getSelectedVariant().getBuildType(),
+                                                              buildType,
                                                               quickFixCallback);
     return ValidationError.fatal(message, quickfix);
   }

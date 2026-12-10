@@ -100,7 +100,7 @@ class PsAndroidArtifact(override val parent: PsVariant, val resolvedName: IdeArt
   val possibleConfigurationNames: List<String>
     get() {
       val variant = parent
-      val buildTypeName = variant.buildType.name
+      val buildTypeName = variant.buildType?.name
       val productFlavorNames = variant.productFlavorNames
       return getPossibleConfigurationNames(resolvedName, buildTypeName, productFlavorNames)
     }
@@ -124,7 +124,7 @@ class PsAndroidArtifact(override val parent: PsVariant, val resolvedName: IdeArt
 @NonNls private const val IMPLEMENTATION_SUFFIX = "Implementation"
 
 @VisibleForTesting
-fun getPossibleConfigurationNames(resolvedName: IdeArtifactName, buildTypeName: String, productFlavorNames: List<String>): List<String> {
+fun getPossibleConfigurationNames(resolvedName: IdeArtifactName, buildTypeName: String?, productFlavorNames: List<String>): List<String> {
   val configurationNames = mutableListOf<String>()
   when (resolvedName) {
     WellKnownIdeArtifactName.MAIN -> {
@@ -154,19 +154,21 @@ fun getPossibleConfigurationNames(resolvedName: IdeArtifactName, buildTypeName: 
     is IdeTestSuiteArtifactName -> {}
   }
 
-  when (resolvedName) {
-    WellKnownIdeArtifactName.MAIN -> {
-      configurationNames.add(buildTypeName + COMPILE_SUFFIX)
-      configurationNames.add(buildTypeName + API_SUFFIX)
-      configurationNames.add(buildTypeName + IMPLEMENTATION_SUFFIX)
-    }
-    WellKnownIdeArtifactName.UNIT_TEST -> {
-      configurationNames.add("test" + capitalize(buildTypeName) + COMPILE_SUFFIX)
-      configurationNames.add("test" + capitalize(buildTypeName) + API_SUFFIX)
-      configurationNames.add("test" + capitalize(buildTypeName) + IMPLEMENTATION_SUFFIX)
-    }
+  if (buildTypeName != null) {
+    when (resolvedName) {
+      WellKnownIdeArtifactName.MAIN -> {
+        configurationNames.add(buildTypeName + COMPILE_SUFFIX)
+        configurationNames.add(buildTypeName + API_SUFFIX)
+        configurationNames.add(buildTypeName + IMPLEMENTATION_SUFFIX)
+      }
+      WellKnownIdeArtifactName.UNIT_TEST -> {
+        configurationNames.add("test" + capitalize(buildTypeName) + COMPILE_SUFFIX)
+        configurationNames.add("test" + capitalize(buildTypeName) + API_SUFFIX)
+        configurationNames.add("test" + capitalize(buildTypeName) + IMPLEMENTATION_SUFFIX)
+      }
 
-    else -> {}
+      else -> {}
+    }
   }
 
   productFlavorNames.forEach { productFlavorName ->

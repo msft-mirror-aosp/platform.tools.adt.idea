@@ -2365,17 +2365,6 @@ MODULE                        : Kotlin_Multiplatform.kmpFirstLib
                     ResourcesDirectories          : <ROOT>/kmpFirstLib/src/androidInstrumentedTest/resources [-]
                     ResDirectories                : <ROOT>/kmpFirstLib/src/androidInstrumentedTest/res [-]
                     AssetsDirectories             : <ROOT>/kmpFirstLib/src/androidInstrumentedTest/assets [-]
-    BuildTypes
-        BuildType
-            Name                          :
-            IsDebuggable                  : true
-            IsJniDebuggable               : false
-            IsPseudoLocalesEnabled        : false
-            IsRenderscriptDebuggable      : false
-            RenderscriptOptimLevel        : -1
-            IsMinifyEnabled               : false
-            IsZipAlignEnabled             : false
-        SourceProvider
     SigningConfigs
         SigningConfig
             Name                          : debug
@@ -2391,7 +2380,6 @@ MODULE                        : Kotlin_Multiplatform.kmpFirstLib
     IdeVariants
         IdeVariant
             Name                          : androidMain
-            BuildType                     :
             DisplayName                   : androidMain
             InstantAppCompatible          : false
             MinSdkVersion
@@ -3076,17 +3064,6 @@ MODULE                        : Kotlin_Multiplatform.kmpSecondLib
             ResDirectories                : <ROOT>/kmpSecondLib/src/androidMain/res [-]
             AssetsDirectories             : <ROOT>/kmpSecondLib/src/androidMain/assets [-]
         ExtraSourceProviders
-    BuildTypes
-        BuildType
-            Name                          :
-            IsDebuggable                  : true
-            IsJniDebuggable               : false
-            IsPseudoLocalesEnabled        : false
-            IsRenderscriptDebuggable      : false
-            RenderscriptOptimLevel        : -1
-            IsMinifyEnabled               : false
-            IsZipAlignEnabled             : false
-        SourceProvider
     SigningConfigs
     VariantBuildInformation
         VariantBuildInformation
@@ -3096,7 +3073,6 @@ MODULE                        : Kotlin_Multiplatform.kmpSecondLib
     IdeVariants
         IdeVariant
             Name                          : androidMain
-            BuildType                     :
             DisplayName                   : androidMain
             InstantAppCompatible          : false
             MinSdkVersion

@@ -117,7 +117,15 @@ data class GradleAndroidModelImpl(val data: GradleAndroidModelData) : GradleAndr
   override val filteredDebuggableVariants: Set<String>
     get() =
       androidProject.basicVariants
-        .mapNotNull { if (myBuildTypesByName[it.buildType]?.buildType?.isDebuggable == true && !it.hideInStudio) it.name else null }
+        .mapNotNull {
+          val isDebuggable =
+            if (androidProject.projectType == IdeAndroidProjectType.PROJECT_TYPE_KOTLIN_MULTIPLATFORM) {
+              true
+            } else {
+              it.buildType?.let { buildType -> myBuildTypesByName[buildType]?.buildType?.isDebuggable } == true
+            }
+          if (isDebuggable && !it.hideInStudio) it.name else null
+        }
         .toSet()
 
   override fun findBasicVariantByName(variantName: String): IdeBasicVariant? = myCachedBasicVariantsByName[variantName]
@@ -209,7 +217,12 @@ data class GradleAndroidModelImpl(val data: GradleAndroidModelData) : GradleAndr
 
   override val isDebuggable: Boolean
     get() {
-      val buildTypeContainer = myBuildTypesByName[selectedVariant.buildType] ?: error("Build type ${selectedVariant.buildType} not found")
+      if (androidProject.projectType == IdeAndroidProjectType.PROJECT_TYPE_KOTLIN_MULTIPLATFORM) {
+        // For KMP, there is no build type; hardcode debuggable to true as at least the test components need to be debuggable.
+        return true
+      }
+      val buildType = selectedVariant.buildType ?: return false
+      val buildTypeContainer = myBuildTypesByName[buildType] ?: error("Build type $buildType not found")
       return buildTypeContainer.buildType.isDebuggable
     }
 

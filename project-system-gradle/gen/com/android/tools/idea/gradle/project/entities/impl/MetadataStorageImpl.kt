@@ -2431,7 +2431,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                     isKey = false,
                                                                     isOpen = false,
                                                                     name = "buildType",
-                                                                    valueType = primitiveTypeStringNotNullable,
+                                                                    valueType = primitiveTypeStringNullable,
                                                                     withDefault = false,
                                                                   ),
                                                                   OwnPropertyMetadata(
@@ -4980,7 +4980,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                                                     isKey = false,
                                                                     isOpen = false,
                                                                     name = "buildType",
-                                                                    valueType = primitiveTypeStringNotNullable,
+                                                                    valueType = primitiveTypeStringNullable,
                                                                     withDefault = false,
                                                                   ),
                                                                   OwnPropertyMetadata(
@@ -8202,7 +8202,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                             isKey = false,
                             isOpen = false,
                             name = "buildType",
-                            valueType = primitiveTypeStringNotNullable,
+                            valueType = primitiveTypeStringNullable,
                             withDefault = false,
                           ),
                           OwnPropertyMetadata(
@@ -8256,7 +8256,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                           isKey = false,
                                           isOpen = false,
                                           name = "buildType",
-                                          valueType = primitiveTypeStringNotNullable,
+                                          valueType = primitiveTypeStringNullable,
                                           withDefault = false,
                                         ),
                                         OwnPropertyMetadata(
@@ -15423,10 +15423,10 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
   }
 
   override fun initializeMetadataHash() {
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntity", metadataHash = -1637656175)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntity", metadataHash = -994653639)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntityId", metadataHash = -1768909912)
     addMetadataHash(typeFqn = "com.intellij.platform.workspace.jps.entities.ModuleId", metadataHash = 369441961)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl", metadataHash = -1510626482)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl", metadataHash = -681838806)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeSourceProvider", metadataHash = 613017877)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.FileImpl", metadataHash = -1013892919)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeCustomSourceDirectoryImpl", metadataHash = 236716780)
@@ -15436,11 +15436,11 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
     addMetadataHash(typeFqn = "com.android.tools.idea.projectsystem.CommonTestType\$DeviceTest", metadataHash = -760449735)
     addMetadataHash(typeFqn = "com.android.tools.idea.projectsystem.TestComponentType\$HostTest", metadataHash = -1391885428)
     addMetadataHash(typeFqn = "com.android.tools.idea.projectsystem.CommonTestType\$HostTest", metadataHash = -2078241399)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl", metadataHash = 640876531)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl", metadataHash = -99288305)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidGradlePluginProjectFlagsImpl", metadataHash = 730983063)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeBasicVariantImpl", metadataHash = -1818980688)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantCoreSerializable", metadataHash = -2022764412)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl", metadataHash = -798270474)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantCoreSerializable", metadataHash = -423914528)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl", metadataHash = -1196727533)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidArtifactCoreImpl", metadataHash = -739440419)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeBuildTasksAndOutputInformationImpl", metadataHash = -778716903)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeBytecodeTransformationImpl", metadataHash = 1457664590)
@@ -15467,7 +15467,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeTestSuiteHostArtifactCoreImpl", metadataHash = 601139488)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeTestSuiteTargetImpl", metadataHash = 1809794033)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeTestedTargetVariantImpl", metadataHash = 938026306)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.ThrowingIdeVariantCore", metadataHash = 257207771)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.ThrowingIdeVariantCore", metadataHash = -1484788336)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeSourceProviderContainerImpl", metadataHash = -390662363)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeExtraSourceProviderImpl", metadataHash = 1826023699)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeDependenciesInfoImpl", metadataHash = -101441489)
@@ -15501,7 +15501,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
     addMetadataHash(typeFqn = "com.android.sdklib.devices.Abi", metadataHash = 1474563559)
     addMetadataHash(typeFqn = "com.android.tools.idea.model.TestExecutionOption", metadataHash = -650853306)
     addMetadataHash(typeFqn = "com.android.tools.idea.model.TestOptions", metadataHash = 1033509383)
-    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantImpl", metadataHash = 1218035651)
+    addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeVariantImpl", metadataHash = -788955017)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.impl.IdeAndroidArtifactImpl", metadataHash = 11344619)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeDependencies", metadataHash = -1816906722)
     addMetadataHash(typeFqn = "com.android.tools.idea.gradle.model.IdeLibrary", metadataHash = 1847052760)

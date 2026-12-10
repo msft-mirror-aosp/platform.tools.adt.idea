@@ -159,7 +159,7 @@ data object ThrowingIdeVariantCore : IdeVariantCoreSerializable {
       error("Should not be called")
     }
 
-  override val buildType: String
+  override val buildType: String?
     get() {
       error("Should not be called")
     }
@@ -194,7 +194,7 @@ data class IdeVariantCoreImpl(
   override val hostTestArtifacts: List<IdeJavaArtifactCoreImpl>,
   override val deviceTestArtifacts: List<IdeAndroidArtifactCoreImpl>,
   override val testFixturesArtifact: IdeAndroidArtifactCoreImpl?,
-  override val buildType: String,
+  override val buildType: String?,
   override val productFlavors: List<String>,
   override val minSdkVersion: IdeApiVersionImpl,
   override val targetSdkVersion: IdeApiVersionImpl?,
@@ -227,7 +227,7 @@ data class IdeVariantCoreImpl(
     hostTestArtifacts: List<IdeJavaArtifactCoreImpl>,
     deviceTestArtifacts: List<IdeAndroidArtifactCoreImpl>,
     testFixturesArtifact: IdeAndroidArtifactCoreImpl?,
-    buildType: String,
+    buildType: String?,
     productFlavors: List<String>,
     minSdkVersion: IdeApiVersionImpl,
     targetSdkVersion: IdeApiVersionImpl?,
@@ -355,7 +355,7 @@ class IdeVariantImpl(val core: IdeVariantCoreImpl, resolver: IdeLibraryModelReso
   override val desugaredMethodsFiles: List<FileImpl> = core.desugaredMethodsFiles
   override val experimentalProperties: Map<String, String> = core.experimentalProperties
   override val name: String = core.name
-  override val buildType: String = core.buildType
+  override val buildType: String? = core.buildType
   override val productFlavors: List<String> = core.productFlavors
   override val displayName: String = core.displayName
   override val mainArtifact: IdeAndroidArtifactImpl = IdeAndroidArtifactImpl(core.mainArtifact, resolver)

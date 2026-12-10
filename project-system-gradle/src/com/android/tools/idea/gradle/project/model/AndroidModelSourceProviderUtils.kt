@@ -110,7 +110,7 @@ private fun GradleAndroidModelData.collectCurrentProvidersFor(
       // TODO(solodkyy): Reverse order as the correct application order is from the last dimension to the first.
       addAll(variant.productFlavors.mapNotNull { productFlavors[it]?.selectProvider() })
       addIfNotNull(artifact?.multiFlavorSourceProvider)
-      addIfNotNull(buildTypes[variant.buildType]?.selectProvider())
+      variant.buildType?.let { addIfNotNull(buildTypes[it]?.selectProvider()) }
       addIfNotNull(artifact?.variantSourceProvider)
     }
   }

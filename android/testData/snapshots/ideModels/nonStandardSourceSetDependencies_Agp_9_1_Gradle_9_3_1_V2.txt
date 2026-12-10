@@ -3714,7 +3714,6 @@ MODULE                        : NonStandardSourceSetDependencies.feature-b
         GenerateManifestClass         : false
         BuiltInKotlinDefaultEnabled   : true
     - basicVariant:               : androidMain
-        buildType                     :
     BootClassPath                 : <ANDROID_SDK>/platforms/android-36.1/android.jar
     DefaultConfig
         ProductFlavor
@@ -3727,17 +3726,6 @@ MODULE                        : NonStandardSourceSetDependencies.feature-b
             ResDirectories                : <ROOT>/feature-b/src/androidMain/res [-]
             AssetsDirectories             : <ROOT>/feature-b/src/androidMain/assets [-]
         ExtraSourceProviders
-    BuildTypes
-        BuildType
-            Name                          :
-            IsDebuggable                  : true
-            IsJniDebuggable               : false
-            IsPseudoLocalesEnabled        : false
-            IsRenderscriptDebuggable      : false
-            RenderscriptOptimLevel        : -1
-            IsMinifyEnabled               : false
-            IsZipAlignEnabled             : false
-        SourceProvider
     SigningConfigs
     VariantBuildInformation
         VariantBuildInformation
@@ -3747,7 +3735,6 @@ MODULE                        : NonStandardSourceSetDependencies.feature-b
     IdeVariants
         IdeVariant
             Name                          : androidMain
-            BuildType                     :
             DisplayName                   : androidMain
             InstantAppCompatible          : false
             MinSdkVersion

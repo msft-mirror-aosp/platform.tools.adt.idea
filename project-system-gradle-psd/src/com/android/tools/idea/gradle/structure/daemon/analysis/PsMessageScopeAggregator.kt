@@ -18,7 +18,7 @@ package com.android.tools.idea.gradle.structure.daemon.analysis
 import com.android.utils.combineAsCamelCase
 import com.intellij.util.text.nullize
 
-data class PsMessageScope(val buildType: String, val productFlavors: List<String> = listOf(), val artifact: String = "")
+data class PsMessageScope(val buildType: String?, val productFlavors: List<String> = listOf(), val artifact: String = "")
 
 data class PsMessageAggregatedScope(
   val buildType: String?,

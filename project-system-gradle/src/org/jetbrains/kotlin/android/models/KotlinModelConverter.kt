@@ -50,8 +50,6 @@ import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.android.tools.idea.gradle.model.impl.IdeApiVersionImpl
 import com.android.tools.idea.gradle.model.impl.IdeBasicVariantImpl
 import com.android.tools.idea.gradle.model.impl.IdeBuildTasksAndOutputInformationImpl
-import com.android.tools.idea.gradle.model.impl.IdeBuildTypeContainerImpl
-import com.android.tools.idea.gradle.model.impl.IdeBuildTypeImpl
 import com.android.tools.idea.gradle.model.impl.IdeDeclaredDependenciesImpl
 import com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreDirect
 import com.android.tools.idea.gradle.model.impl.IdeDependencyCoreImpl
@@ -409,33 +407,6 @@ class KotlinModelConverter {
     )
   }
 
-  private fun createBuildTypeForKmp(mainAndroidCompilation: AndroidCompilation): IdeBuildTypeContainerImpl {
-    return IdeBuildTypeContainerImpl(
-      buildType =
-        IdeBuildTypeImpl(
-          name = "", // matches the "" build type set for IdeVariantCoreImpl.buildType
-          resValues = mapOf(),
-          proguardFiles = listOf(),
-          consumerProguardFiles = listOf(),
-          manifestPlaceholders = mapOf(),
-          applicationIdSuffix = null,
-          versionNameSuffix = null,
-          multiDexEnabled = null,
-          isDebuggable = true, // for kmp we hardcode this to be always debuggable as we need at least the test components to be so
-          isJniDebuggable = false,
-          isPseudoLocalesEnabled = false,
-          isRenderscriptDebuggable = false,
-          renderscriptOptimLevel = -1,
-          isMinifyEnabled = mainAndroidCompilation.mainInfo.minificationEnabled,
-          isZipAlignEnabled = false,
-          isDefault = null,
-          matchingFallbacks = emptyList(),
-        ),
-      sourceProvider = null,
-      extraSourceProviders = listOf(),
-    )
-  }
-
   fun createGradleAndroidModelData(
     moduleName: String,
     rootModulePath: File?,
@@ -595,7 +566,7 @@ class KotlinModelConverter {
         deviceTestArtifacts = listOfNotNull(androidTestArtifact),
         testSuiteComponents = listOfNotNull(),
         testFixturesArtifact = null,
-        buildType = "", // TODO(b/288062702): figure out what will this affect
+        buildType = null,
         productFlavors = emptyList(),
         minSdkVersion = mainAndroidCompilation.mainInfo.minSdkVersion.convert(),
         targetSdkVersion = null,
@@ -661,7 +632,7 @@ class KotlinModelConverter {
         multiVariantData =
           IdeMultiVariantDataImpl(
             defaultConfig = createDefaultConfigForKmp(),
-            buildTypes = listOf(createBuildTypeForKmp(mainAndroidCompilation)),
+            buildTypes = emptyList(),
             productFlavors = emptyList(),
           ),
         flavorDimensions = emptyList(),
@@ -698,7 +669,7 @@ class KotlinModelConverter {
               name = kotlinMultiplatformAndroidVariantName,
               applicationId = null,
               testApplicationId = androidTestAndroidCompilation?.instrumentedTestInfo?.namespace,
-              buildType = "",
+              buildType = null,
               false,
             )
           ),
