@@ -104,6 +104,7 @@ private const val ON_DEVICE_SAVE_FAILED_MESSAGE =
   "Couldn't save the LeakCanary analysis result on the device. Check that the device has enough free storage."
 private const val ON_DEVICE_RESULT_READ_FAILED_MESSAGE =
   "Couldn't get the LeakCanary analysis result from the device, so this heap dump has no leak results."
+private const val MANUAL_TRACE_PARSING_FAILED_MESSAGE = "Couldn't read a LeakCanary:Manual trace from Logcat, so its leaks are not shown."
 private const val LEAKCANARY_WARNING_TITLE = "LeakCanary Warning"
 
 /** Represents the top-level scope filter options for LeakCanary analysis. */
@@ -755,13 +756,11 @@ class LeakCanaryModel(
               handleLeakCanaryFatalError(LeakCanaryProcessingErrorCode.BROADCAST_DELIVERY_FAILED, "Failed to deliver broadcast to the app.")
             }
             LEAKCANARY_ERROR_LOGCAT_PARSING_FAILURE -> {
-              // Logcat is read only for LeakCanary:Manual traces, which send no failure telemetry.
-              // TODO(b/595113088): skip a broken Manual trace with a warning balloon instead of stopping the recording.
-              handleLeakCanaryFatalError(
-                LeakCanaryProcessingErrorCode.PARSING_FAILURE,
-                "Failed to parse LeakCanary logcat trace.",
-                isProcessingError = false,
-              )
+              // Logcat is read only for LeakCanary:Manual traces. Skip a broken one and keep recording. Like a good one, it doesn't change
+              // Force dump, progress, the wait or Stop.
+              logger.warn("Skipping a LeakCanary:Manual trace that could not be parsed.")
+              val message = escapeXmlEntities(MANUAL_TRACE_PARSING_FAILED_MESSAGE)
+              profilers.ideServices.showNotification(Notification(Notification.Severity.WARNING, LEAKCANARY_WARNING_TITLE, message, null))
             }
             LEAKCANARY_ERROR_UNSUPPORTED_VERSION -> {
               if (usesOnDeviceEvents) {

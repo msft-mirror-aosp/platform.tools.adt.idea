@@ -752,14 +752,21 @@ class LeakCanaryModelTest : WithFakeTimer {
   }
 
   @Test
-  fun `logcat parsing error stops but sends no failure telemetry`() {
-    // Logcat is read only for LeakCanary:Manual traces, so a parse error is not a task failure.
-    sendOlderDeviceError(Common.LeakCanaryDeviceError.ErrorType.LEAKCANARY_ERROR_LOGCAT_PARSING_FAILURE)
+  fun `broken Manual trace shows a warning and keeps recording`() {
+    // Logcat is read only for LeakCanary:Manual traces, so a parse error only skips that trace.
+    val loggedErrors = sendOlderDeviceError(Common.LeakCanaryDeviceError.ErrorType.LEAKCANARY_ERROR_LOGCAT_PARSING_FAILURE)
 
+    assertTrue(stage.isRecording.value)
+    assertEquals(emptyList(), loggedErrors)
+    assertEquals(Notification.Severity.WARNING, ideProfilerServices.notification?.severity)
+    assertEquals("LeakCanary Warning", ideProfilerServices.notification?.title)
+    assertEquals(
+      escapeXmlEntities("Couldn't read a LeakCanary:Manual trace from Logcat, so its leaks are not shown."),
+      ideProfilerServices.notification?.text,
+    )
     val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
     assertEquals(0, tracker.taskProcessingFailedCount)
     assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
-    assertFalse(stage.isRecording.value)
   }
 
   @Test
@@ -1361,6 +1368,28 @@ class LeakCanaryModelTest : WithFakeTimer {
     // The 60 second wait for the device answer still runs.
     timer.tick(TimeUnit.SECONDS.toNanos(61))
     assertFalse(stage.isRecording.value)
+  }
+
+  @Test
+  fun `broken Manual trace during a device analysis keeps progress and Stop in ON_DEVICE`() {
+    profilers.stage = stage
+    startOnDevice(occurrencesEnabled = true)
+    sendPerfaEvent(progressEvent(30))
+    stage.requestStopRecording() // An analysis is running, so Stop waits for its result.
+
+    sendPerfaEvent(deviceErrorEvent(Common.LeakCanaryDeviceError.ErrorType.LEAKCANARY_ERROR_LOGCAT_PARSING_FAILURE))
+    sendPerfaEvent(manualTraceEvent()) // A later good Manual trace still shows.
+
+    assertTrue(stage.leaks.value.isNotEmpty())
+    assertEquals(30, stage.analysisProgress.value)
+    assertTrue(stage.isStopping.value)
+    assertTrue(stage.isRecording.value)
+    // The 60 second wait for the device answer still runs, and the recording ends normally.
+    timer.tick(TimeUnit.SECONDS.toNanos(61))
+    assertFalse(stage.isRecording.value)
+    val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
+    assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
+    assertEquals(0, tracker.taskProcessingFailedCount)
   }
 
   /** Saves the studio-leakcanary version for the app process of the session, as the pre-start check does. */
