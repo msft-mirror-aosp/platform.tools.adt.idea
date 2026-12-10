@@ -55,7 +55,6 @@ import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.UsefulTestCase.assertEmpty
 import java.io.File
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertEquals
@@ -83,22 +82,6 @@ class LeakCanaryModelTest : WithFakeTimer {
   @get:org.junit.Rule val applicationRule = ApplicationRule()
   override val timer = FakeTimer()
   private val transportService = FakeTransportService(timer)
-
-  /**
-   * Executes a blocking block of code (like stage.startListening()) on a background thread while continuously polling the FakeTimer and
-   * transportPoller on the main thread. This prevents deadlocks when the background task awaits a transport event.
-   */
-  private fun runWithPolling(block: () -> Unit) {
-    val executor = Executors.newSingleThreadExecutor()
-    val future = executor.submit { block() }
-    while (!future.isDone) {
-      timer.tick(FakeTimer.ONE_SECOND_IN_NS)
-      profilers.transportPoller.poll()
-      Thread.sleep(10)
-    }
-    future.get()
-    executor.shutdown()
-  }
 
   @Rule @JvmField val grpcChannel = FakeGrpcChannel("LeakCanaryModelTestChannel", transportService)
   private lateinit var profilers: StudioProfilers
@@ -195,7 +178,7 @@ class LeakCanaryModelTest : WithFakeTimer {
       Commands.Command.CommandType.STOP_LEAKCANARY_TASK,
       FakeLeakCanaryCommandHandler(timer, profilers, listOf(), startTime),
     )
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     // Wait for listener to receive events
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
     // Verify leak events
@@ -325,7 +308,7 @@ class LeakCanaryModelTest : WithFakeTimer {
       Commands.Command.CommandType.STOP_LEAKCANARY_TASK,
       FakeLeakCanaryCommandHandler(timer, profilers, listOf(), startTime),
     )
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     // Wait for listener to receive events
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
     stage.stopListening(LeakCanaryModel.StopReason.BUTTON)
@@ -357,7 +340,7 @@ class LeakCanaryModelTest : WithFakeTimer {
       Commands.Command.CommandType.STOP_LEAKCANARY_TASK,
       FakeLeakCanaryCommandHandler(timer, profilers, listOf(), startTime),
     )
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     // Wait for listener to receive events
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
     // Verify leakEvents
@@ -385,7 +368,7 @@ class LeakCanaryModelTest : WithFakeTimer {
       Commands.Command.CommandType.STOP_LEAKCANARY_TASK,
       FakeLeakCanaryCommandHandler(timer, profilers, listOf(), startTime),
     )
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     // Wait for the listener to receive events
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
     // Verify leakEvents
@@ -415,7 +398,7 @@ class LeakCanaryModelTest : WithFakeTimer {
       Commands.Command.CommandType.STOP_LEAKCANARY_TASK,
       FakeLeakCanaryCommandHandler(timer, profilers, listOf(), startTime),
     )
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     // Wait for listener to receive events
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
     // Verify leakEvents
@@ -449,7 +432,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     )
 
     stage.setLeakCanaryMode(Commands.StartLeakCanaryTaskData.LeakCanaryMode.ON_DEVICE)
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
     assertEquals(10, stage.retainedObjectThreshold.value)
     assertEquals(-1, ideProfilerServices.temporaryProfilerPreferences.getInt("LEAKCANARY_THRESHOLD", -1))
@@ -473,7 +456,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     )
 
     stage.setLeakCanaryMode(Commands.StartLeakCanaryTaskData.LeakCanaryMode.ON_DEVICE)
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
 
     assertEquals(7, stage.retainedObjectThreshold.value)
@@ -505,7 +488,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     transportService.setCommandHandler(Commands.Command.CommandType.STOP_LEAKCANARY_OBJECT_COUNT_TRACKING, stopCountHandler)
 
     stage.setLeakCanaryMode(mode)
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
     assertEquals(mode, stage.leakcanaryMode)
     assertEquals(0, stopCountHandler.count)
@@ -1293,7 +1276,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     )
 
     stage.setLeakCanaryMode(Commands.StartLeakCanaryTaskData.LeakCanaryMode.ON_DEVICE)
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
     // The reply reached the model.
     assertEquals(threshold, stage.retainedObjectThreshold.value)
@@ -1408,7 +1391,7 @@ class LeakCanaryModelTest : WithFakeTimer {
       FakeLeakCanaryCommandHandler(timer, profilers, listOf(), 0),
     )
     stage.setLeakCanaryMode(mode)
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     assertEquals(mode, stage.leakcanaryMode)
   }
 
@@ -1624,7 +1607,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     transportService.setCommandHandler(Commands.Command.CommandType.SET_STUDIO_LEAKCANARY_MODE, setModeHandler)
 
     stage.setLeakCanaryMode(Commands.StartLeakCanaryTaskData.LeakCanaryMode.ON_DEVICE)
-    runWithPolling { stage.startListening() }
+    stage.startListening()
 
     assertEquals(1, setModeHandler.count)
     val data = setModeHandler.lastCommand!!.setStudioLeakcanaryMode
@@ -1655,7 +1638,7 @@ class LeakCanaryModelTest : WithFakeTimer {
       FakeLeakCanaryCommandHandler(timer, profilers, listOf(), 0),
     )
 
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     timer.tick(FakeTimer.ONE_SECOND_IN_NS)
 
     // Threshold should still be 10 (from config), not 5 (from command which shouldn't run)
@@ -1788,7 +1771,7 @@ class LeakCanaryModelTest : WithFakeTimer {
       FakeLeakCanaryCommandHandler(timer, profilers, listOf(), 0),
     )
 
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     stage.setObjectRetainedCount(1)
     stage.setAnalysisProgress(0)
 
@@ -1832,7 +1815,7 @@ class LeakCanaryModelTest : WithFakeTimer {
       FakeLeakCanaryCommandHandler(timer, profilers, listOf(), 0),
     )
 
-    runWithPolling { stage.startListening() }
+    stage.startListening()
     stage.setObjectRetainedCount(0)
 
     stage.requestStopRecording()
