@@ -126,6 +126,8 @@ class LeakCanaryModelTest : WithFakeTimer {
     transportService.setCommandHandler(Commands.Command.CommandType.ATTACH_AGENT, handler)
     transportService.setCommandHandler(Commands.Command.CommandType.SET_STUDIO_LEAKCANARY_MODE, handler)
     transportService.setCommandHandler(Commands.Command.CommandType.FORCE_DUMP_LEAKCANARY_ON_DEVICE, handler)
+    // Stopping a recording always sends this command, and FakeTransportService fails a command that has no handler.
+    transportService.setCommandHandler(Commands.Command.CommandType.STOP_LEAKCANARY_OBJECT_COUNT_TRACKING, handler)
 
     mockHeapDumper = mock(LeakCanaryHeapDumper::class.java)
     stage = LeakCanaryModel(profilers, mockHeapDumper, Dispatchers.Unconfined)
