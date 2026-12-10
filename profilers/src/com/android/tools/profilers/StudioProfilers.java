@@ -708,7 +708,7 @@ public class StudioProfilers extends AspectModel<ProfilerAspect> implements Upda
       // the exception gets thrown due to startMonitor being called on a service the test didn't setup, this seems like an
       // unintentional side effect of the state of the test that sets this class up properly, if we handle the exception elsewhere
       // the test will fail as a different service will run and an UNIMPLEMENTED exception will be thrown.
-      System.err.println("Cannot find profiler service, retrying...");
+      getLogger().infoWithDebug("Cannot find profiler service, retrying... (" + e.getStatus().getCode() + ")", e);
     }
   }
 
