@@ -16,6 +16,7 @@
 
 #include "controller.h"
 
+#include <algorithm>
 #include <android/keycodes.h>
 #include <poll.h>
 #include <regex>
@@ -537,20 +538,6 @@ void Controller::ProcessMotionEvent(const MotionEventMessage& message) {
     event.action = action;
     event.button_state = message.button_state();
     event.event_time_millis = duration_cast<milliseconds>(event_time).count();
-    if (action != AMOTION_EVENT_ACTION_HOVER_MOVE && action != AMOTION_EVENT_ACTION_HOVER_ENTER &&
-        action != AMOTION_EVENT_ACTION_HOVER_EXIT && action != AMOTION_EVENT_ACTION_SCROLL) {
-      if (action == AMOTION_EVENT_ACTION_DOWN) {
-        motion_event_start_time_ = event.event_time_millis;
-      }
-      if (motion_event_start_time_ == 0) {
-        Log::E("Motion event started with action %d instead of expected %d", action, AMOTION_EVENT_ACTION_DOWN);
-        motion_event_start_time_ = event.event_time_millis;
-      }
-      event.down_time_millis = motion_event_start_time_;
-      if (action == AMOTION_EVENT_ACTION_UP) {
-        motion_event_start_time_ = 0;
-      }
-    }
     if (message.is_mouse() || action == AMOTION_EVENT_ACTION_HOVER_MOVE || message.action_button() != 0 || message.button_state() != 0) {
       // AINPUT_SOURCE_MOUSE
       // - when action_button() is non-zero, as the Android framework has special handling for mouse in performButtonActionOnTouchDown(),
@@ -560,6 +547,17 @@ void Controller::ProcessMotionEvent(const MotionEventMessage& message) {
       event.source = AINPUT_SOURCE_MOUSE;
     } else {
       event.source = AINPUT_SOURCE_STYLUS | AINPUT_SOURCE_TOUCHSCREEN;
+    }
+    if (action != AMOTION_EVENT_ACTION_HOVER_MOVE && action != AMOTION_EVENT_ACTION_HOVER_ENTER &&
+        action != AMOTION_EVENT_ACTION_HOVER_EXIT && action != AMOTION_EVENT_ACTION_SCROLL) {
+      if (action == AMOTION_EVENT_ACTION_DOWN) {
+        event.down_time_millis = event.event_time_millis;
+      } else if (motion_event_start_time_ != 0 && motion_event_display_id_ == display_id) {
+        event.down_time_millis = motion_event_start_time_;
+      } else {
+        Log::E("Motion event started with action %d instead of expected %d", action, AMOTION_EVENT_ACTION_DOWN);
+        event.down_time_millis = event.event_time_millis;
+      }
     }
 
     auto action_code = action & AMOTION_EVENT_ACTION_MASK;
@@ -590,12 +588,16 @@ void Controller::ProcessMotionEvent(const MotionEventMessage& message) {
     // They have to be converted to a sequence of pointer-specific events.
     if (action == AMOTION_EVENT_ACTION_DOWN) {
       if (message.action_button()) {
-        InjectMotionEvent(event);
+        if (!InjectMotionEvent(event)) {
+          return;
+        }
         event.action = AMOTION_EVENT_ACTION_BUTTON_PRESS;
         event.action_button = message.action_button();
       } else {
         for (int i = 1; event.pointer_count = i, i < message.pointers().size(); i++) {
-          InjectMotionEvent(event);
+          if (!InjectMotionEvent(event)) {
+            return;
+          }
           event.action = AMOTION_EVENT_ACTION_POINTER_DOWN | (i << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
         }
       }
@@ -603,14 +605,18 @@ void Controller::ProcessMotionEvent(const MotionEventMessage& message) {
       if (message.action_button()) {
         event.action = AMOTION_EVENT_ACTION_BUTTON_RELEASE;
         event.action_button = message.action_button();
-        InjectMotionEvent(event);
+        if (!InjectMotionEvent(event)) {
+          return;
+        }
         event.action = AMOTION_EVENT_ACTION_UP;
         event.action_button = 0;
       } else {
         for (int i = event.pointer_count; --i > 0;) {
           event.action = AMOTION_EVENT_ACTION_POINTER_UP | (i << AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
           pointer_helper_->SetPointerPressure(pointer_coordinates_.GetElement(jni_, i), 0);
-          InjectMotionEvent(event);
+          if (!InjectMotionEvent(event)) {
+            return;
+          }
           event.pointer_count = i;
         }
         event.action = AMOTION_EVENT_ACTION_UP;
@@ -727,10 +733,10 @@ bool Controller::UseUInputForKeyEvents() const {
   return (Agent::flags() & USE_UINPUT || input_event_injection_disabled_) && Agent::feature_level() >= 29;
 }
 
-void Controller::InjectMotionEvent(const MotionEvent& event) {
+bool Controller::InjectMotionEvent(const MotionEvent& event) {
   JObject motion_event = event.ToJava();
   if (motion_event.IsNull()) {
-    return;  // The error has already been logged.
+    return false;  // The error has already been logged.
   }
   if (event.action == AMOTION_EVENT_ACTION_HOVER_MOVE && hover_move_count > 3 && Log::IsEnabled(Log::Level::VERBOSE)) {
     Log::V("motion_event: %s", motion_event.ToString().c_str());
@@ -738,23 +744,103 @@ void Controller::InjectMotionEvent(const MotionEvent& event) {
     Log::D("motion_event: %s", motion_event.ToString().c_str());
   }
 
+  auto action_code = event.action & AMOTION_EVENT_ACTION_MASK;
   if (Agent::device_type() == DeviceType::XR) {
     InjectXrMotionEvent(motion_event);
   } else {
-    InjectInputEvent(motion_event, InputEventInjectionSync::NONE);
+    bool is_gesture_event = action_code != AMOTION_EVENT_ACTION_HOVER_MOVE &&
+                            action_code != AMOTION_EVENT_ACTION_HOVER_ENTER &&
+                            action_code != AMOTION_EVENT_ACTION_HOVER_EXIT &&
+                            action_code != AMOTION_EVENT_ACTION_SCROLL;
+    if (!InjectInputEvent(motion_event, InputEventInjectionSync::NONE, is_gesture_event ? event.display_id : -1)) {
+      return false;
+    }
+  }
+  if (action_code == AMOTION_EVENT_ACTION_DOWN) {
+    motion_event_start_time_ = event.down_time_millis;
+    motion_event_display_id_ = event.display_id;
+    motion_event_source_ = event.source;
+    motion_event_tool_type_ = event.pointer_count > 0
+        ? pointer_helper_->GetPointerToolType(pointer_properties_.GetElement(jni_, 0))
+        : AMOTION_EVENT_TOOL_TYPE_FINGER;
+    motion_event_button_state_ = event.button_state;
+    active_pointer_ids_.clear();
+    for (int i = 0; i < event.pointer_count; i++) {
+      active_pointer_ids_.push_back(pointer_helper_->GetPointerId(pointer_properties_.GetElement(jni_, i)));
+    }
+  } else if (motion_event_display_id_ == event.display_id) {
+    if (action_code == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+      motion_event_button_state_ = event.button_state;
+      int pointer_index = event.action >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
+      if (pointer_index >= 0 && pointer_index < event.pointer_count) {
+        int32_t pointer_id = pointer_helper_->GetPointerId(pointer_properties_.GetElement(jni_, pointer_index));
+        if (std::find(active_pointer_ids_.begin(), active_pointer_ids_.end(), pointer_id) == active_pointer_ids_.end()) {
+          active_pointer_ids_.push_back(pointer_id);
+        }
+      }
+    } else if (action_code == AMOTION_EVENT_ACTION_POINTER_UP) {
+      motion_event_button_state_ = event.button_state;
+      int pointer_index = event.action >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
+      if (pointer_index >= 0 && pointer_index < event.pointer_count) {
+        int32_t pointer_id = pointer_helper_->GetPointerId(pointer_properties_.GetElement(jni_, pointer_index));
+        active_pointer_ids_.erase(
+            std::remove(active_pointer_ids_.begin(), active_pointer_ids_.end(), pointer_id),
+            active_pointer_ids_.end());
+      }
+    } else if (action_code == AMOTION_EVENT_ACTION_MOVE ||
+               action_code == AMOTION_EVENT_ACTION_BUTTON_PRESS ||
+               action_code == AMOTION_EVENT_ACTION_BUTTON_RELEASE) {
+      motion_event_button_state_ = event.button_state;
+    } else if (action_code == AMOTION_EVENT_ACTION_UP || action_code == AMOTION_EVENT_ACTION_CANCEL) {
+      motion_event_start_time_ = 0;
+      motion_event_display_id_ = -1;
+      motion_event_source_ = 0;
+      motion_event_tool_type_ = 0;
+      motion_event_button_state_ = 0;
+      active_pointer_ids_.clear();
+    }
+  }
+  return true;
+}
+
+void Controller::InjectCancelMotionEvent(int32_t display_id) {
+  if (motion_event_start_time_ == 0 || active_pointer_ids_.empty() || motion_event_display_id_ != display_id) {
+    return;
+  }
+  MotionEvent event(jni_);
+  event.display_id = display_id;
+  event.action = AMOTION_EVENT_ACTION_CANCEL;
+  event.down_time_millis = motion_event_start_time_;
+  event.event_time_millis = duration_cast<milliseconds>(UptimeNanos()).count();
+  event.source = motion_event_source_;
+  event.button_state = motion_event_button_state_;
+  int32_t pointer_count = std::min<int32_t>(active_pointer_ids_.size(), MotionEventMessage::MAX_POINTERS);
+  for (int i = 0; i < pointer_count; i++) {
+    JObject properties = pointer_properties_.GetElement(jni_, i);
+    pointer_helper_->SetPointerId(properties, active_pointer_ids_[i]);
+    pointer_helper_->SetPointerToolType(properties, motion_event_tool_type_);
+    JObject coordinates = pointer_coordinates_.GetElement(jni_, i);
+    pointer_helper_->ClearPointerCoords(coordinates);
+  }
+  event.pointer_count = pointer_count;
+  event.pointer_properties = pointer_properties_;
+  event.pointer_coordinates = pointer_coordinates_;
+  motion_event_start_time_ = 0;
+  motion_event_display_id_ = -1;
+  motion_event_source_ = 0;
+  motion_event_tool_type_ = 0;
+  motion_event_button_state_ = 0;
+  active_pointer_ids_.clear();
+  JObject motion_event = event.ToJava();
+  if (motion_event.IsNotNull()) {
+    // Pass display_id = -1 to avoid recursive cancellation if injection fails.
+    InjectInputEvent(motion_event, InputEventInjectionSync::WAIT_FOR_FINISHED, -1);
   }
 }
 
-void Controller::InjectCancelMotionEvent() {
-  MotionEvent event(Jvm::GetJni());
-  event.action = AMOTION_EVENT_ACTION_CANCEL;
-  event.event_time_millis = duration_cast<milliseconds>(UptimeNanos()).count();
-  InjectInputEvent(event.ToJava(), InputEventInjectionSync::WAIT_FOR_FINISHED);
-}
-
-void Controller::InjectInputEvent(const JObject& input_event, InputEventInjectionSync mode) {
+bool Controller::InjectInputEvent(const JObject& input_event, InputEventInjectionSync mode, int32_t display_id) {
   if (input_event_injection_disabled_) {
-    return;
+    return false;
   }
   if (!InputManager::InjectInputEvent(jni_, input_event, mode)) {
     JThrowable exception = jni_.GetAndClearException();
@@ -766,9 +852,13 @@ void Controller::InjectInputEvent(const JObject& input_event, InputEventInjectio
       }
     } else {
       Log::E("Unable to inject an input event %s", JString::ValueOf(input_event).c_str());
-      InjectCancelMotionEvent(); // Terminate the current gesture to prevent rejection of subsequent motion events.
+      if (display_id >= 0) {
+        InjectCancelMotionEvent(display_id);  // Terminate the current gesture to prevent rejection of subsequent motion events.
+      }
     }
+    return false;
   }
+  return true;
 }
 
 void Controller::ProcessSetDeviceOrientation(const SetDeviceOrientationMessage& message) {
