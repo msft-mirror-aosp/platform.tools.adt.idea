@@ -1,5 +1,5 @@
 load("@rules_python//python:defs.bzl", "py_test")
-load(":art-k2-failing-tests.bzl", "ART_K2_FAILING", "TESTS_WITH_ERRORS", "TESTS_WITH_ORDER_RELATED_FAILURE")
+load(":art-k2-failing-tests.bzl", "ART_K2_FAILING", "TESTS_WITH_ERRORS")
 load(":ij-debugger-tests.bzl", "debugger_test", "include_k2")
 
 smoke_test = include_k2("K2PositionManagerTestGenerated$SingleFile.testClass")
@@ -73,14 +73,6 @@ debugger_test(
     filters = ART_K2_FAILING,
     run_on_art = True,
     shard_count = 50,
-    tags = ["manual"],
-    test_dep = "@tools_idea//plugins/kotlin/jvm-debugger/test/k2:kotlin-jvm-debugger-test_test_lib",
-)
-
-debugger_test(
-    name = "art-tests-with-order-related-failures",
-    filters = TESTS_WITH_ORDER_RELATED_FAILURE,
-    run_on_art = True,
     tags = ["manual"],
     test_dep = "@tools_idea//plugins/kotlin/jvm-debugger/test/k2:kotlin-jvm-debugger-test_test_lib",
 )
