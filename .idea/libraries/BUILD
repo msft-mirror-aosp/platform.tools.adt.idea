@@ -10,14 +10,6 @@ jvm_import(
 
 # managed by go/iml_to_build
 jvm_import(
-    name = "javax-inject",
-    jars = ["//prebuilts/tools/common/m2:javax-inject_files"],
-    srcjar = "//prebuilts/tools/common/m2:javax-inject_srcjar",
-    visibility = ["//visibility:public"],
-)
-
-# managed by go/iml_to_build
-jvm_import(
     name = "equalsverifier",
     jars = ["//prebuilts/tools/common/m2:equalsverifier_files"],
     visibility = ["//visibility:public"],

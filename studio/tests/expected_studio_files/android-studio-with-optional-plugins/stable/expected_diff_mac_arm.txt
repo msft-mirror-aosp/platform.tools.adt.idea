@@ -2556,7 +2556,6 @@
 +++Android Studio.app/Contents/plugins/android/lib/javacpp-1.5.14.jar
 +++Android Studio.app/Contents/plugins/android/lib/javacpp-platform-1.5.14.jar
 +++Android Studio.app/Contents/plugins/android/lib/javapoet-1.13.0.jar
-+++Android Studio.app/Contents/plugins/android/lib/javax.inject-1.jar
 +++Android Studio.app/Contents/plugins/android/lib/jetifier-core-1.0.0-beta10.jar
 +++Android Studio.app/Contents/plugins/android/lib/jetty-ee8-nested-12.1.15.jar
 +++Android Studio.app/Contents/plugins/android/lib/jetty-http-12.1.15.jar
@@ -6639,7 +6638,6 @@
 ---Android Studio Preview.app/Contents/plugins/android/lib/javacpp-1.5.14.jar
 ---Android Studio Preview.app/Contents/plugins/android/lib/javacpp-platform-1.5.14.jar
 ---Android Studio Preview.app/Contents/plugins/android/lib/javapoet-1.13.0.jar
----Android Studio Preview.app/Contents/plugins/android/lib/javax.inject-1.jar
 ---Android Studio Preview.app/Contents/plugins/android/lib/jetifier-core-1.0.0-beta10.jar
 ---Android Studio Preview.app/Contents/plugins/android/lib/jetty-ee8-nested-12.1.15.jar
 ---Android Studio Preview.app/Contents/plugins/android/lib/jetty-http-12.1.15.jar
