@@ -116,7 +116,7 @@ internal sealed interface FindingDetailSubTab {
  * Displays the details of a selected [AppFinding] with a pinned top Swing [header] (severity icon + title) above a scrollable Compose body
  * containing:
  * 1. [FindingSummarySection]: Always-shown finding-level summary (affected versions/releases, description, and "Ask AI" action).
- * 2. [FindingOccurrencesSection]: Optional event/occurrence details panel shown when [AppFinding.context] has one or more
+ * 2. [FindingOccurrencesSection]: Optional event/occurrence details panel shown when [AppFinding.details] has one or more
  *    [FindingOccurrence]s, rendering the occurrence switcher (`1 of N`), device and API level metadata, and per-occurrence evidence
  *    sub-tabs (`Stack trace`, `Screenshots`).
  */
@@ -220,7 +220,7 @@ class FindingsDetailsPanel(
           // Event / occurrence details panel (bottom): Per-occurrence metadata (device, API level)
           // and evidence sub-tabs (e.g., stack traces, screenshots) shown when the finding has
           // individual occurrences.
-          if (finding.context.occurrences.isNotEmpty()) {
+          if (finding.details.occurrences.isNotEmpty()) {
             Divider(
               Orientation.Horizontal,
               modifier = Modifier.fillMaxWidth().onSizeChanged { dividerHeightPx = it.height },
@@ -330,7 +330,7 @@ private fun FindingOccurrencesSection(
   remainingViewportHeight: Dp,
   modifier: Modifier = Modifier,
 ) {
-  val occurrences = finding.context.occurrences
+  val occurrences = finding.details.occurrences
   var selectedOccurrenceIndex by remember(finding) { mutableIntStateOf(0) }
   var selectedTabType by remember(finding) { mutableStateOf(occurrences.firstOrNull()?.availableSubTabs()?.firstOrNull()?.type) }
 

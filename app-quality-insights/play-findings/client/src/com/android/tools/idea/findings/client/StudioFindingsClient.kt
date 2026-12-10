@@ -19,7 +19,7 @@ import com.android.tools.findings.client.PlayFindingsClient
 import com.android.tools.findings.client.PlayFindingsEndpoints
 import com.android.tools.idea.findings.model.AffectedScope
 import com.android.tools.idea.findings.model.AppFinding
-import com.android.tools.idea.findings.model.FindingContext
+import com.android.tools.idea.findings.model.FindingDetails
 import com.android.tools.idea.findings.model.getFindingDescription
 import com.android.tools.idea.findings.model.getFindingDisplayName
 import com.android.tools.idea.findings.model.toDomain
@@ -155,7 +155,7 @@ private fun ProtoFinding.toTypedFindingData(): ProtoFindingData? {
 /**
  * Converts a Protobuf [ProtoFinding] to its domain [AppFinding] counterpart.
  *
- * The display name, description and context of the finding are made from its `finding_data`.
+ * The display name, description and details of the finding are made from its `finding_data`.
  */
 internal fun ProtoFinding.toDomain(): AppFinding {
   val typedData = toTypedFindingData()
@@ -178,16 +178,16 @@ internal fun ProtoFinding.toDomain(): AppFinding {
     displayName = getFindingDisplayName(findingType, typedData),
     description = getFindingDescription(findingType, typedData) ?: "",
     affectedScopes = inAppLocationsList.mapNotNull { it.toDomain() },
-    context = typedData?.toFindingContext() ?: FindingContext.EMPTY,
+    details = typedData?.toFindingDetails() ?: FindingDetails.EMPTY,
     jsonPayload = jsonPayload,
   )
 }
 
-private fun ProtoFindingData.toFindingContext(): FindingContext {
-  // TODO(b/579509763): Populate FindingContext for Vitals findings (VITALS_ANOMALY, VITALS_BAD_BEHAVIOR,
+private fun ProtoFindingData.toFindingDetails(): FindingDetails {
+  // TODO(b/579509763): Populate FindingDetails for Vitals findings (VITALS_ANOMALY, VITALS_BAD_BEHAVIOR,
   //  VITALS_DEVICE_BAD_BEHAVIOR) to either fetch device breakdowns and top crash/ANR stack traces via the
   //  Play Developer Reporting API, or navigate the user to the Android Vitals tab with matching filters.
-  return FindingContext.EMPTY
+  return FindingDetails.EMPTY
 }
 
 private fun ProtoInAppLocation.toDomain(): AffectedScope? =

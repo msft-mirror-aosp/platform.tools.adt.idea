@@ -16,16 +16,16 @@
 package com.android.tools.idea.findings.model
 
 /**
- * Optional diagnostic and UI context associated with an [AppFinding].
+ * What the details panel shows for an [AppFinding].
  *
  * Holds the observed [occurrences] of the finding. Each occurrence is one time the issue was observed on a specific device, with that
  * device's info and the evidence captured there: a crash stack trace, or screenshots (including multi-step continuity captures). Findings
  * without such evidence have no occurrences.
  */
 // TODO(b/517599039): Add a generic learnMoreUrl field once the details panel UI supports rendering a "Learn more" link.
-data class FindingContext(val occurrences: List<FindingOccurrence> = emptyList()) {
+data class FindingDetails(val occurrences: List<FindingOccurrence> = emptyList()) {
   companion object {
-    val EMPTY = FindingContext()
+    val EMPTY = FindingDetails()
   }
 }
 

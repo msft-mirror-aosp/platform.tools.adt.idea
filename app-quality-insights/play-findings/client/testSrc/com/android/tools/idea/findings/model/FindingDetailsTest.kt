@@ -18,7 +18,7 @@ package com.android.tools.idea.findings.model
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
-class FindingContextTest {
+class FindingDetailsTest {
 
   private fun device(brand: String = "", model: String = "", version: String = "", sdk: Int? = null) =
     DeviceInfo(deviceBrandName = brand, deviceModel = model, androidVersion = version, androidSdkVersion = sdk)

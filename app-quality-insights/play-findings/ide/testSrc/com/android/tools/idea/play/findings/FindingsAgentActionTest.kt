@@ -17,7 +17,7 @@ package com.android.tools.idea.play.findings
 
 import com.android.tools.idea.findings.model.AppFinding
 import com.android.tools.idea.findings.model.FindingCategory
-import com.android.tools.idea.findings.model.FindingContext
+import com.android.tools.idea.findings.model.FindingDetails
 import com.android.tools.idea.findings.model.FindingOccurrence
 import com.android.tools.idea.findings.model.FindingSeverity
 import com.android.tools.idea.findings.model.VisualEvidence
@@ -140,8 +140,8 @@ class FindingsAgentActionTest {
         severity = FindingSeverity.WARNING,
         displayName = "App does not use entire screen",
         jsonPayload = jsonPayload,
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(
@@ -212,8 +212,8 @@ class FindingsAgentActionTest {
         severity = FindingSeverity.WARNING,
         displayName = "Layout issue",
         jsonPayload = jsonPayload,
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(
@@ -265,8 +265,8 @@ class FindingsAgentActionTest {
         severity = FindingSeverity.WARNING,
         displayName = "Layout issue",
         jsonPayload = jsonPayload,
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(
@@ -319,7 +319,7 @@ class FindingsAgentActionTest {
         severity = FindingSeverity.WARNING,
         displayName = "Layout issue",
         jsonPayload = """{"captures":[${captures.joinToString(",") { "{\"png\":\"${it.url}\",\"xml\":\"${it.uiHierarchyUrl}\"}" }}]}""",
-        context = FindingContext(occurrences = occurrences),
+        details = FindingDetails(occurrences = occurrences),
       )
 
     val formatted = finding.resolvePayload(assetLoader)
@@ -353,8 +353,8 @@ class FindingsAgentActionTest {
         displayName = "Layout issue",
         jsonPayload =
           """{"a":"https://example.com/octet.xml","b":"https://example.com/untyped.xml","c":"https://example.com/error-page.png"}""",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(
@@ -429,8 +429,8 @@ class FindingsAgentActionTest {
         severity = FindingSeverity.WARNING,
         displayName = "App does not use entire screen",
         jsonPayload = jsonPayload,
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(

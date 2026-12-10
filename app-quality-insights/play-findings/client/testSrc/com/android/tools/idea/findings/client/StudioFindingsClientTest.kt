@@ -19,7 +19,7 @@ import com.android.tools.findings.client.PlayFindingsClient
 import com.android.tools.idea.findings.client.utils.setFindingDataFromTyped
 import com.android.tools.idea.findings.model.AffectedScope
 import com.android.tools.idea.findings.model.FindingCategory
-import com.android.tools.idea.findings.model.FindingContext
+import com.android.tools.idea.findings.model.FindingDetails
 import com.android.tools.idea.findings.model.FindingSeverity
 import com.android.tools.idea.insights.LoadingState
 import com.google.common.truth.Truth.assertThat
@@ -312,7 +312,7 @@ class StudioFindingsClientTest {
     assertThat(findings).hasSize(1)
     assertThat(findings[0].category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
     assertThat(findings[0].severity).isEqualTo(FindingSeverity.INFO)
-    assertThat(findings[0].context).isEqualTo(FindingContext.EMPTY)
+    assertThat(findings[0].details).isEqualTo(FindingDetails.EMPTY)
   }
 
   @Test
@@ -360,7 +360,7 @@ class StudioFindingsClientTest {
     assertThat(findings[0].displayName).isEqualTo("Lab crash detected")
     assertThat(findings[0].description)
       .isEqualTo("Lab tests identified a crash without telemetry: java.lang.NullPointerException: crash in lab.")
-    assertThat(findings[0].context).isEqualTo(FindingContext.EMPTY)
+    assertThat(findings[0].details).isEqualTo(FindingDetails.EMPTY)
     assertThat(findings[0].affectedScopes).containsExactly(AffectedScope.Artifact("101"))
 
     assertThat(findings[1].name).isEqualTo("applications/com.example.app/findings/lab-crash-16kb")
@@ -371,7 +371,7 @@ class StudioFindingsClientTest {
       .isEqualTo(
         "Lab test failed on 16 KB page size device: dlopen failed: alignment error in libnative.so. Recompile native libraries with 16 KB alignment support."
       )
-    assertThat(findings[1].context).isEqualTo(FindingContext.EMPTY)
+    assertThat(findings[1].details).isEqualTo(FindingDetails.EMPTY)
     assertThat(findings[1].affectedScopes).containsExactly(AffectedScope.Artifact("102"))
   }
 
@@ -427,7 +427,7 @@ class StudioFindingsClientTest {
 
     assertThat(findings[0].category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
     assertThat(findings[0].displayName).isEqualTo("App optimization not enabled")
-    assertThat(findings[0].context).isEqualTo(FindingContext.EMPTY)
+    assertThat(findings[0].details).isEqualTo(FindingDetails.EMPTY)
 
     assertThat(findings[1].category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
     assertThat(findings[1].displayName).isEqualTo("Weak app optimization")
@@ -536,7 +536,7 @@ class StudioFindingsClientTest {
     assertThat(finding.name).isEqualTo("applications/com.example.app/findings/1")
     assertThat(finding.category).isEqualTo(FindingCategory.OTHER)
     assertThat(finding.displayName).isEqualTo("Unknown Finding")
-    assertThat(finding.context).isEqualTo(FindingContext.EMPTY)
+    assertThat(finding.details).isEqualTo(FindingDetails.EMPTY)
   }
 
   @Test
@@ -565,7 +565,7 @@ class StudioFindingsClientTest {
     assertThat(finding.name).isEmpty()
     assertThat(finding.category).isEqualTo(FindingCategory.OTHER)
     assertThat(finding.severity).isEqualTo(FindingSeverity.INFO)
-    assertThat(finding.context).isEqualTo(FindingContext.EMPTY)
+    assertThat(finding.details).isEqualTo(FindingDetails.EMPTY)
     assertThat(finding.affectedScopes).isEmpty()
   }
 

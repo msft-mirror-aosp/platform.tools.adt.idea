@@ -130,7 +130,7 @@ internal data class ResolvedPayload(
 )
 
 /**
- * Downloads screenshots and UI hierarchy dumps from [AppFinding.context] and replaces their URLs in [AppFinding.jsonPayload] with numbered
+ * Downloads screenshots and UI hierarchy dumps from [AppFinding.details] and replaces their URLs in [AppFinding.jsonPayload] with numbered
  * `[Image N]` and `[Text Attachment N]` placeholders (keeping the original URL if an asset fails to load). Assets are pre-downloaded here
  * rather than left as URLs for the agent because URL fetching across built-in and ACP agents is restricted or agent-dependent (e.g.,
  * per-URL approval, no image fetching, or stripped XML).
@@ -143,7 +143,7 @@ internal suspend fun AppFinding.resolvePayload(assetLoader: FindingsAssetLoader)
     // Only resolve assets for the first OCCURRENCE_ASSET_LIMIT occurrences; remaining occurrences keep their URLs in the JSON.
     // TODO(b/581970782): Re-evaluate upfront URL downloading (e.g., on-demand fetching via a tool), attach the occurrence selected in
     //  the details panel instead of the first one, and cap per-file text size.
-    val assetUrls = context.occurrences.take(OCCURRENCE_ASSET_LIMIT).collectAssetUrls()
+    val assetUrls = details.occurrences.take(OCCURRENCE_ASSET_LIMIT).collectAssetUrls()
     if (assetUrls.isEmpty()) {
       return@withContext ResolvedPayload(json = jsonPayload.sanitizeForPrompt(), textAttachments = emptyList(), images = emptyList())
     }

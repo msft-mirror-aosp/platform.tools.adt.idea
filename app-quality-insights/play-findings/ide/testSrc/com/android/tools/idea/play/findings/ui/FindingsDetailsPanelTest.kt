@@ -39,7 +39,7 @@ import com.android.tools.idea.findings.model.AffectedScope
 import com.android.tools.idea.findings.model.AppFinding
 import com.android.tools.idea.findings.model.DeviceInfo
 import com.android.tools.idea.findings.model.FindingCategory
-import com.android.tools.idea.findings.model.FindingContext
+import com.android.tools.idea.findings.model.FindingDetails
 import com.android.tools.idea.findings.model.FindingOccurrence
 import com.android.tools.idea.findings.model.FindingSeverity
 import com.android.tools.idea.findings.model.StackTrace
@@ -295,8 +295,8 @@ class FindingsDetailsPanelTest {
         category = FindingCategory.USER_EXPERIENCE,
         severity = FindingSeverity.WARNING,
         displayName = "Large screens layout issue",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(
@@ -332,8 +332,8 @@ class FindingsDetailsPanelTest {
     val multiOccurrenceScreenshotFinding =
       findingWithScreenshot.copy(
         name = "applications/com.example.app/findings/20",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(visualEvidences = listOf(VisualEvidence("https://example.com/occ1.png"))),
@@ -367,8 +367,8 @@ class FindingsDetailsPanelTest {
         category = FindingCategory.USER_EXPERIENCE,
         severity = FindingSeverity.WARNING,
         displayName = "Large screens layout issue",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences = listOf(FindingOccurrence(visualEvidences = listOf(VisualEvidence("https://example.com/broken-screenshot.png"))))
           ),
       )
@@ -394,8 +394,8 @@ class FindingsDetailsPanelTest {
         category = FindingCategory.USER_EXPERIENCE,
         severity = FindingSeverity.WARNING,
         displayName = "Large screens layout issue",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences = listOf(FindingOccurrence(visualEvidences = listOf(VisualEvidence("https://example.com/screenshot.png"))))
           ),
       )
@@ -429,7 +429,7 @@ class FindingsDetailsPanelTest {
         category = FindingCategory.TECHNICAL_QUALITY,
         severity = FindingSeverity.SEVERE,
         displayName = "Large screen crash on configuration change",
-        context = FindingContext(occurrences = listOf(FindingOccurrence(stackTrace = StackTrace(sampleStackTrace)))),
+        details = FindingDetails(occurrences = listOf(FindingOccurrence(stackTrace = StackTrace(sampleStackTrace)))),
       )
 
     composeTestRule.onNodeWithTag("finding_stack_trace", useUnmergedTree = true).assertDoesNotExist()
@@ -480,8 +480,8 @@ class FindingsDetailsPanelTest {
         category = FindingCategory.TECHNICAL_QUALITY,
         severity = FindingSeverity.SEVERE,
         displayName = "Large screen crash on configuration change",
-        context =
-          FindingContext(occurrences = listOf(FindingOccurrence(stackTrace = StackTrace("java.lang.IllegalStateException: failed")))),
+        details =
+          FindingDetails(occurrences = listOf(FindingOccurrence(stackTrace = StackTrace("java.lang.IllegalStateException: failed")))),
       )
 
     panel.updateFinding(crashFinding)
@@ -505,7 +505,7 @@ class FindingsDetailsPanelTest {
         category = FindingCategory.TECHNICAL_QUALITY,
         severity = FindingSeverity.SEVERE,
         displayName = "Large screen crash on configuration change",
-        context = FindingContext(occurrences = listOf(FindingOccurrence(stackTrace = StackTrace("java.lang.NullPointerException")))),
+        details = FindingDetails(occurrences = listOf(FindingOccurrence(stackTrace = StackTrace("java.lang.NullPointerException")))),
       )
 
     panel.updateFinding(crashFinding)
@@ -529,8 +529,8 @@ class FindingsDetailsPanelTest {
         category = FindingCategory.TECHNICAL_QUALITY,
         severity = FindingSeverity.SEVERE,
         displayName = "Large screen crash on configuration change",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(
@@ -582,8 +582,8 @@ class FindingsDetailsPanelTest {
     val screenshotFirstFinding =
       finding.copy(
         name = "finding-screenshot-first-then-both",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(
@@ -614,8 +614,8 @@ class FindingsDetailsPanelTest {
         category = FindingCategory.TECHNICAL_QUALITY,
         severity = FindingSeverity.SEVERE,
         displayName = "Large screen crash on configuration change",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(
@@ -700,8 +700,8 @@ class FindingsDetailsPanelTest {
         category = FindingCategory.TECHNICAL_QUALITY,
         severity = FindingSeverity.SEVERE,
         displayName = "Large screen crash on configuration change",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences = listOf(FindingOccurrence(deviceInfo = null, stackTrace = StackTrace("java.lang.RuntimeException: single")))
           ),
       )
@@ -720,8 +720,8 @@ class FindingsDetailsPanelTest {
         category = FindingCategory.TECHNICAL_QUALITY,
         severity = FindingSeverity.SEVERE,
         displayName = "Large screen crash on configuration change",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(
@@ -798,8 +798,8 @@ class FindingsDetailsPanelTest {
         category = FindingCategory.USER_EXPERIENCE,
         severity = FindingSeverity.WARNING,
         displayName = "Large screen continuity issue",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(
@@ -839,8 +839,8 @@ class FindingsDetailsPanelTest {
         category = FindingCategory.USER_EXPERIENCE,
         severity = FindingSeverity.WARNING,
         displayName = "Content is cut off on screen",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(
@@ -864,8 +864,8 @@ class FindingsDetailsPanelTest {
     val continuityStepFinding =
       layoutMultiCaptureFinding.copy(
         name = "finding-continuity-steps",
-        context =
-          FindingContext(
+        details =
+          FindingDetails(
             occurrences =
               listOf(
                 FindingOccurrence(
