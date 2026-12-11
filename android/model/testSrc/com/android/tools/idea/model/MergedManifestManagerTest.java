@@ -409,6 +409,7 @@ public class MergedManifestManagerTest extends AndroidTestCase {
     MergedManifestSnapshot snapshot = supplier.get().get();
     assertNotNull(snapshot);
     assertThat(snapshot.getException(), instanceOf(MergedManifestException.MissingAttribute.class));
+    assertThat(snapshot.getException().getMessage(), containsString("Element \"manifest\" missing attribute \"package\""));
 
     assertNull(snapshot.getPackage());
     assertNull(snapshot.getDocument());
@@ -474,6 +475,8 @@ public class MergedManifestManagerTest extends AndroidTestCase {
     assertNotNull(info.getXmlDocument());
 
     MergedManifestException exception = new MergedManifestException.MissingElement("manifest", info);
+    assertThat(exception.getMessage(), containsString("Missing element \"manifest\"\n"));
+    assertThat(exception.getMessage(), containsString("<manifest"));
     // The exception keeps only the merger's logging records, not the MergedManifestInfo.
     assertEquals(info.getLoggingRecords(), exception.getLoggingRecords());
 
@@ -495,6 +498,16 @@ public class MergedManifestManagerTest extends AndroidTestCase {
     assertNull(snapshotWithoutFacet.getDocument());
     assertFalse(snapshotWithoutFacet.isValid());
     assertEmpty(snapshotWithoutFacet.getLoggingRecords());
+  }
+
+  public void testMissingElementMessageWithoutDocument() {
+    MergedManifestInfo info = ReadAction.compute(() -> MergedManifestInfo.createEmpty(myFacet));
+    assertNull(info.getXmlDocument());
+
+    MergedManifestException exception = new MergedManifestException.MissingElement("manifest", info);
+
+    assertEquals("Error parsing the merged manifest for module \"" + myModule.getName() + "\": Missing element \"manifest\"",
+                 exception.getMessage());
   }
 
   public void testEmptySnapshotWithoutMergeResultHasNoLoggingRecords() throws Exception {

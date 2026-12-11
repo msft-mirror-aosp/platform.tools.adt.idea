@@ -38,8 +38,8 @@ internal sealed class MergedManifestException(
   class MergingError(module: Module, cause: Throwable) :
     MergedManifestException(null, "Manifest merger encountered an error processing module ${module.name}", cause)
 
-  class MissingAttribute(val element: String, val namespace: String?, val attribute: String, info: MergedManifestInfo) :
-    MergedManifestException(info, "Element \"$element\" missing attribute \"${attribute.prependNamespace(namespace)}\"")
+  class MissingAttribute(val element: String, val attribute: String, info: MergedManifestInfo) :
+    MergedManifestException(info, "Element \"$element\" missing attribute \"$attribute\"")
 
   class MissingElement(val element: String, info: MergedManifestInfo) : MergedManifestException(info, "Missing element \"$element\"")
 
@@ -49,9 +49,9 @@ internal sealed class MergedManifestException(
 }
 
 private fun MergedManifestInfo.errorMessage(reason: String): String {
-  return "Error parsing the merged manifest for module \"${facet.module.name}\": $reason\n${xmlDocument?.toXmlString()}"
+  val header = "Error parsing the merged manifest for module \"${facet.module.name}\": $reason"
+  val xml = xmlDocument?.toXmlString() ?: return header
+  return "$header\n$xml"
 }
-
-private fun String.prependNamespace(namespace: String?) = if (namespace == null) this else "$namespace:this"
 
 private fun Document.toXmlString() = XmlPrettyPrinter.prettyPrint(this, true)

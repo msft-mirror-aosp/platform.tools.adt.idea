@@ -204,7 +204,7 @@ public class MergedManifestSnapshotFactory {
       final String moduleSystemPackageName = ProjectSystemUtil.getModuleSystem(facet).getPackageName();
       final String packageName = moduleSystemPackageName != null ? moduleSystemPackageName : manifestPackageName;
       if (packageName == null) {
-        throw new MergedManifestException.MissingAttribute(TAG_MANIFEST, null, ATTRIBUTE_PACKAGE, mergedManifestInfo);
+        throw new MergedManifestException.MissingAttribute(TAG_MANIFEST, ATTRIBUTE_PACKAGE, mergedManifestInfo);
       }
 
       String versionCodeStr = getAttributeValue(root, ANDROID_URI, ATTR_VERSION_CODE);
