@@ -269,7 +269,8 @@ public final class AndroidProfilerLaunchTaskContributor implements AndroidLaunch
       profilingConfiguration,
       appPackageName,
       device.getAbis(),
-      createProjectSymbolLocator(project));
+      createProjectSymbolLocator(project),
+      new MappingFilesLocator(new ProjectR8MappingSource(project)));
     profilingConfiguration.addOptions(configurationBuilder, additionalOptions);
 
     if (configurationBuilder.hasArtOptions()) {
@@ -324,14 +325,16 @@ public final class AndroidProfilerLaunchTaskContributor implements AndroidLaunch
 
   /**
    * Builds the {@link AdditionalOptions} map for a startup CPU trace. For Callstack Sample traces, collects deduplicated native symbol
-   * directories across all architectures in {@code deviceAbis}.
+   * directories across all architectures in {@code deviceAbis}, and resolves the R8 mapping directly via {@link MappingFilesLocator}
+   * since the deployment record is written asynchronously after the process starts.
    */
   @VisibleForTesting
   @NotNull
   static Map<AdditionalOptions, Object> buildStartupAdditionalOptions(@NotNull ProfilingConfiguration profilingConfiguration,
                                                                       @NotNull String appPackageName,
                                                                       @NotNull List<String> deviceAbis,
-                                                                      @NotNull SymbolFilesLocator symbolLocator) {
+                                                                      @NotNull SymbolFilesLocator symbolLocator,
+                                                                      @NotNull MappingFilesLocator mappingLocator) {
     Map<AdditionalOptions, Object> additionalOptions = new HashMap<>();
     additionalOptions.put(AdditionalOptions.APP_PKG_NAME, appPackageName);
     if (profilingConfiguration.getTraceType() == TraceType.SIMPLEPERF) {
@@ -339,8 +342,33 @@ public final class AndroidProfilerLaunchTaskContributor implements AndroidLaunch
       if (!symbolDirs.isEmpty()) {
         additionalOptions.put(AdditionalOptions.SYMBOL_DIRS, symbolDirs);
       }
+      String mappingPath = resolveStartupProguardMapping(appPackageName, mappingLocator);
+      if (mappingPath != null) {
+        additionalOptions.put(AdditionalOptions.PROGUARD_MAPPING_FILES, List.of(mappingPath));
+      }
     }
     return additionalOptions;
+  }
+
+  @Nullable
+  private static String resolveStartupProguardMapping(@NotNull String appPackageName, @NotNull MappingFilesLocator mappingLocator) {
+    if (appPackageName.isEmpty() || !StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.get()) {
+      return null;
+    }
+    try {
+      String mappingPath = mappingLocator.getMappings().get(appPackageName);
+      if (mappingPath == null) {
+        getLogger().info("No R8 mapping file found for startup trace of " + appPackageName);
+      }
+      return mappingPath;
+    }
+    catch (CancellationException e) {
+      throw e;
+    }
+    catch (Exception e) {
+      getLogger().warn("Failed to resolve R8 mapping file for startup trace of " + appPackageName, e);
+      return null;
+    }
   }
 
   @NotNull

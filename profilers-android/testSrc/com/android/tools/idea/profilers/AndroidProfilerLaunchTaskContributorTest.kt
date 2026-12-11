@@ -18,6 +18,7 @@ package com.android.tools.idea.profilers
 import com.android.ddmlib.IDevice
 import com.android.sdklib.AndroidVersion
 import com.android.sdklib.devices.Abi
+import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.run.editor.ProfilerState
 import com.android.tools.idea.transport.TransportFileManager
 import com.android.tools.nativeSymbolizer.DynamicSymbolSource
@@ -34,6 +35,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.testFramework.ProjectRule
 import java.io.File
 import java.util.concurrent.CancellationException
+import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
@@ -44,6 +46,14 @@ import org.mockito.kotlin.whenever
 class AndroidProfilerLaunchTaskContributorTest {
   @get:Rule val projectRule = ProjectRule()
   @get:Rule val temporaryFolder = TemporaryFolder()
+
+  private val emptySymbolLocator = SymbolFilesLocator(DynamicSymbolSource())
+  private val emptyMappingLocator = MappingFilesLocator { emptyList() }
+
+  @After
+  fun tearDown() {
+    StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.clearOverride()
+  }
 
   private fun symbolLocator(block: (Abi) -> Collection<File>): SymbolFilesLocator =
     SymbolFilesLocator(
@@ -109,6 +119,7 @@ class AndroidProfilerLaunchTaskContributorTest {
         "com.example.app",
         listOf("arm64-v8a", "armeabi-v7a"),
         symbolLocator,
+        emptyMappingLocator,
       )
 
     val configBuilder = Trace.TraceConfiguration.newBuilder()
@@ -131,6 +142,7 @@ class AndroidProfilerLaunchTaskContributorTest {
         "com.example.app",
         listOf("unknown-abi", "arm64-v8a", "armeabi-v7a", "armeabi"),
         symbolLocator,
+        emptyMappingLocator,
       )
 
     assertThat(additionalOptions[AdditionalOptions.SYMBOL_DIRS]).isEqualTo(listOf(arm32Dir.absolutePath))
@@ -147,6 +159,7 @@ class AndroidProfilerLaunchTaskContributorTest {
         "com.example.app",
         listOf("arm64-v8a"),
         SymbolFilesLocator(DynamicSymbolSource().add("arm64", emptyDir)),
+        emptyMappingLocator,
       )
     assertThat(noSymbolsOptions).containsExactly(AdditionalOptions.APP_PKG_NAME, "com.example.app")
 
@@ -161,6 +174,7 @@ class AndroidProfilerLaunchTaskContributorTest {
         "com.example.app",
         listOf("unknown-abi"),
         trackingLocator,
+        emptyMappingLocator,
       )
     assertThat(queried).isFalse()
     assertThat(emptyArchOptions).containsExactly(AdditionalOptions.APP_PKG_NAME, "com.example.app")
@@ -175,6 +189,7 @@ class AndroidProfilerLaunchTaskContributorTest {
         "com.example.app",
         listOf("arm64-v8a"),
         failingSymbolLocator,
+        emptyMappingLocator,
       )
     assertThat(fallbackOptions).containsExactly(AdditionalOptions.APP_PKG_NAME, "com.example.app")
 
@@ -185,6 +200,7 @@ class AndroidProfilerLaunchTaskContributorTest {
         "com.example.app",
         listOf("arm64-v8a"),
         pceSymbolLocator,
+        emptyMappingLocator,
       )
     }
 
@@ -195,6 +211,130 @@ class AndroidProfilerLaunchTaskContributorTest {
         "com.example.app",
         listOf("arm64-v8a"),
         cancelledSymbolLocator,
+        emptyMappingLocator,
+      )
+    }
+  }
+
+  @Test
+  fun testStartupSimpleperfOptionsIncludeMatchingProguardMappingWhenFlagEnabled() {
+    StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.override(true)
+    val otherMappingFile = temporaryFolder.newFile("other_mapping.txt")
+    val appMappingFile = temporaryFolder.newFile("app_mapping.txt")
+
+    val mappingLocator = MappingFilesLocator {
+      listOf(
+        ProfilerR8MappingToken.R8Mapping(otherMappingFile.toPath(), "com.example.other"),
+        ProfilerR8MappingToken.R8Mapping(appMappingFile.toPath(), "com.example.app"),
+      )
+    }
+
+    val config = SimpleperfConfiguration("Callstack Sample")
+    val additionalOptions =
+      AndroidProfilerLaunchTaskContributor.buildStartupAdditionalOptions(
+        config,
+        "com.example.app",
+        emptyList(),
+        emptySymbolLocator,
+        mappingLocator,
+      )
+
+    val configBuilder = Trace.TraceConfiguration.newBuilder()
+    config.addOptions(configBuilder, additionalOptions)
+    assertThat(configBuilder.build().simpleperfOptions.proguardMappingFilesList).containsExactly(appMappingFile.absolutePath)
+  }
+
+  @Test
+  fun testStartupSimpleperfOptionsSkipProguardMappingWhenFlagDisabled() {
+    StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.override(false)
+    val appMappingFile = temporaryFolder.newFile("app_mapping.txt")
+    var mappingQueried = false
+    val mappingLocator = MappingFilesLocator {
+      mappingQueried = true
+      listOf(ProfilerR8MappingToken.R8Mapping(appMappingFile.toPath(), "com.example.app"))
+    }
+
+    val additionalOptions =
+      AndroidProfilerLaunchTaskContributor.buildStartupAdditionalOptions(
+        SimpleperfConfiguration("Callstack Sample"),
+        "com.example.app",
+        emptyList(),
+        emptySymbolLocator,
+        mappingLocator,
+      )
+
+    assertThat(mappingQueried).isFalse()
+    assertThat(additionalOptions).containsExactly(AdditionalOptions.APP_PKG_NAME, "com.example.app")
+  }
+
+  @Test
+  fun testStartupSimpleperfOptionsIgnoreUnmatchedPackageAndEmptyPackage() {
+    StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.override(true)
+    val otherMappingFile = temporaryFolder.newFile("other_mapping.txt")
+    val mappingLocator = MappingFilesLocator {
+      listOf(ProfilerR8MappingToken.R8Mapping(otherMappingFile.toPath(), "com.example.other"))
+    }
+
+    val unmatchedOptions =
+      AndroidProfilerLaunchTaskContributor.buildStartupAdditionalOptions(
+        SimpleperfConfiguration("Callstack Sample"),
+        "com.example.app",
+        emptyList(),
+        emptySymbolLocator,
+        mappingLocator,
+      )
+    assertThat(unmatchedOptions).containsExactly(AdditionalOptions.APP_PKG_NAME, "com.example.app")
+
+    var queriedForEmptyPackage = false
+    val trackingLocator = MappingFilesLocator {
+      queriedForEmptyPackage = true
+      emptyList()
+    }
+    val emptyPkgOptions =
+      AndroidProfilerLaunchTaskContributor.buildStartupAdditionalOptions(
+        SimpleperfConfiguration("Callstack Sample"),
+        "",
+        emptyList(),
+        emptySymbolLocator,
+        trackingLocator,
+      )
+    assertThat(queriedForEmptyPackage).isFalse()
+    assertThat(emptyPkgOptions).containsExactly(AdditionalOptions.APP_PKG_NAME, "")
+  }
+
+  @Test
+  fun testStartupSimpleperfOptionsHandleMappingLookupErrorsAndCancellation() {
+    StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.override(true)
+    val failingLocator = MappingFilesLocator { throw IllegalStateException("simulated lookup failure") }
+    val additionalOptions =
+      AndroidProfilerLaunchTaskContributor.buildStartupAdditionalOptions(
+        SimpleperfConfiguration("Callstack Sample"),
+        "com.example.app",
+        emptyList(),
+        emptySymbolLocator,
+        failingLocator,
+      )
+    assertThat(additionalOptions).containsExactly(AdditionalOptions.APP_PKG_NAME, "com.example.app")
+
+    val pceLocator = MappingFilesLocator { throw ProcessCanceledException() }
+    assertThrows(ProcessCanceledException::class.java) {
+      AndroidProfilerLaunchTaskContributor.buildStartupAdditionalOptions(
+        SimpleperfConfiguration("Callstack Sample"),
+        "com.example.app",
+        emptyList(),
+        emptySymbolLocator,
+        pceLocator,
+      )
+    }
+
+    val cancelledLocator = MappingFilesLocator { throw CancellationException("cancelled") }
+    assertThrows(CancellationException::class.java) {
+      AndroidProfilerLaunchTaskContributor.buildStartupAdditionalOptions(
+        SimpleperfConfiguration("Callstack Sample"),
+        "com.example.app",
+        emptyList(),
+        emptySymbolLocator,
+        cancelledLocator,
       )
     }
   }
@@ -212,10 +352,16 @@ class AndroidProfilerLaunchTaskContributorTest {
   }
 
   @Test
-  fun testStartupNonSimpleperfOptionsSkipSymbolLookup() {
+  fun testStartupNonSimpleperfOptionsSkipSymbolAndMappingLookups() {
+    StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.override(true)
     var symbolQueried = false
     val symbolLocator = symbolLocator {
       symbolQueried = true
+      emptyList()
+    }
+    var mappingQueried = false
+    val mappingLocator = MappingFilesLocator {
+      mappingQueried = true
       emptyList()
     }
 
@@ -225,9 +371,11 @@ class AndroidProfilerLaunchTaskContributorTest {
         "com.example.app",
         listOf("arm64-v8a"),
         symbolLocator,
+        mappingLocator,
       )
 
     assertThat(symbolQueried).isFalse()
+    assertThat(mappingQueried).isFalse()
     assertThat(additionalOptions).containsExactly(AdditionalOptions.APP_PKG_NAME, "com.example.app")
   }
 }
