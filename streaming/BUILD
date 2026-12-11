@@ -168,13 +168,13 @@ iml_test(
     data = [
         "//prebuilts/studio/sdk:emulator_next",
         "//prebuilts/studio/sdk:platform-tools",
-        "//prebuilts/studio/sdk:system_image_android-CANARY_r11_default",
+        "//prebuilts/studio/sdk:system_image_android-37_default",
         "//tools/adt/idea/streaming/integration/event-logger",
         "//tools/adt/idea/streaming/screen-sharing-agent",
         "//tools/adt/idea/streaming/screen-sharing-agent:native/x86_64/libscreen-sharing-agent.so",
     ],
     jvm_flags = emulator_test_jvm_flags(
-        "//prebuilts/studio/sdk:system_image_android-CANARY_r11_default",
+        "//prebuilts/studio/sdk:system_image_android-37_default",
         is_emu_next = True,
     ),
     module = ":intellij.android.streaming.integration",

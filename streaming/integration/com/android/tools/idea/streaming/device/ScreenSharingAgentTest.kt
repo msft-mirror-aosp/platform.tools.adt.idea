@@ -596,19 +596,32 @@ class ScreenSharingAgentTest {
       StudioFlags.DEVICE_MIRRORING_AGENT_LOG_LEVEL.overrideForTest("debug", disposable)
 
       adb = system.runAdb()
-      // Wait for the ADB server to finish initializing and generating ~/.android/adbkey before
-      // starting the emulator, so qemu-next doesn't generate a new key and kill the host ADB server.
-      adb.runCommand("devices") { waitForLog("List of devices attached", LONG_DEVICE_OPERATION_TIMEOUT) }
+      // Wait for the ADB server to bind port 5037 and generate ~/.android/adbkey before starting
+      // the emulator or running adb client commands, so neither races with server startup.
+      val adbKey = system.fileSystem.home.resolve(".android/adbkey")
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+        Files.exists(adbKey) &&
+          Files.size(adbKey) > 0 &&
+          try {
+            Socket(InetAddress.getLoopbackAddress(), 5037).use { true }
+          } catch (_: IOException) {
+            false
+          }
+      }
       emulator =
         system.runEmulator(
-          Emulator.SystemImage.API_CANARY_11,
+          Emulator.SystemImage.API_37,
           emptyList(),
           mapOf(
+            "hw.audioInput" to "no",
+            "hw.cpu.ncore" to "4",
             "hw.device.manufacturer" to "Google",
             "hw.device.name" to "pixel_10_pro_xl",
+            "hw.gps" to "no",
             "hw.lcd.density" to "480",
             "hw.lcd.height" to "2992",
             "hw.lcd.width" to "1344",
+            "hw.ramSize" to "4096",
           ),
         )
       emulator.waitForBoot()
@@ -620,10 +633,11 @@ class ScreenSharingAgentTest {
         waitForLog("All broadcast queues are idle!", 2.minutes)
       }
 
-      // Disable window and transition animations so splash-screen / launch transitions don't swallow input.
+      // Disable window/transition animations and error/ANR dialogs, and dismiss any system dialog
+      // (e.g. a System UI ANR dialog from cold boot) that could steal window focus from the test app.
       adb.runCommand(
         "shell",
-        "settings put global window_animation_scale 0 && settings put global transition_animation_scale 0 && settings put global animator_duration_scale 0",
+        "settings put global window_animation_scale 0 && settings put global transition_animation_scale 0 && settings put global animator_duration_scale 0 && settings put global hide_error_dialogs 1 && am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS",
         emulator = emulator,
       ) {
         waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
@@ -670,19 +684,28 @@ class ScreenSharingAgentTest {
     @JvmStatic
     @AfterClass
     fun tearDownClass() {
-      classDisposable?.let {
-        Disposer.dispose(it)
-        classDisposable = null
-      }
+      val failures = mutableListOf<Throwable>()
+      runCatching {
+          classDisposable?.let {
+            Disposer.dispose(it)
+            classDisposable = null
+          }
+        }
+        .onFailure(failures::add)
       if (::emulator.isInitialized) {
-        emulator.close()
+        runCatching { emulator.close() }.onFailure(failures::add)
       }
       // Don't tear this down if setup failed because it will create distracting stacks in the test failure.
       if (::deviceView.isInitialized) {
-        waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { !deviceView.isConnected }
+        runCatching { waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { !deviceView.isConnected } }.onFailure(failures::add)
       }
       if (::adb.isInitialized) {
-        adb.close()
+        runCatching { adb.close() }.onFailure(failures::add)
+      }
+      if (failures.isNotEmpty()) {
+        val first = failures.first()
+        failures.drop(1).forEach(first::addSuppressed)
+        throw first
       }
     }
 
