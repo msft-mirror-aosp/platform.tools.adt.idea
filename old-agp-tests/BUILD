@@ -429,7 +429,10 @@ local_generate_old_agp_tests_from_list(
             "tags": COMMON_OLD_AGP_TEST_TARGETS_TAGS,
         },
         {
-            "additional_jdks": ["17"],
+            "additional_jdks": [
+                "11",
+                "17",
+            ],
             "agp_version": AGP_9_4,
             "gradle_version": GRADLE_9_6_0,
             "shard_count": 5,
