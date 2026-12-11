@@ -406,13 +406,14 @@ class ScreenSharingAgentTest {
 
   private fun runEventLogger(block: EventLogStream.() -> Unit) {
     EventLogStream().use { eventStream ->
-      val port = eventStream.port
-      adb.runCommand("reverse", "tcp:$port", "tcp:$port", emulator = emulator) {
-        waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+      val hostPort = eventStream.port
+      var devicePort = 0
+      adb.runCommand("reverse", "tcp:0", "tcp:$hostPort", emulator = emulator) {
+        devicePort = waitForLog("(\\d+)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1).toInt()
       }
       var primaryFailure: Throwable? = null
       try {
-        adb.runCommand("shell", "$START_COMMAND --ei port $port", emulator = emulator) {
+        adb.runCommand("shell", "$START_COMMAND --ei port $devicePort", emulator = emulator) {
           val logLine = Pattern.quote("Starting: Intent { flg=0x${NO_ANIMATIONS.toString(16)} cmp=$APP_PKG/.$ACTIVITY (has extras) }")
           waitForLog(logLine, LONG_DEVICE_OPERATION_TIMEOUT)
         }
@@ -427,7 +428,9 @@ class ScreenSharingAgentTest {
         }
           .exceptionOrNull()
         val reverseFailure = runCatching {
-          adb.runCommand("reverse", "--remove", "tcp:$port", emulator = emulator) { waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT) }
+          adb.runCommand("reverse", "--remove", "tcp:$devicePort", emulator = emulator) {
+            waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+          }
         }
           .exceptionOrNull()
         val teardownFailures = listOfNotNull(stopFailure, reverseFailure)
