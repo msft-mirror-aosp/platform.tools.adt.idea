@@ -32,6 +32,7 @@ import com.android.tools.property.panel.impl.support.TextEditorFocusListener
 import com.android.tools.property.ptable.KEY_IS_VISUALLY_RESTRICTED
 import com.intellij.ide.actions.UndoRedoAction
 import com.intellij.ide.ui.laf.darcula.DarculaUIUtil
+import com.intellij.ide.ui.laf.darcula.ui.DarculaComboBoxUI
 import com.intellij.openapi.actionSystem.DataSink
 import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.ui.ClientProperty
@@ -52,6 +53,7 @@ import javax.swing.ListCellRenderer
 import javax.swing.UIManager
 import javax.swing.event.PopupMenuEvent
 import javax.swing.event.PopupMenuListener
+import javax.swing.plaf.ComboBoxUI
 import javax.swing.plaf.UIResource
 
 private const val RIGHT_OVERLAY_MARGIN = 6
@@ -140,12 +142,15 @@ class PropertyComboBox(private val model: ComboBoxPropertyEditorModel, private v
   }
 }
 
-private class WrappedComboBox(model: ComboBoxPropertyEditorModel, context: EditorContext) :
+private class WrappedComboBox(model: ComboBoxPropertyEditorModel, private val context: EditorContext) :
   CommonComboBox<EnumValue, ComboBoxPropertyEditorModel>(model), UiDataProvider {
   private val textField = editor.editorComponent as CommonTextField<*>
   private var inSetup = false
+  private var initialized = false
 
   init {
+    initialized = true
+    updateArrowButtonStyle()
     putClientProperty(DarculaUIUtil.COMPACT_PROPERTY, true)
 
     // Register key stroke navigation for dropdowns (textField is not editable)
@@ -274,6 +279,22 @@ private class WrappedComboBox(model: ComboBoxPropertyEditorModel, context: Edito
   private fun backtab(action: () -> Unit) {
     action()
     transferFocusBackward()
+  }
+
+  // Override setUI() rather than updateUI(): updateUI() delegates to setUI(), and a UI may also be
+  // installed directly with setUI().
+  override fun setUI(newUI: ComboBoxUI?) {
+    super.setUI(newUI)
+    // JComboBox's super-constructor calls setUI() before Kotlin initializes `context`.
+    if (initialized) {
+      updateArrowButtonStyle()
+    }
+  }
+
+  private fun updateArrowButtonStyle() {
+    if (context != EditorContext.STAND_ALONE_EDITOR) {
+      (ui as? DarculaComboBoxUI)?.isPaintArrowButton = false
+    }
   }
 
   override fun updateFromModel() {
