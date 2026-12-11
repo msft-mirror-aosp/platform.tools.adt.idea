@@ -199,6 +199,13 @@ internal constructor(
   // returns TOOLS_ONLY. This property can be accessed from a non UI thread.
   val namespaceResolver: ResourceNamespace.Resolver
     get() {
+      model.getCachedNamespaceResolver(firstComponent)?.let {
+        return it
+      }
+      val app = ApplicationManager.getApplication()
+      if (app.isDispatchThread && !app.isReadAccessAllowed) {
+        return ResourceNamespace.Resolver.EMPTY_RESOLVER
+      }
       val element = firstTag ?: return ResourceNamespace.Resolver.EMPTY_RESOLVER
 
       fun withTag(compute: (XmlTag) -> String?): String? {

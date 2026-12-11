@@ -28,6 +28,8 @@ import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.command.undo.UndoManager
 import com.intellij.psi.xml.XmlAttributeValue
 import com.intellij.refactoring.actions.RenameElementAction
@@ -62,7 +64,16 @@ open class NlIdPropertyItem(
   // The RenameProcessor used here is one example.
   // Workaround for now: read the attribute directly from the XmlAttribute.
   override val rawValue: String?
-    get() = readIdFromPsi()
+    get() {
+      if (model.hasCachedValueFor(this)) {
+        return model.getPropertyValue(this)
+      }
+      val app = ApplicationManager.getApplication()
+      if (app.isDispatchThread && !app.isReadAccessAllowed) {
+        return model.getPropertyValue(this)
+      }
+      return readIdFromPsi()
+    }
 
   override val resolvedValue: String?
     get() = rawValue
@@ -75,15 +86,19 @@ open class NlIdPropertyItem(
         // b/134522901: Avoid updating the property during undo/redo
         return
       }
-      val oldId = stripIdPrefix(super.value)
       val newId = stripIdPrefix(value)
       val newValue = toValue(newId)
-      val tag = model.getPropertyTag(this)
-      val attribute = if (tag != null && tag.isValid) tag.getAttribute(ATTR_ID, ANDROID_URI) else null
-      val xmlValue = attribute?.valueElement
+      val (oldId, xmlValue) =
+        runReadAction {
+          val tag = model.getPropertyTag(this)
+          val attribute = if (tag != null && tag.isValid) tag.getAttribute(ATTR_ID, ANDROID_URI) else null
+          Pair(stripIdPrefix(attribute?.value), attribute?.valueElement)
+        }
 
       if (!renameRefactoring(xmlValue, oldId, newId, newValue)) {
         super.value = newValue
+      } else {
+        model.scheduleValueSnapshotRefresh(forceNotify = true)
       }
     }
 

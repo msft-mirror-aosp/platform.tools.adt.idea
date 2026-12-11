@@ -75,10 +75,12 @@ class EditorBasedTableCellRenderer<in P : PropertyItem>(
     val key = ControlKey(controlType, hasBrowseButton)
 
     val (model, editor) = componentCache[key] ?: createEditor(key, property, column, depth, table.gridLineColor)
+    // Update model.property before the observable renderer flags so their fireValueChanged()
+    // notifications read the current cell's property instead of a stale one from a prior selection.
+    model.property = property
     model.isUsedInRendererWithSelection = isSelected && hasFocus
     model.isExpandedTableItem = (item as? PTableGroupItem)?.let { table.isExpanded(it) } ?: false
     model.tableExpansionState = computeTableExpansionState(table, item, column)
-    model.property = property
     if (model.isCustomHeight) {
       table.updateRowHeight(item, column, editor, false)
     }

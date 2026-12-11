@@ -534,6 +534,23 @@ public class NlComponent implements NlAttributesHolder {
     return getAttributeImpl(namespace, attribute, /* styleResolution */ true);
   }
 
+  /**
+   * Returns the attribute value from the current {@link TagSnapshot} without falling back to PSI,
+   * filtering out the synthetic {@link #ID_DYNAMIC} id added to {@code ListView} snapshots.
+   */
+  @Nullable
+  public String getSnapshotAttribute(@Nullable String namespace, @NotNull String attribute) {
+    TagSnapshot snapshot = mySnapshot;
+    if (snapshot == null) {
+      return null;
+    }
+    String value = snapshot.getAttribute(attribute, namespace);
+    if (ID_DYNAMIC.equals(value) && attribute.equals(ATTR_ID) && ANDROID_URI.equals(namespace) && getTagName().equals(LIST_VIEW)) {
+      return null;
+    }
+    return value;
+  }
+
   @Nullable
   private String getAttributeImpl(@Nullable String namespace, @NotNull String attribute, boolean styleResolution) {
     TagSnapshot snapshot = mySnapshot;

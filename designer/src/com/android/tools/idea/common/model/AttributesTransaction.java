@@ -192,6 +192,25 @@ public class AttributesTransaction implements NlAttributesHolder {
     return myComponent.getAttribute(namespace, attribute);
   }
 
+  /**
+   * Returns the pending attribute value if this attribute has been modified in the transaction,
+   * or {@code defaultValue} if it has no pending modification (without reading from the component).
+   */
+  @Nullable
+  public String getPendingAttributeOrDefault(@Nullable String namespace, @NotNull String attribute, @Nullable String defaultValue) {
+    myLock.readLock().lock();
+    try {
+      if (!isValid) {
+        return defaultValue;
+      }
+      PendingAttribute pendingAttribute = myPendingAttributes.get(attributeKey(namespace, attribute));
+      return pendingAttribute != null ? pendingAttribute.value : defaultValue;
+    }
+    finally {
+      myLock.readLock().unlock();
+    }
+  }
+
   @NotNull
   public NlComponent getComponent() {
     return myComponent;
@@ -203,15 +222,21 @@ public class AttributesTransaction implements NlAttributesHolder {
    * @see #apply()
    */
   boolean finishTransaction() {
-    assert isValid;
-    isValid = false;
+    myLock.writeLock().lock();
+    try {
+      assert isValid;
+      isValid = false;
 
-    myComponent.myCurrentTransaction = null;
-    boolean hadPendingChanges = !myPendingAttributes.isEmpty();
-    myPendingAttributes.clear();
-    myOriginalValues.clear();
+      myComponent.myCurrentTransaction = null;
+      boolean hadPendingChanges = !myPendingAttributes.isEmpty();
+      myPendingAttributes.clear();
+      myOriginalValues.clear();
 
-    return hadPendingChanges;
+      return hadPendingChanges;
+    }
+    finally {
+      myLock.writeLock().unlock();
+    }
   }
 
   /**
