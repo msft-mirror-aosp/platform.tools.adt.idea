@@ -48,10 +48,12 @@ import com.android.sdklib.deviceprovisioner.DeviceState.Disconnected
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.FakeAvdManager
 import com.android.sdklib.deviceprovisioner.FakeAvdScanner
+import com.android.sdklib.deviceprovisioner.LocalEmulatorContext
 import com.android.sdklib.deviceprovisioner.LocalEmulatorDeviceHandle
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProvisionerPlugin
 import com.android.sdklib.deviceprovisioner.RunningAvd
+import com.android.sdklib.deviceprovisioner.emptyDeviceIcons
 import com.android.sdklib.deviceprovisioner.makeAvdInfo
 import com.android.sdklib.deviceprovisioner.testContext
 import com.android.sdklib.internal.avd.AvdInfo
@@ -109,6 +111,7 @@ import kotlin.reflect.KClass
 import kotlin.reflect.full.isSubclassOf
 import kotlin.reflect.full.memberProperties
 import kotlin.test.assertFailsWith
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -154,6 +157,13 @@ class StudioLocalEmulatorProvisionerPluginTest {
   private lateinit var avdManager: FakeAvdManager
   private lateinit var plugin: StudioLocalEmulatorProvisionerPlugin
   private lateinit var provisioner: DeviceProvisioner
+
+  private fun localEmulatorContext() =
+    LocalEmulatorContext(
+      adbSession.host.loggerFactory.createLogger(StudioLocalEmulatorProvisionerPluginTest::class.java),
+      emptyDeviceIcons,
+      Clock.System,
+    )
 
   @Before
   fun setUp() {
@@ -225,10 +235,8 @@ class StudioLocalEmulatorProvisionerPluginTest {
             context = testContext(this),
             avdScanner = NullAvdScanner(handleScope),
             scope = handleScope,
-            extensions = emptyList(),
             initialAvdInfo = makeAvdInfo(createInMemoryFileSystemAndFolder("avds"), 1),
           ),
-        context = testContext(this),
         deviceHandleFlow = MutableStateFlow(emptyList()),
         edtDispatcher = UnconfinedTestDispatcher(testScheduler),
       )
@@ -258,10 +266,8 @@ class StudioLocalEmulatorProvisionerPluginTest {
             context = testContext(this),
             avdScanner = NullAvdScanner(handleScope),
             scope = handleScope,
-            extensions = emptyList(),
             initialAvdInfo = makeAvdInfo(createInMemoryFileSystemAndFolder("avds"), 1, tag = SystemImageTags.AI_GLASSES_TAG),
           ),
-        context = testContext(this),
         deviceHandleFlow = MutableStateFlow(emptyList()),
         edtDispatcher = UnconfinedTestDispatcher(testScheduler),
       )
@@ -863,14 +869,12 @@ class StudioLocalEmulatorProvisionerPluginTest {
           context = testContext(this),
           avdScanner = NullAvdScanner(handleScope),
           scope = handleScope,
-          extensions = emptyList(),
           initialAvdInfo = missingImageAvdInfo(avdRoot, AvdStatus.ERROR_IMAGE_MISSING),
         )
       val handle =
         StudioLocalEmulatorDeviceHandle(
           projectRule.project,
           baseDeviceHandle = baseHandle,
-          context = testContext(this),
           deviceHandleFlow = MutableStateFlow(emptyList()),
           edtDispatcher = UnconfinedTestDispatcher(testScheduler),
         )
@@ -1058,10 +1062,10 @@ class StudioLocalEmulatorProvisionerPluginTest {
   @Test
   fun testUnpairGlasses_stopTimeout_throwsDeviceActionExceptionWithoutModalDialog(): Unit = runBlockingWithTimeout {
     val stuckInfo = missingImageAvdInfo(avdManager.avdRoot, AvdStatus.OK)
-    val stuckBase = LocalEmulatorDeviceHandle(plugin.context, NullAvdScanner(session.scope), session.scope, emptyList(), stuckInfo)
+    val stuckBase = LocalEmulatorDeviceHandle(localEmulatorContext(), NullAvdScanner(session.scope), session.scope, stuckInfo)
     val stuckActivate = launch { stuckBase.activate { awaitCancellation() } }
     val stuckHandle =
-      StudioLocalEmulatorDeviceHandle(projectRule.project, stuckBase, plugin.context, plugin.devices).apply {
+      StudioLocalEmulatorDeviceHandle(projectRule.project, stuckBase, plugin.devices).apply {
         setUnpairTimeoutsForTest(stopWaitTimeout = 200.milliseconds)
       }
     yieldUntil { stuckHandle.state.isTransitioning }
@@ -1147,8 +1151,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
           fun wrap(info: AvdInfo) =
             StudioLocalEmulatorDeviceHandle(
               null,
-              LocalEmulatorDeviceHandle(ctx, NullAvdScanner(handleScope), handleScope, emptyList(), info),
-              ctx,
+              LocalEmulatorDeviceHandle(ctx, NullAvdScanner(handleScope), handleScope, info),
               handlesFlow,
               commitDispatcher,
               UnconfinedTestDispatcher(testScheduler),
@@ -1316,19 +1319,18 @@ class StudioLocalEmulatorProvisionerPluginTest {
     // Second independent handle simulates another open project observing the same AVD.
     val projectBScope = session.scope.createChildScope()
     val glassesAvdInfo = avdManager.avds.first { deviceId(it.dataFolderPath.toString()) == glassesA.id }
+    val ctx = localEmulatorContext()
     val baseGlassesB =
       LocalEmulatorDeviceHandle(
-        context = plugin.context,
+        context = ctx,
         avdScanner = NullAvdScanner(projectBScope),
         scope = projectBScope,
-        extensions = emptyList(),
         initialAvdInfo = glassesAvdInfo,
       )
     val glassesB =
       StudioLocalEmulatorDeviceHandle(
         projectRule.project,
         baseDeviceHandle = baseGlassesB,
-        context = plugin.context,
         deviceHandleFlow = MutableStateFlow(emptyList()),
       )
     var consoleBKilled = false
@@ -1382,13 +1384,11 @@ class StudioLocalEmulatorProvisionerPluginTest {
               projectRule.project,
               baseDeviceHandle =
                 LocalEmulatorDeviceHandle(
-                  context = plugin.context,
+                  context = ctx,
                   avdScanner = NullAvdScanner(pausedScope),
                   scope = pausedScope,
-                  extensions = emptyList(),
                   initialAvdInfo = glassesAvdInfo,
                 ),
-              context = plugin.context,
               deviceHandleFlow = MutableStateFlow(emptyList()),
             )
           assertThat(glassesCDisconnected.state).isInstanceOf(Disconnected::class.java)
@@ -1417,7 +1417,6 @@ class StudioLocalEmulatorProvisionerPluginTest {
             StudioLocalEmulatorDeviceHandle(
               projectRule.project,
               baseDeviceHandle = baseConnectedC,
-              context = plugin.context,
               deviceHandleFlow = MutableStateFlow(emptyList()),
             )
           assertThat(glassesCConnected.state).isInstanceOf(DeviceState.Connected::class.java)
@@ -1460,13 +1459,13 @@ class StudioLocalEmulatorProvisionerPluginTest {
     val phoneScope = session.scope.createChildScope()
     val pausedDispatcher = StandardTestDispatcher()
     val pausedScope = CoroutineScope(Job() + pausedDispatcher)
+    val ctx = localEmulatorContext()
     val handlesFlow = MutableStateFlow<List<StudioLocalEmulatorDeviceHandle>>(emptyList())
-    val basePhone = LocalEmulatorDeviceHandle(plugin.context, NullAvdScanner(phoneScope), phoneScope, emptyList(), phoneInfo)
+    val basePhone = LocalEmulatorDeviceHandle(ctx, NullAvdScanner(phoneScope), phoneScope, phoneInfo)
     val phone =
       StudioLocalEmulatorDeviceHandle(
         project = null,
         baseDeviceHandle = basePhone,
-        context = plugin.context,
         deviceHandleFlow = handlesFlow,
         edtDispatcher = Dispatchers.Unconfined,
       )
@@ -1479,8 +1478,8 @@ class StudioLocalEmulatorProvisionerPluginTest {
       "Bonded devices: 0\n",
     )
 
-    val pairedGlassesProps = plugin.context.disconnectedDeviceProperties(glassesInfo)
-    val unpairedGlassesProps = plugin.context.disconnectedDeviceProperties(unpairedGlassesInfo)
+    val pairedGlassesProps = ctx.disconnectedDeviceProperties(glassesInfo)
+    val unpairedGlassesProps = ctx.disconnectedDeviceProperties(unpairedGlassesInfo)
     val baseGlassesStateFlow = MutableStateFlow<DeviceState>(Disconnected(pairedGlassesProps))
     var currentAvdInfo = glassesInfo
     val baseGlasses =
@@ -1508,7 +1507,6 @@ class StudioLocalEmulatorProvisionerPluginTest {
       StudioLocalEmulatorDeviceHandle(
         project = null,
         baseDeviceHandle = baseGlasses,
-        context = plugin.context,
         deviceHandleFlow = handlesFlow,
         edtDispatcher = Dispatchers.Unconfined,
       )

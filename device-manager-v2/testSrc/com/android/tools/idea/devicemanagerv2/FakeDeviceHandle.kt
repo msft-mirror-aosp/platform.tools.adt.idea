@@ -27,7 +27,6 @@ import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceProperties
 import com.android.sdklib.deviceprovisioner.DeviceState
 import com.android.sdklib.deviceprovisioner.DeviceTemplate
-import com.android.sdklib.deviceprovisioner.PairGlassesAction
 import com.android.sdklib.deviceprovisioner.RepairDeviceAction
 import com.android.tools.analytics.UsageTrackerRule
 import com.android.tools.idea.deviceprovisioner.DeletableDeviceHandle
@@ -36,7 +35,6 @@ import com.google.wireless.android.sdk.stats.AndroidStudioEvent
 import com.google.wireless.android.sdk.stats.DeviceManagerEvent
 import com.intellij.openapi.project.Project
 import icons.StudioIcons
-import java.awt.Component
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,8 +55,6 @@ internal class FakeDeviceHandle(
   override val repairDeviceAction = FakeRepairDeviceAction()
   override val wipeDataAction = FakeWipeDataAction()
   override val coldBootAction = FakeColdBootAction()
-
-  override val pairGlassesAction = FakePairGlassesAction()
 
   /**
    * Updates the state of the device to Connected, using a mock ConnectedDevice.
@@ -132,15 +128,6 @@ internal class FakeDeviceHandle(
 
   override suspend fun delete(project: Project?) {
     deleteCount++
-  }
-
-  inner class FakePairGlassesAction : PairGlassesAction {
-    var invoked = 0
-    override val presentation = MutableStateFlow(StudioDefaultDeviceActionPresentation.fromContext())
-
-    override suspend fun pairGlasses(parent: Component?) {
-      invoked++
-    }
   }
 }
 

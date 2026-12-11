@@ -3162,8 +3162,7 @@ class GlassesPairingWizardTest {
     val handles = infos.map { info ->
       StudioLocalEmulatorDeviceHandle(
         null,
-        LocalEmulatorDeviceHandle(testContext(this), scanner, handleScope, emptyList(), info),
-        testContext(this),
+        LocalEmulatorDeviceHandle(testContext(this), scanner, handleScope, info),
         handlesFlow,
         ioDispatcher,
         Dispatchers.EDT,

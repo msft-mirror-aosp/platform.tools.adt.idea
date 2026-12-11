@@ -38,7 +38,6 @@ import com.android.sdklib.deviceprovisioner.DeviceState.Disconnected
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.Extension
 import com.android.sdklib.deviceprovisioner.GlassesPairableDeviceHandle
-import com.android.sdklib.deviceprovisioner.LocalEmulatorContext
 import com.android.sdklib.deviceprovisioner.LocalEmulatorDeviceHandle
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProvisionerPlugin
@@ -142,7 +141,6 @@ private val pairedSettingsLock = Any()
 class StudioLocalEmulatorProvisionerPlugin(
   val scope: CoroutineScope,
   val basePlugin: LocalEmulatorProvisionerPlugin,
-  val context: LocalEmulatorContext,
   val project: Project?,
   val avdScanner: AvdScanner,
   val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -153,7 +151,7 @@ class StudioLocalEmulatorProvisionerPlugin(
     return if (extensionClass == NotificationBannersExtension::class.java) {
       @Suppress("UNCHECKED_CAST") NotificationBannersExtension(notificationBanners) as T
     } else {
-      basePlugin.extension(extensionClass)
+      null
     }
   }
 
@@ -172,7 +170,7 @@ class StudioLocalEmulatorProvisionerPlugin(
         for (baseHandle in baseHandles) {
           wrappedHandles.add(
             handles.computeIfAbsent(baseHandle as LocalEmulatorDeviceHandle) {
-              StudioLocalEmulatorDeviceHandle(project, baseHandle, context, devices, ioDispatcher)
+              StudioLocalEmulatorDeviceHandle(project, baseHandle, devices, ioDispatcher)
             }
           )
         }
@@ -223,7 +221,6 @@ class StudioLocalEmulatorProvisionerPlugin(
 class StudioLocalEmulatorDeviceHandle(
   private val project: Project?,
   private val baseDeviceHandle: LocalEmulatorDeviceHandle,
-  private val context: LocalEmulatorContext,
   private val deviceHandleFlow: StateFlow<List<StudioLocalEmulatorDeviceHandle>>,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val edtDispatcher: CoroutineContext = Dispatchers.EDT,
@@ -308,9 +305,6 @@ class StudioLocalEmulatorDeviceHandle(
 
   private val logger: Logger
     get() = thisLogger()
-
-  private val adbLogger
-    get() = context.logger
 
   private suspend fun refreshDevices() {
     baseDeviceHandle.avdScanner.rescan()
@@ -513,7 +507,7 @@ class StudioLocalEmulatorDeviceHandle(
     override val presentation = defaultPresentation.fromContext().enabledIfActivatable()
 
     override suspend fun snapshots(): List<LocalEmulatorSnapshot> =
-      withContext(ioDispatcher) { LocalEmulatorSnapshotReader(adbLogger).readSnapshots(avdInfo.dataFolderPath.resolve("snapshots")) }
+      withContext(ioDispatcher) { LocalEmulatorSnapshotReader(logger::warn).readSnapshots(avdInfo.dataFolderPath.resolve("snapshots")) }
 
     override suspend fun activate(snapshot: Snapshot) {
       val snapshotName = (snapshot as LocalEmulatorSnapshot).path.fileName.toString()

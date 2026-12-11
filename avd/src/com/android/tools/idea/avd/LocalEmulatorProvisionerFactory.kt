@@ -19,7 +19,6 @@ import com.android.adblib.AdbSession
 import com.android.sdklib.deviceprovisioner.AvdScanner
 import com.android.sdklib.deviceprovisioner.DeviceIcons
 import com.android.sdklib.deviceprovisioner.DeviceProvisionerPlugin
-import com.android.sdklib.deviceprovisioner.LocalEmulatorContext
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProvisionerPlugin
 import com.android.sdklib.deviceprovisioner.RunningAvd
 import com.android.tools.idea.adblib.AdbLibService
@@ -29,7 +28,6 @@ import com.android.tools.idea.deviceprovisioner.DeviceProvisionerFactory
 import com.intellij.openapi.project.Project
 import icons.StudioIcons
 import java.nio.file.Path
-import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 
@@ -65,12 +63,6 @@ class LocalEmulatorProvisionerFactory : DeviceProvisionerFactory {
           avdScanner = avdScanner,
           deviceIcons = icons,
           runningAvdsFlow = runningAvdsFlow,
-        ),
-      context =
-        LocalEmulatorContext(
-          logger = adbSession.host.loggerFactory.createLogger(StudioLocalEmulatorProvisionerPlugin::class.java),
-          deviceIcons = icons,
-          clock = Clock.System,
         ),
       project = project,
       avdScanner = avdScanner,
