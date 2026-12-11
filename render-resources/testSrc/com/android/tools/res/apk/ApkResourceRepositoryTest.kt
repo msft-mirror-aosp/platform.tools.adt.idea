@@ -17,6 +17,7 @@ package com.android.tools.res.apk
 
 import com.android.ide.common.rendering.api.ArrayResourceValue
 import com.android.ide.common.rendering.api.AttrResourceValue
+import com.android.ide.common.rendering.api.DensityBasedResourceValue
 import com.android.ide.common.rendering.api.PluralsResourceValue
 import com.android.ide.common.rendering.api.ResourceNamespace
 import com.android.ide.common.rendering.api.ResourceReference
@@ -25,9 +26,11 @@ import com.android.ide.common.rendering.api.StyleResourceValue
 import com.android.ide.common.resources.ResourceResolver
 import com.android.ide.common.resources.configuration.FolderConfiguration
 import com.android.ide.common.resources.getConfiguredResources
+import com.android.resources.Density
 import com.android.resources.ResourceType
 import com.android.testutils.TestUtils
 import com.android.tools.res.ids.apk.ApkResourceIdManager
+import com.google.common.truth.Truth.assertThat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -225,8 +228,7 @@ class ApkResourceRepositoryTest {
     val apkRes = ApkResourceRepository(path.toString()) { resId -> idManager.findById(resId)?.takeUnless { it in hiddenRefs } }
 
     // Unresolved external style aliases degrade to an empty StyleResourceValue so theme resolution does not fail with a ClassCastException.
-    val aliasStyle =
-      apkRes.getResources(ResourceReference.style(ResourceNamespace.RES_AUTO, "frameworkAliasStyle")).single().resourceValue
+    val aliasStyle = apkRes.getResources(ResourceReference.style(ResourceNamespace.RES_AUTO, "frameworkAliasStyle")).single().resourceValue
     assertTrue(aliasStyle is StyleResourceValue)
     val styleValue = aliasStyle as StyleResourceValue
     assertEquals("", styleValue.parentStyleName)
@@ -235,8 +237,11 @@ class ApkResourceRepositoryTest {
     // Other unresolved external simple aliases degrade to @null without aborting repository loading.
     assertEquals(
       "@null",
-      apkRes.getResources(ResourceReference(ResourceNamespace.RES_AUTO, ResourceType.STRING, "frameworkAliasString")).single()
-        .resourceValue?.value,
+      apkRes
+        .getResources(ResourceReference(ResourceNamespace.RES_AUTO, ResourceType.STRING, "frameworkAliasString"))
+        .single()
+        .resourceValue
+        ?.value,
     )
 
     // Unrelated resources remain intact.
@@ -274,8 +279,8 @@ class ApkResourceRepositoryTest {
 
     // Plurals reference fallback degrades the unresolved quantity to @null while preserving other quantities.
     val refPlurals =
-      apkRes.getResources(ResourceReference(ResourceNamespace.RES_AUTO, ResourceType.PLURALS, "frameworkRefPlurals")).single()
-        .resourceValue as PluralsResourceValue
+      apkRes.getResources(ResourceReference(ResourceNamespace.RES_AUTO, ResourceType.PLURALS, "frameworkRefPlurals")).single().resourceValue
+        as PluralsResourceValue
     assertEquals(2, refPlurals.pluralsCount)
     assertEquals("@null", refPlurals.getValue("one"))
     assertEquals("@android:string/cancel", refPlurals.getValue("other"))
@@ -373,5 +378,42 @@ class ApkResourceRepositoryTest {
     val emptyStyle = resolver.getResolvedResource(emptyStyleRef) as StyleResourceValue
     assertEquals(emptyStyleRef, emptyStyle.asReference())
     assertNull(resolver.getParent(emptyStyle))
+  }
+
+  @Test
+  fun testDensityBasedFileResourcesKeepTheirDensity() {
+    val path = TestUtils.resolveWorkspacePath(TEST_DATA_DIR + "apk-density-bitmaps.ap_")
+    val idManager = ApkResourceIdManager().apply { this.loadApkResources(path.toString()) }
+    val apkRes = ApkResourceRepository(path.toString()) { idManager.findById(it) }
+
+    fun valuesOf(type: ResourceType, name: String): List<ResourceValue> =
+      apkRes.getResources(ResourceReference(ResourceNamespace.RES_AUTO, type, name)).map { checkNotNull(it.resourceValue) }
+
+    // Bitmaps from density-qualified folders are density based, so that layoutlib scales them from their own density.
+    val dotDensities =
+      valuesOf(ResourceType.DRAWABLE, "dot").associate { value ->
+        assertThat(value).isInstanceOf(DensityBasedResourceValue::class.java)
+        (value as DensityBasedResourceValue).resourceDensity to value.value
+      }
+    assertThat(dotDensities.keys).containsExactly(Density.MEDIUM, Density.XXHIGH)
+    assertThat(dotDensities[Density.MEDIUM]).endsWith("!/res/drawable-mdpi-v4/dot.png")
+    assertThat(dotDensities[Density.XXHIGH]).endsWith("!/res/drawable-xxhdpi-v4/dot.png")
+
+    // Bitmaps from nodpi folders keep NODPI, so that layoutlib draws them unscaled, like resource folder repositories do.
+    val badge = valuesOf(ResourceType.DRAWABLE, "badge").single()
+    assertThat(badge).isInstanceOf(DensityBasedResourceValue::class.java)
+    assertThat((badge as DensityBasedResourceValue).resourceDensity).isEqualTo(Density.NODPI)
+    assertThat(badge.value).endsWith("!/res/drawable-nodpi-v4/badge.png")
+
+    // Files without a density qualifier, values of density-based types and resources of other types stay plain values.
+    val shapeValues = valuesOf(ResourceType.DRAWABLE, "shape")
+    assertThat(shapeValues).hasSize(2)
+    assertThat(shapeValues.filterIsInstance<DensityBasedResourceValue>()).isEmpty()
+    val colorDrawable = valuesOf(ResourceType.DRAWABLE, "colorDrawable").single()
+    assertThat(colorDrawable).isNotInstanceOf(DensityBasedResourceValue::class.java)
+    assertThat(colorDrawable.value).isEqualTo("#FF0000")
+    val spacing = valuesOf(ResourceType.DIMEN, "spacing").single()
+    assertThat(spacing).isNotInstanceOf(DensityBasedResourceValue::class.java)
+    assertThat(spacing.value).isEqualTo("4dp")
   }
 }

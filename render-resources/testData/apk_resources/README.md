@@ -28,3 +28,9 @@ The content of `apk-resource-aliases.ap_` was produced by the following steps (u
 1. `aapt2 compile --dir ResourceAliases/res -o compiled.zip`
 2. `aapt2 link -I prebuilts/studio/sdk/linux/platforms/android-36/android.jar --manifest ResourceAliases/AndroidManifest.xml -o out.apk compiled.zip`
 3. copying `resources.arsc` from `out.apk` into `apk-resource-aliases.ap_` with `zip -X apk-resource-aliases.ap_ resources.arsc`
+
+The content of `apk-density-bitmaps.ap_` was produced the same way from `DensityBitmaps` (the mdpi and nodpi PNGs are 2x2 and the xxhdpi PNG is 6x6, all opaque red squares):
+
+1. `aapt2 compile --dir DensityBitmaps/res -o compiled.zip`
+2. `aapt2 link -I prebuilts/studio/sdk/linux/platforms/android-36/android.jar --manifest DensityBitmaps/AndroidManifest.xml -o out.apk compiled.zip`
+3. copying `resources.arsc` from `out.apk` into `apk-density-bitmaps.ap_` with `zip -X apk-density-bitmaps.ap_ resources.arsc`

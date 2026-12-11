@@ -18,6 +18,8 @@ package com.android.tools.res.apk
 
 import com.android.ide.common.rendering.api.ArrayResourceValueImpl
 import com.android.ide.common.rendering.api.AttrResourceValueImpl
+import com.android.ide.common.rendering.api.DensityBasedResourceValue
+import com.android.ide.common.rendering.api.DensityBasedResourceValueImpl
 import com.android.ide.common.rendering.api.PluralsResourceValueImpl
 import com.android.ide.common.rendering.api.ResourceNamespace
 import com.android.ide.common.rendering.api.ResourceReference
@@ -29,6 +31,7 @@ import com.android.ide.common.resources.AbstractResourceRepository
 import com.android.ide.common.resources.ResourceItem
 import com.android.ide.common.resources.ResourceVisitor
 import com.android.ide.common.resources.SingleNamespaceResourceRepository
+import com.android.ide.common.resources.configuration.FolderConfiguration
 import com.android.resources.ResourceType
 import com.android.tools.apk.analyzer.BinaryXmlParser
 import com.android.tools.environment.Logger
@@ -61,7 +64,7 @@ class ApkResourceRepository(apkPath: String, private val resourceIdResolver: (In
       val name = typeChunkEntry.key()
       val resRef = ResourceReference(ResourceNamespace.RES_AUTO, resType, name)
       val resValue =
-        typeChunkEntry.createResValue(resRef, apkPath, stringPool, declaredPackageIds, onUnresolved) { resId ->
+        typeChunkEntry.createResValue(resRef, folderConfig, apkPath, stringPool, declaredPackageIds, onUnresolved) { resId ->
           resourceIdResolver.invoke(resId)
         }
 
@@ -136,8 +139,9 @@ private const val MAX_UNRESOLVED_SAMPLES = 10
  * * `<item type="style" name="Alias">@style/Base</item>` is a resource alias, encoded as a reference to the aliased resource.
  *
  * Simple entries are represented as a plain [ResourceValueImpl] whose value is the (reference) value of the entry, regardless of the
- * resource type. This matches the runtime behavior of the framework (AssetManager2 treats such entries as values, not bags, and follows
- * alias references during reference resolution). See [createSimpleResValue] for the exceptions to this rule.
+ * resource type, except for density-based file resources (see [createSimpleResValue]). This matches the runtime behavior of the framework
+ * (AssetManager2 treats such entries as values, not bags, and follows alias references during reference resolution). See
+ * [createSimpleResValue] for the exceptions to this rule.
  *
  * References to package IDs not in [declaredPackageIds] can remain unresolvable by [resLookUp] even with an up-to-date Layoutlib:
  * * Private framework IDs (`@*android:...`, `0x01xxxxxx`) that shift across platform builds (not pinned in `public.xml`) or are stripped
@@ -156,6 +160,7 @@ private const val MAX_UNRESOLVED_SAMPLES = 10
  */
 internal fun TypeChunk.Entry.createResValue(
   resRef: ResourceReference,
+  folderConfig: FolderConfiguration,
   apkPath: String,
   stringPool: StringPoolChunk,
   declaredPackageIds: Set<Int> = emptySet(),
@@ -164,7 +169,7 @@ internal fun TypeChunk.Entry.createResValue(
 ): ResourceValue {
   if (!this.isComplex) {
     val binResVal = this.value() ?: throw IllegalArgumentException("Unexpected null value for ${resRef.resourceType}")
-    return createSimpleResValue(resRef, binResVal, apkPath, stringPool, declaredPackageIds, onUnresolved, resLookUp)
+    return createSimpleResValue(resRef, folderConfig, binResVal, apkPath, stringPool, declaredPackageIds, onUnresolved, resLookUp)
   }
   return when (resRef.resourceType) {
     // Following logic in frameworks/base/tools/aapt2/format/binary/ResEntryWriter.cpp
@@ -247,9 +252,14 @@ internal fun TypeChunk.Entry.createResValue(
  * * An unresolved reference to a package ID not in [declaredPackageIds] falls back without failing the loading of the whole repository:
  *   [ResourceType.ATTR] degrades to an empty [AttrResourceValueImpl], [ResourceType.STYLE] degrades to an empty [StyleResourceValueImpl],
  *   and all other types degrade to `@null`. Unresolved references within [declaredPackageIds] still throw.
+ * * A file of a density-based resource type (see [DensityBasedResourceValue.isDensityBasedResourceType]) from a configuration with a
+ *   density qualifier (e.g. `res/drawable-xxhdpi-v4/icon.png`) is represented as a [DensityBasedResourceValueImpl], like in resource
+ *   repositories loaded from resource folders. Layoutlib uses the density of such a value to scale bitmaps and treats bitmaps of any other
+ *   value as mdpi.
  */
 private fun createSimpleResValue(
   resRef: ResourceReference,
+  folderConfig: FolderConfiguration,
   binResVal: BinaryResourceValue,
   apkPath: String,
   stringPool: StringPoolChunk,
@@ -272,7 +282,16 @@ private fun createSimpleResValue(
         else -> ResourceValueImpl(resRef, "@null")
       }
     }
-  return ResourceValueImpl(resRef, convertToApkRefIfNeeded(value, resRef.resourceType, apkPath))
+  val resolvedValue = convertToApkRefIfNeeded(value, resRef.resourceType, apkPath)
+  val density = folderConfig.densityQualifier?.value
+  if (
+    density != null &&
+      DensityBasedResourceValue.isDensityBasedResourceType(resRef.resourceType) &&
+      isResourceFileReference(value, resRef.resourceType)
+  ) {
+    return DensityBasedResourceValueImpl(resRef, resolvedValue, density)
+  }
+  return ResourceValueImpl(resRef, resolvedValue)
 }
 
 /** Whether this value is `@null` or `@empty`, see `Res_value::TYPE_NULL` and `Res_value::TYPE_REFERENCE` in ResourceTypes.h. */
