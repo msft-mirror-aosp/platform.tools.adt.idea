@@ -623,12 +623,13 @@ def _declare_stamped_file(ctx, files, platform, path):
 
 def _produce_manifest(ctx, platform, platform_files):
     out = ctx.outputs.manifest
+    unstamped = ctx.actions.declare_file(out.basename + ".unstamped", sibling = out)
     config = ctx.attr.configuration[_ConfigurationInfo]
     build_txt = platform_files[platform.resource_path + "build.txt"]
     resources_jar = platform_files[platform.base_path + "lib/resources.jar"]
 
     channel = _get_channel_info(config.version_type)
-    args = ["--out", out.path]
+    args = ["--out", unstamped.path]
     args += ["--build_txt", build_txt.path]
     args += ["--resources_jar", resources_jar.path]
     args += ["--channel", channel]
@@ -636,13 +637,18 @@ def _produce_manifest(ctx, platform, platform_files):
     args += ["--patch_name", _form_patch_name(ctx)]
 
     ctx.actions.run(
-        inputs = [build_txt, resources_jar, ctx.info_file, ctx.version_file],
-        outputs = [out],
+        inputs = [build_txt, resources_jar],
+        outputs = [unstamped],
         executable = ctx.executable._generate_build_metadata,
         arguments = args,
         progress_message = "Producing manifest for %s..." % ctx.attr.name,
         mnemonic = "stamper",
     )
+
+    stamp_args = ctx.actions.args()
+    stamp_args.add("--version_file", ctx.version_file)
+    stamp_args.add("--replace_build_day")
+    _stamp(ctx, stamp_args, [ctx.version_file], unstamped, out)
 
 def _produce_update_message_html(ctx):
     config = ctx.attr.configuration[_ConfigurationInfo]

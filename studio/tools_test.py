@@ -417,6 +417,25 @@ FORMATTED_DATE 2025 May 05 20 54 54 Mon""",
     ])
     self.assertEqual("Some AA text b2020-08-19b here", read_file(after))
 
+  def test_replace_build_day_in_manifest(self):
+    volatile = create_file("volatile.txt", "BUILD_TIMESTAMP 1597877532")
+    before = create_file(
+        "manifest.unstamped",
+        'patch_name: "Nightly __BUILD_DAY__"\n'
+        'full_name: "Quail 4 | 2026.1.4 Nightly 2020-08-19"\n',
+    )
+    after = get_path("manifest.textproto")
+    stamper.main([
+        "--version_file", volatile,
+        "--replace_build_day",
+        "--stamp", before, after,
+    ])
+    self.assertEqual(
+        'patch_name: "Nightly 2020-08-19"\n'
+        'full_name: "Quail 4 | 2026.1.4 Nightly 2020-08-19"\n',
+        read_file(after),
+    )
+
   def test_inject(self):
     build_txt = create_file("build.txt", "AI-1234.3333")
     before = create_zip("before.jar", {
