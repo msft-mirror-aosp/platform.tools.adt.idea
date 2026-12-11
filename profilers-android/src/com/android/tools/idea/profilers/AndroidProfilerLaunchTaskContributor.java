@@ -39,6 +39,9 @@ import com.android.tools.idea.run.profiler.CpuProfilerConfigsState;
 import com.android.tools.idea.transport.TransportFileManager;
 import com.android.tools.idea.transport.TransportService;
 import com.android.tools.idea.util.StudioPathManager;
+import com.android.tools.nativeSymbolizer.ProjectSymbolSource;
+import com.android.tools.nativeSymbolizer.SymbolFilesLocator;
+import com.android.tools.nativeSymbolizer.SymbolSource;
 import com.android.tools.profiler.proto.Commands;
 import com.android.tools.profiler.proto.Common;
 import com.android.tools.profiler.proto.Trace;
@@ -49,20 +52,27 @@ import com.android.tools.profilers.cpu.config.ProfilingConfiguration;
 import com.android.tools.profilers.cpu.config.ProfilingConfiguration.AdditionalOptions;
 import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType;
 import com.android.tools.profilers.perfetto.config.PerfettoTraceConfigBuilders;
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.execution.Executor;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.RunnerAndConfigurationSettings;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.application.PathManager;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -255,7 +265,12 @@ public final class AndroidProfilerLaunchTaskContributor implements AndroidLaunch
       .setTempPath(traceFilePath);
 
     // Set the options field of the TraceConfiguration with the respective profiling configuration.
-    profilingConfiguration.addOptions(configurationBuilder, Map.of(AdditionalOptions.APP_PKG_NAME, appPackageName));
+    Map<AdditionalOptions, Object> additionalOptions = buildStartupAdditionalOptions(
+      profilingConfiguration,
+      appPackageName,
+      device.getAbis(),
+      createProjectSymbolLocator(project));
+    profilingConfiguration.addOptions(configurationBuilder, additionalOptions);
 
     if (configurationBuilder.hasArtOptions()) {
       configurationBuilder.getArtOptionsBuilder().setProfilerOutputVersion(getArtMethodTraceOutputVersion(profilerDevice, StudioFlags.PROFILER_METHOD_TRACE_IN_EDITOR.get()));
@@ -305,6 +320,96 @@ public final class AndroidProfilerLaunchTaskContributor implements AndroidLaunch
     }
     argsBuilder.append(" --streaming");
     return argsBuilder.toString();
+  }
+
+  /**
+   * Builds the {@link AdditionalOptions} map for a startup CPU trace. For Callstack Sample traces, collects deduplicated native symbol
+   * directories across all architectures in {@code deviceAbis}.
+   */
+  @VisibleForTesting
+  @NotNull
+  static Map<AdditionalOptions, Object> buildStartupAdditionalOptions(@NotNull ProfilingConfiguration profilingConfiguration,
+                                                                      @NotNull String appPackageName,
+                                                                      @NotNull List<String> deviceAbis,
+                                                                      @NotNull SymbolFilesLocator symbolLocator) {
+    Map<AdditionalOptions, Object> additionalOptions = new HashMap<>();
+    additionalOptions.put(AdditionalOptions.APP_PKG_NAME, appPackageName);
+    if (profilingConfiguration.getTraceType() == TraceType.SIMPLEPERF) {
+      List<String> symbolDirs = resolveStartupSymbolDirs(appPackageName, getCandidateCpuArches(deviceAbis), symbolLocator);
+      if (!symbolDirs.isEmpty()) {
+        additionalOptions.put(AdditionalOptions.SYMBOL_DIRS, symbolDirs);
+      }
+    }
+    return additionalOptions;
+  }
+
+  @NotNull
+  private static List<String> resolveStartupSymbolDirs(@NotNull String appPackageName,
+                                                       @NotNull List<String> candidateCpuArches,
+                                                       @NotNull SymbolFilesLocator symbolLocator) {
+    try {
+      LinkedHashSet<String> symbolDirs = new LinkedHashSet<>();
+      for (String cpuArch : candidateCpuArches) {
+        for (File dir : symbolLocator.getDirectories(cpuArch)) {
+          symbolDirs.add(dir.getAbsolutePath());
+        }
+      }
+      if (!symbolDirs.isEmpty()) {
+        getLogger().info("Resolved " + symbolDirs.size() + " native symbol directory(ies) for startup trace of " + appPackageName +
+                         " across arches " + candidateCpuArches);
+        return List.copyOf(symbolDirs);
+      }
+      if (!candidateCpuArches.isEmpty()) {
+        getLogger().info("No native symbol directories found for startup trace of " + appPackageName +
+                         " across arches " + candidateCpuArches);
+      }
+    }
+    catch (CancellationException e) {
+      throw e;
+    }
+    catch (Exception e) {
+      getLogger().warn("Failed to resolve native symbol directories for startup trace of " + appPackageName, e);
+    }
+    return List.of();
+  }
+
+  /**
+   * Creates a {@link SymbolFilesLocator} safe for background launch threads: lazily initializes {@link ProjectSymbolSource} and runs
+   * {@link ProjectSymbolSource#getDirsFor} under a non-blocking read action with a disposal guard, while keeping
+   * {@link SymbolFilesLocator}'s disk scans outside the read lock.
+   */
+  @VisibleForTesting
+  @NotNull
+  static SymbolFilesLocator createProjectSymbolLocator(@NotNull Project project) {
+    return new SymbolFilesLocator(new SymbolSource() {
+      @Nullable private volatile ProjectSymbolSource mySource;
+
+      @NotNull
+      @Override
+      public Collection<File> getDirsFor(@NotNull Abi abi) {
+        return ReadAction.nonBlocking(() -> {
+          if (project.isDisposed()) {
+            return List.<File>of();
+          }
+          ProjectSymbolSource source = mySource != null ? mySource : new ProjectSymbolSource(project);
+          Collection<File> dirs = source.getDirsFor(abi);
+          mySource = source;
+          return dirs;
+        }).executeSynchronously();
+      }
+    });
+  }
+
+  @NotNull
+  private static List<String> getCandidateCpuArches(@NotNull List<String> deviceAbis) {
+    LinkedHashSet<String> arches = new LinkedHashSet<>();
+    for (String abiName : deviceAbis) {
+      Abi abi = Abi.getEnum(abiName);
+      if (abi != null) {
+        arches.add(abi.getCpuArch());
+      }
+    }
+    return List.copyOf(arches);
   }
 
   private static boolean isAtLeast(@NotNull IDevice device, int version) {
