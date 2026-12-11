@@ -627,7 +627,7 @@ class ScreenSharingAgentTest {
             "hw.ramSize" to "4096",
           ),
         )
-      emulator.waitForBoot()
+      emulator.waitForBoot(3, TimeUnit.MINUTES)
       adb.waitForDevice(emulator)
 
       // Wait for post-boot broadcasts and resource overlays (e.g. device cutout overlay) to finish applying
