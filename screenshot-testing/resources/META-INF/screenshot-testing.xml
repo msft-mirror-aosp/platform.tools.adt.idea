@@ -19,6 +19,10 @@
         qualifiedName="com.android.screenshottest.screenshotReferenceDirectoryProvider"
         interface="com.android.screenshottest.util.ScreenshotReferenceDirectoryProvider"
         dynamic="true"/>
+    <extensionPoint
+        qualifiedName="com.android.screenshottest.screenshotTestRunnabilityProvider"
+        interface="com.android.screenshottest.run.ScreenshotTestRunnabilityProvider"
+        dynamic="true"/>
   </extensionPoints>
   <extensions defaultExtensionNs="com.intellij">
     <runLineMarkerContributor language="kotlin" implementationClass="com.android.screenshottest.run.ScreenshotTestRunLineMarkerContributor"/>

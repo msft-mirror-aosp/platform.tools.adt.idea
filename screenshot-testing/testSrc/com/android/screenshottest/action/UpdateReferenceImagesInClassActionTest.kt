@@ -293,7 +293,10 @@ class UpdateReferenceImagesInClassActionTest {
   }
 
   @Test
-  fun testUpdate_disabledForNonDebuggableBuildTypes() {
+  fun testUpdate_enabledForNonDebuggableBuildTypes() {
+    val capturedSettings = installMockExecutionManager(projectRule)
+    val dialogs = installSpyDialogFactory(projectRule.project, createdDialogs)
+
     val ktFile =
       projectRule.fixture.addFileToProject(
         "app/src/screenshotTest/java/com/example/ReleaseVariantTest.kt",
@@ -306,13 +309,26 @@ class UpdateReferenceImagesInClassActionTest {
         """
           .trimIndent(),
       )
-
-    assertTrue(isEnabledAndVisible(ktFile))
+    val ktClass = PsiTreeUtil.findChildOfType(ktFile, KtClass::class.java)!!
 
     withNonDebuggableBuildTypes(projectRule.project) {
       val module = ModuleUtilCore.findModuleForPsiElement(ktFile)!!
       assertFalse(module.getModuleSystem().isDebuggable)
-      assertFalse(isEnabledAndVisible(ktFile))
+      assertTrue(isEnabledAndVisible(ktFile))
+
+      action.actionPerformed(createActionEvent(action, projectRule.project, ktClass))
+      dialogs.single().close(DialogWrapper.CANCEL_EXIT_CODE)
+
+      val gradleConfig = capturedSettings.single().configuration as GradleRunConfiguration
+      assertEquals(true, gradleConfig.getUserData<Boolean>(IS_SCREENSHOT_UPDATE_CONFIGURATION))
+      assertEquals(
+        listOf(":app:testDebugScreenshotTestDefaultTestSuite", "--tests", "\"com.example.ReleaseVariantTest\""),
+        gradleConfig.settings.taskNames,
+      )
+
+      withLegacyScreenshotPlugin(projectRule.project, enabled = true) {
+        assertFalse(isEnabledAndVisible(ktFile))
+      }
     }
   }
 

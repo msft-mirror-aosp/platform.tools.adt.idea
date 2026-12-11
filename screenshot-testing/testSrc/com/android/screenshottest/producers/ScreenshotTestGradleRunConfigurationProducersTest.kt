@@ -16,6 +16,8 @@
 package com.android.screenshottest.producers
 
 import com.android.flags.junit.FlagRule
+import com.android.screenshottest.action.withLegacyScreenshotPlugin
+import com.android.screenshottest.action.withNonDebuggableBuildTypes
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.gradle.model.IdeArtifactName
 import com.android.tools.idea.gradle.model.IdeSourceProvider
@@ -32,6 +34,7 @@ import com.android.tools.idea.gradle.project.entities.gradleModuleModel
 import com.android.tools.idea.gradle.project.entities.modifyGradleAndroidModelEntity
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl
 import com.android.tools.idea.gradle.project.model.GradleModuleModel
+import com.android.tools.idea.projectsystem.getModuleSystem
 import com.android.tools.idea.projectsystem.gradle.GradleSourceSetProjectPath
 import com.android.tools.idea.projectsystem.gradle.getGradleProjectPath
 import com.android.tools.idea.projectsystem.gradle.getTestSuiteSourceSetName
@@ -1405,6 +1408,77 @@ class ScreenshotTestGradleRunConfigurationProducersTest {
     } finally {
       PsiTestUtil.removeSourceRoot(sourceSetModule, generatedRoot)
       FileUtil.delete(File(project.basePath!!, "app/build/generated/ksp"))
+    }
+  }
+
+  @Test
+  fun testAllProducersForNonDebuggableBuildTypes() {
+    val project = projectRule.project
+
+    withNonDebuggableBuildTypes(project) {
+      val appModule = ModuleManager.getInstance(project).modules.first { it.name.endsWith(".app") }
+      assertFalse(appModule.getModuleSystem().isDebuggable)
+
+      val classElement =
+        with(TestConfigurationTestingUtil) {
+          project.getPsiElement(TestConfigurationTestingUtil.Class("com.example.application.MyScreenshotTest"))
+        }
+      val methodElement =
+        with(TestConfigurationTestingUtil) {
+          project.getPsiElement(TestConfigurationTestingUtil.Method("com.example.application.MyScreenshotTest", "PreviewMethod"))
+        }
+      val packageElement = TestConfigurationTestingUtil.getPsiElement(project, "app/src/screenshotTest/java/com/example", true)
+      val directoryElement = TestConfigurationTestingUtil.getPsiElement(project, "app/src/screenshotTest/java", true)
+
+      val classContext = TestConfigurationTestingUtil.createContext(project, classElement)
+      val classConfigFromContext = classContext.configurationsFromContext!!.first() as ConfigurationFromContextImpl
+      val classConfig = classConfigFromContext.configuration as GradleRunConfiguration
+      assertThat(classConfigFromContext.configurationProducer).isInstanceOf(ScreenshotTestClassGradleConfigurationProducer::class.java)
+      assertEquals(
+        listOf(":app:testDebugScreenshotTestDefaultTestSuite", "--tests", "\"com.example.application.MyScreenshotTest\""),
+        classConfig.settings.taskNames,
+      )
+      assertTrue(classConfigFromContext.configurationProducer.isConfigurationFromContext(classConfig, classContext))
+
+      val methodContext = TestConfigurationTestingUtil.createContext(project, methodElement)
+      val methodConfigFromContext = methodContext.configurationsFromContext!!.first() as ConfigurationFromContextImpl
+      val methodConfig = methodConfigFromContext.configuration as GradleRunConfiguration
+      assertThat(methodConfigFromContext.configurationProducer).isInstanceOf(ScreenshotTestMethodGradleConfigurationProducer::class.java)
+      assertEquals(
+        listOf(
+          ":app:testDebugScreenshotTestDefaultTestSuite",
+          "--tests",
+          "\"com.example.application.MyScreenshotTest.PreviewMethod\"",
+        ),
+        methodConfig.settings.taskNames,
+      )
+      assertTrue(methodConfigFromContext.configurationProducer.isConfigurationFromContext(methodConfig, methodContext))
+
+      val packageContext = TestConfigurationTestingUtil.createContext(project, packageElement)
+      val packageConfigFromContext = packageContext.configurationsFromContext!!.first() as ConfigurationFromContextImpl
+      val packageConfig = packageConfigFromContext.configuration as GradleRunConfiguration
+      assertThat(packageConfigFromContext.configurationProducer)
+        .isInstanceOf(ScreenshotTestAllInPackageGradleConfigurationProducer::class.java)
+      assertEquals(
+        listOf(":app:testDebugScreenshotTestDefaultTestSuite", "--tests", "\"com.example.*\""),
+        packageConfig.settings.taskNames,
+      )
+      assertTrue(packageConfigFromContext.configurationProducer.isConfigurationFromContext(packageConfig, packageContext))
+
+      val directoryContext = TestConfigurationTestingUtil.createContext(project, directoryElement)
+      val directoryConfigFromContext =
+        directoryContext.configurationsFromContext!!.first {
+          (it.configuration as? GradleRunConfiguration)?.getUserData<Boolean>(IS_SCREENSHOT_TEST_CONFIGURATION) == true
+        } as ConfigurationFromContextImpl
+      val directoryConfig = directoryConfigFromContext.configuration as GradleRunConfiguration
+      assertThat(directoryConfigFromContext.configurationProducer)
+        .isInstanceOf(ScreenshotTestAllInDirectoryGradleConfigurationProducer::class.java)
+      assertEquals(listOf(":app:testDebugScreenshotTestDefaultTestSuite"), directoryConfig.settings.taskNames)
+      assertTrue(directoryConfigFromContext.configurationProducer.isConfigurationFromContext(directoryConfig, directoryContext))
+
+      withLegacyScreenshotPlugin(project, enabled = true) {
+        assertNoScreenshotTestConfiguration()
+      }
     }
   }
 }

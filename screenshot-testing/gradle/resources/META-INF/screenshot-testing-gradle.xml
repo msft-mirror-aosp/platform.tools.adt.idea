@@ -55,5 +55,6 @@
   </extensions>
   <extensions defaultExtensionNs="com.android.screenshottest">
     <screenshotReferenceDirectoryProvider implementation="com.android.screenshottest.util.GradleScreenshotReferenceDirectoryProvider"/>
+    <screenshotTestRunnabilityProvider implementation="com.android.screenshottest.run.GradleScreenshotTestRunnabilityProvider"/>
   </extensions>
 </idea-plugin>

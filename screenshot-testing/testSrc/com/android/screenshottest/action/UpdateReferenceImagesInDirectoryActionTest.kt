@@ -166,19 +166,38 @@ class UpdateReferenceImagesInDirectoryActionTest {
   }
 
   @Test
-  fun testUpdate_disabledForNonDebuggableBuildTypes() {
+  fun testUpdate_enabledForNonDebuggableBuildTypes() {
+    val project = projectRule.project
+    val capturedSettings = installMockExecutionManager(projectRule)
+    val dialogs = installSpyDialogFactory(project, createdDialogs)
+
     val screenshotFile =
       projectRule.fixture.addFileToProject(
         "app/src/screenshotTest/java/com/example/MyScreenshotTest.kt",
         "package com.example\nclass MyScreenshotTest",
       )
     val directory = screenshotFile.containingDirectory
-    assertTrue(isEnabledAndVisible(directory))
+    val javaRootDir = findPsiDirectory(projectRule, "app/src/screenshotTest/java")
+    val appModule = ModuleUtilCore.findModuleForPsiElement(screenshotFile)!!
+    PsiTestUtil.addSourceRoot(appModule, javaRootDir.virtualFile, true)
 
-    withNonDebuggableBuildTypes(projectRule.project) {
-      val module = ModuleUtilCore.findModuleForPsiElement(directory)!!
-      assertFalse(module.getModuleSystem().isDebuggable)
-      assertFalse(isEnabledAndVisible(directory))
+    withNonDebuggableBuildTypes(project) {
+      assertFalse(appModule.getModuleSystem().isDebuggable)
+      assertTrue(isEnabledAndVisible(directory))
+
+      action.actionPerformed(createActionEvent(action, project, directory))
+      dialogs.single().close(DialogWrapper.CANCEL_EXIT_CODE)
+
+      val gradleConfig = capturedSettings.single().configuration as GradleRunConfiguration
+      assertEquals(true, gradleConfig.getUserData<Boolean>(IS_SCREENSHOT_UPDATE_CONFIGURATION))
+      assertEquals(
+        listOf(":app:testDebugScreenshotTestDefaultTestSuite", "--tests", "\"com.example.*\""),
+        gradleConfig.settings.taskNames,
+      )
+
+      withLegacyScreenshotPlugin(project, enabled = true) {
+        assertFalse(isEnabledAndVisible(directory))
+      }
     }
   }
 

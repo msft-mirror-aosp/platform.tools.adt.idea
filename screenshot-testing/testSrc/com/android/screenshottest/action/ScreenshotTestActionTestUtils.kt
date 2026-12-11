@@ -23,8 +23,11 @@ import com.android.tools.idea.gradle.model.impl.IdeJUnitEngineInfoImpl
 import com.android.tools.idea.gradle.model.impl.IdeTestSuiteImpl
 import com.android.tools.idea.gradle.model.impl.IdeTestSuiteSourceImpl
 import com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntityId
+import com.android.tools.idea.gradle.project.entities.GradleModuleModelEntityId
 import com.android.tools.idea.gradle.project.entities.modifyGradleAndroidModelEntity
+import com.android.tools.idea.gradle.project.entities.modifyGradleModuleModelEntity
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl
+import com.android.tools.idea.gradle.project.model.GradleModuleModel
 import com.android.tools.idea.testartifacts.instrumented.testsuite.api.AndroidTestResults
 import com.android.tools.idea.testartifacts.instrumented.testsuite.model.AndroidTestCase
 import com.android.tools.idea.testing.AndroidModuleModelBuilder
@@ -324,6 +327,37 @@ internal fun withoutScreenshotTestSuites(project: Project, block: () -> Unit) {
         for ((moduleId, originalModel) in originalModels) {
           val entity = storage.resolve(GradleAndroidModelEntityId(moduleId)) ?: continue
           storage.modifyGradleAndroidModelEntity(entity) { gradleAndroidModel = originalModel }
+        }
+      }
+    }
+  }
+}
+
+/** Runs [block] with `hasComposeScreenshotPlugin` set to [enabled] on all Gradle modules of [project], and then restores them. */
+internal fun withLegacyScreenshotPlugin(project: Project, enabled: Boolean, block: () -> Unit) {
+  val modules = ModuleManager.getInstance(project).modules
+  val originalModels = mutableMapOf<ModuleId, GradleModuleModel>()
+  try {
+    runWriteAction {
+      project.workspaceModel.updateProjectModel("Set legacy screenshot plugin") { storage ->
+        for (module in modules) {
+          val moduleId = ModuleId(module.name)
+          val entity = storage.resolve(GradleModuleModelEntityId(moduleId)) ?: continue
+          val originalModel = entity.gradleModuleModel
+          originalModels[moduleId] = originalModel
+          storage.modifyGradleModuleModelEntity(entity) {
+            gradleModuleModel = originalModel.copy(hasComposeScreenshotPlugin = enabled)
+          }
+        }
+      }
+    }
+    block()
+  } finally {
+    runWriteAction {
+      project.workspaceModel.updateProjectModel("Restore legacy screenshot plugin") { storage ->
+        for ((moduleId, originalModel) in originalModels) {
+          val entity = storage.resolve(GradleModuleModelEntityId(moduleId)) ?: continue
+          storage.modifyGradleModuleModelEntity(entity) { gradleModuleModel = originalModel }
         }
       }
     }

@@ -24,6 +24,7 @@ import com.android.tools.idea.projectsystem.CommonTestType
 import com.android.tools.idea.projectsystem.IdeaSourceProvider
 import com.android.tools.idea.projectsystem.SourceProviderManager
 import com.android.tools.idea.projectsystem.containsFile
+import com.android.tools.idea.projectsystem.getModuleSystem
 import com.android.tools.idea.projectsystem.gradle.getTestSuiteSourceSetName
 import com.android.tools.idea.testartifacts.testsuite.runconfiguration.TestSuiteUtils
 import com.intellij.execution.Location
@@ -54,8 +55,9 @@ private fun String.capitalize(): String = replaceFirstChar {
 }
 
 /** Returns the test suites of this model that run Compose Preview screenshot tests and target the selected variant. */
-private fun GradleAndroidModel.getScreenshotTestSuites(): List<IdeTestSuite> =
-  testSuites.filter { it.isScreenshotTestSuite() && selectedVariantName in it.targetedVariants }
+private fun GradleAndroidModel.getScreenshotTestSuites(): List<IdeTestSuite> = testSuites.filter {
+  it.isScreenshotTestSuite() && selectedVariantName in it.targetedVariants
+}
 
 /**
  * Returns the test suites in [screenshotSuites] that [virtualFile] in [module] belongs to: the test suite of [module] if it is a test suite
@@ -97,6 +99,9 @@ private fun findMatchingScreenshotTestSuites(
  * @return {@code true} if the location is within a screenshot test source set, {@code false} otherwise.
  */
 fun isScreenshotTestSourceSet(location: Location<PsiElement>, facet: AndroidFacet): Boolean {
+  if (!isScreenshotTestSupportedForVariant(facet.module)) {
+    return false
+  }
   val sourceProviders = SourceProviderManager.getInstance(facet)
   val virtualFile = PsiUtilCore.getVirtualFile(location.psiElement) ?: return false
   val androidModel = GradleAndroidModel.get(facet) ?: return false
@@ -114,6 +119,15 @@ fun isScreenshotTestSourceSet(location: Location<PsiElement>, facet: AndroidFace
   }
   return findMatchingScreenshotTestSuites(facet.module, screenshotSuites, virtualFile).isNotEmpty()
 }
+
+/**
+ * Returns whether screenshot tests can run for the currently selected variant of [module].
+ *
+ * The legacy standalone screenshot plugin (`com.android.compose.screenshot`) only registers tasks for debuggable variants, whereas AGP
+ * screenshot test suites can target non-debuggable variants as well.
+ */
+internal fun isScreenshotTestSupportedForVariant(module: Module): Boolean =
+  !isLegacyScreenshotPluginApplied(module) || module.getModuleSystem().isDebuggable
 
 /** Checks if the module has the legacy standalone screenshot plugin applied. */
 fun isLegacyScreenshotPluginApplied(module: Module): Boolean {
