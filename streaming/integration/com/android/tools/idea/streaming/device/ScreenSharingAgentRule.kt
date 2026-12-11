@@ -1,0 +1,254 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.android.tools.idea.streaming.device
+
+import com.android.SdkConstants.PRIMARY_DISPLAY_ID
+import com.android.sdklib.AndroidVersion
+import com.android.sdklib.deviceprovisioner.DeviceId
+import com.android.sdklib.deviceprovisioner.DeviceProperties
+import com.android.testutils.TestUtils.getBinPath
+import com.android.testutils.waitForCondition
+import com.android.tools.adblib.testutils.InitAdbLibApplicationServiceRule
+import com.android.tools.adtui.swing.FakeUi
+import com.android.tools.asdriver.tests.AndroidSystem
+import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.idea.streaming.core.DisplayType
+import com.android.tools.idea.testing.flags.overrideForTest
+import com.android.tools.testlib.Adb
+import com.android.tools.testlib.Emulator
+import com.android.utils.executeWithRetries
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.DisposableRule
+import com.intellij.testFramework.EdtRule
+import com.intellij.testFramework.ProjectRule
+import com.intellij.testFramework.RuleChain
+import com.intellij.ui.components.JBScrollPane
+import com.intellij.util.ui.EDT
+import icons.StudioIcons
+import java.awt.Component
+import java.awt.Dimension
+import java.io.IOException
+import java.net.InetAddress
+import java.net.Socket
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import javax.swing.JScrollPane
+import kotlin.test.fail
+import kotlin.time.Duration.Companion.minutes
+import org.jetbrains.android.sdk.AndroidSdkUtils
+import org.junit.rules.TestRule
+import org.junit.runner.Description
+import org.junit.runners.model.Statement
+
+private const val EVENT_LOGGER_INSTALLATION_MAX_RETRIES = 3
+
+/**
+ * Starts an emulator, creates a [DeviceView] that starts screen sharing on the emulator, and installs the event logger app. Intended to be
+ * used as a class rule since starting an emulator is expensive. The test class using this rule has to be annotated with `@RunsInEdt`.
+ */
+class ScreenSharingAgentRule : TestRule {
+  private val system: AndroidSystem = AndroidSystem.basic()
+  private val projectRule = ProjectRule()
+  private val disposableRule = DisposableRule()
+  private val ruleChain = RuleChain(projectRule, disposableRule, InitAdbLibApplicationServiceRule(), system, EdtRule())
+
+  lateinit var adb: Adb
+    private set
+
+  lateinit var emulator: Emulator
+    private set
+
+  internal lateinit var deviceView: DeviceView
+    private set
+
+  lateinit var fakeUi: FakeUi
+    private set
+
+  private var framesReceived = 0
+  private var flagDisposable: Disposable? = null
+
+  private val emptyDeviceConfiguration =
+    DeviceConfiguration(
+      DeviceProperties.buildForTest {
+        icon = StudioIcons.DeviceExplorer.PHYSICAL_DEVICE_PHONE
+        androidVersion = AndroidVersion(37, 0)
+        manufacturer = "Google"
+        model = "Pixel 10 Pro XL"
+        isRemote = false
+      }
+    )
+
+  override fun apply(base: Statement, description: Description): Statement {
+    val statement =
+      object : Statement() {
+        override fun evaluate() {
+          // EdtRule does nothing unless the test class is annotated with @RunsInEdt.
+          check(EDT.isCurrentThreadEdt()) {
+            "ScreenSharingAgentRule requires the test class ${description.className} to be annotated with @RunsInEdt"
+          }
+          var primaryFailure: Throwable? = null
+          try {
+            setUp()
+            base.evaluate()
+          } catch (t: Throwable) {
+            primaryFailure = t
+            throw t
+          } finally {
+            val tearDownFailure = runCatching { tearDown() }.exceptionOrNull()
+            if (tearDownFailure != null) {
+              if (primaryFailure == null) {
+                throw tearDownFailure
+              }
+              primaryFailure.addSuppressed(tearDownFailure)
+            }
+          }
+        }
+      }
+    return ruleChain.apply(statement, description)
+  }
+
+  /** Waits until [numFrames] more video frames are received by the [deviceView]. */
+  fun waitFrames(numFrames: Int) {
+    val framesToWaitFor = framesReceived + numFrames
+    waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+      fakeUi.render()
+      framesReceived >= framesToWaitFor
+    }
+  }
+
+  private fun setUp() {
+    ActionManager.getInstance() // Instantiate ActionManager to trigger loading of keyboard shortcuts.
+
+    val disposable = Disposer.newDisposable("ScreenSharingAgentRule").also { flagDisposable = it }
+    StudioFlags.DEVICE_MIRRORING_AGENT_LOG_LEVEL.overrideForTest("debug", disposable)
+
+    adb = system.runAdb()
+    // Wait for the ADB server to bind port 5037 and generate ~/.android/adbkey before starting
+    // the emulator or running adb client commands, so neither races with server startup.
+    val adbKey = system.fileSystem.home.resolve(".android/adbkey")
+    waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+      Files.exists(adbKey) &&
+        Files.size(adbKey) > 0 &&
+        try {
+          Socket(InetAddress.getLoopbackAddress(), 5037).use { true }
+        } catch (_: IOException) {
+          false
+        }
+    }
+    emulator =
+      system.runEmulator(
+        Emulator.SystemImage.API_37,
+        emptyList(),
+        mapOf(
+          "hw.audioInput" to "no",
+          "hw.cpu.ncore" to "4",
+          "hw.device.manufacturer" to "Google",
+          "hw.device.name" to "pixel_10_pro_xl",
+          "hw.gps" to "no",
+          "hw.lcd.density" to "480",
+          "hw.lcd.height" to "2992",
+          "hw.lcd.width" to "1344",
+          "hw.ramSize" to "4096",
+        ),
+      )
+    emulator.waitForBoot(3, TimeUnit.MINUTES)
+    adb.waitForDevice(emulator)
+
+    // Wait for post-boot broadcasts and resource overlays (e.g. device cutout overlay) to finish applying
+    // so EventLoggingActivity isn't relaunched mid-test.
+    adb.runCommand("shell", "am wait-for-broadcast-idle", emulator = emulator) { waitForLog("All broadcast queues are idle!", 2.minutes) }
+
+    // Disable window/transition animations and error/ANR dialogs, and dismiss any system dialog
+    // (e.g. a System UI ANR dialog from cold boot) that could steal window focus from the test app.
+    adb.runCommand(
+      "shell",
+      "settings put global window_animation_scale 0 && settings put global transition_animation_scale 0 && settings put global animator_duration_scale 0 && settings put global hide_error_dialogs 1 && am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS",
+      emulator = emulator,
+    ) {
+      waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+    }
+
+    // Disable input resampling on the emulator, because it may change our inputs and make them impossible to verify.
+    adb.runCommand("shell", "su root setprop ro.input.resampling 0", emulator = emulator) { waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT) }
+
+    // Don't bother starting the test if input resampling is still on.
+    adb.runCommand("shell", "su root getprop ro.input.resampling", emulator = emulator) { waitForLog("0", SHORT_DEVICE_OPERATION_TIMEOUT) }
+
+    val testRootDisposable = disposableRule.disposable
+    val deviceClient =
+      DeviceClient(
+        DeviceId("PhysicalDevice", false, "serial=${emulator.serialNumber}"),
+        emulator.serialNumber,
+        emptyDeviceConfiguration,
+        "x86_64",
+      )
+    Disposer.register(testRootDisposable, deviceClient)
+    deviceView = DeviceView(testRootDisposable, deviceClient, projectRule.project, PRIMARY_DISPLAY_ID, DisplayType.INTERNAL, Dimension(), 0)
+
+    fakeUi = FakeUi(deviceView.wrapInScrollPane(200, 300))
+    fakeUi.render()
+
+    waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { deviceView.isConnected }
+
+    deviceView.addFrameListener { _, _, _, _ -> framesReceived++ }
+
+    // Install the event logger app
+    val eventLoggerApk = getBinPath("tools/adt/idea/streaming/integration/event-logger/event-logger.apk")
+    if (Files.notExists(eventLoggerApk)) {
+      fail("$eventLoggerApk does not exist.")
+    }
+    executeWithRetries<InterruptedException>(EVENT_LOGGER_INSTALLATION_MAX_RETRIES) {
+      adb.runCommand("install", eventLoggerApk.toString(), emulator = emulator) { waitForLog("Success", LONG_DEVICE_OPERATION_TIMEOUT) }
+    }
+    System.clearProperty(AndroidSdkUtils.ADB_PATH_PROPERTY)
+  }
+
+  private fun tearDown() {
+    val failures = mutableListOf<Throwable>()
+    runCatching {
+        flagDisposable?.let {
+          Disposer.dispose(it)
+          flagDisposable = null
+        }
+      }
+      .onFailure(failures::add)
+    if (::emulator.isInitialized) {
+      runCatching { emulator.close() }.onFailure(failures::add)
+    }
+    // Don't tear this down if setup failed because it will create distracting stacks in the test failure.
+    if (::deviceView.isInitialized) {
+      runCatching { waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { !deviceView.isConnected } }.onFailure(failures::add)
+    }
+    if (::adb.isInitialized) {
+      runCatching { adb.close() }.onFailure(failures::add)
+    }
+    if (failures.isNotEmpty()) {
+      val first = failures.first()
+      failures.drop(1).forEach(first::addSuppressed)
+      throw first
+    }
+  }
+
+  private fun Component.wrapInScrollPane(width: Int, height: Int): JScrollPane {
+    return JBScrollPane(this).apply {
+      border = null
+      isFocusable = true
+      size = Dimension(width, height)
+    }
+  }
+}
