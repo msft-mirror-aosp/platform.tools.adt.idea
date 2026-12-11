@@ -72,6 +72,8 @@ enum class LeakCanaryWarningCode {
   ON_DEVICE_HEAP_DUMP_FAILED,
   ON_DEVICE_SAVE_FAILED,
   ON_DEVICE_RESULT_READ_FAILED,
+  FORCE_DUMP_TIMEOUT,
+  STOP_RECORDING_TIMEOUT,
 }
 
 enum class LeakCanaryPreStartCheckResult {

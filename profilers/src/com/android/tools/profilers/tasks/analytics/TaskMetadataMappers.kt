@@ -128,6 +128,8 @@ fun LeakCanaryWarningCode.toStatsProto(): Warning {
       LeakCanaryWarningCode.ON_DEVICE_HEAP_DUMP_FAILED -> Warning.WarningCode.ON_DEVICE_HEAP_DUMP_FAILED
       LeakCanaryWarningCode.ON_DEVICE_SAVE_FAILED -> Warning.WarningCode.ON_DEVICE_SAVE_FAILED
       LeakCanaryWarningCode.ON_DEVICE_RESULT_READ_FAILED -> Warning.WarningCode.ON_DEVICE_RESULT_READ_FAILED
+      LeakCanaryWarningCode.FORCE_DUMP_TIMEOUT -> Warning.WarningCode.FORCE_DUMP_TIMEOUT
+      LeakCanaryWarningCode.STOP_RECORDING_TIMEOUT -> Warning.WarningCode.STOP_RECORDING_TIMEOUT
     }
   return Warning.newBuilder().setCode(statsProtoCode).build()
 }

@@ -665,6 +665,9 @@ class LeakCanaryModelTest : WithFakeTimer {
     assertFalse(stage.isForceDumpExecuting.value)
     assertEquals(null, onDeviceAnswerWaitNs())
     assertTrue(stage.isRecording.value)
+    // The device answered, so no timeout warning comes later.
+    timer.tick(TimeUnit.SECONDS.toNanos(61))
+    assertEquals(listOf(LeakCanaryWarningCode.ON_DEVICE_HEAP_DUMP_FAILED), warnings())
   }
 
   @Test
@@ -794,9 +797,11 @@ class LeakCanaryModelTest : WithFakeTimer {
 
     timer.tick(TimeUnit.SECONDS.toNanos(59))
     assertTrue(stage.isForceDumpExecuting.value)
+    assertEquals(emptyList(), warnings())
     timer.tick(TimeUnit.SECONDS.toNanos(2))
     assertFalse(stage.isForceDumpExecuting.value)
     assertTrue(stage.isRecording.value)
+    assertEquals(listOf(LeakCanaryWarningCode.FORCE_DUMP_TIMEOUT), warnings())
   }
 
   @Test
@@ -810,8 +815,10 @@ class LeakCanaryModelTest : WithFakeTimer {
     timer.tick(TimeUnit.SECONDS.toNanos(50))
 
     assertTrue(stage.isForceDumpExecuting.value)
+    assertEquals(emptyList(), warnings())
     timer.tick(TimeUnit.SECONDS.toNanos(10))
     assertFalse(stage.isForceDumpExecuting.value)
+    assertEquals(listOf(LeakCanaryWarningCode.FORCE_DUMP_TIMEOUT), warnings())
   }
 
   @Test
@@ -827,6 +834,8 @@ class LeakCanaryModelTest : WithFakeTimer {
     timer.tick(TimeUnit.SECONDS.toNanos(2))
     assertFalse(stage.isRecording.value)
     assertFalse(stage.isStopping.value)
+    // The heap dump was started by Stop, so it is a Stop timeout, not a Force dump timeout.
+    assertEquals(listOf(LeakCanaryWarningCode.STOP_RECORDING_TIMEOUT), warnings())
   }
 
   @Test
@@ -848,6 +857,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     assertEquals(1, tracker.getLeakCanaryUiActionCount(LeakCanaryUiAction.STOP_RECORDING_CLICKED))
     assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
     assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+    assertEquals(listOf(LeakCanaryWarningCode.STOP_RECORDING_TIMEOUT), warnings())
   }
 
   @Test
@@ -985,6 +995,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
     assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
     assertEquals(0, tracker.getTaskFinishedCount(TaskFinishedState.USER_CANCELLED))
+    assertEquals(listOf(LeakCanaryWarningCode.FORCE_DUMP_TIMEOUT), warnings())
   }
 
   @Test
@@ -1096,6 +1107,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     assertEquals(0, stage.analysisProgress.value)
     assertFalse(stage.isForceDumpExecuting.value)
     assertTrue(stage.isRecording.value)
+    assertEquals(listOf(LeakCanaryWarningCode.FORCE_DUMP_TIMEOUT), warnings())
   }
 
   @Test
@@ -1150,6 +1162,19 @@ class LeakCanaryModelTest : WithFakeTimer {
     timer.tick(TimeUnit.SECONDS.toNanos(61))
 
     assertTrue(stage.isForceDumpExecuting.value)
+    assertEquals(emptyList(), warnings())
+  }
+
+  @Test
+  fun `no 60 second wait in ON_HOST`() {
+    `when`(mockHeapDumper.triggerAndAnalyze()).thenReturn(true) // The Studio heap dump never ends.
+    startRecording(Commands.StartLeakCanaryTaskData.LeakCanaryMode.ON_HOST, occurrencesEnabled = true)
+    stage.forceHeapDump(isUserInitiated = true)
+
+    timer.tick(TimeUnit.SECONDS.toNanos(61))
+
+    assertTrue(stage.isForceDumpExecuting.value)
+    assertEquals(emptyList(), warnings())
   }
 
   @Test
@@ -1370,6 +1395,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     // The 60 second wait for the device answer still runs.
     timer.tick(TimeUnit.SECONDS.toNanos(61))
     assertFalse(stage.isRecording.value)
+    assertEquals(listOf(LeakCanaryWarningCode.STOP_RECORDING_TIMEOUT), warnings())
   }
 
   @Test
@@ -1389,6 +1415,7 @@ class LeakCanaryModelTest : WithFakeTimer {
     // The 60 second wait for the device answer still runs, and the recording ends normally.
     timer.tick(TimeUnit.SECONDS.toNanos(61))
     assertFalse(stage.isRecording.value)
+    assertEquals(listOf(LeakCanaryWarningCode.STOP_RECORDING_TIMEOUT), warnings())
     val tracker = ideProfilerServices.featureTracker as FakeFeatureTracker
     assertEquals(1, tracker.getTaskFinishedCount(TaskFinishedState.COMPLETED))
     assertEquals(0, tracker.taskProcessingFailedCount)
@@ -1425,6 +1452,9 @@ class LeakCanaryModelTest : WithFakeTimer {
     stage.startListening()
     assertEquals(mode, stage.leakcanaryMode)
   }
+
+  /** The LeakCanary warnings sent so far. */
+  private fun warnings(): List<LeakCanaryWarningCode> = (ideProfilerServices.featureTracker as FakeFeatureTracker).leakCanaryWarnings
 
   /** Sends an event as perfa would, and lets the poller deliver it. */
   private fun sendPerfaEvent(event: Common.Event) {

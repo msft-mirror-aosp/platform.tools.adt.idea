@@ -352,7 +352,7 @@ interface FeatureTracker {
   /** Tracks when the dependency auto-inject popup is shown to the user. This happens before a task exists. */
   fun trackLeakCanaryAutoInjectPopup()
 
-  /** Tracks a LeakCanary problem after which the recording keeps running. It is not a task failure. */
+  /** Tracks a LeakCanary problem that is not a task failure. The recording keeps running, unless a pending Stop ends it. */
   fun trackLeakCanaryWarning(taskMetadata: TaskMetadata, warningCode: LeakCanaryWarningCode)
 
   /** Tracks the result of the LeakCanary check that runs when a process is selected. This happens before a task exists. */

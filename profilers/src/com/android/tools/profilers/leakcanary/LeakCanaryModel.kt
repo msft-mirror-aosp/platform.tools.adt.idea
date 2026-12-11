@@ -951,12 +951,14 @@ class LeakCanaryModel(
       return
     }
     onDeviceAnswerWaitNs = null
-    // TODO(b/595106432): send a warning for both timeouts below. Today the lost result sends no telemetry.
     if (_isStopping.value) {
       logger.warn("No LeakCanary result or progress for 60 seconds after Stop. Stopping the recording.")
+      // Sent before the stop, so it comes before TASK_FINISHED.
+      myTaskTracker.trackLeakCanaryWarning(LeakCanaryWarningCode.STOP_RECORDING_TIMEOUT)
       stopListening(StopReason.TIMEOUT)
     } else {
       logger.warn("No LeakCanary result or progress for 60 seconds after the forced heap dump. Enabling Force dump again.")
+      myTaskTracker.trackLeakCanaryWarning(LeakCanaryWarningCode.FORCE_DUMP_TIMEOUT)
       // Progress may have stopped partway, so clear it. Otherwise Force dump stays grey.
       setAnalysisProgress(0)
       _isForceDumpExecuting.value = false
@@ -1443,7 +1445,7 @@ class LeakCanaryModel(
     profilers.ideServices.featureTracker.trackLeakCanaryEvent(this.taskMetadata, leakAnalysis)
   }
 
-  /** Tracks a problem after which the recording keeps running. */
+  /** Tracks a problem that is not a task failure. The recording keeps running, unless a pending Stop ends it. */
   private fun TaskTracker.trackLeakCanaryWarning(warningCode: LeakCanaryWarningCode) {
     profilers.ideServices.featureTracker.trackLeakCanaryWarning(this.taskMetadata, warningCode)
   }
