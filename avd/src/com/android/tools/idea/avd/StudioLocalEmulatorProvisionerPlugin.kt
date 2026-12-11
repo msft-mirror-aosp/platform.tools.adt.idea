@@ -43,9 +43,7 @@ import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProvisionerPlugin
 import com.android.sdklib.deviceprovisioner.LocalEmulatorSnapshot
 import com.android.sdklib.deviceprovisioner.LocalEmulatorSnapshotReader
-import com.android.sdklib.deviceprovisioner.RepairDeviceAction
 import com.android.sdklib.deviceprovisioner.Snapshot
-import com.android.sdklib.deviceprovisioner.WipeDataAction
 import com.android.sdklib.deviceprovisioner.awaitReady
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.sdklib.internal.avd.AvdInfo.AvdStatus
@@ -69,8 +67,10 @@ import com.android.tools.idea.deviceprovisioner.DuplicatableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.EditableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.GlassesInteractivePairableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.NotificationBannersExtension
+import com.android.tools.idea.deviceprovisioner.RepairableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.ShowableOnDiskDeviceHandle
 import com.android.tools.idea.deviceprovisioner.StudioDefaultDeviceActionPresentation
+import com.android.tools.idea.deviceprovisioner.WipeableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.runCatchingDeviceActionException
 import com.android.tools.idea.sdk.AndroidSdks
 import com.android.tools.idea.sdk.SdkDownloadState
@@ -231,7 +231,9 @@ class StudioLocalEmulatorDeviceHandle(
   EditableDeviceHandle,
   DuplicatableDeviceHandle,
   ShowableOnDiskDeviceHandle,
-  DeletableDeviceHandle {
+  WipeableDeviceHandle,
+  DeletableDeviceHandle,
+  RepairableDeviceHandle {
 
   private val avdInfo by baseDeviceHandle::avdInfo
   private val onDiskAvdInfo by baseDeviceHandle::onDiskAvdInfo
@@ -552,36 +554,34 @@ class StudioLocalEmulatorDeviceHandle(
     }
   }
 
-  override val repairDeviceAction =
-    object : RepairDeviceAction {
-      override val presentation =
-        combine(stateFlow, downloadTracker.downloadStates) { deviceState, downloadStates ->
-            val path = AvdManagerConnection.getRequiredSystemImagePath(avdInfo)
-            val downloadState = path?.let { downloadStates[it] }
-            val isDownloading = downloadState is SdkDownloadState.InProgress
-            val isMissing = (deviceState.error as? AvdDeviceError)?.status == AvdStatus.ERROR_IMAGE_MISSING
-            DeviceAction.Presentation(
-              label = if (isDownloading) "Downloading system image" else "Download system image",
-              icon = AllIcons.Actions.Download,
-              enabled = isMissing && !isDownloading,
-            )
-          }
-          .stateIn(
-            scope,
-            SharingStarted.Eagerly,
-            DeviceAction.Presentation(label = "Download system image", icon = AllIcons.Actions.Download, enabled = false),
-          )
-
-      override suspend fun repair() {
-        val path = AvdManagerConnection.getRequiredSystemImagePath(avdInfo) ?: return
-        // The SDK Quickfix dialog presents the license agreements, the download progress and any errors. If the user sends it to the
-        // background, the install keeps running and keeps reporting its progress on the device.
-        withContext(edtDispatcher + ModalityState.any().asContextElement()) {
-          SdkQuickfixUtils.downloadPackages(project, listOf(path), backgroundable = true)
-        }
-        refreshDevices()
+  override val repairPresentation: StateFlow<DeviceAction.Presentation> =
+    combine(stateFlow, downloadTracker.downloadStates) { deviceState, downloadStates ->
+        val path = AvdManagerConnection.getRequiredSystemImagePath(avdInfo)
+        val downloadState = path?.let { downloadStates[it] }
+        val isDownloading = downloadState is SdkDownloadState.InProgress
+        val isMissing = (deviceState.error as? AvdDeviceError)?.status == AvdStatus.ERROR_IMAGE_MISSING
+        DeviceAction.Presentation(
+          label = if (isDownloading) "Downloading system image" else "Download system image",
+          icon = AllIcons.Actions.Download,
+          enabled = isMissing && !isDownloading,
+        )
       }
+      .stateIn(
+        scope,
+        SharingStarted.Eagerly,
+        DeviceAction.Presentation(label = "Download system image", icon = AllIcons.Actions.Download, enabled = false),
+      )
+
+  override suspend fun repair(project: Project?) {
+    val effectiveProject = project ?: this.project
+    val path = AvdManagerConnection.getRequiredSystemImagePath(avdInfo) ?: return
+    // The SDK Quickfix dialog presents the license agreements, the download progress and any errors. If the user sends it to the
+    // background, the install keeps running and keeps reporting its progress on the device.
+    withContext(edtDispatcher + ModalityState.any().asContextElement()) {
+      SdkQuickfixUtils.downloadPackages(effectiveProject, listOf(path), backgroundable = true)
     }
+    refreshDevices()
+  }
 
   override fun show() {
     RevealFileAction.openDirectory(avdInfo.dataFolderPath)
@@ -595,38 +595,36 @@ class StudioLocalEmulatorDeviceHandle(
     refreshDevicesAsync()
   }
 
-  override val wipeDataAction: WipeDataAction =
-    object : WipeDataAction {
-      override val presentation = defaultPresentation.fromContext().enabledIfStopped()
+  override fun isWipeDataEnabled(): Boolean = !isUnpairingActive && state.isStopped()
 
-      override suspend fun wipeData() {
-        if (isUnpairingActive) {
-          throw DeviceActionException("Unable to wipe data on ${state.properties.title}: unpair is in progress.")
+  override suspend fun wipeData(project: Project?) {
+    val effectiveProject = project ?: this.project
+    if (isUnpairingActive) {
+      throw DeviceActionException("Unable to wipe data on ${state.properties.title}: unpair is in progress.")
+    }
+    withContext(ioDispatcher) {
+      val properties = state.properties
+      val hasCompanions = properties.pairedPhoneId != null || properties.pairedGlassesInfos.isNotEmpty()
+      if (avdManagerConnection.wipeUserData(avdInfo)) {
+        if (hasCompanions) {
+          GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.CASCADING_WIPE_INITIATED)
         }
-        withContext(ioDispatcher) {
-          val properties = state.properties
-          val hasCompanions = properties.pairedPhoneId != null || properties.pairedGlassesInfos.isNotEmpty()
-          if (avdManagerConnection.wipeUserData(avdInfo)) {
-            if (hasCompanions) {
-              GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.CASCADING_WIPE_INITIATED)
-            }
-            // Clean up companions before clearing local state
-            unpairFromCompanions()
+        // Clean up companions before clearing local state
+        unpairFromCompanions()
 
-            updatePairedPhone(null)
-            clearPairedGlasses()
-          } else {
-            withContext(edtDispatcher) {
-              Messages.showErrorDialog(
-                project,
-                "Failed to wipe data. Please check that the emulator and its files are not in use and try again.",
-                "Wipe Data Error",
-              )
-            }
-          }
+        updatePairedPhone(null)
+        clearPairedGlasses()
+      } else {
+        withContext(edtDispatcher) {
+          Messages.showErrorDialog(
+            effectiveProject,
+            "Failed to wipe data. Please check that the emulator and its files are not in use and try again.",
+            "Wipe Data Error",
+          )
         }
       }
     }
+  }
 
   override fun isDeleteEnabled() = !isUnpairingActive && state.isStopped()
 
@@ -954,8 +952,6 @@ class StudioLocalEmulatorDeviceHandle(
     stateFlow.map { this.copy(enabled = condition(it)) }.stateIn(scope, SharingStarted.Eagerly, this.copy(enabled = condition(state)))
 
   private fun DeviceState.isStopped() = this is Disconnected && !this.isTransitioning
-
-  private fun DeviceAction.Presentation.enabledIfStopped() = enabledIf { it.isStopped() }
 
   private fun DeviceAction.Presentation.forActivatableState(deviceState: DeviceState): DeviceAction.Presentation =
     when {

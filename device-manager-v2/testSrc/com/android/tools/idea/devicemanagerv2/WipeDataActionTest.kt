@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.devicemanagerv2
 
+import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.tools.analytics.UsageTrackerRule
 import com.google.common.truth.Truth.assertThat
 import com.google.wireless.android.sdk.stats.DeviceManagerEvent
@@ -22,6 +23,7 @@ import com.intellij.openapi.ui.TestDialog
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.testFramework.ApplicationRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -39,6 +41,37 @@ class WipeDataActionTest {
   }
 
   @Test
+  fun wipeUpdate() = runTest {
+    runWithSingleFakeDevice {
+      val action = WipeDataAction()
+
+      handle.wipeDataEnabled = false
+      handle.deactivationAction.presentation.update { it.copy(enabled = false) }
+      val event = actionEvent(dataContext(device = handle))
+      action.update(event)
+      assertThat(event.presentation.isVisible).isTrue()
+      assertThat(event.presentation.isEnabled).isFalse()
+
+      handle.deactivationAction.presentation.update { it.copy(enabled = true) }
+      action.update(event)
+      assertThat(event.presentation.isVisible).isTrue()
+      assertThat(event.presentation.isEnabled).isTrue()
+
+      handle.wipeDataEnabled = true
+      handle.deactivationAction.presentation.update { it.copy(enabled = false) }
+      action.update(event)
+      assertThat(event.presentation.isVisible).isTrue()
+      assertThat(event.presentation.isEnabled).isTrue()
+
+      val nonWipeable = object : DeviceHandle by handle {}
+      val nonWipeableEvent = actionEvent(dataContext(device = nonWipeable))
+      action.update(nonWipeableEvent)
+      assertThat(nonWipeableEvent.presentation.isVisible).isFalse()
+      assertThat(nonWipeableEvent.presentation.isEnabled).isFalse()
+    }
+  }
+
+  @Test
   fun wipeConfirm() = runTest {
     runWithSingleFakeDevice {
       handle.connectToMockDevice()
@@ -48,7 +81,7 @@ class WipeDataActionTest {
       advanceUntilIdle()
 
       assertThat(handle.deactivationAction.invoked).isEqualTo(1)
-      assertThat(handle.wipeDataAction.invoked).isEqualTo(1)
+      assertThat(handle.wipeDataCount).isEqualTo(1)
       assertThat(usageTrackerRule.deviceManagerEventKinds()).containsExactly(DeviceManagerEvent.EventKind.VIRTUAL_WIPE_DATA_ACTION)
     }
   }
@@ -63,7 +96,7 @@ class WipeDataActionTest {
       advanceUntilIdle()
 
       assertThat(handle.deactivationAction.invoked).isEqualTo(0)
-      assertThat(handle.wipeDataAction.invoked).isEqualTo(0)
+      assertThat(handle.wipeDataCount).isEqualTo(0)
       assertThat(usageTrackerRule.deviceManagerEventKinds()).containsExactly()
     }
   }

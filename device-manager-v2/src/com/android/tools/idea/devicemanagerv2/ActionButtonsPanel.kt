@@ -19,6 +19,7 @@ import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceTemplate
 import com.android.tools.adtui.categorytable.IconButton
 import com.android.tools.adtui.categorytable.constrainSize
+import com.android.tools.idea.deviceprovisioner.WifiPairableDeviceHandle
 import com.intellij.openapi.project.Project
 import com.intellij.ui.components.JBPanel
 import com.intellij.util.ui.JBDimension
@@ -47,13 +48,12 @@ internal class DeviceHandleButtonsPanel(val project: Project?, handle: DeviceHan
   init {
     val activationAction = handle.activationAction
     val deactivationAction = handle.deactivationAction
-    val wifiPairAction = handle.wifiPairDeviceAction
     when {
       activationAction != null && deactivationAction != null -> {
-        setUp(StartStopButton(handle, activationAction, deactivationAction, handle.repairDeviceAction), overflowButton)
+        setUp(StartStopButton(handle, activationAction, deactivationAction), overflowButton)
       }
-      wifiPairAction != null && project != null -> {
-        setUp(WifiPairButton(handle, wifiPairAction), overflowButton)
+      handle is WifiPairableDeviceHandle && project != null -> {
+        setUp(WifiPairButton(handle, project), overflowButton)
       }
       project == null -> setUp(overflowButton)
       else -> setUp(StartStopMirroringButton(handle, project), overflowButton)

@@ -67,7 +67,7 @@ class StartStopButtonTest {
     assertThat(handle.state).isInstanceOf(DeviceState.Disconnected::class.java)
     handle.activationAction.presentation.update { it.copy(enabled = true) }
     handle.deactivationAction.presentation.update { it.copy(enabled = false) }
-    val button = StartStopButton(handle, handle.activationAction, handle.deactivationAction, null, coroutineContext)
+    val button = StartStopButton(handle, handle.activationAction, handle.deactivationAction, coroutineContext)
 
     advanceUntilIdle()
     assertThat(button.isEnabled).isTrue()
@@ -118,7 +118,7 @@ class StartStopButtonTest {
     handle.activationAction.exception = DeviceActionException("Activation error")
     handle.deactivationAction.presentation.update { it.copy(enabled = false) }
 
-    val button = StartStopButton(handle, handle.activationAction, handle.deactivationAction, null, coroutineContext)
+    val button = StartStopButton(handle, handle.activationAction, handle.deactivationAction, coroutineContext)
 
     advanceUntilIdle()
 
@@ -143,7 +143,7 @@ class StartStopButtonTest {
     handle.activationAction.presentation.update { it.copy(enabled = false) }
     handle.deactivationAction.presentation.update { it.copy(enabled = false) }
 
-    val button = StartStopButton(handle, handle.activationAction, handle.deactivationAction, handle.repairDeviceAction, coroutineContext)
+    val button = StartStopButton(handle, handle.activationAction, handle.deactivationAction, coroutineContext)
 
     class TestError : DeviceError {
       override val severity = DeviceError.Severity.ERROR
@@ -161,12 +161,16 @@ class StartStopButtonTest {
         error = TestError(),
       )
     }
-    handle.repairDeviceAction.presentation.update { it.copy(enabled = true, icon = AllIcons.Actions.Download) }
+    handle.repairPresentation.update { it.copy(enabled = true, icon = AllIcons.Actions.Download) }
 
     advanceUntilIdle()
     assertThat(button.baseIcon).isEqualTo(AllIcons.Actions.Download)
 
-    handle.repairDeviceAction.presentation.update { it.copy(enabled = false) }
+    withContext(Dispatchers.EDT) { button.doClick() }
+    advanceUntilIdle()
+    assertThat(handle.repairCount).isEqualTo(1)
+
+    handle.repairPresentation.update { it.copy(enabled = false) }
 
     advanceUntilIdle()
     assertThat(button.baseIcon).isEqualTo(StudioIcons.Avd.RUN)

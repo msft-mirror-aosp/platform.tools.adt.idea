@@ -26,7 +26,6 @@ import com.android.annotations.concurrency.GuardedBy
 import com.android.sdklib.AndroidVersion
 import com.android.sdklib.AndroidVersionUtil
 import com.android.sdklib.deviceprovisioner.ConnectionType
-import com.android.sdklib.deviceprovisioner.DeviceAction
 import com.android.sdklib.deviceprovisioner.DeviceError
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceId
@@ -37,7 +36,6 @@ import com.android.sdklib.deviceprovisioner.DeviceState
 import com.android.sdklib.deviceprovisioner.DeviceState.Disconnected
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.EmulatorType
-import com.android.sdklib.deviceprovisioner.PairDeviceAction
 import com.android.sdklib.deviceprovisioner.PairedGlassesInfo
 import com.android.sdklib.deviceprovisioner.PhysicalDeviceProvisionerPlugin
 import com.android.sdklib.deviceprovisioner.Resolution
@@ -51,10 +49,10 @@ import com.android.tools.idea.adb.wireless.TrackingMdnsService
 import com.android.tools.idea.adb.wireless.isAdbVersionTooLow
 import com.android.tools.idea.adb.wireless.needsUpdate
 import com.android.tools.idea.deviceprovisioner.StudioDefaultDeviceIcons
+import com.android.tools.idea.deviceprovisioner.WifiPairableDeviceHandle
 import com.google.wireless.android.sdk.stats.DeviceInfo
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
-import icons.StudioIcons
 import javax.swing.Icon
 import kotlin.collections.plus
 import kotlin.collections.toSet
@@ -88,7 +86,7 @@ class WifiPairableDeviceProvisionerPlugin(
 
   private val mutex = Mutex()
 
-  @GuardedBy("mutex") private val deviceHandles = HashMap<String, WifiPairableDeviceHandle>()
+  @GuardedBy("mutex") private val deviceHandles = HashMap<String, WifiPairableDeviceHandleImpl>()
 
   private val _devices = MutableStateFlow(emptyList<DeviceHandle>())
   override val devices: StateFlow<List<DeviceHandle>> = _devices
@@ -168,8 +166,8 @@ class WifiPairableDeviceProvisionerPlugin(
   private fun buildNewVisibleHandlesMap(
     currentTrackServices: Set<MdnsTlsService>,
     currentWifiConnectedDevices: Set<String>,
-  ): Map<String, WifiPairableDeviceHandle> {
-    val newOrReusedHandles = mutableMapOf<String, WifiPairableDeviceHandle>()
+  ): Map<String, WifiPairableDeviceHandleImpl> {
+    val newOrReusedHandles = mutableMapOf<String, WifiPairableDeviceHandleImpl>()
 
     for (trackService in currentTrackServices) {
       val serviceName = trackService.service.serviceInstanceName.instance
@@ -189,8 +187,8 @@ class WifiPairableDeviceProvisionerPlugin(
           it.ensureDeviceNameUpToDate(trackService, buildDeviceNameForDeviceManager(trackService.service))
         }
           ?: run {
-            log.info("Creating new WifiPairableDeviceHandle for service: $serviceName")
-            WifiPairableDeviceHandle.create(
+            log.info("Creating new WifiPairableDeviceHandleImpl for service: $serviceName")
+            WifiPairableDeviceHandleImpl.create(
               this.scope.createChildScope(isSupervisor = true),
               Disconnected(
                 properties =
@@ -214,7 +212,6 @@ class WifiPairableDeviceProvisionerPlugin(
                 status = "Available for Wi-Fi pairing",
                 error = if (trackService.service.needsUpdate()) NotUpdatedError else null,
               ),
-              project,
             )
           }
       newOrReusedHandles[serviceName] = handle
@@ -227,8 +224,10 @@ class WifiPairableDeviceProvisionerPlugin(
     override val message = "Check for device software updates to improve Wi-Fi pairing."
   }
 
-  private fun determineHandlesToCancel(newVisibleHandlesMap: Map<String, WifiPairableDeviceHandle>): List<WifiPairableDeviceHandle> {
-    val handlesToCancel = mutableListOf<WifiPairableDeviceHandle>()
+  private fun determineHandlesToCancel(
+    newVisibleHandlesMap: Map<String, WifiPairableDeviceHandleImpl>
+  ): List<WifiPairableDeviceHandleImpl> {
+    val handlesToCancel = mutableListOf<WifiPairableDeviceHandleImpl>()
     this.deviceHandles.forEach { (serviceName, handle) ->
       if (!newVisibleHandlesMap.containsKey(serviceName)) {
         handlesToCancel.add(handle)
@@ -315,18 +314,15 @@ class WifiPairableDeviceProvisionerPlugin(
     }
   }
 
-  class WifiPairableDeviceHandle
-  private constructor(
-    override val scope: CoroutineScope,
-    private val _stateFlow: MutableStateFlow<Disconnected>,
-    private val project: Project,
-  ) : DeviceHandle {
+  class WifiPairableDeviceHandleImpl
+  private constructor(override val scope: CoroutineScope, private val _stateFlow: MutableStateFlow<Disconnected>) :
+    WifiPairableDeviceHandle {
 
     override val stateFlow: StateFlow<DeviceState> = _stateFlow.asStateFlow()
 
     companion object {
-      fun create(scope: CoroutineScope, baseState: Disconnected, project: Project): WifiPairableDeviceHandle =
-        WifiPairableDeviceHandle(scope, MutableStateFlow(baseState), project)
+      fun create(scope: CoroutineScope, baseState: Disconnected): WifiPairableDeviceHandleImpl =
+        WifiPairableDeviceHandleImpl(scope, MutableStateFlow(baseState))
     }
 
     private val mdnsService: MdnsTrackServiceInfo
@@ -350,27 +346,20 @@ class WifiPairableDeviceProvisionerPlugin(
       }
     }
 
-    override val wifiPairDeviceAction: PairDeviceAction =
-      object : PairDeviceAction {
-        override suspend fun pair() {
-          val controller =
-            PairDevicesUsingWiFiService.getInstance(project)
-              .createPairingDialogController(
-                TrackingMdnsService(
-                  serviceName = mdnsService.serviceInstanceName.instance,
-                  ipv4 = mdnsService.ipv4,
-                  port = mdnsService.port.toString(),
-                  deviceName = buildDeviceName(mdnsService),
-                  mdnsServiceVersion = mdnsService.mdnsServiceVersion,
-                )
-              )
-          controller.showDialog()
-        }
-
-        private val defaultPresentation = DeviceAction.Presentation("Pair", StudioIcons.Avd.PAIR_OVER_WIFI, true)
-
-        override val presentation = MutableStateFlow(defaultPresentation).asStateFlow()
-      }
+    override fun pairOverWifi(project: Project) {
+      val controller =
+        PairDevicesUsingWiFiService.getInstance(project)
+          .createPairingDialogController(
+            TrackingMdnsService(
+              serviceName = mdnsService.serviceInstanceName.instance,
+              ipv4 = mdnsService.ipv4,
+              port = mdnsService.port.toString(),
+              deviceName = buildDeviceName(mdnsService),
+              mdnsServiceVersion = mdnsService.mdnsServiceVersion,
+            )
+          )
+      controller.showDialog()
+    }
 
     override val id = DeviceId("Wireless", false, "serviceName=${mdnsService.serviceInstanceName.instance}")
   }

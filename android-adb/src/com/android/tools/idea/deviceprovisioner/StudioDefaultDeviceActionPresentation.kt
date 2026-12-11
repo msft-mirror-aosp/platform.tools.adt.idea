@@ -28,10 +28,7 @@ object StudioDefaultDeviceActionPresentation : DeviceAction.DefaultPresentation 
   override val bootSnapshotAction = Presentation("Boot from Snapshot", StudioIcons.Avd.RUN, true)
   override val deactivationAction = Presentation("Stop", StudioIcons.Avd.STOP, true)
   override val deleteAction = Presentation("Delete", StudioIcons.Common.DELETE, true)
-  override val wipeDataAction = Presentation("Wipe Data", StudioIcons.Common.DELETE, true)
   override val editTemplateAction = Presentation("Edit", StudioIcons.Avd.EDIT, true)
   override val reservationAction = Presentation("Reserve", AllIcons.Actions.Resume, true)
   override val templateActivationAction = Presentation("Start", StudioIcons.Avd.RUN, true)
-  override val repairDeviceAction = Presentation("Start", StudioIcons.Misc.BUILD_TYPE, true)
-  override val pairDeviceAction = Presentation("Pair", StudioIcons.Avd.PAIR_OVER_WIFI, true)
 }

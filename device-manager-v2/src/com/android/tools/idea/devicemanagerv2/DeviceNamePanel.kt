@@ -19,6 +19,7 @@ import com.android.sdklib.AndroidVersion
 import com.android.sdklib.deviceprovisioner.Reservation
 import com.android.sdklib.getReleaseNameAndDetails
 import com.android.tools.adtui.categorytable.IconLabel
+import com.android.tools.idea.deviceprovisioner.WifiPairableDeviceHandle
 import com.android.tools.idea.wearpairing.AndroidWearPairingBundle.Companion.message
 import com.android.tools.idea.wearpairing.WearPairingManager.PairingState
 import com.intellij.ui.BadgeIconSupplier
@@ -123,7 +124,7 @@ internal class DeviceNamePanel : JBPanel<DeviceNamePanel>(null) {
 
   private fun DeviceRowData.reservationText() = handle?.state?.reservation?.line2Text()
 
-  private fun DeviceRowData.wifiPairingText() = handle?.takeIf { it.wifiPairDeviceAction != null }?.state?.status
+  private fun DeviceRowData.wifiPairingText() = handle?.takeIf { it is WifiPairableDeviceHandle }?.state?.status
 
   private fun DeviceRowData.androidVersionText() =
     when (androidVersion) {

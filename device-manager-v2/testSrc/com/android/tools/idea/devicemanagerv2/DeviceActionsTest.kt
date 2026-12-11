@@ -57,31 +57,6 @@ class DeviceActionsTest {
   }
 
   @Test
-  fun updateFromDeviceActionOrDeactivateAction() = runBlocking {
-    val handle = FakeDeviceHandle(this)
-    handle.repairDeviceAction.presentation.update { it.copy(enabled = false, label = "Fix it") }
-    handle.deactivationAction.presentation.update { it.copy(enabled = false) }
-
-    val event = actionEvent(dataContext(device = handle))
-    event.updateFromDeviceActionOrDeactivateAction(DeviceHandle::repairDeviceAction)
-
-    assertThat(event.presentation.isVisible).isTrue()
-    assertThat(event.presentation.isEnabled).isFalse()
-    assertThat(event.presentation.text).isEqualTo("Fix it")
-
-    handle.deactivationAction.presentation.update { it.copy(enabled = true) }
-    event.updateFromDeviceActionOrDeactivateAction(DeviceHandle::repairDeviceAction)
-
-    assertThat(event.presentation.isEnabled).isTrue()
-
-    handle.repairDeviceAction.presentation.update { it.copy(enabled = true) }
-    handle.deactivationAction.presentation.update { it.copy(enabled = false) }
-    event.updateFromDeviceActionOrDeactivateAction(DeviceHandle::repairDeviceAction)
-
-    assertThat(event.presentation.isEnabled).isTrue()
-  }
-
-  @Test
   fun duplicateDeviceAction_disabledWhenRunning() {
     val action = DuplicateDeviceAction()
 

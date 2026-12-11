@@ -399,7 +399,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
     // Ensure memory property is resolved
     yieldUntil { getPairedGlassesInfos(phoneHandle).isNotEmpty() }
 
-    phoneHandle.wipeDataAction.wipeData()
+    phoneHandle.wipeData()
 
     // The mock avdManager ignores refreshDevices disk updates, so we check disk files directly
     yieldUntil {
@@ -550,7 +550,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
 
     val previousDialog = TestDialogManager.setTestDialog(TestDialog.OK)
     try {
-      phoneHandle.wipeDataAction.wipeData()
+      phoneHandle.wipeData()
     } finally {
       TestDialogManager.setTestDialog(previousDialog)
     }
@@ -882,7 +882,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
       // Before the download starts, the image is missing and the device can be repaired.
       assertThat(handle.state.isTransitioning).isFalse()
       assertThat((handle.state.error as? AvdDeviceError)?.status).isEqualTo(AvdStatus.ERROR_IMAGE_MISSING)
-      assertThat(handle.repairDeviceAction.presentation.value.enabled).isTrue()
+      assertThat(handle.repairPresentation.value.enabled).isTrue()
 
       // Simulate an SDK Quickfix install that the user sent to the background.
       val sdkFixture = SdkFixture()
@@ -892,14 +892,14 @@ class StudioLocalEmulatorProvisionerPluginTest {
 
       assertThat(handle.state.isTransitioning).isTrue()
       assertThat(handle.state.status).isEqualTo("Downloading system image...")
-      assertThat(handle.repairDeviceAction.presentation.value.enabled).isFalse()
+      assertThat(handle.repairPresentation.value.enabled).isFalse()
 
       // The download finishes and the image starts being installed into the SDK.
       operation.setInstallStatus(PackageOperation.InstallStatus.PREPARED)
 
       assertThat(handle.state.isTransitioning).isTrue()
       assertThat(handle.state.status).isEqualTo("Installing system image...")
-      assertThat(handle.repairDeviceAction.presentation.value.enabled).isFalse()
+      assertThat(handle.repairPresentation.value.enabled).isFalse()
 
       // The install finishes without any further action from the user, and the device picks up its new image.
       sdkFixture.repoManager.setLocalPackages(FakeLocalPackage(packagePath))
@@ -1281,7 +1281,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
     val unpairJob = launch { glasses.unpairGlasses(null) }
     broadcastStarted.await()
     yieldUntil { glasses.state.isTransitioning && glasses.state.status == "Unpairing..." }
-    yieldUntil { !glasses.wipeDataAction.presentation.value.enabled && !glasses.activationAction.presentation.value.enabled }
+    yieldUntil { !glasses.isWipeDataEnabled() && !glasses.activationAction.presentation.value.enabled }
     yieldUntil { !glasses.isUnpairGlassesEnabled.value && !glasses.isPairGlassesEnabled.value }
     assertThat(glasses.pairGlasses(null, null)).isFalse()
     assertThat(wizardLaunched).isFalse()
@@ -1289,7 +1289,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
     assertThat(glasses.isDuplicateEnabled()).isFalse()
     assertFailsWith<DeviceActionException> { glasses.unpairGlasses(null) }
     assertFailsWith<DeviceActionException> { glasses.activate() }
-    assertFailsWith<DeviceActionException> { glasses.wipeDataAction.wipeData() }
+    assertFailsWith<DeviceActionException> { glasses.wipeData() }
     assertFailsWith<DeviceActionException> { glasses.delete(null) }
 
     releaseBroadcast.complete(Unit)
@@ -1348,7 +1348,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
         assertThat(glassesB.state.isReady).isFalse()
         yieldUntil {
           !glassesB.deactivationAction.presentation.value.enabled &&
-            !glassesB.wipeDataAction.presentation.value.enabled &&
+            !glassesB.isWipeDataEnabled() &&
             !glassesB.activationAction.presentation.value.enabled
         }
         // Unrelated AVDs must not inherit the unpairing state; the lock service tracks devices independently.
@@ -1367,7 +1367,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
         assertThat(glassesB.isDeleteEnabled()).isFalse()
         assertThat(glassesB.isDuplicateEnabled()).isFalse()
         assertFailsWith<DeviceActionException> { glassesB.deactivationAction.deactivate() }
-        assertFailsWith<DeviceActionException> { glassesB.wipeDataAction.wipeData() }
+        assertFailsWith<DeviceActionException> { glassesB.wipeData() }
         assertFailsWith<DeviceActionException> { glassesB.activate() }
         // Project B's blocked deactivate() must not invoke emulator shutdown while Project A is still probing it.
         assertThat(consoleBKilled).isFalse()
@@ -1395,7 +1395,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
           assertThat(glassesCDisconnected.state.isTransitioning).isTrue()
           assertThat(glassesCDisconnected.state.status).isEqualTo("Unpairing...")
           assertThat(glassesCDisconnected.deactivationAction.presentation.value.enabled).isFalse()
-          assertThat(glassesCDisconnected.wipeDataAction.presentation.value.enabled).isFalse()
+          assertThat(glassesCDisconnected.isWipeDataEnabled()).isFalse()
           assertThat(glassesCDisconnected.activationAction.presentation.value.enabled).isFalse()
           assertThat(glassesCDisconnected.coldBootAction.presentation.value.enabled).isFalse()
           assertThat(glassesCDisconnected.bootSnapshotAction.presentation.value.enabled).isFalse()
@@ -1424,7 +1424,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
           assertThat(glassesCConnected.state.isReady).isFalse()
           assertThat(glassesCConnected.state.status).isEqualTo("Unpairing...")
           assertThat(glassesCConnected.deactivationAction.presentation.value.enabled).isFalse()
-          assertThat(glassesCConnected.wipeDataAction.presentation.value.enabled).isFalse()
+          assertThat(glassesCConnected.isWipeDataEnabled()).isFalse()
           assertThat(glassesCConnected.activationAction.presentation.value.enabled).isFalse()
           assertThat(glassesCConnected.isPairGlassesEnabled.value).isFalse()
           assertThat(glassesCConnected.isUnpairGlassesEnabled.value).isFalse()
@@ -1444,7 +1444,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
         glassesB.state is Disconnected &&
           !glassesB.state.isTransitioning &&
           glassesB.activationAction.presentation.value.enabled &&
-          glassesB.wipeDataAction.presentation.value.enabled
+          glassesB.isWipeDataEnabled()
       }
       assertThat(service<GlassesPairingLockService>().unpairingDevices.value).isEmpty()
     } finally {
@@ -1738,7 +1738,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
       probeEntered.await()
       yieldUntil { wipeUnpairing.state.status == "Unpairing..." }
 
-      wipePhone.wipeDataAction.wipeData()
+      wipePhone.wipeData()
       assertThat(hasIniKey(wipePhone, UserSettingsKey.PAIRED_GLASSES_AVD_ID_PREFIX)).isFalse()
       assertThat(hasIniKey(wipeIdle, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isFalse()
       assertThat(hasIniKey(wipeUnpairing, UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX)).isTrue()
