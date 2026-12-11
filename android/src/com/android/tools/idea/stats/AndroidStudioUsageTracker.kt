@@ -210,6 +210,7 @@ object AndroidStudioUsageTracker {
   }
 
   private fun runShutdownReports() {
+    StudioActivePeriodTracker.getInstance().onAppWillBeClosed()
     CompletionStats.reportCompletionStats()
     ManifestMergerStatsTracker.reportMergerStats()
   }
@@ -547,6 +548,7 @@ object AndroidStudioUsageTracker {
 
     override fun appStarted() {
       studioPing()
+      StudioActivePeriodTracker.getInstance().start()
     }
 
     override fun appWillBeClosed(isRestart: Boolean) {
