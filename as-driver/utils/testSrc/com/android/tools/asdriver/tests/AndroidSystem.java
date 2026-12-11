@@ -62,7 +62,7 @@ public class AndroidSystem implements AutoCloseable, TestRule {
 
   @Nullable private static Throwable initializedAt = null;
 
-  private AndroidSystem(TestFileSystem fileSystem, Display display, AndroidSdk sdk) {
+  AndroidSystem(TestFileSystem fileSystem, Display display, AndroidSdk sdk) {
     this.fileSystem = fileSystem;
     this.display = display;
     this.sdk = sdk;
@@ -364,7 +364,12 @@ public class AndroidSystem implements AutoCloseable, TestRule {
 
   @Override
   public void close() throws Exception {
-    display.close();
+    try {
+      stopAdbServer();
+    }
+    finally {
+      display.close();
+    }
     try {
       try {
         PathUtils.deleteRecursivelyIfExists(fileSystem.getRoot());
@@ -385,6 +390,31 @@ public class AndroidSystem implements AutoCloseable, TestRule {
       TestLogger.log("*** Files being written while shutting down system: ***");
       printContents(fileSystem.getRoot().toFile());
       throw e;
+    }
+  }
+
+  /**
+   * Stops any ADB server daemon started from this system's SDK so it does not outlive teardown
+   * (e.g., holding inherited file handles inside the Studio directory on Windows; see b/592182191).
+   */
+  public void stopAdbServer() {
+    if (sdk == null) {
+      return;
+    }
+    try {
+      // Do not close the controller handle: Adb.close() with no attached process spawns a second
+      // unwaited kill-server command.
+      Adb adb = runAdb(false);
+      try (Adb kill = adb.runCommand("kill-server")) {
+        kill.waitForProcess(15, TimeUnit.SECONDS);
+      }
+    }
+    catch (IOException e) {
+      TestLogger.log("Failed to stop ADB server: " + e.getMessage());
+    }
+    catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      TestLogger.log("Interrupted while stopping ADB server: " + e.getMessage());
     }
   }
 
