@@ -19,6 +19,7 @@ import com.android.repository.Revision
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.sdklib.internal.avd.BootMode
 import com.android.sdklib.internal.avd.ConfigKey
+import com.android.sdklib.internal.avd.EmulatorPackage
 import com.android.sdklib.internal.avd.QuickBoot
 import com.android.sdklib.internal.avd.UserSettingsKey
 import com.android.tools.idea.flags.StudioFlags
@@ -35,13 +36,14 @@ class EmulatorCommandBuilder(emulator: Path, val avd: AvdInfo) {
       null -> emulator
       else -> emulator.resolveSibling(emulatorBinary).normalize()
     }
+  private val isCustomEmulatorBinary: Boolean = this.emulator != emulator && this.emulator != emulator.normalize()
 
   var avdHome: Path? = null
   var sdkLocation: Path? = null
   var studioParams: Path? = null
   var launchInToolWindow = false
   var bootMode: BootMode = QuickBoot
-  var emulatorVersion: Revision? = null
+  var emulatorPackage: EmulatorPackage? = null
   val studioEmuParams = mutableListOf<String>()
 
   fun build(): GeneralCommandLine {
@@ -65,8 +67,9 @@ class EmulatorCommandBuilder(emulator: Path, val avd: AvdInfo) {
 
     if (launchInToolWindow) {
       if (
-        StudioFlags.EMULATOR_PREVIEW_ENABLED.get() &&
-          emulatorVersion?.let { it >= Revision(37, 1, 11) } == true &&
+        !isCustomEmulatorBinary &&
+          StudioFlags.EMULATOR_PREVIEW_ENABLED.get() &&
+          emulatorPackage?.let { !it.isQemu2 && it.version >= Revision(37, 1, 11) } == true &&
           StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()
       ) {
         command.addParameter("-tag")

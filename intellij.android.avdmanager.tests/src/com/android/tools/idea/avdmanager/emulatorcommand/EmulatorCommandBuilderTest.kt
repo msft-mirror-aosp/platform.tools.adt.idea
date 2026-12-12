@@ -15,11 +15,14 @@
  */
 package com.android.tools.idea.avdmanager.emulatorcommand
 
+import com.android.SdkConstants
 import com.android.repository.Revision
+import com.android.repository.testframework.FakePackage.FakeLocalPackage
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.sdklib.internal.avd.BootSnapshot
 import com.android.sdklib.internal.avd.ColdBoot
 import com.android.sdklib.internal.avd.ConfigKey
+import com.android.sdklib.internal.avd.EmulatorPackage
 import com.android.sdklib.internal.avd.UserSettingsKey
 import com.android.tools.idea.flags.StudioFlags
 import com.google.common.jimfs.Configuration
@@ -149,7 +152,7 @@ class EmulatorCommandBuilderTest {
     StudioFlags.EMULATOR_PREVIEW_ENABLED.override(true)
     val builder = EmulatorCommandBuilder(myEmulator, avd)
     builder.launchInToolWindow = true
-    builder.emulatorVersion = Revision(37, 1, 11)
+    builder.emulatorPackage = emulatorPackage(EmulatorPackage.QEMU_NEXT_PACKAGE_PATH, Revision(37, 1, 11))
 
     val command = builder.build()
 
@@ -165,7 +168,7 @@ class EmulatorCommandBuilderTest {
     StudioFlags.EMULATOR_PREVIEW_ENABLED.override(true)
     val builder = EmulatorCommandBuilder(myEmulator, avd)
     builder.launchInToolWindow = true
-    builder.emulatorVersion = Revision(37, 1, 11)
+    builder.emulatorPackage = emulatorPackage(EmulatorPackage.QEMU_NEXT_PACKAGE_PATH, Revision(37, 1, 11))
 
     val command = builder.build()
 
@@ -181,7 +184,41 @@ class EmulatorCommandBuilderTest {
     StudioFlags.EMULATOR_PREVIEW_ENABLED.override(true)
     val builder = EmulatorCommandBuilder(myEmulator, avd)
     builder.launchInToolWindow = true
-    builder.emulatorVersion = Revision(37, 1, 10)
+    builder.emulatorPackage = emulatorPackage(EmulatorPackage.QEMU_NEXT_PACKAGE_PATH, Revision(37, 1, 10))
+
+    val command = builder.build()
+
+    assertEquals(
+      "/home/user/Android/Sdk/emulator/emulator -avd Pixel_4_API_30 -qt-hide-window -grpc-use-token -idle-grpc-timeout 300",
+      command.commandLineString,
+    )
+  }
+
+  @Test
+  fun buildLaunchInToolWindowWithQemu2() {
+    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.override(true)
+    StudioFlags.EMULATOR_PREVIEW_ENABLED.override(true)
+    val builder = EmulatorCommandBuilder(myEmulator, avd)
+    builder.launchInToolWindow = true
+    builder.emulatorPackage = emulatorPackage(SdkConstants.FD_EMULATOR, Revision(37, 4, 3, 0))
+
+    val command = builder.build()
+
+    assertEquals(
+      "/home/user/Android/Sdk/emulator/emulator -avd Pixel_4_API_30 -qt-hide-window -grpc-use-token -idle-grpc-timeout 300",
+      command.commandLineString,
+    )
+  }
+
+  @Test
+  fun buildLaunchInToolWindowWithCustomEmulatorBinary() {
+    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.override(true)
+    StudioFlags.EMULATOR_PREVIEW_ENABLED.override(true)
+    whenever(avd.userSettings).thenReturn(mapOf(UserSettingsKey.EMULATOR_BINARY to "../../emulator/emulator"))
+    val emulator = fileSystem.getPath("/home/user/Android/Sdk/emulators/latest/emulator")
+    val builder = EmulatorCommandBuilder(emulator, avd)
+    builder.launchInToolWindow = true
+    builder.emulatorPackage = emulatorPackage(EmulatorPackage.QEMU_NEXT_PACKAGE_PATH, Revision(37, 1, 11))
 
     val command = builder.build()
 
@@ -197,7 +234,7 @@ class EmulatorCommandBuilderTest {
     StudioFlags.EMULATOR_PREVIEW_ENABLED.override(false)
     val builder = EmulatorCommandBuilder(myEmulator, avd)
     builder.launchInToolWindow = true
-    builder.emulatorVersion = Revision(37, 1, 11)
+    builder.emulatorPackage = emulatorPackage(EmulatorPackage.QEMU_NEXT_PACKAGE_PATH, Revision(37, 1, 11))
 
     val command = builder.build()
 
@@ -285,4 +322,7 @@ class EmulatorCommandBuilderTest {
       command.commandLineString,
     )
   }
+
+  private fun emulatorPackage(path: String, revision: Revision): EmulatorPackage =
+    EmulatorPackage(FakeLocalPackage(path).apply { setRevision(revision) })
 }

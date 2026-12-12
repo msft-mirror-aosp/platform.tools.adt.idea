@@ -354,7 +354,7 @@ constructor(
           canLaunchInToolWindow(avd, project) && (forceLaunchInToolWindow || EmulatorSettings.getInstance().launchInToolWindow)
         studioEmuParams.addAll(params)
         this.bootMode = bootMode
-        emulatorVersion = this@AvdManagerConnection.emulator?.version
+        emulatorPackage = this@AvdManagerConnection.emulator
       }
       .build()
   }
