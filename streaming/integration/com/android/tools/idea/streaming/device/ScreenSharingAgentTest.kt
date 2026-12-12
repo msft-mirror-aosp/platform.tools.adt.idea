@@ -22,6 +22,8 @@ import com.android.tools.testlib.Emulator
 import com.android.tools.tests.IdeaTestSuiteBase
 import com.android.utils.executeWithRetries
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.actionSystem.IdeActions
+import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
 import java.awt.Point
@@ -79,7 +81,7 @@ class ScreenSharingAgentTest {
         fakeUi.keyboard.type(char.code)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        waitForLogs(char.androidCode.shiftedDownUp(), INPUT_TIMEOUT)
+        waitForLogs(char.androidCode.downUp(AKEYCODE_SHIFT_LEFT), INPUT_TIMEOUT)
       }
     }
   }
@@ -159,7 +161,36 @@ class ScreenSharingAgentTest {
         fakeUi.keyboard.type(char.code)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        waitForLogs(androidKeyCode.shiftedDownUp(), INPUT_TIMEOUT)
+        waitForLogs(androidKeyCode.downUp(AKEYCODE_SHIFT_LEFT), INPUT_TIMEOUT)
+      }
+    }
+  }
+
+  @Test
+  fun keyEvents_shortcuts() {
+    val shortcutCases =
+      mapOf(
+        IdeActions.ACTION_COPY to AKEYCODE_COPY.downUp(),
+        IdeActions.ACTION_CUT to AKEYCODE_CUT.downUp(),
+        IdeActions.ACTION_PASTE to AKEYCODE_PASTE.downUp(),
+        IdeActions.ACTION_SELECT_ALL to AKEYCODE_A.downUp(AKEYCODE_CTRL_LEFT),
+        IdeActions.ACTION_UNDO to AKEYCODE_Z.downUp(AKEYCODE_CTRL_LEFT),
+        IdeActions.ACTION_REDO to AKEYCODE_Z.downUp(AKEYCODE_SHIFT_LEFT, AKEYCODE_CTRL_LEFT),
+        IdeActions.ACTION_EDITOR_MOVE_CARET_LEFT_WITH_SELECTION to AKEYCODE_DPAD_LEFT.downUp(AKEYCODE_SHIFT_LEFT),
+        IdeActions.ACTION_EDITOR_NEXT_WORD to AKEYCODE_DPAD_RIGHT.downUp(AKEYCODE_CTRL_LEFT),
+        IdeActions.ACTION_EDITOR_NEXT_WORD_WITH_SELECTION to AKEYCODE_DPAD_RIGHT.downUp(AKEYCODE_SHIFT_LEFT, AKEYCODE_CTRL_LEFT),
+        IdeActions.ACTION_EDITOR_TEXT_START to AKEYCODE_MOVE_HOME.downUp(AKEYCODE_CTRL_LEFT),
+      )
+
+    runEventLogger {
+      fakeUi.keyboard.setFocus(deviceView)
+      for ((actionId, expectedLogs) in shortcutCases) {
+        // Use the keyboard shortcut assigned to the action in the active keymap.
+        val hostKeyStroke = KeymapUtil.getKeyStrokes(KeymapUtil.getActiveKeymapShortcuts(actionId)).first()
+        fakeUi.keyboard.hit(hostKeyStroke)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        waitForLogs(expectedLogs, INPUT_TIMEOUT)
       }
     }
   }
@@ -446,10 +477,14 @@ class ScreenSharingAgentTest {
           else -> throw IllegalArgumentException("Only alphanumeric characters are supported!")
         }
 
-    private fun Int.downUp(): List<String> = listOf(".*: KEY DOWN: $this", ".*: KEY UP: $this")
-
-    private fun Int.shiftedDownUp(): List<String> =
-      listOf(".*: KEY DOWN: $AKEYCODE_SHIFT_LEFT", ".*: KEY DOWN: $this", ".*: KEY UP: $this", ".*: KEY UP: $AKEYCODE_SHIFT_LEFT")
+    /**
+     * Returns the logs expected when the key is pressed and released while the given modifier keys are held down. The modifier keys are
+     * pressed in the given order and released in the opposite order.
+     */
+    private fun Int.downUp(vararg modifierKeyCodes: Int): List<String> =
+      modifierKeyCodes.map { ".*: KEY DOWN: $it" } +
+        listOf(".*: KEY DOWN: $this", ".*: KEY UP: $this") +
+        modifierKeyCodes.reversed().map { ".*: KEY UP: $it" }
 
     private fun Point.clickLogs(): List<String> = listOf(pressLog(), releaseLog())
 
