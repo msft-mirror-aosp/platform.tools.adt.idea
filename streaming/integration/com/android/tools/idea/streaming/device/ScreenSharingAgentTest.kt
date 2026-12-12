@@ -79,15 +79,7 @@ class ScreenSharingAgentTest {
         fakeUi.keyboard.type(char.code)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        waitForLogs(
-          listOf(
-            ".*: KEY DOWN: $AKEYCODE_SHIFT_LEFT",
-            ".*: KEY DOWN: ${char.androidCode}",
-            ".*: KEY UP: ${char.androidCode}",
-            ".*: KEY UP: $AKEYCODE_SHIFT_LEFT",
-          ),
-          INPUT_TIMEOUT,
-        )
+        waitForLogs(char.androidCode.shiftedDownUp(), INPUT_TIMEOUT)
       }
     }
   }
@@ -101,6 +93,73 @@ class ScreenSharingAgentTest {
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
         waitForLogs(char.androidCode.downUp(), INPUT_TIMEOUT)
+      }
+    }
+  }
+
+  @Test
+  fun keyEvents_punctuation() {
+    val punctuationCases =
+      mapOf(
+        ' ' to AKEYCODE_SPACE,
+        ',' to AKEYCODE_COMMA,
+        '.' to AKEYCODE_PERIOD,
+        '/' to AKEYCODE_SLASH,
+        ';' to AKEYCODE_SEMICOLON,
+        '\'' to AKEYCODE_APOSTROPHE,
+        '[' to AKEYCODE_LEFT_BRACKET,
+        ']' to AKEYCODE_RIGHT_BRACKET,
+        '\\' to AKEYCODE_BACKSLASH,
+        '-' to AKEYCODE_MINUS,
+        '=' to AKEYCODE_EQUALS,
+        '`' to AKEYCODE_GRAVE,
+      )
+
+    runEventLogger {
+      fakeUi.keyboard.setFocus(deviceView)
+      for ((char, androidKeyCode) in punctuationCases) {
+        fakeUi.keyboard.type(char.code)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        waitForLogs(androidKeyCode.downUp(), INPUT_TIMEOUT)
+      }
+    }
+  }
+
+  @Test
+  fun keyEvents_shiftedSymbols() {
+    val shiftedSymbolCases =
+      mapOf(
+        '!' to AKEYCODE_1,
+        '@' to AKEYCODE_2,
+        '#' to AKEYCODE_3,
+        '$' to AKEYCODE_4,
+        '%' to AKEYCODE_5,
+        '^' to AKEYCODE_6,
+        '&' to AKEYCODE_7,
+        '*' to AKEYCODE_8,
+        '(' to AKEYCODE_9,
+        ')' to AKEYCODE_0,
+        '_' to AKEYCODE_MINUS,
+        '+' to AKEYCODE_EQUALS,
+        ':' to AKEYCODE_SEMICOLON,
+        '"' to AKEYCODE_APOSTROPHE,
+        '<' to AKEYCODE_COMMA,
+        '>' to AKEYCODE_PERIOD,
+        '?' to AKEYCODE_SLASH,
+        '{' to AKEYCODE_LEFT_BRACKET,
+        '}' to AKEYCODE_RIGHT_BRACKET,
+        '|' to AKEYCODE_BACKSLASH,
+        '~' to AKEYCODE_GRAVE,
+      )
+
+    runEventLogger {
+      fakeUi.keyboard.setFocus(deviceView)
+      for ((char, androidKeyCode) in shiftedSymbolCases) {
+        fakeUi.keyboard.type(char.code)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        waitForLogs(androidKeyCode.shiftedDownUp(), INPUT_TIMEOUT)
       }
     }
   }
@@ -388,6 +447,9 @@ class ScreenSharingAgentTest {
         }
 
     private fun Int.downUp(): List<String> = listOf(".*: KEY DOWN: $this", ".*: KEY UP: $this")
+
+    private fun Int.shiftedDownUp(): List<String> =
+      listOf(".*: KEY DOWN: $AKEYCODE_SHIFT_LEFT", ".*: KEY DOWN: $this", ".*: KEY UP: $this", ".*: KEY UP: $AKEYCODE_SHIFT_LEFT")
 
     private fun Point.clickLogs(): List<String> = listOf(pressLog(), releaseLog())
 
