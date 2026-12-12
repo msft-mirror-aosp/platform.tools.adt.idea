@@ -43,6 +43,7 @@ import com.intellij.ui.content.ContentManager
 import com.intellij.ui.content.ContentManagerListener
 import com.intellij.ui.content.impl.ContentImpl
 import com.intellij.util.SmartList
+import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.EmptyIcon
 import com.intellij.util.ui.UIUtil
 import java.awt.Component
@@ -141,6 +142,7 @@ internal constructor(
 
   override fun getDecorator(): InternalDecorator = contentManager.decorator
 
+  @RequiresEdt
   override fun show(runnable: Runnable?) {
     if (!visible) {
       windowFactory.createToolWindowContent(project, this)
@@ -150,6 +152,7 @@ internal constructor(
     }
   }
 
+  @RequiresEdt
   override fun hide(runnable: Runnable?) {
     if (visible) {
       visible = false
@@ -158,6 +161,7 @@ internal constructor(
     }
   }
 
+  @RequiresEdt
   override fun activate(runnable: Runnable?, autoFocusContents: Boolean, forced: Boolean) {
     active = true
     focused = autoFocusContents
@@ -188,6 +192,7 @@ internal constructor(
 
   override fun getType(): ToolWindowType = type
 
+  @RequiresEdt
   override fun setType(type: ToolWindowType, runnable: Runnable?) {
     if (this.type == type) {
       runnable?.run()
@@ -232,6 +237,8 @@ internal constructor(
     contentManager.addContentManagerListener(listener)
   }
 
+  /** Publishes a [ToolWindowManagerListener] event. As in production, the listeners are always notified on the EDT. */
+  @RequiresEdt
   private fun notifyStateChanged(changeType: ToolWindowManagerEventType) {
     val publisher = project.messageBus.syncPublisher(ToolWindowManagerListener.TOPIC)
     @Suppress("UnstableApiUsage") publisher.stateChanged(manager, this, changeType)
