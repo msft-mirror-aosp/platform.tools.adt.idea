@@ -455,7 +455,7 @@ class ComposePreviewRepresentationTest {
     assertEquals(2, contentManager.contents.size)
     assertEquals(uiCheckElement.instanceId, contentManager.selectedContent?.tabName)
 
-    problemsView.show()
+    withContext(Dispatchers.EDT) { problemsView.show() }
     val reopenTabAction = UiCheckReopenTabAction(preview)
     // Check that UiCheckReopenTabAction is disabled when the UI Check tab is visible and selected
     run {
