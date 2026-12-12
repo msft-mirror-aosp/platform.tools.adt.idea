@@ -83,8 +83,10 @@ class AppInspectionToolWindowManagerListenerTest {
     projectRule.project.messageBus.connect(disposableRule.disposable).subscribe(ToolWindowManagerListener.TOPIC, listener)
 
     // bubble isn't shown when inspection not running
-    toolWindow.show()
-    toolWindow.hide()
+    withContext(uiDispatcher) {
+      toolWindow.show()
+      toolWindow.hide()
+    }
     assertThat(ideServices.notificationText).isNull()
     // Attach to a fake process.
     transportService.addDevice(FakeTransportService.FAKE_DEVICE)
@@ -92,8 +94,10 @@ class AppInspectionToolWindowManagerListenerTest {
     // Wait for inspection view to load inspectors.
     inspectionView.tabsChangedFlow.first()
     // Check bubble is shown.
-    toolWindow.show()
-    toolWindow.hide()
+    withContext(uiDispatcher) {
+      toolWindow.show()
+      toolWindow.hide()
+    }
     assertThat(ideServices.notificationText).isEqualTo(AppInspectionBundle.message("inspection.is.running"))
   }
 }
