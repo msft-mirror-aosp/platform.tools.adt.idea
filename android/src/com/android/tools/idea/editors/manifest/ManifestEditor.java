@@ -231,7 +231,7 @@ public class ManifestEditor extends UserDataHolderBase implements FileEditor {
       // if that changes so we can get the latest values.
       project.getMessageBus().connect(this).subscribe(PROJECT_SYSTEM_SYNC_TOPIC, result -> {
         if (result.isSuccessful()) {
-          reload();
+          ApplicationManager.getApplication().invokeLater(this::reload, o -> project.isDisposed() || myFacet.isDisposed());
         }
       });
     }
