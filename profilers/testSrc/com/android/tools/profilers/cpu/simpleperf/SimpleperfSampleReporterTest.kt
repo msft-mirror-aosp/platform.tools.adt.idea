@@ -22,23 +22,26 @@ import com.android.tools.profilers.cpu.CpuProfilerTestUtils
 import com.android.tools.profilers.cpu.TracePreProcessor
 import com.google.common.truth.Truth.assertThat
 import com.google.wireless.android.sdk.stats.DeviceInfo
-import com.intellij.openapi.util.io.FileUtil
 import java.io.File
 import java.io.FileOutputStream
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExpectedException
+import org.junit.rules.TemporaryFolder
 
 class SimpleperfSampleReporterTest {
 
   @get:Rule val expected = ExpectedException.none()!!
+  @get:Rule val tempFolder = TemporaryFolder()
 
+  private lateinit var reporterTempDir: File
   private lateinit var sampleReporter: SimpleperfSampleReporter
 
   @Before
   fun setUp() {
-    sampleReporter = SimpleperfSampleReporter(DeviceInfo.getDefaultInstance())
+    reporterTempDir = tempFolder.newFolder("reporter_tmp")
+    sampleReporter = SimpleperfSampleReporter(DeviceInfo.getDefaultInstance(), reporterTempDir)
   }
 
   @Test
@@ -50,8 +53,9 @@ class SimpleperfSampleReporterTest {
   fun preProcessingInvalidTraceReturnsFailure() {
     val processedTrace = sampleReporter.preProcessTrace(ByteString.copyFromUtf8("bad trace"), emptyList(), emptyList())
     assertThat(processedTrace).isEqualTo(TracePreProcessor.FAILURE)
+    assertThat(reporterTempDir.listFiles()).isEmpty()
 
-    val trace = FileUtil.createTempFile("cpu_trace", ".trace", true)
+    val trace = tempFolder.newFile("cpu_trace_invalid.trace")
     FileOutputStream(trace).use { out -> out.write(processedTrace.toByteArray()) }
 
     // Trace can't be parsed by SimpleperfTraceParser. Expect an exception
@@ -68,8 +72,9 @@ class SimpleperfSampleReporterTest {
         emptyList(),
       )
     assertThat(processedTrace).isNotEqualTo(TracePreProcessor.FAILURE)
+    assertThat(reporterTempDir.listFiles()).isEmpty()
 
-    val trace = FileUtil.createTempFile("cpu_trace", ".trace", true)
+    val trace = tempFolder.newFile("cpu_trace_valid.trace")
     FileOutputStream(trace).use { out -> out.write(processedTrace.toByteArray()) }
 
     // Trace can be parsed by SimpleperfTraceParser
@@ -82,14 +87,14 @@ class SimpleperfSampleReporterTest {
 
     // When providing a path to SimpleperfSampleReporter, we should include the --symdir flag in the report-sample command.
     // That happens even if the path does not contain valid .so files.
-    val command = sampleReporter.getReportSampleCommand(rawTrace, FileUtil.createTempFile("any", "file", true), symDir, emptyList())
+    val command = sampleReporter.getReportSampleCommand(rawTrace, tempFolder.newFile(), symDir, emptyList())
     if (symDir.isEmpty()) {
       assertThat(command).doesNotContain("--symdir")
     } else {
       assertThat(command).contains("--symdir")
     }
 
-    val trace = FileUtil.createTempFile("cpu_trace", ".trace", true)
+    val trace = tempFolder.newFile()
     FileOutputStream(trace).use { out -> out.write(sampleReporter.preProcessTrace(rawTrace, symDir, emptyList()).toByteArray()) }
     val parsedTrace = SimpleperfTraceParser().parse(trace, 0)
 
@@ -130,8 +135,7 @@ class SimpleperfSampleReporterTest {
 
     // When providing multiples path to SimpleperfSampleReporter, we should include a --symdir flag in the report-sample command
     // corresponding to each directory passed.
-    val command =
-      sampleReporter.getReportSampleCommand(rawTrace, FileUtil.createTempFile("any", "file", true), listOf(symDir1, symDir2), emptyList())
+    val command = sampleReporter.getReportSampleCommand(rawTrace, tempFolder.newFile(), listOf(symDir1, symDir2), emptyList())
     assertThat(command.count { it == "--symdir" }).isEqualTo(2)
 
     val firstSymDirIndex = command.indexOfFirst { it == "--symdir" }
@@ -141,21 +145,24 @@ class SimpleperfSampleReporterTest {
     assertThat(command[secondSymDirIndex + 1]).isEqualTo(symDir2)
   }
 
-  private fun List<String>.flagsAfterOutput(): List<String> = subList(indexOf("-o") + 2, size)
+  private fun List<String>.flagsAfterOutput(): List<String> {
+    val outputFlagIndex = indexOf("-o")
+    assertThat(outputFlagIndex).isAtLeast(0)
+    return subList(outputFlagIndex + 2, size)
+  }
 
   @Test
   fun proguardMappingFileNotPassedWhenEmpty() {
     val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
-    val command = sampleReporter.getReportSampleCommand(rawTrace, FileUtil.createTempFile("any", "file", true), emptyList(), emptyList())
+    val command = sampleReporter.getReportSampleCommand(rawTrace, tempFolder.newFile(), emptyList(), emptyList())
     assertThat(command.flagsAfterOutput()).isEmpty()
   }
 
   @Test
   fun missingProguardMappingFileIsSkippedAndTraceStillPreProcesses() {
     val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
-    val missingMappingPath = File(FileUtil.getTempDirectory(), "nonexistent_proguard_mapping_${System.nanoTime()}.txt").absolutePath
-    val command =
-      sampleReporter.getReportSampleCommand(rawTrace, FileUtil.createTempFile("any", "file", true), emptyList(), listOf(missingMappingPath))
+    val missingMappingPath = File(tempFolder.root, "nonexistent_proguard_mapping.txt").absolutePath
+    val command = sampleReporter.getReportSampleCommand(rawTrace, tempFolder.newFile(), emptyList(), listOf(missingMappingPath))
     assertThat(command.flagsAfterOutput()).isEmpty()
 
     val processedTrace = sampleReporter.preProcessTrace(rawTrace, emptyList(), listOf(missingMappingPath))
@@ -165,11 +172,11 @@ class SimpleperfSampleReporterTest {
   @Test
   fun directoryAndInvalidProguardMappingPathsAreSkipped() {
     val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
-    val dirPath = FileUtil.createTempDirectory("mapping_dir", null, true).absolutePath
+    val dirPath = tempFolder.newFolder("mapping_dir").absolutePath
     val command =
       sampleReporter.getReportSampleCommand(
         rawTrace,
-        FileUtil.createTempFile("any", "file", true),
+        tempFolder.newFile(),
         emptyList(),
         listOf(dirPath, "", "invalid\u0000path"),
       )
@@ -179,11 +186,10 @@ class SimpleperfSampleReporterTest {
   @Test
   fun providingMultipleProguardMappingFilesResultsInMultipleFlags() {
     val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
-    val mapping1 = FileUtil.createTempFile("mapping1", ".txt", true).absolutePath
-    val mapping2 = FileUtil.createTempFile("mapping2", ".txt", true).absolutePath
+    val mapping1 = tempFolder.newFile("mapping1.txt").absolutePath
+    val mapping2 = tempFolder.newFile("mapping2.txt").absolutePath
 
-    val command =
-      sampleReporter.getReportSampleCommand(rawTrace, FileUtil.createTempFile("any", "file", true), emptyList(), listOf(mapping1, mapping2))
+    val command = sampleReporter.getReportSampleCommand(rawTrace, tempFolder.newFile(), emptyList(), listOf(mapping1, mapping2))
     assertThat(command.flagsAfterOutput())
       .containsExactly("--proguard-mapping-file", mapping1, "--proguard-mapping-file", mapping2)
       .inOrder()
@@ -192,7 +198,7 @@ class SimpleperfSampleReporterTest {
   @Test
   fun javaSymbolsDeobfuscatedWhenProvidingProguardMappingFile() {
     val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
-    val mappingFile = FileUtil.createTempFile("proguard_mapping", ".txt", true)
+    val mappingFile = tempFolder.newFile("proguard_mapping.txt")
     mappingFile.writeText(
       "com.example.DeobfuscatedTask -> android.com.java.profilertester.taskcategory.CpuTaskCategory\$NativeCodeTask:\n" +
         "    void deobfuscatedExecute() -> execute\n"
@@ -201,7 +207,7 @@ class SimpleperfSampleReporterTest {
     val command =
       sampleReporter.getReportSampleCommand(
         rawTrace,
-        FileUtil.createTempFile("any", "file", true),
+        tempFolder.newFile(),
         emptyList(),
         listOf(mappingFile.absolutePath),
       )
@@ -222,7 +228,7 @@ class SimpleperfSampleReporterTest {
     val obfuscatedFullName = "android.com.java.profilertester.taskcategory.CpuTaskCategory\$NativeCodeTask.execute"
     val deobfuscatedFullName = "com.example.DeobfuscatedTask.deobfuscatedExecute"
 
-    val traceWithoutMapping = FileUtil.createTempFile("cpu_trace_obfuscated", ".trace", true)
+    val traceWithoutMapping = tempFolder.newFile("cpu_trace_obfuscated.trace")
     FileOutputStream(traceWithoutMapping).use { out ->
       out.write(sampleReporter.preProcessTrace(rawTrace, emptyList(), emptyList()).toByteArray())
     }
@@ -231,7 +237,7 @@ class SimpleperfSampleReporterTest {
     assertThat(namesWithoutMapping).contains(obfuscatedFullName)
     assertThat(namesWithoutMapping).doesNotContain(deobfuscatedFullName)
 
-    val traceWithMapping = FileUtil.createTempFile("cpu_trace_deobfuscated", ".trace", true)
+    val traceWithMapping = tempFolder.newFile("cpu_trace_deobfuscated.trace")
     FileOutputStream(traceWithMapping).use { out ->
       out.write(sampleReporter.preProcessTrace(rawTrace, emptyList(), listOf(mappingFile.absolutePath)).toByteArray())
     }
@@ -244,16 +250,26 @@ class SimpleperfSampleReporterTest {
   @Test
   fun retriesWithoutProguardMappingWhenSimpleperfFailsWithMappingFile() {
     val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
-    val missingMappingPath = File(FileUtil.getTempDirectory(), "toctou_deleted_mapping_${System.nanoTime()}.txt").absolutePath
-    val processedTraceFile = FileUtil.createTempFile("cpu_trace_out", ".trace", true)
+    val missingMappingPath = File(tempFolder.root, "toctou_deleted_mapping.txt").absolutePath
+    val processedTraceFile = tempFolder.newFile("cpu_trace_out.trace")
     val baseCommand = sampleReporter.getReportSampleCommand(rawTrace, processedTraceFile, emptyList(), emptyList())
 
     val processedTrace =
       sampleReporter.runReportSampleWithFallback(baseCommand, listOf("--proguard-mapping-file", missingMappingPath), processedTraceFile)
     assertThat(processedTrace).isNotEqualTo(TracePreProcessor.FAILURE)
 
-    val traceFile = FileUtil.createTempFile("cpu_trace_fallback", ".trace", true)
+    val traceFile = tempFolder.newFile("cpu_trace_fallback.trace")
     FileOutputStream(traceFile).use { out -> out.write(processedTrace.toByteArray()) }
     assertThat(SimpleperfTraceParser().parse(traceFile, 0)).isNotNull()
+  }
+
+  @Test
+  fun tempFilesAreCreatedInConfiguredTempDirectory() {
+    val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
+    val command = sampleReporter.getReportSampleCommand(rawTrace, tempFolder.newFile(), emptyList(), emptyList())
+    val inputFile = File(command[command.indexOf("-i") + 1])
+
+    assertThat(inputFile.parentFile.canonicalFile).isEqualTo(reporterTempDir.canonicalFile)
+    assertThat(inputFile.isFile).isTrue()
   }
 }
