@@ -42,7 +42,7 @@ class DefaultValueInspectorBuilderTest : NavTestCase() {
 
     val propertiesModel = NlPropertiesModel(myRootDisposable, myFacet)
     val provider = NlPropertiesProvider(myFacet)
-    val propertiesTable = provider.getProperties(propertiesModel, null, listOf(action1))
+    val propertiesTable = provider.getProperties(propertiesModel, listOf(action1))
     val panel = FakeInspectorPanel()
     val builder = DefaultValueInspectorBuilder()
     builder.attachToInspector(panel, propertiesTable)
@@ -69,7 +69,7 @@ class DefaultValueInspectorBuilderTest : NavTestCase() {
 
     val propertiesModel = NlPropertiesModel(myRootDisposable, myFacet)
     val provider = NlPropertiesProvider(myFacet)
-    val propertiesTable = provider.getProperties(propertiesModel, null, listOf(action1))
+    val propertiesTable = provider.getProperties(propertiesModel, listOf(action1))
     val panel = FakeInspectorPanel()
     val builder = DefaultValueInspectorBuilder()
     builder.attachToInspector(panel, propertiesTable)

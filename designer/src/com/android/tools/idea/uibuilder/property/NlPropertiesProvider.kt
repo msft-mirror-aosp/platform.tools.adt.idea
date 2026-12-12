@@ -74,13 +74,9 @@ private const val EXPECTED_CELLS_PER_ROW = 10
  *
  * There are special exceptions for the srcCompat attribute and attributes on an AutoCompleteTextView widget.
  */
-class NlPropertiesProvider(private val facet: AndroidFacet) : PropertiesProvider {
+class NlPropertiesProvider(private val facet: AndroidFacet) {
 
-  override fun getProperties(
-    model: NlPropertiesModel,
-    optionalValue: Any?,
-    components: List<NlComponent>,
-  ): PropertiesTable<NlPropertyItem> {
+  fun getProperties(model: NlPropertiesModel, components: List<NlComponent>): PropertiesTable<NlPropertyItem> {
     assert(!EventQueue.isDispatchThread() || ApplicationManager.getApplication().isUnitTestMode)
 
     if (components.isEmpty() || facet.isDisposed) {
@@ -112,7 +108,7 @@ class NlPropertiesProvider(private val facet: AndroidFacet) : PropertiesProvider
       .executeSynchronously()
   }
 
-  override fun createEmptyTable(): PropertiesTable<NlPropertyItem> =
+  fun createEmptyTable(): PropertiesTable<NlPropertyItem> =
     PropertiesTable.create(HashBasedTable.create(EXPECTED_ROWS, EXPECTED_CELLS_PER_ROW))
 
   private class PropertiesGenerator(

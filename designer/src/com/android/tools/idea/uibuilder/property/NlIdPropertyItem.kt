@@ -41,13 +41,11 @@ import com.intellij.util.text.nullize
 import java.awt.KeyboardFocusManager
 import org.jetbrains.android.refactoring.renaming.NEW_NAME_RESOURCE
 
-open class NlIdPropertyItem(
+class NlIdPropertyItem(
   model: NlPropertiesModel,
   definition: AttributeDefinition?,
   componentName: String,
   components: List<NlComponent>,
-  optionalValue1: Any? = null,
-  optionalValue2: Any? = null,
 ) :
   NlPropertyItem(
     ANDROID_URI,
@@ -58,8 +56,6 @@ open class NlIdPropertyItem(
     "",
     model,
     listOf(components.first()),
-    optionalValue1,
-    optionalValue2,
   ) {
 
   // TODO(b/120919869): The snapshot value in NlComponent may be stale.
@@ -94,7 +90,7 @@ open class NlIdPropertyItem(
       val newValue = toValue(newId)
       val (oldId, xmlValue) =
         runReadAction {
-          val tag = model.getPropertyTag(this)
+          val tag = firstTag
           val attribute = if (tag != null && tag.isValid) tag.getAttribute(ATTR_ID, ANDROID_URI) else null
           Pair(stripIdPrefix(attribute?.value), attribute?.valueElement)
         }
@@ -134,7 +130,7 @@ open class NlIdPropertyItem(
    *
    * @return true if the rename refactoring made the required changes, false if the value must be set
    */
-  protected open fun renameRefactoring(value: XmlAttributeValue?, oldId: String, newId: String, newValue: String?): Boolean {
+  private fun renameRefactoring(value: XmlAttributeValue?, oldId: String, newId: String, newValue: String?): Boolean {
     if (oldId.isEmpty() || newId.isEmpty() || newValue == null || value == null) {
       return false
     }

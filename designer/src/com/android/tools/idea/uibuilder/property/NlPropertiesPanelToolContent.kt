@@ -23,7 +23,6 @@ import com.android.tools.idea.uibuilder.property.inspector.neleDesignPropertySec
 import com.android.tools.idea.uibuilder.property.support.ToggleShowResolvedValueAction
 import com.android.tools.idea.uibuilder.surface.NlDesignSurface
 import com.android.tools.property.panel.api.PropertiesPanel
-import com.android.tools.property.panel.api.PropertiesView
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.DataSink
@@ -52,10 +51,6 @@ class NlPropertiesPanelToolContent(facet: AndroidFacet, parentDisposable: Dispos
     MergingUpdateQueue(UPDATE_QUEUE_NAME, UPDATE_DELAY_MILLI_SECONDS, true, null, parentDisposable, null, Alarm.ThreadToUse.SWING_THREAD)
   private val componentModel = NlPropertiesModel(this, facet, queue)
   private val componentView = NlPropertiesView(componentModel)
-  private val motionModel: NlPropertiesModel? = NlPropertiesModel.EP_NAME.extensionList.singleOrNull()?.create(this, facet, queue)
-  private val motionEditorView: PropertiesView<NlPropertyItem>? = motionModel?.let {
-    NlPropertiesView.EP_NAME.extensionList.singleOrNull()?.create(it)
-  }
   private val properties = PropertiesPanel<NlPropertyItem>(componentModel)
   private val filterKeyListener = createFilterKeyListener()
   private val showResolvedValueAction = ToggleShowResolvedValueAction(componentModel)
@@ -66,7 +61,6 @@ class NlPropertiesPanelToolContent(facet: AndroidFacet, parentDisposable: Dispos
     Disposer.register(parentDisposable, this)
     add(properties.component, BorderLayout.CENTER)
     properties.addView(componentView)
-    motionEditorView?.let { properties.addView(it) }
     registerAnActionKey(
       { showResolvedValueAction },
       ToggleShowResolvedValueAction.SHORTCUT.firstKeyStroke,
@@ -77,7 +71,6 @@ class NlPropertiesPanelToolContent(facet: AndroidFacet, parentDisposable: Dispos
 
   override fun setToolContext(toolContext: DesignSurface<*>?) {
     componentModel.surface = toolContext as? NlDesignSurface
-    motionModel?.surface = toolContext as? NlDesignSurface
   }
 
   override fun registerCallbacks(callback: ToolWindowCallback) {

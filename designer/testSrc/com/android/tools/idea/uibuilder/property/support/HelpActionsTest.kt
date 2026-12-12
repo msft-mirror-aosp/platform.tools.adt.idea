@@ -78,8 +78,7 @@ class HelpActionsTest {
 
   @Test
   fun testHelpForCustomPropertyWithoutDocumentation() = runBlocking {
-    val property =
-      NlPropertyItem(AUTO_URI, "legend", NlPropertyType.BOOLEAN, null, "", "", mock(), mock(), null, null, supervisorScope = this)
+    val property = NlPropertyItem(AUTO_URI, "legend", NlPropertyType.BOOLEAN, null, "", "", mock(), mock(), supervisorScope = this)
 
     withContext(Dispatchers.EDT) {
       assertThat(helpTextInPopup(property))

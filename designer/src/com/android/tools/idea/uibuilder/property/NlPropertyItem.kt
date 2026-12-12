@@ -108,8 +108,6 @@ internal constructor(
   open val libraryName: String,
   val model: NlPropertiesModel,
   open val components: List<NlComponent>,
-  val optionalValue1: Any?,
-  val optionalValue2: Any?,
   val supervisorScope: CoroutineScope,
 ) : PropertyItem {
   constructor(
@@ -121,8 +119,6 @@ internal constructor(
     libraryName: String,
     model: NlPropertiesModel,
     components: List<NlComponent>,
-    optionalValue1: Any? = null,
-    optionalValue2: Any? = null,
   ) : this(
     namespace,
     name,
@@ -132,8 +128,6 @@ internal constructor(
     libraryName,
     model,
     components,
-    optionalValue1,
-    optionalValue2,
     model.supervisorScope,
   )
 
@@ -249,8 +243,7 @@ internal constructor(
 
   val designProperty: NlPropertyItem
     get() =
-      if (namespace == TOOLS_URI) this
-      else NlPropertyItem(TOOLS_URI, name, type, definition, componentName, libraryName, model, components, optionalValue1, optionalValue2)
+      if (namespace == TOOLS_URI) this else NlPropertyItem(TOOLS_URI, name, type, definition, componentName, libraryName, model, components)
 
   override fun equals(other: Any?) =
     when (other) {

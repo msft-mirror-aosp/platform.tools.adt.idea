@@ -36,10 +36,6 @@ import com.android.tools.idea.model.StudioAndroidModuleInfo
 import com.android.tools.idea.refactoring.rtl.RtlSupportProcessor
 import com.android.tools.idea.res.psi.ResourceRepositoryToPsiResolver
 import com.android.tools.idea.uibuilder.analytics.NlUsageTracker
-import com.android.tools.idea.uibuilder.api.AccessoryPanelInterface
-import com.android.tools.idea.uibuilder.api.AccessorySelectionListener
-import com.android.tools.idea.uibuilder.surface.AccessoryPanelListener
-import com.android.tools.idea.uibuilder.surface.NlDesignSurface
 import com.android.tools.property.panel.api.PropertiesModel
 import com.android.tools.property.panel.api.PropertiesModelListener
 import com.android.tools.property.panel.api.PropertiesTable
@@ -51,7 +47,6 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.runReadAction
-import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.pom.Navigatable
@@ -105,27 +100,22 @@ private data class PropertyValueSnapshot(
 )
 
 /** [PropertiesModel] for Nele design surface properties. */
-open class NlPropertiesModel(
+class NlPropertiesModel(
   parentDisposable: Disposable,
-  val provider: PropertiesProvider,
   val facet: AndroidFacet,
   @get:VisibleForTesting val updateQueue: MergingUpdateQueue,
-  private val updateOnComponentSelectionChanges: Boolean,
 ) : PropertiesModel<NlPropertyItem>, Disposable {
   val project: Project = facet.module.project
+
+  private val provider = NlPropertiesProvider(facet)
 
   private val updateIdentity = Any()
   private val listeners: MutableList<PropertiesModelListener<NlPropertyItem>> = mutableListOf()
   private val designSurfaceListener = PropertiesDesignSurfaceListener()
   private val modelListener = NlModelListener()
-  private val accessoryPanelListener = AccessoryPanelListener { panel: AccessoryPanelInterface? -> usePanel(panel) }
-  private val accessorySelectionListener = AccessorySelectionListener { panel, type, accessory, selection ->
-    handlePanelSelectionUpdate(panel, type, accessory, selection)
-  }
   private var activeSurface: DesignSurface<*>? = null
   private var activeSceneView: SceneView? = null
-  private var activePanel: AccessoryPanelInterface? = null
-  protected var defaultValueProvider: DefaultPropertyValueProvider? = null
+  private var defaultValueProvider: DefaultPropertyValueProvider? = null
   private val liveComponents = mutableListOf<NlComponent>()
   private val liveChangeListener: ChangeListener = ChangeListener { firePropertyValueChangeIfNeeded() }
   private val bypassCacheForCurrentThread: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
@@ -137,12 +127,6 @@ open class NlPropertiesModel(
 
   /** [CoroutineScope] to be used by any operations constrained to the lifetime of the model. */
   internal val supervisorScope: CoroutineScope = AndroidCoroutineScope(parentDisposable)
-
-  constructor(
-    parentDisposable: Disposable,
-    facet: AndroidFacet,
-    updateQueue: MergingUpdateQueue,
-  ) : this(parentDisposable, NlPropertiesProvider(facet), facet, updateQueue, true)
 
   constructor(
     parentDisposable: Disposable,
@@ -181,14 +165,14 @@ open class NlPropertiesModel(
 
   @VisibleForTesting
   var updateCount = 0
-    protected set
+    private set
 
   @VisibleForTesting
   var lastUpdateCompleted: Boolean = true
-    protected set
+    private set
 
   init {
-    @Suppress("LeakingThis") Disposer.register(parentDisposable, this)
+    Disposer.register(parentDisposable, this)
   }
 
   override fun dispose() {
@@ -219,7 +203,7 @@ open class NlPropertiesModel(
 
   @Volatile
   override var properties: PropertiesTable<NlPropertyItem> = PropertiesTable.emptyTable()
-    protected set
+    private set
 
   @TestOnly
   fun setPropertiesInTest(testProperties: PropertiesTable<NlPropertyItem>) {
@@ -248,8 +232,6 @@ open class NlPropertiesModel(
   fun provideDefaultValue(property: NlPropertyItem): String? {
     return defaultValueProvider?.provideDefaultValue(property)
   }
-
-  open fun getPropertyTag(property: NlPropertyItem): XmlTag? = property.firstTag
 
   internal fun hasCachedValueFor(property: NlPropertyItem): Boolean {
     val snapshot = valueSnapshot ?: return false
@@ -313,7 +295,7 @@ open class NlPropertiesModel(
     valueSnapshot = snapshot.copy(values = updated)
   }
 
-  open fun getPropertyValue(property: NlPropertyItem): String? {
+  fun getPropertyValue(property: NlPropertyItem): String? {
     val components = property.components
     if (components.isEmpty()) {
       return null
@@ -354,7 +336,7 @@ open class NlPropertiesModel(
     return prev
   }
 
-  protected open fun readPropertyValue(property: NlPropertyItem): String? {
+  private fun readPropertyValue(property: NlPropertyItem): String? {
     var prev: String? = null
     for (component in property.components) {
       val value = component.getLiveAttributeWithoutStyleResolution(property.namespace, property.name) ?: return null
@@ -493,7 +475,7 @@ open class NlPropertiesModel(
       .submit(AppExecutorUtil.getAppExecutorService())
   }
 
-  open fun setPropertyValue(property: NlPropertyItem, newValue: String?) {
+  fun setPropertyValue(property: NlPropertyItem, newValue: String?) {
     assert(ApplicationManager.getApplication().isDispatchThread)
     if (property.project.isDisposed || property.components.isEmpty()) {
       return
@@ -569,13 +551,7 @@ open class NlPropertiesModel(
       activeSceneView = surface?.focusedSceneView
       activeSceneView?.let { Disposer.register(it, WeakReferenceDisposableWrapper { activeSceneView = null }) }
     }
-    makeInitialSelection(surface, activePanel)
-  }
-
-  private fun makeInitialSelection(surface: DesignSurface<*>?, panel: AccessoryPanelInterface?) {
-    if (panel != null) {
-      panel.requestSelection()
-    } else if (surface != null) {
+    if (surface != null) {
       designSurfaceListener.componentSelectionChanged(surface, selection)
     }
   }
@@ -583,44 +559,17 @@ open class NlPropertiesModel(
   private fun updateDesignSurface(old: DesignSurface<*>?, new: DesignSurface<*>?) {
     old?.model?.removeListener(modelListener)
     new?.model?.addListener(modelListener)
-    if (updateOnComponentSelectionChanges) {
-      old?.removeListener(designSurfaceListener)
-      new?.addListener(designSurfaceListener)
-    }
-    (old as? NlDesignSurface)?.accessoryPanel?.removeAccessoryPanelListener(accessoryPanelListener)
-    (new as? NlDesignSurface)?.accessoryPanel?.addAccessoryPanelListener(accessoryPanelListener)
+    old?.removeListener(designSurfaceListener)
+    new?.addListener(designSurfaceListener)
     cachedResolver = createResolverCache(new)
-    useCurrentPanel(new)
   }
 
-  private fun useCurrentPanel(surface: DesignSurface<*>?) {
-    usePanel((surface as? NlDesignSurface)?.accessoryPanel?.currentPanel)
-  }
-
-  private fun usePanel(panel: AccessoryPanelInterface?) {
-    if (panel != activePanel) {
-      setAccessorySelectionListener(activePanel, panel)
-      activePanel = panel
-    }
-  }
-
-  private fun setAccessorySelectionListener(old: AccessoryPanelInterface?, new: AccessoryPanelInterface?) {
-    old?.removeListener(accessorySelectionListener)
-    new?.addListener(accessorySelectionListener)
-  }
-
-  private fun scheduleSelectionUpdate(
-    surface: DesignSurface<*>?,
-    panel: AccessoryPanelInterface?,
-    type: Any?,
-    accessory: Any?,
-    components: List<NlComponent>,
-  ) {
+  private fun scheduleSelectionUpdate(surface: DesignSurface<*>?, components: List<NlComponent>) {
     updateLiveListeners(Collections.emptyList())
     updateQueue.queue(
       object : Update(updateIdentity) {
         override fun run() {
-          handleSelectionUpdate(surface, panel, type, accessory, components)
+          handleSelectionUpdate(surface, components)
         }
       }
     )
@@ -630,36 +579,17 @@ open class NlPropertiesModel(
     return surface?.models?.singleOrNull()?.treeReader?.components?.singleOrNull()?.let { listOf(it) } ?: return emptyList()
   }
 
-  protected open fun wantSelectionUpdate(
-    surface: DesignSurface<*>?,
-    activeSurface: DesignSurface<*>?,
-    accessoryPanel: AccessoryPanelInterface?,
-    activePanel: AccessoryPanelInterface?,
-    selectedAccessoryType: Any?,
-    selectedAccessory: Any?,
-  ): Boolean {
-    return surface != null &&
-      surface == activeSurface &&
-      accessoryPanel == accessoryPanel &&
-      selectedAccessoryType == null &&
-      selectedAccessory == null &&
-      !facet.isDisposed
+  private fun wantSelectionUpdate(surface: DesignSurface<*>?): Boolean {
+    return surface != null && surface == activeSurface && !facet.isDisposed
   }
 
-  private fun handleSelectionUpdate(
-    surface: DesignSurface<*>?,
-    panel: AccessoryPanelInterface?,
-    type: Any?,
-    accessory: Any?,
-    components: List<NlComponent>,
-  ) {
+  private fun handleSelectionUpdate(surface: DesignSurface<*>?, components: List<NlComponent>) {
     // Obtaining the properties, especially the first time around on a big project
     // can take close to a second, so we do it on a separate thread..
-    val wantUpdate = { wantSelectionUpdate(surface, activeSurface, panel, activePanel, type, accessory) }
-    loadProperties(type, accessory, components, wantUpdate)
+    loadProperties(components) { wantSelectionUpdate(surface) }
   }
 
-  protected fun updateLiveListeners(components: List<NlComponent>) {
+  private fun updateLiveListeners(components: List<NlComponent>) {
     synchronized(liveComponents) {
       liveComponents.forEach { it.removeLiveChangeListener(liveChangeListener) }
       liveComponents.clear()
@@ -674,18 +604,7 @@ open class NlPropertiesModel(
     }
   }
 
-  private fun handlePanelSelectionUpdate(
-    panel: AccessoryPanelInterface,
-    selectedAccessoryType: Any?,
-    selectedAccessory: Any?,
-    components: List<NlComponent>,
-  ) {
-    if (wantSelectionUpdate(activeSurface, activeSurface, panel, activePanel, selectedAccessoryType, selectedAccessory)) {
-      scheduleSelectionUpdate(activeSurface, panel, selectedAccessoryType, selectedAccessory, components)
-    }
-  }
-
-  protected open fun loadProperties(type: Any?, accessory: Any?, components: List<NlComponent>, wantUpdate: () -> Boolean) {
+  private fun loadProperties(components: List<NlComponent>, wantUpdate: () -> Boolean) {
     if (!wantUpdate()) {
       return
     }
@@ -694,7 +613,7 @@ open class NlPropertiesModel(
       val newProperties =
         try {
           bypassCacheForCurrentThread.set(true)
-          provider.getProperties(this@NlPropertiesModel, accessory, components)
+          provider.getProperties(this@NlPropertiesModel, components)
         } finally {
           bypassCacheForCurrentThread.remove()
         }
@@ -751,7 +670,7 @@ open class NlPropertiesModel(
     return NlDefaultPropertyValueProvider(view.sceneManager)
   }
 
-  open fun browseToValue(property: NlPropertyItem) {
+  fun browseToValue(property: NlPropertyItem) {
     val tag = property.firstTag ?: return
     val resourceReference = property.resolveValueAsReference(property.value) ?: return
     val folderConfiguration = property.getFolderConfiguration() ?: return
@@ -764,8 +683,8 @@ open class NlPropertiesModel(
   private inner class PropertiesDesignSurfaceListener : DesignSurfaceListener {
     override fun componentSelectionChanged(surface: DesignSurface<*>, newSelection: List<NlComponent>) {
       val displayedComponents = if (newSelection.isNotEmpty()) newSelection else getRootComponent(surface)
-      if (activePanel == null && !sameAsTheCurrentLiveListeners(displayedComponents)) {
-        scheduleSelectionUpdate(surface, null, null, null, displayedComponents)
+      if (!sameAsTheCurrentLiveListeners(displayedComponents)) {
+        scheduleSelectionUpdate(surface, displayedComponents)
       }
     }
   }
@@ -784,13 +703,4 @@ open class NlPropertiesModel(
       }
     }
   }
-
-  companion object {
-    internal val EP_NAME =
-      ExtensionPointName<NlPropertiesModelProvider>("com.android.tools.idea.uibuilder.property.motionEditorNlPropertiesModelProvider")
-  }
-}
-
-interface NlPropertiesModelProvider {
-  fun create(content: NlPropertiesPanelToolContent, facet: AndroidFacet, updateQueue: MergingUpdateQueue): NlPropertiesModel
 }
