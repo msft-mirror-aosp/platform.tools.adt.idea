@@ -82,7 +82,7 @@ class IssuePanelServiceTest {
   fun testIssuePanelVisibilityWhenOpeningDesignFile() {
     val ktFile = rule.fixture.addFileToProject("/src/file.kt", "")
     val layoutFile = rule.fixture.addFileToProject("/res/layout/layout.xml", "<FrameLayout />")
-    ProblemsView.getToolWindow(rule.project)!!.show()
+    runInEdtAndWait { ProblemsView.getToolWindow(rule.project)!!.show() }
     runInEdtAndWait { rule.fixture.openFileInEditor(ktFile.virtualFile) }
     assertFalse(runInEdtAndGet { service.isIssuePanelVisible() })
 
@@ -94,7 +94,8 @@ class IssuePanelServiceTest {
   fun testIssuePanelVisibilityWhenSwitchingToDesignFile() {
     val ktFile = rule.fixture.addFileToProject("/src/file.kt", "")
     val layoutFile = rule.fixture.addFileToProject("/res/layout/layout.xml", "<FrameLayout />")
-    val contentManager = toolWindow.apply { show() }.contentManager
+    runInEdtAndWait { toolWindow.show() }
+    val contentManager = toolWindow.contentManager
 
     runInEdtAndWait {
       rule.fixture.openFileInEditor(layoutFile.virtualFile)
@@ -127,7 +128,7 @@ class IssuePanelServiceTest {
 
   @Test
   fun testSetVisibility() {
-    toolWindow.hide()
+    runInEdtAndWait { toolWindow.hide() }
     val layoutFile = rule.fixture.addFileToProject("/res/layout/layout.xml", "<FrameLayout />")
 
     runInEdtAndWait { rule.fixture.openFileInEditor(layoutFile.virtualFile) }
@@ -224,12 +225,12 @@ class IssuePanelServiceTest {
   fun testFocusingIssuePanelWhenVisible() {
     runInEdtAndWait { service.showSharedIssuePanel() }
     assertFalse(toolWindow.isFocused())
-    toolWindow.hide()
+    runInEdtAndWait { toolWindow.hide() }
     runInEdtAndWait { service.showSharedIssuePanel(true) }
     assertTrue(toolWindow.isFocused())
 
     // Hide issue panel will lose the focus because the component is no longer visible.
-    toolWindow.hide()
+    runInEdtAndWait { toolWindow.hide() }
     assertFalse(toolWindow.isFocused())
   }
 
@@ -241,14 +242,14 @@ class IssuePanelServiceTest {
         tabName = "Additional Content"
         isCloseable = false
       }
-    toolWindow.hide()
+    runInEdtAndWait { toolWindow.hide() }
     contentManager.setSelectedContent(additionalContent)
 
     ProblemsViewToolWindowUtils.selectTab(rule.project, HighlightingPanel.ID)
     runInEdtAndWait { assertTrue(toolWindow.isVisible) }
     assertTrue(ProblemsView.getSelectedTab(rule.project)?.getTabId() == HighlightingPanel.ID)
 
-    toolWindow.hide()
+    runInEdtAndWait { toolWindow.hide() }
     contentManager.setSelectedContent(additionalContent)
 
     runInEdtAndWait { service.showSharedIssuePanel() }
@@ -259,7 +260,7 @@ class IssuePanelServiceTest {
   @Test
   fun testExplicitShowCallSelectsTheCorrectTab() {
     val layoutFile = rule.fixture.addFileToProject("/res/layout/layout.xml", "<FrameLayout />")
-    ProblemsView.getToolWindow(rule.project)!!.show()
+    runInEdtAndWait { ProblemsView.getToolWindow(rule.project)!!.show() }
     runInEdtAndWait { rule.fixture.openFileInEditor(layoutFile.virtualFile) }
     assertFalse(runInEdtAndGet { service.isIssuePanelVisible() })
 
