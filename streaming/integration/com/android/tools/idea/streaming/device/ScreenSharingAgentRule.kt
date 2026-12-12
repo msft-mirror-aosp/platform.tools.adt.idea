@@ -32,6 +32,7 @@ import com.android.tools.testlib.Emulator
 import com.android.utils.executeWithRetries
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
@@ -78,6 +79,9 @@ class ScreenSharingAgentRule : TestRule {
 
   lateinit var fakeUi: FakeUi
     private set
+
+  val project: Project
+    get() = projectRule.project
 
   private var framesReceived = 0
   private var flagDisposable: Disposable? = null

@@ -31,6 +31,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.window.OnBackInvokedDispatcher;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
@@ -78,6 +79,11 @@ public class EventLoggingActivity extends Activity {
     crosshair.setScaleType(ImageView.ScaleType.CENTER);
     crosshair.setVisibility(INVISIBLE);
     layout.addView(crosshair);
+
+    // Apps targeting recent API levels don't receive key events for the Back button.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> logEvent("BACK INVOKED"));
+    }
 
     // If launched with `--ei port <port>`, stream events over a loopback TCP socket in addition to
     // logcat. Events are queued from the UI thread so they are buffered until the socket connects

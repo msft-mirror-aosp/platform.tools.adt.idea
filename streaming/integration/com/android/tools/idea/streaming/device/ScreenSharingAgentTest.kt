@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.streaming.device
 
+import com.android.tools.adtui.actions.executeAction
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.idea.streaming.core.ANDROID_SCROLL_ADJUSTMENT_FACTOR
 import com.android.tools.testlib.Adb
@@ -22,6 +23,8 @@ import com.android.tools.testlib.Emulator
 import com.android.tools.tests.IdeaTestSuiteBase
 import com.android.utils.executeWithRetries
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.DataSnapshotProvider
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.testFramework.PlatformTestUtil
@@ -247,6 +250,21 @@ class ScreenSharingAgentTest {
   }
 
   @Test
+  fun hardwareButtons() {
+    runEventLogger {
+      executeDeviceAction("android.device.volume.up.button")
+      waitForLogs(AKEYCODE_VOLUME_UP.downUp(), INPUT_TIMEOUT)
+
+      executeDeviceAction("android.device.volume.down.button")
+      waitForLogs(AKEYCODE_VOLUME_DOWN.downUp(), INPUT_TIMEOUT)
+
+      // The app doesn't receive key events for the Back button. It is notified through an OnBackInvokedCallback instead.
+      executeDeviceAction("android.device.back.button")
+      waitForLog(".*: BACK INVOKED", INPUT_TIMEOUT)
+    }
+  }
+
+  @Test
   fun touchEvents_basic() {
     // Wait for at least one frame to be sure that the device's display rectangle is set.
     waitFrames(1)
@@ -421,6 +439,17 @@ class ScreenSharingAgentTest {
 
   private fun runEventLogger(block: EventLogStream.() -> Unit) {
     runEventLogger(adb, emulator, block)
+  }
+
+  /** Executes the given action the same way as if it was triggered by a keyboard shortcut while the device view was in focus. */
+  private fun executeDeviceAction(actionId: String) {
+    val deviceData = DataSnapshotProvider { sink ->
+      sink[DEVICE_VIEW_KEY] = deviceView
+      sink[DEVICE_CLIENT_KEY] = deviceView.deviceClient
+      sink[DEVICE_CONTROLLER_KEY] = deviceView.deviceController
+    }
+    executeAction(actionId, deviceView, agentRule.project, place = ActionPlaces.KEYBOARD_SHORTCUT, extra = deviceData)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
   }
 
   /**
