@@ -109,14 +109,14 @@ class LayoutInspectorToolWindowFactoryTest {
     val toolWindow = createFakeToolWindow(layoutInspectorRule.project, projectRule.testRootDisposable, LAYOUT_INSPECTOR_TOOL_WINDOW_ID)
     layoutInspectorRule.project.messageBus.connect(projectRule.testRootDisposable).subscribe(ToolWindowManagerListener.TOPIC, listener)
 
-    toolWindow.show()
+    runInEdtAndWait { toolWindow.show() }
     assertThat(toolWindow.isVisible).isTrue()
 
-    toolWindow.hide()
+    runInEdtAndWait { toolWindow.hide() }
     assertThat(toolWindow.isVisible).isFalse()
     assertThat(layoutInspectorRule.launcher.enabled).isFalse()
 
-    toolWindow.show()
+    runInEdtAndWait { toolWindow.show() }
     assertThat(layoutInspectorRule.launcher.enabled).isTrue()
   }
 
@@ -127,25 +127,29 @@ class LayoutInspectorToolWindowFactoryTest {
     val toolWindow = createFakeToolWindow(layoutInspectorRule.project, projectRule.testRootDisposable, LAYOUT_INSPECTOR_TOOL_WINDOW_ID)
     layoutInspectorRule.project.messageBus.connect(projectRule.testRootDisposable).subscribe(ToolWindowManagerListener.TOPIC, listener)
 
-    toolWindow.show()
-    toolWindow.hide()
+    runInEdtAndWait {
+      toolWindow.show()
+      toolWindow.hide()
+    }
     assertThat(toolWindowBalloons).isEmpty()
 
-    toolWindow.show()
+    runInEdtAndWait { toolWindow.show() }
 
     // Attach process
     layoutInspectorRule.processNotifier.fireConnected(MODERN_PROCESS)
     layoutInspectorRule.processes.selectedProcess = MODERN_PROCESS
     waitForCondition(2.seconds) { layoutInspectorRule.launcher.activeClient.isConnected }
 
-    toolWindow.hide()
+    runInEdtAndWait { toolWindow.hide() }
     assertThat(toolWindowBalloons).hasSize(1)
     assertThat(toolWindowBalloons[0].toolWindowId).isEqualTo(LAYOUT_INSPECTOR_TOOL_WINDOW_ID)
     assertThat(toolWindowBalloons[0].htmlBody).isNotEmpty()
 
     // Message is shown each time.
-    toolWindow.show()
-    toolWindow.hide()
+    runInEdtAndWait {
+      toolWindow.show()
+      toolWindow.hide()
+    }
     assertThat(toolWindowBalloons).hasSize(2)
     assertThat(toolWindowBalloons[1].toolWindowId).isEqualTo(LAYOUT_INSPECTOR_TOOL_WINDOW_ID)
     assertThat(toolWindowBalloons[1].htmlBody).isNotEmpty()
@@ -157,14 +161,14 @@ class LayoutInspectorToolWindowFactoryTest {
     val toolWindow = createFakeToolWindow(layoutInspectorRule.project, projectRule.testRootDisposable, LAYOUT_INSPECTOR_TOOL_WINDOW_ID)
     layoutInspectorRule.project.messageBus.connect(projectRule.testRootDisposable).subscribe(ToolWindowManagerListener.TOPIC, listener)
 
-    toolWindow.show()
+    runInEdtAndWait { toolWindow.show() }
 
     // Attach process
     layoutInspectorRule.processNotifier.fireConnected(MODERN_PROCESS)
     layoutInspectorRule.processes.selectedProcess = MODERN_PROCESS
     waitForCondition(2.seconds) { layoutInspectorRule.launcher.activeClient.isConnected }
 
-    toolWindow.hide()
+    runInEdtAndWait { toolWindow.hide() }
     assertThat(layoutInspectorRule.inspectorClient.isConnected).isTrue()
 
     layoutInspectorRule.processNotifier.fireDisconnected(MODERN_PROCESS)
