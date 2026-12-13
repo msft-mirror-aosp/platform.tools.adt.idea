@@ -84,7 +84,6 @@ import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
-import org.jetbrains.kotlin.idea.KotlinFileType;
 
 // TODO: autofix should be the default, and if not set, the first one
 public abstract class AndroidLintInspectionBase extends GlobalInspectionTool {
@@ -173,11 +172,7 @@ public abstract class AndroidLintInspectionBase extends GlobalInspectionTool {
                                        @NotNull Issue issue) {
     List<LintIdeQuickFix> result = new ArrayList<>(4);
 
-    // The AndroidLintQuickFixProvider interface is a generic mechanism, but currently
-    // only used by the Kotlin plugin - but it currently adds in Suppress actions for
-    // all file types so limit its lookup to Kotlin files for now
-    PsiFile file = startElement.getContainingFile();
-    if (file != null && file.getFileType() == KotlinFileType.INSTANCE) {
+    if (startElement.getContainingFile() != null) {
       for (LintIdeQuickFixProvider provider : fixProviders) {
         LintIdeQuickFix[] fixes = provider.getQuickFixes(issue, startElement, endElement, message, fixData);
         Collections.addAll(result, fixes);
