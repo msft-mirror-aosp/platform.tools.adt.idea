@@ -18,6 +18,7 @@ package com.android.tools.idea.projectsystem
 import com.android.SdkConstants
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.projectsystem.SourceSetModuleClassFileFinder.CompileRootsScope
+import com.android.utils.concurrency.getAndUnwrap
 import com.google.common.cache.Cache
 import com.google.common.cache.CacheBuilder
 import com.intellij.openapi.diagnostic.Logger
@@ -76,7 +77,7 @@ private data class CompileRoots(val allRoots: List<Path>, val finder: SourceSetM
 
   fun findClass(fqcn: String): ClassContent? =
     cache
-      .get(fqcn) {
+      .getAndUnwrap(fqcn) {
         Optional.ofNullable(
           if (isResourceClassName(fqcn)) {
             findClassInJarRoots(fqcn) ?: findClassInDirectoryRoots(fqcn)

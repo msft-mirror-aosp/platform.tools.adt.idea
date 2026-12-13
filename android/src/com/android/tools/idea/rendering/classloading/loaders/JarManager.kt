@@ -18,6 +18,7 @@ package com.android.tools.idea.rendering.classloading.loaders
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.projectsystem.ProjectSystemBuildManager
 import com.android.tools.idea.projectsystem.ProjectSystemService
+import com.android.utils.concurrency.getAndUnwrap
 import com.google.common.cache.AbstractCache
 import com.google.common.cache.Cache
 import com.google.common.cache.CacheBuilder
@@ -198,7 +199,7 @@ class JarManager : Disposable.Default {
 
     val jarPathString = jarFilePath.invariantSeparatorsPathString
     val entryCache =
-      jarFileCache.get(jarPathString) {
+      jarFileCache.getAndUnwrap(jarPathString) {
         cacheMissCallback()
         if (canPrefetchJar(jarPathString)) {
           loadAllFilesFromJarOnDisk(jarFilePath)

@@ -22,6 +22,8 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.google.common.cache.AbstractCache
 import com.google.common.cache.Cache
 import com.google.common.cache.ForwardingCache
+import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.jetbrains.rd.util.first
 import java.io.File
 import java.net.URI
@@ -30,11 +32,14 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.spi.FileSystemProvider
 import java.util.concurrent.Callable
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import org.jetbrains.kotlin.util.prefixIfNot
 import org.junit.Assert
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -298,5 +303,28 @@ class JarManagerUtilTest {
     buildCompletedCountDownLatch.await()
 
     assertEquals("updatedcontents1", String(jarManager.loadFileFromJar(URI("jar:file:/$jarFilePath!/file1"))!!))
+  }
+
+  private fun assertPropagatesUnwrapped(exceptionToThrow: RuntimeException) {
+    val jarFilePath = createSampleJarFile()
+    val jarManager = JarManager.forTesting(projectRule.project, projectRule.testRootDisposable) { throw exceptionToThrow }
+
+    val thrown = assertThrows(exceptionToThrow.javaClass) { jarManager.loadFileFromJar(URI("jar:file:/$jarFilePath!/file1")) }
+    assertSame(exceptionToThrow, thrown)
+  }
+
+  @Test
+  fun `loadFileFromJar propagates CannotReadException unwrapped`() {
+    assertPropagatesUnwrapped(ReadAction.CannotReadException())
+  }
+
+  @Test
+  fun `loadFileFromJar propagates ProcessCanceledException unwrapped`() {
+    assertPropagatesUnwrapped(ProcessCanceledException())
+  }
+
+  @Test
+  fun `loadFileFromJar propagates CancellationException unwrapped`() {
+    assertPropagatesUnwrapped(CancellationException("cancelled"))
   }
 }
