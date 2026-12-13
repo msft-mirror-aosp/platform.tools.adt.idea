@@ -22,6 +22,8 @@ import com.android.tools.profilers.cpu.CpuProfilerTestUtils
 import com.android.tools.profilers.cpu.TracePreProcessor
 import com.google.common.truth.Truth.assertThat
 import com.google.wireless.android.sdk.stats.DeviceInfo
+import com.intellij.execution.ExecutionException
+import com.intellij.execution.process.ProcessOutput
 import java.io.File
 import java.io.FileOutputStream
 import org.junit.Before
@@ -87,7 +89,7 @@ class SimpleperfSampleReporterTest {
 
     // When providing a path to SimpleperfSampleReporter, we should include the --symdir flag in the report-sample command.
     // That happens even if the path does not contain valid .so files.
-    val command = sampleReporter.getReportSampleCommand(rawTrace, tempFolder.newFile(), symDir, emptyList())
+    val command = sampleReporter.getReportSampleCommand(tempFolder.newFile(), tempFolder.newFile(), symDir, emptyList())
     if (symDir.isEmpty()) {
       assertThat(command).doesNotContain("--symdir")
     } else {
@@ -130,12 +132,10 @@ class SimpleperfSampleReporterTest {
   fun providingMultipleSymDirsResultsInMultipleFlags() {
     val symDir1 = resolveWorkspacePath("tools/adt/idea/profilers/testData/cputraces").toString()
     val symDir2 = resolveWorkspacePath("tools/adt/idea/profilers/testData").toString()
-    // Passing a linked set is important for this test so we have predictable iteration order and can make the index checks below
-    val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
 
     // When providing multiples path to SimpleperfSampleReporter, we should include a --symdir flag in the report-sample command
     // corresponding to each directory passed.
-    val command = sampleReporter.getReportSampleCommand(rawTrace, tempFolder.newFile(), listOf(symDir1, symDir2), emptyList())
+    val command = sampleReporter.getReportSampleCommand(tempFolder.newFile(), tempFolder.newFile(), listOf(symDir1, symDir2), emptyList())
     assertThat(command.count { it == "--symdir" }).isEqualTo(2)
 
     val firstSymDirIndex = command.indexOfFirst { it == "--symdir" }
@@ -153,8 +153,7 @@ class SimpleperfSampleReporterTest {
 
   @Test
   fun proguardMappingFileNotPassedWhenEmpty() {
-    val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
-    val command = sampleReporter.getReportSampleCommand(rawTrace, tempFolder.newFile(), emptyList(), emptyList())
+    val command = sampleReporter.getReportSampleCommand(tempFolder.newFile(), tempFolder.newFile(), emptyList(), emptyList())
     assertThat(command.flagsAfterOutput()).isEmpty()
   }
 
@@ -162,7 +161,7 @@ class SimpleperfSampleReporterTest {
   fun missingProguardMappingFileIsSkippedAndTraceStillPreProcesses() {
     val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
     val missingMappingPath = File(tempFolder.root, "nonexistent_proguard_mapping.txt").absolutePath
-    val command = sampleReporter.getReportSampleCommand(rawTrace, tempFolder.newFile(), emptyList(), listOf(missingMappingPath))
+    val command = sampleReporter.getReportSampleCommand(tempFolder.newFile(), tempFolder.newFile(), emptyList(), listOf(missingMappingPath))
     assertThat(command.flagsAfterOutput()).isEmpty()
 
     val processedTrace = sampleReporter.preProcessTrace(rawTrace, emptyList(), listOf(missingMappingPath))
@@ -171,11 +170,10 @@ class SimpleperfSampleReporterTest {
 
   @Test
   fun directoryAndInvalidProguardMappingPathsAreSkipped() {
-    val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
     val dirPath = tempFolder.newFolder("mapping_dir").absolutePath
     val command =
       sampleReporter.getReportSampleCommand(
-        rawTrace,
+        tempFolder.newFile(),
         tempFolder.newFile(),
         emptyList(),
         listOf(dirPath, "", "invalid\u0000path"),
@@ -185,11 +183,10 @@ class SimpleperfSampleReporterTest {
 
   @Test
   fun providingMultipleProguardMappingFilesResultsInMultipleFlags() {
-    val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
     val mapping1 = tempFolder.newFile("mapping1.txt").absolutePath
     val mapping2 = tempFolder.newFile("mapping2.txt").absolutePath
 
-    val command = sampleReporter.getReportSampleCommand(rawTrace, tempFolder.newFile(), emptyList(), listOf(mapping1, mapping2))
+    val command = sampleReporter.getReportSampleCommand(tempFolder.newFile(), tempFolder.newFile(), emptyList(), listOf(mapping1, mapping2))
     assertThat(command.flagsAfterOutput())
       .containsExactly("--proguard-mapping-file", mapping1, "--proguard-mapping-file", mapping2)
       .inOrder()
@@ -206,7 +203,7 @@ class SimpleperfSampleReporterTest {
 
     val command =
       sampleReporter.getReportSampleCommand(
-        rawTrace,
+        tempFolder.newFile(),
         tempFolder.newFile(),
         emptyList(),
         listOf(mappingFile.absolutePath),
@@ -250,26 +247,180 @@ class SimpleperfSampleReporterTest {
   @Test
   fun retriesWithoutProguardMappingWhenSimpleperfFailsWithMappingFile() {
     val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
-    val missingMappingPath = File(tempFolder.root, "toctou_deleted_mapping.txt").absolutePath
-    val processedTraceFile = tempFolder.newFile("cpu_trace_out.trace")
-    val baseCommand = sampleReporter.getReportSampleCommand(rawTrace, processedTraceFile, emptyList(), emptyList())
+    val mappingFile = tempFolder.newFile("toctou_deleted_mapping.txt")
+    var invocations = 0
+    val reporter =
+      SimpleperfSampleReporter(DeviceInfo.getDefaultInstance(), reporterTempDir) { command ->
+        invocations++
+        if (invocations == 1) {
+          assertThat(command).contains("--proguard-mapping-file")
+          // Simulate a TOCTOU deletion after buildProguardMappingArgs validated the file.
+          assertThat(mappingFile.delete()).isTrue()
+        } else {
+          assertThat(command).doesNotContain("--proguard-mapping-file")
+        }
+        SimpleperfSampleReporter.runReportSample(command)
+      }
 
-    val processedTrace =
-      sampleReporter.runReportSampleWithFallback(baseCommand, listOf("--proguard-mapping-file", missingMappingPath), processedTraceFile)
+    val processedTrace = reporter.preProcessTrace(rawTrace, emptyList(), listOf(mappingFile.absolutePath))
     assertThat(processedTrace).isNotEqualTo(TracePreProcessor.FAILURE)
+    assertThat(invocations).isEqualTo(2)
+    assertThat(reporterTempDir.listFiles()).isEmpty()
 
     val traceFile = tempFolder.newFile("cpu_trace_fallback.trace")
     FileOutputStream(traceFile).use { out -> out.write(processedTrace.toByteArray()) }
     assertThat(SimpleperfTraceParser().parse(traceFile, 0)).isNotNull()
   }
 
+  private fun List<String>.flagValue(flag: String): String {
+    val index = indexOf(flag)
+    assertThat(index).isAtLeast(0)
+    assertThat(index + 1).isLessThan(size)
+    return this[index + 1]
+  }
+
+  private fun assertTempFilesExist(command: List<String>) {
+    assertThat(File(command.flagValue("-i")).isFile).isTrue()
+    assertThat(File(command.flagValue("-o")).isFile).isTrue()
+  }
+
   @Test
   fun tempFilesAreCreatedInConfiguredTempDirectory() {
-    val rawTrace = CpuProfilerTestUtils.traceFileToByteString("simpleperf_trace_without_symbols.trace")
-    val command = sampleReporter.getReportSampleCommand(rawTrace, tempFolder.newFile(), emptyList(), emptyList())
-    val inputFile = File(command[command.indexOf("-i") + 1])
+    var capturedInput: File? = null
+    var capturedOutput: File? = null
+    val expectedOutput = ByteString.copyFromUtf8("processed-trace")
+    val reporter =
+      SimpleperfSampleReporter(DeviceInfo.getDefaultInstance(), reporterTempDir) { command ->
+        capturedInput = File(command.flagValue("-i"))
+        capturedOutput = File(command.flagValue("-o"))
+        assertThat(capturedInput!!.parentFile.canonicalFile).isEqualTo(reporterTempDir.canonicalFile)
+        assertThat(capturedOutput!!.parentFile.canonicalFile).isEqualTo(reporterTempDir.canonicalFile)
+        assertThat(capturedInput!!.isFile).isTrue()
+        assertThat(capturedOutput!!.isFile).isTrue()
+        capturedOutput!!.writeBytes(expectedOutput.toByteArray())
+        ProcessOutput(0)
+      }
 
-    assertThat(inputFile.parentFile.canonicalFile).isEqualTo(reporterTempDir.canonicalFile)
-    assertThat(inputFile.isFile).isTrue()
+    val result = reporter.preProcessTrace(ByteString.copyFromUtf8("raw-trace"), emptyList(), emptyList())
+
+    assertThat(result).isEqualTo(expectedOutput)
+    assertThat(capturedInput).isNotNull()
+    assertThat(capturedOutput).isNotNull()
+    assertThat(reporterTempDir.listFiles()).isEmpty()
+  }
+
+  @Test
+  fun nonZeroExitWithoutMappingsDoesNotRetryAndDeletesTempFiles() {
+    var invocations = 0
+    val reporter =
+      SimpleperfSampleReporter(DeviceInfo.getDefaultInstance(), reporterTempDir) { command ->
+        invocations++
+        assertTempFilesExist(command)
+        ProcessOutput("", "simpleperf error", 1, false, false)
+      }
+
+    val result = reporter.preProcessTrace(ByteString.copyFromUtf8("raw-trace"), emptyList(), emptyList())
+
+    assertThat(result).isEqualTo(TracePreProcessor.FAILURE)
+    assertThat(invocations).isEqualTo(1)
+    assertThat(reporterTempDir.listFiles()).isEmpty()
+  }
+
+  @Test
+  fun bothInitialAndFallbackFailuresReturnFailureAndDeleteTempFiles() {
+    val mappingFile = tempFolder.newFile("mapping_both_fail.txt")
+    var invocations = 0
+    val reporter =
+      SimpleperfSampleReporter(DeviceInfo.getDefaultInstance(), reporterTempDir) { command ->
+        invocations++
+        assertTempFilesExist(command)
+        if (invocations == 1) {
+          assertThat(command).contains("--proguard-mapping-file")
+        } else {
+          assertThat(command).doesNotContain("--proguard-mapping-file")
+        }
+        ProcessOutput("", "failure $invocations", 1, false, false)
+      }
+
+    val result = reporter.preProcessTrace(ByteString.copyFromUtf8("raw-trace"), emptyList(), listOf(mappingFile.absolutePath))
+
+    assertThat(result).isEqualTo(TracePreProcessor.FAILURE)
+    assertThat(invocations).isEqualTo(2)
+    assertThat(reporterTempDir.listFiles()).isEmpty()
+  }
+
+  @Test
+  fun executionExceptionReturnsFailureAndDeletesTempFiles() {
+    val mappingFile = tempFolder.newFile("mapping_exec_error.txt")
+    var invocations = 0
+    val reporter =
+      SimpleperfSampleReporter(DeviceInfo.getDefaultInstance(), reporterTempDir) { command ->
+        invocations++
+        assertTempFilesExist(command)
+        throw ExecutionException("failed to launch")
+      }
+
+    val result = reporter.preProcessTrace(ByteString.copyFromUtf8("raw-trace"), emptyList(), listOf(mappingFile.absolutePath))
+
+    assertThat(result).isEqualTo(TracePreProcessor.FAILURE)
+    assertThat(invocations).isEqualTo(1)
+    assertThat(reporterTempDir.listFiles()).isEmpty()
+  }
+
+  @Test
+  fun timeoutReturnsFailureWithoutRetryingAndDeletesTempFiles() {
+    val mappingFile = tempFolder.newFile("mapping_timeout.txt")
+    var invocations = 0
+    val reporter =
+      SimpleperfSampleReporter(DeviceInfo.getDefaultInstance(), reporterTempDir) { command ->
+        invocations++
+        assertTempFilesExist(command)
+        assertThat(command).contains("--proguard-mapping-file")
+        ProcessOutput("", "", 0, true, false)
+      }
+
+    val result = reporter.preProcessTrace(ByteString.copyFromUtf8("raw-trace"), emptyList(), listOf(mappingFile.absolutePath))
+
+    assertThat(result).isEqualTo(TracePreProcessor.FAILURE)
+    assertThat(invocations).isEqualTo(1)
+    assertThat(reporterTempDir.listFiles()).isEmpty()
+  }
+
+  @Test
+  fun timeoutDuringRetryReturnsFailureAndDeletesTempFiles() {
+    val mappingFile = tempFolder.newFile("mapping_retry_timeout.txt")
+    var invocations = 0
+    val reporter =
+      SimpleperfSampleReporter(DeviceInfo.getDefaultInstance(), reporterTempDir) { command ->
+        invocations++
+        assertTempFilesExist(command)
+        if (invocations == 1) {
+          assertThat(command).contains("--proguard-mapping-file")
+          ProcessOutput("", "bad mapping", 1, false, false)
+        } else {
+          assertThat(command).doesNotContain("--proguard-mapping-file")
+          ProcessOutput("", "", 0, true, false)
+        }
+      }
+
+    val result = reporter.preProcessTrace(ByteString.copyFromUtf8("raw-trace"), emptyList(), listOf(mappingFile.absolutePath))
+
+    assertThat(result).isEqualTo(TracePreProcessor.FAILURE)
+    assertThat(invocations).isEqualTo(2)
+    assertThat(reporterTempDir.listFiles()).isEmpty()
+  }
+
+  @Test
+  fun extractErrorSummaryPrefersStderrFallsBackToStdoutAndTruncates() {
+    assertThat(SimpleperfSampleReporter.extractErrorSummary(ProcessOutput("out", "  err  ", 1, false, false))).isEqualTo("err")
+    assertThat(SimpleperfSampleReporter.extractErrorSummary(ProcessOutput("  out  ", "   ", 1, false, false))).isEqualTo("out")
+    assertThat(SimpleperfSampleReporter.extractErrorSummary(ProcessOutput("", "", 1, false, false))).isEmpty()
+
+    val maxLengthStderr = "e".repeat(SimpleperfSampleReporter.MAX_LOGGED_ERROR_LENGTH)
+    assertThat(SimpleperfSampleReporter.extractErrorSummary(ProcessOutput("", maxLengthStderr, 1, false, false))).isEqualTo(maxLengthStderr)
+
+    val longStderr = "e".repeat(SimpleperfSampleReporter.MAX_LOGGED_ERROR_LENGTH + 50)
+    val summary = SimpleperfSampleReporter.extractErrorSummary(ProcessOutput("", longStderr, 1, false, false))
+    assertThat(summary).isEqualTo(maxLengthStderr + "... (truncated)")
   }
 }

@@ -25,41 +25,66 @@ import com.google.wireless.android.sdk.stats.AndroidStudioEvent;
 import com.google.wireless.android.sdk.stats.CpuCaptureMetadata;
 import com.google.wireless.android.sdk.stats.CpuProfilingConfig;
 import com.google.wireless.android.sdk.stats.DeviceInfo;
+import com.intellij.execution.ExecutionException;
+import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.process.CapturingProcessHandler;
+import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.util.system.CpuArch;
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 public final class SimpleperfSampleReporter implements TracePreProcessor {
   private static final String PROGUARD_MAPPING_FILE_FLAG = "--proguard-mapping-file";
+  // Prevents indefinite hangs while leaving enough time for large trace conversions.
+  private static final int REPORT_SAMPLE_TIMEOUT_MS = (int)TimeUnit.MINUTES.toMillis(5);
+  private static final int DESTROY_WAIT_TIMEOUT_MS = (int)TimeUnit.SECONDS.toMillis(2);
+  @VisibleForTesting
+  static final int MAX_LOGGED_ERROR_LENGTH = 2_000;
+
+  @VisibleForTesting
+  @FunctionalInterface
+  interface ProcessRunner {
+    @NotNull
+    ProcessOutput run(@NotNull List<String> command) throws ExecutionException;
+  }
 
   @NotNull private final DeviceInfo myDeviceInfo;
   @NotNull private final File myTempDir;
+  @NotNull private final ProcessRunner myProcessRunner;
 
   public SimpleperfSampleReporter(@NotNull DeviceInfo deviceInfo) {
-    this(deviceInfo, new File(FileUtil.getTempDirectory()));
+    this(deviceInfo, new File(FileUtil.getTempDirectory()), SimpleperfSampleReporter::runReportSample);
   }
 
   @VisibleForTesting
   SimpleperfSampleReporter(@NotNull DeviceInfo deviceInfo, @NotNull File tempDir) {
+    this(deviceInfo, tempDir, SimpleperfSampleReporter::runReportSample);
+  }
+
+  @VisibleForTesting
+  SimpleperfSampleReporter(@NotNull DeviceInfo deviceInfo,
+                           @NotNull File tempDir,
+                           @NotNull ProcessRunner processRunner) {
     myDeviceInfo = deviceInfo;
     myTempDir = tempDir;
+    myProcessRunner = processRunner;
   }
 
   private static Logger getLogger() {
@@ -95,19 +120,17 @@ public final class SimpleperfSampleReporter implements TracePreProcessor {
     File processedTraceFile = null;
     try {
       processedTraceFile = createTempFile("simpleperf_processed", ".trace");
-      inputTraceFile = createTempTraceFile(trace);
+      inputTraceFile = createTempFile("simpleperf_raw", ".trace");
+      try (FileOutputStream out = new FileOutputStream(inputTraceFile)) {
+        trace.writeTo(out);
+      }
       List<String> baseCommand = buildBaseReportSampleCommand(inputTraceFile, processedTraceFile, symbolDirs);
       List<String> mappingArgs = buildProguardMappingArgs(proguardMappingFiles);
       return runReportSampleWithFallback(baseCommand, mappingArgs, processedTraceFile);
     }
-    catch (IOException e) {
-      getLogger().warn("I/O error when trying to execute simpleperf report-sample", e);
+    catch (IOException | ExecutionException e) {
+      getLogger().warn("Failed to execute simpleperf report-sample", e);
       logPreprocessError(CpuCaptureMetadata.CaptureStatus.PREPROCESS_FAILED_SIMPLEPERF_IO_ERROR);
-      return FAILURE;
-    }
-    catch (InterruptedException e) {
-      getLogger().warn("Failed to wait for simpleperf report-sample command to run", e);
-      logPreprocessError(CpuCaptureMetadata.CaptureStatus.PREPROCESS_FAILED_SIMPLEPERF_FAILED_TO_WAIT);
       return FAILURE;
     }
     finally {
@@ -116,29 +139,32 @@ public final class SimpleperfSampleReporter implements TracePreProcessor {
     }
   }
 
-  /**
-   * Runs {@code simpleperf report-sample}, retrying without Proguard mapping arguments on failure.
-   * The caller owns {@code processedTraceFile} and is responsible for deleting it.
-   */
-  @VisibleForTesting
   @NotNull
-  ByteString runReportSampleWithFallback(@NotNull List<String> baseCommand,
-                                         @NotNull List<String> mappingArgs,
-                                         @NotNull File processedTraceFile)
-    throws IOException, InterruptedException {
+  private ByteString runReportSampleWithFallback(@NotNull List<String> baseCommand,
+                                                 @NotNull List<String> mappingArgs,
+                                                 @NotNull File processedTraceFile)
+    throws IOException, ExecutionException {
     List<String> command = new ArrayList<>(baseCommand.size() + mappingArgs.size());
     command.addAll(baseCommand);
     command.addAll(mappingArgs);
 
-    Process reportSample = runReportSample(command);
-    if (reportSample.exitValue() != 0 && !mappingArgs.isEmpty()) {
-      String error = readFirstErrorLine(reportSample);
-      getLogger().warn("simpleperf report-sample failed with Proguard mapping file(s), retrying without deobfuscation. " + error);
-      reportSample = runReportSample(baseCommand);
+    ProcessOutput output = myProcessRunner.run(command);
+    if (output.isTimeout()) {
+      return handleTimeout(output);
     }
-    if (reportSample.exitValue() != 0) {
-      String error = readFirstErrorLine(reportSample);
-      getLogger().warn("simpleperf report-sample exited unsuccessfully. " + error);
+    if (output.getExitCode() != 0 && !mappingArgs.isEmpty()) {
+      getLogger().warn("simpleperf report-sample failed with Proguard mapping file(s) (exit code "
+                       + output.getExitCode() + "), retrying without deobfuscation."
+                       + formatErrorSuffix(output));
+      output = myProcessRunner.run(baseCommand);
+      if (output.isTimeout()) {
+        return handleTimeout(output);
+      }
+    }
+    if (output.getExitCode() != 0) {
+      getLogger().warn("simpleperf report-sample exited unsuccessfully (exit code "
+                       + output.getExitCode() + ")."
+                       + formatErrorSuffix(output));
       logPreprocessError(CpuCaptureMetadata.CaptureStatus.PREPROCESS_FAILED_SIMPLEPERF_ERRORS_AT_EXIT);
       return FAILURE;
     }
@@ -148,14 +174,20 @@ public final class SimpleperfSampleReporter implements TracePreProcessor {
     }
   }
 
+  @NotNull
+  private ByteString handleTimeout(@NotNull ProcessOutput output) {
+    getLogger().warn("simpleperf report-sample timed out after " + REPORT_SAMPLE_TIMEOUT_MS + " ms." + formatErrorSuffix(output));
+    logPreprocessError(CpuCaptureMetadata.CaptureStatus.PREPROCESS_FAILED_SIMPLEPERF_FAILED_TO_WAIT);
+    return FAILURE;
+  }
+
   @VisibleForTesting
   @NotNull
-  List<String> getReportSampleCommand(@NotNull ByteString trace,
+  List<String> getReportSampleCommand(@NotNull File inputTrace,
                                       @NotNull File processedTrace,
                                       @NotNull List<String> symbolDirs,
-                                      @NotNull List<String> proguardMappingFiles)
-    throws IOException {
-    List<String> command = buildBaseReportSampleCommand(createTempTraceFile(trace), processedTrace, symbolDirs);
+                                      @NotNull List<String> proguardMappingFiles) {
+    List<String> command = buildBaseReportSampleCommand(inputTrace, processedTrace, symbolDirs);
     command.addAll(buildProguardMappingArgs(proguardMappingFiles));
     return command;
   }
@@ -204,18 +236,47 @@ public final class SimpleperfSampleReporter implements TracePreProcessor {
     return args;
   }
 
+  /**
+   * Runs {@code command} via {@link CapturingProcessHandler} so stdout/stderr are drained
+   * asynchronously and hung processes are terminated after {@link #REPORT_SAMPLE_TIMEOUT_MS}.
+   * Note: an interrupt during the wait does not cancel early; the call finishes waiting for
+   * exit or timeout and reports a timeout.
+   */
+  @VisibleForTesting
   @NotNull
-  private static Process runReportSample(@NotNull List<String> command) throws IOException, InterruptedException {
+  static ProcessOutput runReportSample(@NotNull List<String> command) throws ExecutionException {
     getLogger().info("Running simpleperf command: " + command);
-    Process reportSample = new ProcessBuilder(command).start();
-    reportSample.waitFor();
-    return reportSample;
+    GeneralCommandLine commandLine = new GeneralCommandLine(command).withCharset(StandardCharsets.UTF_8);
+    CapturingProcessHandler processHandler = new CapturingProcessHandler(commandLine);
+    ProcessOutput output = processHandler.runProcess(REPORT_SAMPLE_TIMEOUT_MS, /*destroyOnTimeout=*/true);
+    if (output.isTimeout() && !processHandler.waitFor(DESTROY_WAIT_TIMEOUT_MS)) {
+      getLogger().warn("Timed-out simpleperf process did not terminate within " + DESTROY_WAIT_TIMEOUT_MS + " ms.");
+      // Avoid returning a ProcessOutput whose unsynchronized StringBuilders may still be
+      // appended to by reader threads.
+      ProcessOutput timedOut = new ProcessOutput();
+      timedOut.setTimeout();
+      return timedOut;
+    }
+    return output;
   }
 
-  private static String readFirstErrorLine(@NotNull Process process) throws IOException {
-    try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getErrorStream()))) {
-      return reader.readLine();
+  @NotNull
+  private static String formatErrorSuffix(@NotNull ProcessOutput output) {
+    String summary = extractErrorSummary(output);
+    return summary.isEmpty() ? "" : " " + summary;
+  }
+
+  @VisibleForTesting
+  @NotNull
+  static String extractErrorSummary(@NotNull ProcessOutput output) {
+    String error = output.getStderr().trim();
+    if (error.isEmpty()) {
+      error = output.getStdout().trim();
     }
+    if (error.length() > MAX_LOGGED_ERROR_LENGTH) {
+      return error.substring(0, MAX_LOGGED_ERROR_LENGTH) + "... (truncated)";
+    }
+    return error;
   }
 
   @VisibleForTesting
@@ -238,19 +299,6 @@ public final class SimpleperfSampleReporter implements TracePreProcessor {
   @NotNull
   private File createTempFile(@NotNull String prefix, @NotNull String suffix) throws IOException {
     return FileUtil.createTempFile(myTempDir, prefix, suffix, /*create=*/true, /*deleteOnExit=*/false);
-  }
-
-  @NotNull
-  private File createTempTraceFile(@NotNull ByteString bytes) throws IOException {
-    File file = createTempFile("simpleperf_raw", ".trace");
-    try (FileOutputStream out = new FileOutputStream(file)) {
-      bytes.writeTo(out);
-    }
-    catch (Throwable t) {
-      deleteTempFile(file);
-      throw t;
-    }
-    return file;
   }
 
   private static void deleteTempFile(@Nullable File file) {
