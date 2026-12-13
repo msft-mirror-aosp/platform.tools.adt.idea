@@ -58,6 +58,8 @@ import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.RuleChain
 import com.intellij.ui.util.preferredHeight
 import com.intellij.ui.util.preferredWidth
+import java.awt.Color
+import java.awt.Font
 import javax.swing.JLabel
 import javax.swing.JScrollPane
 import javax.swing.JTree
@@ -399,6 +401,33 @@ class BackgroundTaskTreeTableViewTest {
       assertThat(barLabel.preferredHeight).isEqualTo(HEADER_LABEL_HEIGHT)
 
       assertThat(fooLabel).isSameAs(barLabel)
+    }
+  }
+
+  /** Asserts that the header renderer updates foreground color and font when the tree theme changes (b/595862190). */
+  @Test
+  fun headerRendererUpdatesForegroundAndFont(): Unit = runBlocking {
+    withContext(uiDispatcher) {
+      val view = BackgroundTaskTreeTableView(tab, client, selectionModel, scope, uiDispatcher)
+
+      val tree = view.component.getDescendant<JTree>()
+      val renderer = tree.cellRenderer
+      val root = DefaultMutableTreeNode("root")
+      val workers = DefaultMutableTreeNode("Workers").apply { setParent(root) }
+
+      val lightFont = Font(Font.SANS_SERIF, Font.PLAIN, 12)
+      tree.foreground = Color.BLACK
+      tree.font = lightFont
+      val lightLabel = renderer.getTreeCellRendererComponent(tree, workers, false, false, false, 0, false) as JLabel
+      assertThat(lightLabel.foreground).isEqualTo(Color.BLACK)
+      assertThat(lightLabel.font).isEqualTo(lightFont)
+
+      val darkFont = Font(Font.SANS_SERIF, Font.BOLD, 16)
+      tree.foreground = Color.WHITE
+      tree.font = darkFont
+      val darkLabel = renderer.getTreeCellRendererComponent(tree, workers, false, false, false, 0, false) as JLabel
+      assertThat(darkLabel.foreground).isEqualTo(Color.WHITE)
+      assertThat(darkLabel.font).isEqualTo(darkFont)
     }
   }
 }

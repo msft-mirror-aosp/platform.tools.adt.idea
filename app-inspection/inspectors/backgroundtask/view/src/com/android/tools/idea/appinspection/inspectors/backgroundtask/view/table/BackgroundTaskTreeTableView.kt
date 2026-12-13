@@ -36,6 +36,7 @@ import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.NewUI
 import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.render.RenderingUtil
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.tree.TreeModelAdapter
@@ -268,6 +269,10 @@ class BackgroundTaskTreeTableView(
       hasFocus: Boolean,
     ): Component {
       label.text = (value as DefaultMutableTreeNode).userObject as String
+      if (tree != null) {
+        label.foreground = RenderingUtil.getForeground(tree, selected)
+        label.font = tree.font
+      }
       // Reset to null so super calculates based on new text
       label.preferredSize = null
       label.preferredSize = Dimension(label.preferredSize.width, HEADER_LABEL_HEIGHT)
