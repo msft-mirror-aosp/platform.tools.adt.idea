@@ -67,10 +67,9 @@ class EmulatorCommandBuilder(emulator: Path, val avd: AvdInfo) {
 
     if (launchInToolWindow) {
       if (
-        !isCustomEmulatorBinary &&
-          StudioFlags.EMULATOR_PREVIEW_ENABLED.get() &&
-          emulatorPackage?.let { !it.isQemu2 && it.version >= Revision(37, 1, 11) } == true &&
-          StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()
+        emulatorPackage?.let { !it.isQemu2 && it.version >= Revision(37, 1, 11) } == true &&
+          StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get() &&
+          !isCustomEmulatorBinary
       ) {
         command.addParameter("-tag")
         command.addParameter("Studio")
