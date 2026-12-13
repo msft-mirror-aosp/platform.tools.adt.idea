@@ -2614,6 +2614,11 @@ public final class StudioFlags {
                     "Replace the query box with the pending permissions request.",
                     "When true, the query box UI will be completely replaced with the pending permissions request instead of rendering it in the timeline.");
 
+  public static final Flag<Boolean> STUDIOBOT_VOICE_INPUT_ENABLED =
+    new BooleanFlag(STUDIOBOT, "voice.input.enabled",
+                    "Enable voice input (speech-to-text) in the agent query box",
+                    "When true, shows the microphone button in the agent query box to transcribe speech to text.");
+
   public static final Flag<Boolean> STUDIOBOT_CONVERSATION_SEARCH_ENABLED =
     new BooleanFlag(STUDIOBOT, "conversation.search.enabled",
                     "Enable past conversation search",
