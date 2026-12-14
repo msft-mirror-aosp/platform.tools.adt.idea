@@ -32,8 +32,11 @@ import com.android.tools.adtui.swing.findAllDescendants
 import com.android.tools.idea.deviceprovisioner.NotificationBanner
 import com.android.tools.idea.flags.StudioFlags
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.DataKey
+import com.intellij.openapi.actionSystem.Toggleable
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.ProjectRule
@@ -366,5 +369,53 @@ class DeviceManagerPanelTest {
 
     // Both are Virtual devices, so they belong to the same Category and should nest:
     assertThat(deviceTable.values.map { it.name }).containsExactly("Pixel 5", "Pixel 6", "Glasses A").inOrder()
+  }
+
+  @Test
+  fun groupingActions() = runTestWithFixture {
+    val groupByNone = GroupByNoneAction(deviceTable)
+    val groupByStatus = GroupingAction(deviceTable, DeviceTableColumns.Status)
+    val formFactor = DeviceTableColumns.formFactorAttribute
+    val groupByFormFactor = GroupingAction(deviceTable, formFactor, "Form Factor")
+
+    for (action in listOf(groupByNone, groupByStatus, groupByFormFactor)) {
+      assertThat(action).isInstanceOf(DumbAware::class.java)
+      assertThat(action.actionUpdateThread).isEqualTo(ActionUpdateThread.BGT)
+    }
+
+    val noneEvent = actionEvent(dataContext(panel))
+    groupByNone.update(noneEvent)
+    assertThat(Toggleable.isSelected(noneEvent.presentation)).isTrue()
+
+    val statusEvent = actionEvent(dataContext(panel))
+    groupByStatus.update(statusEvent)
+    assertThat(Toggleable.isSelected(statusEvent.presentation)).isFalse()
+
+    groupByStatus.actionPerformed(statusEvent)
+    assertThat(deviceTable.groupByAttributes).containsExactly(DeviceTableColumns.Status.attribute)
+    assertThat(Toggleable.isSelected(statusEvent.presentation)).isTrue()
+
+    groupByNone.update(noneEvent)
+    assertThat(Toggleable.isSelected(noneEvent.presentation)).isFalse()
+
+    val formFactorEvent = actionEvent(dataContext(panel))
+    groupByFormFactor.actionPerformed(formFactorEvent)
+    assertThat(deviceTable.groupByAttributes).containsExactly(formFactor)
+    assertThat(Toggleable.isSelected(formFactorEvent.presentation)).isTrue()
+
+    groupByStatus.update(statusEvent)
+    assertThat(Toggleable.isSelected(statusEvent.presentation)).isFalse()
+
+    groupByNone.actionPerformed(noneEvent)
+    assertThat(deviceTable.groupByAttributes).isEmpty()
+    assertThat(Toggleable.isSelected(noneEvent.presentation)).isTrue()
+
+    groupByFormFactor.update(formFactorEvent)
+    assertThat(Toggleable.isSelected(formFactorEvent.presentation)).isFalse()
+
+    groupByStatus.actionPerformed(statusEvent)
+    assertThat(deviceTable.groupByAttributes).containsExactly(DeviceTableColumns.Status.attribute)
+    groupByStatus.actionPerformed(statusEvent)
+    assertThat(deviceTable.groupByAttributes).isEmpty()
   }
 }

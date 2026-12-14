@@ -20,16 +20,16 @@ import com.android.tools.adtui.categorytable.CategoryTable
 import com.android.tools.adtui.categorytable.Column
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.ToggleAction
+import com.intellij.openapi.project.DumbAwareToggleAction
 
 internal class GroupingAction(
   private val table: CategoryTable<DeviceRowData>,
   private val attribute: Attribute<DeviceRowData, *>,
   name: String,
-) : ToggleAction(name) {
+) : DumbAwareToggleAction(name) {
   constructor(table: CategoryTable<DeviceRowData>, column: Column<DeviceRowData, *, *>) : this(table, column.attribute, column.name)
 
-  override fun getActionUpdateThread() = ActionUpdateThread.EDT
+  override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
   override fun isSelected(e: AnActionEvent): Boolean {
     return table.groupByAttributes.contains(attribute)
@@ -44,8 +44,8 @@ internal class GroupingAction(
   }
 }
 
-internal class GroupByNoneAction(val table: CategoryTable<DeviceRowData>) : ToggleAction("None") {
-  override fun getActionUpdateThread() = ActionUpdateThread.EDT
+internal class GroupByNoneAction(val table: CategoryTable<DeviceRowData>) : DumbAwareToggleAction("None") {
+  override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
   override fun isSelected(e: AnActionEvent) = table.groupByAttributes.isEmpty()
 
