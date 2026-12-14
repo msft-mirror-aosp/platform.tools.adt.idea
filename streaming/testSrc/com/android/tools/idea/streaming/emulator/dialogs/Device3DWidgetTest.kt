@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.streaming.emulator.dialogs
 
+import com.android.emulator.control.DisplayModeValue
 import com.android.emulator.control.Posture.PostureValue
 import com.android.testutils.waitForCondition
 import com.android.tools.adtui.swing.FakeUi
@@ -300,6 +301,7 @@ class Device3DWidgetTest {
     // Verify a skinless foldable (Resizable AVD) uses the same physical corner radius and bezel inset on its inner and outer displays.
     val (_, resizableController) = createAndStartEmulator { FakeEmulator.createResizableAvd(it) }
     val resizableWidget = createWidget(resizableController)
+    resizableWidget.displayMode = resizableController.emulatorConfig.displayModes.first { it.hasPostures }
     val (resHalfW, resHalfH) = resizableWidget.computeModelHalfExtents()
     val innerTexture = resizableWidget.getFaceTexture()
     val outerTexture = resizableWidget.getOuterFaceTexture()
@@ -308,6 +310,55 @@ class Device3DWidgetTest {
     val innerCornerMeters = innerDiagOuter.toFloat() / innerTexture.height * (2f * resHalfH)
     val outerCornerMeters = outerDiagOuter.toFloat() / outerTexture.height * (2f * resHalfH)
     assertThat(abs(innerCornerMeters - outerCornerMeters)).isLessThan(0.002f)
+  }
+
+  @Test
+  fun testResizableDeviceDisplayModes() {
+    val (_, resizableController) = createAndStartEmulator { FakeEmulator.createResizableAvd(it) }
+    val displayModes = resizableController.emulatorConfig.displayModes.associateBy { it.displayModeId }
+    val widget = createWidget(resizableController)
+
+    // Default Phone mode is not foldable and has portrait phone proportions.
+    val (phoneHalfW, phoneHalfH) = widget.computeModelHalfExtents()
+    assertThat(phoneHalfW).isLessThan(phoneHalfH)
+    widget.currentPosture = PostureValue.POSTURE_CLOSED
+    assertThat(widget.isOuterDisplayActive()).isFalse()
+    assertThat(widget.computeCenterOfGravity()).isEqualTo(Vec3.ZERO)
+    val phoneFaces = widget.getDeviceFaces()
+    assertThat(phoneFaces.filter { it.isFrontFace }).hasSize(1)
+    assertThat(phoneFaces.filter { it.isOuterBackFace }).isEmpty()
+
+    // Foldable mode has two hinged leaves and an outer back display.
+    widget.displayMode = displayModes[DisplayModeValue.FOLDABLE]
+    val (foldableHalfW, foldableHalfH) = widget.computeModelHalfExtents()
+    assertThat(abs(foldableHalfW / foldableHalfH - 1768f / 2208f)).isLessThan(0.01f)
+    assertThat(widget.isOuterDisplayActive()).isTrue()
+    val foldableFaces = widget.getDeviceFaces()
+    assertThat(foldableFaces.filter { it.isFrontFace }).hasSize(2)
+    assertThat(foldableFaces.filter { it.isOuterBackFace }).hasSize(1)
+
+    // Tablet mode is not foldable and has landscape proportions.
+    widget.displayMode = displayModes[DisplayModeValue.TABLET]
+    val (tabletHalfW, tabletHalfH) = widget.computeModelHalfExtents()
+    assertThat(tabletHalfW).isGreaterThan(tabletHalfH)
+    assertThat(widget.isOuterDisplayActive()).isFalse()
+    val tabletFaces = widget.getDeviceFaces()
+    assertThat(tabletFaces.filter { it.isFrontFace }).hasSize(1)
+    assertThat(tabletFaces.filter { it.isOuterBackFace }).isEmpty()
+
+    // Desktop mode is not foldable and has landscape proportions.
+    widget.displayMode = displayModes[DisplayModeValue.DESKTOP]
+    val (desktopHalfW, desktopHalfH) = widget.computeModelHalfExtents()
+    assertThat(desktopHalfW).isGreaterThan(desktopHalfH)
+    val desktopFaces = widget.getDeviceFaces()
+    assertThat(desktopFaces.filter { it.isFrontFace }).hasSize(1)
+    assertThat(desktopFaces.filter { it.isOuterBackFace }).isEmpty()
+
+    // Switching back to Phone mode restores portrait non-foldable geometry.
+    widget.displayMode = displayModes[DisplayModeValue.PHONE]
+    assertThat(widget.computeModelHalfExtents()).isEqualTo(Pair(phoneHalfW, phoneHalfH))
+    assertThat(widget.getDeviceFaces().filter { it.isFrontFace }).hasSize(1)
+    assertThat(widget.getDeviceFaces().filter { it.isOuterBackFace }).isEmpty()
   }
 
   private fun createAndStartEmulator(

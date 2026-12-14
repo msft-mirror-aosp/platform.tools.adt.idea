@@ -19,6 +19,7 @@ import com.android.emulator.control.Posture.PostureValue
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.tools.adtui.device.SkinDefinition
 import com.android.tools.idea.streaming.emulator.EmulatorConfiguration
+import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.DisplayMode
 import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.PostureDescriptor.ValueType
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.intellij.ui.JBColor
@@ -60,7 +61,7 @@ import kotlin.math.tan
  */
 @Suppress("UseJBColor", "UndesirableClassUsage")
 internal class Device3DWidget(
-  emulator: EmulatorController,
+  private val emulator: EmulatorController,
   private val onRotationChanged: (Vec3) -> Unit = {},
   private val onPositionChanged: (Vec3) -> Unit = {},
   private val onFoldValueChanged: (Float) -> Unit = {},
@@ -74,42 +75,40 @@ internal class Device3DWidget(
 
   private val modelHalfDepth = if (emulator.emulatorConfig.deviceType == DeviceType.WEAR) WEAR_HALF_DEPTH else PHONE_HALF_DEPTH
   private val postures = emulator.emulatorConfig.postures
-  private val hasPostures = postures.isNotEmpty()
+  private val supportsPostures = postures.isNotEmpty()
   private val isRollable = postures.firstOrNull()?.valueType == ValueType.ROLL_PERCENTAGE
   private val minFoldValue = postures.minOfOrNull { it.minValue }?.toFloat() ?: 0f
   private val maxFoldValue = postures.maxOfOrNull { it.maxValue }?.toFloat() ?: 180f
+
+  private val hasPostures: Boolean
+    get() = supportsPostures && displayMode?.hasPostures != false
 
   /**
    * The primary [SkinDefinition] used for the 3D mesh outline and front/inner display (the unfolded skin for foldable devices, or the
    * default skin for other devices), or null if the AVD has no skin.
    */
-  private val skin: SkinDefinition? =
-    if (hasPostures && !isRollable) {
-      emulator.getSkin(PostureValue.POSTURE_OPENED) ?: emulator.getSkin(null)
-    } else {
-      emulator.getSkin(null)
-    }
+  private var skin: SkinDefinition? = null
 
   /** The [SkinDefinition] for the outer display on the back of a foldable device, or null if none. */
-  private val outerSkin: SkinDefinition? =
-    if (hasPostures && !isRollable) {
-      emulator.getSkin(PostureValue.POSTURE_CLOSED)?.takeIf { it !== skin }
-    } else {
-      null
-    }
+  private var outerSkin: SkinDefinition? = null
 
-  private val skinOutline: SkinOutline? = skin?.let(::analyzeSkinOutline)
-  private val baseHalfExtents: Pair<Float, Float> = computeBaseHalfExtents(emulator.emulatorConfig)
-  private val hingeX: Float =
-    if (hasPostures && !isRollable && skinOutline != null) {
-      skinOutline.normalizedDisplayCenterX * 2f * baseHalfExtents.first
-    } else {
-      0f
-    }
-  private val baseLeftFaces: List<Face3D>
-  private val baseRightFaces: List<Face3D>
-  private val baseFaces: List<Face3D>
+  private var skinOutline: SkinOutline? = null
+  private var baseHalfExtents: Pair<Float, Float> = Pair(PHONE_HALF_WIDTH, PHONE_HALF_HEIGHT)
+  private var hingeX: Float = 0f
+  private var baseLeftFaces: List<Face3D> = emptyList()
+  private var baseRightFaces: List<Face3D> = emptyList()
+  private var baseFaces: List<Face3D> = emptyList()
   private var cachedDeviceFaces: List<Face3D>? = null
+
+  var displayMode: DisplayMode? = emulator.emulatorConfig.displayModes.firstOrNull()
+    set(value) {
+      if (field != value) {
+        field = value
+        rebuildGeometry()
+        invalidateFaceTexture()
+        repaint()
+      }
+    }
 
   var operationMode: OperationMode = OperationMode.ROTATE
 
@@ -180,50 +179,15 @@ internal class Device3DWidget(
   private var patchBuffer: PatchBuffer? = null
 
   internal var preferredWidth: Int = 0
+    set(value) {
+      if (field != value) {
+        field = value
+        invalidate()
+      }
+    }
 
   init {
-    val (baseHalfW, baseHalfH) = baseHalfExtents
-    val polygon = extractPolygonFromPath(buildOutlinePath(baseHalfExtents))
-    if (hasPostures && !isRollable) {
-      val leftPoly = clipPolygonHalfPlane(polygon, splitX = hingeX, keepLeft = true)
-      val rightPoly = clipPolygonHalfPlane(polygon, splitX = hingeX, keepLeft = false)
-      baseLeftFaces =
-        extrudePolygon(
-          polygon = leftPoly,
-          halfW = baseHalfW,
-          halfH = baseHalfH,
-          halfD = modelHalfDepth,
-          leafAngleRad = 0f,
-          hasOuterBackDisplay = true,
-          leafCenterX = (hingeX - baseHalfW) * 0.5f,
-          hingeX = hingeX,
-        )
-      baseRightFaces =
-        extrudePolygon(
-          polygon = rightPoly,
-          halfW = baseHalfW,
-          halfH = baseHalfH,
-          halfD = modelHalfDepth,
-          leafAngleRad = 0f,
-          hasOuterBackDisplay = false,
-          leafCenterX = (hingeX + baseHalfW) * 0.5f,
-          hingeX = hingeX,
-        )
-      baseFaces = emptyList()
-    } else {
-      baseLeftFaces = emptyList()
-      baseRightFaces = emptyList()
-      baseFaces =
-        extrudePolygon(
-          polygon = polygon,
-          halfW = baseHalfW,
-          halfH = baseHalfH,
-          halfD = modelHalfDepth,
-          leafAngleRad = 0f,
-          hasOuterBackDisplay = false,
-          leafCenterX = 0f,
-        )
-    }
+    rebuildGeometry()
 
     name = "device3DWidget"
     isOpaque = true
@@ -277,6 +241,7 @@ internal class Device3DWidget(
               )
             }
             OperationMode.FOLD -> {
+              if (!hasPostures) return
               val deltaX = e.x - prevMouseX
               if (deltaX != 0) {
                 prevMouseX = e.x
@@ -315,9 +280,83 @@ internal class Device3DWidget(
   /** Returns true when a foldable device is in the closed posture so the outer display is active instead of the inner display. */
   internal fun isOuterDisplayActive(): Boolean = hasPostures && !isRollable && currentPosture == PostureValue.POSTURE_CLOSED
 
+  private fun rebuildGeometry() {
+    val currentSkin =
+      if (hasPostures && !isRollable) {
+        emulator.getSkin(PostureValue.POSTURE_OPENED) ?: emulator.getSkin(null)
+      } else {
+        emulator.getSkin(null)
+      }
+    skin = currentSkin
+    outerSkin =
+      if (hasPostures && !isRollable) {
+        emulator.getSkin(PostureValue.POSTURE_CLOSED)?.takeIf { it !== currentSkin }
+      } else {
+        null
+      }
+    val outline = currentSkin?.let(::analyzeSkinOutline)
+    skinOutline = outline
+    val extents = computeBaseHalfExtents(emulator.emulatorConfig)
+    baseHalfExtents = extents
+    val (baseHalfW, baseHalfH) = extents
+    hingeX =
+      if (hasPostures && !isRollable && outline != null) {
+        outline.normalizedDisplayCenterX * 2f * baseHalfW
+      } else {
+        0f
+      }
+    val polygon = extractPolygonFromPath(buildOutlinePath(extents))
+    if (hasPostures && !isRollable) {
+      val leftPoly = clipPolygonHalfPlane(polygon, splitX = hingeX, keepLeft = true)
+      val rightPoly = clipPolygonHalfPlane(polygon, splitX = hingeX, keepLeft = false)
+      baseLeftFaces =
+        extrudePolygon(
+          polygon = leftPoly,
+          halfW = baseHalfW,
+          halfH = baseHalfH,
+          halfD = modelHalfDepth,
+          leafAngleRad = 0f,
+          hasOuterBackDisplay = true,
+          leafCenterX = (hingeX - baseHalfW) * 0.5f,
+          hingeX = hingeX,
+        )
+      baseRightFaces =
+        extrudePolygon(
+          polygon = rightPoly,
+          halfW = baseHalfW,
+          halfH = baseHalfH,
+          halfD = modelHalfDepth,
+          leafAngleRad = 0f,
+          hasOuterBackDisplay = false,
+          leafCenterX = (hingeX + baseHalfW) * 0.5f,
+          hingeX = hingeX,
+        )
+      baseFaces = emptyList()
+    } else {
+      baseLeftFaces = emptyList()
+      baseRightFaces = emptyList()
+      baseFaces =
+        extrudePolygon(
+          polygon = polygon,
+          halfW = baseHalfW,
+          halfH = baseHalfH,
+          halfD = modelHalfDepth,
+          leafAngleRad = 0f,
+          hasOuterBackDisplay = false,
+          leafCenterX = 0f,
+        )
+    }
+    cachedDeviceFaces = null
+  }
+
   private fun computeBaseHalfExtents(config: EmulatorConfiguration): Pair<Float, Float> {
-    if (skinOutline != null && skinOutline.frameWidth > 0 && skinOutline.frameHeight > 0) {
-      return computeHalfExtentsForAspect(skinOutline.frameWidth.toFloat() / skinOutline.frameHeight.toFloat())
+    val outline = skinOutline
+    if (outline != null && outline.frameWidth > 0 && outline.frameHeight > 0) {
+      return computeHalfExtentsForAspect(outline.frameWidth.toFloat() / outline.frameHeight.toFloat())
+    }
+    val mode = displayMode
+    if (mode != null && mode.width > 0 && mode.height > 0) {
+      return computeHalfExtentsForAspect(mode.width.toFloat() / mode.height.toFloat())
     }
     if (!hasPostures && config.displayWidth > 0 && config.displayHeight > 0) {
       return computeHalfExtentsForAspect(config.displayWidth.toFloat() / config.displayHeight.toFloat())
@@ -356,9 +395,10 @@ internal class Device3DWidget(
    */
   internal fun buildOutlinePath(halfExtents: Pair<Float, Float> = computeModelHalfExtents()): Path2D.Float {
     val (halfW, halfH) = halfExtents
-    if (skinOutline != null) {
+    val outline = skinOutline
+    if (outline != null) {
       val path = Path2D.Float()
-      val verts = skinOutline.normalizedVertices
+      val verts = outline.normalizedVertices
       if (verts.isNotEmpty()) {
         path.moveTo(verts[0].x * 2f * halfW, verts[0].y * 2f * halfH)
         for (i in 1 until verts.size) {
@@ -403,9 +443,10 @@ internal class Device3DWidget(
     ) {
       return cached
     }
+    val currentSkin = skin
     val texture =
-      if (skin != null) {
-        renderSkinnedFaceTexture(skin, currentScreen, isScreenOn)
+      if (currentSkin != null) {
+        renderSkinnedFaceTexture(currentSkin, currentScreen, isScreenOn)
       } else {
         renderGenericFaceTexture(halfW, halfH, currentScreen, isScreenOn)
       }
@@ -430,9 +471,10 @@ internal class Device3DWidget(
     ) {
       return cached
     }
+    val currentOuterSkin = outerSkin
     val texture =
-      if (outerSkin != null) {
-        renderSkinnedFaceTexture(outerSkin, currentScreen, isScreenOn)
+      if (currentOuterSkin != null) {
+        renderSkinnedFaceTexture(currentOuterSkin, currentScreen, isScreenOn)
       } else {
         renderGenericFaceTexture(leafHalfW, halfH, currentScreen, isScreenOn)
       }

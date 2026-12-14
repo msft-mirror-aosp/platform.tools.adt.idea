@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.streaming.emulator.dialogs
 
+import com.android.emulator.control.DisplayModeValue
 import com.android.emulator.control.EmulatorControllerGrpc
 import com.android.emulator.control.Posture.PostureValue
 import com.android.testutils.waitForCondition
@@ -438,6 +439,141 @@ class DevicePoseDialogTest {
     waitForCondition(5.seconds) {
       fakeEmulator.devicePosture == PostureValue.POSTURE_HALF_OPENED && abs(fakeEmulator.rollablePercentages[0] - 80f) < 0.1f
     }
+
+    ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
+    assertThat(dialog.isShowing).isFalse()
+  }
+
+  @Test
+  fun testResizableDeviceDisplayModeSwitching() {
+    val (fakeEmulator, emulatorController) = createAndStartEmulator { FakeEmulator.createResizableAvd(it) }
+    val dialog = DevicePoseDialog(emulatorController).show()
+    val rootPane = dialog.rootPane
+    val ui = FakeUi(rootPane)
+    // Allow DialogWrapper.pack() to recompute rootPane size when folding controls toggle visibility.
+    rootPane.preferredSize = null
+
+    val controlsPanel = ui.getComponent<JComponent> { it.name == "controlsPanel" }
+    val device3DWidget = ui.getComponent<Device3DWidget> { it.name == "device3DWidget" }
+    val xRotSlider = ui.getComponent<JSlider> { it.name == "xRotSlider" }
+    val rotateRadio = ui.getComponent<JBRadioButton> { it.name == "rotateRadioButton" }
+    val foldRadio = ui.getComponent<JBRadioButton> { it.name == "foldRadioButton" }
+    val foldSlider = ui.getComponent<JSlider> { it.name == "foldSlider" }
+    val foldField = ui.getComponent<JLabel> { it.name == "foldField" }
+    val closedButton = ui.getComponent<JButton> { it.name == "postureButton_POSTURE_CLOSED" }
+    val halfOpenButton = ui.getComponent<JButton> { it.name == "postureButton_POSTURE_HALF_OPENED" }
+    val openButton = ui.getComponent<JButton> { it.name == "postureButton_POSTURE_OPENED" }
+
+    waitForCondition(5.seconds) { xRotSlider.isEnabled && device3DWidget.screenImage != null }
+
+    // Initial Phone mode hides all folding controls and renders a non-foldable phone model.
+    assertThat(foldSlider.isShowing).isFalse()
+    assertThat(foldField.isShowing).isFalse()
+    assertThat(foldRadio.isShowing).isFalse()
+    assertThat(closedButton.isShowing).isFalse()
+    assertThat(halfOpenButton.isShowing).isFalse()
+    assertThat(openButton.isShowing).isFalse()
+    assertThat(device3DWidget.getDeviceFaces().filter { it.isFrontFace }).hasSize(1)
+    assertThat(device3DWidget.getDeviceFaces().filter { it.isOuterBackFace }).isEmpty()
+    val (phoneHalfW, phoneHalfH) = device3DWidget.computeModelHalfExtents()
+    assertThat(phoneHalfW).isLessThan(phoneHalfH)
+    assertThat(rotateRadio.parent.height).isEqualTo(controlsPanel.height)
+
+    // Switch to Foldable mode: folding controls appear and the 3D preview becomes a foldable.
+    runBlocking { emulatorController.setDisplayMode(DisplayModeValue.FOLDABLE) }
+    waitForCondition(5.seconds) { foldSlider.isShowing && foldRadio.isShowing && openButton.isShowing && openButton.isSelected }
+    ui.layoutAndDispatchEvents()
+    assertThat(foldField.isShowing).isTrue()
+    assertThat(closedButton.isShowing).isTrue()
+    assertThat(halfOpenButton.isShowing).isTrue()
+    assertThat(device3DWidget.getDeviceFaces().filter { it.isFrontFace }).hasSize(2)
+    assertThat(device3DWidget.getDeviceFaces().filter { it.isOuterBackFace }).hasSize(1)
+    assertThat(rotateRadio.parent.height).isEqualTo(controlsPanel.height)
+
+    // Interact with Fold mode and posture buttons while in Foldable mode.
+    ui.clickOn(foldRadio)
+    assertThat(foldRadio.isSelected).isTrue()
+    ui.clickOn(closedButton)
+    waitForCondition(5.seconds) {
+      fakeEmulator.devicePosture == PostureValue.POSTURE_CLOSED && abs(fakeEmulator.hingeAngles[0] - 0f) < 0.1f
+    }
+
+    // Switch to Tablet mode: folding controls hide again, operation mode reverts from Fold to Rotate,
+    // and the 3D preview becomes a landscape tablet.
+    runBlocking { emulatorController.setDisplayMode(DisplayModeValue.TABLET) }
+    waitForCondition(5.seconds) { !foldSlider.isShowing && !foldRadio.isShowing }
+    ui.layoutAndDispatchEvents()
+    assertThat(foldField.isShowing).isFalse()
+    assertThat(closedButton.isShowing).isFalse()
+    assertThat(halfOpenButton.isShowing).isFalse()
+    assertThat(openButton.isShowing).isFalse()
+    assertThat(rotateRadio.isSelected).isTrue()
+    assertThat(device3DWidget.getDeviceFaces().filter { it.isFrontFace }).hasSize(1)
+    assertThat(device3DWidget.getDeviceFaces().filter { it.isOuterBackFace }).isEmpty()
+    val (tabletHalfW, tabletHalfH) = device3DWidget.computeModelHalfExtents()
+    assertThat(tabletHalfW).isGreaterThan(tabletHalfH)
+    assertThat(rotateRadio.parent.height).isEqualTo(controlsPanel.height)
+
+    ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
+    assertThat(dialog.isShowing).isFalse()
+  }
+
+  @Test
+  fun testResizableDeviceOpenedInFoldableMode() {
+    val (_, emulatorController) = createAndStartEmulator { FakeEmulator.createResizableAvd(it) }
+    runBlocking { emulatorController.setDisplayMode(DisplayModeValue.FOLDABLE) }
+
+    val dialog = DevicePoseDialog(emulatorController).show()
+    val rootPane = dialog.rootPane
+    val ui = FakeUi(rootPane)
+    rootPane.preferredSize = null
+
+    val device3DWidget = ui.getComponent<Device3DWidget> { it.name == "device3DWidget" }
+    val foldRadio = ui.getComponent<JBRadioButton> { it.name == "foldRadioButton" }
+    val foldSlider = ui.getComponent<JSlider> { it.name == "foldSlider" }
+    val foldField = ui.getComponent<JLabel> { it.name == "foldField" }
+    val closedButton = ui.getComponent<JButton> { it.name == "postureButton_POSTURE_CLOSED" }
+    val halfOpenButton = ui.getComponent<JButton> { it.name == "postureButton_POSTURE_HALF_OPENED" }
+    val openButton = ui.getComponent<JButton> { it.name == "postureButton_POSTURE_OPENED" }
+
+    waitForCondition(5.seconds) { foldSlider.isShowing && foldSlider.isEnabled && openButton.isShowing && openButton.isSelected }
+    ui.layoutAndDispatchEvents()
+    assertThat(foldField.isShowing).isTrue()
+    assertThat(foldRadio.isShowing).isTrue()
+    assertThat(closedButton.isShowing).isTrue()
+    assertThat(halfOpenButton.isShowing).isTrue()
+    assertThat(device3DWidget.getDeviceFaces().filter { it.isFrontFace }).hasSize(2)
+    assertThat(device3DWidget.getDeviceFaces().filter { it.isOuterBackFace }).hasSize(1)
+
+    ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
+    assertThat(dialog.isShowing).isFalse()
+  }
+
+  @Test
+  fun testResizableDeviceGetDisplayModeFailedPrecondition() {
+    val (fakeEmulator, emulatorController) = createAndStartEmulator { FakeEmulator.createResizableAvd(it) }
+    fakeEmulator.failGrpcCall(
+      EmulatorControllerGrpc.getGetDisplayModeMethod(),
+      Status.FAILED_PRECONDITION.withDescription("AVD is not resizable"),
+    )
+
+    val dialog = DevicePoseDialog(emulatorController).show()
+    val rootPane = dialog.rootPane
+    val ui = FakeUi(rootPane)
+    rootPane.preferredSize = null
+
+    val device3DWidget = ui.getComponent<Device3DWidget> { it.name == "device3DWidget" }
+    val xRotSlider = ui.getComponent<JSlider> { it.name == "xRotSlider" }
+    val foldRadio = ui.getComponent<JBRadioButton> { it.name == "foldRadioButton" }
+    val foldSlider = ui.getComponent<JSlider> { it.name == "foldSlider" }
+    val openButton = ui.getComponent<JButton> { it.name == "postureButton_POSTURE_OPENED" }
+
+    waitForCondition(5.seconds) { xRotSlider.isEnabled && foldSlider.isShowing && foldSlider.isEnabled && openButton.isSelected }
+    ui.layoutAndDispatchEvents()
+    assertThat(hasValidationError(ui, "AVD is not resizable")).isFalse()
+    assertThat(foldRadio.isShowing).isTrue()
+    assertThat(device3DWidget.getDeviceFaces().filter { it.isFrontFace }).hasSize(2)
+    assertThat(device3DWidget.getDeviceFaces().filter { it.isOuterBackFace }).hasSize(1)
 
     ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
     assertThat(dialog.isShowing).isFalse()

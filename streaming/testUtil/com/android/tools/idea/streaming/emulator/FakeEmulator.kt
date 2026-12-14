@@ -1273,6 +1273,18 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       }
     }
 
+    override fun getDisplayMode(request: Empty, responseObserver: StreamObserver<DisplayModeMessage>) {
+      executor.execute {
+        val currentMode = displayMode
+        if (currentMode != null) {
+          val response = DisplayModeMessage.newBuilder().setValue(currentMode.displayModeId).build()
+          sendResponse(responseObserver, response)
+        } else {
+          responseObserver.onError(Status.FAILED_PRECONDITION.withDescription("AVD is not resizable").asRuntimeException())
+        }
+      }
+    }
+
     override fun setDisplayMode(request: DisplayModeMessage, responseObserver: StreamObserver<Empty>) {
       executor.execute {
         val changed = displayMode?.displayModeId != request.value

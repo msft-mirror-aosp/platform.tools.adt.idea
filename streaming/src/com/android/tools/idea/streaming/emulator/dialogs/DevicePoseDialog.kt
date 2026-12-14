@@ -26,11 +26,14 @@ import com.android.emulator.control.PhysicalModelValue.PhysicalType
 import com.android.emulator.control.SensorValue.SensorType
 import com.android.ide.common.util.Cancelable
 import com.android.tools.adtui.ImageUtils
+import com.android.tools.idea.io.grpc.Status
+import com.android.tools.idea.io.grpc.StatusRuntimeException
 import com.android.tools.idea.streaming.StagingIcons
 import com.android.tools.idea.streaming.StreamingBundle.message
 import com.android.tools.idea.streaming.core.EdtAnyModality
 import com.android.tools.idea.streaming.core.cleanNegativeZero
 import com.android.tools.idea.streaming.emulator.EmptyStreamObserver
+import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.DisplayMode
 import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.PostureDescriptor
 import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.PostureDescriptor.ValueType
 import com.android.tools.idea.streaming.emulator.EmulatorController
@@ -42,8 +45,10 @@ import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.util.text.HtmlChunk
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBRadioButton
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.AlignY
+import com.intellij.ui.dsl.builder.Cell
 import com.intellij.ui.dsl.builder.DslComponentProperty
 import com.intellij.ui.dsl.builder.RightGap
 import com.intellij.ui.dsl.builder.Row
@@ -66,6 +71,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -86,11 +92,18 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
     REVERSE_LANDSCAPE,
   }
 
+  private class ScreenshotUpdate(val image: BufferedImage, val displayMode: DisplayMode?)
+
+  private val displayModes = emulator.emulatorConfig.displayModes
   private val postures = emulator.emulatorConfig.postures
-  private val hasPostures = postures.isNotEmpty()
+  private val supportsPostures = postures.isNotEmpty()
   private val isRollable = postures.firstOrNull()?.valueType == ValueType.ROLL_PERCENTAGE
   private val minFoldValue = postures.minOfOrNull { it.minValue }?.toFloat() ?: 0f
   private val maxFoldValue = postures.maxOfOrNull { it.maxValue }?.toFloat() ?: 180f
+
+  private var currentDisplayMode: DisplayMode? = displayModes.firstOrNull()
+  private val hasPostures: Boolean
+    get() = supportsPostures && currentDisplayMode?.hasPostures != false
 
   private var operationMode: OperationMode = OperationMode.ROTATE
 
@@ -113,11 +126,14 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
   private var screenImage: BufferedImage? = null
 
   private var poseInitialized: Boolean = false
+  private var resizableEnabled: Boolean = displayModes.isNotEmpty()
+  private var displayModeReceivedFromScreenshot: Boolean = false
   private var rotationModified: Boolean = false
   private var positionModified: Boolean = false
   private var foldModified: Boolean = false
   private var foldVersion: Long = 0
   private var appliedFoldVersion: Long = 0
+  private var foldStateJob: Job? = null
 
   private val rotationChannel = Channel<Vec3>(Channel.CONFLATED)
   private val positionChannel = Channel<Vec3>(Channel.CONFLATED)
@@ -128,7 +144,13 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
   @Volatile private var screenshotReceiver: ScreenshotReceiver? = null
 
   private lateinit var controlsPanel: DialogPanel
+  private var dialogPanel: DialogPanel? = null
+  private var rightPanel: DialogPanel? = null
   private var device3DWidget: Device3DWidget? = null
+  private var foldSliderRow: Row? = null
+  private var foldRadioCell: Cell<JBRadioButton>? = null
+  private var postureButtonCells: List<Cell<SquareButton>> = emptyList()
+  private var foldingControlsVisible: Boolean = false
 
   init {
     requestScreenshotFeed()
@@ -137,15 +159,41 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
       try {
         val rotProto = emulator.callWithRetry { getPhysicalModel(PhysicalType.ROTATION) }
         val posProto = emulator.callWithRetry { getPhysicalModel(PhysicalType.POSITION) }
+        var initialResizableEnabled = displayModes.isNotEmpty()
+        val displayModeProto =
+          if (initialResizableEnabled) {
+            try {
+              emulator.callWithRetry { getDisplayMode() }
+            } catch (e: StatusRuntimeException) {
+              when (e.status.code) {
+                Status.Code.UNIMPLEMENTED -> null
+                Status.Code.FAILED_PRECONDITION -> {
+                  initialResizableEnabled = false
+                  null
+                }
+                else -> throw e
+              }
+            }
+          } else {
+            null
+          }
+        val initialDisplayMode =
+          if (initialResizableEnabled) {
+            displayModeProto?.let { proto -> displayModes.find { it.displayModeId == proto.value } }
+          } else {
+            null
+          }
+        val initialHasPostures =
+          supportsPostures && (!initialResizableEnabled || (initialDisplayMode ?: currentDisplayMode)?.hasPostures != false)
         val foldProto =
-          if (hasPostures) {
+          if (initialHasPostures) {
             emulator.callWithRetry { getPhysicalModel(if (isRollable) PhysicalType.ROLLABLE0 else PhysicalType.HINGE_ANGLE0) }
           } else {
             null
           }
-        val postureProto = if (hasPostures) emulator.callWithRetry { getPhysicalModel(PhysicalType.POSTURE) } else null
+        val postureProto = if (initialHasPostures) emulator.callWithRetry { getPhysicalModel(PhysicalType.POSTURE) } else null
         withContext(Dispatchers.EdtAnyModality) {
-          applyInitialState(rotProto, posProto, foldProto, postureProto)
+          applyInitialState(rotProto, posProto, initialResizableEnabled, initialDisplayMode, foldProto, postureProto)
         }
         sensorRefreshChannel.trySend(Unit)
       } catch (e: Exception) {
@@ -163,6 +211,7 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
     onDispose {
       cancelScreenshotFeed()
       initialStateJob.cancel()
+      foldStateJob?.cancel()
       sensorRefreshJob.cancel()
       sensorRefreshChannel.close()
       rotationChannel.close()
@@ -219,7 +268,7 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
             withContext(Dispatchers.EdtAnyModality) {
               if (version == foldVersion) {
                 appliedFoldVersion = version
-                if (posture != null) {
+                if (hasPostures && posture != null) {
                   applyEmulatorPosture(posture)
                 }
               }
@@ -228,18 +277,20 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
         } catch (e: Exception) {
           e.throwIfCancellation()
           withContext(Dispatchers.EdtAnyModality) {
-            showError(e)
+            if (hasPostures) {
+              showError(e)
+            }
           }
         }
       }
     }
 
-    if (hasPostures) {
+    if (supportsPostures) {
       val postureJob = coroutineScope.launch {
         NotificationTracker.forEmulator(emulator).currentPosture.collect { posture ->
           if (posture != null) {
             withContext(Dispatchers.EdtAnyModality) {
-              if (poseInitialized && appliedFoldVersion == foldVersion) {
+              if (poseInitialized && hasPostures && appliedFoldVersion == foldVersion) {
                 applyEmulatorPosture(posture)
               }
             }
@@ -261,6 +312,8 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
   private fun applyInitialState(
     rotProto: PhysicalModelValue,
     posProto: PhysicalModelValue,
+    initialResizableEnabled: Boolean,
+    initialDisplayMode: DisplayMode?,
     foldProto: PhysicalModelValue?,
     postureProto: PhysicalModelValue?,
   ) {
@@ -280,20 +333,83 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
           posProto.value.getData(2).coerceIn(MIN_POSITION_METERS, MAX_POSITION_METERS),
         )
     }
-    if (hasPostures && !foldModified) {
-      val matchedPosture = postureFromProto(postureProto) ?: NotificationTracker.forEmulator(emulator).currentPosture.value
-      if (foldProto != null && foldProto.value.dataCount >= 1) {
-        foldValue = foldProto.value.getData(0).coerceIn(minFoldValue, maxFoldValue)
-      } else if (matchedPosture != null) {
-        foldValue = defaultPostureValue(matchedPosture).toFloat().coerceIn(minFoldValue, maxFoldValue)
+    resizableEnabled = initialResizableEnabled
+    if (!resizableEnabled) {
+      currentDisplayMode = null
+    } else if (initialDisplayMode != null && !displayModeReceivedFromScreenshot) {
+      currentDisplayMode = initialDisplayMode
+      if (!hasPostures && operationMode == OperationMode.FOLD) {
+        operationMode = OperationMode.ROTATE
       }
-      val resolvedPosture = matchedPosture ?: postures.find { foldValue >= it.minValue && foldValue <= it.maxValue }
-      if (resolvedPosture != null) {
-        currentPosture = resolvedPosture
+    }
+    if (hasPostures && !foldModified) {
+      if (foldProto != null || postureProto != null) {
+        applyFoldState(foldProto, postureProto)
+      } else {
+        refreshFoldState()
       }
     }
     poseInitialized = true
+    updateFoldingControlsVisibility()
     updateUi()
+  }
+
+  private fun applyFoldState(foldProto: PhysicalModelValue?, postureProto: PhysicalModelValue?) {
+    val matchedPosture = postureFromProto(postureProto) ?: NotificationTracker.forEmulator(emulator).currentPosture.value
+    if (foldProto != null && foldProto.value.dataCount >= 1) {
+      foldValue = foldProto.value.getData(0).coerceIn(minFoldValue, maxFoldValue)
+    } else if (matchedPosture != null) {
+      foldValue = defaultPostureValue(matchedPosture).toFloat().coerceIn(minFoldValue, maxFoldValue)
+    }
+    val resolvedPosture = matchedPosture ?: postures.find { foldValue >= it.minValue && foldValue <= it.maxValue }
+    if (resolvedPosture != null) {
+      currentPosture = resolvedPosture
+    }
+  }
+
+  private fun applyDisplayMode(displayMode: DisplayMode) {
+    if (currentDisplayMode == displayMode) {
+      return
+    }
+    val prevHasPostures = hasPostures
+    currentDisplayMode = displayMode
+    val nowHasPostures = hasPostures
+    if (!nowHasPostures) {
+      foldStateJob?.cancel()
+      foldStateJob = null
+      foldModified = false
+      if (operationMode == OperationMode.FOLD) {
+        operationMode = OperationMode.ROTATE
+      }
+    } else if (!prevHasPostures && poseInitialized) {
+      foldModified = false
+      refreshFoldState()
+    }
+    updateFoldingControlsVisibility()
+    updateUi()
+  }
+
+  private fun refreshFoldState() {
+    foldStateJob?.cancel()
+    foldStateJob = coroutineScope.launch {
+      try {
+        val foldProto = emulator.callWithRetry { getPhysicalModel(if (isRollable) PhysicalType.ROLLABLE0 else PhysicalType.HINGE_ANGLE0) }
+        val postureProto = emulator.callWithRetry { getPhysicalModel(PhysicalType.POSTURE) }
+        withContext(Dispatchers.EdtAnyModality) {
+          if (hasPostures && !foldModified) {
+            applyFoldState(foldProto, postureProto)
+            updateUi()
+          }
+        }
+      } catch (e: Exception) {
+        e.throwIfCancellation()
+        withContext(Dispatchers.EdtAnyModality) {
+          if (hasPostures) {
+            showError(e)
+          }
+        }
+      }
+    }
   }
 
   private fun postureFromProto(postureProto: PhysicalModelValue?): PostureDescriptor? {
@@ -377,7 +493,7 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
 
   private inner class ScreenshotReceiver : EmptyStreamObserver<Image>() {
 
-    private val pendingScreenshot = AtomicReference<BufferedImage?>()
+    private val pendingScreenshot = AtomicReference<ScreenshotUpdate?>()
 
     override fun onNext(message: Image) {
       if (screenshotReceiver != this) {
@@ -394,13 +510,23 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
       val pixels = (image.raster.dataBuffer as DataBufferInt).data
       ImageConverter.unpackRgb888(message.image, pixels)
       val unrotated = ImageUtils.rotateByQuadrants(image, -imageFormat.rotation.rotationValue)
+      val displayMode =
+        if (displayModes.isNotEmpty()) {
+          displayModes.find { it.displayModeId == imageFormat.displayMode }
+        } else {
+          null
+        }
 
-      if (pendingScreenshot.getAndSet(unrotated) == null) {
+      if (pendingScreenshot.getAndSet(ScreenshotUpdate(unrotated, displayMode)) == null) {
         coroutineScope.launch(Dispatchers.EdtAnyModality) {
           val latest = pendingScreenshot.getAndSet(null)
           if (screenshotReceiver == this@ScreenshotReceiver && latest != null) {
-            screenImage = latest
-            device3DWidget?.screenImage = latest
+            screenImage = latest.image
+            device3DWidget?.screenImage = latest.image
+            if (resizableEnabled && latest.displayMode != null) {
+              displayModeReceivedFromScreenshot = true
+              applyDisplayMode(latest.displayMode)
+            }
           }
         }
       }
@@ -434,6 +560,10 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
 
   /** Creates contents of the dialog. */
   override fun createPanel(): DialogPanel {
+    foldingControlsVisible = hasPostures
+    foldSliderRow = null
+    foldRadioCell = null
+    postureButtonCells = emptyList()
     controlsPanel =
       panel {
         // Rotate sliders
@@ -468,18 +598,20 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
           formatter = ::formatDegrees,
         )
 
-        if (hasPostures) {
+        if (supportsPostures) {
           // Fold / Rollable controls
-          createSliderRow(
-            labelText = if (isRollable) message("device.pose.dialog.label.roll") else message("device.pose.dialog.label.hinge"),
-            sliderName = "foldSlider",
-            fieldName = "foldField",
-            minVal = minFoldValue,
-            maxVal = maxFoldValue,
-            getter = { foldValue },
-            setter = { setFoldValueFromUi(it) },
-            formatter = if (isRollable) ::formatPercentage else ::formatDegrees,
-          )
+          foldSliderRow =
+            createSliderRow(
+                labelText = if (isRollable) message("device.pose.dialog.label.roll") else message("device.pose.dialog.label.hinge"),
+                sliderName = "foldSlider",
+                fieldName = "foldField",
+                minVal = minFoldValue,
+                maxVal = maxFoldValue,
+                getter = { foldValue },
+                setter = { setFoldValueFromUi(it) },
+                formatter = if (isRollable) ::formatPercentage else ::formatDegrees,
+              )
+              .visible(hasPostures)
         }
 
         // Move sliders
@@ -542,9 +674,7 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
             tooltip = message("device.pose.dialog.button.reverse.landscape"),
             orientation = DeviceOrientation.REVERSE_LANDSCAPE,
           )
-          for (posture in postures) {
-            createPostureButton(posture)
-          }
+          postureButtonCells = postures.map { createPostureButton(it) }
         }
 
         group(message("device.pose.dialog.group.sensor.values"), indent = false) {
@@ -564,6 +694,7 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
         )
         .apply {
           isEnabled = poseInitialized
+          displayMode = this@DevicePoseDialog.currentDisplayMode
           operationMode = this@DevicePoseDialog.operationMode
           rotationDegrees = this@DevicePoseDialog.rotationDegrees
           positionMeters = this@DevicePoseDialog.positionMeters
@@ -572,7 +703,7 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
           screenImage = this@DevicePoseDialog.screenImage
         }
     device3DWidget = widget
-    val rightPanel = panel {
+    val right = panel {
       row {
         cell(widget).align(AlignX.CENTER).align(AlignY.TOP)
       }
@@ -592,20 +723,21 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
                       isSelected = operationMode == OperationMode.ROTATE
                     }
                   }
-                  if (hasPostures) {
+                  if (supportsPostures) {
                     val foldLabel = if (isRollable) message("device.pose.dialog.mode.roll") else message("device.pose.dialog.mode.fold")
-                    radioButton(foldLabel).applyToComponent {
-                      name = "foldRadioButton"
-                      isSelected = operationMode == OperationMode.FOLD
-                      addActionListener {
-                        if (!isUpdatingUi && isSelected) {
-                          setMode(OperationMode.FOLD)
+                    foldRadioCell =
+                      radioButton(foldLabel).visible(hasPostures).applyToComponent {
+                        name = "foldRadioButton"
+                        isSelected = operationMode == OperationMode.FOLD
+                        addActionListener {
+                          if (!isUpdatingUi && isSelected) {
+                            setMode(OperationMode.FOLD)
+                          }
+                        }
+                        registerUiUpdater {
+                          isSelected = operationMode == OperationMode.FOLD
                         }
                       }
-                      registerUiUpdater {
-                        isSelected = operationMode == OperationMode.FOLD
-                      }
-                    }
                   }
                   radioButton(message("device.pose.dialog.mode.move")).applyToComponent {
                     name = "moveRadioButton"
@@ -626,18 +758,18 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
           .align(AlignX.CENTER)
       }
     }
-      .also {
-        widget.preferredWidth = (controlsPanel.preferredSize.height - it.preferredSize.height).coerceAtLeast(JBUIScale.scale(100))
-      }
+    rightPanel = right
+    updatePanelSizes()
 
     return panel {
       row {
         cell(controlsPanel).align(AlignY.TOP).align(AlignX.FILL).resizableColumn()
-        cell(rightPanel).align(AlignY.TOP)
+        cell(right).align(AlignY.TOP)
       }
 
       registerUiUpdater {
         widget.isEnabled = poseInitialized
+        widget.displayMode = currentDisplayMode
         widget.operationMode = operationMode
         widget.rotationDegrees = rotationDegrees
         widget.positionMeters = positionMeters
@@ -645,8 +777,33 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
         widget.currentPosture = currentPosture?.posture
         widget.screenImage = screenImage
       }
-      controlsPanel.minimumSize = controlsPanel.preferredSize
     }
+      .also { dialogPanel = it }
+  }
+
+  private fun updatePanelSizes() {
+    val widget = device3DWidget ?: return
+    val right = rightPanel ?: return
+    widget.preferredWidth = 0
+    widget.preferredWidth = (controlsPanel.preferredSize.height - right.preferredSize.height).coerceAtLeast(JBUIScale.scale(100))
+    controlsPanel.minimumSize = controlsPanel.preferredSize
+  }
+
+  private fun updateFoldingControlsVisibility() {
+    val visible = hasPostures
+    if (foldingControlsVisible == visible || dialogPanel == null) {
+      return
+    }
+    foldingControlsVisible = visible
+    foldSliderRow?.visible(visible)
+    foldRadioCell?.visible(visible)
+    for (cell in postureButtonCells) {
+      cell.visible(visible)
+    }
+    updatePanelSizes()
+    dialogPanel?.revalidate()
+    dialogPanel?.repaint()
+    dialogWrapper?.pack()
   }
 
   private fun Row.createOrientationButton(
@@ -668,9 +825,10 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
       }
   }
 
-  private fun Row.createPostureButton(posture: PostureDescriptor) {
-    cell(SquareButton(posture.icon, posture.displayName) { if (poseInitialized) setPostureFromUi(posture) })
+  private fun Row.createPostureButton(posture: PostureDescriptor): Cell<SquareButton> {
+    return cell(SquareButton(posture.icon, posture.displayName) { if (poseInitialized) setPostureFromUi(posture) })
       .accessibleName(posture.displayName)
+      .visible(hasPostures)
       .applyToComponent {
         name = "postureButton_${posture.posture.name}"
         isEnabled = poseInitialized
@@ -808,6 +966,9 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
   }
 
   private fun setPostureFromUi(posture: PostureDescriptor) {
+    if (!hasPostures) {
+      return
+    }
     clearError()
     val defaultVal = defaultPostureValue(posture).toFloat().coerceIn(minFoldValue, maxFoldValue)
     currentPosture = posture
@@ -819,6 +980,9 @@ internal class DevicePoseDialog(emulator: EmulatorController) :
   }
 
   private fun setFoldValueFromUi(value: Float) {
+    if (!hasPostures) {
+      return
+    }
     val clamped = value.coerceIn(minFoldValue, maxFoldValue)
     if (foldValue != clamped) {
       clearError()

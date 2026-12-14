@@ -493,6 +493,24 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
     awaitClose { cancelable.cancel() }
   }
 
+  /** Returns the current display mode of a resizable AVD. */
+  fun getDisplayMode(streamObserver: StreamObserver<DisplayMode>) {
+    if (EMBEDDED_EMULATOR_TRACE_GRPC_CALLS.get()) {
+      log.info("getDisplayMode()")
+    }
+    emulatorControllerStub.getDisplayMode(
+      EMPTY_PROTO,
+      DelegatingStreamObserver(streamObserver, EmulatorControllerGrpc.getGetDisplayModeMethod()),
+    )
+  }
+
+  /** Returns the current display mode of a resizable AVD. */
+  suspend fun getDisplayMode(): DisplayMode {
+    val observer = SuspendingStreamObserver<DisplayMode>()
+    getDisplayMode(observer)
+    return observer.getResult()
+  }
+
   /** Sets the size of the primary display of a resizable AVD. */
   fun setDisplayMode(displayModeValue: DisplayModeValue, streamObserver: StreamObserver<Empty>) {
     val displayMode = DisplayMode.newBuilder().setValue(displayModeValue).build()
