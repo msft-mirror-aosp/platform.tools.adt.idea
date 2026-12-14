@@ -182,6 +182,32 @@ class ScreenSharingAgentTest {
   }
 
   @Test
+  fun keyEvents_unicodeCharacters() {
+    // Characters that cannot be produced by pressing keys of the virtual keyboard are entered using Unicode composition that consists of
+    // Ctrl+Shift+Alt+U followed by hexadecimal digits of the character code and Enter.
+    val unicodeCases =
+      mapOf(
+        '\u00E9' to listOf(AKEYCODE_E, AKEYCODE_9), // Latin small letter e with acute
+        '\u0416' to listOf(AKEYCODE_4, AKEYCODE_1, AKEYCODE_6), // Cyrillic capital letter zhe
+        '\u4E2D' to listOf(AKEYCODE_4, AKEYCODE_E, AKEYCODE_2, AKEYCODE_D), // CJK ideograph "middle"
+      )
+
+    runEventLogger {
+      fakeUi.keyboard.setFocus(deviceView)
+      for ((char, hexDigitKeyCodes) in unicodeCases) {
+        fakeUi.keyboard.type(char.code)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        val expectedLogs =
+          AKEYCODE_U.downUp(AKEYCODE_CTRL_LEFT, AKEYCODE_SHIFT_LEFT, AKEYCODE_ALT_LEFT) +
+            hexDigitKeyCodes.flatMap { it.downUp() } +
+            AKEYCODE_ENTER.downUp()
+        waitForLogs(expectedLogs, INPUT_TIMEOUT)
+      }
+    }
+  }
+
+  @Test
   fun keyEvents_shortcuts() {
     val shortcutCases =
       mapOf(
