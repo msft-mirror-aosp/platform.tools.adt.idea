@@ -33,6 +33,7 @@ import java.nio.file.Files;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -74,19 +75,24 @@ public class AndroidStudio extends Ide {
   public void close() throws Exception {
     Set<ProcessHandle> descendants = new LinkedHashSet<>();
     if (process != null) {
-      process.descendants().forEach(descendants::add);
+      collectDescendants(process, descendants);
     }
     try {
       createVideos();
       quitAndWaitForShutdown();
     } finally {
       if (process != null) {
-        process.descendants().forEach(descendants::add);
+        List<ProcessHandle> previous = new ArrayList<>(descendants);
+        collectDescendants(process, descendants);
+        for (ProcessHandle existing : previous) {
+          collectDescendants(existing, descendants);
+        }
+        Set<Long> ancestors = currentProcessAncestors();
         // Kill all the descendants before waiting for any of them, so that a slow one does not delay killing the others.
         List<ProcessHandle> killed = new ArrayList<>();
         descendants.forEach(d -> {
           String cmd = d.info().command().orElse("").toLowerCase();
-          if (!cmd.contains("restarter") && !cmd.contains("studio")) {
+          if (!ancestors.contains(d.pid()) && !cmd.contains("restarter") && !cmd.contains("studio")) {
             d.destroyForcibly();
             killed.add(d);
           }
@@ -96,6 +102,32 @@ public class AndroidStudio extends Ide {
         waitForProcess();
       }
     }
+  }
+
+  /**
+   * Recursively adds live descendants of a still-alive {@code root} via {@link ProcessHandle#children()}.
+   * Avoids {@link ProcessHandle#descendants()}, whose OpenJDK implementation falls back to {@code ppStart = 0} once
+   * {@code root} exits and can match unrelated older Windows processes whose dead parent PID was reused by {@code root}.
+   */
+  static void collectDescendants(ProcessHandle root, Set<ProcessHandle> out) {
+    if (!root.isAlive()) {
+      return;
+    }
+    for (ProcessHandle child : root.children().toList()) {
+      if (child.isAlive() && out.add(child)) {
+        collectDescendants(child, out);
+      }
+    }
+  }
+
+  private static Set<Long> currentProcessAncestors() {
+    Set<Long> pids = new HashSet<>();
+    for (ProcessHandle handle = ProcessHandle.current(); handle != null; handle = handle.parent().orElse(null)) {
+      if (!pids.add(handle.pid())) {
+        break;
+      }
+    }
+    return pids;
   }
 
   /** Waits for the given processes, which have already been killed, to exit. The timeout applies to all of them together. */
