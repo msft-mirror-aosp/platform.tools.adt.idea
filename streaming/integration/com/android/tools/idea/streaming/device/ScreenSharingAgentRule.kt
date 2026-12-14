@@ -83,7 +83,8 @@ class ScreenSharingAgentRule : TestRule {
   val project: Project
     get() = projectRule.project
 
-  private var framesReceived = 0
+  private var distinctFramesRendered = 0
+  private var lastRenderedFrameNumber = 0u
   private var flagDisposable: Disposable? = null
 
   private val emptyDeviceConfiguration =
@@ -126,12 +127,23 @@ class ScreenSharingAgentRule : TestRule {
     return ruleChain.apply(statement, description)
   }
 
-  /** Waits until [numFrames] more video frames are received by the [deviceView]. */
-  fun waitFrames(numFrames: Int) {
-    val framesToWaitFor = framesReceived + numFrames
+  /** Waits until the [deviceView] renders its first video frame. Returns immediately if a video frame has already been rendered. */
+  fun waitForFirstFrame() {
     waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
       fakeUi.render()
-      framesReceived >= framesToWaitFor
+      deviceView.frameNumber != 0u
+    }
+  }
+
+  /**
+   * Waits until [numFrames] more distinct video frames are rendered by the [deviceView]. Keep in mind that the device sends new video
+   * frames only when the contents of its display change, and a few more times shortly after that.
+   */
+  fun waitFrames(numFrames: Int) {
+    val framesToWaitFor = distinctFramesRendered + numFrames
+    waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+      fakeUi.render()
+      distinctFramesRendered >= framesToWaitFor
     }
   }
 
@@ -209,7 +221,13 @@ class ScreenSharingAgentRule : TestRule {
 
     waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { deviceView.isConnected }
 
-    deviceView.addFrameListener { _, _, _, _ -> framesReceived++ }
+    // The frame listener is called every time the view is painted, even when the video frame hasn't changed.
+    deviceView.addFrameListener { frameNumber, _, _, _ ->
+      if (frameNumber != lastRenderedFrameNumber) {
+        lastRenderedFrameNumber = frameNumber
+        distinctFramesRendered++
+      }
+    }
 
     // Install the event logger app
     val eventLoggerApk = getBinPath("tools/adt/idea/streaming/integration/event-logger/event-logger.apk")

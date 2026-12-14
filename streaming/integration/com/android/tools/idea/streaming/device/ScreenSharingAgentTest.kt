@@ -60,7 +60,19 @@ import org.junit.runners.Suite.SuiteClasses
 class ScreenSharingAgentTest {
   @Test
   fun framesReceived() {
-    waitFrames(30)
+    waitForFirstFrame()
+
+    runEventLogger {
+      waitUntilAppRespondsToTouch()
+
+      // The device sends new video frames only when the contents of its display change. The app draws a crosshair at the location of
+      // every touch, so every click changes the display contents and has to produce at least one new video frame.
+      for (i in 0 until 30) {
+        fakeUi.mouse.click(60 + i * 3, 160 + i * 3)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitFrames(1)
+      }
+    }
   }
 
   @Test
@@ -267,7 +279,7 @@ class ScreenSharingAgentTest {
   @Test
   fun touchEvents_basic() {
     // Wait for at least one frame to be sure that the device's display rectangle is set.
-    waitFrames(1)
+    waitForFirstFrame()
     assertThat(deviceView.projectionRectangle).isNotNull()
 
     runEventLogger {
@@ -288,7 +300,7 @@ class ScreenSharingAgentTest {
   @Test
   fun touchEvents_drag() {
     // Wait for at least one frame to be sure that the device's display rectangle is set.
-    waitFrames(1)
+    waitForFirstFrame()
     assertThat(deviceView.projectionRectangle).isNotNull()
 
     runEventLogger {
@@ -325,7 +337,7 @@ class ScreenSharingAgentTest {
 
   @Test
   fun touchEvents_multitouch() {
-    waitFrames(1)
+    waitForFirstFrame()
     assertThat(deviceView.projectionRectangle).isNotNull()
 
     val p1 = Point(60, 160)
@@ -381,7 +393,7 @@ class ScreenSharingAgentTest {
   @Test
   fun scrollEvents_vertical() {
     // Wait for at least one frame to be sure that the device's display rectangle is set.
-    waitFrames(1)
+    waitForFirstFrame()
     assertThat(deviceView.projectionRectangle).isNotNull()
 
     runEventLogger {
@@ -409,7 +421,7 @@ class ScreenSharingAgentTest {
   @Test
   fun scrollEvents_horizontal() {
     // Wait for at least one frame to be sure that the device's display rectangle is set.
-    waitFrames(1)
+    waitForFirstFrame()
     assertThat(deviceView.projectionRectangle).isNotNull()
 
     runEventLogger {
@@ -540,6 +552,10 @@ class ScreenSharingAgentTest {
         val mirroredY = (deviceView.deviceDisplaySize.height - 1 - devicePoint.y).toDouble()
         return Pattern.quote("($mirroredX,$mirroredY)")
       }
+
+    private fun waitForFirstFrame() {
+      agentRule.waitForFirstFrame()
+    }
 
     private fun waitFrames(numFrames: Int) {
       agentRule.waitFrames(numFrames)

@@ -295,8 +295,11 @@ void DisplayStreamer::Run() {
           virtual_display = DisplayManager::CreateVirtualDisplay(
               jni, display_name.c_str(), video_size.width, video_size.height, display_id_, new_surface);
         } else {
-          virtual_display.Resize(video_size.width, video_size.height, display_info_.logical_density_dpi);
+          // Set the new surface before resizing the display. The resize triggers recalculation of the mirroring transformation by
+          // the window manager. If the virtual display is still attached to the surface of the deleted codec at that time,
+          // the window manager sees a zero-size surface and scales the mirrored content down to nothing.
           virtual_display.SetSurface(new_surface);
+          virtual_display.Resize(video_size.width, video_size.height, display_info_.logical_density_dpi);
         }
       } else {
         if (display_token.IsNull()) {
