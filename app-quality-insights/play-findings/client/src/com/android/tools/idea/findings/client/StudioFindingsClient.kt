@@ -206,7 +206,7 @@ private fun ProtoFindingData.toFindingDetails(): FindingDetails =
               event.stepsList.mapIndexedNotNull { stepIndex, step ->
                 val isIssueStep = stepIndex > 0 && stepIndex == lastStepIndex
                 step.capture.toVisualEvidence(
-                  label = if (stepIndex == 0) "Initial screen" else formatContinuityStepLabel(stepIndex, step, isIssueStep),
+                  label = formatContinuityStepLabel(stepIndex, step, isIssueStep),
                   highlighted = isIssueStep,
                 )
               }
@@ -273,17 +273,21 @@ private fun ProtoLargeScreensScreenCapture.toVisualEvidence(label: String? = nul
       )
     }
 
-private fun formatContinuityStepLabel(stepNumber: Int, step: ProtoContinuityStep, isIssueStep: Boolean): String {
-  val changeText =
-    when (step.configChange) {
-      ProtoContinuityStep.ConfigChange.FOLD -> "Fold"
-      ProtoContinuityStep.ConfigChange.UNFOLD -> "Unfold"
-      ProtoContinuityStep.ConfigChange.ROTATE -> "Rotate"
-      ProtoContinuityStep.ConfigChange.RESIZE -> "Resize"
-      ProtoContinuityStep.ConfigChange.CONFIG_CHANGE_UNSPECIFIED,
-      ProtoContinuityStep.ConfigChange.UNRECOGNIZED -> null
+private fun formatContinuityStepLabel(stepIndex: Int, step: ProtoContinuityStep, isIssueStep: Boolean): String {
+  val description =
+    if (stepIndex == 0) {
+      "Initial screen"
+    } else {
+      when (step.configChange) {
+        ProtoContinuityStep.ConfigChange.FOLD -> "After folding"
+        ProtoContinuityStep.ConfigChange.UNFOLD -> "After unfolding"
+        ProtoContinuityStep.ConfigChange.ROTATE -> "After rotating"
+        ProtoContinuityStep.ConfigChange.RESIZE -> "After resizing"
+        ProtoContinuityStep.ConfigChange.CONFIG_CHANGE_UNSPECIFIED,
+        ProtoContinuityStep.ConfigChange.UNRECOGNIZED -> "After configuration change"
+      }
     }
-  val base = if (changeText != null) "Step $stepNumber: $changeText" else "Step $stepNumber"
+  val base = "${stepIndex + 1}. $description"
   return if (isIssueStep) "$base (Issue detected)" else base
 }
 

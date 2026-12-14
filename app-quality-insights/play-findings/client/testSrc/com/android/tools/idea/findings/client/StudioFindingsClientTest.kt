@@ -570,10 +570,10 @@ class StudioFindingsClientTest {
             listOf(
               VisualEvidence(
                 url = "https://example.com/folded.png",
-                label = "Initial screen",
+                label = "1. Initial screen",
                 uiHierarchyUrl = "https://example.com/folded.xml",
               ),
-              VisualEvidence(url = "https://example.com/unfolded.png", label = "Step 1: Unfold (Issue detected)", highlighted = true),
+              VisualEvidence(url = "https://example.com/unfolded.png", label = "2. After unfolding (Issue detected)", highlighted = true),
             ),
         )
       )
@@ -634,11 +634,11 @@ class StudioFindingsClientTest {
 
     assertThat(finding.details.occurrences.single().visualEvidences)
       .containsExactly(
-        VisualEvidence(url = "https://example.com/0", label = "Initial screen"),
-        VisualEvidence(url = "https://example.com/1", label = "Step 1: Fold"),
-        VisualEvidence(url = "https://example.com/2", label = "Step 2: Rotate"),
-        VisualEvidence(url = "https://example.com/3", label = "Step 3: Resize"),
-        VisualEvidence(url = "https://example.com/4", label = "Step 4 (Issue detected)", highlighted = true),
+        VisualEvidence(url = "https://example.com/0", label = "1. Initial screen"),
+        VisualEvidence(url = "https://example.com/1", label = "2. After folding"),
+        VisualEvidence(url = "https://example.com/2", label = "3. After rotating"),
+        VisualEvidence(url = "https://example.com/3", label = "4. After resizing"),
+        VisualEvidence(url = "https://example.com/4", label = "5. After configuration change (Issue detected)", highlighted = true),
       )
       .inOrder()
   }
@@ -846,9 +846,9 @@ class StudioFindingsClientTest {
     assertThat(continuity.displayName).isEqualTo("Large screens continuity issue")
     assertThat(continuity.details.occurrences.single().visualEvidences)
       .containsExactly(
-        VisualEvidence(url = "https://example.com/0.png", label = "Initial screen"),
-        VisualEvidence(url = "https://example.com/1.png", label = "Step 1"),
-        VisualEvidence(url = "https://example.com/2.png", label = "Step 2: Fold (Issue detected)", highlighted = true),
+        VisualEvidence(url = "https://example.com/0.png", label = "1. Initial screen"),
+        VisualEvidence(url = "https://example.com/1.png", label = "2. After configuration change"),
+        VisualEvidence(url = "https://example.com/2.png", label = "3. After folding (Issue detected)", highlighted = true),
       )
       .inOrder()
   }
