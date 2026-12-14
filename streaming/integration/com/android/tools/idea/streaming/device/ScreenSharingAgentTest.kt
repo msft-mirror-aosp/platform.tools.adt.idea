@@ -324,6 +324,68 @@ class ScreenSharingAgentTest {
   }
 
   @Test
+  fun touchEvents_dragAcrossDisplayBoundary() {
+    // Wait for at least one frame to be sure that the device's display rectangle is set.
+    waitForFirstFrame()
+    assertThat(deviceView.projectionRectangle).isNotNull()
+
+    // The device display occupies the middle part of the view with empty areas on the left and on the right.
+    val start = Point(100, 200)
+    val inside = Point(120, 200)
+    val outsideRight = Point(190, 210)
+    val outsideLeft = Point(5, 100)
+    assertThat(deviceView.toDeviceDisplayCoordinates(outsideRight)!!.x).isAtLeast(deviceView.deviceDisplaySize.width)
+    assertThat(deviceView.toDeviceDisplayCoordinates(outsideLeft)!!.x).isLessThan(0)
+
+    runEventLogger {
+      waitUntilAppRespondsToTouch()
+
+      fakeUi.mouse.press(start)
+      try {
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(start.pressLog(), INPUT_TIMEOUT)
+
+        fakeUi.mouse.dragTo(inside)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(inside.dragToLog(), INPUT_TIMEOUT)
+
+        // When the mouse pointer crosses the edge of the display, the touch moves to the edge and ends there.
+        fakeUi.mouse.dragTo(outsideRight)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs(
+          listOf(
+            ".*: TOUCH EVENT: ACTION_MOVE ${outsideRight.clampedCoordinates} p=1\\.0",
+            ".*: TOUCH EVENT: ACTION_UP ${outsideRight.clampedCoordinates} p=1\\.0",
+          ),
+          INPUT_TIMEOUT,
+        )
+
+        // Continuing to drag outside the display and returning to it doesn't produce any events.
+        fakeUi.mouse.dragTo(Point(195, 220))
+        fakeUi.mouse.dragTo(Point(110, 230))
+      } finally {
+        fakeUi.mouse.release()
+      }
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+      // Pressing a mouse button outside the display and dragging into the display doesn't produce any events.
+      fakeUi.mouse.press(outsideLeft)
+      try {
+        fakeUi.mouse.dragTo(inside)
+      } finally {
+        fakeUi.mouse.release()
+      }
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+      // Check that the app received no events after the touch ended at the edge of the display.
+      fakeUi.keyboard.setFocus(deviceView)
+      fakeUi.keyboard.type('0'.code)
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForNextLogs(AKEYCODE_0.downUp(), INPUT_TIMEOUT)
+    }
+  }
+
+  @Test
   fun touchEvents_drag() {
     // Wait for at least one frame to be sure that the device's display rectangle is set.
     waitForFirstFrame()
@@ -571,6 +633,16 @@ class ScreenSharingAgentTest {
       get() {
         val devicePoint = deviceView.toDeviceDisplayCoordinates(this)!!
         return Pattern.quote("(${devicePoint.x.toDouble()},${devicePoint.y.toDouble()})")
+      }
+
+    /** Coordinates of the point of the device display closest to the given point of the device view. */
+    private val Point.clampedCoordinates: String
+      get() {
+        val devicePoint = deviceView.toDeviceDisplayCoordinates(this)!!
+        val displaySize = deviceView.deviceDisplaySize
+        val x = devicePoint.x.coerceIn(0, displaySize.width - 1).toDouble()
+        val y = devicePoint.y.coerceIn(0, displaySize.height - 1).toDouble()
+        return Pattern.quote("($x,$y)")
       }
 
     private val Point.mirroredCoordinates: String

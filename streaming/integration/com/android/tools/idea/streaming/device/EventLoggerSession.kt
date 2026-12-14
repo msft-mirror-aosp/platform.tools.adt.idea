@@ -125,10 +125,12 @@ internal class EventLogStream : AutoCloseable {
   val port: Int
     get() = serverSocket.localPort
 
+  /** Waits for a line matching [expectedRegex] skipping all lines preceding it. */
   fun waitForLog(expectedRegex: String, timeout: Duration) {
     waitForLogUntil(expectedRegex, TimeSource.Monotonic.markNow() + timeout, timeout)
   }
 
+  /** Waits for lines matching [expectedRegexes] in the given order skipping all other lines. */
   fun waitForLogs(expectedRegexes: Iterable<String>, timeout: Duration) {
     val deadline = TimeSource.Monotonic.markNow() + timeout
     for (regex in expectedRegexes) {
@@ -136,7 +138,23 @@ internal class EventLogStream : AutoCloseable {
     }
   }
 
-  private fun waitForLogUntil(expectedRegex: String, deadline: TimeSource.Monotonic.ValueTimeMark, timeout: Duration) {
+  /**
+   * Waits for lines matching [expectedRegexes] in the given order. Unlike [waitForLogs], fails if any other line is encountered. Intended
+   * for checking that no unexpected events were logged since the previous call to one of the wait methods.
+   */
+  fun waitForNextLogs(expectedRegexes: Iterable<String>, timeout: Duration) {
+    val deadline = TimeSource.Monotonic.markNow() + timeout
+    for (regex in expectedRegexes) {
+      waitForLogUntil(regex, deadline, timeout, skipOtherLines = false)
+    }
+  }
+
+  private fun waitForLogUntil(
+    expectedRegex: String,
+    deadline: TimeSource.Monotonic.ValueTimeMark,
+    timeout: Duration,
+    skipOtherLines: Boolean = true,
+  ) {
     val pattern = Pattern.compile(expectedRegex)
     val seen = mutableListOf<String>()
     while (true) {
@@ -161,6 +179,9 @@ internal class EventLogStream : AutoCloseable {
       }
       if (pattern.matcher(line).matches()) {
         return
+      }
+      if (!skipOtherLines) {
+        throw AssertionError("Expected a line matching '$expectedRegex' but got '$line'")
       }
       seen.add(line)
     }
