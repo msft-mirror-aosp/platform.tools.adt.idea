@@ -18,6 +18,7 @@ package com.android.tools.idea.uibuilder.property
 import com.android.SdkConstants
 import com.android.SdkConstants.ANDROID_URI
 import com.android.SdkConstants.ATTR_CONTEXT
+import com.android.SdkConstants.ATTR_ID
 import com.android.SdkConstants.ATTR_TEXT
 import com.android.SdkConstants.ATTR_TEXT_APPEARANCE
 import com.android.SdkConstants.BUTTON
@@ -27,6 +28,9 @@ import com.android.SdkConstants.TEXT_VIEW
 import com.android.SdkConstants.TOOLS_URI
 import com.android.ide.common.rendering.api.ResourceNamespace
 import com.android.testutils.waitForCondition
+import com.android.tools.adtui.stdui.CommonTextField
+import com.android.tools.adtui.swing.FakeKeyboardFocusManager
+import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.idea.common.SyncNlModel
 import com.android.tools.idea.common.model.ChangeType
 import com.android.tools.idea.common.model.NlComponent
@@ -39,6 +43,7 @@ import com.android.tools.idea.uibuilder.property.testutils.ComponentUtil.compone
 import com.android.tools.idea.uibuilder.scene.SyncLayoutlibSceneManager
 import com.android.tools.property.panel.api.PropertiesModel
 import com.android.tools.property.panel.api.PropertiesModelListener
+import com.android.tools.property.panel.impl.model.TextFieldPropertyEditorModel
 import com.google.common.collect.ImmutableList
 import com.google.common.collect.ImmutableSet
 import com.google.common.truth.Truth.assertThat
@@ -395,6 +400,50 @@ class NlPropertiesModelTest {
 
     selectAndWait(model, nlModel, button)
     assertThat(model.properties.getOrNull(ANDROID_URI, ATTR_TEXT)!!.value).isEqualTo("ButtonText")
+  }
+
+  @Test
+  fun testRenamedIdIsShownInThePropertyAndTheFocusedEditor() {
+    val model = createModel()
+    // Rename needs an ID definition (@+id) to refactor.
+    val nlModel =
+      model(
+          projectRule,
+          SdkConstants.FD_RES_LAYOUT,
+          "rename.xml",
+          component(LINEAR_LAYOUT)
+            .withBounds(0, 0, 1000, 1500)
+            .matchParentWidth()
+            .matchParentHeight()
+            .children(component(TEXT_VIEW).withBounds(100, 100, 100, 100).id("@+id/textView").width("wrap_content").height("wrap_content")),
+        )
+        .build()
+    val textView = nlModel.treeReader.find("textView")!!
+    selectAndWait(model, nlModel, textView)
+    val id = model.properties[ANDROID_URI, ATTR_ID] as NlIdPropertyItem
+    assertThat(id.value).isEqualTo("textView")
+
+    // Type the new ID in a focused text field, refreshed on value changes like in the Attributes panel.
+    val editorModel = TextFieldPropertyEditorModel(id, true)
+    model.addListener(
+      object : PropertiesModelListener<NlPropertyItem> {
+        override fun propertyValuesChanged(model: PropertiesModel<NlPropertyItem>, childElementChanges: Boolean) = editorModel.refresh()
+      }
+    )
+    val textField = CommonTextField(editorModel)
+    FakeUi(textField, projectRule.testRootDisposable)
+    FakeKeyboardFocusManager(projectRule.testRootDisposable).setFocusOwner(textField)
+    assertThat(textField.isShowing).isTrue()
+    textField.text = "label"
+
+    id.value = "label"
+    // The field shows the new ID as soon as the rename is done, before the cached values are refreshed.
+    assertThat(textField.text).isEqualTo("label")
+    waitForValueRefresh(model)
+
+    assertThat(runReadAction { textView.backend.tag?.getAttributeValue(ATTR_ID, ANDROID_URI) }).isEqualTo("@+id/label")
+    assertThat(id.value).isEqualTo("label")
+    assertThat(textField.text).isEqualTo("label")
   }
 
   @Test
