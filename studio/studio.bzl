@@ -888,7 +888,26 @@ def _android_studio_os(ctx, platform, added_plugins, out, lst_out):
         MAC_ARM: ctx.attr.properties_mac_arm,
         WIN: ctx.attr.properties_win,
     }[platform]
-    properties = ctx.attr.properties + platform_properties + config.properties
+
+    # Limit the IntelliJ SDK shaded gRPC-Netty thread pool and buffer arenas (b/594787200).
+    # Netty defaults target high-QPS backend RPC servers, not a desktop IDE with low-volume
+    # client traffic. Append these defaults after target/config properties so explicit overrides
+    # and -D flags take precedence (PathManager.loadProperties() is first-write-wins).
+    grpc_properties = [
+        # Cap the shared gRPC worker EventLoopGroup (defaults to 1 thread per CPU core).
+        # https://github.com/grpc/grpc-java/blob/master/netty/src/main/java/io/grpc/netty/Utils.java
+        "io.grpc.netty.shaded.io.netty.eventLoopThreads=4",
+        # Limit pooled direct (off-heap) buffer arenas (defaults to 2 per CPU core).
+        # https://netty.io/4.1/api/io/netty/buffer/PooledByteBufAllocator.html#defaultNumDirectArena()
+        "io.grpc.netty.shaded.io.netty.allocator.numDirectArenas=1",
+        # Limit pooled heap buffer arenas (defaults to 2 per CPU core).
+        # https://netty.io/4.1/api/io/netty/buffer/PooledByteBufAllocator.html#defaultNumHeapArena()
+        "io.grpc.netty.shaded.io.netty.allocator.numHeapArenas=1",
+        # Trim idle per-thread buffer caches every 10 minutes (defaults to 0, disabled).
+        # https://netty.io/4.1/api/io/netty/buffer/PooledByteBufAllocator.html#trimCurrentThreadCache()
+        "io.grpc.netty.shaded.io.netty.allocator.cacheTrimIntervalMillis=600000",
+    ]
+    properties = ctx.attr.properties + platform_properties + config.properties + grpc_properties
     _append(ctx, platform, all_files, platform_prefix + platform.base_path + "bin/idea.properties", properties)
 
     license_files = []
