@@ -51,8 +51,6 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.pom.Navigatable
 import com.intellij.psi.util.PsiModificationTracker
-import com.intellij.psi.util.PsiTreeUtil
-import com.intellij.psi.xml.XmlTag
 import com.intellij.util.Alarm
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.update.MergingUpdateQueue
@@ -74,19 +72,6 @@ import org.jetbrains.annotations.TestOnly
 private const val UPDATE_QUEUE_NAME = "propertysheet"
 private const val UPDATE_DELAY_MILLI_SECONDS = 250
 private val VALUE_SNAPSHOT_COALESCE_KEY = Any()
-
-/**
- * Immutable [ResourceNamespace.Resolver] backed by XML namespace declarations captured on a background thread so EDT/paint lookups never
- * touch PSI or acquire read locks.
- */
-private data class SnapshotNamespaceResolver(
-  private val prefixToUri: Map<String, String>,
-  private val uriToPrefix: Map<String, String>,
-) : ResourceNamespace.Resolver {
-  override fun uriToPrefix(namespaceUri: String): String? = uriToPrefix[namespaceUri]
-
-  override fun prefixToUri(namespacePrefix: String): String? = prefixToUri[namespacePrefix]
-}
 
 /**
  * Immutable snapshot of declared property values and XML namespace mappings for [components], captured at [psiModificationCount] so
@@ -301,94 +286,32 @@ class NlPropertiesModel(
       return null
     }
     if (bypassCacheForCurrentThread.get()) {
-      return readPropertyValue(property)
+      return readLiveValue(property)
     }
     val app = ApplicationManager.getApplication()
     val snapshot = valueSnapshot
     if (snapshot != null && hasSameComponentSelection(snapshot, property)) {
       scheduleRefreshIfPsiChanged(snapshot)
       if (app.isReadAccessAllowed && snapshot.psiModificationCount != getPsiModificationCount()) {
-        return readPropertyValue(property)
+        return readLiveValue(property)
       }
-      return readLiveValueFromSnapshot(property, snapshot.values[property])
+      return applyPendingValues(property, snapshot.values[property])
     }
     if (app.isReadAccessAllowed) {
-      return readPropertyValue(property)
+      return readLiveValue(property)
     }
     if (app.isDispatchThread) {
       // Never acquire a read lock on the EDT (e.g., during paint after deactivate or surface change).
-      return readLiveValueWithoutPsi(property)
+      return readValueWithoutPsi(property)
     }
-    return runReadAction { readPropertyValue(property) }
-  }
-
-  private fun readLiveValueWithoutPsi(property: NlPropertyItem): String? {
-    var prev: String? = null
-    for (component in property.components) {
-      val snapshotValue = component.getSnapshotAttribute(property.namespace, property.name)
-      val transaction = component.attributeTransaction
-      val value =
-        (if (transaction != null) transaction.getPendingAttributeOrDefault(property.namespace, property.name, snapshotValue)
-        else snapshotValue) ?: return null
-      prev = prev ?: value
-      if (value != prev) return null
-    }
-    return prev
-  }
-
-  private fun readPropertyValue(property: NlPropertyItem): String? {
-    var prev: String? = null
-    for (component in property.components) {
-      val value = component.getLiveAttributeWithoutStyleResolution(property.namespace, property.name) ?: return null
-      prev = prev ?: value
-      if (value != prev) return null
-    }
-    return prev
-  }
-
-  private fun readPsiPropertyValue(property: NlPropertyItem): String? {
-    var prev: String? = null
-    for (component in property.components) {
-      val tag = component.backend.tag
-      val value =
-        (if (tag != null && tag.isValid) {
-          tag.getAttributeValue(property.name, property.namespace)
-        } else {
-          component.getLiveAttributeWithoutStyleResolution(property.namespace, property.name)
-        }) ?: return null
-      prev = prev ?: value
-      if (value != prev) return null
-    }
-    return prev
+    return runReadAction { readLiveValue(property) }
   }
 
   private fun readPropertyValues(props: PropertiesTable<NlPropertyItem>): Map<NlPropertyItem, String> = buildMap {
     for (property in props.values) {
-      val value = readPsiPropertyValue(property) ?: continue
+      val value = readXmlValue(property) ?: continue
       put(property, value)
     }
-  }
-
-  private fun readLiveValueFromSnapshot(property: NlPropertyItem, cachedValue: String?): String? {
-    val components = property.components
-    if (components.size == 1) {
-      val transaction = components[0].attributeTransaction
-      return if (transaction != null) transaction.getPendingAttributeOrDefault(property.namespace, property.name, cachedValue)
-      else cachedValue
-    }
-    if (components.none { it.attributeTransaction != null }) {
-      return cachedValue
-    }
-    var prev: String? = null
-    for (component in components) {
-      val transaction = component.attributeTransaction
-      val value =
-        (if (transaction != null) transaction.getPendingAttributeOrDefault(property.namespace, property.name, cachedValue) else cachedValue)
-          ?: return null
-      prev = prev ?: value
-      if (value != prev) return null
-    }
-    return prev
   }
 
   private fun getPsiModificationCount(): Long {
@@ -404,28 +327,6 @@ class NlPropertiesModel(
     val values = readPropertyValues(props)
     val resolver = readNamespaceResolver(components.first())
     return PropertyValueSnapshot(components.toList(), values, resolver, psiModCount)
-  }
-
-  private fun readNamespaceResolver(component: NlComponent): ResourceNamespace.Resolver {
-    val tag = component.backend.tag
-    if (tag == null || !tag.isValid) {
-      return ResourceNamespace.Resolver.EMPTY_RESOLVER
-    }
-    val prefixToUri = mutableMapOf<String, String>()
-    val uriToPrefix = mutableMapOf<String, String>()
-    var current: XmlTag? = PsiTreeUtil.getParentOfType(tag, XmlTag::class.java, false)
-    while (current != null) {
-      for ((prefix, uri) in current.localNamespaceDeclarations) {
-        if (prefix.isNotEmpty() && uri.isNotEmpty() && prefixToUri.putIfAbsent(prefix, uri) == null) {
-          uriToPrefix.putIfAbsent(uri, prefix)
-        }
-      }
-      current = current.parentTag
-    }
-    if (prefixToUri.isEmpty()) {
-      return ResourceNamespace.Resolver.EMPTY_RESOLVER
-    }
-    return SnapshotNamespaceResolver(prefixToUri, uriToPrefix)
   }
 
   internal fun scheduleValueSnapshotRefresh(
