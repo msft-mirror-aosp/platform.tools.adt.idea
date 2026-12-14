@@ -492,7 +492,7 @@ class ScreenSharingAgentTest {
     // Short timeout for quick operations like an app responding to an input
     private val INPUT_TIMEOUT = 10.seconds
 
-    /** A point outside of the areas used by the tests, used for checking that the app is ready to receive input. */
+    /** A point outside the areas used by the tests, used for checking that the app is ready to receive input. */
     private val WARM_UP_POINT = Point(90, 90)
 
     @get:ClassRule @get:JvmStatic val agentRule = ScreenSharingAgentRule()
@@ -510,22 +510,24 @@ class ScreenSharingAgentTest {
       get() = agentRule.fakeUi
 
     private val Char.androidCode: Int
-      get() =
-        when (this) {
+      get() {
+        return when (this) {
           in 'a'..'z' -> this.code - 'a'.code + AKEYCODE_A
           in 'A'..'Z' -> this.code - 'A'.code + AKEYCODE_A
           in '0'..'9' -> this.code - '0'.code + AKEYCODE_0
           else -> throw IllegalArgumentException("Only alphanumeric characters are supported!")
         }
+      }
 
     /**
      * Returns the logs expected when the key is pressed and released while the given modifier keys are held down. The modifier keys are
      * pressed in the given order and released in the opposite order.
      */
-    private fun Int.downUp(vararg modifierKeyCodes: Int): List<String> =
-      modifierKeyCodes.map { ".*: KEY DOWN: $it" } +
+    private fun Int.downUp(vararg modifierKeyCodes: Int): List<String> {
+      return modifierKeyCodes.map { ".*: KEY DOWN: $it" } +
         listOf(".*: KEY DOWN: $this", ".*: KEY UP: $this") +
         modifierKeyCodes.reversed().map { ".*: KEY UP: $it" }
+    }
 
     private fun Point.clickLogs(): List<String> = listOf(pressLog(), releaseLog())
 
