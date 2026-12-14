@@ -22,6 +22,7 @@ import com.android.tools.idea.profilers.ProfilerR8MappingToken.R8Mapping
 import com.android.tools.idea.projectsystem.GradleToken
 import com.android.tools.idea.projectsystem.gradle.GradleProjectSystem
 import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.util.concurrency.annotations.RequiresReadLock
 
 class ProfilerR8MappingGradleToken : ProfilerR8MappingToken<GradleProjectSystem>, GradleToken {
@@ -35,6 +36,7 @@ class ProfilerR8MappingGradleToken : ProfilerR8MappingToken<GradleProjectSystem>
     ModuleManager.getInstance(project)
       .modules
       .asSequence()
+      .onEach { ProgressManager.checkCanceled() }
       .filter { !it.isDisposed }
       .mapNotNull { GradleAndroidModel.get(it) }
       .filter { it.androidProject.projectType == IdeAndroidProjectType.PROJECT_TYPE_APP }

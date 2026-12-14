@@ -15,6 +15,8 @@
  */
 package com.android.tools.idea.profilers
 
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.project.Project
 import java.io.IOException
@@ -29,13 +31,29 @@ fun interface R8MappingSource {
   fun getMappings(): List<ProfilerR8MappingToken.R8Mapping>
 }
 
+/**
+ * An [R8MappingSource] backed by a [Project]'s [ProfilerR8MappingToken]s.
+ *
+ * Queries mappings under a read action with a disposal guard. Background callers use a non-blocking read action that yields to write
+ * actions; callers already holding read access run inline, and lock-free EDT callers fall back to a blocking read action.
+ */
 class ProjectR8MappingSource(project: Project) : R8MappingSource {
   private val projectRef = WeakReference(project)
 
   override fun getMappings(): List<ProfilerR8MappingToken.R8Mapping> {
     val project = projectRef.get()?.takeIf { !it.isDisposed } ?: return emptyList()
-    return runReadActionBlocking {
-      ProfilerR8MappingToken.getR8Mappings(project)
+    val compute: () -> List<ProfilerR8MappingToken.R8Mapping> = {
+      if (project.isDisposed) {
+        emptyList()
+      } else {
+        ProfilerR8MappingToken.getR8Mappings(project)
+      }
+    }
+    val app = ApplicationManager.getApplication()
+    return when {
+      app.isReadAccessAllowed -> compute()
+      app.isDispatchThread -> runReadActionBlocking(compute)
+      else -> ReadAction.nonBlocking<List<ProfilerR8MappingToken.R8Mapping>>(compute).executeSynchronously()
     }
   }
 }

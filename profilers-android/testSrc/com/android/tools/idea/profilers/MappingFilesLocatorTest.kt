@@ -15,16 +15,30 @@
  */
 package com.android.tools.idea.profilers
 
+import com.android.tools.idea.projectsystem.AndroidProjectSystem
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
+import com.intellij.testFramework.DisposableRule
+import com.intellij.testFramework.ExtensionTestUtil
+import com.intellij.testFramework.ProjectRule
+import com.intellij.util.concurrency.AppExecutorUtil
 import java.nio.file.Path
+import java.util.concurrent.Callable
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.SwingUtilities
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
 import org.mockito.Mockito
 
 class MappingFilesLocatorTest {
 
+  private val projectRule = ProjectRule()
+  private val disposableRule = DisposableRule()
+  @get:Rule val ruleChain: RuleChain = RuleChain.outerRule(projectRule).around(disposableRule)
   @get:Rule val temporaryFolder = TemporaryFolder()
 
   @Test
@@ -84,11 +98,80 @@ class MappingFilesLocatorTest {
 
   @Test
   fun testProjectR8MappingSourceReturnsEmptyWhenProjectIsDisposed() {
-    val project = Mockito.mock(Project::class.java)
-    Mockito.`when`(project.isDisposed).thenReturn(true)
+    val alreadyDisposed = Mockito.mock(Project::class.java)
+    Mockito.`when`(alreadyDisposed.isDisposed).thenReturn(true)
 
-    val source = ProjectR8MappingSource(project)
-    assertThat(source.getMappings()).isEmpty()
+    assertThat(ProjectR8MappingSource(alreadyDisposed).getMappings()).isEmpty()
+    Mockito.verify(alreadyDisposed, Mockito.times(1)).isDisposed
+    Mockito.verifyNoMoreInteractions(alreadyDisposed)
+
+    // Simulate project becoming disposed between the outer check and acquiring the read lock.
+    val racingDisposed = Mockito.mock(Project::class.java)
+    Mockito.`when`(racingDisposed.isDisposed).thenReturn(false, true)
+    val result =
+      AppExecutorUtil.getAppExecutorService()
+        .submit(Callable { ProjectR8MappingSource(racingDisposed).getMappings() })
+        .get(30, TimeUnit.SECONDS)
+    assertThat(result).isEmpty()
+    Mockito.verify(racingDisposed, Mockito.times(2)).isDisposed
+    Mockito.verifyNoMoreInteractions(racingDisposed)
+  }
+
+  @Test
+  fun testProjectR8MappingSourceAcquiresReadAccessFromBackgroundThread() {
+    val expectedMapping = ProfilerR8MappingToken.R8Mapping(temporaryFolder.newFile("r8_map.txt").toPath(), "com.example.app")
+    val readAccessHeld = AtomicBoolean(false)
+    val fakeToken =
+      object : ProfilerR8MappingToken<AndroidProjectSystem> {
+        override fun isApplicable(projectSystem: AndroidProjectSystem): Boolean = true
+
+        override fun getR8Mappings(projectSystem: AndroidProjectSystem): List<ProfilerR8MappingToken.R8Mapping> {
+          readAccessHeld.set(ApplicationManager.getApplication().isReadAccessAllowed)
+          return listOf(expectedMapping)
+        }
+      }
+    ExtensionTestUtil.maskExtensions(ProfilerR8MappingToken.EP_NAME, listOf(fakeToken), disposableRule.disposable)
+
+    val source = ProjectR8MappingSource(projectRule.project)
+    val mappings =
+      AppExecutorUtil.getAppExecutorService()
+        .submit(
+          Callable {
+            assertThat(ApplicationManager.getApplication().isReadAccessAllowed).isFalse()
+            source.getMappings()
+          }
+        )
+        .get(30, TimeUnit.SECONDS)
+
+    assertThat(readAccessHeld.get()).isTrue()
+    assertThat(mappings).containsExactly(expectedMapping)
+  }
+
+  @Test
+  fun testProjectR8MappingSourceWorksOnEdtWithoutReadLock() {
+    val expectedMapping = ProfilerR8MappingToken.R8Mapping(temporaryFolder.newFile("r8_edt_map.txt").toPath(), "com.example.app")
+    val readAccessHeld = AtomicBoolean(false)
+    val fakeToken =
+      object : ProfilerR8MappingToken<AndroidProjectSystem> {
+        override fun isApplicable(projectSystem: AndroidProjectSystem): Boolean = true
+
+        override fun getR8Mappings(projectSystem: AndroidProjectSystem): List<ProfilerR8MappingToken.R8Mapping> {
+          readAccessHeld.set(ApplicationManager.getApplication().isReadAccessAllowed)
+          return listOf(expectedMapping)
+        }
+      }
+    ExtensionTestUtil.maskExtensions(ProfilerR8MappingToken.EP_NAME, listOf(fakeToken), disposableRule.disposable)
+
+    val source = ProjectR8MappingSource(projectRule.project)
+    var mappings: List<ProfilerR8MappingToken.R8Mapping> = emptyList()
+    // Use SwingUtilities.invokeAndWait rather than runInEdtAndWait so the EDT runs without a write-intent lock.
+    SwingUtilities.invokeAndWait {
+      assertThat(ApplicationManager.getApplication().isReadAccessAllowed).isFalse()
+      mappings = source.getMappings()
+    }
+
+    assertThat(readAccessHeld.get()).isTrue()
+    assertThat(mappings).containsExactly(expectedMapping)
   }
 
   @Test

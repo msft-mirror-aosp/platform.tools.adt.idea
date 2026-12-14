@@ -41,7 +41,6 @@ import com.android.tools.idea.transport.TransportService;
 import com.android.tools.idea.util.StudioPathManager;
 import com.android.tools.nativeSymbolizer.ProjectSymbolSource;
 import com.android.tools.nativeSymbolizer.SymbolFilesLocator;
-import com.android.tools.nativeSymbolizer.SymbolSource;
 import com.android.tools.profiler.proto.Commands;
 import com.android.tools.profiler.proto.Common;
 import com.android.tools.profiler.proto.Trace;
@@ -58,7 +57,6 @@ import com.intellij.execution.RunManager;
 import com.intellij.execution.RunnerAndConfigurationSettings;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.application.PathManager;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import java.io.File;
@@ -66,7 +64,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -269,7 +266,7 @@ public final class AndroidProfilerLaunchTaskContributor implements AndroidLaunch
       profilingConfiguration,
       appPackageName,
       device.getAbis(),
-      createProjectSymbolLocator(project),
+      new SymbolFilesLocator(new ProjectSymbolSource(project)),
       new MappingFilesLocator(new ProjectR8MappingSource(project)));
     profilingConfiguration.addOptions(configurationBuilder, additionalOptions);
 
@@ -399,33 +396,6 @@ public final class AndroidProfilerLaunchTaskContributor implements AndroidLaunch
       getLogger().warn("Failed to resolve native symbol directories for startup trace of " + appPackageName, e);
     }
     return List.of();
-  }
-
-  /**
-   * Creates a {@link SymbolFilesLocator} safe for background launch threads: lazily initializes {@link ProjectSymbolSource} and runs
-   * {@link ProjectSymbolSource#getDirsFor} under a non-blocking read action with a disposal guard, while keeping
-   * {@link SymbolFilesLocator}'s disk scans outside the read lock.
-   */
-  @VisibleForTesting
-  @NotNull
-  static SymbolFilesLocator createProjectSymbolLocator(@NotNull Project project) {
-    return new SymbolFilesLocator(new SymbolSource() {
-      @Nullable private volatile ProjectSymbolSource mySource;
-
-      @NotNull
-      @Override
-      public Collection<File> getDirsFor(@NotNull Abi abi) {
-        return ReadAction.nonBlocking(() -> {
-          if (project.isDisposed()) {
-            return List.<File>of();
-          }
-          ProjectSymbolSource source = mySource != null ? mySource : new ProjectSymbolSource(project);
-          Collection<File> dirs = source.getDirsFor(abi);
-          mySource = source;
-          return dirs;
-        }).executeSynchronously();
-      }
-    });
   }
 
   @NotNull

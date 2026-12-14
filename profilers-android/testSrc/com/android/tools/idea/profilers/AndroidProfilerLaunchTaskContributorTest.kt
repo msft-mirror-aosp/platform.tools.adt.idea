@@ -31,7 +31,6 @@ import com.android.tools.profilers.cpu.config.SimpleperfConfiguration
 import com.google.common.truth.Truth.assertThat
 import com.intellij.execution.executors.DefaultRunExecutor
 import com.intellij.openapi.progress.ProcessCanceledException
-import com.intellij.openapi.project.Project
 import com.intellij.testFramework.ProjectRule
 import java.io.File
 import java.util.concurrent.CancellationException
@@ -337,18 +336,6 @@ class AndroidProfilerLaunchTaskContributorTest {
         cancelledLocator,
       )
     }
-  }
-
-  @Test
-  fun testCreateProjectSymbolLocatorHandlesLiveAndDisposedProject() {
-    val liveLocator = AndroidProfilerLaunchTaskContributor.createProjectSymbolLocator(projectRule.project)
-    assertThat(liveLocator.getDirectories("arm64")).isEmpty()
-
-    val disposedProject = mock<Project>()
-    whenever(disposedProject.isDisposed).thenReturn(true)
-
-    val disposedLocator = AndroidProfilerLaunchTaskContributor.createProjectSymbolLocator(disposedProject)
-    assertThat(disposedLocator.getDirectories("arm64")).isEmpty()
   }
 
   @Test
