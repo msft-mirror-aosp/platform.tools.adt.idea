@@ -15,30 +15,41 @@
  */
 package org.jetbrains.android.actions;
 
+import com.android.sdklib.AndroidVersion;
 import com.android.tools.idea.AndroidPsiUtils;
 import com.android.tools.idea.model.AndroidModel;
+import com.android.tools.idea.model.StudioAndroidModuleInfo;
 import com.android.tools.idea.navigator.AndroidProjectView;
 import com.android.tools.idea.projectsystem.AndroidModulePaths;
 import com.android.tools.idea.projectsystem.ModuleSystemUtil;
 import com.android.tools.idea.projectsystem.NamedIdeaSourceProvider;
 import com.android.tools.idea.projectsystem.ProjectSystemService;
 import com.android.tools.idea.projectsystem.SourceProviderManager;
+import com.android.tools.module.AndroidModuleInfo;
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.ide.projectView.ProjectView;
 import com.intellij.ide.projectView.impl.AbstractProjectViewPane;
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.PlatformCoreDataKeys;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.externalSystem.util.ExternalSystemUtil;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileManager;
 import com.intellij.psi.PsiDirectory;
 import com.intellij.psi.PsiManager;
+import com.intellij.serviceContainer.AlreadyDisposedException;
+import com.intellij.util.concurrency.AppExecutorUtil;
+import com.intellij.util.concurrency.annotations.RequiresEdt;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.Objects;
@@ -51,8 +62,11 @@ import org.jetbrains.android.actions.widgets.SourceSetItem;
 import org.jetbrains.android.facet.AndroidFacet;
 import org.jetbrains.android.facet.ResourceFolderManager;
 import org.jetbrains.android.resourceManagers.LocalResourceManager;
+import org.jetbrains.android.uipreview.DeviceConfiguratorPanel;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
+import org.jetbrains.concurrency.CancellablePromise;
 
 /**
  * Functions for create resource dialogs, where the dialogs depend on using source sets, and modules
@@ -60,6 +74,121 @@ import org.jetbrains.annotations.Nullable;
  */
 public class CreateResourceDialogUtils {
   private static final Logger LOG = Logger.getInstance(ExternalSystemUtil.class);
+
+  private record MinSdkResolution(
+    int immediateMinSdk,
+    @Nullable AndroidModuleInfo asyncFallback,
+    @Nullable Project project) {}
+
+  private static boolean isFacetDisposed(@Nullable AndroidFacet facet) {
+    if (facet == null || facet.isDisposed() || Disposer.isDisposed(facet)) {
+      return true;
+    }
+    Module module = facet.getModule();
+    return module.isDisposed() || module.getProject().isDisposed();
+  }
+
+  @VisibleForTesting
+  static int toMinSdkApiLevel(@Nullable AndroidVersion minSdkVersion) {
+    if (minSdkVersion == null || AndroidVersion.DEFAULT.equals(minSdkVersion)) {
+      return DeviceConfiguratorPanel.UNKNOWN_MIN_SDK;
+    }
+    // Check major version before getFeatureLevel(): unresolved preview codenames such as
+    // AndroidVersion(0, "X") report getFeatureLevel() == 1 (0 + 1) despite an unknown base API.
+    if (minSdkVersion.getAndroidApiLevel().getMajorVersion() <= 0) {
+      return DeviceConfiguratorPanel.UNKNOWN_MIN_SDK;
+    }
+    return minSdkVersion.getFeatureLevel();
+  }
+
+  @NotNull
+  private static MinSdkResolution inspectMinSdk(@Nullable AndroidFacet facet) {
+    if (isFacetDisposed(facet)) {
+      return new MinSdkResolution(DeviceConfiguratorPanel.UNKNOWN_MIN_SDK, null, null);
+    }
+    try {
+      AndroidModel androidModel = AndroidModel.get(facet);
+      AndroidVersion modelVersion = androidModel != null ? androidModel.getMinSdkVersion() : null;
+      if (modelVersion != null) {
+        return new MinSdkResolution(toMinSdkApiLevel(modelVersion), null, null);
+      }
+      AndroidModuleInfo moduleInfo = StudioAndroidModuleInfo.getInstance(facet);
+      Project project = facet.getModule().getProject();
+      return new MinSdkResolution(DeviceConfiguratorPanel.UNKNOWN_MIN_SDK, moduleInfo, project);
+    }
+    catch (AlreadyDisposedException e) {
+      return new MinSdkResolution(DeviceConfiguratorPanel.UNKNOWN_MIN_SDK, null, null);
+    }
+  }
+
+  /**
+   * Keeps a {@link DeviceConfiguratorPanel}'s {@code minSdk} synchronized with an active {@link
+   * AndroidFacet}, resolving in-memory values synchronously on the EDT and falling back to an
+   * off-EDT {@link ReadAction#nonBlocking} manifest lookup with stale-request cancellation when no
+   * in-memory {@link AndroidModel#getMinSdkVersion()} is available.
+   */
+  static final class MinSdkUpdater {
+    private final Disposable myParentDisposable;
+    private final DeviceConfiguratorPanel myPanel;
+    private int myRequestId;
+    @Nullable private CancellablePromise<Integer> myPendingPromise;
+
+    MinSdkUpdater(@NotNull Disposable parentDisposable, @NotNull DeviceConfiguratorPanel panel) {
+      myParentDisposable = parentDisposable;
+      myPanel = panel;
+    }
+
+    @RequiresEdt
+    void update(@Nullable AndroidFacet facet) {
+      if (myPendingPromise != null) {
+        myPendingPromise.cancel();
+        myPendingPromise = null;
+      }
+      int requestId = ++myRequestId;
+      MinSdkResolution resolution = inspectMinSdk(facet);
+      myPanel.setMinSdk(resolution.immediateMinSdk());
+      AndroidModuleInfo asyncFallback = resolution.asyncFallback();
+      Project project = resolution.project();
+      if (facet == null || asyncFallback == null || project == null || Disposer.isDisposed(myParentDisposable)) {
+        return;
+      }
+      // ModalityState.any() is safe here because myPanel.setMinSdk(...) only updates Swing state
+      // inside the dialog and allows delivery while the modal dialog is open even if submitted
+      // before show().
+      myPendingPromise = ReadAction.nonBlocking(() -> {
+          if (isFacetDisposed(facet)) {
+            return DeviceConfiguratorPanel.UNKNOWN_MIN_SDK;
+          }
+          try {
+            return toMinSdkApiLevel(asyncFallback.getMinSdkVersion());
+          }
+          catch (AlreadyDisposedException e) {
+            return DeviceConfiguratorPanel.UNKNOWN_MIN_SDK;
+          }
+        })
+        .inSmartMode(project)
+        .coalesceBy(CreateResourceDialogUtils.class, myPanel)
+        .expireWith(myParentDisposable)
+        .expireWith(facet)
+        .finishOnUiThread(ModalityState.any(), apiLevel -> {
+          if (!Disposer.isDisposed(myParentDisposable) && !isFacetDisposed(facet) && myRequestId == requestId) {
+            myPanel.setMinSdk(apiLevel);
+          }
+        })
+        .submit(AppExecutorUtil.getAppExecutorService());
+    }
+
+    @TestOnly
+    @Nullable
+    CancellablePromise<Integer> getPendingPromise() {
+      return myPendingPromise;
+    }
+
+    @TestOnly
+    int getUpdateCount() {
+      return myRequestId;
+    }
+  }
 
   @Nullable
   private static String getResourceUrl(@NotNull JComboBox combo) {

@@ -23,6 +23,7 @@ import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 
 import com.android.ide.common.resources.LocaleManager;
+import com.android.ide.common.resources.configuration.LocaleQualifier;
 import com.google.common.collect.ArrayListMultimap;
 import com.google.common.collect.Multimap;
 import com.google.common.collect.Sets;
@@ -30,10 +31,14 @@ import com.intellij.openapi.util.IconLoader;
 import com.intellij.testFramework.ApplicationRule;
 import com.intellij.util.Function;
 import icons.StudioIcons;
+import java.awt.Component;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import javax.swing.Icon;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.ListCellRenderer;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.ClassRule;
@@ -167,6 +172,14 @@ public class FlagManagerTest {
     Function<Object,String> mapper = FlagManager.getLanguageNameMapper();
     assertEquals("en: English", mapper.fun("en"));
     assertEquals("es: Spanish", mapper.fun("es"));
+    assertEquals("Any Language", mapper.fun(LocaleQualifier.FAKE_VALUE));
+    assertEquals("", mapper.fun(null));
+    // Newly added ISO 639-3 languages
+    assertEquals("yue: Cantonese", mapper.fun("yue"));
+    assertEquals("cmn: Mandarin Chinese", mapper.fun("cmn"));
+    assertEquals("nan: Min Nan Chinese", mapper.fun("nan"));
+    // Exact 30-char language name is not truncated
+    assertEquals("crh: Crimean Tatar; Crimean Turkish", mapper.fun("crh"));
   }
 
   @Test
@@ -174,6 +187,76 @@ public class FlagManagerTest {
     Function<Object,String> mapper = FlagManager.getRegionNameMapper();
     assertEquals("US: United States", mapper.fun("US"));
     assertEquals("MX: Mexico", mapper.fun("MX"));
+    assertEquals("Any Region", mapper.fun(LocaleQualifier.FAKE_VALUE));
+    assertEquals("", mapper.fun(null));
+    // Exact 30-char region name is not truncated
+    assertEquals("IO: British Indian Ocean Territory", mapper.fun("IO"));
+  }
+
+  @Test
+  public void testScriptNameMapperAndCellRenderer() {
+    Function<Object, String> mapper = FlagManager.getScriptNameMapper();
+    assertEquals("Any Script", mapper.fun(LocaleQualifier.FAKE_VALUE));
+    assertEquals("", mapper.fun(null));
+    assertEquals("Hant: Traditional Han", mapper.fun("Hant"));
+    assertEquals("Hans: Simplified Han", mapper.fun("Hans"));
+    assertEquals("Latn: Latin", mapper.fun("Latn"));
+    // Unknown script code falls back to raw code (never "Xxxx: null")
+    assertEquals("Xxxx", mapper.fun("Xxxx"));
+    // Long script display name (> 30 chars) is truncated to 27 chars + "..."
+    assertEquals("Cans: Unified Canadian Aboriginal...", mapper.fun("Cans"));
+
+    // Exact 30-char vs 31-char truncation boundary
+    String exact30 = "123456789012345678901234567890";
+    String exact31 = exact30 + "1";
+    assertEquals("Test: " + exact30, FlagManager.formatLocalizedCode("Test", exact30));
+    assertEquals("Test: 123456789012345678901234567...", FlagManager.formatLocalizedCode("Test", exact31));
+    assertEquals("Test", FlagManager.formatLocalizedCode("Test", null));
+
+    // Typed ListCellRenderer<String> safely renders null, FAKE_VALUE, known, and unknown scripts
+    ListCellRenderer<String> renderer = FlagManager.get().getScriptCodeCellRenderer();
+    JList<String> list = new JList<>();
+    Component nullComp = renderer.getListCellRendererComponent(list, null, 0, false, false);
+    assertNotNull(nullComp);
+    assertEquals("", getRenderedText(nullComp));
+
+    Component anyComp = renderer.getListCellRendererComponent(list, LocaleQualifier.FAKE_VALUE, 0, false, false);
+    assertEquals("Any Script", getRenderedText(anyComp));
+
+    Component hantComp = renderer.getListCellRendererComponent(list, "Hant", 1, false, false);
+    assertEquals("Hant: Traditional Han", getRenderedText(hantComp));
+
+    Component unknownComp = renderer.getListCellRendererComponent(list, "Xxxx", 2, false, false);
+    assertEquals("Xxxx", getRenderedText(unknownComp));
+  }
+
+  private static String getRenderedText(Component component) {
+    if (component instanceof JLabel) {
+      return ((JLabel)component).getText();
+    }
+    String accessibleName = component.getAccessibleContext() != null
+                            ? component.getAccessibleContext().getAccessibleName()
+                            : null;
+    return accessibleName != null ? accessibleName : "";
+  }
+
+  @Test
+  public void testFlagsForThreeLetterAndScriptedLocales() {
+    FlagManager manager = FlagManager.get();
+    Icon hk = manager.getFlag("HK");
+    Icon cn = manager.getFlag("CN");
+    Icon tw = manager.getFlag("TW");
+
+    assertSame(hk, manager.getFlag("yue", "HK"));
+    assertSame(cn, manager.getFlag("cmn", "CN"));
+    assertSame(tw, manager.getFlag("nan", "TW"));
+    assertEquals(null, manager.getFlag("yue", null));
+
+    assertSame(hk, manager.getFlagForFolderName("values-b+zh+Hant+HK"));
+    assertSame(hk, manager.getFlagForFolderName("values-b+yue+Hant+HK"));
+    assertSame(hk, manager.getFlagForFolderName("values-yue-rHK"));
+    assertSame(cn, manager.getFlagForFolderName("values-cmn-rCN"));
+    assertSame(tw, manager.getFlagForFolderName("values-nan-rTW"));
   }
 
   @Test

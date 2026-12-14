@@ -21,6 +21,7 @@ import com.android.ide.common.resources.Locale;
 import com.android.ide.common.resources.LocaleManager;
 import com.android.ide.common.resources.configuration.FolderConfiguration;
 import com.android.ide.common.resources.configuration.LocaleQualifier;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Maps;
 import com.intellij.openapi.util.IconLoader;
 import com.intellij.openapi.util.text.StringUtil;
@@ -50,6 +51,8 @@ import org.jetbrains.annotations.Nullable;
 @SuppressWarnings("SpellCheckingInspection")
 public class FlagManager {
   private static final FlagManager ourInstance = new FlagManager();
+  private static final int MAX_DISPLAY_NAME_LENGTH = 30;
+  private static final int TRUNCATED_DISPLAY_NAME_LENGTH = MAX_DISPLAY_NAME_LENGTH - 3;
 
   /**
    * Returns the {@linkplain FlagManager} singleton
@@ -197,42 +200,64 @@ public class FlagManager {
     return textListCellRenderer("", nameMapper::fun);
   }
 
-  /** A function which maps from language code to a language label: code + name */
+  /** Returns a {@link ListCellRenderer} suitable for displaying ISO 15924 script codes when the model contains String script codes */
   @NotNull
-  public static  Function<Object, String> getLanguageNameMapper() {
-    return new Function<Object, String>() {
-      @Override
-      public String fun(Object value) {
-        String languageCode = (String)value;
-        if (languageCode.equals(LocaleQualifier.FAKE_VALUE)) {
-          return "Any Language";
-        }
-        String languageName = LocaleManager.getLanguageName(languageCode);
-        if (languageName != null && languageName.length() > 30) {
-          languageName = languageName.substring(0, 27) + "...";
-        }
-        return String.format("%1$s: %2$s", languageCode, languageName);
+  public ListCellRenderer<String> getScriptCodeCellRenderer() {
+    final Function<Object, String> nameMapper = getScriptNameMapper();
+    return textListCellRenderer("", nameMapper::fun);
+  }
+
+  @VisibleForTesting
+  @NotNull
+  static String formatLocalizedCode(@NotNull String code, @Nullable String name) {
+    if (name == null) {
+      return code;
+    }
+    String displayName = name.length() > MAX_DISPLAY_NAME_LENGTH
+                         ? name.substring(0, TRUNCATED_DISPLAY_NAME_LENGTH) + "..."
+                         : name;
+    return String.format("%1$s: %2$s", code, displayName);
+  }
+
+  private static final Function<Object, String> LANGUAGE_NAME_MAPPER =
+    createCodeNameMapper("Any Language", LocaleManager::getLanguageName);
+  private static final Function<Object, String> REGION_NAME_MAPPER =
+    createCodeNameMapper("Any Region", LocaleManager::getRegionName);
+  private static final Function<Object, String> SCRIPT_NAME_MAPPER =
+    createCodeNameMapper("Any Script", LocaleManager::getScriptName);
+
+  @NotNull
+  private static Function<Object, String> createCodeNameMapper(
+      @NotNull String anyLabel,
+      @NotNull java.util.function.Function<String, String> nameLookup) {
+    return value -> {
+      if (value == null) {
+        return "";
       }
+      String code = (String)value;
+      if (LocaleQualifier.FAKE_VALUE.equals(code)) {
+        return anyLabel;
+      }
+      return formatLocalizedCode(code, nameLookup.apply(code));
     };
   }
 
   /** A function which maps from language code to a language label: code + name */
   @NotNull
+  public static Function<Object, String> getLanguageNameMapper() {
+    return LANGUAGE_NAME_MAPPER;
+  }
+
+  /** A function which maps from region code to a region label: code + name */
+  @NotNull
   public static Function<Object, String> getRegionNameMapper() {
-    return new Function<Object, String>() {
-      @Override
-      public String fun(Object value) {
-        String regionCode = (String)value;
-        if (regionCode.equals(LocaleQualifier.FAKE_VALUE)) {
-          return "Any Region";
-        }
-        String regionName = LocaleManager.getRegionName(regionCode);
-        if (regionName != null && regionName.length() > 30) {
-          regionName = regionName.substring(0, 27) + "...";
-        }
-        return String.format("%1$s: %2$s", regionCode, regionName);
-      }
-    };
+    return REGION_NAME_MAPPER;
+  }
+
+  /** A function which maps from ISO 15924 script code to a script label: code + name */
+  @NotNull
+  public static Function<Object, String> getScriptNameMapper() {
+    return SCRIPT_NAME_MAPPER;
   }
 
   /**
