@@ -22,6 +22,9 @@ import com.android.tools.r8.D8Command
 import com.android.tools.r8.DexIndexedConsumer
 import com.android.tools.r8.DiagnosticsHandler
 import com.android.tools.r8.origin.Origin
+import com.intellij.debugger.engine.DebugProcess
+import com.intellij.debugger.engine.DebugProcessImpl
+import com.intellij.debugger.engine.DebugProcessListener
 import com.intellij.debugger.engine.JVMNameUtil
 import com.intellij.debugger.engine.evaluation.EvaluationContextImpl
 import com.intellij.debugger.impl.DebuggerUtilsEx
@@ -31,19 +34,51 @@ import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.getOrCreateUserData
 import com.sun.jdi.ClassLoaderReference
 import com.sun.jdi.ClassType
+import com.sun.jdi.ObjectCollectedException
 import com.sun.jdi.ObjectReference
+import com.sun.jdi.VMDisconnectedException
 import kotlin.text.replace
+
+private data class CachedHelperClass(val classLoader: ClassLoaderReference, val classType: ClassType)
 
 /*
  * Serves as a debug process wise cache of helper classes that were
  * loaded to a user VM by `AndroidJdiHelperClassLoader`.
  */
-private class AndroidHelperClassCache {
+private class AndroidHelperClassCache(debugProcess: DebugProcessImpl) {
   companion object {
     val ANDROID_HELPER_CLASS_CACHE_KEY = Key.create<AndroidHelperClassCache>("ANDROID_HELPER_CLASS_CACHE_KEY")
   }
 
-  val classToJDIType = mutableMapOf<ClassWithDeps, ClassType>()
+  val classToJDIType = mutableMapOf<ClassWithDeps, CachedHelperClass>()
+
+  init {
+    debugProcess.addDebugProcessListener(
+      object : DebugProcessListener {
+        override fun processDetached(process: DebugProcess, closedByUser: Boolean) {
+          releaseAllClassLoaders()
+          debugProcess.removeDebugProcessListener(this)
+        }
+      }
+    )
+  }
+
+  private fun releaseAllClassLoaders() {
+    for (cached in classToJDIType.values) {
+      enableCollectionSafe(cached.classLoader)
+    }
+    classToJDIType.clear()
+  }
+}
+
+private fun enableCollectionSafe(classLoader: ClassLoaderReference) {
+  try {
+    DebuggerUtilsEx.enableCollection(classLoader)
+  } catch (_: VMDisconnectedException) {
+    // VM is already disconnected; no need to re-enable collection.
+  } catch (_: ObjectCollectedException) {
+    // Already collected.
+  }
 }
 
 private data class ClassWithDeps(val cls: Class<*>, val deps: List<String>)
@@ -59,18 +94,32 @@ class AndroidJdiHelperClassLoader : JdiHelperClassLoader {
 
   override fun getHelperClass(cls: Class<*>, context: EvaluationContextImpl, vararg additionalClassesToLoad: String): ClassType? {
     val vmProxy = context.virtualMachineProxy
-    val cache = vmProxy.getOrCreateUserData(AndroidHelperClassCache.ANDROID_HELPER_CLASS_CACHE_KEY) { AndroidHelperClassCache() }
+    val cache =
+      vmProxy.getOrCreateUserData(AndroidHelperClassCache.ANDROID_HELPER_CLASS_CACHE_KEY) {
+        AndroidHelperClassCache(context.debugProcess)
+      }
     val key = ClassWithDeps(cls, additionalClassesToLoad.asList())
     val cached = cache.classToJDIType[key]
     if (cached != null) {
-      return cached
+      return cached.classType
     }
-    val inMemoryClassLoader = findOrLoadInMemoryClassLoaderSafe(context) ?: return null
-    val loadedClass = loadClasses(cls, context, inMemoryClassLoader, *additionalClassesToLoad)
-    if (loadedClass != null) {
-      cache.classToJDIType[key] = loadedClass
+    val evalContext = context.withAutoLoadClasses(true)
+    val inMemoryClassLoader = findOrLoadInMemoryClassLoaderSafe(evalContext) ?: return null
+    val loaded = loadClasses(cls, evalContext, inMemoryClassLoader, *additionalClassesToLoad) ?: return null
+    try {
+      DebuggerUtilsEx.disableCollection(loaded.classLoader)
+    } catch (_: ObjectCollectedException) {
+      return null
+    } catch (_: VMDisconnectedException) {
+      return null
     }
-    return loadedClass
+    // Check the cache again, as class loader creation causes evaluation and DMT fork, so a race can appear.
+    val previouslyCached = cache.classToJDIType.putIfAbsent(key, loaded)
+    if (previouslyCached != null) {
+      enableCollectionSafe(loaded.classLoader)
+      return previouslyCached.classType
+    }
+    return loaded.classType
   }
 }
 
@@ -79,18 +128,19 @@ private fun loadClasses(
   context: EvaluationContextImpl,
   inMemoryClassLoader: ClassType,
   vararg additionalClassesToLoad: String,
-): ClassType? {
+): CachedHelperClass? {
   val constructorMethod =
     inMemoryClassLoader.concreteMethodByName(JVMNameUtil.CONSTRUCTOR_NAME, "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V") ?: return null
 
   val classesBytes = getBytes(cls, *additionalClassesToLoad) ?: return null
   val dexBytes = dex(context, classesBytes) ?: return null
-  val dexByteBuffer = wrapToByteBuffer(dexBytes, context)
+  val dexByteBuffer = wrapToByteBuffer(dexBytes, context) ?: return null
   val classLoader =
-    context.debugProcess.newInstance(context, inMemoryClassLoader, constructorMethod, listOf(dexByteBuffer, context.classLoader), 0, true)
-      as? ClassLoaderReference ?: return null
-  context.keep(classLoader)
-  return context.debugProcess.findClass(context, cls.name, classLoader) as? ClassType
+    context.computeAndKeep {
+      context.debugProcess.newInstance(context, inMemoryClassLoader, constructorMethod, listOf(dexByteBuffer, context.classLoader), 0, true)
+    } as? ClassLoaderReference ?: return null
+  val classType = context.debugProcess.findClass(context, cls.name, classLoader) as? ClassType ?: return null
+  return CachedHelperClass(classLoader, classType)
 }
 
 private fun getBytes(cls: Class<*>, vararg additionalClassesToLoad: String): Collection<ByteArray>? {
@@ -151,5 +201,7 @@ private fun wrapToByteBuffer(bytes: ByteArray, context: EvaluationContextImpl): 
   val debugProcess = context.debugProcess
   val byteBufferClass = debugProcess.findClass(context, "java.nio.ByteBuffer", context.classLoader) as? ClassType ?: return null
   val wrapMethod = byteBufferClass.concreteMethodByName("wrap", "([B)Ljava/nio/ByteBuffer;") ?: return null
-  return debugProcess.invokeMethod(context, byteBufferClass, wrapMethod, listOf(bytesMirror), true) as? ObjectReference
+  return context.computeAndKeep {
+    debugProcess.invokeMethod(context, byteBufferClass, wrapMethod, listOf(bytesMirror), true)
+  } as? ObjectReference
 }
