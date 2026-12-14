@@ -391,6 +391,104 @@ class ModelEqualityTest {
   }
 
   @Test
+  fun testResolvedLibraryEqualityIsMemoizedPerResolverPair() {
+    class CountingLibraryTable(valueAtLibIndex: IdeLibrary) : AbstractList<List<IdeLibrary>>() {
+      private val backing = libraryTable { index -> if (index == libIndex) listOf(valueAtLibIndex) else otherLibrary(index) }
+      var reads = 0
+        private set
+
+      override val size: Int = backing.size
+
+      override fun get(index: Int): List<IdeLibrary> {
+        reads++
+        return backing[index]
+      }
+    }
+
+    val referencedLibraryIndices =
+      (listOf(variantWithLibDependency.mainArtifact) + variantWithLibDependency.deviceTestArtifacts)
+        .flatMap { it.compileClasspathCore.dependencies + it.runtimeClasspathCore.dependencies }
+        .plus(
+          variantWithLibDependency.hostTestArtifacts.flatMap { it.compileClasspathCore.dependencies + it.runtimeClasspathCore.dependencies }
+        )
+        .plus(
+          variantWithLibDependency.testSuiteComponents
+            .flatMap { it.hostTestSuiteArtifacts + it.deviceTestSuiteArtifacts }
+            .flatMap { it.compileClasspathCore.dependencies + it.runtimeClasspathCore.dependencies }
+        )
+        .mapTo(mutableSetOf()) { it.target.libraryIndex }
+
+    val firstTable = CountingLibraryTable(moduleLibrary(":lib"))
+    val equalTable = CountingLibraryTable(moduleLibrary(":lib"))
+    val firstResolver = resolverOf(firstTable)
+    val equalResolver = resolverOf(equalTable)
+    val firstVariant = IdeVariantImpl(variantWithLibDependency, firstResolver)
+    val equalVariant = IdeVariantImpl(variantWithLibDependency, equalResolver)
+
+    // Each referenced index across all artifacts and classpaths of the variant should be read once from each resolver's table.
+    assertThat(firstVariant).isEqualTo(equalVariant)
+    assertThat(firstTable.reads).isEqualTo(referencedLibraryIndices.size)
+    assertThat(equalTable.reads).isEqualTo(referencedLibraryIndices.size)
+
+    // Repeating variant or direct artifact comparisons in either order or on fresh wrappers must reuse cached entry results.
+    assertThat(equalVariant).isEqualTo(firstVariant)
+    assertThat(IdeVariantImpl(variantWithLibDependency, firstResolver)).isEqualTo(IdeVariantImpl(variantWithLibDependency, equalResolver))
+    assertThat(firstVariant.mainArtifact).isEqualTo(equalVariant.mainArtifact)
+    assertThat(equalVariant.mainArtifact).isEqualTo(firstVariant.mainArtifact)
+    assertThat(firstVariant.deviceTestArtifacts.single()).isEqualTo(equalVariant.deviceTestArtifacts.single())
+    assertThat(firstVariant.hostTestArtifacts.single()).isEqualTo(equalVariant.hostTestArtifacts.single())
+    assertThat(firstVariant.testSuiteComponents.single()).isEqualTo(equalVariant.testSuiteComponents.single())
+    assertThat(firstVariant.testSuiteComponents.single().hostTestSuiteArtifacts.single())
+      .isEqualTo(equalVariant.testSuiteComponents.single().hostTestSuiteArtifacts.single())
+    assertThat(firstVariant.testSuiteComponents.single().deviceTestSuiteArtifacts.single())
+      .isEqualTo(equalVariant.testSuiteComponents.single().deviceTestSuiteArtifacts.single())
+    assertThat(firstTable.reads).isEqualTo(referencedLibraryIndices.size)
+    assertThat(equalTable.reads).isEqualTo(referencedLibraryIndices.size)
+
+    // Also verify memoization when comparing artifacts directly first on a fresh pair of resolvers.
+    val artifactFirstTable = CountingLibraryTable(moduleLibrary(":lib"))
+    val artifactEqualTable = CountingLibraryTable(moduleLibrary(":lib"))
+    val artifactFirstVariant = IdeVariantImpl(variantWithLibDependency, resolverOf(artifactFirstTable))
+    val artifactEqualVariant = IdeVariantImpl(variantWithLibDependency, resolverOf(artifactEqualTable))
+    assertThat(artifactFirstVariant.mainArtifact).isEqualTo(artifactEqualVariant.mainArtifact)
+    assertThat(artifactFirstVariant.deviceTestArtifacts.single()).isEqualTo(artifactEqualVariant.deviceTestArtifacts.single())
+    assertThat(artifactFirstVariant.hostTestArtifacts.single()).isEqualTo(artifactEqualVariant.hostTestArtifacts.single())
+    assertThat(artifactFirstVariant.testSuiteComponents.single()).isEqualTo(artifactEqualVariant.testSuiteComponents.single())
+    assertThat(artifactFirstVariant.testSuiteComponents.single().hostTestSuiteArtifacts.single())
+      .isEqualTo(artifactEqualVariant.testSuiteComponents.single().hostTestSuiteArtifacts.single())
+    assertThat(artifactFirstVariant.testSuiteComponents.single().deviceTestSuiteArtifacts.single())
+      .isEqualTo(artifactEqualVariant.testSuiteComponents.single().deviceTestSuiteArtifacts.single())
+    assertThat(artifactFirstVariant).isEqualTo(artifactEqualVariant)
+    assertThat(artifactFirstTable.reads).isEqualTo(referencedLibraryIndices.size)
+    assertThat(artifactEqualTable.reads).isEqualTo(referencedLibraryIndices.size)
+
+    val differentTable = CountingLibraryTable(moduleLibrary(":other-lib"))
+    val differentVariant = IdeVariantImpl(variantWithLibDependency, resolverOf(differentTable))
+    assertThat(firstVariant).isNotEqualTo(differentVariant)
+    assertThat(firstVariant.mainArtifact).isNotEqualTo(differentVariant.mainArtifact)
+    assertThat(firstVariant.deviceTestArtifacts.single()).isNotEqualTo(differentVariant.deviceTestArtifacts.single())
+    assertThat(firstVariant.hostTestArtifacts.single()).isNotEqualTo(differentVariant.hostTestArtifacts.single())
+    assertThat(firstVariant.testSuiteComponents.single()).isNotEqualTo(differentVariant.testSuiteComponents.single())
+    assertThat(firstVariant.testSuiteComponents.single().hostTestSuiteArtifacts.single())
+      .isNotEqualTo(differentVariant.testSuiteComponents.single().hostTestSuiteArtifacts.single())
+    assertThat(firstVariant.testSuiteComponents.single().deviceTestSuiteArtifacts.single())
+      .isNotEqualTo(differentVariant.testSuiteComponents.single().deviceTestSuiteArtifacts.single())
+    val firstReadsAfterInequality = firstTable.reads
+    val differentReadsAfterInequality = differentTable.reads
+    assertThat(differentVariant).isNotEqualTo(firstVariant)
+    assertThat(differentVariant.mainArtifact).isNotEqualTo(firstVariant.mainArtifact)
+    assertThat(differentVariant.deviceTestArtifacts.single()).isNotEqualTo(firstVariant.deviceTestArtifacts.single())
+    assertThat(differentVariant.hostTestArtifacts.single()).isNotEqualTo(firstVariant.hostTestArtifacts.single())
+    assertThat(differentVariant.testSuiteComponents.single()).isNotEqualTo(firstVariant.testSuiteComponents.single())
+    assertThat(differentVariant.testSuiteComponents.single().hostTestSuiteArtifacts.single())
+      .isNotEqualTo(firstVariant.testSuiteComponents.single().hostTestSuiteArtifacts.single())
+    assertThat(differentVariant.testSuiteComponents.single().deviceTestSuiteArtifacts.single())
+      .isNotEqualTo(firstVariant.testSuiteComponents.single().deviceTestSuiteArtifacts.single())
+    assertThat(firstTable.reads).isEqualTo(firstReadsAfterInequality)
+    assertThat(differentTable.reads).isEqualTo(differentReadsAfterInequality)
+  }
+
+  @Test
   fun testIdeVariantCoreImpl() {
     EqualsVerifier.forClass(IdeVariantCoreImpl::class.java)
       .withCachedHashCode("cachedHashCode", "computeHashCode", example.variants.first())
