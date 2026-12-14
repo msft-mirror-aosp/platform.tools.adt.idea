@@ -514,6 +514,8 @@ public final class CpuProfilerStageTest extends AspectObserver {
     List<Trace.TraceInfo> traces =
       CpuProfiler.getTraceInfoFromSession(myStage.getStudioProfilers().getClient(), myStage.getStudioProfilers().getSession());
     assertThat(traces).hasSize(1);
+    assertThat(traces.get(0).getConfiguration().getSimpleperfOptions().getSymbolDirsList())
+      .containsExactly(FakeIdeProfilerServices.FAKE_SYMBOL_DIR);
     assertThat(traces.get(0).getConfiguration().getSimpleperfOptions().getProguardMappingFilesList())
       .containsExactly("/path/to/mapping.txt");
     assertThat(myServices.getLastRequestedProguardMappingDeviceSerial()).isEqualTo(myStage.getStudioProfilers().getDevice().getSerial());
@@ -576,22 +578,29 @@ public final class CpuProfilerStageTest extends AspectObserver {
     List<Trace.TraceInfo> traces =
       CpuProfiler.getTraceInfoFromSession(myStage.getStudioProfilers().getClient(), myStage.getStudioProfilers().getSession());
     assertThat(traces).hasSize(1);
+    assertThat(traces.get(0).getConfiguration().getSimpleperfOptions().getSymbolDirsList())
+      .containsExactly(FakeIdeProfilerServices.FAKE_SYMBOL_DIR);
     assertThat(traces.get(0).getConfiguration().getSimpleperfOptions().getProguardMappingFilesList())
       .containsExactly("/path/to/mapping.txt");
     assertThat(myServices.getLastRequestedProguardMappingPackageName()).isEqualTo("com.example.app");
   }
 
   @Test
-  public void nonSimpleperfStartCapturingDoesNotQueryProguardMapping() throws InterruptedException {
+  public void nonSimpleperfStartCapturingDoesNotQueryNativeSymbolsOrProguardMapping() throws InterruptedException {
     myServices.enableDeobfuscationForCallstackSample(true);
     myServices.setAppDeployedByStudio(true);
     String processName = myStage.getStudioProfilers().getProcess().getName();
     myServices.setProguardMappings(Map.of(processName, "/path/to/mapping.txt"));
+
     myStage.getProfilerConfigModel().setProfilingConfiguration(
       ArtInstrumentedConfiguration.create("My ART Config", myServices.getFeatureConfig().isMethodTraceInEditorEnabled()));
+    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
+    CpuProfilerTestUtils.stopCapturing(myStage, myTransportService, true, null);
 
+    myStage.getProfilerConfigModel().setProfilingConfiguration(new PerfettoSystemTraceConfiguration("My Perfetto Config", false));
     CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
 
+    assertThat(myServices.getNativeSymbolsDirectoriesRequestCount()).isEqualTo(0);
     assertThat(myServices.getLastRequestedProguardMappingPackageName()).isNull();
   }
 

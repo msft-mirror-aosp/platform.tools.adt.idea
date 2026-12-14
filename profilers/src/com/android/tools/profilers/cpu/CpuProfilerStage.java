@@ -303,14 +303,15 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
 
     Map<AdditionalOptions, Object> additionalOptions = new HashMap<>();
     additionalOptions.put(AdditionalOptions.APP_PKG_NAME, process.getName());
-    additionalOptions.put(AdditionalOptions.SYMBOL_DIRS,
-                          getStudioProfilers().getIdeServices().getNativeSymbolsDirectories());
-    if (config.getTraceType() == ProfilingConfiguration.TraceType.SIMPLEPERF &&
-        getStudioProfilers().getIdeServices().getFeatureConfig().isDeobfuscationForCallstackSampleEnabled()) {
-      Map<String, String> proguardMaps = TraceDeobfuscator.resolveProguardMap(
-        getStudioProfilers().getIdeServices(), process.getName(), getStudioProfilers().getDevice().getSerial());
-      if (!proguardMaps.isEmpty()) {
-        additionalOptions.put(AdditionalOptions.PROGUARD_MAPPING_FILES, List.copyOf(proguardMaps.values()));
+    if (config.getTraceType() == ProfilingConfiguration.TraceType.SIMPLEPERF) {
+      additionalOptions.put(AdditionalOptions.SYMBOL_DIRS,
+                            getStudioProfilers().getIdeServices().getNativeSymbolsDirectories());
+      if (getStudioProfilers().getIdeServices().getFeatureConfig().isDeobfuscationForCallstackSampleEnabled()) {
+        Map<String, String> proguardMaps = TraceDeobfuscator.resolveProguardMap(
+          getStudioProfilers().getIdeServices(), process.getName(), getStudioProfilers().getDevice().getSerial());
+        if (!proguardMaps.isEmpty()) {
+          additionalOptions.put(AdditionalOptions.PROGUARD_MAPPING_FILES, List.copyOf(proguardMaps.values()));
+        }
       }
     }
     config.addOptions(configurationBuilder, additionalOptions);
