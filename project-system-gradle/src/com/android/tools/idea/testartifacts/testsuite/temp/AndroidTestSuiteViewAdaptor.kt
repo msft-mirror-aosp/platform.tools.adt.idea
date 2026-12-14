@@ -35,13 +35,11 @@ import com.intellij.openapi.externalSystem.model.task.event.SuccessResult
 import com.intellij.openapi.externalSystem.model.task.event.TestAssertionFailure
 import com.intellij.openapi.externalSystem.model.task.event.TestFailure
 import com.intellij.openapi.util.io.FileUtil
-import org.jetbrains.plugins.gradle.execution.test.runner.events.TestEventXPPXmlView
 
 /**
- * Adaptor to populate test status into [AndroidTestSuiteView] from [TestEventXPPXmlView].
+ * Adaptor to populate test status into [AndroidTestSuiteView] from the test events of a Gradle test task.
  *
- * This class processes test events from a Gradle test runner, formatted as [TestEventXPPXmlView], and updates a corresponding
- * [AndroidTestSuiteView] to display the test results.
+ * This class processes the test events and updates a corresponding [AndroidTestSuiteView] to display the test results.
  *
  * ## Requirements
  * This adaptor is specifically designed to work with test engines that publish a `deviceId` as an "additionalTestArtifacts" during the test

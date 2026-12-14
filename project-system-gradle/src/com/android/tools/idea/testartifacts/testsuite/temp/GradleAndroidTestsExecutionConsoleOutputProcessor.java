@@ -59,7 +59,7 @@ public final class GradleAndroidTestsExecutionConsoleOutputProcessor {
     }
   }
 
-  private static TestSuiteViewAdaptor getAdaptor(@NotNull AndroidTestSuiteView executionConsole) {
+  static TestSuiteViewAdaptor getAdaptor(@NotNull AndroidTestSuiteView executionConsole) {
     var existing = executionConsole.getUserData(ADAPTOR_KEY);
     if (existing != null) {
       return existing;

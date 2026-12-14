@@ -42,6 +42,7 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.externalSystem.execution.ExternalSystemExecutionConsoleManager;
 import com.intellij.openapi.externalSystem.model.ProjectSystemId;
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTask;
+import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskNotificationEvent;
 import com.intellij.openapi.externalSystem.service.execution.ExternalSystemRunConfiguration;
 import com.intellij.openapi.externalSystem.service.execution.ExternalSystemRunConfigurationViewManager;
 import com.intellij.openapi.externalSystem.service.internal.ExternalSystemExecuteTaskTask;
@@ -152,6 +153,11 @@ public final class GradleAndroidTestsExecutionConsoleManager
                        @NotNull String text,
                        @NotNull Key processOutputType) {
     GradleAndroidTestsExecutionConsoleOutputProcessor.onOutput(executionConsole, text, processOutputType);
+  }
+
+  @Override
+  public void onStatusChange(@NotNull AndroidTestSuiteView executionConsole, @NotNull ExternalSystemTaskNotificationEvent event) {
+    GradleAndroidTestEventsProcessor.onStatusChange(executionConsole, event);
   }
 
   @Override
