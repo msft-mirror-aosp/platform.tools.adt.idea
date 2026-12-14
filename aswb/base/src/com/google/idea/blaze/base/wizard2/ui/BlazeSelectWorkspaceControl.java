@@ -24,6 +24,7 @@ import com.google.idea.blaze.base.wizard2.BlazeSelectWorkspaceOption;
 import com.google.idea.blaze.base.wizard2.BlazeWizardOptionProvider;
 import com.google.idea.blaze.base.wizard2.BlazeWizardUserSettings;
 import com.google.idea.blaze.base.wizard2.TopLevelSelectWorkspaceOption;
+import com.google.idea.blaze.base.wizard2.WorkspaceTypeData;
 import com.google.idea.blaze.base.wizard2.WorkspaceTypeList;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.options.CancelledConfigurationException;
@@ -154,11 +155,12 @@ public class BlazeSelectWorkspaceControl {
   }
 
   public void validateAndUpdateBuilder() throws ConfigurationException {
+    WorkspaceTypeData workspaceData = getSelectedOption().getWorkspaceData();
     if (!ExtendableBazelProjectCreator.getInstance()
-        .canCreateProject(getSelectedOption().getWorkspaceData().buildSystem())) {
+        .canCreateProject(workspaceData.buildSystem())) {
       throw new CancelledConfigurationException();
     }
-    getSelectedOption().validateAndUpdateBuilder(builder);
+    builder.setWorkspaceData(workspaceData);
   }
 
   private static final String OPTION_KEY = "select-workspace.selected-option";
