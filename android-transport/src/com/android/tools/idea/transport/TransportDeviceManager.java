@@ -480,16 +480,11 @@ public final class TransportDeviceManager implements AndroidDebugBridge.IDebugBr
        */
       ClassLoader stashedContextClassLoader = Thread.currentThread().getContextClassLoader();
       Thread.currentThread().setContextClassLoader(NettyChannelBuilder.class.getClassLoader());
-      ManagedChannel transportChannel = NettyChannelBuilder
-        .forAddress("localhost", localPort)
-        .usePlaintext()
-        .maxInboundMessageSize(MAX_MESSAGE_SIZE)
-        .build();
+      myTransportProxy = TransportProxy.create(myDevice, transportDevice, localPort, MAX_MESSAGE_SIZE);
       Thread.currentThread().setContextClassLoader(stashedContextClassLoader);
 
       // Creates a proxy server that the datastore connects to.
       String channelName = myDevice.getSerialNumber();
-      myTransportProxy = new TransportProxy(myDevice, transportDevice, transportChannel);
       for (TransportConfigContributor extension : TransportConfigContributor.EP_NAME.getExtensions()) {
         extension.customizeProxyService(myTransportProxy);
       }

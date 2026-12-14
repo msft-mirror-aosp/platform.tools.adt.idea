@@ -23,7 +23,14 @@ import com.android.tools.profiler.proto.Transport;
 import com.android.tools.idea.io.grpc.ManagedChannel;
 import com.android.tools.idea.io.grpc.Server;
 import com.android.tools.idea.io.grpc.inprocess.InProcessServerBuilder;
+import com.android.tools.idea.io.grpc.netty.NettyChannelBuilder;
+import com.android.tools.idea.io.netty.channel.EventLoopGroup;
+import com.android.tools.idea.io.netty.channel.MultiThreadIoEventLoopGroup;
+import com.android.tools.idea.io.netty.channel.nio.NioIoHandler;
+import com.android.tools.idea.io.netty.channel.socket.nio.NioSocketChannel;
+import com.android.tools.idea.io.netty.util.concurrent.DefaultThreadFactory;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -31,6 +38,7 @@ import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.TimeUnit;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Manages the start/stop of a proxy layer that run services bridging between the transport database and device daemon.
@@ -58,14 +66,62 @@ public class TransportProxy {
   private Server myProxyServer;
   @NotNull private final IDevice myDevice;
   @NotNull private final ManagedChannel myTransportChannel;
+  @NotNull private final EventLoopGroup myEventLoopGroup;
   @NotNull private final TransportServiceProxy myProxyService;
   @NotNull private final LinkedBlockingDeque<Common.Event> myProxyEventQueue = new LinkedBlockingDeque<>();
   // General file/byte cache used in the proxy layer.
   @NotNull private final Map<String, String> myProxyFilePathCache = Collections.synchronizedMap(new HashMap<>());
 
-  public TransportProxy(@NotNull IDevice ddmlibDevice, @NotNull Common.Device transportDevice, @NotNull ManagedChannel transportChannel) {
+  /**
+   * Creates a {@link TransportProxy} backed by a dedicated single-thread Netty NIO event loop for
+   * one daemon connection.
+   *
+   * <p>The returned proxy owns its {@link ManagedChannel} and {@link EventLoopGroup}; callers must
+   * invoke {@link #disconnect()} to release them.
+   */
+  @NotNull
+  public static TransportProxy create(
+    @NotNull IDevice ddmlibDevice,
+    @NotNull Common.Device transportDevice,
+    int localPort,
+    int maxMessageSize) {
+    EventLoopGroup eventLoopGroup = null;
+    ManagedChannel transportChannel = null;
+    try {
+      // One daemon NIO thread is enough for localhost HTTP/2 framing; gRPC runs deframing and
+      // callbacks on its application executor.
+      eventLoopGroup = new MultiThreadIoEventLoopGroup(
+        1, new DefaultThreadFactory("transport-device-grpc", /* daemon= */ true), NioIoHandler.newFactory());
+      // gRPC requires an explicit channel type with a custom EventLoopGroup; use NioSocketChannel
+      // to match the NIO group (on Linux studio-grpc otherwise defaults to Epoll).
+      transportChannel = NettyChannelBuilder
+        .forAddress("localhost", localPort)
+        .usePlaintext()
+        .maxInboundMessageSize(maxMessageSize)
+        .eventLoopGroup(eventLoopGroup)
+        .channelType(NioSocketChannel.class, InetSocketAddress.class)
+        .build();
+      return new TransportProxy(ddmlibDevice, transportDevice, transportChannel, eventLoopGroup);
+    }
+    catch (Throwable t) {
+      try {
+        shutdownTransport(transportChannel, eventLoopGroup);
+      }
+      catch (Throwable shutdownException) {
+        t.addSuppressed(shutdownException);
+      }
+      throw t;
+    }
+  }
+
+  private TransportProxy(
+    @NotNull IDevice ddmlibDevice,
+    @NotNull Common.Device transportDevice,
+    @NotNull ManagedChannel transportChannel,
+    @NotNull EventLoopGroup eventLoopGroup) {
     myDevice = ddmlibDevice;
     myTransportChannel = transportChannel;
+    myEventLoopGroup = eventLoopGroup;
     myProxyService = new TransportServiceProxy(ddmlibDevice, transportDevice, transportChannel, myProxyEventQueue, myProxyFilePathCache);
   }
 
@@ -120,14 +176,33 @@ public class TransportProxy {
     // Shutdown instead of shutdown now so that the proxy services have a chance to finish sending through their data.
     myProxyServer.shutdown();
 
-    if (!myTransportChannel.isShutdown()) {
-      myTransportChannel.shutdown();
-    }
+    // gRPC wraps caller-supplied EventLoopGroups in FixedObjectPool and never shuts them down,
+    // so terminate the channel first and then shut down myEventLoopGroup.
+    shutdownTransport(myTransportChannel, myEventLoopGroup);
+  }
+
+  private static void shutdownTransport(@Nullable ManagedChannel channel, @Nullable EventLoopGroup eventLoopGroup) {
     try {
-      myTransportChannel.awaitTermination(2, TimeUnit.SECONDS);
+      if (channel != null) {
+        if (!channel.isShutdown()) {
+          channel.shutdown();
+        }
+        try {
+          if (!channel.awaitTermination(2, TimeUnit.SECONDS)) {
+            channel.shutdownNow();
+            channel.awaitTermination(1, TimeUnit.SECONDS);
+          }
+        }
+        catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          channel.shutdownNow();
+        }
+      }
     }
-    catch (InterruptedException e) {
-      throw new RuntimeException(e);
+    finally {
+      if (eventLoopGroup != null) {
+        eventLoopGroup.shutdownGracefully(0, 1, TimeUnit.SECONDS);
+      }
     }
   }
 
