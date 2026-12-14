@@ -22,18 +22,18 @@ import com.android.resources.ResourceUrl
 import com.android.tools.configurations.Configuration
 import com.android.tools.rendering.RenderResult
 import com.android.tools.rendering.parsers.TagSnapshot
-import com.android.tools.visuallint.VisualLintConfiguration
-import com.android.tools.visuallint.VisualLintRenderResult
-import com.android.tools.visuallint.VisualLintViewInfoProvider
+import com.android.tools.uicheck.studio.UiCheckConfiguration
+import com.android.tools.uicheck.studio.UiCheckRenderResult
+import com.android.tools.uicheck.studio.UiCheckViewInfoProvider
 
 /**
- * Converts a [RenderResult] to a [VisualLintRenderResult].
+ * Converts a [RenderResult] to a [UiCheckRenderResult].
  *
  * This extension function maps the rendering output, including root views and validator results, into a format suitable for visual linting
  * analysis.
  */
-fun RenderResult.toVisualLintRenderResult(): VisualLintRenderResult {
-  return VisualLintRenderResult(
+fun RenderResult.toVisualLintRenderResult(): UiCheckRenderResult {
+  return UiCheckRenderResult(
     rootViews = rootViews,
     systemRootViews = systemRootViews,
     configuration = renderContext?.configuration?.toVisualLintConfiguration(),
@@ -42,15 +42,15 @@ fun RenderResult.toVisualLintRenderResult(): VisualLintRenderResult {
 }
 
 /**
- * Converts a [Configuration] to a [VisualLintConfiguration].
+ * Converts a [Configuration] to a [UiCheckConfiguration].
  *
  * This helper function extracts device, state, density, and locale information from the rendering configuration to be used during visual
  * linting.
  */
-fun Configuration.toVisualLintConfiguration(): VisualLintConfiguration =
-  VisualLintConfiguration(device = device, deviceState = deviceState, density = density, locale = locale)
+fun Configuration.toVisualLintConfiguration(): UiCheckConfiguration =
+  UiCheckConfiguration(device = device, deviceState = deviceState, density = density, locale = locale)
 
-object CustomVisualLintViewInfoProvider : VisualLintViewInfoProvider {
+object CustomVisualLintViewInfoProvider : UiCheckViewInfoProvider {
   override fun simpleName(viewInfo: ViewInfo): String {
     if (viewInfo.cookie is TagSnapshot) {
       return (viewInfo.cookie as TagSnapshot).tagName.substringAfterLast('.')

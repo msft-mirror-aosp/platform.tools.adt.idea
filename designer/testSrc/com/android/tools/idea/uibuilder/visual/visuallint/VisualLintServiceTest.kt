@@ -35,7 +35,7 @@ import com.android.tools.rendering.RenderResult
 import com.android.tools.rendering.RenderService
 import com.android.tools.rendering.RenderTask
 import com.android.tools.rendering.tracking.notDisposedRenderTasks
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.util.concurrency.AppExecutorUtil
@@ -183,7 +183,7 @@ class VisualLintServiceTest {
         val wearIssues = visualLintIssueModel.issues
         assertEquals(13, wearIssues.size)
         wearIssues.forEach { assertEquals("Visual Lint Issue", it.category) }
-        val wearMarginIssues = wearIssues.filterIsInstance<VisualLintRenderIssue>().filter { it.type == VisualLintErrorType.WEAR_MARGIN }
+        val wearMarginIssues = wearIssues.filterIsInstance<VisualLintRenderIssue>().filter { it.type == UiCheckErrorType.WEAR_MARGIN }
         assertEquals(5, wearMarginIssues.size)
       } finally {
         serviceScope.cancel()
@@ -598,7 +598,7 @@ class VisualLintServiceTest {
           )
         atfModel.activate()
 
-        fun issueSignature(): Set<Pair<VisualLintErrorType, Set<String>>> =
+        fun issueSignature(): Set<Pair<UiCheckErrorType, Set<String>>> =
           visualLintIssueModel.issues
             .filterIsInstance<VisualLintRenderIssue>()
             .map { it.type to it.models.mapNotNull { m -> m.configuration.device?.displayName }.toSet() }

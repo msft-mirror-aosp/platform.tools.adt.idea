@@ -81,7 +81,7 @@ import com.android.tools.preview.PreviewDisplaySettings
 import com.android.tools.preview.PreviewDisplaySettings.Background
 import com.android.tools.rendering.RenderLogger
 import com.android.tools.rendering.RenderTask
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.android.utils.HtmlBuilder
 import com.google.common.truth.Truth.assertThat
 import com.google.wireless.android.sdk.stats.PreviewRefreshEvent
@@ -1562,7 +1562,7 @@ class ComposePreviewRepresentationTest {
           .severity(HighlightSeverity.WARNING)
           .contentDescriptionProvider { HtmlBuilder() }
           .components(mutableListOf())
-          .type(VisualLintErrorType.BOUNDS)
+          .type(UiCheckErrorType.BOUNDS)
           .build()
 
       surfaceSpy.visualLintIssueProvider.addAllIssues(listOf(issue))

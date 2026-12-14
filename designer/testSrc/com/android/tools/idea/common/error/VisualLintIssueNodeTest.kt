@@ -30,7 +30,7 @@ import com.android.tools.idea.uibuilder.visual.TestVisualizationContentProvider
 import com.android.tools.idea.uibuilder.visual.VisualizationToolWindowFactory
 import com.android.tools.idea.uibuilder.visual.visuallint.ViewVisualLintIssueProvider
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintRenderIssue
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.android.utils.HtmlBuilder
 import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
@@ -74,7 +74,7 @@ class VisualLintIssueNodeTest {
         .build()
 
     val issueProvider = ViewVisualLintIssueProvider(rule.testRootDisposable)
-    val issue = createTestVisualLintRenderIssue(VisualLintErrorType.BOUNDS, model.treeReader.components.first().children, issueProvider)
+    val issue = createTestVisualLintRenderIssue(UiCheckErrorType.BOUNDS, model.treeReader.components.first().children, issueProvider)
     val node = VisualLintIssueNode(issue, CommonIssueTestParentNode(rule.projectRule.project))
     val navigation = node.getNavigatable()
     assertNotNull(navigation)
@@ -95,7 +95,7 @@ class VisualLintIssueNodeTest {
   @RunsInEdt
   @Test
   fun testNotNavigateToComponentWhenSuppressed() {
-    val errorType = VisualLintErrorType.BOUNDS
+    val errorType = UiCheckErrorType.BOUNDS
     val model =
       NlModelBuilderUtil.model(
           rule.projectRule,
@@ -140,8 +140,7 @@ class VisualLintIssueNodeTest {
         .build()
 
     val issueProvider = ViewVisualLintIssueProvider(rule.testRootDisposable)
-    val issue =
-      createTestVisualLintRenderIssue(VisualLintErrorType.WEAR_MARGIN, model.treeReader.components.first().children, issueProvider)
+    val issue = createTestVisualLintRenderIssue(UiCheckErrorType.WEAR_MARGIN, model.treeReader.components.first().children, issueProvider)
     val node = VisualLintIssueNode(issue, CommonIssueTestParentNode(rule.projectRule.project))
     val navigation = node.getNavigatable()
     assertNotNull(navigation)
@@ -163,7 +162,7 @@ class VisualLintIssueNodeTest {
   @Test
   fun testNotNavigateToComponentWhenSuppressedForWear() {
     val configurationManager = ConfigurationManager.getOrCreateInstance(rule.projectRule.module)
-    val errorType = VisualLintErrorType.WEAR_MARGIN
+    val errorType = UiCheckErrorType.WEAR_MARGIN
     val model =
       NlModelBuilderUtil.model(
           rule.projectRule,
@@ -203,7 +202,7 @@ class VisualLintIssueNodeTest {
         .contentDescriptionProvider { HtmlBuilder() }
         .model(model)
         .components(mutableListOf(component))
-        .type(VisualLintErrorType.BOUNDS)
+        .type(UiCheckErrorType.BOUNDS)
         .build()
     val node = VisualLintIssueNode(issue, CommonIssueTestParentNode(rule.projectRule.project))
     assertEquals(0, node.getChildren().size)
@@ -226,7 +225,7 @@ class VisualLintIssueNodeTest {
         .contentDescriptionProvider { HtmlBuilder() }
         .model(model)
         .components(mutableListOf(component1))
-        .type(VisualLintErrorType.BOUNDS)
+        .type(UiCheckErrorType.BOUNDS)
         .build()
     val issue2 =
       VisualLintRenderIssue.builder()
@@ -235,7 +234,7 @@ class VisualLintIssueNodeTest {
         .contentDescriptionProvider { HtmlBuilder() }
         .model(model)
         .components(mutableListOf(component2))
-        .type(VisualLintErrorType.BOUNDS)
+        .type(UiCheckErrorType.BOUNDS)
         .build()
     val parentNode = CommonIssueTestParentNode(rule.projectRule.project)
     val node1 = VisualLintIssueNode(issue1, parentNode)
@@ -289,7 +288,7 @@ class VisualLintIssueNodeTest {
         .contentDescriptionProvider { HtmlBuilder() }
         .model(model)
         .components(mutableListOf(component))
-        .type(VisualLintErrorType.BOUNDS)
+        .type(UiCheckErrorType.BOUNDS)
         .build()
 
     assertEquals(expectedLine, issue.lineNumber)

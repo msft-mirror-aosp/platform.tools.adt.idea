@@ -33,8 +33,8 @@ import com.android.tools.idea.uibuilder.lint.createDefaultHyperLinkListener
 import com.android.tools.idea.uibuilder.property.support.PICK_A_RESOURCE
 import com.android.tools.idea.validator.ValidatorData
 import com.android.tools.lint.detector.api.Category
-import com.android.tools.visuallint.analyzers.describe
-import com.android.tools.visuallint.analyzers.summarize
+import com.android.tools.uicheck.studio.analyzers.describe
+import com.android.tools.uicheck.studio.analyzers.summarize
 import com.google.common.annotations.VisibleForTesting
 import com.google.common.collect.ImmutableCollection
 import com.intellij.lang.annotation.HighlightSeverity

@@ -21,7 +21,7 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.EdtAndroidProjectRule
 import com.android.tools.idea.uibuilder.NlModelBuilderUtil
 import com.android.tools.idea.uibuilder.visual.visuallint.ViewVisualLintIssueProvider
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.ui.tree.TreePathUtil
@@ -38,7 +38,7 @@ class DesignerIssueNodeVisitorTest {
   @RunsInEdt
   @Test
   fun testContinueVisitingNodesWhenIssueSummaryIsDifferent() {
-    val errorType = VisualLintErrorType.WEAR_MARGIN
+    val errorType = UiCheckErrorType.WEAR_MARGIN
     val model =
       NlModelBuilderUtil.model(
           rule.projectRule,

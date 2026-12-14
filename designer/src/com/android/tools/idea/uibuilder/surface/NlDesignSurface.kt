@@ -57,7 +57,7 @@ import com.android.tools.idea.uibuilder.scene.LayoutlibSceneManager
 import com.android.tools.idea.uibuilder.surface.NlScreenViewProvider.Companion.loadPreferredMode
 import com.android.tools.idea.uibuilder.surface.NlScreenViewProvider.Companion.savePreferredMode
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintIssueProvider
-import com.android.tools.visuallint.colorblindmode.ColorBlindMode
+import com.android.tools.uicheck.colorblindmode.ColorBlindMode
 import com.google.common.collect.ImmutableList
 import com.google.common.collect.ImmutableSet
 import com.google.common.collect.Iterables

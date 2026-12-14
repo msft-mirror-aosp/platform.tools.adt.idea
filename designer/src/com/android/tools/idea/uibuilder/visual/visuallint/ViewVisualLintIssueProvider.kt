@@ -20,7 +20,7 @@ import com.android.tools.idea.common.error.Issue
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.uibuilder.visual.analytics.VisualLintOrigin
 import com.android.tools.idea.uibuilder.visual.analytics.VisualLintUsageTracker
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.command.WriteCommandAction
 
@@ -35,7 +35,7 @@ class ViewVisualLintIssueProvider(parentDisposable: Disposable) : VisualLintIssu
       component
         .getAttribute(SdkConstants.TOOLS_URI, SdkConstants.ATTR_IGNORE)
         ?.split(",")
-        ?.mapNotNull { VisualLintErrorType.getTypeByIgnoredAttribute(it) }
+        ?.mapNotNull { UiCheckErrorType.getTypeByIgnoredAttribute(it) }
         ?.contains(type) ?: false
     }
 
@@ -51,7 +51,7 @@ class ViewVisualLintIssueProvider(parentDisposable: Disposable) : VisualLintIssu
  * TODO: Have two different suppress tasks for: (1) a single file, (2) all variant files. We also needs another project-level suppress task
  *   in the future.
  */
-class ViewVisualLintSuppressTask(private val typeToSuppress: VisualLintErrorType, private val components: List<NlComponent>) :
+class ViewVisualLintSuppressTask(private val typeToSuppress: UiCheckErrorType, private val components: List<NlComponent>) :
   VisualLintSuppressTask {
 
   override fun run() {

@@ -26,7 +26,7 @@ import com.android.tools.idea.uibuilder.visual.analytics.VisualLintUsageTracker
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintIssueProvider
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintRenderIssue
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintSuppressTask
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.runReadAction
@@ -67,7 +67,7 @@ class ComposeVisualLintIssueProvider(parentDisposable: Disposable) : VisualLintI
           val suppress = composableFunction.annotationEntries.find { it.fqNameMatches("kotlin.Suppress") } ?: return@let emptyList()
           suppress.valueArguments
             .mapNotNull { it.getArgumentExpression()?.text }
-            .mapNotNull { VisualLintErrorType.getTypeByIgnoredAttribute(it.substring(1, it.length - 1)) }
+            .mapNotNull { UiCheckErrorType.getTypeByIgnoredAttribute(it.substring(1, it.length - 1)) }
         } ?: emptyList()
       }
       issue.type in suppressedTypes
@@ -96,7 +96,7 @@ class ComposeVisualLintSuppressTask(
   private val facet: AndroidFacet,
   private val project: Project,
   private val previewElement: PsiComposePreviewElement,
-  private val issueType: VisualLintErrorType,
+  private val issueType: UiCheckErrorType,
 ) : VisualLintSuppressTask {
 
   override fun run() {

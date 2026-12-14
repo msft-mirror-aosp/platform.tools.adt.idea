@@ -18,7 +18,7 @@ package com.android.tools.idea.uibuilder.visual.analytics
 import com.android.tools.analytics.AnalyticsSettings
 import com.android.tools.analytics.UsageTracker
 import com.android.tools.idea.common.analytics.setApplicationId
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent
 import com.google.wireless.android.sdk.stats.LayoutEditorEvent
 import com.google.wireless.android.sdk.stats.VisualLintEvent
@@ -29,20 +29,20 @@ import java.util.concurrent.TimeUnit
 import org.jetbrains.android.facet.AndroidFacet
 
 interface VisualLintUsageTracker {
-  fun trackIssueCreation(issueType: VisualLintErrorType, origin: VisualLintOrigin, facet: AndroidFacet) {
+  fun trackIssueCreation(issueType: UiCheckErrorType, origin: VisualLintOrigin, facet: AndroidFacet) {
     track(VisualLintEvent.IssueEvent.CREATE_ISSUE, issueType, facet, origin)
   }
 
-  fun trackIssueIgnored(issueType: VisualLintErrorType, origin: VisualLintOrigin, facet: AndroidFacet) {
+  fun trackIssueIgnored(issueType: UiCheckErrorType, origin: VisualLintOrigin, facet: AndroidFacet) {
     track(VisualLintEvent.IssueEvent.IGNORE_ISSUE, issueType, facet, origin)
   }
 
-  fun trackBackgroundRuleStatusChanged(issueType: VisualLintErrorType, enabled: Boolean) {
+  fun trackBackgroundRuleStatusChanged(issueType: UiCheckErrorType, enabled: Boolean) {
     val event = if (enabled) VisualLintEvent.IssueEvent.ENABLE_BACKGROUND_RULE else VisualLintEvent.IssueEvent.DISABLE_BACKGROUND_RULE
     track(event, issueType, null)
   }
 
-  fun trackRuleStatusChanged(issueType: VisualLintErrorType, enabled: Boolean) {
+  fun trackRuleStatusChanged(issueType: UiCheckErrorType, enabled: Boolean) {
     val event = if (enabled) VisualLintEvent.IssueEvent.ENABLE_RULE else VisualLintEvent.IssueEvent.DISABLE_RULE
     track(event, issueType, null)
   }
@@ -51,7 +51,7 @@ interface VisualLintUsageTracker {
     track(VisualLintEvent.IssueEvent.CANCEL_BACKGROUND_ANALYSIS, null, null)
   }
 
-  fun trackClickHyperLink(issueType: VisualLintErrorType, origin: VisualLintOrigin) {
+  fun trackClickHyperLink(issueType: UiCheckErrorType, origin: VisualLintOrigin) {
     track(VisualLintEvent.IssueEvent.CLICK_DOCUMENTATION_LINK, issueType, null, origin)
   }
 
@@ -65,23 +65,23 @@ interface VisualLintUsageTracker {
 
   fun track(
     issueEvent: VisualLintEvent.IssueEvent,
-    issueType: VisualLintErrorType?,
+    issueType: UiCheckErrorType?,
     facet: AndroidFacet?,
     origin: VisualLintOrigin? = null,
   ) {
     val metricsIssueType =
       when (issueType) {
-        VisualLintErrorType.BOUNDS -> VisualLintEvent.IssueType.BOUNDS
-        VisualLintErrorType.BOTTOM_NAV -> VisualLintEvent.IssueType.BOTTOM_NAV
-        VisualLintErrorType.BOTTOM_APP_BAR -> VisualLintEvent.IssueType.BOTTOM_APP_BAR
-        VisualLintErrorType.OVERLAP -> VisualLintEvent.IssueType.OVERLAP
-        VisualLintErrorType.LONG_TEXT -> VisualLintEvent.IssueType.LONG_TEXT
-        VisualLintErrorType.ATF -> VisualLintEvent.IssueType.ATF
-        VisualLintErrorType.ATF_COLORBLIND -> VisualLintEvent.IssueType.ATF_COLORBLIND
-        VisualLintErrorType.LOCALE_TEXT -> VisualLintEvent.IssueType.LOCALE_TEXT
-        VisualLintErrorType.TEXT_FIELD_SIZE -> VisualLintEvent.IssueType.TEXT_FIELD_SIZE
-        VisualLintErrorType.BUTTON_SIZE -> VisualLintEvent.IssueType.BUTTON_SIZE
-        VisualLintErrorType.WEAR_MARGIN -> VisualLintEvent.IssueType.WEAR_MARGIN
+        UiCheckErrorType.BOUNDS -> VisualLintEvent.IssueType.BOUNDS
+        UiCheckErrorType.BOTTOM_NAV -> VisualLintEvent.IssueType.BOTTOM_NAV
+        UiCheckErrorType.BOTTOM_APP_BAR -> VisualLintEvent.IssueType.BOTTOM_APP_BAR
+        UiCheckErrorType.OVERLAP -> VisualLintEvent.IssueType.OVERLAP
+        UiCheckErrorType.LONG_TEXT -> VisualLintEvent.IssueType.LONG_TEXT
+        UiCheckErrorType.ATF -> VisualLintEvent.IssueType.ATF
+        UiCheckErrorType.ATF_COLORBLIND -> VisualLintEvent.IssueType.ATF_COLORBLIND
+        UiCheckErrorType.LOCALE_TEXT -> VisualLintEvent.IssueType.LOCALE_TEXT
+        UiCheckErrorType.TEXT_FIELD_SIZE -> VisualLintEvent.IssueType.TEXT_FIELD_SIZE
+        UiCheckErrorType.BUTTON_SIZE -> VisualLintEvent.IssueType.BUTTON_SIZE
+        UiCheckErrorType.WEAR_MARGIN -> VisualLintEvent.IssueType.WEAR_MARGIN
         else -> VisualLintEvent.IssueType.UNKNOWN_TYPE
       }
     logEvent(facet) {

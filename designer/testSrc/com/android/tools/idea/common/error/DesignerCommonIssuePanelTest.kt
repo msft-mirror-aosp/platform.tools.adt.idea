@@ -21,7 +21,7 @@ import com.android.tools.idea.common.model.NlModel
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.onEdt
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintRenderIssue
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.android.utils.HtmlBuilder
 import com.intellij.ide.DataManager
 import com.intellij.ide.IdeEventQueue
@@ -217,7 +217,7 @@ class DesignerCommonIssuePanelTest {
         .contentDescriptionProvider { HtmlBuilder() }
         .model(nlModel)
         .components(mutableListOf(component))
-        .type(VisualLintErrorType.BOUNDS)
+        .type(UiCheckErrorType.BOUNDS)
         .build()
 
     val model = DesignerCommonIssueModel()

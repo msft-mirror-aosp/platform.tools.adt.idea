@@ -705,7 +705,8 @@ studio_plugin(
             "//tools/adt/idea/nav/editor:intellij.android.nav.editor.gradle",
             "//tools/adt/idea/preview-designer:intellij.android.preview-designer",
             "//tools/adt/idea/wear-designer:intellij.android.wear-designer",
-            "//tools/base/visual-lint:studio.android.sdktools.visual-lint",
+            "//tools/base/uicheck/common:studio.android.sdktools.uicheck.common",
+            "//tools/base/uicheck/studio-validators:studio.android.sdktools.uicheck.studio-validators",
         ],
     },
     resources = {

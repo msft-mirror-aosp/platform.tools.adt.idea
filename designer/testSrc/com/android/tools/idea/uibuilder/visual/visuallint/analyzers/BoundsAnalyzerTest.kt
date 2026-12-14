@@ -21,8 +21,8 @@ import com.android.tools.idea.uibuilder.visual.visuallint.CustomVisualLintViewIn
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintConfiguration
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintRenderResult
 import com.android.tools.rendering.RenderTask
-import com.android.tools.visuallint.ViewInfoProvider
-import com.android.tools.visuallint.analyzers.BoundsAnalyzer
+import com.android.tools.uicheck.studio.ViewInfoProvider
+import com.android.tools.uicheck.studio.analyzers.BoundsAnalyzer
 import com.intellij.openapi.application.ApplicationManager
 import org.intellij.lang.annotations.Language
 import org.jetbrains.android.facet.AndroidFacet

@@ -16,14 +16,14 @@
 package com.android.tools.idea.uibuilder.visual.visuallint
 
 import com.android.tools.idea.uibuilder.visual.analytics.VisualLintUsageTracker
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.intellij.codeInspection.GlobalInspectionTool
 import com.intellij.codeInspection.options.OptPane
 import com.intellij.codeInspection.options.OptPane.checkbox
 import com.intellij.codeInspection.options.OptPane.pane
 import com.intellij.codeInspection.options.OptionController
 
-abstract class VisualLintInspection(val type: VisualLintErrorType) : GlobalInspectionTool() {
+abstract class VisualLintInspection(val type: UiCheckErrorType) : GlobalInspectionTool() {
   var runInBackground = true
 
   override fun worksInBatchModeOnly() = false
@@ -39,24 +39,24 @@ abstract class VisualLintInspection(val type: VisualLintErrorType) : GlobalInspe
   }
 }
 
-class AtfAnalyzerInspection : VisualLintInspection(VisualLintErrorType.ATF)
+class AtfAnalyzerInspection : VisualLintInspection(UiCheckErrorType.ATF)
 
-class BottomAppBarAnalyzerInspection : VisualLintInspection(VisualLintErrorType.BOTTOM_APP_BAR)
+class BottomAppBarAnalyzerInspection : VisualLintInspection(UiCheckErrorType.BOTTOM_APP_BAR)
 
-class BottomNavAnalyzerInspection : VisualLintInspection(VisualLintErrorType.BOTTOM_NAV)
+class BottomNavAnalyzerInspection : VisualLintInspection(UiCheckErrorType.BOTTOM_NAV)
 
-class BoundsAnalyzerInspection : VisualLintInspection(VisualLintErrorType.BOUNDS)
+class BoundsAnalyzerInspection : VisualLintInspection(UiCheckErrorType.BOUNDS)
 
-class ButtonSizeAnalyzerInspection : VisualLintInspection(VisualLintErrorType.BUTTON_SIZE)
+class ButtonSizeAnalyzerInspection : VisualLintInspection(UiCheckErrorType.BUTTON_SIZE)
 
-class LocaleAnalyzerInspection : VisualLintInspection(VisualLintErrorType.LOCALE_TEXT)
+class LocaleAnalyzerInspection : VisualLintInspection(UiCheckErrorType.LOCALE_TEXT)
 
-class LongTextAnalyzerInspection : VisualLintInspection(VisualLintErrorType.LONG_TEXT)
+class LongTextAnalyzerInspection : VisualLintInspection(UiCheckErrorType.LONG_TEXT)
 
-class OverlapAnalyzerInspection : VisualLintInspection(VisualLintErrorType.OVERLAP)
+class OverlapAnalyzerInspection : VisualLintInspection(UiCheckErrorType.OVERLAP)
 
-class SystemUiAnalyzerInspection : VisualLintInspection(VisualLintErrorType.SYSTEM_UI)
+class SystemUiAnalyzerInspection : VisualLintInspection(UiCheckErrorType.SYSTEM_UI)
 
-class TextFieldSizeAnalyzerInspection : VisualLintInspection(VisualLintErrorType.TEXT_FIELD_SIZE)
+class TextFieldSizeAnalyzerInspection : VisualLintInspection(UiCheckErrorType.TEXT_FIELD_SIZE)
 
-class WearMarginAnalyzerInspection : VisualLintInspection(VisualLintErrorType.WEAR_MARGIN)
+class WearMarginAnalyzerInspection : VisualLintInspection(UiCheckErrorType.WEAR_MARGIN)

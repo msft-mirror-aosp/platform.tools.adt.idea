@@ -27,11 +27,11 @@ import com.android.tools.idea.uibuilder.lint.getTextRange
 import com.android.tools.idea.uibuilder.visual.analytics.VisualLintOrigin
 import com.android.tools.idea.uibuilder.visual.analytics.VisualLintUsageTracker
 import com.android.tools.rendering.parsers.TagSnapshot
-import com.android.tools.visuallint.VisualLintAnalyzer.VisualLintIssueContent
-import com.android.tools.visuallint.VisualLintErrorType
-import com.android.tools.visuallint.analyzers.describe
-import com.android.tools.visuallint.analyzers.isLowContrast
-import com.android.tools.visuallint.colorblindmode.ColorBlindMode
+import com.android.tools.uicheck.UiCheckErrorType
+import com.android.tools.uicheck.colorblindmode.ColorBlindMode
+import com.android.tools.uicheck.studio.StudioUiCheckAnalyzer.UiCheckIssueContent
+import com.android.tools.uicheck.studio.analyzers.describe
+import com.android.tools.uicheck.studio.analyzers.isLowContrast
 import com.android.utils.HtmlBuilder
 import com.intellij.codeInsight.daemon.HighlightDisplayKey
 import com.intellij.designer.model.EmptyXmlTag
@@ -76,7 +76,7 @@ class VisualLintRenderIssue private constructor(builder: Builder) : Issue() {
   val models
     get() = synchronized(_models) { _models.toSet() }
 
-  val type: VisualLintErrorType = builder.type!!
+  val type: UiCheckErrorType = builder.type!!
   override val source = VisualLintIssueProvider.VisualLintIssueSource(models, components)
   override val summary = builder.summary!!
   override val severity = builder.severity!!
@@ -258,7 +258,7 @@ class VisualLintRenderIssue private constructor(builder: Builder) : Issue() {
     var model: NlModel? = null,
     var components: MutableList<NlComponent>? = null,
     var hyperlinkListener: HyperlinkListener? = null,
-    var type: VisualLintErrorType? = null,
+    var type: UiCheckErrorType? = null,
   ) {
 
     fun summary(summary: String) = apply { this.summary = summary }
@@ -273,7 +273,7 @@ class VisualLintRenderIssue private constructor(builder: Builder) : Issue() {
 
     fun hyperlinkListener(hyperlinkListener: HyperlinkListener?) = apply { this.hyperlinkListener = hyperlinkListener }
 
-    fun type(type: VisualLintErrorType) = apply { this.type = type }
+    fun type(type: UiCheckErrorType) = apply { this.type = type }
 
     fun build(): VisualLintRenderIssue {
       requireNotNull(summary)
@@ -301,7 +301,7 @@ class VisualLintRenderIssue private constructor(builder: Builder) : Issue() {
       return tag.psiXmlTag?.let { model.treeReader.findViewByTag(it) } ?: model.treeReader.components.firstOrNull()
     }
 
-    private fun getHyperlinkListener(issueOrigin: VisualLintOrigin, type: VisualLintErrorType): HyperlinkListener {
+    private fun getHyperlinkListener(issueOrigin: VisualLintOrigin, type: UiCheckErrorType): HyperlinkListener {
       val listener = createDefaultHyperLinkListener()
       return HyperlinkListener {
         listener.hyperlinkUpdate(it)
@@ -311,23 +311,21 @@ class VisualLintRenderIssue private constructor(builder: Builder) : Issue() {
       }
     }
 
-    private fun getSeverity(type: VisualLintErrorType, project: Project): HighlightSeverity {
+    private fun getSeverity(type: UiCheckErrorType, project: Project): HighlightSeverity {
       val key = HighlightDisplayKey.find(type.shortName)
       return key?.let { InspectionProfileManager.getInstance(project).currentProfile.getErrorLevel(it, null).severity }
         ?: HighlightSeverity.WARNING
     }
 
-    /** Create [VisualLintRenderIssue] for the given [VisualLintIssueContent]. */
-    fun createVisualLintRenderIssue(content: VisualLintIssueContent, model: NlModel, type: VisualLintErrorType): VisualLintRenderIssue {
+    /** Create [VisualLintRenderIssue] for the given [UiCheckIssueContent]. */
+    fun createVisualLintRenderIssue(content: UiCheckIssueContent, model: NlModel, type: UiCheckErrorType): VisualLintRenderIssue {
       var issueType = type
       var summary = content.message
       var descriptionProvider = content.descriptionProvider
       if (
-        type == VisualLintErrorType.ATF &&
-          appliedColorBlindFilter(model) != ColorBlindMode.NONE &&
-          content.atfIssue?.isLowContrast() == true
+        type == UiCheckErrorType.ATF && appliedColorBlindFilter(model) != ColorBlindMode.NONE && content.atfIssue?.isLowContrast() == true
       ) {
-        issueType = VisualLintErrorType.ATF_COLORBLIND
+        issueType = UiCheckErrorType.ATF_COLORBLIND
         summary = COLOR_BLIND_ISSUE_SUMMARY
         val colorBlindFilterName = appliedColorBlindFilter(model).displayName
         val description = content.atfIssue!!.describe()

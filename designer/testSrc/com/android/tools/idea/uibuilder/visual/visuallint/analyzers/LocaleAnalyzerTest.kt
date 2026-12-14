@@ -21,8 +21,8 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintConfiguration
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintRenderResult
 import com.android.tools.rendering.RenderTask
-import com.android.tools.visuallint.VisualLintBaseConfigIssues
-import com.android.tools.visuallint.analyzers.LocaleAnalyzer
+import com.android.tools.uicheck.studio.UiCheckBaseConfigIssues
+import com.android.tools.uicheck.studio.analyzers.LocaleAnalyzer
 import com.intellij.openapi.application.ApplicationManager
 import org.intellij.lang.annotations.Language
 import org.jetbrains.android.facet.AndroidFacet
@@ -80,7 +80,7 @@ class LocaleAnalyzerTest {
     val configuration = RenderTestUtil.getConfiguration(projectRule.module, layoutFile)
     val facet = AndroidFacet.getInstance(projectRule.module)!!
 
-    val analyzer = LocaleAnalyzer(VisualLintBaseConfigIssues())
+    val analyzer = LocaleAnalyzer(UiCheckBaseConfigIssues())
     RenderTestUtil.withRenderTask(facet, layoutFile, configuration) { task: RenderTask ->
       task.setDecorations(false)
       try {
@@ -143,7 +143,7 @@ class LocaleAnalyzerTest {
     val configuration = RenderTestUtil.getConfiguration(projectRule.module, layoutFile)
     val facet = AndroidFacet.getInstance(projectRule.module)!!
 
-    val analyzer = LocaleAnalyzer(VisualLintBaseConfigIssues())
+    val analyzer = LocaleAnalyzer(UiCheckBaseConfigIssues())
     RenderTestUtil.withRenderTask(facet, layoutFile, configuration) { task: RenderTask ->
       task.setDecorations(false)
       try {
@@ -205,7 +205,7 @@ class LocaleAnalyzerTest {
     val configuration = RenderTestUtil.getConfiguration(projectRule.module, layoutFile)
     val facet = AndroidFacet.getInstance(projectRule.module)!!
 
-    val analyzer = LocaleAnalyzer(VisualLintBaseConfigIssues())
+    val analyzer = LocaleAnalyzer(UiCheckBaseConfigIssues())
     RenderTestUtil.withRenderTask(facet, layoutFile, configuration) { task: RenderTask ->
       task.setDecorations(false)
       try {

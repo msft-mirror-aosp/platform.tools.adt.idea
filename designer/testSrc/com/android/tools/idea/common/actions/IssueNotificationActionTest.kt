@@ -28,7 +28,7 @@ import com.android.tools.idea.uibuilder.surface.NlDesignSurface
 import com.android.tools.idea.uibuilder.surface.NlSupportedActions
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintIssueProvider
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintRenderIssue
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.android.utils.HtmlBuilder
 import com.google.common.collect.ImmutableSet
 import com.intellij.analysis.problemsView.toolWindow.HighlightingPanel
@@ -188,7 +188,7 @@ class IssueNotificationActionTest {
       .contentDescriptionProvider { HtmlBuilder() }
       .model(nlModel)
       .components(mutableListOf(NlComponent(nlModel, 570L)))
-      .type(VisualLintErrorType.BOUNDS)
+      .type(UiCheckErrorType.BOUNDS)
       .build()
 }
 

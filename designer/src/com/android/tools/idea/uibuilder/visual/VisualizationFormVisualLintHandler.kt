@@ -21,7 +21,7 @@ import com.android.tools.idea.uibuilder.scene.LayoutlibSceneManager
 import com.android.tools.idea.uibuilder.surface.NlDesignSurface
 import com.android.tools.idea.uibuilder.visual.visuallint.ViewVisualLintIssueProvider
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintService
-import com.android.tools.visuallint.VisualLintBaseConfigIssues
+import com.android.tools.uicheck.studio.UiCheckBaseConfigIssues
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -30,7 +30,7 @@ import com.intellij.openapi.project.Project
 /** Helper class to handle the process of visual lint in [VisualizationForm]. */
 class VisualizationFormVisualLintHandler(parentDisposable: Disposable, private val project: Project, private val issueModel: IssueModel) {
 
-  private val myBaseConfigIssues = VisualLintBaseConfigIssues()
+  private val myBaseConfigIssues = UiCheckBaseConfigIssues()
   val lintIssueProvider = ViewVisualLintIssueProvider(parentDisposable)
 
   init {

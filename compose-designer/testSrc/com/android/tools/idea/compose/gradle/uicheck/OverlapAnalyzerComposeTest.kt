@@ -24,7 +24,7 @@ import com.android.tools.idea.uibuilder.scene.accessibilityBasedHierarchyParser
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintConfiguration
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintRenderResult
 import com.android.tools.preview.SingleComposePreviewElementInstance
-import com.android.tools.visuallint.analyzers.OverlapAnalyzer
+import com.android.tools.uicheck.studio.analyzers.OverlapAnalyzer
 import org.junit.Assert
 import org.junit.Rule
 import org.junit.Test

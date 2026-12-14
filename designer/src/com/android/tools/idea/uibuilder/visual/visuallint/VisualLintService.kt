@@ -37,20 +37,20 @@ import com.android.tools.rendering.RenderResult
 import com.android.tools.rendering.RenderService
 import com.android.tools.rendering.RenderTask
 import com.android.tools.res.LocalResourceRepository
-import com.android.tools.visuallint.ViewInfoProvider
-import com.android.tools.visuallint.VisualLintAnalyzer
-import com.android.tools.visuallint.VisualLintBaseConfigIssues
-import com.android.tools.visuallint.analyzers.AtfAnalyzer
-import com.android.tools.visuallint.analyzers.BottomAppBarAnalyzer
-import com.android.tools.visuallint.analyzers.BottomNavAnalyzer
-import com.android.tools.visuallint.analyzers.BoundsAnalyzer
-import com.android.tools.visuallint.analyzers.ButtonSizeAnalyzer
-import com.android.tools.visuallint.analyzers.LocaleAnalyzer
-import com.android.tools.visuallint.analyzers.LongTextAnalyzer
-import com.android.tools.visuallint.analyzers.OverlapAnalyzer
-import com.android.tools.visuallint.analyzers.SystemUiAnalyzer
-import com.android.tools.visuallint.analyzers.TextFieldSizeAnalyzer
-import com.android.tools.visuallint.analyzers.WearMarginAnalyzer
+import com.android.tools.uicheck.studio.StudioUiCheckAnalyzer
+import com.android.tools.uicheck.studio.UiCheckBaseConfigIssues
+import com.android.tools.uicheck.studio.ViewInfoProvider
+import com.android.tools.uicheck.studio.analyzers.AtfAnalyzer
+import com.android.tools.uicheck.studio.analyzers.BottomAppBarAnalyzer
+import com.android.tools.uicheck.studio.analyzers.BottomNavAnalyzer
+import com.android.tools.uicheck.studio.analyzers.BoundsAnalyzer
+import com.android.tools.uicheck.studio.analyzers.ButtonSizeAnalyzer
+import com.android.tools.uicheck.studio.analyzers.LocaleAnalyzer
+import com.android.tools.uicheck.studio.analyzers.LongTextAnalyzer
+import com.android.tools.uicheck.studio.analyzers.OverlapAnalyzer
+import com.android.tools.uicheck.studio.analyzers.SystemUiAnalyzer
+import com.android.tools.uicheck.studio.analyzers.TextFieldSizeAnalyzer
+import com.android.tools.uicheck.studio.analyzers.WearMarginAnalyzer
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
@@ -259,7 +259,7 @@ private constructor(
             val appResourceStatesBefore = captureAppResourceStates(modelsForBackgroundRun)
             val modelModCountsBefore = modelsForBackgroundRun.map { it.modificationCount }
 
-            val visualLintBaseConfigIssues = VisualLintBaseConfigIssues()
+            val visualLintBaseConfigIssues = UiCheckBaseConfigIssues()
             var complete = modelsForBackgroundRun.all { runBackgroundVisualLinting(it, issueProvider, visualLintBaseConfigIssues) }
             if (complete && renderResultsForAnalysis.isNotEmpty()) {
               complete = runOnPreviewVisualLinting(renderResultsForAnalysis, issueProvider, visualLintBaseConfigIssues)
@@ -343,7 +343,7 @@ private constructor(
   private suspend fun runBackgroundVisualLinting(
     baseModel: NlModel,
     issueProvider: VisualLintIssueProvider,
-    visualLintBaseConfigIssues: VisualLintBaseConfigIssues,
+    visualLintBaseConfigIssues: UiCheckBaseConfigIssues,
   ): Boolean {
     val modelModCountBefore = baseModel.modificationCount
     val listener =
@@ -436,7 +436,7 @@ private constructor(
   private suspend fun runOnPreviewVisualLinting(
     renderResultsForAnalysis: Map<RenderResult, NlModel>,
     issueProvider: VisualLintIssueProvider,
-    visualLintBaseConfigIssues: VisualLintBaseConfigIssues,
+    visualLintBaseConfigIssues: UiCheckBaseConfigIssues,
   ): Boolean {
     return try {
       withTimeout(visualLintTimeout.seconds) {
@@ -457,7 +457,7 @@ private constructor(
     targetIssueProvider: VisualLintIssueProvider,
     result: RenderResult,
     model: NlModel,
-    baseConfigIssues: VisualLintBaseConfigIssues,
+    baseConfigIssues: UiCheckBaseConfigIssues,
     runningInBackground: Boolean = false,
   ) {
     runAnalyzers(targetIssueProvider, basicAnalyzers, result, model, runningInBackground)
@@ -471,7 +471,7 @@ private constructor(
 
   private fun runAnalyzers(
     targetIssueProvider: VisualLintIssueProvider,
-    analyzers: List<VisualLintAnalyzer>,
+    analyzers: List<StudioUiCheckAnalyzer>,
     result: RenderResult,
     model: NlModel,
     runningInBackground: Boolean,
@@ -594,7 +594,7 @@ internal fun createRenderResult(
   return renderResultFuture
 }
 
-private fun VisualLintAnalyzer.shouldRun(project: Project, runningInBackground: Boolean): Boolean {
+private fun StudioUiCheckAnalyzer.shouldRun(project: Project, runningInBackground: Boolean): Boolean {
   val profile = InspectionProfileManager.getInstance(project).currentProfile
   val tools = profile.getToolsOrNull(this.type.shortName, project) ?: return false
   if (!tools.isEnabled) {

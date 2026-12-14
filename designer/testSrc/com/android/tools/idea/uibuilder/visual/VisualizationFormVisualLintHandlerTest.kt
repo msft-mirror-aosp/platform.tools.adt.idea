@@ -26,7 +26,7 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.onEdt
 import com.android.tools.idea.uibuilder.visual.visuallint.ViewVisualLintIssueProvider
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintService
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.google.common.collect.ImmutableCollection
 import com.intellij.openapi.vfs.VirtualFile
 import org.junit.Assert.assertEquals
@@ -57,8 +57,8 @@ class VisualizationFormVisualLintHandlerTest {
     val issueProvider = ViewVisualLintIssueProvider(rule.testRootDisposable)
     val localIssues =
       listOf(
-        createTestVisualLintRenderIssue(VisualLintErrorType.BOUNDS, listOf(fakeNlComponent), issueProvider, "bounds"),
-        createTestVisualLintRenderIssue(VisualLintErrorType.OVERLAP, listOf(fakeNlComponent), issueProvider, "overlap"),
+        createTestVisualLintRenderIssue(UiCheckErrorType.BOUNDS, listOf(fakeNlComponent), issueProvider, "bounds"),
+        createTestVisualLintRenderIssue(UiCheckErrorType.OVERLAP, listOf(fakeNlComponent), issueProvider, "overlap"),
       )
     handlerIssueProvider.addAllIssues(localIssues)
     issueModel.updateErrorsList()

@@ -21,7 +21,7 @@ import com.android.tools.idea.uibuilder.getRoot
 import com.android.tools.idea.uibuilder.model.viewInfo
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintConfiguration
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintRenderResult
-import com.android.tools.visuallint.analyzers.BottomNavAnalyzer
+import com.android.tools.uicheck.studio.analyzers.BottomNavAnalyzer
 import com.google.common.collect.ImmutableList
 
 class BottomNavAnalyzerTest : LayoutTestCase() {

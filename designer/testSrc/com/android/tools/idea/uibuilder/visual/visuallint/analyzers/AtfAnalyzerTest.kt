@@ -24,7 +24,7 @@ import com.android.tools.idea.uibuilder.scene.NlModelHierarchyUpdater
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintConfiguration
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintRenderResult
 import com.android.tools.rendering.RenderTask
-import com.android.tools.visuallint.analyzers.AtfAnalyzer
+import com.android.tools.uicheck.studio.analyzers.AtfAnalyzer
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.psi.xml.XmlFile
 import org.intellij.lang.annotations.Language
