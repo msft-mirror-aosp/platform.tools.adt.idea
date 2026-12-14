@@ -58,6 +58,7 @@ import com.android.tools.idea.uibuilder.property.testutils.MockAppCompat
 import com.android.tools.idea.uibuilder.property.testutils.SupportTestUtil
 import com.android.tools.property.panel.api.PropertiesTable
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
 import org.jetbrains.android.facet.AndroidFacet
@@ -175,7 +176,9 @@ class NlPropertiesProviderTest {
     val provider = NlPropertiesProvider(facet)
     val model = NlPropertiesModel(projectRule.testRootDisposable, facet)
     val components = createComponents(component(IMAGE_VIEW).viewObjectClassName(APPCOMPAT_IMAGE_VIEW))
-    components.first().setAttribute(ANDROID_URI, ATTR_SRC, "@drawable/mine")
+    WriteCommandAction.runWriteCommandAction(projectRule.project) {
+      components.first().setAttribute(ANDROID_URI, ATTR_SRC, "@drawable/mine")
+    }
     val properties = provider.getProperties(model, components)
     assertThat(properties.contains(ANDROID_URI, ATTR_SRC)).isTrue()
     assertThat(properties.contains(AUTO_URI, ATTR_SRC_COMPAT)).isTrue()

@@ -201,7 +201,7 @@ class NlPropertiesPanelDefinitionTest {
       }
       assertThat(violations).isEmpty()
 
-      // Clearing the tool context clears valueSnapshot; painting one more frame must still not
+      // Clearing the tool context clears the property value cache; painting one more frame must still not
       // acquire a read lock on the EDT.
       content.setToolContext(null)
       ApplicationManagerEx.getApplicationEx().withLocksSoftlyProhibited("Locks are not allowed during paint", { violations.add(it) }) {

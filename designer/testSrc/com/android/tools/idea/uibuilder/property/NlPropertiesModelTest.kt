@@ -28,6 +28,9 @@ import com.android.SdkConstants.TOOLS_URI
 import com.android.ide.common.rendering.api.ResourceNamespace
 import com.android.testutils.waitForCondition
 import com.android.tools.idea.common.SyncNlModel
+import com.android.tools.idea.common.model.ChangeType
+import com.android.tools.idea.common.model.NlComponent
+import com.android.tools.idea.common.model.NlModel
 import com.android.tools.idea.rendering.RenderTestRule
 import com.android.tools.idea.res.ResourceNotificationManager
 import com.android.tools.idea.testing.AndroidProjectRule
@@ -36,14 +39,18 @@ import com.android.tools.idea.uibuilder.property.testutils.ComponentUtil.compone
 import com.android.tools.idea.uibuilder.scene.SyncLayoutlibSceneManager
 import com.android.tools.property.panel.api.PropertiesModel
 import com.android.tools.property.panel.api.PropertiesModelListener
+import com.google.common.collect.ImmutableList
 import com.google.common.collect.ImmutableSet
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.util.ui.update.MergingUpdateQueue
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.jetbrains.android.facet.AndroidFacet
 import org.junit.Rule
 import org.junit.Test
@@ -52,6 +59,7 @@ import org.mockito.Mockito.atLeast
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.kotlin.whenever
 
 @RunsInEdt
 class NlPropertiesModelTest {
@@ -326,6 +334,143 @@ class NlPropertiesModelTest {
     waitUntilLastSelectionUpdateCompleted(model1)
     waitUntilLastSelectionUpdateCompleted(model2)
     assertThat(generated).isEqualTo(2)
+  }
+
+  @Test
+  fun testEditIsShownBeforeAndAfterTheXmlIsWritten() {
+    val model = createModel()
+    val nlModel = createNlModel(TEXT_VIEW)
+    val textView = nlModel.treeReader.find(TEXT_VIEW)!!
+    selectAndWait(model, nlModel, textView)
+    val text = model.properties.getOrNull(ANDROID_URI, ATTR_TEXT)!!
+
+    text.value = "Edited"
+    // The XML is written later; the panel shows the new value right away.
+    assertThat(readXmlText(textView)).isNull()
+    assertThat(text.value).isEqualTo("Edited")
+
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    waitForValueRefresh(model)
+    assertThat(readXmlText(textView)).isEqualTo("Edited")
+    assertThat(text.value).isEqualTo("Edited")
+  }
+
+  @Test
+  fun testXmlEditIsReadOnBackgroundThreadAndReachesTheCacheAfterRefresh() {
+    val model = createModel()
+    val nlModel = createNlModel(TEXT_VIEW)
+    val textView = nlModel.treeReader.find(TEXT_VIEW)!!
+    selectAndWait(model, nlModel, textView)
+    val text = model.properties.getOrNull(ANDROID_URI, ATTR_TEXT)!!
+
+    WriteCommandAction.runWriteCommandAction(projectRule.project) { textView.backend.tag!!.setAttribute(ATTR_TEXT, ANDROID_URI, "FromXml") }
+
+    // Background threads read live component values directly (which fall back to XML when there is no render snapshot).
+    assertThat(ApplicationManager.getApplication().executeOnPooledThread<String?> { text.value }.get(10, TimeUnit.SECONDS))
+      .isEqualTo("FromXml")
+
+    // The EDT sees the edit automatically via the PSI listener without a manual notifyModified() call.
+    PlatformTestUtil.waitWithEventsDispatching("Cached value did not refresh after XML edit", { text.value == "FromXml" }, 10)
+
+    // Even edits that ProjectPsiTreeChangeListener ignores for rendering (such as an incomplete resource reference) reach the cache.
+    WriteCommandAction.runWriteCommandAction(projectRule.project) {
+      textView.backend.tag!!.setAttribute(ATTR_TEXT, ANDROID_URI, "@string/")
+    }
+    PlatformTestUtil.waitWithEventsDispatching("Incomplete reference edit did not refresh cache", { text.value == "@string/" }, 10)
+  }
+
+  @Test
+  fun testCachedValuesFollowTheSelection() {
+    val model = createModel()
+    val nlModel = createNlModel(TEXT_VIEW, BUTTON)
+    val textView = nlModel.treeReader.find(TEXT_VIEW)!!
+    val button = nlModel.treeReader.find(BUTTON)!!
+    WriteCommandAction.runWriteCommandAction(projectRule.project) {
+      textView.backend.tag!!.setAttribute(ATTR_TEXT, ANDROID_URI, "TextViewText")
+      button.backend.tag!!.setAttribute(ATTR_TEXT, ANDROID_URI, "ButtonText")
+    }
+
+    selectAndWait(model, nlModel, textView)
+    assertThat(model.properties.getOrNull(ANDROID_URI, ATTR_TEXT)!!.value).isEqualTo("TextViewText")
+
+    selectAndWait(model, nlModel, button)
+    assertThat(model.properties.getOrNull(ANDROID_URI, ATTR_TEXT)!!.value).isEqualTo("ButtonText")
+  }
+
+  @Test
+  fun testModelChangesAreFollowedAfterTheSurfaceReplacesItsModel() {
+    val model = createModel()
+    val nlModel = createNlModel(TEXT_VIEW)
+    val surface = nlModel.surface
+    // replay = 0 like DesignSurface._modelChanged; extraBufferCapacity = 1 so tryEmit from the EDT behaves like suspending emit().
+    val surfaceModels = MutableSharedFlow<List<NlModel?>>(extraBufferCapacity = 1)
+    whenever(surface.modelChanged).thenReturn(surfaceModels)
+    selectAndWait(model, nlModel, nlModel.treeReader.find(TEXT_VIEW)!!)
+    PlatformTestUtil.waitWithEventsDispatching("Collector did not subscribe", { surfaceModels.subscriptionCount.value > 0 }, 10)
+
+    // The active surface replaces its model.
+    val newNlModel = createNlModel(BUTTON)
+    whenever(surface.model).thenReturn(newNlModel)
+    whenever(surface.models).thenReturn(ImmutableList.of(newNlModel))
+    assertThat(surfaceModels.tryEmit(listOf(newNlModel))).isTrue()
+
+    // Changes to the new model refresh the cached values.
+    PlatformTestUtil.waitWithEventsDispatching(
+      "Changes to the new model did not refresh the cached values",
+      { refreshesOnChange(model, newNlModel) },
+      10,
+    )
+    // Changes to the old model no longer do.
+    assertThat(refreshesOnChange(model, nlModel)).isFalse()
+  }
+
+  @Test
+  fun testReattachingSameSurfaceReloadsTheCache() {
+    val model = createModel()
+    val nlModel = createNlModel(TEXT_VIEW)
+    val textView = nlModel.treeReader.find(TEXT_VIEW)!!
+    selectAndWait(model, nlModel, textView)
+
+    // Detaching and reattaching the same surface with an unchanged selection must repopulate the cache.
+    model.surface = null
+    model.surface = nlModel.surface
+    waitUntilLastSelectionUpdateCompleted(model)
+
+    WriteCommandAction.runWriteCommandAction(projectRule.project) {
+      textView.backend.tag!!.setAttribute(ATTR_TEXT, ANDROID_URI, "AfterReattach")
+    }
+    nlModel.notifyModified(ChangeType.EDIT)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    waitForValueRefresh(model)
+    assertThat(model.properties[ANDROID_URI, ATTR_TEXT].value).isEqualTo("AfterReattach")
+  }
+
+  private fun refreshesOnChange(model: NlPropertiesModel, nlModel: NlModel): Boolean {
+    val before = model.lastValueRefresh
+    nlModel.notifyModified(ChangeType.EDIT)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    return model.lastValueRefresh !== before
+  }
+
+  private fun selectAndWait(model: NlPropertiesModel, nlModel: SyncNlModel, component: NlComponent) {
+    model.surface = nlModel.surface
+    waitUntilLastSelectionUpdateCompleted(model)
+    nlModel.surface.selectionModel.setSelection(listOf(component))
+    waitUntilLastSelectionUpdateCompleted(model)
+  }
+
+  private fun readXmlText(component: NlComponent): String? = runReadAction {
+    component.backend.tag?.getAttributeValue(ATTR_TEXT, ANDROID_URI)
+  }
+
+  private fun waitForValueRefresh(model: NlPropertiesModel) {
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    while (true) {
+      val refresh = model.lastValueRefresh ?: break
+      PlatformTestUtil.waitForPromise(refresh)
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      if (model.lastValueRefresh === refresh) break
+    }
   }
 
   private fun createNlModel(vararg tag: String): SyncNlModel {

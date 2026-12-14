@@ -1,0 +1,207 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.android.tools.idea.uibuilder.property
+
+import com.android.SdkConstants.ANDROID_URI
+import com.android.SdkConstants.ATTR_TEXT
+import com.android.SdkConstants.FD_RES_LAYOUT
+import com.android.SdkConstants.LINEAR_LAYOUT
+import com.android.SdkConstants.TEXT_VIEW
+import com.android.ide.common.rendering.api.ResourceNamespace
+import com.android.tools.idea.common.model.NlComponent
+import com.android.tools.idea.testing.AndroidProjectRule
+import com.android.tools.idea.uibuilder.NlModelBuilderUtil.model
+import com.android.tools.idea.uibuilder.property.testutils.ComponentUtil.component
+import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.testFramework.EdtRule
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.RunsInEdt
+import java.util.concurrent.TimeUnit
+import org.jetbrains.android.facet.AndroidFacet
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+
+@RunsInEdt
+class PropertyValueCacheTest {
+  private val projectRule = AndroidProjectRule.withSdk()
+
+  @get:Rule val chain = RuleChain.outerRule(projectRule).around(EdtRule())!!
+
+  @Test
+  fun testRefreshStartedBeforeShowDoesNotReplaceTheShownValues() {
+    val textView = createTextView(xmlText = "FromXml")
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val properties = NlPropertiesProvider(facet).getProperties(NlPropertiesModel(projectRule.testRootDisposable, facet), listOf(textView))
+    val text = properties[ANDROID_URI, ATTR_TEXT]
+    var valueChanges = 0
+    val cache = PropertyValueCache(projectRule.testRootDisposable) { valueChanges++ }
+
+    cache.show(snapshot(textView, text, "Shown"))
+    cache.refresh(properties)
+    val staleRefresh = cache.lastRefresh!!
+    // The same component is shown again before the refresh delivers its result, e.g. after a quick A -> B -> A selection change.
+    cache.show(snapshot(textView, text, "ShownAgain"))
+
+    PlatformTestUtil.waitWithEventsDispatching("The refresh did not finish", { staleRefresh.isDone }, 10)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(cache.value(text)).isEqualTo("ShownAgain")
+    assertThat(valueChanges).isEqualTo(0)
+  }
+
+  @Test
+  fun testAlwaysNotifySurvivesALaterRefresh() {
+    val textView = createTextView(xmlText = "FromXml")
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val properties = NlPropertiesProvider(facet).getProperties(NlPropertiesModel(projectRule.testRootDisposable, facet), listOf(textView))
+    val text = properties[ANDROID_URI, ATTR_TEXT]
+    var valueChanges = 0
+    val cache = PropertyValueCache(projectRule.testRootDisposable) { valueChanges++ }
+    cache.show(snapshot(textView, text, "FromXml"))
+
+    // The values are unchanged, but a refresh after a write must still notify, even if a newer refresh replaces it.
+    cache.refresh(properties, alwaysNotify = true)
+    cache.refresh(properties)
+    val refresh = cache.lastRefresh!!
+
+    PlatformTestUtil.waitWithEventsDispatching("The refresh did not finish", { refresh.isDone }, 10)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(valueChanges).isEqualTo(1)
+
+    // Without alwaysNotify, an unchanged refresh does not notify.
+    cache.refresh(properties)
+    val secondRefresh = cache.lastRefresh!!
+    PlatformTestUtil.waitWithEventsDispatching("The refresh did not finish", { secondRefresh.isDone }, 10)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(valueChanges).isEqualTo(1)
+  }
+
+  @Test
+  fun testFailedWriteShowsTheCachedValueAgain() {
+    val textView = createTextView(xmlText = "FromXml")
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val properties = NlPropertiesProvider(facet).getProperties(NlPropertiesModel(projectRule.testRootDisposable, facet), listOf(textView))
+    val text = properties[ANDROID_URI, ATTR_TEXT]
+    val cache = PropertyValueCache(projectRule.testRootDisposable) {}
+    cache.show(snapshot(textView, text, "FromXml"))
+
+    val write = cache.beginWrite(listOf(text), listOf(textView), "Edited")
+    assertThat(cache.value(text)).isEqualTo("Edited")
+
+    cache.endWrite(write, written = false)
+    assertThat(cache.value(text)).isEqualTo("FromXml")
+  }
+
+  @Test
+  fun testSuccessfulWriteKeepsTheWrittenValue() {
+    val textView = createTextView(xmlText = "FromXml")
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val properties = NlPropertiesProvider(facet).getProperties(NlPropertiesModel(projectRule.testRootDisposable, facet), listOf(textView))
+    val text = properties[ANDROID_URI, ATTR_TEXT]
+    val cache = PropertyValueCache(projectRule.testRootDisposable) {}
+    cache.show(snapshot(textView, text, "FromXml"))
+
+    val write = cache.beginWrite(listOf(text), listOf(textView), "Edited")
+    cache.endWrite(write, written = true)
+    assertThat(cache.value(text)).isEqualTo("Edited")
+  }
+
+  @Test
+  fun testPendingWritesForDifferentComponentsDoNotOverwriteEachOther() {
+    val nlModel =
+      model(
+          projectRule,
+          FD_RES_LAYOUT,
+          "two_views.xml",
+          component(LINEAR_LAYOUT)
+            .withBounds(0, 0, 1000, 1500)
+            .matchParentWidth()
+            .matchParentHeight()
+            .children(
+              component(TEXT_VIEW).withBounds(100, 100, 100, 100).id("@+id/first").width("wrap_content").height("wrap_content"),
+              component(TEXT_VIEW).withBounds(100, 200, 100, 100).id("@+id/second").width("wrap_content").height("wrap_content"),
+            ),
+        )
+        .build()
+    val first = nlModel.treeReader.find("first")!!
+    val second = nlModel.treeReader.find("second")!!
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val propertiesModel = NlPropertiesModel(projectRule.testRootDisposable, facet)
+    val provider = NlPropertiesProvider(facet)
+    val firstText = provider.getProperties(propertiesModel, listOf(first))[ANDROID_URI, ATTR_TEXT]
+    val secondText = provider.getProperties(propertiesModel, listOf(second))[ANDROID_URI, ATTR_TEXT]
+    val cache = PropertyValueCache(projectRule.testRootDisposable) {}
+
+    val firstWrite = cache.beginWrite(listOf(firstText), listOf(first), "FirstEdited")
+    val secondWrite = cache.beginWrite(listOf(secondText), listOf(second), "SecondEdited")
+    assertThat(cache.value(firstText)).isEqualTo("FirstEdited")
+    assertThat(cache.value(secondText)).isEqualTo("SecondEdited")
+
+    cache.endWrite(secondWrite, written = true)
+    assertThat(cache.value(firstText)).isEqualTo("FirstEdited")
+    cache.endWrite(firstWrite, written = true)
+  }
+
+  @Test
+  fun testClearOffEdtClearsCacheUnlessNewerValuesWereShown() {
+    val textView = createTextView(xmlText = "FromXml")
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val properties = NlPropertiesProvider(facet).getProperties(NlPropertiesModel(projectRule.testRootDisposable, facet), listOf(textView))
+    val text = properties[ANDROID_URI, ATTR_TEXT]
+    val cache = PropertyValueCache(projectRule.testRootDisposable) {}
+
+    cache.show(snapshot(textView, text, "Shown"))
+    ApplicationManager.getApplication().executeOnPooledThread { cache.clear() }.get(10, TimeUnit.SECONDS)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    // After the deferred clear runs, the cache falls back to the render snapshot (null here since textView.snapshot is null).
+    textView.snapshot = null
+    assertThat(cache.value(text)).isNull()
+
+    // If newer values are shown before the deferred off-EDT clear runs on the EDT, the clear must not wipe them.
+    cache.show(snapshot(textView, text, "First"))
+    ApplicationManager.getApplication().executeOnPooledThread { cache.clear() }.get(10, TimeUnit.SECONDS)
+    cache.show(snapshot(textView, text, "Second"))
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(cache.value(text)).isEqualTo("Second")
+  }
+
+  private fun snapshot(component: NlComponent, property: NlPropertyItem, value: String) =
+    PropertyValueSnapshot(listOf(component), mapOf(property to value), ResourceNamespace.Resolver.EMPTY_RESOLVER)
+
+  private fun createTextView(xmlText: String): NlComponent {
+    val nlModel =
+      model(
+          projectRule,
+          FD_RES_LAYOUT,
+          "layout.xml",
+          component(LINEAR_LAYOUT)
+            .withBounds(0, 0, 1000, 1500)
+            .matchParentWidth()
+            .matchParentHeight()
+            .children(
+              component(TEXT_VIEW)
+                .withBounds(100, 100, 100, 100)
+                .id("@+id/textView")
+                .width("wrap_content")
+                .height("wrap_content")
+                .withAttribute(ANDROID_URI, ATTR_TEXT, xmlText)
+            ),
+        )
+        .build()
+    return nlModel.treeReader.find("textView")!!
+  }
+}

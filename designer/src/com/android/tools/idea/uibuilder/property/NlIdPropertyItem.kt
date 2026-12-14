@@ -65,11 +65,7 @@ class NlIdPropertyItem(
   // Workaround for now: read the attribute directly from the XmlAttribute.
   override val rawValue: String?
     get() {
-      if (model.hasCachedValueFor(this)) {
-        return model.getPropertyValue(this)
-      }
-      val app = ApplicationManager.getApplication()
-      if (app.isDispatchThread && !app.isReadAccessAllowed) {
+      if (ApplicationManager.getApplication().isDispatchThread) {
         return model.getPropertyValue(this)
       }
       return runReadAction { readIdFromPsi() }
@@ -98,7 +94,8 @@ class NlIdPropertyItem(
       if (!renameRefactoring(xmlValue, oldId, newId, newValue)) {
         super.value = newValue
       } else {
-        model.scheduleValueSnapshotRefresh(forceNotify = true)
+        // Notify even if the XML did not change: after a cancelled or previewed rename, the editor must show the current ID again.
+        model.refreshValues(alwaysNotify = true)
       }
     }
 

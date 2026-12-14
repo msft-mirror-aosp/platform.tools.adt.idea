@@ -64,7 +64,6 @@ import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ReadAction
-import com.intellij.openapi.application.readAction
 import com.intellij.openapi.command.undo.UndoManager
 import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.project.Project
@@ -193,12 +192,10 @@ internal constructor(
   // returns TOOLS_ONLY. This property can be accessed from a non UI thread.
   val namespaceResolver: ResourceNamespace.Resolver
     get() {
-      model.getCachedNamespaceResolver(firstComponent)?.let {
-        return it
-      }
       val app = ApplicationManager.getApplication()
-      if (app.isDispatchThread && !app.isReadAccessAllowed) {
-        return ResourceNamespace.Resolver.EMPTY_RESOLVER
+      if (app.isDispatchThread) {
+        // Never read PSI on the EDT; use the namespaces cached with the property values.
+        return model.getCachedNamespaceResolver(firstComponent) ?: ResourceNamespace.Resolver.EMPTY_RESOLVER
       }
       val element = firstTag ?: return ResourceNamespace.Resolver.EMPTY_RESOLVER
 
@@ -617,14 +614,12 @@ internal constructor(
         supervisorScope.launch(Dispatchers.Default) {
           val icon = model.resolver?.resolveAsIcon(resValue, model.facet)
           if (icon != null) {
-            val currentRawValue = readAction { rawValue }
-            cachedIcon.updateAndGet { previous ->
-              if (rawValueToCalculate == currentRawValue) return@updateAndGet rawValueToCalculate to icon else return@updateAndGet previous
-            }
-
             withContext(Dispatchers.EDT) {
-              // Trigger refresh of the properties to show the new cached icon
-              model.firePropertyValueChanged()
+              if (rawValue == rawValueToCalculate) {
+                cachedIcon.set(rawValueToCalculate to icon)
+                // Trigger refresh of the properties to show the new cached icon
+                model.firePropertyValueChanged()
+              }
             }
           }
         }
