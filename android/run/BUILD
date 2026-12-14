@@ -76,6 +76,7 @@ iml_module(
         "@intellij//:intellij.xml.psi",
         "@intellij//:intellij.kotlin.base.util",
         "@intellij//:intellij.libraries.kotlinc.analysis.api",
+        "//tools/adt/idea/testartifacts:intellij.android.testartifacts",
     ],
     test_friends = ["//tools/adt/idea/android:intellij.android.core"],
     test_jvm_flags = [

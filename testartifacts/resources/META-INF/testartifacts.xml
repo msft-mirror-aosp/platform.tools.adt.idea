@@ -14,14 +14,28 @@
   ~ limitations under the License.
   -->
 <idea-plugin>
+  <depends optional="true" config-file="testartifacts-androidstudio.xml">com.intellij.modules.androidstudio</depends>
+
   <extensionPoints>
-    <extensionPoint qualifiedName="com.android.tools.idea.testartifacts.instrumented.androidRunConfigurationToken"
-      interface="com.android.tools.idea.testartifacts.instrumented.AndroidRunConfigurationToken"/>
+    <extensionPoint qualifiedName="com.android.tools.idea.testartifacts.instrumented.testRunConfigurationOptions"
+                    interface="com.android.tools.idea.testartifacts.instrumented.TestRunConfigurationOptions"
+                    dynamic="true"/>
+    <extensionPoint qualifiedName="com.android.tools.idea.run.editor.testRunParametersToken"
+                    interface="com.android.tools.idea.run.editor.TestRunParameters$TestRunParametersToken"/>
+    <extensionPoint qualifiedName="com.android.tools.idea.testartifacts.instrumented.androidTestConfigurationProducerToken"
+                    interface="com.android.tools.idea.testartifacts.instrumented.AndroidTestConfigurationProducerToken"/>
     <extensionPoint qualifiedName="com.android.tools.idea.testartifacts.instrumented.testsuite.api.testResultsPsiElementProvider"
         interface="com.android.tools.idea.testartifacts.instrumented.testsuite.api.TestResultsPsiElementProvider" />
     <extensionPoint qualifiedName="com.android.tools.idea.testartifacts.instrumented.testsuite.AndroidTestSuiteActionProvider"
                     interface="com.android.tools.idea.testartifacts.instrumented.testsuite.actions.AndroidTestSuiteDetailsActionProvider"/>
   </extensionPoints>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <projectService serviceImplementation="com.android.tools.idea.testartifacts.instrumented.testsuite.view.state.AndroidTestResultsUserPreferences"/>
+    <runConfigurationProducer implementation="com.android.tools.idea.testartifacts.instrumented.AndroidTestConfigurationProducer"
+                              order="first"/>
+    <configurationType implementation="com.android.tools.idea.testartifacts.instrumented.AndroidTestRunConfigurationType"/>
+  </extensions>
 
   <extensions defaultExtensionNs="com.android.tools.idea.testartifacts.instrumented.testsuite.api">
     <testResultsPsiElementProvider

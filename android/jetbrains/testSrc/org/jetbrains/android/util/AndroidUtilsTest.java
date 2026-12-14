@@ -21,6 +21,8 @@ import static org.jetbrains.android.util.AndroidUtils.isValidAndroidPackageName;
 import static org.jetbrains.android.util.AndroidUtils.isValidJavaPackageName;
 import static org.jetbrains.android.util.AndroidUtils.validateAndroidPackageName;
 
+import com.android.tools.idea.run.AndroidRunConfigurationType;
+import com.intellij.execution.RunManager;
 import com.intellij.psi.xml.XmlFile;
 import org.jetbrains.android.AndroidTestCase;
 
@@ -98,5 +100,11 @@ public class AndroidUtilsTest extends AndroidTestCase {
 
   public void testValidatePackageNameWithLongPackage() {
     assertThat(AndroidUtils.validatePackageName(repeat("A", 200))).isEqualTo("Package name is too long");
+  }
+
+  public void testGetDefaultTargetSelectionModeWithNullAlternativeType() {
+    AndroidRunConfigurationType runConfigurationType = AndroidRunConfigurationType.getInstance();
+    assertThat(RunManager.getInstance(getProject()).getConfigurationsList(runConfigurationType)).isEmpty();
+    assertThat(AndroidUtils.getDefaultTargetSelectionMode(getProject(), runConfigurationType, null)).isNull();
   }
 }

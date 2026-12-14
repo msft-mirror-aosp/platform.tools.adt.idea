@@ -242,7 +242,7 @@ public class AndroidUtils extends CommonAndroidUtil {
   @Nullable
   public static TargetSelectionMode getDefaultTargetSelectionMode(@NotNull Project project,
                                                                   @NotNull ConfigurationType type,
-                                                                  @NonNls ConfigurationType alternativeType) {
+                                                                  @Nullable ConfigurationType alternativeType) {
     RunManager runManager = RunManager.getInstance(project);
     List<RunConfiguration> configurations = runManager.getConfigurationsList(type);
 
@@ -257,6 +257,9 @@ public class AndroidUtils extends CommonAndroidUtil {
     }
     if (alternative != null) {
       return alternative;
+    }
+    if (alternativeType == null) {
+      return null;
     }
     configurations = runManager.getConfigurationsList(alternativeType);
     if (!configurations.isEmpty()) {

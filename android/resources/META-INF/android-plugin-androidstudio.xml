@@ -165,14 +165,6 @@
       <add-to-group group-id="FileOpenGroup" relative-to-action="OpenFile" anchor="after"/>
     </action>
 
-    <group id="ImportTests"
-           class="com.android.tools.idea.testartifacts.instrumented.testsuite.actions.ImportTestGroup"
-           icon="AllIcons.Vcs.History"
-           overrides="true"/>
-    <action id="ImportTestsFromFile"
-            class="com.android.tools.idea.testartifacts.instrumented.testsuite.actions.ImportTestsFromFileAction"
-            icon="AllIcons.ToolbarDecorator.Import"
-            overrides="true"/>
     <action
         id="ReportProblem"
         class="com.android.tools.idea.actions.SubmitBugReportAction"
