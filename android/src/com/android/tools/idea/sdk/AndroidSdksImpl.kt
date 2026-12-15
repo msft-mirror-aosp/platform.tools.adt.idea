@@ -13,502 +13,311 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.android.tools.idea.sdk;
+package com.android.tools.idea.sdk
 
-import static com.android.SdkConstants.FD_DOCS;
-import static com.android.SdkConstants.FD_DOCS_REFERENCE;
-import static com.android.SdkConstants.FD_PKG_SOURCES;
-import static com.android.SdkConstants.FD_SOURCES;
-import static com.android.SdkConstants.FN_FRAMEWORK_LIBRARY;
-import static com.android.sdklib.IAndroidTarget.RESOURCES;
-import static com.android.tools.idea.startup.ExternalAnnotationsSupport.attachJdkAnnotations;
-import static com.intellij.openapi.externalSystem.util.ExternalSystemUtil.refreshAndFindFileByIoFile;
-import static com.intellij.openapi.projectRoots.impl.SdkConfigurationUtil.createUniqueSdkName;
-import static com.intellij.openapi.roots.OrderRootType.CLASSES;
-import static com.intellij.openapi.roots.OrderRootType.SOURCES;
-import static com.intellij.openapi.util.io.FileUtil.toCanonicalPath;
-import static com.intellij.openapi.util.io.FileUtil.toSystemDependentName;
-import static com.intellij.openapi.util.io.FileUtil.toSystemIndependentName;
-import static com.intellij.openapi.vfs.JarFileSystem.JAR_SEPARATOR;
-import static com.intellij.openapi.vfs.VfsUtil.findFileByIoFile;
-import static com.intellij.openapi.vfs.VfsUtil.refreshAndFindChild;
-import static org.jetbrains.android.sdk.AndroidSdkType.DEFAULT_EXTERNAL_DOCUMENTATION_URL;
-import static org.jetbrains.android.sdk.AndroidSdkType.SDK_NAME;
-import static org.jetbrains.android.util.AndroidBuildCommonUtils.ANNOTATIONS_JAR_RELATIVE_PATH;
+import com.android.SdkConstants
+import com.android.prefs.AndroidLocationsSingleton
+import com.android.sdklib.IAndroidTarget
+import com.android.sdklib.OptionalLibrary
+import com.android.sdklib.repository.AndroidSdkHandler
+import com.android.tools.idea.IdeInfo
+import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.idea.io.FilePaths
+import com.android.tools.idea.progress.StudioLoggerProgressIndicator
+import com.android.tools.idea.sdk.AndroidSdks.PreparedSdk
+import com.android.tools.idea.startup.ExternalAnnotationsSupport
+import com.android.tools.sdk.AndroidSdkData
+import com.android.tools.sdk.needsAnnotationsJarInClasspath
+import com.google.common.annotations.VisibleForTesting
+import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.externalSystem.util.ExternalSystemUtil
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.projectRoots.ProjectJdkTable
+import com.intellij.openapi.projectRoots.Sdk
+import com.intellij.openapi.projectRoots.SdkModificator
+import com.intellij.openapi.projectRoots.impl.SdkConfigurationUtil
+import com.intellij.openapi.roots.JavadocOrderRootType
+import com.intellij.openapi.roots.OrderRootType
+import com.intellij.openapi.roots.ProjectRootManager
+import com.intellij.openapi.roots.libraries.ui.OrderRoot
+import com.intellij.openapi.util.io.FileUtil
+import com.intellij.openapi.vfs.JarFileSystem
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.psi.PsiElement
+import com.intellij.serviceContainer.NonInjectable
+import java.io.File
+import java.nio.file.Path
+import org.jetbrains.android.sdk.AndroidSdkAdditionalData
+import org.jetbrains.android.sdk.AndroidSdkType
+import org.jetbrains.android.sdk.getInstance as getAndroidPlatform
+import org.jetbrains.android.util.AndroidBuildCommonUtils
 
-import com.android.prefs.AndroidLocationsSingleton;
-import com.android.sdklib.IAndroidTarget;
-import com.android.sdklib.OptionalLibrary;
-import com.android.sdklib.repository.AndroidSdkHandler;
-import com.android.tools.idea.IdeInfo;
-import com.android.tools.idea.flags.StudioFlags;
-import com.android.tools.idea.io.FilePaths;
-import com.android.tools.idea.progress.StudioLoggerProgressIndicator;
-import com.android.tools.sdk.AndroidPlatform;
-import com.android.tools.sdk.AndroidSdkData;
-import com.android.tools.sdk.Annotations;
-import com.google.common.annotations.VisibleForTesting;
-import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ReadAction;
-import com.intellij.openapi.application.WriteAction;
-import com.intellij.openapi.project.Project;
-import com.intellij.openapi.projectRoots.ProjectJdkTable;
-import com.intellij.openapi.projectRoots.Sdk;
-import com.intellij.openapi.projectRoots.SdkModificator;
-import com.intellij.openapi.roots.JavadocOrderRootType;
-import com.intellij.openapi.roots.ProjectFileIndex;
-import com.intellij.openapi.roots.ProjectRootManager;
-import com.intellij.openapi.roots.libraries.ui.OrderRoot;
-import com.intellij.openapi.vfs.JarFileSystem;
-import com.intellij.openapi.vfs.LocalFileSystem;
-import com.intellij.openapi.vfs.VirtualFile;
-import com.intellij.openapi.vfs.VirtualFileManager;
-import com.intellij.psi.PsiElement;
-import com.intellij.psi.PsiFile;
-import com.intellij.serviceContainer.NonInjectable;
-import java.io.File;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
-import java.util.List;
-import java.util.Locale;
-import org.jetbrains.android.sdk.AndroidPlatforms;
-import org.jetbrains.android.sdk.AndroidSdkAdditionalData;
-import org.jetbrains.android.sdk.AndroidSdkType;
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
+open class AndroidSdksImpl @NonInjectable @VisibleForTesting constructor(private val ideInfo: IdeInfo) : AndroidSdks {
+  @Volatile private var sdkData: AndroidSdkData? = null
 
-public class AndroidSdksImpl implements AndroidSdks {
+  constructor() : this(IdeInfo.getInstance())
 
-  @NotNull private final IdeInfo myIdeInfo;
-  @Nullable private AndroidSdkData mySdkData;
-
-  public AndroidSdksImpl() {
-    this(IdeInfo.getInstance());
+  override fun findSuitableAndroidSdk(targetHash: String): Sdk? = allAndroidSdks.firstOrNull {
+    AndroidSdkAdditionalData.from(it)?.buildTargetHashString == targetHash
   }
 
-  @NonInjectable
-  @VisibleForTesting
-  public AndroidSdksImpl(@NotNull IdeInfo ideInfo) {
-    myIdeInfo = ideInfo;
+  override fun setSdkData(data: AndroidSdkData?) {
+    sdkData = data
   }
 
-  @Override
-  @Nullable
-  public Sdk findSuitableAndroidSdk(@NotNull String targetHash) {
-    for (Sdk sdk : getAllAndroidSdks()) {
-      AndroidSdkAdditionalData originalData = AndroidSdkAdditionalData.from(sdk);
-      if (originalData == null) {
-        continue;
-      }
-      if (targetHash.equals(originalData.getBuildTargetHashString())) {
-        return sdk;
-      }
-    }
+  override fun tryToChooseSdkHandler(): AndroidSdkHandler =
+    tryToChooseAndroidSdk()?.sdkHandler ?: AndroidSdkHandler.getInstance(AndroidLocationsSingleton, null)
 
-    return null;
-  }
-
-  @Override
-  public void setSdkData(@Nullable AndroidSdkData data) {
-    mySdkData = data;
-  }
-
-  @Override
-  @NotNull
-  public AndroidSdkHandler tryToChooseSdkHandler() {
-    AndroidSdkData data = tryToChooseAndroidSdk();
-    return data != null ? data.getSdkHandler() : AndroidSdkHandler.getInstance(AndroidLocationsSingleton.INSTANCE, null);
-  }
-
-  @Override
-  @Nullable
-  public AndroidSdkData tryToChooseAndroidSdk() {
-    if (mySdkData == null) {
-      if (myIdeInfo.isAndroidStudio() || myIdeInfo.isGameTools()) {
-        Path path = AndroidSdkPathStore.getInstance().getAndroidSdkPathIfValid();
+  override fun tryToChooseAndroidSdk(): AndroidSdkData? {
+    if (sdkData == null) {
+      if (ideInfo.isAndroidStudio || ideInfo.isGameTools) {
+        val path = AndroidSdkPathStore.getInstance().androidSdkPathIfValid
         if (path != null) {
-          mySdkData = AndroidSdkData.getSdkData(path);
-          if (mySdkData != null) {
-            return mySdkData;
+          sdkData = AndroidSdkData.getSdkData(path)
+          if (sdkData != null) {
+            return sdkData
           }
         }
       }
 
-      for (Path path : getAndroidSdkPathsFromExistingPlatforms()) {
-        mySdkData = AndroidSdkData.getSdkData(path);
-        if (mySdkData != null) {
-          break;
+      for (path in getAndroidSdkPathsFromExistingPlatforms()) {
+        sdkData = AndroidSdkData.getSdkData(path)
+        if (sdkData != null) {
+          break
         }
       }
     }
-    return mySdkData;
+    return sdkData
   }
 
-  @NotNull
-  private Collection<Path> getAndroidSdkPathsFromExistingPlatforms() {
-    List<Path> result = new ArrayList<>();
-    for (Sdk androidSdk : getAllAndroidSdks()) {
-      AndroidPlatform androidPlatform = AndroidPlatforms.getInstance(androidSdk);
-      if (androidPlatform != null) {
-        // Put default platforms in the list before non-default ones so they'll be looked at first.
-        Path sdkPath = androidPlatform.getSdkData().getLocation();
-        if (result.contains(sdkPath)) {
-          continue;
-        }
-        if (androidSdk.getName().startsWith(SDK_NAME_PREFIX)) {
-          result.add(0, sdkPath);
-        }
-        else {
-          result.add(sdkPath);
-        }
+  private fun getAndroidSdkPathsFromExistingPlatforms(): List<Path> {
+    val result = mutableListOf<Path>()
+    for (androidSdk in allAndroidSdks) {
+      val androidPlatform = getAndroidPlatform(androidSdk) ?: continue
+      // Put default platforms in the list before non-default ones so they'll be looked at first.
+      val sdkPath = androidPlatform.sdkData.location
+      if (sdkPath in result) {
+        continue
+      }
+      if (androidSdk.name.startsWith(AndroidSdks.SDK_NAME_PREFIX)) {
+        result.add(0, sdkPath)
+      } else {
+        result.add(sdkPath)
       }
     }
-    return result;
+    return result
   }
 
-  @Override
-  @NotNull
-  public List<Sdk> getAllAndroidSdks() {
-    return ReadAction.nonBlocking(() -> ProjectJdkTable.getInstance().getSdksOfType(AndroidSdkType.getInstance()))
-      .executeSynchronously();
+  override fun getAllAndroidSdks(): List<Sdk> =
+    ReadAction.nonBlocking<List<Sdk>> { ProjectJdkTable.getInstance().getSdksOfType(AndroidSdkType.getInstance()) }.executeSynchronously()
+
+  override fun tryToCreate(sdkPath: File, targetHashString: String): Sdk? {
+    val sdkData = AndroidSdkData.getSdkData(sdkPath) ?: return null
+    sdkData.sdkHandler.getRepoManager(StudioLoggerProgressIndicator(AndroidSdks::class.java)).markInvalid()
+    val target = sdkData.findTargetByHashString(targetHashString) ?: return null
+    return create(target, sdkData.locationFile, addRoots = true)
   }
 
-  @Override
-  @Nullable
-  public Sdk tryToCreate(@NotNull File sdkPath, @NotNull String targetHashString) {
-    AndroidSdkData sdkData = AndroidSdkData.getSdkData(sdkPath);
-    if (sdkData != null) {
-      sdkData.getSdkHandler().getRepoManager(new StudioLoggerProgressIndicator(AndroidSdks.class)).markInvalid();
-      IAndroidTarget target = sdkData.findTargetByHashString(targetHashString);
-      if (target != null) {
-        return create(target, sdkData.getLocationFile(), true /* add roots */);
-      }
-    }
-    return null;
+  override fun create(target: IAndroidTarget, sdkPath: File, addRoots: Boolean): Sdk? =
+    create(target, sdkPath, chooseNameForNewLibrary(target), addRoots)
+
+  override fun create(target: IAndroidTarget, sdkPath: File, sdkName: String, addRoots: Boolean): Sdk? {
+    val preparedSdk = prepareSdk(target, sdkPath, sdkName, addRoots) ?: return null
+    return WriteAction.computeAndWait<Sdk, RuntimeException> { preparedSdk.commit() }
   }
 
-  @Override
-  @Nullable
-  public Sdk create(@NotNull IAndroidTarget target, @NotNull File sdkPath, boolean addRoots) {
-    return create(target, sdkPath, chooseNameForNewLibrary(target), addRoots);
-  }
-
-  @Override
-  @Nullable
-  public Sdk create(@NotNull IAndroidTarget target, @NotNull File sdkPath, @NotNull String sdkName, boolean addRoots) {
-    PreparedSdk preparedSdk = prepareSdk(target, sdkPath, sdkName, addRoots);
-    if (preparedSdk == null) {
-      return null;
-    }
-    return WriteAction.computeAndWait(preparedSdk::commit);
-  }
-
-  @Override
-  @Nullable
-  public PreparedSdk prepareSdk(@NotNull IAndroidTarget target, @NotNull File sdkPath, @NotNull String sdkName, boolean addRoots) {
-    int androidPlatformToAutocreate = StudioFlags.ANDROID_PLATFORM_TO_AUTOCREATE.get();
+  override fun prepareSdk(target: IAndroidTarget, sdkPath: File, sdkName: String, addRoots: Boolean): PreparedSdk? {
+    val androidPlatformToAutocreate = StudioFlags.ANDROID_PLATFORM_TO_AUTOCREATE.get()
     if (androidPlatformToAutocreate > 0) {
-      int actualLevel = target.getVersion().getApiLevel();
-      if (actualLevel != androidPlatformToAutocreate) {
-        throw new IllegalStateException(String.format(
-          Locale.US,
-          "Created an Android platform with API-level==%d, but expected to create one with API-level==%d. This could mean that you need to " +
-          "manifest an additional dependency.",
-          actualLevel, androidPlatformToAutocreate));
+      val actualLevel = target.version.androidApiLevel.majorVersion
+      check(actualLevel == androidPlatformToAutocreate) {
+        "Created an Android platform with API-level==$actualLevel, but expected to create one with API-level==$androidPlatformToAutocreate. " +
+          "This could mean that you need to manifest an additional dependency."
       }
     }
 
-    if (!target.getAdditionalLibraries().isEmpty()) {
+    if (target.additionalLibraries.isNotEmpty()) {
       // Do not create an IntelliJ SDK for add-ons. Add-ons should be handled as module-level library dependencies.
-      // Instead, create the add-on parent, if missing
-      String parentHashString = target.getParent() == null ? null : target.getParent().hashString();
+      // Instead, create the add-on parent, if missing.
+      val parentHashString = target.parent?.hashString()
       if (parentHashString != null && findSuitableAndroidSdk(parentHashString) == null) {
-        tryToCreate(sdkPath, parentHashString);
+        tryToCreate(sdkPath, parentHashString)
       }
-
-      return null;
+      return null
     }
 
-    ProjectJdkTable table = ProjectJdkTable.getInstance();
-    String tempName = createUniqueSdkName(SDK_NAME, Arrays.asList(table.getAllJdks()));
-
-    Sdk sdk = table.createSdk(tempName, AndroidSdkType.getInstance());
-
-    SdkModificator sdkModificator = getAndInitialiseSdkModificator(sdk, target);
-    sdkModificator.setHomePath(toSystemIndependentName(sdkPath.getPath()));
+    val table = ProjectJdkTable.getInstance()
+    val tempName = SdkConfigurationUtil.createUniqueSdkName(AndroidSdkType.SDK_NAME, table.allJdks.asList())
+    val sdk = table.createSdk(tempName, AndroidSdkType.getInstance())
+    val sdkModificator = getAndInitialiseSdkModificator(sdk, target)
+    sdkModificator.homePath = FileUtil.toSystemIndependentName(sdkPath.path)
     if (addRoots) {
-      setUpSdkRootsAndAnnotations(target, sdkModificator);
+      setUpSdkRootsAndAnnotations(target, sdkModificator)
     }
-    return new PreparedSdk(target, sdk, sdkModificator, sdkName);
+    return PreparedSdk(target, sdk, sdkModificator, sdkName)
   }
 
-  @Override
-  public void setUpSdk(@NotNull Sdk androidSdk,
-                       @NotNull IAndroidTarget target,
-                       @NotNull String sdkName,
-                       @NotNull Collection<Sdk> allSdks) {
-    SdkModificator sdkModificator = getAndInitialiseSdkModificator(androidSdk, target);
-    String name = createUniqueSdkName(sdkName, allSdks);
-    sdkModificator.setName(name);
-    setUpSdkRootsAndAnnotations(target, sdkModificator);
-    WriteAction.runAndWait(sdkModificator::commitChanges);
+  override fun setUpSdk(androidSdk: Sdk, target: IAndroidTarget, sdkName: String, allSdks: Collection<Sdk>) {
+    val sdkModificator = getAndInitialiseSdkModificator(androidSdk, target)
+    sdkModificator.name = SdkConfigurationUtil.createUniqueSdkName(sdkName, allSdks)
+    setUpSdkRootsAndAnnotations(target, sdkModificator)
+    WriteAction.runAndWait<RuntimeException> { sdkModificator.commitChanges() }
   }
 
-  @NotNull
-  private static SdkModificator getAndInitialiseSdkModificator(@NotNull Sdk androidSdk,
-                                                               @NotNull IAndroidTarget target) {
-    SdkModificator sdkModificator = androidSdk.getSdkModificator();
-    AndroidSdkAdditionalData data = new AndroidSdkAdditionalData(androidSdk);
-    data.setBuildTarget(target);
-    sdkModificator.setSdkAdditionalData(data);
-    return sdkModificator;
-  }
-
-  private void setUpSdkRootsAndAnnotations(@NotNull IAndroidTarget target, @NotNull SdkModificator sdkModificator) {
-    List<OrderRoot> newRoots = getLibraryRootsForTarget(target, FilePaths.stringToFile(sdkModificator.getHomePath()), true);
-    sdkModificator.removeAllRoots();
-    for (OrderRoot orderRoot : newRoots) {
-      sdkModificator.addRoot(orderRoot.getFile(), orderRoot.getType());
+  private fun setUpSdkRootsAndAnnotations(target: IAndroidTarget, sdkModificator: SdkModificator) {
+    val newRoots = getLibraryRootsForTarget(target, FilePaths.stringToFile(sdkModificator.homePath), addPlatformAndAddOnJars = true)
+    sdkModificator.removeAllRoots()
+    for (orderRoot in newRoots) {
+      sdkModificator.addRoot(orderRoot.file, orderRoot.type)
     }
-    findAndSetPlatformSources(target, sdkModificator);
+    findAndSetPlatformSources(target, sdkModificator)
 
     // TODO move this method to Jdks.
-    attachJdkAnnotations(sdkModificator);
+    ExternalAnnotationsSupport.attachJdkAnnotations(sdkModificator)
   }
 
-  @Override
-  public void findAndSetPlatformSources(@NotNull IAndroidTarget target, @NotNull SdkModificator sdkModificator) {
-    File sources = findPlatformSources(target);
-    if (sources != null) {
-      VirtualFile virtualFile = findFileByIoFile(sources, true);
-      if (virtualFile != null) {
-        for (VirtualFile file : sdkModificator.getRoots(SOURCES)) {
-          if (file.equals(virtualFile)) {
-            return;
-          }
-        }
-        sdkModificator.addRoot(virtualFile, SOURCES);
-      }
+  override fun findAndSetPlatformSources(target: IAndroidTarget, sdkModificator: SdkModificator) {
+    val sources = findPlatformSources(target) ?: return
+    val virtualFile = VfsUtil.findFileByIoFile(sources, true) ?: return
+    if (virtualFile !in sdkModificator.getRoots(OrderRootType.SOURCES)) {
+      sdkModificator.addRoot(virtualFile, OrderRootType.SOURCES)
     }
   }
 
-  @Override
-  @Nullable
-  public File findPlatformSources(@NotNull IAndroidTarget target) {
-    String path = target.getPath(IAndroidTarget.SOURCES).toString();
-    if (path != null) {
-      File platformSource = new File(path);
-      if (platformSource.isDirectory()) {
-        return platformSource;
-      }
-    }
-    return null;
-  }
+  override fun findPlatformSources(target: IAndroidTarget): File? =
+    File(target.getPath(IAndroidTarget.SOURCES).toString()).takeIf { it.isDirectory }
 
-  @Override
-  @NotNull
-  public List<OrderRoot> getLibraryRootsForTarget(@NotNull IAndroidTarget target,
-                                                  @Nullable File sdkPath,
-                                                  boolean addPlatformAndAddOnJars) {
-    List<OrderRoot> result = new ArrayList<>();
+  override fun getLibraryRootsForTarget(target: IAndroidTarget, sdkPath: File?, addPlatformAndAddOnJars: Boolean): List<OrderRoot> {
+    val result = mutableListOf<OrderRoot>()
 
     if (addPlatformAndAddOnJars) {
-      for (VirtualFile file : getPlatformAndAddOnJars(target)) {
-        result.add(new OrderRoot(file, CLASSES));
+      for (file in getPlatformAndAddOnJars(target)) {
+        result.add(OrderRoot(file, OrderRootType.CLASSES))
       }
     }
-    VirtualFile platformFolder = getPlatformFolder(target);
-    if (platformFolder == null) {
-      return result;
-    }
+    val platformFolder = getPlatformFolder(target) ?: return result
 
-    VirtualFile targetDir = platformFolder;
-    if (!target.isPlatform()) {
-      targetDir = findFileInLocalFileSystem(target.getLocation());
-    }
-    boolean docsOrSourcesFound = false;
+    val targetDir = if (target.isPlatform) platformFolder else findFileInLocalFileSystem(target.location)
+    var docsOrSourcesFound = targetDir != null && addJavaDocAndSources(result, targetDir)
 
-    if (targetDir != null) {
-      docsOrSourcesFound = addJavaDocAndSources(result, targetDir);
-    }
-    VirtualFile sdkDir = sdkPath != null ? refreshAndFindFileByIoFile(sdkPath) : null;
-    VirtualFile sourcesDir = null;
-    if (sdkDir != null) {
-      docsOrSourcesFound = addJavaDocAndSources(result, sdkDir) || docsOrSourcesFound;
-      sourcesDir = refreshAndFindChild(sdkDir, FD_PKG_SOURCES);
+    val sdkDir = sdkPath?.let(ExternalSystemUtil::refreshAndFindFileByIoFile)
+    val sourcesDir = sdkDir?.let {
+      docsOrSourcesFound = addJavaDocAndSources(result, sdkDir) || docsOrSourcesFound
+      VfsUtil.refreshAndFindChild(sdkDir, SdkConstants.FD_PKG_SOURCES)
     }
 
     // todo: replace it by target.getPath(SOURCES) when it'll be up to date
-    if (sourcesDir != null && sourcesDir.isDirectory()) {
-      VirtualFile platformSourcesDir = refreshAndFindChild(sourcesDir, platformFolder.getName());
-      if (platformSourcesDir != null && platformSourcesDir.isDirectory()) {
-        result.add(new OrderRoot(platformSourcesDir, SOURCES));
-        docsOrSourcesFound = true;
+    if (sourcesDir != null && sourcesDir.isDirectory) {
+      val platformSourcesDir = VfsUtil.refreshAndFindChild(sourcesDir, platformFolder.name)
+      if (platformSourcesDir != null && platformSourcesDir.isDirectory) {
+        result.add(OrderRoot(platformSourcesDir, OrderRootType.SOURCES))
+        docsOrSourcesFound = true
       }
     }
 
     if (!docsOrSourcesFound) {
-      VirtualFile javadoc = VirtualFileManager.getInstance().findFileByUrl(DEFAULT_EXTERNAL_DOCUMENTATION_URL);
-      if (javadoc != null) {
-        result.add(new OrderRoot(javadoc, JavadocOrderRootType.getInstance()));
+      VirtualFileManager.getInstance().findFileByUrl(AndroidSdkType.DEFAULT_EXTERNAL_DOCUMENTATION_URL)?.let {
+        result.add(OrderRoot(it, JavadocOrderRootType.getInstance()))
       }
     }
 
-    String resFolderPath = target.getPath(RESOURCES).toString();
-    VirtualFile resFolder = findFileInLocalFileSystem(resFolderPath);
-    if (resFolder != null) {
-      result.add(new OrderRoot(resFolder, CLASSES));
-    }
+    val resFolderPath = target.getPath(IAndroidTarget.RESOURCES).toString()
+    findFileInLocalFileSystem(resFolderPath)?.let { result.add(OrderRoot(it, OrderRootType.CLASSES)) }
 
     // Explicitly add annotations.jar unless the target platform already provides it (API16+).
-    if (sdkPath != null && Annotations.needsAnnotationsJarInClasspath(target)) {
-      File annotationsJarPath = new File(sdkPath, toSystemDependentName(ANNOTATIONS_JAR_RELATIVE_PATH));
-      VirtualFile annotationsJar = findFileInJarFileSystem(annotationsJarPath.getPath());
-      if (annotationsJar != null) {
-        result.add(new OrderRoot(annotationsJar, CLASSES));
+    if (sdkPath != null && target.needsAnnotationsJarInClasspath()) {
+      val annotationsJarPath = File(sdkPath, FileUtil.toSystemDependentName(AndroidBuildCommonUtils.ANNOTATIONS_JAR_RELATIVE_PATH))
+      findFileInJarFileSystem(annotationsJarPath.path)?.let { result.add(OrderRoot(it, OrderRootType.CLASSES)) }
+    }
+
+    return result
+  }
+
+  private fun getPlatformAndAddOnJars(target: IAndroidTarget): List<VirtualFile> {
+    val platformFolder = getPlatformFolder(target) ?: return emptyList()
+    val androidJar = VfsUtil.refreshAndFindChild(platformFolder, SdkConstants.FN_FRAMEWORK_LIBRARY) ?: return emptyList()
+    return buildList {
+      findFileInJarFileSystem(androidJar.toNioPath().toString())?.let(::add)
+      for (library in target.additionalLibraries) {
+        getRoot(library)?.let(::add)
       }
     }
-
-    return result;
   }
 
-  @NotNull
-  private List<VirtualFile> getPlatformAndAddOnJars(@NotNull IAndroidTarget target) {
-    List<VirtualFile> result = new ArrayList<>();
+  private fun getRoot(library: OptionalLibrary): VirtualFile? = library.jar?.let { findFileInJarFileSystem(it.toString()) }
 
-    VirtualFile platformFolder = getPlatformFolder(target);
-    if (platformFolder != null) {
-      VirtualFile androidJar = refreshAndFindChild(platformFolder, FN_FRAMEWORK_LIBRARY);
-      if (androidJar != null) {
-        Path androidJarPath = androidJar.toNioPath();
-        VirtualFile androidJarRoot = findFileInJarFileSystem(androidJarPath.toString());
-        if (androidJarRoot != null) {
-          result.add(androidJarRoot);
-        }
-
-        List<OptionalLibrary> libraries = target.getAdditionalLibraries();
-        for (OptionalLibrary library : libraries) {
-          VirtualFile root = getRoot(library);
-          if (root != null) {
-            result.add(root);
-          }
-        }
-      }
+  override fun chooseNameForNewLibrary(target: IAndroidTarget): String {
+    if (target.isPlatform) {
+      return "${AndroidSdks.SDK_NAME_PREFIX}${target.version} Platform"
     }
-
-    return result;
+    val parentPrefix = target.parent?.let { "${it.versionName} " }.orEmpty()
+    return "${AndroidSdks.SDK_NAME_PREFIX}$parentPrefix${target.name}"
   }
 
-  @NotNull
-  private static String getPlatformPath(@NotNull IAndroidTarget target) {
-    return target.isPlatform() ? target.getLocation() : target.getParent().getLocation();
-  }
+  override fun isAndroidSdk(sdk: Sdk): Boolean = sdk.sdkType === AndroidSdkType.getInstance()
 
-  @Nullable
-  private static VirtualFile getPlatformFolder(@NotNull IAndroidTarget target) {
-    String platformPath = getPlatformPath(target);
-    return LocalFileSystem.getInstance().refreshAndFindFileByPath(toSystemIndependentName(platformPath));
-  }
-
-  @Nullable
-  private VirtualFile getRoot(@NotNull OptionalLibrary library) {
-    Path jar = library.getJar();
-    if (jar != null) {
-      return findFileInJarFileSystem(jar.toString());
-    }
-    return null;
-  }
-
-  private static boolean addJavaDocAndSources(@NotNull List<OrderRoot> orderRoots, @NotNull VirtualFile sdkFolder) {
-    boolean found = false;
-
-    VirtualFile javadocFolder = findJavadocFolder(sdkFolder);
-    if (javadocFolder != null) {
-      orderRoots.add(new OrderRoot(javadocFolder, JavadocOrderRootType.getInstance()));
-      found = true;
-    }
-
-    VirtualFile sourcesFolder = refreshAndFindChild(sdkFolder, FD_SOURCES);
-    if (sourcesFolder != null) {
-      orderRoots.add(new OrderRoot(sourcesFolder, SOURCES));
-      found = true;
-    }
-    return found;
-  }
-
-  @Nullable
-  private static VirtualFile findJavadocFolder(@NotNull VirtualFile folder) {
-    VirtualFile docsFolder = refreshAndFindChild(folder, FD_DOCS);
-    return docsFolder != null ? refreshAndFindChild(docsFolder, FD_DOCS_REFERENCE) : null;
-  }
-
-  @Nullable
-  private static VirtualFile findFileInLocalFileSystem(@NotNull String path) {
-    return LocalFileSystem.getInstance().refreshAndFindFileByIoFile(new File(path));
-  }
-
-  @Nullable
-  private static VirtualFile findFileInJarFileSystem(@NotNull String path) {
-    String canonicalPath = toCanonicalPath(path);
-    return JarFileSystem.getInstance().refreshAndFindFileByPath(canonicalPath + JAR_SEPARATOR);
-  }
-
-  @Override
-  @NotNull
-  public String chooseNameForNewLibrary(@NotNull IAndroidTarget target) {
-    if (target.isPlatform()) {
-      return SDK_NAME_PREFIX + target.getVersion() + " Platform";
-    }
-    IAndroidTarget parentTarget = target.getParent();
-    String name = SDK_NAME_PREFIX;
-    if (parentTarget != null) {
-      name = name + parentTarget.getVersionName() + ' ';
-    }
-    return name + target.getName();
-  }
-
-  @Override
-  public boolean isAndroidSdk(@NotNull Sdk sdk) {
-    return sdk.getSdkType() == AndroidSdkType.getInstance();
-  }
-
-  @Override
   @VisibleForTesting
-  public void replaceLibraries(@NotNull Sdk sdk, @NotNull VirtualFile[] libraries) {
-    SdkModificator sdkModificator = sdk.getSdkModificator();
-    sdkModificator.removeRoots(CLASSES);
-
-    for (VirtualFile library : libraries) {
-      sdkModificator.addRoot(library, CLASSES);
+  override fun replaceLibraries(sdk: Sdk, libraries: Array<VirtualFile>) {
+    val sdkModificator = sdk.sdkModificator
+    sdkModificator.removeRoots(OrderRootType.CLASSES)
+    for (library in libraries) {
+      sdkModificator.addRoot(library, OrderRootType.CLASSES)
     }
-    WriteAction.run(sdkModificator::commitChanges);
+    WriteAction.run<RuntimeException> { sdkModificator.commitChanges() }
   }
 
-  @Override
-  public boolean isInAndroidSdk(@NotNull PsiElement element) {
-    VirtualFile file = getVirtualFile(element);
-    if (file == null) {
-      return false;
+  override fun isInAndroidSdk(element: PsiElement): Boolean {
+    val file = element.containingFile?.virtualFile ?: return false
+    return isInAndroidSdk(element.project, file)
+  }
+
+  override fun isInAndroidSdk(project: Project, file: VirtualFile): Boolean {
+    val projectFileIndex = ProjectRootManager.getInstance(project).fileIndex
+    return projectFileIndex.findContainingSdks(file).any { sdkEntity ->
+      val sdk = ProjectJdkTable.getInstance().findJdk(sdkEntity.name, sdkEntity.type)
+      sdk?.sdkType is AndroidSdkType
     }
-    return isInAndroidSdk(element.getProject(), file);
   }
 
-  @Override
-  public boolean isInAndroidSdk(@NotNull Project project, @NotNull VirtualFile file) {
-    ProjectFileIndex projectFileIndex = ProjectRootManager.getInstance(project).getFileIndex();
-    return projectFileIndex.findContainingSdks(file)
-      .stream()
-      .anyMatch(sdkEntity -> {
-        Sdk sdk = ProjectJdkTable.getInstance().findJdk(sdkEntity.getName(), sdkEntity.getType());
-        return sdk != null && sdk.getSdkType() instanceof AndroidSdkType;
-      });
-  }
+  companion object {
+    private fun getAndInitialiseSdkModificator(androidSdk: Sdk, target: IAndroidTarget): SdkModificator =
+      androidSdk.sdkModificator.apply { sdkAdditionalData = AndroidSdkAdditionalData(androidSdk).apply { setBuildTarget(target) } }
 
-  @Nullable
-  private static VirtualFile getVirtualFile(@NotNull PsiElement element) {
-    PsiFile file = element.getContainingFile();
-    return file != null ? file.getVirtualFile() : null;
+    private fun getPlatformPath(target: IAndroidTarget): String = if (target.isPlatform) target.location else target.parent!!.location
+
+    private fun getPlatformFolder(target: IAndroidTarget): VirtualFile? {
+      return LocalFileSystem.getInstance().refreshAndFindFileByPath(FileUtil.toSystemIndependentName(getPlatformPath(target)))
+    }
+
+    private fun addJavaDocAndSources(orderRoots: MutableList<OrderRoot>, sdkFolder: VirtualFile): Boolean {
+      var found = false
+
+      val javadocFolder = findJavadocFolder(sdkFolder)
+      if (javadocFolder != null) {
+        orderRoots.add(OrderRoot(javadocFolder, JavadocOrderRootType.getInstance()))
+        found = true
+      }
+
+      val sourcesFolder = VfsUtil.refreshAndFindChild(sdkFolder, SdkConstants.FD_SOURCES)
+      if (sourcesFolder != null) {
+        orderRoots.add(OrderRoot(sourcesFolder, OrderRootType.SOURCES))
+        found = true
+      }
+      return found
+    }
+
+    private fun findJavadocFolder(folder: VirtualFile): VirtualFile? =
+      VfsUtil.refreshAndFindChild(folder, SdkConstants.FD_DOCS)?.let { VfsUtil.refreshAndFindChild(it, SdkConstants.FD_DOCS_REFERENCE) }
+
+    private fun findFileInLocalFileSystem(path: String): VirtualFile? = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(path))
+
+    private fun findFileInJarFileSystem(path: String): VirtualFile? {
+      val canonicalPath = FileUtil.toCanonicalPath(path)
+      return JarFileSystem.getInstance().refreshAndFindFileByPath(canonicalPath + JarFileSystem.JAR_SEPARATOR)
+    }
   }
 }
