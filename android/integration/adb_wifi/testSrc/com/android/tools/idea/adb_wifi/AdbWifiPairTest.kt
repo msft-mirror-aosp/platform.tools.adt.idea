@@ -31,7 +31,7 @@ class AdbWifiPairTest {
     system.runAdb { adb ->
       adb.runCommand("server-status")
       adb.runCommand("version")
-      system.runEmulator(Emulator.SystemImage.API_37) { emulator ->
+      system.runEmulator(Emulator.SystemImage.API_37_2) { emulator ->
         setupAdbWifi(adb, emulator)
         allowAdbWifi(adb, emulator)
         startPairingCodePairing(adb, emulator)
