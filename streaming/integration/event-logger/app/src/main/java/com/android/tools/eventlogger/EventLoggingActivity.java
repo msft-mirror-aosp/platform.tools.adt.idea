@@ -66,6 +66,8 @@ public class EventLoggingActivity extends Activity {
   private static final String EXTRA_COLOR_QUADRANTS = "color_quadrants";
   // Optional boolean intent extra requesting logging of clipboard changes while focused.
   private static final String EXTRA_LOG_CLIPBOARD = "log_clipboard";
+  // Optional string intent extra specifying text to write to the device clipboard once focused.
+  private static final String EXTRA_SET_CLIPBOARD = "set_clipboard";
   private static final String END_OF_STREAM = "\0";
   private static final long POINTER_HIDE_DELAY_MILLIS = 5000;
   private final Runnable pointerHider = () -> this.crosshair.setVisibility(INVISIBLE);
@@ -77,6 +79,7 @@ public class EventLoggingActivity extends Activity {
   private boolean imeVisible;
   private ClipboardManager clipboardManager;
   private ClipboardManager.OnPrimaryClipChangedListener clipboardListener;
+  private String pendingClipboardText;
 
   @Override
   public void onCreate(Bundle savedInstanceState) {
@@ -149,6 +152,7 @@ public class EventLoggingActivity extends Activity {
       getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> logEvent("BACK INVOKED"));
     }
 
+    pendingClipboardText = getIntent().getStringExtra(EXTRA_SET_CLIPBOARD);
     if (getIntent().getBooleanExtra(EXTRA_LOG_CLIPBOARD, false)) {
       clipboardManager = getSystemService(ClipboardManager.class);
       if (clipboardManager != null) {
@@ -259,6 +263,13 @@ public class EventLoggingActivity extends Activity {
   public void onWindowFocusChanged(boolean hasFocus) {
     super.onWindowFocusChanged(hasFocus);
     if (hasFocus) {
+      if (pendingClipboardText != null) {
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        if (cm != null) {
+          cm.setPrimaryClip(ClipData.newPlainText("", pendingClipboardText));
+        }
+        pendingClipboardText = null;
+      }
       logEvent("FOCUSED");
     }
   }

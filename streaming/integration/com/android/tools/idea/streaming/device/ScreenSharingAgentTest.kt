@@ -20,6 +20,7 @@ import com.android.testutils.waitForCondition
 import com.android.tools.adtui.actions.executeAction
 import com.android.tools.adtui.swing.FakeMouse
 import com.android.tools.adtui.swing.FakeUi
+import com.android.tools.idea.streaming.DeviceMirroringSettings
 import com.android.tools.idea.streaming.actions.HardwareInputStateStorage
 import com.android.tools.idea.streaming.core.ANDROID_SCROLL_ADJUSTMENT_FACTOR
 import com.android.tools.idea.streaming.core.AbstractDisplayView
@@ -33,6 +34,7 @@ import com.intellij.openapi.actionSystem.DataSnapshotProvider
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.keymap.KeymapUtil
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
 import java.awt.Color
@@ -45,6 +47,7 @@ import java.awt.event.KeyEvent
 import java.awt.event.KeyEvent.VK_CONTROL
 import java.awt.event.KeyEvent.VK_SHIFT
 import java.awt.image.BufferedImage
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeoutException
 import java.util.regex.Pattern
 import kotlin.math.absoluteValue
@@ -295,6 +298,95 @@ class ScreenSharingAgentTest {
           adb.runCommand("shell", "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS", emulator = emulator) {
             waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
           }
+        }
+      }
+    }
+  }
+
+  @Test
+  fun clipboardSync_deviceToHost() {
+    waitForFirstFrame()
+    val settings = DeviceMirroringSettings.getInstance()
+    val originalSync = settings.synchronizeClipboard
+    val originalMaxLength = settings.maxSyncedClipboardLength
+    val copyPasteManager = CopyPasteManager.getInstance()
+    val deviceController = deviceView.deviceController!!
+    val receivedHostClips = mutableListOf<String>()
+    val receivedAgentClips = CopyOnWriteArrayList<String>()
+    val agentClipboardListener =
+      object : DeviceController.DeviceClipboardListener {
+        override fun onDeviceClipboardChanged(text: String, generation: Int) {
+          receivedAgentClips.add(text)
+        }
+      }
+    deviceController.addDeviceClipboardListener(agentClipboardListener)
+    val listenerDisposable = Disposer.newDisposable("clipboardSync_deviceToHost")
+    copyPasteManager.addContentChangedListener(
+      { _, newTransferable ->
+        if (newTransferable?.isDataFlavorSupported(DataFlavor.stringFlavor) == true) {
+          (newTransferable.getTransferData(DataFlavor.stringFlavor) as? String)?.let(receivedHostClips::add)
+        }
+      },
+      listenerDisposable,
+    )
+
+    try {
+      // 1. Normal device-to-host sync.
+      enableClipboardSyncAndWait("sync-ready")
+      runEventLogger(setClipboard = "device-to-host-text") {}
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+        copyPasteManager.getContents<String>(DataFlavor.stringFlavor) == "device-to-host-text"
+      }
+
+      // 2. Clipboard text exceeding maxSyncedClipboardLength is not synced.
+      settings.maxSyncedClipboardLength = 10
+      settings.synchronizeClipboard = false
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      enableClipboardSyncAndWait("limit-10")
+
+      runEventLogger(setClipboard = "01234567890123456789") {
+        // Wait for the agent to poll the oversized clip before overwriting it with "short-ok".
+        adb.runCommand("logcat", "-s", "studio.screen.sharing:D", emulator = emulator) {
+          waitForLog(".*Controller::SendClipboardChangedNotification: text=\"01234567890123456789\".*", LONG_DEVICE_OPERATION_TIMEOUT)
+        }
+      }
+      runEventLogger(setClipboard = "short-ok") {}
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { copyPasteManager.getContents<String>(DataFlavor.stringFlavor) == "short-ok" }
+      assertThat(receivedAgentClips).doesNotContain("01234567890123456789")
+      assertThat(receivedHostClips).doesNotContain("01234567890123456789")
+
+      // 3. Disabling clipboard sync sends StopClipboardSyncMessage and stops device-to-host updates.
+      settings.synchronizeClipboard = false
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      adb.runCommand("logcat", "-s", "studio.screen.sharing:D", emulator = emulator) {
+        // Anchor after "short-ok" so we match Step 3's StopClipboardSync rather than Step 2's.
+        waitForLog(".*Controller::SendClipboardChangedNotification: text=\"short-ok\".*", LONG_DEVICE_OPERATION_TIMEOUT)
+        waitForLog(".*Controller::StopClipboardSync.*", LONG_DEVICE_OPERATION_TIMEOUT)
+      }
+
+      // Shorter than maxSyncedClipboardLength (10) so it is not dropped by the length filter.
+      runEventLogger(setClipboard = "stopped") {
+        // Exceed Controller's 250ms poll interval so a still-active listener would send the clip.
+        Thread.sleep(500)
+      }
+      settings.maxSyncedClipboardLength = originalMaxLength
+      enableClipboardSyncAndWait("resumed")
+
+      runEventLogger(setClipboard = "after-resume") {}
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { copyPasteManager.getContents<String>(DataFlavor.stringFlavor) == "after-resume" }
+      assertThat(receivedAgentClips).doesNotContain("stopped")
+      assertThat(receivedHostClips).doesNotContain("stopped")
+    } finally {
+      deviceController.removeDeviceClipboardListener(agentClipboardListener)
+      Disposer.dispose(listenerDisposable)
+      settings.maxSyncedClipboardLength = originalMaxLength
+      settings.synchronizeClipboard = false
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      settings.synchronizeClipboard = originalSync
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      runCatching {
+        adb.runCommand("shell", "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS", emulator = emulator) {
+          waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
         }
       }
     }
@@ -1093,13 +1185,24 @@ class ScreenSharingAgentTest {
     }
   }
 
+  private fun enableClipboardSyncAndWait(probeText: String) {
+    runEventLogger(logClipboard = true) {
+      DeviceMirroringSettings.getInstance().synchronizeClipboard = true
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      CopyPasteManager.getInstance().setContents(StringSelection(probeText))
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForLog(".*: CLIPBOARD: ${Pattern.quote(probeText)}", LONG_DEVICE_OPERATION_TIMEOUT)
+    }
+  }
+
   private fun runEventLogger(
     textInput: Boolean = false,
     colorQuadrants: Boolean = false,
     logClipboard: Boolean = false,
+    setClipboard: String? = null,
     block: EventLogStream.() -> Unit,
   ) {
-    runEventLogger(adb, emulator, textInput, colorQuadrants, logClipboard, block)
+    runEventLogger(adb, emulator, textInput, colorQuadrants, logClipboard, setClipboard, block)
   }
 
   /** Executes the given action the same way as if it was triggered by a keyboard shortcut while the device view was in focus. */

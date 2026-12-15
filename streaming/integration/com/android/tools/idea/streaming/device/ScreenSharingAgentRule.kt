@@ -150,6 +150,7 @@ class ScreenSharingAgentRule : TestRule {
 
     val disposable = Disposer.newDisposable("ScreenSharingAgentRule").also { flagDisposable = it }
     StudioFlags.DEVICE_MIRRORING_AGENT_LOG_LEVEL.overrideForTest("debug", disposable)
+    StudioFlags.DEVICE_MIRRORING_TRACE_CLIPBOARD_SYNCHRONIZATION.overrideForTest(true, disposable)
 
     adb = system.startAdbAndWait(LONG_DEVICE_OPERATION_TIMEOUT)
     emulator = system.startQemuNextEmulator(adb, adbTimeout = LONG_DEVICE_OPERATION_TIMEOUT)

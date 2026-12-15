@@ -48,6 +48,7 @@ internal val SHORT_DEVICE_OPERATION_TIMEOUT = 10.seconds
  * @param textInput if true, the app shows a text field that has input focus, and logs the contents of the field every time it changes
  * @param colorQuadrants if true, the app paints four solid-color quadrants (red, green, blue, yellow) filling the screen
  * @param logClipboard if true, the app logs clipboard text whenever the device clipboard changes while the app is focused
+ * @param setClipboard if non-null, the app writes this text to the device clipboard once focused
  */
 internal fun runEventLogger(
   adb: Adb,
@@ -55,6 +56,7 @@ internal fun runEventLogger(
   textInput: Boolean = false,
   colorQuadrants: Boolean = false,
   logClipboard: Boolean = false,
+  setClipboard: String? = null,
   block: EventLogStream.() -> Unit,
 ) {
   EventLogStream().use { eventStream ->
@@ -69,6 +71,7 @@ internal fun runEventLogger(
         if (textInput) append(" --ez text_input true")
         if (colorQuadrants) append(" --ez color_quadrants true")
         if (logClipboard) append(" --ez log_clipboard true")
+        if (setClipboard != null) append(" --es set_clipboard '$setClipboard'")
       }
       adb.runCommand("shell", "$START_COMMAND --ei port $devicePort$extras", emulator = emulator) {
         val logLine = Pattern.quote("Starting: Intent { flg=0x${NO_ANIMATIONS.toString(16)} cmp=$APP_PKG/.$ACTIVITY (has extras) }")
