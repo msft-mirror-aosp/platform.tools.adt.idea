@@ -823,7 +823,8 @@ class FakeScreenSharingAgent(
     private val channel: SuspendingSocketChannel,
   ) {
 
-    private val packetHeader = VideoPacketHeader(displayId, displaySize, initialBitRate, roundDisplay)
+    // The header gets its own copy of the display size because the size is updated in place for every frame.
+    private val packetHeader = VideoPacketHeader(displayId, Dimension(displaySize), initialBitRate, roundDisplay)
     var bitRate: Int
       get() = packetHeader.bitRate
       set(value) {

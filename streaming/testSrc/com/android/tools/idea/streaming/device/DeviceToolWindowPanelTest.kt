@@ -133,7 +133,6 @@ import javax.swing.JScrollPane
 import javax.swing.JViewport
 import javax.swing.SwingUtilities
 import kotlin.math.PI
-import kotlin.math.max
 import kotlin.math.sin
 import kotlin.test.assertEquals
 import kotlin.test.fail
@@ -1374,8 +1373,9 @@ class DeviceToolWindowPanelTest {
         SystemInfo.isWindows -> maxPercentDifferentWindows
         else -> maxPercentDifferentLinux
       }
-    // First rendering may be low quality.
-    goldenImageRule.assertImageSimilar(goldenImageName, fakeUi.render(), max(maxPercentDifferent, 0.7), ignoreMissingGoldenFile = true)
+    // First rendering may be low quality. It is not compared with the golden image because the difference depends on the number
+    // of displays rendered in low quality.
+    fakeUi.render()
     // Second rendering is guaranteed to be high quality.
     goldenImageRule.assertImageSimilar(goldenImageName, fakeUi.render(), maxPercentDifferent)
   }
