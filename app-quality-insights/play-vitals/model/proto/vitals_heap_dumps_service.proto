@@ -21,7 +21,7 @@ message HeapDump {
   string name = 1;
   AppVersion app_version = 2;
   OsVersion os_version = 3;
-  DeviceModelSummary device_model = 4;
+  DeviceId device_model = 4;
   int64 device_ram_mib = 5;
   string process_name = 6;
   HeapDumpMetrics metrics = 7;
