@@ -161,10 +161,14 @@ internal class UiSettingsTester(private val project: Project, deviceSerialNumber
 
     waitForPreviousWriteToComplete()
     comboBox.selectedIndex = 2
-    waitForSetting(Setting.LOCALE, listOf("Locales for $APPLICATION_ID for user 0 are [it]"))
+    waitForSetting(Setting.LOCALE, listOf("Locales for $APPLICATION_ID for user 0 are [en]"))
 
     waitForPreviousWriteToComplete()
     comboBox.selectedIndex = 3
+    waitForSetting(Setting.LOCALE, listOf("Locales for $APPLICATION_ID for user 0 are [it]"))
+
+    waitForPreviousWriteToComplete()
+    comboBox.selectedIndex = 4
     waitForSetting(Setting.LOCALE, listOf("Locales for $APPLICATION_ID for user 0 are [es]"))
   }
 
@@ -239,7 +243,7 @@ internal class UiSettingsTester(private val project: Project, deviceSerialNumber
   private suspend fun changeDensity(popup: JBPopup) {
     val slider = popup.content.getDescendant<JSlider> { it.name == DENSITY_TITLE }
     assertThat(slider.value).isEqualTo(1)
-    assertThat(slider.maximum).isEqualTo(2)
+    assertThat(slider.maximum).isEqualTo(4)
 
     waitForPreviousWriteToComplete()
     slider.value = 0
@@ -301,11 +305,12 @@ internal class UiSettingsTester(private val project: Project, deviceSerialNumber
   }
 
   private fun checkLocaleModel(model: ListModel<AppLanguage>) {
-    assertThat(model.size).isEqualTo(4)
+    assertThat(model.size).isEqualTo(5)
     assertThat(model.getElementAt(0)).isEqualTo(DEFAULT_LANGUAGE)
     assertThat(model.getElementAt(1)).isEqualTo(AppLanguage(LocaleQualifier(null, "da", null, null), "Danish"))
-    assertThat(model.getElementAt(2)).isEqualTo(AppLanguage(LocaleQualifier(null, "it", null, null), "Italian"))
-    assertThat(model.getElementAt(3)).isEqualTo(AppLanguage(LocaleQualifier(null, "es", null, null), "Spanish"))
+    assertThat(model.getElementAt(2)).isEqualTo(AppLanguage(LocaleQualifier(null, "en", null, null), "English"))
+    assertThat(model.getElementAt(3)).isEqualTo(AppLanguage(LocaleQualifier(null, "it", null, null), "Italian"))
+    assertThat(model.getElementAt(4)).isEqualTo(AppLanguage(LocaleQualifier(null, "es", null, null), "Spanish"))
   }
 
   private fun checkGestureModel(model: ListModel<AppLanguage>) {
