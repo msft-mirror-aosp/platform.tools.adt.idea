@@ -17,6 +17,7 @@ package com.android.tools.idea.compose.meshgradient.components
 
 import androidx.compose.foundation.ContextMenuArea
 import androidx.compose.foundation.ContextMenuItem
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,7 +82,12 @@ import org.jetbrains.jewel.ui.icons.AllIconsKeys
 internal val SWATCH_SHAPE = RoundedCornerShape(4.dp)
 
 /** Size of a [ColorSwatch], shared by the controls laid out next to swatches. */
-internal val SWATCH_SIZE = 16.dp
+internal val SWATCH_SIZE = 24.dp
+
+/** Maximum height of a color palette popup swatch grid before it becomes vertically scrollable. */
+internal val PALETTE_POPUP_MAX_HEIGHT = 160.dp
+
+private val ADD_COLOR_ICON_SIZE = 14.dp
 private val TRANSPARENT_MARK_WIDTH = 1.5.dp
 
 /** Returns the `#AARRGGBB` representation of this color. */
@@ -198,16 +207,16 @@ internal fun AddColorButton(contentDescription: String, onClick: () -> Unit, mod
       key = AllIconsKeys.General.InlineAdd,
       iconClass = AllIconsKeys::class.java,
       contentDescription = contentDescription,
-      modifier = Modifier.size(10.dp),
+      modifier = Modifier.size(ADD_COLOR_ICON_SIZE),
     )
   }
 }
 
 /**
- * Grid of [palette] color swatches shown inside a color chooser popup. Requests initial focus on the swatch matching [selectedColor] (or
- * the first swatch if none matches) so keyboard and screen reader users can navigate the palette immediately when the popup opens.
+ * Grid of [palette] color swatches shown inside a color chooser popup. When opened, it focuses the swatch matching [selectedColor] (or the
+ * first swatch if none matches) and scrolls it into view so keyboard and screen reader users can navigate the palette immediately.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun PaletteSwatchGrid(
   palette: List<Color>,
@@ -217,10 +226,15 @@ internal fun PaletteSwatchGrid(
   onClickLabel: String? = null,
 ) {
   val initialFocusRequester = remember { FocusRequester() }
+  val initialBringIntoViewRequester = remember { BringIntoViewRequester() }
   val initialIndex = remember(palette, selectedColor) { palette.indexOf(selectedColor).coerceAtLeast(0) }
   LaunchedEffect(palette.isNotEmpty()) {
     if (palette.isNotEmpty()) {
       initialFocusRequester.tryRequestFocus()
+      // Wait one frame after opening so the scrollable grid's layout coordinates are attached before bringIntoView() computes the scroll
+      // offset.
+      withFrameNanos {}
+      initialBringIntoViewRequester.bringIntoView()
     }
   }
   FlowRow(
@@ -234,7 +248,11 @@ internal fun PaletteSwatchGrid(
       ColorSwatch(
         color = color,
         modifier =
-          (if (index == initialIndex) Modifier.focusRequester(initialFocusRequester) else Modifier)
+          (if (index == initialIndex) {
+              Modifier.focusRequester(initialFocusRequester).bringIntoViewRequester(initialBringIntoViewRequester)
+            } else {
+              Modifier
+            })
             .semantics {
               contentDescription = description
               selected = isSelected

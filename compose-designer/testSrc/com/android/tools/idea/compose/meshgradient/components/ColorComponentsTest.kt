@@ -20,13 +20,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule
 import com.android.tools.idea.compose.preview.message
 import com.intellij.testFramework.ApplicationRule
@@ -120,5 +123,31 @@ class ColorComponentsTest {
     addNode.performKeyInput { pressKey(Key.DirectionLeft) }
     composeTestRule.waitForIdle()
     blueNode.assertIsFocused()
+  }
+
+  @Test
+  fun swatchesAndAddColorButtonMeetMinimumTargetSize() {
+    val palette = listOf(Color.Green, Color.Blue)
+    composeTestRule.setContent {
+      Row {
+        EditableColorSwatch(
+          color = Color.Red,
+          contentDescription = "Editable swatch",
+          onClick = {},
+        )
+        AddColorButton(contentDescription = "Add Color", onClick = {})
+        PaletteSwatchGrid(
+          palette = palette,
+          selectedColor = Color.Green,
+          onColorSelected = {},
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val descriptions = listOf("Editable swatch", "Add Color") + palette.map(::colorSwatchDescription)
+    descriptions.forEach { description ->
+      composeTestRule.onNodeWithContentDescription(description).assertWidthIsAtLeast(24.dp).assertHeightIsAtLeast(24.dp)
+    }
   }
 }

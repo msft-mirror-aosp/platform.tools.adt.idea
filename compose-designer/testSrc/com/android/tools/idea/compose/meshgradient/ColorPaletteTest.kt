@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -302,5 +303,79 @@ class ColorPaletteTest {
 
     val showPointsNode = composeTestRule.onNodeWithText(message("gradient.editor.mesh.show.points")).assertIsDisplayed()
     assertFalse(SemanticsProperties.Heading in showPointsNode.fetchSemanticsNode().config)
+  }
+
+  @Test
+  fun playgroundKeepsGeneratedCodeVisibleWithoutShrinkingDefaultMesh() {
+    val state = GradientEditorState()
+    composeTestRule.setContent {
+      Box(modifier = Modifier.size(520.dp, 646.dp)) {
+        MeshGradientEditorScreen(
+          project = projectRule.project,
+          state = state,
+          isEditingExisting = false,
+          renderCodeEditor = false,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val containerHeightPx = with(composeTestRule.density) { 646.dp.toPx() }
+    composeTestRule.onNodeWithText(message("gradient.editor.code.title")).assertIsDisplayed()
+    val defaultCopyBounds =
+      composeTestRule.onNodeWithText(message("gradient.editor.code.copy")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    val defaultRemainingHeightPx = containerHeightPx - defaultCopyBounds.bottom
+    val minDefaultRemainingPx = with(composeTestRule.density) { 150.dp.toPx() }
+    assertTrue(
+      "Expected at least 150.dp (${minDefaultRemainingPx}px) below Copy Code for default Mesh, got ${defaultRemainingHeightPx}px",
+      defaultRemainingHeightPx >= minDefaultRemainingPx,
+    )
+
+    val extraColors = List(24) { index -> Color(0xFF100000L + index * 0x000503L) }
+    composeTestRule.runOnUiThread { state.addAvailableColors(extraColors) }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText(message("gradient.editor.code.title")).assertIsDisplayed()
+    val expandedCopyBounds =
+      composeTestRule.onNodeWithText(message("gradient.editor.code.copy")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    val expandedRemainingHeightPx = containerHeightPx - expandedCopyBounds.bottom
+    val minExpandedRemainingPx = with(composeTestRule.density) { 100.dp.toPx() }
+    assertTrue(
+      "Expected at least 100.dp (${minExpandedRemainingPx}px) below Copy Code with 24 extra palette colors, got ${expandedRemainingHeightPx}px",
+      expandedRemainingHeightPx >= minExpandedRemainingPx,
+    )
+  }
+
+  @Test
+  fun playgroundShortWindowCapsReservedCodeHeightAtOneThird() {
+    val state = GradientEditorState()
+    composeTestRule.setContent {
+      Box(modifier = Modifier.size(460.dp, 300.dp)) {
+        MeshGradientEditorScreen(
+          project = projectRule.project,
+          state = state,
+          isEditingExisting = false,
+          renderCodeEditor = false,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val rootHeightPx = with(composeTestRule.density) { 300.dp.toPx() }
+    val copyBounds =
+      composeTestRule.onNodeWithText(message("gradient.editor.code.copy")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    assertTrue(
+      "Expected Copy Code button (${copyBounds.bottom}px) within short window (${rootHeightPx}px)",
+      copyBounds.bottom <= rootHeightPx,
+    )
+
+    val controlsNode =
+      composeTestRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).fetchSemanticsNode()
+    val controlsHeightPx = controlsNode.boundsInRoot.height
+    val uncappedControlsHeightPx = with(composeTestRule.density) { (276.dp - MIN_CODE_SECTION_HEIGHT).toPx() }
+    assertTrue(
+      "Expected scrollable controls height (${controlsHeightPx}px) to exceed uncapped limit (${uncappedControlsHeightPx}px) in short window",
+      controlsHeightPx > uncappedControlsHeightPx,
+    )
   }
 }

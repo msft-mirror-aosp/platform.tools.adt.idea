@@ -25,6 +25,7 @@ import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -88,6 +89,7 @@ import androidx.compose.ui.window.PopupProperties
 import com.android.tools.idea.compose.meshgradient.components.AddColorButton
 import com.android.tools.idea.compose.meshgradient.components.ColorSwatch
 import com.android.tools.idea.compose.meshgradient.components.DimensionInputField
+import com.android.tools.idea.compose.meshgradient.components.PALETTE_POPUP_MAX_HEIGHT
 import com.android.tools.idea.compose.meshgradient.components.PaletteSwatchGrid
 import com.android.tools.idea.compose.meshgradient.components.colorSwatchDescription
 import com.android.tools.idea.compose.meshgradient.components.showColorPicker
@@ -141,8 +143,11 @@ private val COPY_BUTTON_ICON_SPACING = 4.dp
 /** Maximum width of the popup listing the palette colors that can be applied to a vertex. */
 private val VERTEX_COLOR_POPUP_MAX_WIDTH = 200.dp
 
-/** Maximum height of the popup listing the palette colors that can be applied to a vertex. Larger palettes scroll. */
-private val VERTEX_COLOR_POPUP_MAX_HEIGHT = 160.dp
+/**
+ * Preferred minimum height reserved for the generated code section when editing a new gradient in the playground. Capped at one third of
+ * the available height in short windows (`minOf(MIN_CODE_SECTION_HEIGHT, maxHeight / 3)`).
+ */
+internal val MIN_CODE_SECTION_HEIGHT = 160.dp
 
 @Composable
 internal fun DynamicValuesWarningBanner(text: String) {
@@ -179,14 +184,20 @@ internal fun ColumnScope.GeneratedCodeSection(
 ) {
   val currentGeneratedCode by rememberUpdatedState(generatedCode)
   val codeViewer =
-    remember(project) {
-      GeneratedCodeViewer(project, Snapshot.withoutReadObservation { currentGeneratedCode() }).also {
-        onViewerCreated?.invoke(it)
+    if (renderEditor || onViewerCreated != null) {
+      remember(project) {
+        GeneratedCodeViewer(project, Snapshot.withoutReadObservation { currentGeneratedCode() }).also {
+          onViewerCreated?.invoke(it)
+        }
       }
+    } else {
+      null
     }
 
-  LaunchedEffect(codeViewer) {
-    snapshotFlow { currentGeneratedCode() }.debounce(CODE_UPDATE_DEBOUNCE).collect { codeViewer.setText(it) }
+  if (codeViewer != null) {
+    LaunchedEffect(codeViewer) {
+      snapshotFlow { currentGeneratedCode() }.debounce(CODE_UPDATE_DEBOUNCE).collect { codeViewer.setText(it) }
+    }
   }
 
   Divider(orientation = Orientation.Horizontal)
@@ -205,7 +216,7 @@ internal fun ColumnScope.GeneratedCodeSection(
     CopyCodeButton(currentGeneratedCode)
   }
 
-  if (renderEditor) {
+  if (renderEditor && codeViewer != null) {
     key(codeViewer) { SwingPanel(factory = { codeViewer.editor.component }, modifier = Modifier.fillMaxWidth().weight(1f)) }
   }
 }
@@ -385,9 +396,20 @@ internal fun rememberFocusOutlineBringIntoViewSpec(outlineWidth: Dp): BringIntoV
   }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MeshGradientEditorScreen(project: Project, state: GradientEditorState, isEditingExisting: Boolean = false) {
+  MeshGradientEditorScreen(project = project, state = state, isEditingExisting = isEditingExisting, renderCodeEditor = true)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@VisibleForTesting
+@Composable
+internal fun MeshGradientEditorScreen(
+  project: Project,
+  state: GradientEditorState,
+  isEditingExisting: Boolean,
+  renderCodeEditor: Boolean,
+) {
   val scrollState = rememberScrollState()
   val outlineWidth = JewelTheme.globalMetrics.outlineWidth
   val bringIntoViewSpec = rememberFocusOutlineBringIntoViewSpec(outlineWidth)
@@ -405,110 +427,112 @@ internal fun MeshGradientEditorScreen(project: Project, state: GradientEditorSta
     }
   }
 
-  Column(
-    modifier = Modifier.fillMaxSize().background(JewelTheme.globalColors.panelBackground).padding(12.dp),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
-      Column(
-        modifier =
-          (if (isEditingExisting) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth())
-            .verticalScroll(scrollState)
-            .padding(bottom = outlineWidth),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        if (isEditingExisting && state.hasDynamicOrUnresolvedValues) {
-          DynamicValuesWarningBanner(message("gradient.editor.mesh.dynamic.values.warning"))
-        }
+  BoxWithConstraints(modifier = Modifier.fillMaxSize().background(JewelTheme.globalColors.panelBackground).padding(12.dp)) {
+    val maxControlsHeight = maxHeight - minOf(MIN_CODE_SECTION_HEIGHT, maxHeight / 3)
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
+        Column(
+          modifier =
+            (if (isEditingExisting) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth().heightIn(max = maxControlsHeight))
+              .verticalScroll(scrollState)
+              .padding(bottom = outlineWidth),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          if (isEditingExisting && state.hasDynamicOrUnresolvedValues) {
+            DynamicValuesWarningBanner(message("gradient.editor.mesh.dynamic.values.warning"))
+          }
 
-        // 1. Canvas Preview
-        Box(modifier = Modifier.fillMaxWidth().height(220.dp).onGloballyPositioned { canvasSize = it.size }) {
-          GradientCanvas(
-            meshPoints = state.meshPoints,
-            hasBicubicColor = state.hasBicubicColor,
-            showPoints = state.showPoints,
-            constrainEdgePoints = state.constrainEdgePoints,
-            onPointDrag = { row, col, offset -> state.updateMeshPoint(row, col, offset) },
-            onPointClick = { row, col -> selectedVertex = VertexIndex(row, col) },
-            vertexFocusState = vertexFocusState,
-            liveMeshPoints = { state.meshPoints },
-          )
+          // 1. Canvas Preview
+          Box(modifier = Modifier.fillMaxWidth().height(220.dp).onGloballyPositioned { canvasSize = it.size }) {
+            GradientCanvas(
+              meshPoints = state.meshPoints,
+              hasBicubicColor = state.hasBicubicColor,
+              showPoints = state.showPoints,
+              constrainEdgePoints = state.constrainEdgePoints,
+              onPointDrag = { row, col, offset -> state.updateMeshPoint(row, col, offset) },
+              onPointClick = { row, col -> selectedVertex = VertexIndex(row, col) },
+              vertexFocusState = vertexFocusState,
+              liveMeshPoints = { state.meshPoints },
+            )
 
-          selectedVertex?.let { vertex ->
-            VertexColorPopup(
-              state = state,
-              vertex = vertex,
-              canvasSize = canvasSize,
-              onDismiss = {
+            selectedVertex?.let { vertex ->
+              VertexColorPopup(
+                state = state,
+                vertex = vertex,
+                canvasSize = canvasSize,
+                onDismiss = {
+                  selectedVertex = null
+                  vertexPendingFocusRestore = vertex
+                },
+              )
+            }
+          }
+
+          Divider(orientation = Orientation.Horizontal)
+
+          // 2. Grid Config
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            DimensionInputField(
+              value = state.rows,
+              min = MIN_MESH_DIMENSION,
+              max = MAX_MESH_DIMENSION,
+              paramName = message("gradient.editor.mesh.rows"),
+              onUpdate = {
                 selectedVertex = null
-                vertexPendingFocusRestore = vertex
+                vertexPendingFocusRestore = null
+                state.updateRows(it)
               },
+              modifier = Modifier.width(100.dp),
+            )
+            DimensionInputField(
+              value = state.cols,
+              min = MIN_MESH_DIMENSION,
+              max = MAX_MESH_DIMENSION,
+              paramName = message("gradient.editor.mesh.cols"),
+              onUpdate = {
+                selectedVertex = null
+                vertexPendingFocusRestore = null
+                state.updateCols(it)
+              },
+              modifier = Modifier.width(100.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = { state.distributeMeshPointsEvenly() }) { Text(message("gradient.editor.mesh.reset.points")) }
+          }
+
+          Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
+            CheckboxRow(
+              text = message("gradient.editor.mesh.show.points"),
+              checked = state.showPoints,
+              onCheckedChange = { state.showPoints = it },
+            )
+            CheckboxRow(
+              text = message("gradient.editor.mesh.constrain.edge"),
+              checked = state.constrainEdgePoints,
+              onCheckedChange = { state.constrainEdgePoints = it },
             )
           }
+
+          Divider(orientation = Orientation.Horizontal)
+
+          // 3. Color Palette
+          Text(
+            message("gradient.editor.palette.title"),
+            style = JewelTheme.typography.h4TextStyle,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { heading() },
+          )
+          ColorPalette(state)
         }
-
-        Divider(orientation = Orientation.Horizontal)
-
-        // 2. Grid Config
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          DimensionInputField(
-            value = state.rows,
-            min = MIN_MESH_DIMENSION,
-            max = MAX_MESH_DIMENSION,
-            paramName = message("gradient.editor.mesh.rows"),
-            onUpdate = {
-              selectedVertex = null
-              state.updateRows(it)
-            },
-            modifier = Modifier.width(100.dp),
-          )
-          DimensionInputField(
-            value = state.cols,
-            min = MIN_MESH_DIMENSION,
-            max = MAX_MESH_DIMENSION,
-            paramName = message("gradient.editor.mesh.cols"),
-            onUpdate = {
-              selectedVertex = null
-              state.updateCols(it)
-            },
-            modifier = Modifier.width(100.dp),
-          )
-          Spacer(Modifier.width(8.dp))
-          OutlinedButton(onClick = { state.distributeMeshPointsEvenly() }) { Text(message("gradient.editor.mesh.reset.points")) }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
-          CheckboxRow(
-            text = message("gradient.editor.mesh.show.points"),
-            checked = state.showPoints,
-            onCheckedChange = { state.showPoints = it },
-          )
-          CheckboxRow(
-            text = message("gradient.editor.mesh.constrain.edge"),
-            checked = state.constrainEdgePoints,
-            onCheckedChange = { state.constrainEdgePoints = it },
-          )
-        }
-
-        Divider(orientation = Orientation.Horizontal)
-
-        // 3. Color Palette
-        Text(
-          message("gradient.editor.palette.title"),
-          style = JewelTheme.typography.h4TextStyle,
-          fontWeight = FontWeight.SemiBold,
-          modifier = Modifier.semantics { heading() },
-        )
-        ColorPalette(state)
       }
-    }
 
-    if (!isEditingExisting) {
-      GeneratedCodeSection(project) { state.generatedCode }
+      if (!isEditingExisting) {
+        GeneratedCodeSection(project, renderEditor = renderCodeEditor) { state.generatedCode }
+      }
     }
   }
 }
@@ -552,7 +576,7 @@ private fun VertexColorPopup(state: GradientEditorState, vertex: VertexIndex, ca
             }
           }
           .widthIn(max = VERTEX_COLOR_POPUP_MAX_WIDTH)
-          .heightIn(max = VERTEX_COLOR_POPUP_MAX_HEIGHT)
+          .heightIn(max = PALETTE_POPUP_MAX_HEIGHT)
           .clip(RoundedCornerShape(6.dp))
           .background(JewelTheme.globalColors.panelBackground)
           .border(1.dp, JewelTheme.globalColors.borders.normal, RoundedCornerShape(6.dp))

@@ -15,10 +15,25 @@
  */
 package com.android.tools.idea.compose.meshgradient
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule
+import com.android.tools.idea.compose.meshgradient.components.PALETTE_POPUP_MAX_HEIGHT
+import com.android.tools.idea.compose.meshgradient.components.colorSwatchDescription
+import com.android.tools.idea.compose.meshgradient.components.toHexString
 import com.android.tools.idea.compose.preview.message
 import com.android.tools.idea.testing.AndroidProjectRule
 import org.junit.Assert.assertFalse
@@ -49,5 +64,148 @@ class StandardGradientEditorScreenTest {
 
     val previewSizeLabelNode = composeTestRule.onNodeWithText(message("gradient.editor.brush.preview.size")).assertIsDisplayed()
     assertFalse(SemanticsProperties.Heading in previewSizeLabelNode.fetchSemanticsNode().config)
+  }
+
+  @Test
+  fun colorChooserKeepsCustomColorLinkVisibleWithLargePalette() {
+    val extraColors = List(40) { index -> Color(0xFF100000L + index * 0x000503L) }
+    val state =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        addAvailableColors(extraColors)
+      }
+    composeTestRule.setContent {
+      Box(modifier = Modifier.size(460.dp, 570.dp)) {
+        StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val firstStopColor = state.stops.first().color.toHexString()
+    composeTestRule.onNodeWithContentDescription(message("gradient.editor.brush.color.stop.description", 1, firstStopColor)).performClick()
+    composeTestRule.waitForIdle()
+
+    val swatchGrid =
+      composeTestRule.onNode(hasScrollAction() and hasAnyDescendant(hasContentDescription(colorSwatchDescription(extraColors.first()))))
+    val gridBounds = swatchGrid.fetchSemanticsNode().boundsInRoot
+    val maxGridHeightPx = with(composeTestRule.density) { PALETTE_POPUP_MAX_HEIGHT.toPx() }
+    assertTrue(
+      "Expected ColorChooser swatch grid height (${gridBounds.height}px) to be bounded by $PALETTE_POPUP_MAX_HEIGHT (${maxGridHeightPx}px)",
+      gridBounds.height <= maxGridHeightPx + 1f,
+    )
+
+    val customColorLink = composeTestRule.onNodeWithText(message("gradient.editor.brush.color.custom")).assertIsDisplayed()
+    val linkBounds = customColorLink.fetchSemanticsNode().boundsInRoot
+    assertTrue(
+      "Expected Custom Color link top (${linkBounds.top}px) below swatch grid bottom (${gridBounds.bottom}px)",
+      linkBounds.top >= gridBounds.bottom,
+    )
+  }
+
+  @Test
+  fun colorChooserFocusesAndScrollsSelectedLastPaletteColorIntoView() {
+    val extraColors = List(40) { index -> Color(0xFF100000L + index * 0x000503L) }
+    val lastColor = extraColors.last()
+    val state =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        addAvailableColors(extraColors)
+        updateStopColor(stops.first().id, lastColor)
+      }
+    composeTestRule.setContent {
+      Box(modifier = Modifier.size(460.dp, 570.dp)) {
+        StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule
+      .onNodeWithContentDescription(message("gradient.editor.brush.color.stop.description", 1, lastColor.toHexString()))
+      .performClick()
+    composeTestRule.waitForIdle()
+
+    val swatchGrid =
+      composeTestRule.onNode(hasScrollAction() and hasAnyDescendant(hasContentDescription(colorSwatchDescription(lastColor))))
+    val gridBounds = swatchGrid.fetchSemanticsNode().boundsInRoot
+    val selectedSwatch = composeTestRule.onNodeWithContentDescription(colorSwatchDescription(lastColor)).assertIsFocused()
+    val swatchBounds = selectedSwatch.fetchSemanticsNode().boundsInRoot
+    assertTrue(
+      "Expected selected swatch (${swatchBounds.top}..${swatchBounds.bottom}) within swatch grid (${gridBounds.top}..${gridBounds.bottom})",
+      swatchBounds.top >= gridBounds.top - 1f && swatchBounds.bottom <= gridBounds.bottom + 1f,
+    )
+  }
+
+  @Test
+  fun playgroundKeepsGeneratedCodeVisible() {
+    val state =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        setExplicitFractions(true)
+        repeat(4) { addColorStop(Color.Green) }
+      }
+    composeTestRule.setContent {
+      Box(modifier = Modifier.size(520.dp, 646.dp)) {
+        StandardGradientEditorScreen(
+          project = projectRule.project,
+          state = state,
+          isEditingExisting = false,
+          renderCodeEditor = false,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val containerHeightPx = with(composeTestRule.density) { 646.dp.toPx() }
+    val titleBounds =
+      composeTestRule.onNodeWithText(message("gradient.editor.code.title")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    val copyBounds =
+      composeTestRule.onNodeWithText(message("gradient.editor.code.copy")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    assertTrue(
+      "Expected Generated Code title (${titleBounds.bottom}px) within 646.dp (${containerHeightPx}px)",
+      titleBounds.bottom <= containerHeightPx,
+    )
+    assertTrue(
+      "Expected Copy Code button (${copyBounds.bottom}px) within 646.dp (${containerHeightPx}px)",
+      copyBounds.bottom <= containerHeightPx,
+    )
+    val remainingHeightPx = containerHeightPx - copyBounds.bottom
+    val minRemainingHeightPx = with(composeTestRule.density) { 100.dp.toPx() }
+    assertTrue(
+      "Expected at least 100.dp (${minRemainingHeightPx}px) below Copy Code, got ${remainingHeightPx}px",
+      remainingHeightPx >= minRemainingHeightPx,
+    )
+  }
+
+  @Test
+  fun playgroundShortWindowCapsReservedCodeHeightAtOneThird() {
+    val state = GradientEditorState().apply { currentType = GradientType.LINEAR }
+    composeTestRule.setContent {
+      Box(modifier = Modifier.size(460.dp, 300.dp)) {
+        StandardGradientEditorScreen(
+          project = projectRule.project,
+          state = state,
+          isEditingExisting = false,
+          renderCodeEditor = false,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val rootHeightPx = with(composeTestRule.density) { 300.dp.toPx() }
+    val copyBounds =
+      composeTestRule.onNodeWithText(message("gradient.editor.code.copy")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    assertTrue(
+      "Expected Copy Code button (${copyBounds.bottom}px) within short window (${rootHeightPx}px)",
+      copyBounds.bottom <= rootHeightPx,
+    )
+
+    val controlsNode =
+      composeTestRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).fetchSemanticsNode()
+    val controlsHeightPx = controlsNode.boundsInRoot.height
+    val uncappedControlsHeightPx = with(composeTestRule.density) { (276.dp - MIN_CODE_SECTION_HEIGHT).toPx() }
+    assertTrue(
+      "Expected scrollable controls height (${controlsHeightPx}px) to exceed uncapped limit (${uncappedControlsHeightPx}px) in short window",
+      controlsHeightPx > uncappedControlsHeightPx,
+    )
   }
 }

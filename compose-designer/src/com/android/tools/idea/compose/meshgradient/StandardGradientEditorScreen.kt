@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -58,10 +60,12 @@ import com.android.tools.idea.compose.meshgradient.components.AddColorButton
 import com.android.tools.idea.compose.meshgradient.components.EditableColorSwatch
 import com.android.tools.idea.compose.meshgradient.components.FloatInputField
 import com.android.tools.idea.compose.meshgradient.components.OptionalFloatInputField
+import com.android.tools.idea.compose.meshgradient.components.PALETTE_POPUP_MAX_HEIGHT
 import com.android.tools.idea.compose.meshgradient.components.PaletteSwatchGrid
 import com.android.tools.idea.compose.meshgradient.components.showColorPicker
 import com.android.tools.idea.compose.meshgradient.components.tryRequestFocus
 import com.android.tools.idea.compose.preview.message
+import com.google.common.annotations.VisibleForTesting
 import com.intellij.openapi.project.Project
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.Orientation
@@ -77,52 +81,63 @@ private val FIELD_WIDTH = 100.dp
 private val FRACTION_FIELD_WIDTH = 72.dp
 private val PALETTE_MAX_WIDTH = 220.dp
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun StandardGradientEditorScreen(project: Project, state: GradientEditorState, isEditingExisting: Boolean = false) {
+  StandardGradientEditorScreen(project = project, state = state, isEditingExisting = isEditingExisting, renderCodeEditor = true)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@VisibleForTesting
+@Composable
+internal fun StandardGradientEditorScreen(
+  project: Project,
+  state: GradientEditorState,
+  isEditingExisting: Boolean,
+  renderCodeEditor: Boolean,
+) {
   val scrollState = rememberScrollState()
   val outlineWidth = JewelTheme.globalMetrics.outlineWidth
   val bringIntoViewSpec = rememberFocusOutlineBringIntoViewSpec(outlineWidth)
 
-  Column(
-    modifier = Modifier.fillMaxSize().background(JewelTheme.globalColors.panelBackground).padding(12.dp),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
-      Column(
-        modifier =
-          (if (isEditingExisting) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth())
-            .verticalScroll(scrollState)
-            .padding(bottom = outlineWidth),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        if (isEditingExisting && state.hasDynamicOrUnresolvedValues) {
-          DynamicValuesWarningBanner(message("gradient.editor.brush.dynamic.values.warning"))
-        }
+  BoxWithConstraints(modifier = Modifier.fillMaxSize().background(JewelTheme.globalColors.panelBackground).padding(12.dp)) {
+    val maxControlsHeight = maxHeight - minOf(MIN_CODE_SECTION_HEIGHT, maxHeight / 3)
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
+        Column(
+          modifier =
+            (if (isEditingExisting) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth().heightIn(max = maxControlsHeight))
+              .verticalScroll(scrollState)
+              .padding(bottom = outlineWidth),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          if (isEditingExisting && state.hasDynamicOrUnresolvedValues) {
+            DynamicValuesWarningBanner(message("gradient.editor.brush.dynamic.values.warning"))
+          }
 
-        // 1. Preview Canvas
-        Box(modifier = Modifier.fillMaxWidth().height(220.dp)) { StandardGradientCanvas(state) }
-        PreviewSizeControl(state)
+          // 1. Preview Canvas
+          Box(modifier = Modifier.fillMaxWidth().height(220.dp)) { StandardGradientCanvas(state) }
+          PreviewSizeControl(state)
 
-        Divider(orientation = Orientation.Horizontal)
+          Divider(orientation = Orientation.Horizontal)
 
-        // 2. Colors List
-        ColorStopsSection(state)
+          // 2. Colors List
+          ColorStopsSection(state)
 
-        Divider(orientation = Orientation.Horizontal)
+          Divider(orientation = Orientation.Horizontal)
 
-        // 3. Specific Parameters
-        when (state.currentType) {
-          GradientType.LINEAR -> LinearControls(state)
-          GradientType.RADIAL -> RadialControls(state)
-          GradientType.SWEEP -> SweepControls(state)
-          else -> {}
+          // 3. Specific Parameters
+          when (state.currentType) {
+            GradientType.LINEAR -> LinearControls(state)
+            GradientType.RADIAL -> RadialControls(state)
+            GradientType.SWEEP -> SweepControls(state)
+            else -> {}
+          }
         }
       }
-    }
 
-    if (!isEditingExisting) {
-      GeneratedCodeSection(project) { state.generatedCode }
+      if (!isEditingExisting) {
+        GeneratedCodeSection(project, renderEditor = renderCodeEditor) { state.generatedCode }
+      }
     }
   }
 }
@@ -256,6 +271,7 @@ internal fun ColorChooser(
         horizontalAlignment = Alignment.Start,
       ) {
         Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          val outlineWidth = JewelTheme.globalMetrics.outlineWidth
           PaletteSwatchGrid(
             palette = palette,
             selectedColor = initialColor,
@@ -264,7 +280,11 @@ internal fun ColorChooser(
               paletteSession = null
               triggerFocusRequester.tryRequestFocus()
             },
-            modifier = Modifier.widthIn(max = PALETTE_MAX_WIDTH),
+            modifier =
+              Modifier.widthIn(max = PALETTE_MAX_WIDTH)
+                .heightIn(max = PALETTE_POPUP_MAX_HEIGHT)
+                .verticalScroll(rememberScrollState())
+                .padding(outlineWidth),
           )
           Link(
             text = message("gradient.editor.brush.color.custom"),
