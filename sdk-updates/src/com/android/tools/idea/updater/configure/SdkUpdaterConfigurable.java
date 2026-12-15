@@ -77,6 +77,8 @@ import org.jetbrains.annotations.Nullable;
  * TODO(jbakermalone): implement the searchable interface more completely.
  */
 public class SdkUpdaterConfigurable implements SearchableConfigurable {
+  static final String ID = "AndroidSdkUpdater";
+
   /**
    * Very rough zip decompression estimate for informational/UI purposes only. Better for it to be a bit higher than average,
    * but not too much. Most of the SDK component files are binary, which should yield 2x-3x compression rate
@@ -92,7 +94,7 @@ public class SdkUpdaterConfigurable implements SearchableConfigurable {
   @NotNull
   @Override
   public String getId() {
-    return "AndroidSdkUpdater";
+    return ID;
   }
 
   @Nls

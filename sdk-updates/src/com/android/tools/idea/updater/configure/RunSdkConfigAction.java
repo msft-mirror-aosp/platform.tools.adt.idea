@@ -20,13 +20,11 @@ import com.android.tools.idea.sdk.AndroidSdks;
 import com.android.tools.sdk.AndroidSdkData;
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent;
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent.EventCategory;
+import com.intellij.ide.actions.ShowSettingsUtilImpl;
 import com.intellij.openapi.actionSystem.ActionPlaces;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.Presentation;
-import com.intellij.openapi.options.Configurable;
-import com.intellij.openapi.options.ShowSettingsUtil;
-import com.intellij.openapi.options.ex.ConfigurableExtensionPointUtil;
 import com.intellij.openapi.project.DumbAwareAction;
 import org.jetbrains.android.util.AndroidBundle;
 import org.jetbrains.annotations.NotNull;
@@ -66,8 +64,6 @@ public class RunSdkConfigAction extends DumbAwareAction {
         return;
       }
     }
-    Configurable configurable =
-      ConfigurableExtensionPointUtil.createApplicationConfigurableForProvider(SdkUpdaterConfigurableProvider.class);
-    ShowSettingsUtil.getInstance().showSettingsDialog(e.getProject(), configurable.getClass());
+    ShowSettingsUtilImpl.showSettingsDialog(e.getProject(), SdkUpdaterConfigurable.ID, null);
   }
 }
