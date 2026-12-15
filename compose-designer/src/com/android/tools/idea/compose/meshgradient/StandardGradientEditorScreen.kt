@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.android.tools.idea.compose.meshgradient.components.AddColorButton
 import com.android.tools.idea.compose.meshgradient.components.EditableColorSwatch
+import com.android.tools.idea.compose.meshgradient.components.FieldErrorText
 import com.android.tools.idea.compose.meshgradient.components.FloatInputField
 import com.android.tools.idea.compose.meshgradient.components.OptionalFloatInputField
 import com.android.tools.idea.compose.meshgradient.components.PALETTE_POPUP_MAX_HEIGHT
@@ -145,6 +147,7 @@ internal fun StandardGradientEditorScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColorStopsSection(state: GradientEditorState) {
+  val stopErrors = remember { mutableStateMapOf<Long, String>() }
   Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
     Text(
       message("gradient.editor.brush.colors"),
@@ -159,19 +162,48 @@ private fun ColorStopsSection(state: GradientEditorState) {
       onCheckedChange = { state.setExplicitFractions(it) },
     )
   }
-  FlowRow(
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
-    verticalArrangement = Arrangement.spacedBy(6.dp),
-    itemVerticalAlignment = Alignment.CenterVertically,
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    state.stops.forEachIndexed { index, stop -> key(stop.id) { ColorStopItem(state, stop, index) } }
-    AddColorStopButton(state)
+  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+      itemVerticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      state.stops.forEachIndexed { index, stop ->
+        key(stop.id) {
+          ColorStopItem(
+            state = state,
+            stop = stop,
+            index = index,
+            onFractionErrorChanged = { error ->
+              if (error == null) {
+                stopErrors.remove(stop.id)
+              } else {
+                stopErrors[stop.id] = error
+              }
+            },
+          )
+        }
+      }
+      AddColorStopButton(state)
+    }
+    state.stops.forEachIndexed { index, stop ->
+      FieldErrorText(
+        stopErrors[stop.id]?.let {
+          message("gradient.editor.input.invalid.labeled", message("gradient.editor.brush.color.stop.position.description", index + 1), it)
+        }
+      )
+    }
   }
 }
 
 @Composable
-private fun ColorStopItem(state: GradientEditorState, stop: ColorStop, index: Int) {
+private fun ColorStopItem(
+  state: GradientEditorState,
+  stop: ColorStop,
+  index: Int,
+  onFractionErrorChanged: (String?) -> Unit,
+) {
   val stopId = stop.id
   val fraction = stop.fraction
   val colorText = "#${stop.color.toHexStringNoHash(includeAlpha = true)}"
@@ -204,6 +236,7 @@ private fun ColorStopItem(state: GradientEditorState, stop: ColorStop, index: In
         max = 1f,
         contentDescription = message("gradient.editor.brush.color.stop.position.description", index + 1),
         commitWhileEditing = false,
+        onErrorChanged = onFractionErrorChanged,
         onUpdate = { state.updateStopFraction(stopId, it) },
         modifier = Modifier.width(FRACTION_FIELD_WIDTH),
       )
@@ -305,25 +338,39 @@ internal fun ColorChooser(
 
 @Composable
 private fun PreviewSizeControl(state: GradientEditorState) {
-  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    Text(message("gradient.editor.brush.preview.size"), style = JewelTheme.typography.labelTextStyle)
-    FloatInputField(
-      value = state.previewSize.width,
-      min = MIN_PREVIEW_DIMENSION,
-      max = MAX_PREVIEW_DIMENSION,
-      paramName = message("gradient.editor.brush.param.width"),
-      contentDescription = message("gradient.editor.brush.preview.width.description"),
-      onUpdate = { state.previewSize = Size(it, state.previewSize.height) },
-      modifier = Modifier.width(FIELD_WIDTH),
+  var widthError by remember { mutableStateOf<String?>(null) }
+  var heightError by remember { mutableStateOf<String?>(null) }
+  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text(message("gradient.editor.brush.preview.size"), style = JewelTheme.typography.labelTextStyle)
+      FloatInputField(
+        value = state.previewSize.width,
+        min = MIN_PREVIEW_DIMENSION,
+        max = MAX_PREVIEW_DIMENSION,
+        paramName = message("gradient.editor.brush.param.width"),
+        contentDescription = message("gradient.editor.brush.preview.width.description"),
+        onErrorChanged = { widthError = it },
+        onUpdate = { state.previewSize = Size(it, state.previewSize.height) },
+        modifier = Modifier.width(FIELD_WIDTH),
+      )
+      FloatInputField(
+        value = state.previewSize.height,
+        min = MIN_PREVIEW_DIMENSION,
+        max = MAX_PREVIEW_DIMENSION,
+        paramName = message("gradient.editor.brush.param.height"),
+        contentDescription = message("gradient.editor.brush.preview.height.description"),
+        onErrorChanged = { heightError = it },
+        onUpdate = { state.previewSize = Size(state.previewSize.width, it) },
+        modifier = Modifier.width(FIELD_WIDTH),
+      )
+    }
+    FieldErrorText(
+      widthError?.let { message("gradient.editor.input.invalid.labeled", message("gradient.editor.brush.preview.width.description"), it) }
     )
-    FloatInputField(
-      value = state.previewSize.height,
-      min = MIN_PREVIEW_DIMENSION,
-      max = MAX_PREVIEW_DIMENSION,
-      paramName = message("gradient.editor.brush.param.height"),
-      contentDescription = message("gradient.editor.brush.preview.height.description"),
-      onUpdate = { state.previewSize = Size(state.previewSize.width, it) },
-      modifier = Modifier.width(FIELD_WIDTH),
+    FieldErrorText(
+      heightError?.let {
+        message("gradient.editor.input.invalid.labeled", message("gradient.editor.brush.preview.height.description"), it)
+      }
     )
   }
 }
@@ -336,21 +383,32 @@ private fun PreviewSizeControl(state: GradientEditorState) {
  */
 @Composable
 private fun OffsetControl(label: String, offset: Offset, resolved: Offset, kind: PointKind, onUpdate: (Offset) -> Unit) {
+  val xParamName = message("gradient.editor.brush.param.x")
+  val yParamName = message("gradient.editor.brush.param.y")
+  val xDescription = message("gradient.editor.brush.coordinate.description", label, xParamName)
+  val yDescription = message("gradient.editor.brush.coordinate.description", label, yParamName)
+  var xError by remember { mutableStateOf<String?>(null) }
+  var yError by remember { mutableStateOf<String?>(null) }
   Text(label, style = JewelTheme.typography.labelTextStyle)
-  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    CoordinateField(Axis.X, label, message("gradient.editor.brush.param.x"), offset, resolved, kind, onUpdate)
-    CoordinateField(Axis.Y, label, message("gradient.editor.brush.param.y"), offset, resolved, kind, onUpdate)
+  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      CoordinateField(Axis.X, xParamName, xDescription, offset, resolved, kind, onErrorChanged = { xError = it }, onUpdate = onUpdate)
+      CoordinateField(Axis.Y, yParamName, yDescription, offset, resolved, kind, onErrorChanged = { yError = it }, onUpdate = onUpdate)
+    }
+    FieldErrorText(xError?.let { message("gradient.editor.input.invalid.labeled", xDescription, it) })
+    FieldErrorText(yError?.let { message("gradient.editor.input.invalid.labeled", yDescription, it) })
   }
 }
 
 @Composable
 private fun CoordinateField(
   axis: Axis,
-  pointLabel: String,
   paramName: String,
+  contentDescription: String,
   offset: Offset,
   resolved: Offset,
   kind: PointKind,
+  onErrorChanged: (String?) -> Unit,
   onUpdate: (Offset) -> Unit,
 ) {
   val coordinate =
@@ -363,7 +421,8 @@ private fun CoordinateField(
     value = coordinate.takeIf { it.isFinite() },
     autoPlaceholder = valuePlaceholder(coordinate, clearedLabel = clearedCoordinateLabel(kind)),
     paramName = paramName,
-    contentDescription = message("gradient.editor.brush.coordinate.description", pointLabel, paramName),
+    contentDescription = contentDescription,
+    onErrorChanged = onErrorChanged,
     onUpdate = { onUpdate(offset.withCoordinate(axis, it, resolved, kind)) },
     modifier = Modifier.width(FIELD_WIDTH),
   )
@@ -413,18 +472,23 @@ private fun LinearControls(state: GradientEditorState) {
 @Composable
 private fun RadialControls(state: GradientEditorState) {
   val radiusLabel = message("gradient.editor.brush.radius")
+  var radiusError by remember { mutableStateOf<String?>(null) }
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     CenterControl(state)
     Text(radiusLabel, style = JewelTheme.typography.labelTextStyle)
-    OptionalFloatInputField(
-      value = state.radius.takeIf { it.isFinite() },
-      autoPlaceholder = valuePlaceholder(state.radius, clearedLabel = message("gradient.editor.brush.value.infinite")),
-      min = MIN_RADIUS,
-      paramName = message("gradient.editor.brush.param.radius"),
-      contentDescription = radiusLabel,
-      onUpdate = { state.radius = it ?: Float.POSITIVE_INFINITY },
-      modifier = Modifier.width(FIELD_WIDTH),
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      OptionalFloatInputField(
+        value = state.radius.takeIf { it.isFinite() },
+        autoPlaceholder = valuePlaceholder(state.radius, clearedLabel = message("gradient.editor.brush.value.infinite")),
+        min = MIN_RADIUS,
+        paramName = message("gradient.editor.brush.param.radius"),
+        contentDescription = radiusLabel,
+        onErrorChanged = { radiusError = it },
+        onUpdate = { state.radius = it ?: Float.POSITIVE_INFINITY },
+        modifier = Modifier.width(FIELD_WIDTH),
+      )
+      FieldErrorText(radiusError?.let { message("gradient.editor.input.invalid.labeled", radiusLabel, it) })
+    }
     TileModeControl(value = state.tileMode, onUpdate = { state.tileMode = it })
   }
 }

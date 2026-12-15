@@ -19,7 +19,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -32,6 +35,11 @@ import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule
 import com.android.tools.idea.compose.meshgradient.components.PALETTE_POPUP_MAX_HEIGHT
@@ -249,5 +257,232 @@ class StandardGradientEditorScreenTest {
     composeTestRule.onNodeWithText(message("gradient.editor.brush.color.custom")).assertIsDisplayed()
     composeTestRule.onNodeWithContentDescription(colorSwatchDescription(Color.White)).assertIsDisplayed().assertIsNotSelected()
     composeTestRule.onAllNodes(isSelected()).assertCountEquals(0)
+  }
+
+  @Test
+  fun emptyPreviewWidthOrHeightShowsVisibleErrorTextUntilValidInputIsEntered() {
+    val state = GradientEditorState().apply { currentType = GradientType.LINEAR }
+    composeTestRule.setContent {
+      StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+    }
+    composeTestRule.waitForIdle()
+
+    val widthLabel = message("gradient.editor.brush.preview.width.description")
+    val heightLabel = message("gradient.editor.brush.preview.height.description")
+    val widthError =
+      message("gradient.editor.input.invalid.labeled", widthLabel, message("gradient.editor.input.invalid.range", "1", "100000"))
+    val heightError =
+      message("gradient.editor.input.invalid.labeled", heightLabel, message("gradient.editor.input.invalid.range", "1", "100000"))
+
+    val widthField = composeTestRule.onNodeWithContentDescription(widthLabel)
+    widthField.performSemanticsAction(SemanticsActions.RequestFocus)
+    widthField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(widthError).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText(heightError).assertDoesNotExist()
+
+    widthField.performTextReplacement("300")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(widthError).assertDoesNotExist()
+
+    val heightField = composeTestRule.onNodeWithContentDescription(heightLabel)
+    heightField.performSemanticsAction(SemanticsActions.RequestFocus)
+    heightField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(heightError).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText(widthError).assertDoesNotExist()
+
+    heightField.performTextReplacement("300")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(heightError).assertDoesNotExist()
+  }
+
+  @Test
+  fun emptyColorStopPositionErrorClearsWhenExplicitStopsUnchecked() {
+    val state =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        loadColorStops(emptyList(), listOf(0f to Color.Red, 1f to Color.Blue))
+      }
+    composeTestRule.setContent {
+      StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+    }
+    composeTestRule.waitForIdle()
+
+    val stopLabel = message("gradient.editor.brush.color.stop.position.description", 1)
+    val stopError = message("gradient.editor.input.invalid.labeled", stopLabel, message("gradient.editor.input.invalid.range", "0", "1"))
+
+    val stopField = composeTestRule.onNodeWithContentDescription(stopLabel)
+    stopField.performSemanticsAction(SemanticsActions.RequestFocus)
+    stopField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(stopError).performScrollTo().assertIsDisplayed()
+
+    val explicitCheckbox = composeTestRule.onNodeWithText(message("gradient.editor.brush.explicit.stops"))
+    explicitCheckbox.performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(stopError).assertDoesNotExist()
+
+    explicitCheckbox.performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(stopError).assertDoesNotExist()
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun emptyColorStopPositionErrorClearsWhenStopDeleted() {
+    val state =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        loadColorStops(emptyList(), listOf(0f to Color.Red, 0.5f to Color.Green, 1f to Color.Blue))
+      }
+    composeTestRule.setContent {
+      StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+    }
+    composeTestRule.waitForIdle()
+
+    val stopLabel = message("gradient.editor.brush.color.stop.position.description", 1)
+    val stopError = message("gradient.editor.input.invalid.labeled", stopLabel, message("gradient.editor.input.invalid.range", "0", "1"))
+
+    val stopField = composeTestRule.onNodeWithContentDescription(stopLabel)
+    stopField.performSemanticsAction(SemanticsActions.RequestFocus)
+    stopField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(stopError).performScrollTo().assertIsDisplayed()
+
+    val firstStopDescription = message("gradient.editor.brush.color.stop.fraction.description", 1, Color.Red.toHexString(), formatFloat(0f))
+    val firstStopSwatch = composeTestRule.onNodeWithContentDescription(firstStopDescription)
+    firstStopSwatch.performSemanticsAction(SemanticsActions.RequestFocus)
+    firstStopSwatch.performKeyInput { pressKey(Key.Delete) }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(stopError).assertDoesNotExist()
+  }
+
+  @Test
+  fun invalidStartOffsetXOrYShowsVisibleErrorTextUntilValidOrCleared() {
+    val state = GradientEditorState().apply { currentType = GradientType.LINEAR }
+    composeTestRule.setContent {
+      StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+    }
+    composeTestRule.waitForIdle()
+
+    val startXLabel =
+      message(
+        "gradient.editor.brush.coordinate.description",
+        message("gradient.editor.brush.start"),
+        message("gradient.editor.brush.param.x"),
+      )
+    val startYLabel =
+      message(
+        "gradient.editor.brush.coordinate.description",
+        message("gradient.editor.brush.start"),
+        message("gradient.editor.brush.param.y"),
+      )
+    val startXError = message("gradient.editor.input.invalid.labeled", startXLabel, message("gradient.editor.input.invalid"))
+    val startYError = message("gradient.editor.input.invalid.labeled", startYLabel, message("gradient.editor.input.invalid"))
+
+    val startXField = composeTestRule.onNodeWithContentDescription(startXLabel)
+    startXField.performSemanticsAction(SemanticsActions.RequestFocus)
+    startXField.performTextReplacement(".")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(startXError).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText(startYError).assertDoesNotExist()
+
+    startXField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(startXError).assertDoesNotExist()
+
+    val startYField = composeTestRule.onNodeWithContentDescription(startYLabel)
+    startYField.performSemanticsAction(SemanticsActions.RequestFocus)
+    startYField.performTextReplacement(".")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(startYError).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText(startXError).assertDoesNotExist()
+
+    startYField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(startYError).assertDoesNotExist()
+  }
+
+  @Test
+  fun invalidRadialRadiusShowsVisibleMinErrorTextUntilValidOrCleared() {
+    val state = GradientEditorState().apply { currentType = GradientType.RADIAL }
+    composeTestRule.setContent {
+      StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+    }
+    composeTestRule.waitForIdle()
+
+    val radiusLabel = message("gradient.editor.brush.radius")
+    val radiusError = message("gradient.editor.input.invalid.labeled", radiusLabel, message("gradient.editor.input.invalid.min", "0.01"))
+
+    val radiusField = composeTestRule.onNodeWithContentDescription(radiusLabel)
+    radiusField.performSemanticsAction(SemanticsActions.RequestFocus)
+    radiusField.performTextReplacement(".")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(radiusError).performScrollTo().assertIsDisplayed()
+
+    radiusField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(radiusError).assertDoesNotExist()
+  }
+
+  @Test
+  fun playgroundKeepsGeneratedCodeHeaderVisibleWithErrors() {
+    val explicitStops = List(6) { index -> (index / 5f) to Color(0xFF100000L + index * 0x002211L) }
+    val state =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        loadColorStops(emptyList(), explicitStops)
+      }
+    composeTestRule.setContent {
+      Box(modifier = Modifier.size(520.dp, 646.dp)) {
+        StandardGradientEditorScreen(
+          project = projectRule.project,
+          state = state,
+          isEditingExisting = false,
+          renderCodeEditor = false,
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val widthLabel = message("gradient.editor.brush.preview.width.description")
+    val stopLabel = message("gradient.editor.brush.color.stop.position.description", 1)
+    val widthError =
+      message("gradient.editor.input.invalid.labeled", widthLabel, message("gradient.editor.input.invalid.range", "1", "100000"))
+    val stopError = message("gradient.editor.input.invalid.labeled", stopLabel, message("gradient.editor.input.invalid.range", "0", "1"))
+
+    val widthField = composeTestRule.onNodeWithContentDescription(widthLabel)
+    widthField.performSemanticsAction(SemanticsActions.RequestFocus)
+    widthField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+
+    val stopField = composeTestRule.onNodeWithContentDescription(stopLabel)
+    stopField.performSemanticsAction(SemanticsActions.RequestFocus)
+    stopField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText(widthError).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText(stopError).performScrollTo().assertIsDisplayed()
+
+    val rootHeightPx = with(composeTestRule.density) { 646.dp.toPx() }
+    val minEditorHeightPx = with(composeTestRule.density) { 100.dp.toPx() }
+    val titleBounds =
+      composeTestRule.onNodeWithText(message("gradient.editor.code.title")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    val copyBounds =
+      composeTestRule.onNodeWithText(message("gradient.editor.code.copy")).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    assertTrue(
+      "Expected Generated Code title bottom (${titleBounds.bottom}px) <= rootHeightPx (${rootHeightPx}px)",
+      titleBounds.bottom <= rootHeightPx,
+    )
+    assertTrue(
+      "Expected Copy Code button bottom (${copyBounds.bottom}px) <= rootHeightPx (${rootHeightPx}px)",
+      copyBounds.bottom <= rootHeightPx,
+    )
+    val remainingHeightPx = rootHeightPx - copyBounds.bottom
+    assertTrue(
+      "Expected remaining height below Copy Code (${remainingHeightPx}px) >= 100.dp (${minEditorHeightPx}px)",
+      remainingHeightPx >= minEditorHeightPx,
+    )
   }
 }

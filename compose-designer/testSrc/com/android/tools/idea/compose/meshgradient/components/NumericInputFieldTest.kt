@@ -24,9 +24,11 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -179,7 +181,10 @@ class NumericInputFieldTest {
     rowsField.performTextReplacement("")
     composeTestRule.waitForIdle()
     rowsField.assertIsFocused()
-    assertEquals(message("gradient.editor.input.invalid"), rowsField.fetchSemanticsNode().config[SemanticsProperties.Error])
+    assertEquals(
+      message("gradient.editor.input.invalid.range", "2", "10"),
+      rowsField.fetchSemanticsNode().config[SemanticsProperties.Error],
+    )
 
     val requiredFloatField = composeTestRule.onNodeWithContentDescription("Required X")
     requiredFloatField.performSemanticsAction(SemanticsActions.RequestFocus)
@@ -194,5 +199,98 @@ class NumericInputFieldTest {
     composeTestRule.waitForIdle()
     optionalFloatField.assertIsFocused()
     assertFalse(SemanticsProperties.Error in optionalFloatField.fetchSemanticsNode().config)
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun visibleErrorTextAppearsOnInvalidInputAndClearsOnValidInputOrEscape() {
+    var rows by mutableIntStateOf(3)
+    var offset by mutableStateOf<Float?>(null)
+    var rowsError by mutableStateOf<String?>(null)
+    var offsetError by mutableStateOf<String?>(null)
+    composeTestRule.setContent {
+      Column {
+        DimensionInputField(
+          value = rows,
+          min = 2,
+          max = 10,
+          paramName = "R",
+          contentDescription = "Rows",
+          onErrorChanged = { rowsError = it },
+          onUpdate = { rows = it },
+        )
+        FieldErrorText(rowsError)
+        OptionalFloatInputField(
+          value = offset,
+          autoPlaceholder = "Auto",
+          paramName = "X",
+          contentDescription = "Start Offset X",
+          onErrorChanged = { offsetError = it },
+          onUpdate = { offset = it },
+        )
+        FieldErrorText(offsetError)
+      }
+    }
+
+    val rangeError = message("gradient.editor.input.invalid.range", "2", "10")
+    val genericError = message("gradient.editor.input.invalid")
+    composeTestRule.onNodeWithText(rangeError).assertDoesNotExist()
+    composeTestRule.onNodeWithText(genericError).assertDoesNotExist()
+
+    val rowsField = composeTestRule.onNodeWithContentDescription("Rows")
+    rowsField.performSemanticsAction(SemanticsActions.RequestFocus)
+    rowsField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(rangeError).assertIsDisplayed()
+
+    rowsField.performTextReplacement("5")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(rangeError).assertDoesNotExist()
+
+    val offsetField = composeTestRule.onNodeWithContentDescription("Start Offset X")
+    offsetField.performSemanticsAction(SemanticsActions.RequestFocus)
+    offsetField.performTextReplacement("-")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(genericError).assertIsDisplayed()
+
+    offsetField.performKeyInput { pressKey(Key.Escape) }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(genericError).assertDoesNotExist()
+  }
+
+  @Test
+  fun visibleErrorTextDoesNotAppearForEmptyOptionalField() {
+    var radius by mutableStateOf<Float?>(2f)
+    var radiusError by mutableStateOf<String?>(null)
+    composeTestRule.setContent {
+      Column {
+        OptionalFloatInputField(
+          value = radius,
+          autoPlaceholder = "Infinite",
+          min = 0.01f,
+          paramName = "R",
+          contentDescription = "Radius",
+          onErrorChanged = { radiusError = it },
+          onUpdate = { radius = it },
+        )
+        FieldErrorText(radiusError)
+      }
+    }
+
+    val minError = message("gradient.editor.input.invalid.min", "0.01")
+    val radiusField = composeTestRule.onNodeWithContentDescription("Radius")
+    radiusField.performSemanticsAction(SemanticsActions.RequestFocus)
+    radiusField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(minError).assertDoesNotExist()
+    assertFalse(SemanticsProperties.Error in radiusField.fetchSemanticsNode().config)
+
+    radiusField.performTextReplacement(".")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(minError).assertIsDisplayed()
+
+    radiusField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(minError).assertDoesNotExist()
   }
 }

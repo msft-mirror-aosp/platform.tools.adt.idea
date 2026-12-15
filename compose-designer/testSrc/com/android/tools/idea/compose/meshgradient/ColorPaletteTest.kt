@@ -41,6 +41,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule
@@ -377,5 +378,43 @@ class ColorPaletteTest {
       "Expected scrollable controls height (${controlsHeightPx}px) to exceed uncapped limit (${uncappedControlsHeightPx}px) in short window",
       controlsHeightPx > uncappedControlsHeightPx,
     )
+  }
+
+  @Test
+  fun clearingRowsOrColsShowsVisibleErrorTextUntilValidInputIsEntered() {
+    val state = GradientEditorState()
+    composeTestRule.setContent {
+      MeshGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+    }
+    composeTestRule.waitForIdle()
+
+    val rowsLabel = message("gradient.editor.mesh.rows")
+    val colsLabel = message("gradient.editor.mesh.cols")
+    val rowsError = message("gradient.editor.input.invalid.labeled", rowsLabel, message("gradient.editor.input.invalid.range", "2", "10"))
+    val colsError = message("gradient.editor.input.invalid.labeled", colsLabel, message("gradient.editor.input.invalid.range", "2", "10"))
+    composeTestRule.onNodeWithText(rowsError).assertDoesNotExist()
+    composeTestRule.onNodeWithText(colsError).assertDoesNotExist()
+
+    val rowsField = composeTestRule.onNodeWithContentDescription(rowsLabel)
+    rowsField.performSemanticsAction(SemanticsActions.RequestFocus)
+    rowsField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(rowsError).assertIsDisplayed()
+    composeTestRule.onNodeWithText(colsError).assertDoesNotExist()
+
+    rowsField.performTextReplacement("4")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(rowsError).assertDoesNotExist()
+
+    val colsField = composeTestRule.onNodeWithContentDescription(colsLabel)
+    colsField.performSemanticsAction(SemanticsActions.RequestFocus)
+    colsField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(colsError).assertIsDisplayed()
+    composeTestRule.onNodeWithText(rowsError).assertDoesNotExist()
+
+    colsField.performTextReplacement("4")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(colsError).assertDoesNotExist()
   }
 }

@@ -89,6 +89,7 @@ import androidx.compose.ui.window.PopupProperties
 import com.android.tools.idea.compose.meshgradient.components.AddColorButton
 import com.android.tools.idea.compose.meshgradient.components.ColorSwatch
 import com.android.tools.idea.compose.meshgradient.components.DimensionInputField
+import com.android.tools.idea.compose.meshgradient.components.FieldErrorText
 import com.android.tools.idea.compose.meshgradient.components.PALETTE_POPUP_MAX_HEIGHT
 import com.android.tools.idea.compose.meshgradient.components.PaletteSwatchGrid
 import com.android.tools.idea.compose.meshgradient.components.colorSwatchDescription
@@ -471,37 +472,45 @@ internal fun MeshGradientEditorScreen(
           Divider(orientation = Orientation.Horizontal)
 
           // 2. Grid Config
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            DimensionInputField(
-              value = state.rows,
-              min = MIN_MESH_DIMENSION,
-              max = MAX_MESH_DIMENSION,
-              paramName = message("gradient.editor.mesh.rows"),
-              onUpdate = {
-                selectedVertex = null
-                vertexPendingFocusRestore = null
-                state.updateRows(it)
-              },
-              modifier = Modifier.width(100.dp),
-            )
-            DimensionInputField(
-              value = state.cols,
-              min = MIN_MESH_DIMENSION,
-              max = MAX_MESH_DIMENSION,
-              paramName = message("gradient.editor.mesh.cols"),
-              onUpdate = {
-                selectedVertex = null
-                vertexPendingFocusRestore = null
-                state.updateCols(it)
-              },
-              modifier = Modifier.width(100.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = { state.distributeMeshPointsEvenly() }) { Text(message("gradient.editor.mesh.reset.points")) }
+          var rowsError by remember { mutableStateOf<String?>(null) }
+          var colsError by remember { mutableStateOf<String?>(null) }
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              DimensionInputField(
+                value = state.rows,
+                min = MIN_MESH_DIMENSION,
+                max = MAX_MESH_DIMENSION,
+                paramName = message("gradient.editor.mesh.rows"),
+                onErrorChanged = { rowsError = it },
+                onUpdate = {
+                  selectedVertex = null
+                  vertexPendingFocusRestore = null
+                  state.updateRows(it)
+                },
+                modifier = Modifier.width(100.dp),
+              )
+              DimensionInputField(
+                value = state.cols,
+                min = MIN_MESH_DIMENSION,
+                max = MAX_MESH_DIMENSION,
+                paramName = message("gradient.editor.mesh.cols"),
+                onErrorChanged = { colsError = it },
+                onUpdate = {
+                  selectedVertex = null
+                  vertexPendingFocusRestore = null
+                  state.updateCols(it)
+                },
+                modifier = Modifier.width(100.dp),
+              )
+              Spacer(Modifier.width(8.dp))
+              OutlinedButton(onClick = { state.distributeMeshPointsEvenly() }) { Text(message("gradient.editor.mesh.reset.points")) }
+            }
+            FieldErrorText(rowsError?.let { message("gradient.editor.input.invalid.labeled", message("gradient.editor.mesh.rows"), it) })
+            FieldErrorText(colsError?.let { message("gradient.editor.input.invalid.labeled", message("gradient.editor.mesh.cols"), it) })
           }
 
           Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
