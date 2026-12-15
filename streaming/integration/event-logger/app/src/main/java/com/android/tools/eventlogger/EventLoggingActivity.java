@@ -20,6 +20,10 @@ import static android.view.View.VISIBLE;
 
 import android.app.ActionBar;
 import android.app.Activity;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -30,6 +34,7 @@ import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -54,6 +59,8 @@ public class EventLoggingActivity extends Activity {
   private static final String EXTRA_PORT = "port";
   // Optional boolean intent extra requesting a text field with input focus.
   private static final String EXTRA_TEXT_INPUT = "text_input";
+  // Optional boolean intent extra requesting a 4-quadrant solid color background (red, green, blue, yellow).
+  private static final String EXTRA_COLOR_QUADRANTS = "color_quadrants";
   private static final String END_OF_STREAM = "\0";
   private static final long POINTER_HIDE_DELAY_MILLIS = 5000;
   private final Runnable pointerHider = () -> this.crosshair.setVisibility(INVISIBLE);
@@ -83,6 +90,11 @@ public class EventLoggingActivity extends Activity {
     }
     layout = new FrameLayout(this);
     setContentView(layout);
+    if (getIntent().getBooleanExtra(EXTRA_COLOR_QUADRANTS, false)) {
+      layout.addView(
+        new ColorQuadrantsView(this),
+        new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
     crosshair = new ImageView(this);
     crosshair.setImageResource(R.drawable.crosshair);
     crosshair.setScaleType(ImageView.ScaleType.CENTER);
@@ -324,5 +336,27 @@ public class EventLoggingActivity extends Activity {
     crosshair.setTranslationY(y - offset[1] - layout.getHeight() / 2F);
     crosshair.setVisibility(VISIBLE);
     scheduler.postDelayed(pointerHider, POINTER_HIDE_DELAY_MILLIS);
+  }
+
+  private static final class ColorQuadrantsView extends View {
+    private final Paint paint = new Paint();
+
+    ColorQuadrantsView(Context context) {
+      super(context);
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+      float halfWidth = getWidth() / 2F;
+      float halfHeight = getHeight() / 2F;
+      paint.setColor(Color.RED);
+      canvas.drawRect(0, 0, halfWidth, halfHeight, paint);
+      paint.setColor(Color.GREEN);
+      canvas.drawRect(halfWidth, 0, getWidth(), halfHeight, paint);
+      paint.setColor(Color.BLUE);
+      canvas.drawRect(0, halfHeight, halfWidth, getHeight(), paint);
+      paint.setColor(Color.YELLOW);
+      canvas.drawRect(halfWidth, halfHeight, getWidth(), getHeight(), paint);
+    }
   }
 }

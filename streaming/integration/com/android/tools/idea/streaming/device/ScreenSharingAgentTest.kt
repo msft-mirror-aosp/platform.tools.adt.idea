@@ -34,6 +34,7 @@ import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
+import java.awt.Color
 import java.awt.Point
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
@@ -80,6 +81,26 @@ class ScreenSharingAgentTest {
         fakeUi.mouse.click(60 + i * 3, 160 + i * 3)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         waitFrames(1)
+      }
+    }
+  }
+
+  @Test
+  fun frameContent() {
+    waitForFirstFrame()
+
+    runEventLogger(colorQuadrants = true) {
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+        val image = fakeUi.render(deviceView)
+        val rect = deviceView.projectionRectangle ?: return@waitForCondition false
+        val leftX = rect.x + rect.width / 4
+        val rightX = rect.x + rect.width * 3 / 4
+        val topY = rect.y + rect.height / 4
+        val bottomY = rect.y + rect.height * 3 / 4
+        Color(image.getRGB(leftX, topY)).isCloseTo(Color.RED) &&
+          Color(image.getRGB(rightX, topY)).isCloseTo(Color.GREEN) &&
+          Color(image.getRGB(leftX, bottomY)).isCloseTo(Color.BLUE) &&
+          Color(image.getRGB(rightX, bottomY)).isCloseTo(Color.YELLOW)
       }
     }
   }
@@ -877,8 +898,8 @@ class ScreenSharingAgentTest {
     }
   }
 
-  private fun runEventLogger(textInput: Boolean = false, block: EventLogStream.() -> Unit) {
-    runEventLogger(adb, emulator, textInput, block)
+  private fun runEventLogger(textInput: Boolean = false, colorQuadrants: Boolean = false, block: EventLogStream.() -> Unit) {
+    runEventLogger(adb, emulator, textInput, colorQuadrants, block)
   }
 
   /** Executes the given action the same way as if it was triggered by a keyboard shortcut while the device view was in focus. */
@@ -1037,5 +1058,10 @@ class ScreenSharingAgentTest {
     private fun waitFrames(numFrames: Int) {
       agentRule.waitFrames(numFrames)
     }
+
+    private fun Color.isCloseTo(expected: Color, tolerance: Int = 50): Boolean =
+      (red - expected.red).absoluteValue <= tolerance &&
+        (green - expected.green).absoluteValue <= tolerance &&
+        (blue - expected.blue).absoluteValue <= tolerance
   }
 }

@@ -46,8 +46,15 @@ internal val SHORT_DEVICE_OPERATION_TIMEOUT = 10.seconds
  * Starts the event logger app on the [emulator], runs [block] against the stream of events logged by the app, and then stops the app.
  *
  * @param textInput if true, the app shows a text field that has input focus, and logs the contents of the field every time it changes
+ * @param colorQuadrants if true, the app paints four solid-color quadrants (red, green, blue, yellow) filling the screen
  */
-internal fun runEventLogger(adb: Adb, emulator: Emulator, textInput: Boolean = false, block: EventLogStream.() -> Unit) {
+internal fun runEventLogger(
+  adb: Adb,
+  emulator: Emulator,
+  textInput: Boolean = false,
+  colorQuadrants: Boolean = false,
+  block: EventLogStream.() -> Unit,
+) {
   EventLogStream().use { eventStream ->
     val hostPort = eventStream.port
     var devicePort = 0
@@ -56,8 +63,11 @@ internal fun runEventLogger(adb: Adb, emulator: Emulator, textInput: Boolean = f
     }
     var primaryFailure: Throwable? = null
     try {
-      val textInputArg = if (textInput) " --ez text_input true" else ""
-      adb.runCommand("shell", "$START_COMMAND --ei port $devicePort$textInputArg", emulator = emulator) {
+      val extras = buildString {
+        if (textInput) append(" --ez text_input true")
+        if (colorQuadrants) append(" --ez color_quadrants true")
+      }
+      adb.runCommand("shell", "$START_COMMAND --ei port $devicePort$extras", emulator = emulator) {
         val logLine = Pattern.quote("Starting: Intent { flg=0x${NO_ANIMATIONS.toString(16)} cmp=$APP_PKG/.$ACTIVITY (has extras) }")
         waitForLog(logLine, LONG_DEVICE_OPERATION_TIMEOUT)
       }
