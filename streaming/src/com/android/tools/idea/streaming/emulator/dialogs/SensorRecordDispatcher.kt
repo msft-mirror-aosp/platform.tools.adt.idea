@@ -15,10 +15,9 @@
  */
 package com.android.tools.idea.streaming.emulator.dialogs
 
-import com.android.emulation.control.incubating.CarEvent
-import com.android.emulation.control.incubating.vhal.EmulatorMessage
 import com.android.emulation.control.incubating.vhal.MsgType
 import com.android.emulation.control.incubating.vhal.Status
+import com.android.emulation.control.incubating.vhal.VehicleHalMessage
 import com.android.emulation.control.incubating.vhal.VehiclePropStatus
 import com.android.emulation.control.incubating.vhal.VehiclePropValue
 import com.android.emulator.control.GpsState
@@ -42,12 +41,12 @@ internal suspend fun sendSensorRecordToEmulator(emulator: EmulatorController, re
         .sortedBy { it.key }
         .map { (propId, carValue) ->
           val emulatorMsg =
-            EmulatorMessage.newBuilder()
+            VehicleHalMessage.newBuilder()
               .setMsgType(MsgType.SET_PROPERTY_CMD)
               .setStatus(Status.RESULT_OK)
               .addValue(convertCarPropertyValue(propId, carValue))
               .build()
-          CarEvent.newBuilder().setData(emulatorMsg.toByteString()).build()
+          emulatorMsg.toCarEvent()
         }
     } else {
       emptyList()

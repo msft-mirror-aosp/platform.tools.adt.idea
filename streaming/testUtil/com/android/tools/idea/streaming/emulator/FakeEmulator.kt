@@ -31,9 +31,9 @@ import com.android.emulation.control.incubating.ReloadEnvironmentRequest
 import com.android.emulation.control.incubating.ReloadEnvironmentResponse
 import com.android.emulation.control.incubating.SmsMessage as ModemSmsMessage
 import com.android.emulation.control.incubating.VirtualSceneServiceGrpc
-import com.android.emulation.control.incubating.vhal.EmulatorMessage
 import com.android.emulation.control.incubating.vhal.MsgType
 import com.android.emulation.control.incubating.vhal.Status as VhalStatus
+import com.android.emulation.control.incubating.vhal.VehicleHalMessage
 import com.android.emulation.control.incubating.vhal.VehiclePropConfig
 import com.android.emulation.control.incubating.vhal.VehiclePropStatus
 import com.android.emulation.control.incubating.vhal.VehiclePropValue
@@ -133,6 +133,8 @@ import com.android.tools.idea.io.grpc.ServerCall
 import com.android.tools.idea.io.grpc.ServerCallHandler
 import com.android.tools.idea.io.grpc.ServerInterceptor
 import com.android.tools.idea.io.grpc.ServerInterceptors
+import com.android.tools.idea.io.grpc.ServerMethodDefinition
+import com.android.tools.idea.io.grpc.ServerServiceDefinition
 import com.android.tools.idea.io.grpc.Status
 import com.android.tools.idea.io.grpc.StatusRuntimeException
 import com.android.tools.idea.io.grpc.inprocess.InProcessServerBuilder
@@ -172,7 +174,9 @@ import java.awt.RenderingHints.VALUE_RENDER_QUALITY
 import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
 import java.awt.image.BufferedImage.TYPE_INT_ARGB
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -231,9 +235,10 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   @Volatile private var phoneEventStreamObserver: StreamObserver<PhoneEvent>? = null
   @Volatile private var carEventStreamObserver: StreamObserver<CarEvent>? = null
   @Volatile private var pendingCarEventStreamObserver: StreamObserver<CarEvent>? = null
+  private val nextRawCarEventFrame = AtomicReference<ByteArray?>()
   @Volatile var carEventStreamEnabled: Boolean = true
   @Volatile var deferCarEventStreamRegistration: Boolean = false
-  @Volatile var carEventMessageHandler: ((EmulatorMessage) -> Boolean)? = null
+  @Volatile var carEventMessageHandler: ((VehicleHalMessage) -> Boolean)? = null
   @Volatile var classicQemu: Boolean = false
   val hasPhoneEventStream: Boolean
     get() = phoneEventStreamObserver != null
@@ -571,6 +576,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     phoneEventStreamObserver = null
     carEventStreamObserver = null
     pendingCarEventStreamObserver = null
+    nextRawCarEventFrame.set(null)
   }
 
   /** Adds, removes, updates secondary displays. */
@@ -664,7 +670,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       .addService(ServerInterceptors.intercept(UiControllerService(executor), LoggingInterceptor()))
       .addService(ServerInterceptors.intercept(ModemService(executor), LoggingInterceptor()))
       .addService(ServerInterceptors.intercept(VirtualSceneService(executor), LoggingInterceptor()))
-      .addService(ServerInterceptors.intercept(CarService(executor), LoggingInterceptor()))
+      .addService(ServerInterceptors.intercept(createCarServiceDefinition(CarService(executor)), LoggingInterceptor()))
       .build()
       .start()
   }
@@ -1728,7 +1734,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
         val stored = if (propValue.hasStatus()) propValue else propValue.toBuilder().setStatus(VehiclePropStatus.AVAILABLE).build()
         vehicleProperties[stored.prop to stored.areaId] = stored
         sendCarEventMessage(
-          EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_ASYNC).setStatus(VhalStatus.RESULT_OK).addValue(stored).build()
+          VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_ASYNC).setStatus(VhalStatus.RESULT_OK).addValue(stored).build()
         )
       }
       .get()
@@ -1756,15 +1762,89 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       .get()
   }
 
-  /** Emits a raw VHAL [EmulatorMessage] on the active car event stream, if any. */
-  fun emitCarEventMessage(emulatorMessage: EmulatorMessage) {
+  /** Emits a raw VHAL [VehicleHalMessage] on the active car event stream, if any. */
+  fun emitCarEventMessage(emulatorMessage: VehicleHalMessage) {
     executor.execute { sendCarEventMessage(emulatorMessage) }
   }
 
-  private fun sendCarEventMessage(emulatorMessage: EmulatorMessage) {
+  /** Emits a raw wire-encoded [CarEvent] frame on the active car event stream, if any. */
+  fun emitRawCarEventFrame(rawFrame: ByteArray) {
+    executor
+      .submit {
+        if (carEventStreamEnabled) {
+          nextRawCarEventFrame.set(rawFrame)
+          try {
+            carEventStreamObserver?.sendStreamingResponse(CarEvent.getDefaultInstance())
+          } finally {
+            nextRawCarEventFrame.set(null)
+          }
+        }
+      }
+      .get()
+  }
+
+  /** Emits an empty [CarEvent] (without `message` or `data`) on the active car event stream, if any. */
+  fun emitEmptyCarEvent() {
+    executor
+      .submit {
+        if (carEventStreamEnabled) {
+          carEventStreamObserver?.sendStreamingResponse(CarEvent.getDefaultInstance())
+        }
+      }
+      .get()
+  }
+
+  /** Emits a legacy [CarEvent] containing only the deprecated serialized `data` field (field 1). */
+  fun emitLegacyCarEventMessage(emulatorMessage: VehicleHalMessage) {
+    executor
+      .submit {
+        if (carEventStreamEnabled) {
+          @Suppress("DEPRECATION")
+          carEventStreamObserver?.sendStreamingResponse(
+            CarEvent.newBuilder().setData(emulatorMessage.toByteString()).build()
+          )
+        }
+      }
+      .get()
+  }
+
+  private fun sendCarEventMessage(emulatorMessage: VehicleHalMessage) {
     if (carEventStreamEnabled) {
-      carEventStreamObserver?.sendStreamingResponse(CarEvent.newBuilder().setData(emulatorMessage.toByteString()).build())
+      @Suppress("DEPRECATION")
+      carEventStreamObserver?.sendStreamingResponse(
+        CarEvent.newBuilder().setData(emulatorMessage.toByteString()).setMessage(emulatorMessage).build()
+      )
     }
+  }
+
+  private fun createCarServiceDefinition(carService: CarService): ServerServiceDefinition {
+    val base = carService.bindService()
+    val receiveMethod = CarServiceGrpc.getReceiveCarEventsMethod()
+    val customReceiveMethod =
+      receiveMethod
+        .toBuilder(
+          receiveMethod.requestMarshaller,
+          object : MethodDescriptor.Marshaller<CarEvent> {
+            override fun stream(value: CarEvent): InputStream {
+              val raw = nextRawCarEventFrame.getAndSet(null)
+              return if (raw != null) ByteArrayInputStream(raw) else receiveMethod.responseMarshaller.stream(value)
+            }
+
+            override fun parse(stream: InputStream): CarEvent = receiveMethod.responseMarshaller.parse(stream)
+          },
+        )
+        .build()
+    val builder = ServerServiceDefinition.builder(base.serviceDescriptor.name)
+    for (methodDef in base.methods) {
+      if (methodDef.methodDescriptor.fullMethodName == receiveMethod.fullMethodName) {
+        @Suppress("UNCHECKED_CAST")
+        builder.addMethod(customReceiveMethod, methodDef.serverCallHandler as ServerCallHandler<Empty, CarEvent>)
+      } else {
+        @Suppress("UNCHECKED_CAST")
+        builder.addMethod(methodDef as ServerMethodDefinition<Any, Any>)
+      }
+    }
+    return builder.build()
   }
 
   private inner class CarService(private val executor: ExecutorService) : CarServiceGrpc.CarServiceImplBase() {
@@ -1781,13 +1861,21 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
 
     override fun sendCarEvent(request: CarEvent, responseObserver: StreamObserver<Empty>) {
       executor.execute {
-        val emulatorMsg = EmulatorMessage.parseFrom(request.data)
         sendEmptyResponse(responseObserver)
-        handleEmulatorMessage(emulatorMsg)
+        @Suppress("DEPRECATION")
+        val emulatorMsg =
+          when {
+            request.hasMessage() -> request.getMessage()
+            !request.data.isEmpty -> VehicleHalMessage.parseFrom(request.data)
+            else -> null
+          }
+        if (emulatorMsg != null) {
+          handleVehicleHalMessage(emulatorMsg)
+        }
       }
     }
 
-    private fun handleEmulatorMessage(emulatorMsg: EmulatorMessage) {
+    private fun handleVehicleHalMessage(emulatorMsg: VehicleHalMessage) {
       if (carEventMessageHandler?.invoke(emulatorMsg) == true) {
         return
       }
@@ -1806,7 +1894,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
               }
             }
           sendCarEventMessage(
-            EmulatorMessage.newBuilder()
+            VehicleHalMessage.newBuilder()
               .setMsgType(MsgType.GET_CONFIG_RESP)
               .setStatus(if (configs.isNotEmpty()) VhalStatus.RESULT_OK else VhalStatus.ERROR_INVALID_PROPERTY)
               .addAllConfig(configs)
@@ -1826,7 +1914,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
                   .build()
               }
           sendCarEventMessage(
-            EmulatorMessage.newBuilder()
+            VehicleHalMessage.newBuilder()
               .setMsgType(MsgType.GET_CONFIG_ALL_RESP)
               .setStatus(VhalStatus.RESULT_OK)
               .addAllConfig(configs)
@@ -1835,7 +1923,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
         }
         MsgType.GET_PROPERTY_ALL_CMD -> {
           sendCarEventMessage(
-            EmulatorMessage.newBuilder()
+            VehicleHalMessage.newBuilder()
               .setMsgType(MsgType.GET_PROPERTY_ALL_RESP)
               .setStatus(VhalStatus.RESULT_OK)
               .addAllValue(vehicleProperties.values)
@@ -1853,7 +1941,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
                   .build()
             }
           sendCarEventMessage(
-            EmulatorMessage.newBuilder().setMsgType(MsgType.GET_PROPERTY_RESP).setStatus(VhalStatus.RESULT_OK).addAllValue(values).build()
+            VehicleHalMessage.newBuilder().setMsgType(MsgType.GET_PROPERTY_RESP).setStatus(VhalStatus.RESULT_OK).addAllValue(values).build()
           )
         }
         MsgType.SET_PROPERTY_CMD -> {
@@ -1863,10 +1951,10 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
             vehicleProperties[stored.prop to stored.areaId] = stored
             updatedValues.add(stored)
           }
-          sendCarEventMessage(EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.RESULT_OK).build())
+          sendCarEventMessage(VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.RESULT_OK).build())
           if (updatedValues.isNotEmpty()) {
             sendCarEventMessage(
-              EmulatorMessage.newBuilder()
+              VehicleHalMessage.newBuilder()
                 .setMsgType(MsgType.SET_PROPERTY_ASYNC)
                 .setStatus(VhalStatus.RESULT_OK)
                 .addAllValue(updatedValues)

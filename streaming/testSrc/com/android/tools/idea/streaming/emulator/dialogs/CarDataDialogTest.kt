@@ -19,9 +19,9 @@ import com.android.adblib.DeviceSelector
 import com.android.adblib.testing.FakeAdbDeviceServices
 import com.android.emulation.control.incubating.CarEvent
 import com.android.emulation.control.incubating.CarServiceGrpc
-import com.android.emulation.control.incubating.vhal.EmulatorMessage
 import com.android.emulation.control.incubating.vhal.MsgType
 import com.android.emulation.control.incubating.vhal.Status as VhalStatus
+import com.android.emulation.control.incubating.vhal.VehicleHalMessage
 import com.android.emulation.control.incubating.vhal.VehiclePropStatus
 import com.android.emulation.control.incubating.vhal.VehiclePropValue
 import com.android.testutils.waitForCondition
@@ -75,6 +75,7 @@ import java.awt.event.KeyEvent.VK_UP
 import java.nio.file.Files
 import java.nio.file.Path
 import java.text.Collator
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
@@ -880,7 +881,7 @@ class CarDataDialogTest {
             }
             failWriteC.get() && msg.valueList.any { it.prop == VehicleProperty.NIGHT_MODE } -> {
               fakeEmulator.emitCarEventMessage(
-                EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+                VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
               )
               true
             }
@@ -923,7 +924,7 @@ class CarDataDialogTest {
     // (as happens when both the server subscribe snapshot and onSubscribed's refreshVhalProperties() respond)
     // before delayed RESP(A) arrives.
     val snapshotValues =
-      EmulatorMessage.newBuilder()
+      VehicleHalMessage.newBuilder()
         .setMsgType(MsgType.GET_PROPERTY_ALL_RESP)
         .setStatus(VhalStatus.RESULT_OK)
         .addValue(fakeEmulator.getVehicleProperty(VehicleProperty.GEAR_SELECTION))
@@ -931,7 +932,7 @@ class CarDataDialogTest {
         .addValue(fakeEmulator.getVehicleProperty(VehicleProperty.NIGHT_MODE))
         .build()
     fakeEmulator.emitCarEventMessage(
-      EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_RESP).setStatus(VhalStatus.RESULT_OK).build()
+      VehicleHalMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_RESP).setStatus(VhalStatus.RESULT_OK).build()
     )
     fakeEmulator.emitCarEventMessage(snapshotValues)
     fakeEmulator.emitCarEventMessage(snapshotValues)
@@ -943,11 +944,11 @@ class CarDataDialogTest {
 
     // Now deliver delayed RESP(A) failure followed by the fence GET_CONFIG_RESP.
     fakeEmulator.emitCarEventMessage(
-      EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+      VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
     )
     holdFenceResponse.set(false)
     fakeEmulator.emitCarEventMessage(
-      EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_RESP).setStatus(VhalStatus.ERROR_INVALID_PROPERTY).build()
+      VehicleHalMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_RESP).setStatus(VhalStatus.ERROR_INVALID_PROPERTY).build()
     )
 
     // B must only be sent after the fence drains RESP(A), so A's error is not attributed to B.
@@ -991,7 +992,7 @@ class CarDataDialogTest {
             }
             failWriteC.get() && msg.valueList.any { it.prop == VehicleProperty.NIGHT_MODE } -> {
               fakeEmulator.emitCarEventMessage(
-                EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+                VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
               )
               true
             }
@@ -1181,7 +1182,7 @@ class CarDataDialogTest {
         MsgType.SET_PROPERTY_CMD -> {
           if (failWriteD.get() && msg.valueList.any { it.prop == VehicleProperty.NIGHT_MODE }) {
             fakeEmulator.emitCarEventMessage(
-              EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+              VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
             )
             true
           } else {
@@ -1214,7 +1215,7 @@ class CarDataDialogTest {
     fakeEmulator.completePendingCarEventStreamRegistration()
     waitForCondition(5.seconds) { fakeEmulator.hasCarEventStream }
     fakeEmulator.emitCarEventMessage(
-      EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_RESP).setStatus(VhalStatus.RESULT_OK).build()
+      VehicleHalMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_RESP).setStatus(VhalStatus.RESULT_OK).build()
     )
 
     // Now C is sent and acknowledged on the registered stream.
@@ -1252,8 +1253,13 @@ class CarDataDialogTest {
 
     val failFirstSetProperty = AtomicBoolean(true)
     val failNightModeWrite = AtomicBoolean(false)
+    val sentSetEvents = CopyOnWriteArrayList<CarEvent>()
     fakeEmulator.setGrpcCallHandler(CarServiceGrpc.getSendCarEventMethod()) { request ->
-      val msg = (request as? CarEvent)?.let { EmulatorMessage.parseFrom(it.data) }
+      val event = request as? CarEvent
+      val msg = event?.toVehicleHalMessageOrNull()
+      if (event != null && msg?.msgType == MsgType.SET_PROPERTY_CMD) {
+        sentSetEvents.add(event)
+      }
       if (msg?.msgType == MsgType.SET_PROPERTY_CMD && failFirstSetProperty.compareAndSet(true, false)) {
         Status.RESOURCE_EXHAUSTED
       } else {
@@ -1265,7 +1271,7 @@ class CarDataDialogTest {
         msg.msgType == MsgType.SET_PROPERTY_CMD && failNightModeWrite.get() && msg.valueList.any { it.prop == VehicleProperty.NIGHT_MODE }
       ) {
         fakeEmulator.emitCarEventMessage(
-          EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+          VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
         )
         true
       } else {
@@ -1290,6 +1296,11 @@ class CarDataDialogTest {
     assertThat(nightModeCheckBox.isSelected).isTrue()
     waitForCondition(5.seconds) { !nightModeCheckBox.isSelected }
     assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+    assertThat(sentSetEvents).isNotEmpty()
+    for (event in sentSetEvents) {
+      assertThat(event.hasMessage()).isTrue()
+      @Suppress("DEPRECATION") assertThat(event.data.isEmpty).isFalse()
+    }
 
     dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
   }
@@ -1318,8 +1329,13 @@ class CarDataDialogTest {
     }
 
     val failNextSetProperty = AtomicBoolean(false)
+    val sentSetEvents = CopyOnWriteArrayList<CarEvent>()
     fakeEmulator.setGrpcCallHandler(CarServiceGrpc.getSendCarEventMethod()) { request ->
-      val msg = (request as? CarEvent)?.let { EmulatorMessage.parseFrom(it.data) }
+      val event = request as? CarEvent
+      val msg = event?.toVehicleHalMessageOrNull()
+      if (event != null && msg?.msgType == MsgType.SET_PROPERTY_CMD) {
+        sentSetEvents.add(event)
+      }
       if (msg?.msgType == MsgType.SET_PROPERTY_CMD && failNextSetProperty.compareAndSet(true, false)) {
         Status.INTERNAL
       } else {
@@ -1348,17 +1364,22 @@ class CarDataDialogTest {
     // Deliver FIFO responses for the three writes that reached the emulator: PB=false OK, NM=true ERROR, PB=true OK.
     // The failed tail entry must have been removed so NM=true's error still correlates with NIGHT_MODE and reverts it.
     fakeEmulator.emitCarEventMessage(
-      EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.RESULT_OK).build()
+      VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.RESULT_OK).build()
     )
     fakeEmulator.emitCarEventMessage(
-      EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+      VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
     )
     fakeEmulator.emitCarEventMessage(
-      EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.RESULT_OK).build()
+      VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.RESULT_OK).build()
     )
 
     waitForCondition(5.seconds) { !nightModeCheckBox.isSelected }
     assertThat(carDataDialog.errorMessage).isEqualTo(VhalStatus.ERROR_INVALID_OPERATION.name)
+    assertThat(sentSetEvents).isNotEmpty()
+    for (event in sentSetEvents) {
+      assertThat(event.hasMessage()).isTrue()
+      @Suppress("DEPRECATION") assertThat(event.data.isEmpty).isFalse()
+    }
 
     dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
   }
@@ -1389,7 +1410,7 @@ class CarDataDialogTest {
             }
             failNightModeWrite.get() && msg.valueList.any { it.prop == VehicleProperty.NIGHT_MODE } -> {
               fakeEmulator.emitCarEventMessage(
-                EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+                VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
               )
               true
             }
@@ -1444,7 +1465,7 @@ class CarDataDialogTest {
     fakeEmulator.completePendingCarEventStreamRegistration()
     waitForCondition(5.seconds) { fakeEmulator.hasCarEventStream }
     fakeEmulator.emitCarEventMessage(
-      EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_RESP).setStatus(VhalStatus.RESULT_OK).build()
+      VehicleHalMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_RESP).setStatus(VhalStatus.RESULT_OK).build()
     )
 
     // Write B must resume cleanly (not deadlock on the replaced gate) after the fence completes.
@@ -1460,6 +1481,58 @@ class CarDataDialogTest {
     assertThat(nightModeCheckBox.isSelected).isTrue()
     waitForCondition(5.seconds) { !nightModeCheckBox.isSelected }
     assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+
+    dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  @Test
+  fun testMalformedAndEmptyCarEventsAreSkippedWithoutTerminatingStream() {
+    val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator()
+    val receiveCarEventsCalls = AtomicInteger(0)
+    fakeEmulator.setGrpcCallHandler(CarServiceGrpc.getReceiveCarEventsMethod()) {
+      receiveCarEventsCalls.incrementAndGet()
+      Status.OK
+    }
+
+    val carDataDialog = CarDataDialog(emulatorController)
+    val dialog = carDataDialog.show(projectRule.project)
+    val ui = FakeUi(dialog.rootPane)
+    @Suppress("UNCHECKED_CAST") val gearCombo = ui.getComponent<ComboBox<GearOption>> { it.name == "gearComboBox" }
+    val nightModeCheckBox = ui.getComponent<JBCheckBox> { it.name == "nightModeCheckBox" }
+    waitForCondition(5.seconds) { gearCombo.isEnabled && nightModeCheckBox.isEnabled }
+    assertThat(gearCombo.selectedItem).isEqualTo(GearOption.PARK)
+    assertThat(nightModeCheckBox.isSelected).isFalse()
+    assertThat(receiveCarEventsCalls.get()).isEqualTo(1)
+
+    // Inject malformed wire payloads on field 2 (CarEvent.message, tag 0x12):
+    // 1. Truncated/corrupt protobuf varint inside embedded VehicleHalMessage.
+    fakeEmulator.emitRawCarEventFrame(byteArrayOf(0x12, 0x03, 0xff.toByte(), 0xff.toByte(), 0xff.toByte()))
+    // 2. Empty embedded VehicleHalMessage missing required proto2 field `msg_type`.
+    fakeEmulator.emitRawCarEventFrame(byteArrayOf(0x12, 0x00))
+    // 3. Malformed legacy bytes on field 1 (CarEvent.data, tag 0x0a).
+    fakeEmulator.emitRawCarEventFrame(byteArrayOf(0x0a, 0x03, 0xff.toByte(), 0xff.toByte(), 0xff.toByte()))
+    // 4. Valid empty CarEvent without `message` or `data`.
+    fakeEmulator.emitEmptyCarEvent()
+
+    // 5. Valid legacy field-1-only update (older emulator) still applies via fallback.
+    fakeEmulator.emitLegacyCarEventMessage(
+      VehicleHalMessage.newBuilder()
+        .setMsgType(MsgType.SET_PROPERTY_ASYNC)
+        .setStatus(VhalStatus.RESULT_OK)
+        .addValue(VehiclePropValue.newBuilder().setProp(VehicleProperty.GEAR_SELECTION).addInt32Values(VehicleGear.GEAR_DRIVE))
+        .build()
+    )
+    waitForCondition(5.seconds) { gearCombo.selectedItem == GearOption.DRIVE }
+
+    // 6. Verify a subsequent dual-written valid update arrives on the same stream without reconnecting.
+    fakeEmulator.setVehiclePropertyOnDevice(
+      VehiclePropValue.newBuilder().setProp(VehicleProperty.GEAR_SELECTION).addInt32Values(VehicleGear.GEAR_REVERSE).build()
+    )
+    fakeEmulator.setVehiclePropertyOnDevice(VehiclePropValue.newBuilder().setProp(VehicleProperty.NIGHT_MODE).addInt32Values(1).build())
+    waitForCondition(5.seconds) { gearCombo.selectedItem == GearOption.REVERSE && nightModeCheckBox.isSelected }
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(carDataDialog.errorMessage).isNull()
+    assertThat(receiveCarEventsCalls.get()).isEqualTo(1)
 
     dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
   }

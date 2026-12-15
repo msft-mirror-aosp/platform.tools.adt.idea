@@ -20,10 +20,10 @@ import com.android.adblib.DeviceSelector
 import com.android.adblib.ShellCommandOutputElement
 import com.android.adblib.shellAsLines
 import com.android.emulation.control.incubating.CarEvent
-import com.android.emulation.control.incubating.vhal.EmulatorMessage
 import com.android.emulation.control.incubating.vhal.MsgType
 import com.android.emulation.control.incubating.vhal.Status
 import com.android.emulation.control.incubating.vhal.VehicleAreaConfig
+import com.android.emulation.control.incubating.vhal.VehicleHalMessage
 import com.android.emulation.control.incubating.vhal.VehiclePropConfig
 import com.android.emulation.control.incubating.vhal.VehiclePropGet
 import com.android.emulation.control.incubating.vhal.VehiclePropStatus
@@ -153,16 +153,12 @@ internal class CarDataDialog(emulator: EmulatorController) :
               } ?: return@withLock false
             try {
               emulator.sendCarEvent(
-                CarEvent.newBuilder()
-                  .setData(
-                    EmulatorMessage.newBuilder()
-                      .setMsgType(MsgType.SET_PROPERTY_CMD)
-                      .setStatus(Status.RESULT_OK)
-                      .addValue(next.propValue)
-                      .build()
-                      .toByteString()
-                  )
+                VehicleHalMessage.newBuilder()
+                  .setMsgType(MsgType.SET_PROPERTY_CMD)
+                  .setStatus(Status.RESULT_OK)
+                  .addValue(next.propValue)
                   .build()
+                  .toCarEvent()
               )
             } catch (_: EmulatorController.RetryException) {
               synchronized(pendingUpdates) {
@@ -276,17 +272,12 @@ internal class CarDataDialog(emulator: EmulatorController) :
                   }
                 )
                 .collect { carEvent ->
-                  val emulatorMsg =
-                    try {
-                      EmulatorMessage.parseFrom(carEvent.data)
-                    } catch (_: InvalidProtocolBufferException) {
-                      return@collect
-                    }
+                  val emulatorMsg = carEvent.toVehicleHalMessageOrNull() ?: return@collect
                   grpcEventsReceived = true
                   streamEventReceived.set(true)
                   withContext(Dispatchers.EdtAnyModality) {
                     clearFallbackError()
-                    processEmulatorMessage(emulatorMsg)
+                    processVehicleHalMessage(emulatorMsg)
                   }
                   if (resumeGate != null && waitingForStreamResume.get()) {
                     if (!hadUnackedWrites.get()) {
@@ -475,18 +466,18 @@ internal class CarDataDialog(emulator: EmulatorController) :
   }
 
   private suspend fun sendRefreshCommands() {
-    sendEmulatorMessage(EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_CMD).setStatus(Status.RESULT_OK).build())
-    sendEmulatorMessage(EmulatorMessage.newBuilder().setMsgType(MsgType.GET_PROPERTY_ALL_CMD).setStatus(Status.RESULT_OK).build())
+    sendVehicleHalMessage(VehicleHalMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_CMD).setStatus(Status.RESULT_OK).build())
+    sendVehicleHalMessage(VehicleHalMessage.newBuilder().setMsgType(MsgType.GET_PROPERTY_ALL_CMD).setStatus(Status.RESULT_OK).build())
   }
 
   private suspend fun sendResumeFence() {
     val fenceProp = VehiclePropGet.newBuilder().setProp(0).build()
-    sendEmulatorMessage(
-      EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_CMD).setStatus(Status.RESULT_OK).addProp(fenceProp).build()
+    sendVehicleHalMessage(
+      VehicleHalMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_CMD).setStatus(Status.RESULT_OK).addProp(fenceProp).build()
     )
   }
 
-  private fun processEmulatorMessage(emulatorMsg: EmulatorMessage) {
+  private fun processVehicleHalMessage(emulatorMsg: VehicleHalMessage) {
     when (emulatorMsg.msgType) {
       MsgType.GET_CONFIG_ALL_RESP,
       MsgType.GET_CONFIG_RESP -> {
@@ -647,8 +638,8 @@ internal class CarDataDialog(emulator: EmulatorController) :
     dialogScope.launch {
       try {
         val getProp = VehiclePropGet.newBuilder().setProp(propId).setAreaId(areaId).build()
-        sendEmulatorMessage(
-          EmulatorMessage.newBuilder().setMsgType(MsgType.GET_PROPERTY_CMD).setStatus(Status.RESULT_OK).addProp(getProp).build()
+        sendVehicleHalMessage(
+          VehicleHalMessage.newBuilder().setMsgType(MsgType.GET_PROPERTY_CMD).setStatus(Status.RESULT_OK).addProp(getProp).build()
         )
       } catch (t: Throwable) {
         t.throwIfCancellation()
@@ -656,8 +647,8 @@ internal class CarDataDialog(emulator: EmulatorController) :
     }
   }
 
-  private suspend fun sendEmulatorMessage(emulatorMessage: EmulatorMessage) {
-    emulator.callWithRetry { sendCarEvent(CarEvent.newBuilder().setData(emulatorMessage.toByteString()).build()) }
+  private suspend fun sendVehicleHalMessage(emulatorMessage: VehicleHalMessage) {
+    emulator.callWithRetry { sendCarEvent(emulatorMessage.toCarEvent()) }
   }
 
   private fun hasPendingOrInFlightUpdate(key: VhalPropertyKey): Boolean =
@@ -953,5 +944,22 @@ internal class CarDataDialog(emulator: EmulatorController) :
         null
       }
     }
+  }
+}
+
+@Suppress("DEPRECATION")
+internal fun VehicleHalMessage.toCarEvent(): CarEvent =
+  CarEvent.newBuilder().setData(toByteString()).setMessage(this).build()
+
+internal fun CarEvent.toVehicleHalMessageOrNull(): VehicleHalMessage? {
+  if (hasMessage()) return getMessage()
+  // TODO: Remove deprecated CarEvent.data fallback once old emulators are retired (b/579993784).
+  @Suppress("DEPRECATION")
+  val legacyData = data
+  if (legacyData.isEmpty) return null
+  return try {
+    VehicleHalMessage.parseFrom(legacyData)
+  } catch (_: InvalidProtocolBufferException) {
+    null
   }
 }

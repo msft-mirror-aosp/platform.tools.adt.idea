@@ -140,6 +140,13 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
     EmulatorControllerGrpc.getStreamScreenshotMethod()
       .toBuilder(EmulatorControllerGrpc.getStreamScreenshotMethod().requestMarshaller, imageResponseMarshaller)
       .build()
+  private val receiveCarEventsMethod =
+    CarServiceGrpc.getReceiveCarEventsMethod()
+      .toBuilder(
+        CarServiceGrpc.getReceiveCarEventsMethod().requestMarshaller,
+        CarEventResponseMarshaller(CarServiceGrpc.getReceiveCarEventsMethod().responseMarshaller, log),
+      )
+      .build()
   private var connectionReference = AtomicReference<Connection>()
   @Volatile private var emulatorConfigInternal: EmulatorConfiguration? = null
   @Volatile private var defaultSkin: SkinDefinition? = null
@@ -1574,7 +1581,7 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
   }
 
   /**
-   * Sends a car event containing a serialized `EmulatorMessage` to the Vehicle HAL.
+   * Sends a car event containing a `VehicleHalMessage` to the Vehicle HAL.
    *
    * @param carEvent the car event to send
    * @param streamObserver a stream observer to observe the response stream (which contains only 1 message in this case)
@@ -1590,7 +1597,7 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
   }
 
   /**
-   * Sends a car event containing a serialized `EmulatorMessage` to the Vehicle HAL.
+   * Sends a car event containing a `VehicleHalMessage` to the Vehicle HAL.
    *
    * @param carEvent the car event to send
    */
@@ -1609,9 +1616,8 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
     if (EMBEDDED_EMULATOR_TRACE_GRPC_CALLS.get()) {
       log.info("receiveCarEvents()")
     }
-    val method = CarServiceGrpc.getReceiveCarEventsMethod()
-    val call = carServiceStub.channel.newCall(method, carServiceStub.callOptions)
-    ClientCalls.asyncServerStreamingCall(call, EMPTY_PROTO, DelegatingStreamObserver(streamObserver, method))
+    val call = carServiceStub.channel.newCall(receiveCarEventsMethod, carServiceStub.callOptions)
+    ClientCalls.asyncServerStreamingCall(call, EMPTY_PROTO, DelegatingStreamObserver(streamObserver, receiveCarEventsMethod))
     return CancelableClientCall(call)
   }
 
@@ -1977,6 +1983,34 @@ private class ImageResponseMarshaller : Marshaller<Image> {
       throw e.setUnfinishedMessage(builder.build())
     } catch (e: IOException) {
       throw InvalidProtocolBufferException(e).setUnfinishedMessage(builder.build())
+    }
+  }
+}
+
+/**
+ * Tolerant [CarEvent] response marshaller that converts malformed protobuf payloads (such as
+ * invalid `CarEvent.message` payloads on field 2) into an empty [CarEvent] instead of terminating
+ * the `receiveCarEvents` stream with `Status.INTERNAL`.
+ */
+private class CarEventResponseMarshaller(
+  private val delegate: Marshaller<CarEvent>,
+  private val log: Logger,
+) : Marshaller<CarEvent> {
+  override fun stream(response: CarEvent): InputStream = delegate.stream(response)
+
+  override fun parse(stream: InputStream): CarEvent {
+    return try {
+      delegate.parse(stream)
+    } catch (e: StatusRuntimeException) {
+      // gRPC's protobuf marshaller wraps InvalidProtocolBufferException in Status.INTERNAL
+      // when parsing a malformed response (e.g., invalid bytes or missing required field).
+      val cause = e.cause
+      if (e.status.code == Status.Code.INTERNAL && cause is InvalidProtocolBufferException) {
+        log.warn("Ignoring malformed CarEvent response", cause)
+        CarEvent.getDefaultInstance()
+      } else {
+        throw e
+      }
     }
   }
 }
