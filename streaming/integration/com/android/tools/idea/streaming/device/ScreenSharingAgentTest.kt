@@ -22,6 +22,7 @@ import com.android.tools.adtui.swing.FakeMouse
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.idea.streaming.actions.HardwareInputStateStorage
 import com.android.tools.idea.streaming.core.ANDROID_SCROLL_ADJUSTMENT_FACTOR
+import com.android.tools.idea.streaming.core.AbstractDisplayView
 import com.android.tools.testlib.Adb
 import com.android.tools.testlib.Emulator
 import com.android.tools.tests.IdeaTestSuiteBase
@@ -35,6 +36,7 @@ import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
 import java.awt.Color
+import java.awt.Dimension
 import java.awt.Point
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
@@ -102,6 +104,62 @@ class ScreenSharingAgentTest {
           Color(image.getRGB(leftX, bottomY)).isCloseTo(Color.BLUE) &&
           Color(image.getRGB(rightX, bottomY)).isCloseTo(Color.YELLOW)
       }
+    }
+  }
+
+  @Test
+  fun videoResolutionChanges() {
+    waitForFirstFrame()
+
+    var latestFrameSize: Dimension? = null
+    var initialFrameSize: Dimension? = null
+    val frameListener = AbstractDisplayView.FrameListener { _, _, _, frame -> latestFrameSize = Dimension(frame.width, frame.height) }
+    deviceView.addFrameListener(frameListener)
+    val originalRootSize = fakeUi.root.size
+    try {
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+        fakeUi.render()
+        latestFrameSize != null
+      }
+      val expectedInitialSize = latestFrameSize!!.also { initialFrameSize = it }
+      val displaySize = deviceView.deviceDisplaySize
+      val expectedAspectRatio = displaySize.width.toDouble() / displaySize.height
+
+      // Enlarge the view to trigger SetMaxVideoResolutionMessage and verify the decoded frame grows while preserving aspect ratio.
+      fakeUi.root.setSize(originalRootSize.width * 2, originalRootSize.height * 2)
+      fakeUi.layoutAndDispatchEvents()
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+        fakeUi.render()
+        val size = latestFrameSize
+        size != null && size.width > expectedInitialSize.width && size.height > expectedInitialSize.height
+      }
+      val enlargedFrameSize = latestFrameSize!!
+      assertThat(enlargedFrameSize.width.toDouble() / enlargedFrameSize.height).isWithin(0.02).of(expectedAspectRatio)
+
+      // Shrink back to the original size and verify the decoded frame resolution returns to its initial size.
+      fakeUi.root.size = originalRootSize
+      fakeUi.layoutAndDispatchEvents()
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+        fakeUi.render()
+        latestFrameSize == expectedInitialSize
+      }
+    } finally {
+      if (fakeUi.root.size != originalRootSize) {
+        fakeUi.root.size = originalRootSize
+        fakeUi.layoutAndDispatchEvents()
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        if (initialFrameSize != null && deviceView.isConnected) {
+          runCatching {
+            waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+              fakeUi.render()
+              !deviceView.isConnected || latestFrameSize == initialFrameSize
+            }
+          }
+        }
+      }
+      deviceView.removeFrameListener(frameListener)
     }
   }
 
