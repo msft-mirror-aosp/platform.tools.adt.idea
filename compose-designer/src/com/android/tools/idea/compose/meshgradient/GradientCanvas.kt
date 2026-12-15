@@ -42,8 +42,14 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.android.tools.idea.compose.meshgradient.components.formatGradientColorsSummary
 import com.android.tools.idea.compose.meshgradient.components.tryRequestFocus
+import com.android.tools.idea.compose.preview.message
 
 /** Padding between the bounds of a gradient canvas and the gradient it previews. */
 internal val CANVAS_PADDING = 16.dp
@@ -123,7 +129,11 @@ internal fun GradientCanvas(
         rows = meshPoints.size - 1,
         columns = meshPoints[0].size - 1,
         points = meshPoints,
-        modifier = Modifier.clip(RoundedCornerShape(8.dp)).fillMaxSize(),
+        modifier =
+          Modifier.clip(RoundedCornerShape(8.dp)).fillMaxSize().semantics {
+            role = Role.Image
+            contentDescription = meshPreviewDescription(currentMeshPoints)
+          },
         hasBicubicColor = hasBicubicColor,
       ) {
         Spacer(Modifier.fillMaxSize())
@@ -183,6 +193,17 @@ internal fun GradientCanvas(
       )
     }
   }
+}
+
+/**
+ * Returns the accessible description of a mesh gradient preview showing [meshPoints]. Vertex colors are deduplicated because multiple grid
+ * vertices typically share the same palette color.
+ */
+private fun meshPreviewDescription(meshPoints: List<List<MeshGradientPoint>>): String {
+  val rows = meshPoints.size
+  val cols = meshPoints.firstOrNull()?.size ?: 0
+  val colors = meshPoints.flatMap { row -> row.map { it.color } }.distinct()
+  return message("gradient.editor.canvas.mesh.preview.description", rows, cols, formatGradientColorsSummary(colors))
 }
 
 /** Returns true if the vertex at ([row], [col]) is a corner that can't be moved because of [constrainEdgePoints]. */

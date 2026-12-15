@@ -23,12 +23,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
@@ -43,11 +47,15 @@ import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule
 import com.android.tools.idea.compose.meshgradient.components.GRADIENT_HANDLE_SIZE
 import com.android.tools.idea.compose.meshgradient.components.HANDLE_KEYBOARD_STEP
+import com.android.tools.idea.compose.meshgradient.components.MAX_PREVIEW_DESCRIPTION_COLORS
+import com.android.tools.idea.compose.meshgradient.components.formatGradientColorsSummary
+import com.android.tools.idea.compose.meshgradient.components.toHexString
 import com.android.tools.idea.compose.preview.message
 import com.google.common.truth.Truth.assertThat
 import com.intellij.testFramework.ApplicationRule
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -85,6 +93,8 @@ class StandardGradientCanvasTest {
   }
 
   private fun startHandle() = composeTestRule.onNodeWithContentDescription(message("gradient.editor.canvas.start"))
+
+  private fun previewNode() = composeTestRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Image))
 
   private fun moveStartHandle(steps: Int, stepPx: Float, down: Boolean = false, up: Boolean = false) {
     startHandle().performTouchInput {
@@ -316,5 +326,88 @@ class StandardGradientCanvasTest {
 
     val changedOutlinePixels = countChangedOutlinePixels(start, before, after, with(composeTestRule.density) { 4.dp.toPx() })
     assertThat(changedOutlinePixels).isGreaterThan(0)
+  }
+
+  @Test
+  fun previewExposesImageRoleAndDescriptionAcrossBrushTypes() {
+    val testState =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        loadColorStops(listOf(Color.Red, Color.Blue, Color.Red), null)
+      }
+    setCanvas(testState)
+    val expectedColors = "${Color.Red.toHexString()}, ${Color.Blue.toHexString()}, ${Color.Red.toHexString()}"
+
+    val linearPreview = previewNode().assertIsDisplayed()
+    val linearConfig = linearPreview.fetchSemanticsNode().config
+    assertEquals(Role.Image, linearConfig[SemanticsProperties.Role])
+    assertFalse(linearConfig.isMergingSemanticsOfDescendants)
+    assertEquals(
+      listOf("Linear Gradient preview, colors $expectedColors"),
+      linearConfig[SemanticsProperties.ContentDescription],
+    )
+    startHandle().assertIsDisplayed()
+    composeTestRule.onNodeWithContentDescription(message("gradient.editor.canvas.end")).assertIsDisplayed()
+
+    testState.currentType = GradientType.RADIAL
+    composeTestRule.waitForIdle()
+    assertEquals(
+      listOf("Radial Gradient preview, colors $expectedColors"),
+      previewNode().assertIsDisplayed().fetchSemanticsNode().config[SemanticsProperties.ContentDescription],
+    )
+    composeTestRule.onNodeWithContentDescription(message("gradient.editor.canvas.center")).assertIsDisplayed()
+
+    testState.currentType = GradientType.SWEEP
+    composeTestRule.waitForIdle()
+    assertEquals(
+      listOf("Sweep Gradient preview, colors $expectedColors"),
+      previewNode().assertIsDisplayed().fetchSemanticsNode().config[SemanticsProperties.ContentDescription],
+    )
+    composeTestRule.onNodeWithContentDescription(message("gradient.editor.canvas.center")).assertIsDisplayed()
+  }
+
+  @Test
+  fun previewDescriptionTruncatesBeyondFourStopsAndUpdatesWithColorChanges() {
+    val testState =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        loadColorStops(listOf(Color.Red, Color.Green, Color.Blue, Color.Yellow, Color.Cyan, Color.Red), null)
+      }
+    setCanvas(testState)
+
+    assertEquals(
+      listOf(
+        "Linear Gradient preview, colors " +
+          "${Color.Red.toHexString()}, ${Color.Green.toHexString()}, ${Color.Blue.toHexString()}, ${Color.Yellow.toHexString()}, and 2 more"
+      ),
+      previewNode().assertIsDisplayed().fetchSemanticsNode().config[SemanticsProperties.ContentDescription],
+    )
+
+    testState.updateStopColor(testState.stops[0].id, Color.Magenta)
+    composeTestRule.waitForIdle()
+    assertEquals(
+      listOf(
+        "Linear Gradient preview, colors " +
+          "${Color.Magenta.toHexString()}, ${Color.Green.toHexString()}, ${Color.Blue.toHexString()}, ${Color.Yellow.toHexString()}, and 2 more"
+      ),
+      previewNode().fetchSemanticsNode().config[SemanticsProperties.ContentDescription],
+    )
+
+    assertEquals("", formatGradientColorsSummary(emptyList()))
+  }
+
+  @Test
+  fun formatGradientColorsSummaryHandlesMaxColorBoundary() {
+    val palette = listOf(Color.Red, Color.Green, Color.Blue, Color.Yellow, Color.Cyan)
+    val exactColors = palette.take(MAX_PREVIEW_DESCRIPTION_COLORS)
+    val exactSummary = formatGradientColorsSummary(exactColors)
+    assertEquals(exactColors.joinToString(", ") { it.toHexString() }, exactSummary)
+    assertFalse(exactSummary.contains("more"))
+
+    val overByOneColors = palette.take(MAX_PREVIEW_DESCRIPTION_COLORS + 1)
+    assertEquals(
+      "${exactColors.joinToString(", ") { it.toHexString() }}, and 1 more",
+      formatGradientColorsSummary(overByOneColors),
+    )
   }
 }

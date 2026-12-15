@@ -23,11 +23,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
@@ -51,6 +54,8 @@ import com.android.tools.idea.compose.preview.message
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.google.common.truth.Truth.assertThat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -68,12 +73,16 @@ class GradientCanvasTest {
   private val innerCanvasSize = canvasSize - CANVAS_PADDING * 2
   private val clickedVertices = mutableListOf<VertexIndex>()
 
-  private fun setCanvas(state: GradientEditorState, onPointDrag: (Int, Int, Offset) -> Unit = state::updateMeshPoint) {
+  private fun setCanvas(
+    state: GradientEditorState,
+    showPoints: Boolean? = null,
+    onPointDrag: (Int, Int, Offset) -> Unit = state::updateMeshPoint,
+  ) {
     composeTestRule.setContent {
       Box(Modifier.size(canvasSize)) {
         GradientCanvas(
           meshPoints = state.meshPoints,
-          showPoints = true,
+          showPoints = showPoints ?: state.showPoints,
           constrainEdgePoints = state.constrainEdgePoints,
           onPointDrag = onPointDrag,
           onPointClick = { row, col -> clickedVertices.add(VertexIndex(row, col)) },
@@ -81,6 +90,9 @@ class GradientCanvasTest {
       }
     }
   }
+
+  private fun previewNode(): SemanticsNodeInteraction =
+    composeTestRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Image))
 
   private fun vertexNode(row: Int, col: Int): SemanticsNodeInteraction =
     composeTestRule.onNodeWithContentDescription(message("gradient.editor.mesh.vertex.description", row + 1, col + 1))
@@ -416,6 +428,149 @@ class GradientCanvasTest {
 
     assertEquals(5, state.rows)
     composeTestRule.onNode(isSelected()).assertDoesNotExist()
+  }
+
+  @Test
+  fun previewExposesImageRoleAndDescriptionWhenHandlesAreHidden() {
+    val red = Color(0xFFF44336)
+    val blue = Color(0xFF2196F3)
+    val green = Color(0xFF4CAF50)
+    val grid =
+      listOf(
+        listOf(
+          MeshGradientPoint(Offset(0f, 0f), red),
+          MeshGradientPoint(Offset(0.5f, 0f), blue),
+          MeshGradientPoint(Offset(1f, 0f), red),
+        ),
+        listOf(
+          MeshGradientPoint(Offset(0f, 1f), green),
+          MeshGradientPoint(Offset(0.5f, 1f), blue),
+          MeshGradientPoint(Offset(1f, 1f), red),
+        ),
+      )
+    val state =
+      GradientEditorState().apply {
+        loadMesh(grid)
+        showPoints = false
+      }
+    setCanvas(state)
+
+    val preview = previewNode().assertIsDisplayed()
+    val config = preview.fetchSemanticsNode().config
+    assertEquals(Role.Image, config[SemanticsProperties.Role])
+    assertFalse(config.isMergingSemanticsOfDescendants)
+    assertEquals(
+      listOf("Mesh gradient preview, 2 by 3 grid, colors ${red.toHexString()}, ${blue.toHexString()}, ${green.toHexString()}"),
+      config[SemanticsProperties.ContentDescription],
+    )
+    vertexNode(0, 0).assertDoesNotExist()
+  }
+
+  @Test
+  fun previewCoexistsWithIndependentVertexHandlesWhenShowPointsIsTrue() {
+    val red = Color(0xFFF44336)
+    val blue = Color(0xFF2196F3)
+    val grid =
+      listOf(
+        listOf(MeshGradientPoint(Offset(0f, 0f), red), MeshGradientPoint(Offset(1f, 0f), blue)),
+        listOf(MeshGradientPoint(Offset(0f, 1f), blue), MeshGradientPoint(Offset(1f, 1f), red)),
+      )
+    val state = GradientEditorState().apply { loadMesh(grid) }
+    setCanvas(state, showPoints = true)
+
+    val preview = previewNode().assertIsDisplayed()
+    val config = preview.fetchSemanticsNode().config
+    assertEquals(Role.Image, config[SemanticsProperties.Role])
+    assertFalse(config.isMergingSemanticsOfDescendants)
+    assertEquals(
+      listOf("Mesh gradient preview, 2 by 2 grid, colors ${red.toHexString()}, ${blue.toHexString()}"),
+      config[SemanticsProperties.ContentDescription],
+    )
+
+    for (row in 0..1) {
+      for (col in 0..1) {
+        val handle = vertexNode(row, col).assertIsDisplayed()
+        assertEquals(Role.Button, handle.fetchSemanticsNode().config[SemanticsProperties.Role])
+      }
+    }
+  }
+
+  @Test
+  fun previewDescriptionUpdatesWhenVertexColorChanges() {
+    val red = Color(0xFFF44336)
+    val blue = Color(0xFF2196F3)
+    val green = Color(0xFF4CAF50)
+    val grid = List(2) { row -> List(2) { col -> MeshGradientPoint(Offset(col.toFloat(), row.toFloat()), red) } }
+    val state =
+      GradientEditorState().apply {
+        loadMesh(grid)
+        showPoints = false
+      }
+    setCanvas(state)
+
+    assertEquals(
+      listOf("Mesh gradient preview, 2 by 2 grid, colors ${red.toHexString()}"),
+      previewNode().fetchSemanticsNode().config[SemanticsProperties.ContentDescription],
+    )
+
+    state.updateVertexColor(1, 1, blue)
+    composeTestRule.waitForIdle()
+    assertEquals(
+      listOf("Mesh gradient preview, 2 by 2 grid, colors ${red.toHexString()}, ${blue.toHexString()}"),
+      previewNode().fetchSemanticsNode().config[SemanticsProperties.ContentDescription],
+    )
+
+    vertexNode(0, 0).assertDoesNotExist()
+    state.showPoints = true
+    state.updateVertexColor(0, 1, green)
+    composeTestRule.waitForIdle()
+    vertexNode(0, 0).assertIsDisplayed()
+    assertEquals(
+      listOf("Mesh gradient preview, 2 by 2 grid, colors ${red.toHexString()}, ${green.toHexString()}, ${blue.toHexString()}"),
+      previewNode().fetchSemanticsNode().config[SemanticsProperties.ContentDescription],
+    )
+
+    state.updateRows(3)
+    composeTestRule.waitForIdle()
+    assertTrue(
+      previewNode()
+        .fetchSemanticsNode()
+        .config[SemanticsProperties.ContentDescription]
+        .single()
+        .startsWith("Mesh gradient preview, 3 by 2 grid,")
+    )
+  }
+
+  @Test
+  fun previewDescriptionTruncatesWhenMoreThanFourDistinctColors() {
+    val c1 = Color(0xFFF44336)
+    val c2 = Color(0xFFE91E63)
+    val c3 = Color(0xFF9C27B0)
+    val c4 = Color(0xFF2196F3)
+    val c5 = Color(0xFF4CAF50)
+    val grid =
+      listOf(
+        listOf(
+          MeshGradientPoint(Offset(0f, 0f), c1),
+          MeshGradientPoint(Offset(0.5f, 0f), c1),
+          MeshGradientPoint(Offset(1f, 0f), c2),
+        ),
+        listOf(
+          MeshGradientPoint(Offset(0f, 1f), c3),
+          MeshGradientPoint(Offset(0.5f, 1f), c4),
+          MeshGradientPoint(Offset(1f, 1f), c5),
+        ),
+      )
+    val state = GradientEditorState().apply { loadMesh(grid) }
+    setCanvas(state, showPoints = false)
+
+    assertEquals(
+      listOf(
+        "Mesh gradient preview, 2 by 3 grid, colors " +
+          "${c1.toHexString()}, ${c2.toHexString()}, ${c3.toHexString()}, ${c4.toHexString()}, and 1 more"
+      ),
+      previewNode().fetchSemanticsNode().config[SemanticsProperties.ContentDescription],
+    )
   }
 }
 

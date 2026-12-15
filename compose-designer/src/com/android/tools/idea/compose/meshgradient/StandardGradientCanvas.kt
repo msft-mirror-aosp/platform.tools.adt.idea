@@ -38,11 +38,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import com.android.tools.idea.compose.meshgradient.components.GRADIENT_HANDLE_SIZE
 import com.android.tools.idea.compose.meshgradient.components.GradientHandle
+import com.android.tools.idea.compose.meshgradient.components.formatGradientColorsSummary
 import com.android.tools.idea.compose.meshgradient.components.handleDrag
 import com.android.tools.idea.compose.meshgradient.components.tryRequestFocus
 import com.android.tools.idea.compose.preview.message
@@ -103,21 +108,28 @@ internal fun StandardGradientCanvas(state: GradientEditorState, modifier: Modifi
           .padding(with(density) { handleRadius.toDp() })
       ) {
         Box(
-          Modifier.fillMaxSize().clip(PREVIEW_SHAPE).border(1.dp, JewelTheme.globalColors.borders.normal, PREVIEW_SHAPE).drawWithCache {
-            val brushSize = state.previewSize
-            val brush = state.toBrushGradient()?.let(::createPreviewBrush)
-            onDrawBehind {
-              if (brush != null) {
-                // DrawScope.drawRect resolves automatic brush values (Offset.Unspecified, Float.POSITIVE_INFINITY) against
-                // drawContext.size rather than its size argument, and scale only transforms the canvas matrix. Setting
-                // drawContext.size here makes the brush resolve against brushSize; scale (via withTransform) restores it afterwards.
-                scale(size.width / brushSize.width, size.height / brushSize.height, pivot = Offset.Zero) {
-                  drawContext.size = brushSize
-                  drawRect(brush)
+          Modifier.fillMaxSize()
+            .clip(PREVIEW_SHAPE)
+            .border(1.dp, JewelTheme.globalColors.borders.normal, PREVIEW_SHAPE)
+            .semantics {
+              role = Role.Image
+              contentDescription = brushPreviewDescription(state.currentType, state.colors)
+            }
+            .drawWithCache {
+              val brushSize = state.previewSize
+              val brush = state.toBrushGradient()?.let(::createPreviewBrush)
+              onDrawBehind {
+                if (brush != null) {
+                  // DrawScope.drawRect resolves automatic brush values (Offset.Unspecified, Float.POSITIVE_INFINITY) against
+                  // drawContext.size rather than its size argument, and scale only transforms the canvas matrix. Setting
+                  // drawContext.size here makes the brush resolve against brushSize; scale (via withTransform) restores it afterwards.
+                  scale(size.width / brushSize.width, size.height / brushSize.height, pivot = Offset.Zero) {
+                    drawContext.size = brushSize
+                    drawRect(brush)
+                  }
                 }
               }
             }
-          }
         )
         for (point in points) {
           key(point.id) {
@@ -143,6 +155,13 @@ internal fun StandardGradientCanvas(state: GradientEditorState, modifier: Modifi
     }
   }
 }
+
+/**
+ * Returns the accessible description of a standard Brush gradient preview of [type] with [colors]. Duplicate stop colors are preserved in
+ * order because stop order defines the brush gradient.
+ */
+private fun brushPreviewDescription(type: GradientType, colors: List<Color>): String =
+  message("gradient.editor.canvas.brush.preview.description", type.displayName, formatGradientColorsSummary(colors))
 
 private fun formatPointState(point: Offset): String =
   message("gradient.editor.canvas.point.state", formatCoordinate(point.x), formatCoordinate(point.y))

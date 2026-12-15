@@ -87,6 +87,16 @@ internal fun Color.toHexString(): String = "#${toHexStringNoHash(includeAlpha = 
 /** Returns the accessibility description of a [ColorSwatch] showing [color]. */
 internal fun colorSwatchDescription(color: Color): String = message("gradient.editor.swatch.description", color.toHexString())
 
+/** Maximum number of hex colors listed explicitly in a gradient preview description before summarizing the remainder. */
+internal const val MAX_PREVIEW_DESCRIPTION_COLORS = 4
+
+/** Returns a comma-separated hex summary of [colors], truncating with a localized count after [MAX_PREVIEW_DESCRIPTION_COLORS] colors. */
+internal fun formatGradientColorsSummary(colors: List<Color>): String {
+  if (colors.size <= MAX_PREVIEW_DESCRIPTION_COLORS) return colors.joinToString(", ") { it.toHexString() }
+  val shown = colors.take(MAX_PREVIEW_DESCRIPTION_COLORS).joinToString(", ") { it.toHexString() }
+  return message("gradient.editor.canvas.preview.colors.more", shown, colors.size - MAX_PREVIEW_DESCRIPTION_COLORS)
+}
+
 /**
  * A small square preview of [color], outlined so that colors matching the panel background stay visible. Fully transparent colors are drawn
  * as an empty swatch crossed by a diagonal line. Callers provide the content description, see [colorSwatchDescription].
