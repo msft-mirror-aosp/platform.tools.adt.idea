@@ -277,6 +277,30 @@ class ScreenSharingAgentTest {
   }
 
   @Test
+  fun clipboardSync_hostToDevice() {
+    waitForFirstFrame()
+
+    runEventLogger(logClipboard = true) {
+      try {
+        CopyPasteManager.getInstance().setContents(StringSelection("host-to-device-ascii"))
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(".*: CLIPBOARD: host-to-device-ascii", INPUT_TIMEOUT)
+
+        CopyPasteManager.getInstance().setContents(StringSelection("host-to-device-éЖ中"))
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(".*: CLIPBOARD: host-to-device-éЖ中", INPUT_TIMEOUT)
+      } finally {
+        // Dismiss Android's ClipboardOverlay so it does not intercept subsequent touch/scroll tests.
+        runCatching {
+          adb.runCommand("shell", "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS", emulator = emulator) {
+            waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+          }
+        }
+      }
+    }
+  }
+
+  @Test
   fun keyEvents_letters_lowercase() {
     runEventLogger {
       fakeUi.keyboard.setFocus(deviceView)
@@ -1069,8 +1093,13 @@ class ScreenSharingAgentTest {
     }
   }
 
-  private fun runEventLogger(textInput: Boolean = false, colorQuadrants: Boolean = false, block: EventLogStream.() -> Unit) {
-    runEventLogger(adb, emulator, textInput, colorQuadrants, block)
+  private fun runEventLogger(
+    textInput: Boolean = false,
+    colorQuadrants: Boolean = false,
+    logClipboard: Boolean = false,
+    block: EventLogStream.() -> Unit,
+  ) {
+    runEventLogger(adb, emulator, textInput, colorQuadrants, logClipboard, block)
   }
 
   /** Executes the given action the same way as if it was triggered by a keyboard shortcut while the device view was in focus. */

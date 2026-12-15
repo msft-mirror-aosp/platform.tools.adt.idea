@@ -942,16 +942,18 @@ bool Controller::ControlDisplayPower(Jni jni, DisplayPowerMode power_mode) {
 void Controller::StartClipboardSync(const StartClipboardSyncMessage& message) {
   ClipboardManager* clipboard_manager = ClipboardManager::GetInstance(jni_);
   if (Agent::flags() & TRACE_CLIPBOARD_SYNCHRONIZATION) {
-    Log::D("Controller::StartClipboardSync: message.text=\"%s\" last_clipboard_text_=\"%s\"",
-           message.text().c_str(), last_clipboard_text_.c_str());
+    Log::D("Controller::StartClipboardSync: message.text=\"%s\" last_clipboard_text_=\"%s\" generation=%d",
+           message.text().c_str(), last_clipboard_text_.c_str(), message.generation());
   }
   if (message.text() != last_clipboard_text_) {
     last_clipboard_text_ = message.text();
     clipboard_manager->SetText(last_clipboard_text_);
   }
+  clipboard_generation_ = message.generation();
   bool was_stopped = max_synced_clipboard_length_ == 0;
   max_synced_clipboard_length_ = message.max_synced_length();
   if (was_stopped) {
+    clipboard_changed_ = false;
     clipboard_manager->AddClipboardListener(this);
   }
 }
@@ -964,6 +966,7 @@ void Controller::StopClipboardSync() {
     ClipboardManager* clipboard_manager = ClipboardManager::GetInstance(jni_);
     clipboard_manager->RemoveClipboardListener(this);
     max_synced_clipboard_length_ = 0;
+    clipboard_generation_ = 0;
     last_clipboard_text_.resize(0);
   }
 }
@@ -980,7 +983,8 @@ void Controller::SendClipboardChangedNotification() {
   ClipboardManager* clipboard_manager = ClipboardManager::GetInstance(jni_);
   string text = clipboard_manager->GetText();
   if (Agent::flags() & TRACE_CLIPBOARD_SYNCHRONIZATION) {
-    Log::D("Controller::SendClipboardChangedNotification: text=\"%s\" last_clipboard_text_=\"%s\"", text.c_str(), last_clipboard_text_.c_str());
+    Log::D("Controller::SendClipboardChangedNotification: text=\"%s\" last_clipboard_text_=\"%s\" generation=%d",
+           text.c_str(), last_clipboard_text_.c_str(), clipboard_generation_);
   } else {
     Log::D("Controller::SendClipboardChangedNotification");
   }
@@ -993,7 +997,7 @@ void Controller::SendClipboardChangedNotification() {
   }
   last_clipboard_text_ = text;
 
-  SendControlMessage(ClipboardChangedNotification(std::move(text)));
+  SendControlMessage(ClipboardChangedNotification(std::move(text), clipboard_generation_));
 }
 
 void Controller::ProcessXrRotation(const XrRotationMessage& message) {

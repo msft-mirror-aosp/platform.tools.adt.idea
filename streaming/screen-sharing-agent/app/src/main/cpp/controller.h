@@ -164,6 +164,7 @@ private:
   KeyCharacterMap* key_character_map_ = nullptr;  // Owned.
 
   int max_synced_clipboard_length_ = 0;
+  int32_t clipboard_generation_ = 0;
   std::string last_clipboard_text_;
   std::atomic_bool clipboard_changed_ = false;
 

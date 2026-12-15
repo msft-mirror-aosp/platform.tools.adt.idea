@@ -20,6 +20,8 @@ import static android.view.View.VISIBLE;
 
 import android.app.ActionBar;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
@@ -62,6 +64,8 @@ public class EventLoggingActivity extends Activity {
   private static final String EXTRA_TEXT_INPUT = "text_input";
   // Optional boolean intent extra requesting a 4-quadrant solid color background (red, green, blue, yellow).
   private static final String EXTRA_COLOR_QUADRANTS = "color_quadrants";
+  // Optional boolean intent extra requesting logging of clipboard changes while focused.
+  private static final String EXTRA_LOG_CLIPBOARD = "log_clipboard";
   private static final String END_OF_STREAM = "\0";
   private static final long POINTER_HIDE_DELAY_MILLIS = 5000;
   private final Runnable pointerHider = () -> this.crosshair.setVisibility(INVISIBLE);
@@ -71,6 +75,8 @@ public class EventLoggingActivity extends Activity {
   private volatile BlockingQueue<String> eventQueue;
   private boolean textInput;
   private boolean imeVisible;
+  private ClipboardManager clipboardManager;
+  private ClipboardManager.OnPrimaryClipChangedListener clipboardListener;
 
   @Override
   public void onCreate(Bundle savedInstanceState) {
@@ -143,6 +149,14 @@ public class EventLoggingActivity extends Activity {
       getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> logEvent("BACK INVOKED"));
     }
 
+    if (getIntent().getBooleanExtra(EXTRA_LOG_CLIPBOARD, false)) {
+      clipboardManager = getSystemService(ClipboardManager.class);
+      if (clipboardManager != null) {
+        clipboardListener = this::logClipboardText;
+        clipboardManager.addPrimaryClipChangedListener(clipboardListener);
+      }
+    }
+
     // If launched with `--ei port <port>`, stream events over a loopback TCP socket in addition to
     // logcat. Events are queued from the UI thread so they are buffered until the socket connects
     // without blocking the main thread.
@@ -159,6 +173,10 @@ public class EventLoggingActivity extends Activity {
 
   @Override
   protected void onDestroy() {
+    if (clipboardManager != null && clipboardListener != null) {
+      clipboardManager.removePrimaryClipChangedListener(clipboardListener);
+      clipboardListener = null;
+    }
     BlockingQueue<String> queue = eventQueue;
     if (queue != null) {
       queue.offer(END_OF_STREAM);
@@ -191,6 +209,19 @@ public class EventLoggingActivity extends Activity {
       Log.e(TAG, "Failed to send events to port " + port, e);
     } finally {
       eventQueue = null;
+    }
+  }
+
+  private void logClipboardText() {
+    if (clipboardManager == null) {
+      return;
+    }
+    ClipData clip = clipboardManager.getPrimaryClip();
+    if (clip != null && clip.getItemCount() > 0) {
+      CharSequence text = clip.getItemAt(0).getText();
+      if (text != null) {
+        logEvent("CLIPBOARD: " + text);
+      }
     }
   }
 

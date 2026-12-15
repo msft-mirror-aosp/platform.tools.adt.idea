@@ -17,6 +17,7 @@
 #include "control_messages.h"
 
 #include "agent.h"
+#include "flags.h"
 #include "log.h"
 #include "string_printf.h"
 
@@ -192,7 +193,8 @@ StopAudioStreamMessage* StopAudioStreamMessage::Deserialize(Base128InputStream& 
 StartClipboardSyncMessage* StartClipboardSyncMessage::Deserialize(Base128InputStream& stream) {
   int max_sync_length = stream.ReadInt32();
   string text = stream.ReadBytes();
-  return new StartClipboardSyncMessage(max_sync_length, std::move(text));
+  int32_t generation = (Agent::flags() & CLIPBOARD_SYNC_GENERATION) != 0 ? stream.ReadInt32() : 0;
+  return new StartClipboardSyncMessage(max_sync_length, std::move(text), generation);
 }
 
 StopClipboardSyncMessage* StopClipboardSyncMessage::Deserialize(Base128InputStream& stream) {
@@ -315,6 +317,9 @@ void DisplayConfigurationResponse::Serialize(Base128OutputStream& stream) const 
 void ClipboardChangedNotification::Serialize(Base128OutputStream& stream) const {
   ControlMessage::Serialize(stream);
   stream.WriteBytes(text_);
+  if ((Agent::flags() & CLIPBOARD_SYNC_GENERATION) != 0) {
+    stream.WriteInt32(generation_);
+  }
 }
 
 void SupportedDeviceStatesNotification::Serialize(Base128OutputStream& stream) const {
