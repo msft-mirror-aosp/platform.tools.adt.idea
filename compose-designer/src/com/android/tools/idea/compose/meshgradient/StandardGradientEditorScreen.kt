@@ -42,6 +42,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +62,7 @@ import com.android.tools.idea.compose.meshgradient.components.AddColorButton
 import com.android.tools.idea.compose.meshgradient.components.EditableColorSwatch
 import com.android.tools.idea.compose.meshgradient.components.FieldErrorText
 import com.android.tools.idea.compose.meshgradient.components.FloatInputField
+import com.android.tools.idea.compose.meshgradient.components.LocalAccessibilityAnnouncer
 import com.android.tools.idea.compose.meshgradient.components.OptionalFloatInputField
 import com.android.tools.idea.compose.meshgradient.components.PALETTE_POPUP_MAX_HEIGHT
 import com.android.tools.idea.compose.meshgradient.components.PaletteSwatchGrid
@@ -188,11 +190,20 @@ private fun ColorStopsSection(state: GradientEditorState) {
       AddColorStopButton(state)
     }
     state.stops.forEachIndexed { index, stop ->
-      FieldErrorText(
-        stopErrors[stop.id]?.let {
-          message("gradient.editor.input.invalid.labeled", message("gradient.editor.brush.color.stop.position.description", index + 1), it)
-        }
-      )
+      key(stop.id) {
+        val error = stopErrors[stop.id]
+        FieldErrorText(
+          errorMessage =
+            error?.let {
+              message(
+                "gradient.editor.input.invalid.labeled",
+                message("gradient.editor.brush.color.stop.position.description", index + 1),
+                it,
+              )
+            },
+          announcementKey = error,
+        )
+      }
     }
   }
 }
@@ -204,6 +215,7 @@ private fun ColorStopItem(
   index: Int,
   onFractionErrorChanged: (String?) -> Unit,
 ) {
+  val currentAnnouncer by rememberUpdatedState(LocalAccessibilityAnnouncer.current)
   val stopId = stop.id
   val fraction = stop.fraction
   val colorText = "#${stop.color.toHexStringNoHash(includeAlpha = true)}"
@@ -213,7 +225,16 @@ private fun ColorStopItem(
     } else {
       message("gradient.editor.brush.color.stop.fraction.description", index + 1, colorText, formatFloat(fraction))
     }
-  val onDelete = if (state.stops.size > ColorStops.MIN_STOPS) ({ state.removeColorStop(stopId) }) else null
+  val onDelete =
+    if (state.stops.size > ColorStops.MIN_STOPS) {
+      {
+        if (state.removeColorStop(stopId)) {
+          currentAnnouncer(message("gradient.editor.announcement.color.stop.removed", index + 1, colorText))
+        }
+      }
+    } else {
+      null
+    }
   Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
     ColorChooser(
       initialColor = stop.color,

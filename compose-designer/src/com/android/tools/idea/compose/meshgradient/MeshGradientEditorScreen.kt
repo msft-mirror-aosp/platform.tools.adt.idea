@@ -90,6 +90,7 @@ import com.android.tools.idea.compose.meshgradient.components.AddColorButton
 import com.android.tools.idea.compose.meshgradient.components.ColorSwatch
 import com.android.tools.idea.compose.meshgradient.components.DimensionInputField
 import com.android.tools.idea.compose.meshgradient.components.FieldErrorText
+import com.android.tools.idea.compose.meshgradient.components.LocalAccessibilityAnnouncer
 import com.android.tools.idea.compose.meshgradient.components.PALETTE_POPUP_MAX_HEIGHT
 import com.android.tools.idea.compose.meshgradient.components.PaletteSwatchGrid
 import com.android.tools.idea.compose.meshgradient.components.colorSwatchDescription
@@ -411,6 +412,7 @@ internal fun MeshGradientEditorScreen(
   isEditingExisting: Boolean,
   renderCodeEditor: Boolean,
 ) {
+  val currentAnnouncer by rememberUpdatedState(LocalAccessibilityAnnouncer.current)
   val scrollState = rememberScrollState()
   val outlineWidth = JewelTheme.globalMetrics.outlineWidth
   val bringIntoViewSpec = rememberFocusOutlineBringIntoViewSpec(outlineWidth)
@@ -507,7 +509,14 @@ internal fun MeshGradientEditorScreen(
                 modifier = Modifier.width(100.dp),
               )
               Spacer(Modifier.width(8.dp))
-              OutlinedButton(onClick = { state.distributeMeshPointsEvenly() }) { Text(message("gradient.editor.mesh.reset.points")) }
+              OutlinedButton(
+                onClick = {
+                  state.distributeMeshPointsEvenly()
+                  currentAnnouncer(message("gradient.editor.announcement.mesh.points.reset"))
+                }
+              ) {
+                Text(message("gradient.editor.mesh.reset.points"))
+              }
             }
             FieldErrorText(rowsError?.let { message("gradient.editor.input.invalid.labeled", message("gradient.editor.mesh.rows"), it) })
             FieldErrorText(colsError?.let { message("gradient.editor.input.invalid.labeled", message("gradient.editor.mesh.cols"), it) })
@@ -595,10 +604,27 @@ private fun VertexColorPopup(state: GradientEditorState, vertex: VertexIndex, ca
   }
 }
 
+private fun paletteColorRemovalAnnouncement(removal: PaletteColorRemoval): String {
+  val removedHex = removal.removedColor.toHexString()
+  val fallbackHex = removal.fallbackColor.toHexString()
+  return when (removal.reassignedVertexCount) {
+    0 -> message("gradient.editor.announcement.palette.color.removed", removedHex)
+    1 -> message("gradient.editor.announcement.palette.color.removed.single.vertex", removedHex, fallbackHex)
+    else ->
+      message(
+        "gradient.editor.announcement.palette.color.removed.multiple.vertices",
+        removedHex,
+        removal.reassignedVertexCount,
+        fallbackHex,
+      )
+  }
+}
+
 /** The editable color palette, followed by a button to add a color. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ColorPalette(state: GradientEditorState) {
+  val currentAnnouncer by rememberUpdatedState(LocalAccessibilityAnnouncer.current)
   val addColorFocusRequester = remember { FocusRequester() }
   FlowRow(
     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -618,7 +644,12 @@ internal fun ColorPalette(state: GradientEditorState) {
             }
           }
         },
-        onDelete = if (canDelete) ({ state.removePaletteColor(index) }) else null,
+        onDelete =
+          if (canDelete) {
+            { state.removePaletteColor(color)?.let { currentAnnouncer(paletteColorRemovalAnnouncement(it)) } }
+          } else {
+            null
+          },
         modifier = Modifier.focusRequester(swatchFocusRequester),
       )
     }

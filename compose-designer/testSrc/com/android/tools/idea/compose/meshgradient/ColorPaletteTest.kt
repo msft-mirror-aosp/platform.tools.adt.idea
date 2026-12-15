@@ -17,8 +17,10 @@ package com.android.tools.idea.compose.meshgradient
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -39,14 +41,19 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule
 import com.android.tools.idea.compose.meshgradient.components.AddColorButton
+import com.android.tools.idea.compose.meshgradient.components.ERROR_ANNOUNCEMENT_DELAY
+import com.android.tools.idea.compose.meshgradient.components.LocalAccessibilityAnnouncer
 import com.android.tools.idea.compose.meshgradient.components.colorSwatchDescription
+import com.android.tools.idea.compose.meshgradient.components.toHexString
 import com.android.tools.idea.compose.preview.message
 import com.android.tools.idea.testing.AndroidProjectRule
 import kotlin.math.ceil
@@ -416,5 +423,145 @@ class ColorPaletteTest {
     colsField.performTextReplacement("4")
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithText(colsError).assertDoesNotExist()
+  }
+
+  @Test
+  fun resetPointsButtonAnnouncesOnEveryClick() {
+    val state = GradientEditorState()
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        MeshGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val resetButton = composeTestRule.onNodeWithText(message("gradient.editor.mesh.reset.points"))
+    resetButton.performClick()
+    composeTestRule.waitForIdle()
+    resetButton.performClick()
+    composeTestRule.waitForIdle()
+
+    val expected = message("gradient.editor.announcement.mesh.points.reset")
+    assertEquals(listOf(expected, expected), announcements)
+  }
+
+  @Test
+  fun deletingPaletteColorAnnouncesReassignedVertexCountsAndFallbackColor() {
+    val state = GradientEditorState()
+    val fallback = state.availableColors[0]
+    val unused = state.availableColors[1]
+    val single = state.availableColors[2]
+    val multiple = state.availableColors[3]
+    state.loadMesh(
+      listOf(
+        listOf(
+          MeshGradientPoint(Offset(0f, 0f), fallback),
+          MeshGradientPoint(Offset(1f, 0f), single),
+        ),
+        listOf(
+          MeshGradientPoint(Offset(0f, 1f), multiple),
+          MeshGradientPoint(Offset(1f, 1f), multiple),
+        ),
+      )
+    )
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        MeshGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    swatchNode(unused).apply {
+      performScrollTo()
+      pressDeleteWhileFocused()
+    }
+    swatchNode(single).apply {
+      performScrollTo()
+      pressDeleteWhileFocused()
+    }
+    swatchNode(multiple).apply {
+      performScrollTo()
+      pressDeleteWhileFocused()
+    }
+
+    assertEquals(
+      listOf(
+        message("gradient.editor.announcement.palette.color.removed", unused.toHexString()),
+        message(
+          "gradient.editor.announcement.palette.color.removed.single.vertex",
+          single.toHexString(),
+          fallback.toHexString(),
+        ),
+        message(
+          "gradient.editor.announcement.palette.color.removed.multiple.vertices",
+          multiple.toHexString(),
+          2,
+          fallback.toHexString(),
+        ),
+      ),
+      announcements,
+    )
+  }
+
+  @Test
+  fun clearingRowsAnnouncesErrorAfterDelay() {
+    val state = GradientEditorState()
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        MeshGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val rowsField = composeTestRule.onNodeWithContentDescription(message("gradient.editor.mesh.rows"))
+    rowsField.performSemanticsAction(SemanticsActions.RequestFocus)
+    rowsField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    assertTrue(announcements.isEmpty())
+
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds - 100)
+    composeTestRule.waitForIdle()
+    assertTrue(announcements.isEmpty())
+
+    composeTestRule.mainClock.advanceTimeBy(200)
+    composeTestRule.waitForIdle()
+    val expectedError =
+      message(
+        "gradient.editor.input.invalid.labeled",
+        message("gradient.editor.mesh.rows"),
+        message("gradient.editor.input.invalid.range", "2", "10"),
+      )
+    assertEquals(listOf(expectedError), announcements)
+  }
+
+  @Test
+  fun deletingPaletteColorTwiceBeforeRecompositionRemovesAndAnnouncesOnce() {
+    val state = GradientEditorState()
+    val colorToDelete = state.availableColors[0]
+    val initialSize = state.availableColors.size
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        MeshGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val deleteAction =
+      swatchNode(colorToDelete).fetchSemanticsNode().config[SemanticsActions.CustomActions].single {
+        it.label == message("gradient.editor.palette.delete")
+      }
+    composeTestRule.runOnUiThread {
+      deleteAction.action()
+      deleteAction.action()
+    }
+    composeTestRule.waitForIdle()
+
+    assertEquals(initialSize - 1, state.availableColors.size)
+    assertFalse(colorToDelete in state.availableColors)
+    assertEquals(1, announcements.size)
   }
 }

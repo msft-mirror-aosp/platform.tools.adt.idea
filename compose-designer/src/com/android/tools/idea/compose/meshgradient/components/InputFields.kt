@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.android.tools.idea.compose.meshgradient.formatFloat
 import com.android.tools.idea.compose.preview.message
+import kotlinx.coroutines.delay
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.Outline
 import org.jetbrains.jewel.ui.component.Text
@@ -67,9 +68,25 @@ internal fun ParameterSwatch(text: String, modifier: Modifier = Modifier) {
   }
 }
 
-/** Displays a validation [errorMessage] below an input field or group of fields, or nothing when `null`. */
+/**
+ * Displays a validation [errorMessage] below an input field or group of fields, or nothing when `null`.
+ *
+ * Active errors are announced to screen readers after [ERROR_ANNOUNCEMENT_DELAY]. Callers can pass a stable [announcementKey] so label-only
+ * updates do not re-trigger an announcement for the same error.
+ */
 @Composable
-internal fun FieldErrorText(errorMessage: String?, modifier: Modifier = Modifier) {
+internal fun FieldErrorText(
+  errorMessage: String?,
+  modifier: Modifier = Modifier,
+  announcementKey: Any? = errorMessage,
+) {
+  val currentAnnouncer by rememberUpdatedState(LocalAccessibilityAnnouncer.current)
+  val currentErrorMessage by rememberUpdatedState(errorMessage)
+  LaunchedEffect(announcementKey, errorMessage != null) {
+    if (currentErrorMessage == null) return@LaunchedEffect
+    delay(ERROR_ANNOUNCEMENT_DELAY)
+    currentErrorMessage?.let(currentAnnouncer)
+  }
   if (errorMessage != null) {
     Text(
       text = errorMessage,

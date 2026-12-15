@@ -16,6 +16,7 @@
 package com.android.tools.idea.compose.meshgradient.components
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -292,5 +293,179 @@ class NumericInputFieldTest {
     radiusField.performTextReplacement("")
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithText(minError).assertDoesNotExist()
+  }
+
+  @Test
+  fun transientInvalidInputWithinDebounceProducesNoAnnouncements() {
+    var rows by mutableIntStateOf(3)
+    var offset by mutableStateOf<Float?>(null)
+    var rowsError by mutableStateOf<String?>(null)
+    var offsetError by mutableStateOf<String?>(null)
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        Column {
+          DimensionInputField(
+            value = rows,
+            min = 2,
+            max = 10,
+            paramName = "R",
+            contentDescription = "Rows",
+            onErrorChanged = { rowsError = it },
+            onUpdate = { rows = it },
+          )
+          FieldErrorText(rowsError)
+          OptionalFloatInputField(
+            value = offset,
+            autoPlaceholder = "Auto",
+            paramName = "X",
+            contentDescription = "Start Offset X",
+            onErrorChanged = { offsetError = it },
+            onUpdate = { offset = it },
+          )
+          FieldErrorText(offsetError)
+        }
+      }
+    }
+
+    val offsetField = composeTestRule.onNodeWithContentDescription("Start Offset X")
+    offsetField.performSemanticsAction(SemanticsActions.RequestFocus)
+    offsetField.performTextReplacement("-")
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds - 100)
+    composeTestRule.waitForIdle()
+    assertEquals(emptyList<String>(), announcements)
+
+    offsetField.performTextReplacement("-5")
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds + 100)
+    composeTestRule.waitForIdle()
+    assertEquals(emptyList<String>(), announcements)
+
+    val rowsField = composeTestRule.onNodeWithContentDescription("Rows")
+    rowsField.performSemanticsAction(SemanticsActions.RequestFocus)
+    rowsField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds - 100)
+    composeTestRule.waitForIdle()
+    assertEquals(emptyList<String>(), announcements)
+
+    rowsField.performTextReplacement("4")
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds + 100)
+    composeTestRule.waitForIdle()
+    assertEquals(emptyList<String>(), announcements)
+  }
+
+  @Test
+  fun persistentInvalidInputAnnouncesOnceAfterDelayAndClearingDoesNotReannounce() {
+    var rows by mutableIntStateOf(3)
+    var rowsError by mutableStateOf<String?>(null)
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        Column {
+          DimensionInputField(
+            value = rows,
+            min = 2,
+            max = 10,
+            paramName = "R",
+            contentDescription = "Rows",
+            onErrorChanged = { rowsError = it },
+            onUpdate = { rows = it },
+          )
+          FieldErrorText(rowsError)
+        }
+      }
+    }
+
+    val expectedError = message("gradient.editor.input.invalid.range", "2", "10")
+    val rowsField = composeTestRule.onNodeWithContentDescription("Rows")
+    rowsField.performSemanticsAction(SemanticsActions.RequestFocus)
+    rowsField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds - 100)
+    composeTestRule.waitForIdle()
+    assertEquals(emptyList<String>(), announcements)
+
+    composeTestRule.mainClock.advanceTimeBy(200)
+    composeTestRule.waitForIdle()
+    assertEquals(listOf(expectedError), announcements)
+
+    rowsField.performTextReplacement("5")
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds + 100)
+    composeTestRule.waitForIdle()
+    assertEquals(listOf(expectedError), announcements)
+  }
+
+  @Test
+  fun clearingOptionalFieldProducesNoAnnouncementsAfterDelay() {
+    var radius by mutableStateOf<Float?>(2f)
+    var radiusError by mutableStateOf<String?>(null)
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        Column {
+          OptionalFloatInputField(
+            value = radius,
+            autoPlaceholder = "Infinite",
+            min = 0.01f,
+            paramName = "R",
+            contentDescription = "Radius",
+            onErrorChanged = { radiusError = it },
+            onUpdate = { radius = it },
+          )
+          FieldErrorText(radiusError)
+        }
+      }
+    }
+
+    val radiusField = composeTestRule.onNodeWithContentDescription("Radius")
+    radiusField.performSemanticsAction(SemanticsActions.RequestFocus)
+    radiusField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds * 2)
+    composeTestRule.waitForIdle()
+    assertEquals(emptyList<String>(), announcements)
+  }
+
+  @Test
+  fun fieldErrorTextWithConstantKeyReannouncesAfterClearingAndSuppressesLabelOnlyUpdates() {
+    var error by mutableStateOf<String?>(null)
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        FieldErrorText(errorMessage = error, announcementKey = "constant-key")
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds * 2)
+    composeTestRule.waitForIdle()
+    assertEquals(emptyList<String>(), announcements)
+
+    error = "Stop 2: invalid"
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds + 100)
+    composeTestRule.waitForIdle()
+    assertEquals(listOf("Stop 2: invalid"), announcements)
+
+    error = "Stop 1: invalid"
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds * 2)
+    composeTestRule.waitForIdle()
+    assertEquals(listOf("Stop 2: invalid"), announcements)
+
+    error = null
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds * 2)
+    composeTestRule.waitForIdle()
+    assertEquals(listOf("Stop 2: invalid"), announcements)
+
+    error = "Stop 1: invalid"
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds + 100)
+    composeTestRule.waitForIdle()
+    assertEquals(listOf("Stop 2: invalid", "Stop 1: invalid"), announcements)
   }
 }

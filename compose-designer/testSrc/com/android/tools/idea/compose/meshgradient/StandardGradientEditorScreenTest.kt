@@ -17,6 +17,7 @@ package com.android.tools.idea.compose.meshgradient
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -42,6 +43,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule
+import com.android.tools.idea.compose.meshgradient.components.ERROR_ANNOUNCEMENT_DELAY
+import com.android.tools.idea.compose.meshgradient.components.LocalAccessibilityAnnouncer
 import com.android.tools.idea.compose.meshgradient.components.PALETTE_POPUP_MAX_HEIGHT
 import com.android.tools.idea.compose.meshgradient.components.colorSwatchDescription
 import com.android.tools.idea.compose.meshgradient.components.toHexString
@@ -484,5 +487,261 @@ class StandardGradientEditorScreenTest {
       "Expected remaining height below Copy Code (${remainingHeightPx}px) >= 100.dp (${minEditorHeightPx}px)",
       remainingHeightPx >= minEditorHeightPx,
     )
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun deletingColorStopViaKeyAndAccessibilityActionAnnouncesUntilMinimumStops() {
+    val state =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        loadColorStops(listOf(Color.Red, Color.Green, Color.Blue, Color.Yellow), colorStops = null)
+      }
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val greenSwatch =
+      composeTestRule.onNodeWithContentDescription(message("gradient.editor.brush.color.stop.description", 2, Color.Green.toHexString()))
+    greenSwatch.performSemanticsAction(SemanticsActions.RequestFocus)
+    greenSwatch.performKeyInput { pressKey(Key.Delete) }
+    composeTestRule.waitForIdle()
+
+    val blueSwatch =
+      composeTestRule.onNodeWithContentDescription(message("gradient.editor.brush.color.stop.description", 2, Color.Blue.toHexString()))
+    val deleteAction =
+      blueSwatch.fetchSemanticsNode().config[SemanticsActions.CustomActions].single {
+        it.label == message("gradient.editor.brush.delete.color")
+      }
+    composeTestRule.runOnUiThread { deleteAction.action() }
+    composeTestRule.waitForIdle()
+
+    val redSwatch =
+      composeTestRule.onNodeWithContentDescription(message("gradient.editor.brush.color.stop.description", 1, Color.Red.toHexString()))
+    val redActions = redSwatch.fetchSemanticsNode().config.getOrElse(SemanticsActions.CustomActions) { emptyList() }
+    assertFalse(redActions.any { it.label == message("gradient.editor.brush.delete.color") })
+    redSwatch.performSemanticsAction(SemanticsActions.RequestFocus)
+    redSwatch.performKeyInput { pressKey(Key.Delete) }
+    composeTestRule.waitForIdle()
+
+    assertEquals(listOf(Color.Red, Color.Yellow), state.colors)
+    assertEquals(
+      listOf(
+        message("gradient.editor.announcement.color.stop.removed", 2, Color.Green.toHexString()),
+        message("gradient.editor.announcement.color.stop.removed", 2, Color.Blue.toHexString()),
+      ),
+      announcements,
+    )
+  }
+
+  @Test
+  fun deletingColorStopTwiceBeforeRecompositionAnnouncesOnce() {
+    val state =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        loadColorStops(listOf(Color.Red, Color.Green, Color.Blue), colorStops = null)
+      }
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val greenSwatch =
+      composeTestRule.onNodeWithContentDescription(message("gradient.editor.brush.color.stop.description", 2, Color.Green.toHexString()))
+    val deleteAction =
+      greenSwatch.fetchSemanticsNode().config[SemanticsActions.CustomActions].single {
+        it.label == message("gradient.editor.brush.delete.color")
+      }
+    composeTestRule.runOnUiThread {
+      deleteAction.action()
+      deleteAction.action()
+    }
+    composeTestRule.waitForIdle()
+
+    assertEquals(listOf(Color.Red, Color.Blue), state.colors)
+    assertEquals(
+      listOf(message("gradient.editor.announcement.color.stop.removed", 2, Color.Green.toHexString())),
+      announcements,
+    )
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun deletingFirstStopWhileSecondStopIsInvalidAnnouncesOnlyDeletionAndUpdatesLabel() {
+    val state =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        loadColorStops(emptyList(), listOf(0f to Color.Red, 0.5f to Color.Green, 1f to Color.Blue))
+      }
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val stop1Error =
+      message(
+        "gradient.editor.input.invalid.labeled",
+        message("gradient.editor.brush.color.stop.position.description", 1),
+        message("gradient.editor.input.invalid.range", "0", "1"),
+      )
+    val stop2Error =
+      message(
+        "gradient.editor.input.invalid.labeled",
+        message("gradient.editor.brush.color.stop.position.description", 2),
+        message("gradient.editor.input.invalid.range", "0", "1"),
+      )
+
+    val secondStopField = composeTestRule.onNodeWithContentDescription(message("gradient.editor.brush.color.stop.position.description", 2))
+    secondStopField.performSemanticsAction(SemanticsActions.RequestFocus)
+    secondStopField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(stop2Error).performScrollTo().assertIsDisplayed()
+
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds + 100)
+    composeTestRule.waitForIdle()
+    assertEquals(listOf(stop2Error), announcements)
+    announcements.clear()
+
+    val firstStopSwatch =
+      composeTestRule.onNodeWithContentDescription(
+        message("gradient.editor.brush.color.stop.fraction.description", 1, Color.Red.toHexString(), formatFloat(0f))
+      )
+    firstStopSwatch.performSemanticsAction(SemanticsActions.RequestFocus)
+    firstStopSwatch.performKeyInput { pressKey(Key.Delete) }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText(stop2Error).assertDoesNotExist()
+    composeTestRule.onNodeWithText(stop1Error).performScrollTo().assertIsDisplayed()
+
+    val expectedDeletionAnnouncement = message("gradient.editor.announcement.color.stop.removed", 1, Color.Red.toHexString())
+    assertEquals(listOf(expectedDeletionAnnouncement), announcements)
+
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds * 2)
+    composeTestRule.waitForIdle()
+    assertEquals(listOf(expectedDeletionAnnouncement), announcements)
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun deletingFirstStopWhenBothStopsAreInvalidAnnouncesOnlyDeletionAndPreservesSecondError() {
+    val state =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        loadColorStops(emptyList(), listOf(0f to Color.Red, 0.5f to Color.Green, 1f to Color.Blue))
+      }
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val stop1Error =
+      message(
+        "gradient.editor.input.invalid.labeled",
+        message("gradient.editor.brush.color.stop.position.description", 1),
+        message("gradient.editor.input.invalid.range", "0", "1"),
+      )
+    val stop2Error =
+      message(
+        "gradient.editor.input.invalid.labeled",
+        message("gradient.editor.brush.color.stop.position.description", 2),
+        message("gradient.editor.input.invalid.range", "0", "1"),
+      )
+
+    val firstStopField = composeTestRule.onNodeWithContentDescription(message("gradient.editor.brush.color.stop.position.description", 1))
+    firstStopField.performSemanticsAction(SemanticsActions.RequestFocus)
+    firstStopField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+
+    val secondStopField = composeTestRule.onNodeWithContentDescription(message("gradient.editor.brush.color.stop.position.description", 2))
+    secondStopField.performSemanticsAction(SemanticsActions.RequestFocus)
+    secondStopField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText(stop1Error).performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText(stop2Error).performScrollTo().assertIsDisplayed()
+
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds + 100)
+    composeTestRule.waitForIdle()
+    assertEquals(listOf(stop1Error, stop2Error), announcements)
+    announcements.clear()
+
+    val firstStopSwatch =
+      composeTestRule.onNodeWithContentDescription(
+        message("gradient.editor.brush.color.stop.fraction.description", 1, Color.Red.toHexString(), formatFloat(0f))
+      )
+    firstStopSwatch.performSemanticsAction(SemanticsActions.RequestFocus)
+    firstStopSwatch.performKeyInput { pressKey(Key.Delete) }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText(stop2Error).assertDoesNotExist()
+    composeTestRule.onNodeWithText(stop1Error).performScrollTo().assertIsDisplayed()
+
+    val expectedDeletionAnnouncement = message("gradient.editor.announcement.color.stop.removed", 1, Color.Red.toHexString())
+    assertEquals(listOf(expectedDeletionAnnouncement), announcements)
+
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds * 2)
+    composeTestRule.waitForIdle()
+    assertEquals(listOf(expectedDeletionAnnouncement), announcements)
+
+    val survivingStopField =
+      composeTestRule.onNodeWithContentDescription(message("gradient.editor.brush.color.stop.position.description", 1))
+    survivingStopField.performSemanticsAction(SemanticsActions.RequestFocus)
+    survivingStopField.performTextReplacement("0.5")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(stop1Error).assertDoesNotExist()
+  }
+
+  @Test
+  fun clearingPreviewWidthAnnouncesErrorOnlyAfterDebounce() {
+    val state = GradientEditorState().apply { currentType = GradientType.LINEAR }
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val widthLabel = message("gradient.editor.brush.preview.width.description")
+    val expectedError =
+      message("gradient.editor.input.invalid.labeled", widthLabel, message("gradient.editor.input.invalid.range", "1", "100000"))
+
+    val widthField = composeTestRule.onNodeWithContentDescription(widthLabel)
+    widthField.performSemanticsAction(SemanticsActions.RequestFocus)
+    widthField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds - 100)
+    composeTestRule.waitForIdle()
+    assertEquals(emptyList<String>(), announcements)
+
+    widthField.performTextReplacement("300")
+    composeTestRule.waitForIdle()
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds + 100)
+    composeTestRule.waitForIdle()
+    assertEquals(emptyList<String>(), announcements)
+
+    widthField.performTextReplacement("")
+    composeTestRule.waitForIdle()
+    assertEquals(emptyList<String>(), announcements)
+    composeTestRule.mainClock.advanceTimeBy(ERROR_ANNOUNCEMENT_DELAY.inWholeMilliseconds - 100)
+    composeTestRule.waitForIdle()
+    assertEquals(emptyList<String>(), announcements)
+
+    composeTestRule.mainClock.advanceTimeBy(200)
+    composeTestRule.waitForIdle()
+    assertEquals(listOf(expectedError), announcements)
   }
 }

@@ -56,6 +56,13 @@ enum class GradientType {
       }
 }
 
+/** Summary of removing a palette color, including how many mesh vertices were reassigned to the fallback color. */
+internal data class PaletteColorRemoval(
+  val removedColor: Color,
+  val fallbackColor: Color,
+  val reassignedVertexCount: Int,
+)
+
 class GradientEditorState {
   var currentType by mutableStateOf(GradientType.MESH)
 
@@ -98,8 +105,11 @@ class GradientEditorState {
     return stop.id
   }
 
-  internal fun removeColorStop(id: Long) {
-    stops = ColorStops.remove(stops, id)
+  internal fun removeColorStop(id: Long): Boolean {
+    val updated = ColorStops.remove(stops, id)
+    val removed = updated.size < stops.size
+    stops = updated
+    return removed
   }
 
   internal fun updateStopColor(id: Long, color: Color) {
@@ -282,15 +292,25 @@ class GradientEditorState {
   /**
    * Removes the palette color at [index]. Vertices using the removed color switch to the first remaining palette color and lose their color
    * expression, so the canvas and the generated code stay in sync. The last remaining color can't be removed.
+   *
+   * @return details of the removal and vertex reassignments, or `null` if nothing was removed.
    */
-  internal fun removePaletteColor(index: Int) {
-    val removedColor = _availableColors.getOrNull(index) ?: return
+  internal fun removePaletteColor(index: Int): PaletteColorRemoval? {
+    val removedColor = _availableColors.getOrNull(index) ?: return null
     dedupePalette()
-    if (_availableColors.size <= 1) return
+    if (_availableColors.size <= 1) return null
     _availableColors.remove(removedColor)
     editVersion++
     val fallbackColor = _availableColors.first()
+    val reassignedVertexCount = _meshPoints.sumOf { row -> row.count { it.color == removedColor } }
     updatePoints { point -> if (point.color == removedColor) point.copy(color = fallbackColor, colorExpression = null) else point }
+    return PaletteColorRemoval(removedColor = removedColor, fallbackColor = fallbackColor, reassignedVertexCount = reassignedVertexCount)
+  }
+
+  /** Removes [color] from the palette by value. Returns `null` if [color] is no longer present or is the last remaining color. */
+  internal fun removePaletteColor(color: Color): PaletteColorRemoval? {
+    val index = _availableColors.indexOf(color)
+    return if (index >= 0) removePaletteColor(index) else null
   }
 
   /** Replaces the palette entry at [index] with [newColor], recoloring the vertices that use it. */
