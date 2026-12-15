@@ -52,8 +52,9 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
     if (cachedData.shouldRunLegacyModelProviders || cachedData.hasSyncError() || cachedData.data.isEmpty()) {
       return
     }
+    val isResilientSyncEnabled = syncOptions.flags.studioResilientSyncIsEnabled
     // Cache the requested models so that the model providers running after this one don't need to request them again.
-    @Suppress("NAME_SHADOWING") val controller = controller.toCachingController(cachedData, syncOptions.flags.studioResilientSyncIsEnabled)
+    @Suppress("NAME_SHADOWING") val controller = controller.toCachingController(cachedData, isResilientSyncEnabled)
     // Synchronized because the nested actions below add to it in parallel.
     val exceptionsPerProject: MutableList<Pair<BasicGradleProject, Throwable>> = Collections.synchronizedList(mutableListOf())
     val unresolvedDependenciesPerProject = mutableMapOf<BasicGradleProject, List<IdeUnresolvedDependency>>()
@@ -116,12 +117,23 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
                       androidProjectPathResolver = androidProjectPathResolver,
                       buildPathMap = buildPathMap,
                       syncOptions.syncTestMode,
-                      isResilientSyncEnabled = syncOptions.flags.studioResilientSyncIsEnabled,
+                      isResilientSyncEnabled = isResilientSyncEnabled,
                     )
+                  val ideVariant = result.ignoreExceptionsAndGet()
+                  if (ideVariant == null && !isResilientSyncEnabled) {
+                    // We didn't get the variant, so we should fail at this stage.
+                    result.exceptions.firstOrNull()?.let { throw it }
+                  }
+                  // If the variant is not null then we just append the exceptions to the sync issues.
                   exceptionsPerProject += result.exceptions.map { gradleProject to it }
-                  result.ignoreExceptionsAndGet()?.let { gradleProject to it }
+                  ideVariant?.let { gradleProject to it }
                 }
-                  .onFailure { exceptionsPerProject += gradleProject to it }
+                  .onFailure {
+                    // When resilient sync is off, fail immediately with the real dependency-resolution exception instead of storing it
+                    // and letting PhasedSyncAdditionalModelProvider crash with a missing cached variant-dependencies error.
+                    if (!isResilientSyncEnabled) throw it
+                    exceptionsPerProject += gradleProject to it
+                  }
                   .getOrNull()
               }
             }
@@ -156,7 +168,7 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
       val selectedVariant = ideVariants.firstOrNull { it.name == data.selectedVariantName }
       if (selectedVariant != null) {
         modelConsumer.consumeProjectModel(gradleProject, selectedVariant, IdeVariantCore::class.java)
-      } else if (!syncOptions.flags.studioResilientSyncIsEnabled) {
+      } else if (!isResilientSyncEnabled) {
         error(
           "Selected variant '${data.selectedVariantName}' not found in fetched variants for ${gradleProject.path}: ${ideVariants.map { it.name }}"
         )

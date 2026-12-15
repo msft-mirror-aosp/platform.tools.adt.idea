@@ -23,6 +23,7 @@ import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor.AG
 import com.android.tools.idea.testing.gradleModule
 import com.android.tools.idea.util.androidFacet
 import com.intellij.openapi.module.ModuleManager
+import org.jetbrains.plugins.gradle.execution.build.CachedModuleDataFinder
 import org.junit.Test
 
 /**
@@ -52,9 +53,8 @@ class PhasedNonResilientSyncedProjectOldAgpTest : PartialSyncIntegrationTestBase
   @Test
   fun testSimpleApplication_brokenDependencyPhaseSibling() {
     val error = "Broken dependency resolution in :broken"
-    // PhasedSyncDependencyModelProvider swallows :broken's exception into exceptionsPerProject, then PhasedSyncAdditionalModelProvider
-    // crashes with "No fetched variants found for :broken" before ProjectDataManager.importData runs. Earlier phases already committed WSM
-    // modules, while CachedModuleDataFinder remains empty.
+    // When resilient sync is off, PhasedSyncDependencyModelProvider rethrows :broken's dependency-resolution failure before
+    // ProjectDataManager.importData runs. Earlier streamed phases stay committed in WSM, while CachedModuleDataFinder remains empty.
     prepareSimpleAppWithBrokenDependencyPhaseSibling(error).openExpectingNonResilientSyncFailure { project ->
       expect
         .that(relativeModuleNames(project))
@@ -70,14 +70,16 @@ class PhasedNonResilientSyncedProjectOldAgpTest : PartialSyncIntegrationTestBase
           ".broken.main",
           ".broken.unitTest",
         )
-      expect.that(project.gradleModule(":app")).named(":app via CachedModuleDataFinder").isNull()
       val wsmApp = ModuleManager.getInstance(project).findModuleByName("${project.name}.app")
+      expect.that(wsmApp).named(":app WSM module").isNotNull()
+      @Suppress("UnstableApiUsage")
+      expect.that(wsmApp?.let { CachedModuleDataFinder.getGradleModuleData(it) }).named(":app via CachedModuleDataFinder").isNull()
       expect.that(wsmApp?.androidFacet).named(":app WSM AndroidFacet").isNotNull()
       expect.that(wsmApp?.let { GradleAndroidModel.get(it) }).named(":app WSM GradleAndroidModel").isNotNull()
       val wsmBroken = ModuleManager.getInstance(project).findModuleByName("${project.name}.broken")
       expect.that(wsmBroken?.androidFacet).named(":broken WSM AndroidFacet").isNotNull()
       expect.that(wsmBroken?.let { GradleAndroidModel.get(it) }).named(":broken WSM GradleAndroidModel").isNotNull()
-      assertFailureReported("No fetched variants found for :broken")
+      assertFailureReported(error)
     }
   }
 

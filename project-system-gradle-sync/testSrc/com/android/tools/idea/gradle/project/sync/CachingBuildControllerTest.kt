@@ -22,6 +22,7 @@ import com.android.builder.model.v2.models.VariantDependencies
 import com.android.builder.model.v2.models.Versions
 import com.android.builder.model.v2.models.ndk.NativeModelBuilderParameter
 import com.android.builder.model.v2.models.ndk.NativeModule
+import com.android.ide.common.repository.AgpVersion
 import com.android.ide.gradle.model.AdditionalClassifierArtifactsModelParameter
 import com.android.ide.gradle.model.ArtifactIdentifierImpl
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginProperties
@@ -29,6 +30,9 @@ import com.android.ide.gradle.model.LegacyAndroidGradlePluginPropertiesModelPara
 import com.android.ide.gradle.model.LegacyV1AgpVersionModel
 import com.android.ide.gradle.model.artifacts.AdditionalClassifierArtifactsModel
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
+import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
+import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
 import com.google.common.truth.Truth.assertThat
 import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailureState
 import java.io.File
@@ -370,6 +374,63 @@ class CachingBuildControllerTest {
   }
 
   @Test
+  fun `PhasedSyncAdditionalModelProvider skips native and classifier artifact fetches in resilient mode when selected variant is missing`() {
+    val statsDir = tempFolder.newFolder("stats_phased_resilient_skip")
+    val options = syncOptions(statsDir = statsDir.absolutePath, isResilientSyncEnabled = true)
+    val broken = gradleProject(buildRootDir = File("/root"), projectPath = ":broken")
+    val wrongVariant = gradleProject(buildRootDir = File("/root"), projectPath = ":wrongVariant")
+    val debugVariant = Mockito.mock(IdeVariantCoreImpl::class.java).apply { whenever(name).thenReturn("debug") }
+    val releaseVariant = Mockito.mock(IdeVariantCoreImpl::class.java).apply { whenever(name).thenReturn("release") }
+    val androidProject = Mockito.mock(IdeAndroidProjectImpl::class.java).apply { whenever(coreVariants).thenReturn(listOf(debugVariant)) }
+    val modelVersions = ModelVersions(AgpVersion.parse("8.9.0"), ModelVersion(Int.MIN_VALUE, Int.MIN_VALUE, "8.9.0"), null)
+    val cachedData =
+      CachedAndroidProjectData(
+        selectedVariantName = "debug",
+        modelVersions = modelVersions,
+        ideAndroidProject = androidProject,
+        shouldSkipRuntimeClassPathForLibraries = false,
+        allOutgoingProjectDependencies = emptyList(),
+        selectedAbiName = "x86_64",
+        ideNativeModule = Mockito.mock(IdeNativeModule::class.java),
+      )
+    val phasedOnlyCache =
+      ModelProviderCachedData().apply {
+        markAllProjectsSupportedByPhasedSync()
+        libraryTable = IdeUnresolvedLibraryTableImpl(emptyList())
+        versions[broken] = Mockito.mock(Versions::class.java)
+        versions[wrongVariant] = Mockito.mock(Versions::class.java)
+        data[broken] = cachedData
+        data[wrongVariant] = cachedData
+        fetchedVariants[wrongVariant] = listOf(releaseVariant)
+        exceptionsAndSyncIssues[broken] = IdeAndroidSyncIssuesAndExceptions(emptyList(), listOf(RuntimeException("boom")))
+      }
+    gradle.nullModels += ProjectSyncIssues::class.java
+    val consumedModels = mutableListOf<Pair<String, Class<*>>>()
+    val consumer =
+      object : GradleModelConsumer {
+        override fun consumeBuildModel(buildModel: BuildModel, `object`: Any, clazz: Class<*>) = Unit
+
+        override fun consumeProjectModel(projectModel: BasicGradleProject, `object`: Any, clazz: Class<*>) {
+          consumedModels += projectModel.projectIdentifier.projectPath to clazz
+        }
+      }
+    val gradleBuild = gradleBuild(buildRootDir = File("/root"), projects = listOf(broken, wrongVariant))
+
+    PhasedSyncAdditionalModelProvider(options, phasedOnlyCache).populateModels(gradle.controller(), listOf(gradleBuild), consumer)
+
+    assertThat(gradle.requests)
+      .containsNoneOf(KaptGradleModel::class.java, AdditionalClassifierArtifactsModel::class.java, NativeModule::class.java)
+    assertThat(gradle.requests).contains(KotlinGradleModel::class.java)
+    assertThat(gradle.requests).contains(ProjectSyncIssues::class.java)
+    assertThat(consumedModels)
+      .containsExactly(
+        ":broken" to KotlinGradleModel::class.java,
+        ":wrongVariant" to KotlinGradleModel::class.java,
+        ":broken" to IdeAndroidSyncIssuesAndExceptions::class.java,
+      )
+  }
+
+  @Test
   fun `PhasedSyncAdditionalModelProvider records ANDROID_FINISHED and clears cache when legacy providers are disabled`() {
     val statsDir = tempFolder.newFolder("stats_phased_only")
     val phasedOnlyCache =
@@ -583,7 +644,7 @@ class CachingBuildControllerTest {
     return gradleBuild
   }
 
-  private fun syncOptions(statsDir: String): SingleVariantSyncActionOptions =
+  private fun syncOptions(statsDir: String, isResilientSyncEnabled: Boolean = false): SingleVariantSyncActionOptions =
     SingleVariantSyncActionOptions(
       flags =
         GradleSyncStudioFlags(
@@ -605,7 +666,7 @@ class CachingBuildControllerTest {
           studioFlagFetchKotlinModelsInParallel = true,
           studioFlagUsedPhasedSyncVariantResolution = true,
           studioFlagPhasedSyncEnabled = true,
-          studioResilientSyncIsEnabled = false,
+          studioResilientSyncIsEnabled = isResilientSyncEnabled,
         ),
       syncTestMode = SyncTestMode.PRODUCTION,
       selectedVariants = SelectedVariants(emptyMap()),

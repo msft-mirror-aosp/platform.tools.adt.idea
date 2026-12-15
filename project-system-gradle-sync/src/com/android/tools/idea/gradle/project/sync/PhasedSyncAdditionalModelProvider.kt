@@ -44,11 +44,12 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
     }
     try {
       // Cache the requested models so that the model providers running after this one don't need to request them again.
-      @Suppress("NAME_SHADOWING")
-      val controller = controller.toCachingController(cachedModels, syncOptions.flags.studioResilientSyncIsEnabled)
+      val isResilientSyncEnabled = syncOptions.flags.studioResilientSyncIsEnabled
+      @Suppress("NAME_SHADOWING") val controller = controller.toCachingController(cachedModels, isResilientSyncEnabled)
       val actions = buildModels.flatMap { buildModel ->
         buildModel.projects.mapNotNull { gradleProject ->
           val data = cachedModels.data[gradleProject] ?: return@mapNotNull null
+          val hasSelectedFetchedVariant = cachedModels.fetchedVariants[gradleProject]?.any { it.name == data.selectedVariantName } == true
           BuildAction { innerController ->
             val selectedVariant =
               when (syncOptions) {
@@ -59,9 +60,21 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
                 is AllVariantsSyncActionOptions -> null
               }
             val kotlinModel = innerController.fetchKotlinGradleModel(gradleProject, selectedVariant)
+            // In resilient sync, skip classifier artifact and native configuration fetches when dependency resolution did not produce
+            // the selected variant (IdeAndroidModels is omitted below anyway); KotlinGradleModel and ProjectSyncIssues are still fetched.
+            val skipDependencyDependentModels = isResilientSyncEnabled && !hasSelectedFetchedVariant
             val additionalArtifactsResult =
-              innerController.fetchAdditionalClassifierArtifactsModelForPhasedSync(gradleProject, syncOptions, cachedModels)
-            val nativeConfigureResult = innerController.configureNativeModels(gradleProject, data, syncOptions)
+              if (skipDependencyDependentModels) {
+                null
+              } else {
+                innerController.fetchAdditionalClassifierArtifactsModelForPhasedSync(gradleProject, syncOptions, cachedModels)
+              }
+            val nativeConfigureResult =
+              if (skipDependencyDependentModels) {
+                NativeConfigureResult(null)
+              } else {
+                innerController.configureNativeModels(gradleProject, data, syncOptions)
+              }
             AdditionalProjectModels(gradleProject, kotlinModel, additionalArtifactsResult, nativeConfigureResult)
           }
         }
@@ -95,7 +108,7 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
             cachedModels,
             gradleProject,
             nativeConfigureResult.selectedAbiName,
-            syncOptions.flags.studioResilientSyncIsEnabled,
+            isResilientSyncEnabled,
           )
           ?.let { modelConsumer.consumeProjectModel(gradleProject, it, IdeAndroidModels::class.java) }
       }

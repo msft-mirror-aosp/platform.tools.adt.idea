@@ -48,10 +48,10 @@ class NonStreamingSyncedProjectOldAgpTest : PartialSyncIntegrationTestBase(agpVe
   fun testSimpleApplication_brokenDependencyPhaseSibling() {
     val error = "Broken dependency resolution in :broken"
     // Without streaming model fetching (Gradle < 8.6), intermediate phases inside buildFinished are not streamed to the IDE before
-    // PhasedSyncAdditionalModelProvider throws "No fetched variants found for :broken", leaving zero modules.
+    // PhasedSyncDependencyModelProvider rethrows :broken's dependency-resolution failure, leaving zero modules.
     prepareSimpleAppWithBrokenDependencyPhaseSibling(error).openExpectingNonResilientSyncFailure { project ->
       verifyModulesWithoutAndroidModels(project, emptyList())
-      assertFailureReported("No fetched variants found for :broken")
+      assertFailureReported(error)
     }
   }
 
