@@ -214,7 +214,7 @@ public class EventLoggingActivity extends Activity {
   @Override
   public boolean onKeyDown(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
-    logEvent("KEY DOWN: " + keyCode);
+    logEvent("KEY DOWN: " + keyCode + " meta=0x" + Integer.toHexString(event.getMetaState()));
     return textInput ? super.onKeyDown(keyCode, event) : true;
   }
 
@@ -242,7 +242,7 @@ public class EventLoggingActivity extends Activity {
   @Override
   public boolean onKeyUp(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
-    logEvent("KEY UP: " + keyCode);
+    logEvent("KEY UP: " + keyCode + " meta=0x" + Integer.toHexString(event.getMetaState()));
     return textInput ? super.onKeyUp(keyCode, event) : true;
   }
 

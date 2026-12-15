@@ -102,7 +102,7 @@ class ScreenSharingAgentTest {
         fakeUi.keyboard.type(char.code)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        waitForLogs(char.androidCode.downUp(AKEYCODE_SHIFT_LEFT), INPUT_TIMEOUT)
+        waitForLogs(char.androidCode.downUp(AKEYCODE_SHIFT_LEFT, includeSideMeta = true), INPUT_TIMEOUT)
       }
     }
   }
@@ -182,7 +182,7 @@ class ScreenSharingAgentTest {
         fakeUi.keyboard.type(char.code)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        waitForLogs(androidKeyCode.downUp(AKEYCODE_SHIFT_LEFT), INPUT_TIMEOUT)
+        waitForLogs(androidKeyCode.downUp(AKEYCODE_SHIFT_LEFT, includeSideMeta = true), INPUT_TIMEOUT)
       }
     }
   }
@@ -686,15 +686,42 @@ class ScreenSharingAgentTest {
         }
       }
 
+    private const val AMETA_SHIFT_ON = 0x1
+    private const val AMETA_ALT_ON = 0x2
+    private const val AMETA_SHIFT_LEFT_ON = 0x40
+    private const val AMETA_CTRL_ON = 0x1000
+
     /**
      * Returns the logs expected when the key is pressed and released while the given modifier keys are held down. The modifier keys are
      * pressed in the given order and released in the opposite order.
+     *
+     * @param includeSideMeta whether the expected `meta` bitmask includes side-specific bits (e.g. `AMETA_SHIFT_LEFT_ON`), which Android's
+     *   `KeyCharacterMap` sets for shifted characters sent via `TextInputMessage`, whereas `KeyEventMessage` sets only generic modifier
+     *   bits.
      */
-    private fun Int.downUp(vararg modifierKeyCodes: Int): List<String> {
-      return modifierKeyCodes.map { ".*: KEY DOWN: $it" } +
-        listOf(".*: KEY DOWN: $this", ".*: KEY UP: $this") +
-        modifierKeyCodes.reversed().map { ".*: KEY UP: $it" }
+    private fun Int.downUp(vararg modifierKeyCodes: Int, includeSideMeta: Boolean = false): List<String> {
+      var meta = 0
+      val logs = mutableListOf<String>()
+      for (modifier in modifierKeyCodes) {
+        meta = meta or modifierMetaMask(modifier, includeSideMeta)
+        logs.add(".*: KEY DOWN: $modifier meta=0x${meta.toString(16)}")
+      }
+      logs.add(".*: KEY DOWN: $this meta=0x${meta.toString(16)}")
+      logs.add(".*: KEY UP: $this meta=0x${meta.toString(16)}")
+      for (modifier in modifierKeyCodes.reversed()) {
+        meta = meta and modifierMetaMask(modifier, includeSideMeta).inv()
+        logs.add(".*: KEY UP: $modifier meta=0x${meta.toString(16)}")
+      }
+      return logs
     }
+
+    private fun modifierMetaMask(keyCode: Int, includeSideMeta: Boolean): Int =
+      when (keyCode) {
+        AKEYCODE_SHIFT_LEFT -> if (includeSideMeta) AMETA_SHIFT_ON or AMETA_SHIFT_LEFT_ON else AMETA_SHIFT_ON
+        AKEYCODE_ALT_LEFT -> AMETA_ALT_ON
+        AKEYCODE_CTRL_LEFT -> AMETA_CTRL_ON
+        else -> throw IllegalArgumentException("Unsupported modifier key code: $keyCode")
+      }
 
     private fun Point.clickLogs(): List<String> = listOf(pressLog(), releaseLog())
 
