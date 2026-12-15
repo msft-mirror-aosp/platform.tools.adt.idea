@@ -844,6 +844,11 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
   }
 
   @Override
+  public boolean supportsProfilingMode() {
+    return !myProject.isDisposed() && ProjectSystemUtil.getProjectSystem(myProject).supportsProfilingMode();
+  }
+
+  @Override
   public void buildAndLaunchAction(boolean profileableMode, ProcessListModel.@NotNull ProfilerDeviceSelection device) {
     ProfilerBuildAndLaunch.buildAndLaunchAction(myProject, profileableMode, device);
   }

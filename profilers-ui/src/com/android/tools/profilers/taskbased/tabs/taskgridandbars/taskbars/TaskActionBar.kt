@@ -39,6 +39,7 @@ import com.android.tools.profilers.taskbased.common.constants.dimensions.TaskBas
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings
 import com.android.tools.profilers.taskbased.home.StartTaskSelectionError.StartTaskSelectionErrorCode
 import com.android.tools.profilers.taskbased.home.TaskHomeTabModel
+import com.android.tools.profilers.taskbased.home.TaskHomeTabModel.ProfilingProcessStartingPoint
 import com.android.tools.profilers.taskbased.home.TaskSelectionVerificationUtils.STARTUP_TASK_ERRORS
 import com.android.tools.profilers.taskbased.home.TaskSelectionVerificationUtils.canStartTask
 import com.android.tools.profilers.taskbased.home.TaskSelectionVerificationUtils.canTaskStartFromProcessStart
@@ -155,8 +156,10 @@ fun TaskActionBar(taskHomeTabModel: TaskHomeTabModel) {
       )
     }
 
+    val supportsProfilingMode = profilers.ideServices.supportsProfilingMode()
     val isProfileablePreferredButNotPresent =
-      isProfileablePreferredButNotPresent(selectedTaskType, selectedProcess, profilingProcessStartingPoint)
+      isProfileablePreferredButNotPresent(selectedTaskType, selectedProcess, profilingProcessStartingPoint, supportsProfilingMode)
+    val isUnverifiedProcessStart = !supportsProfilingMode && profilingProcessStartingPoint == ProfilingProcessStartingPoint.PROCESS_START
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End, modifier = Modifier.weight(1f)) {
       BoxWithConstraints(modifier = Modifier.align(Alignment.CenterVertically)) {
@@ -174,10 +177,14 @@ fun TaskActionBar(taskHomeTabModel: TaskHomeTabModel) {
             ) {
               Text(text = TaskBasedUxStrings.LEAKCANARY_CHECKING_PRESENCE)
             } else {
-              StartTaskError(startTaskError, isSelectedProcessPreferred(selectedProcess, profilers))
+              StartTaskError(startTaskError, isSelectedProcessPreferred(selectedProcess, profilers), supportsProfilingMode)
             }
-          } else if (isProfileablePreferredButNotPresent) {
-            ProfileablePreferredWarning(isSelectedProcessPreferred(selectedProcess, profilers))
+          } else if (canStartTask && isProfileablePreferredButNotPresent) {
+            ProfileablePreferredWarning(
+              isSelectedProcessPreferred(selectedProcess, profilers),
+              supportsProfilingMode,
+              profilingProcessStartingPoint,
+            )
           }
         }
       }
@@ -188,7 +195,7 @@ fun TaskActionBar(taskHomeTabModel: TaskHomeTabModel) {
       StartTaskButton(
         canStartTask = canStartTask,
         isPrevTaskStartDone = isPrevTaskStartDone,
-        isProfileablePreferredButNotPresent = isProfileablePreferredButNotPresent,
+        isProfileablePreferredButNotPresent = isProfileablePreferredButNotPresent && !isUnverifiedProcessStart,
         onClick = taskHomeTabModel::onEnterTaskButtonClick,
       )
     }

@@ -18,22 +18,23 @@ package com.android.tools.profilers.taskbased.tabs.taskgridandbars.taskbars.noti
 import androidx.compose.runtime.Composable
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.INFO_ICON_DESC
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.PROFILEABLE_PREFERRED_WARNING_MAIN_TEXT
-import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.PROFILEABLE_PREFERRED_WARNING_TOOLTIP
-import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.PROFILEABLE_REBUILD_INSTRUCTION_TOOLTIP
+import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.getProfileablePreferredWarningTooltipSubText
+import com.android.tools.profilers.taskbased.home.TaskHomeTabModel.ProfilingProcessStartingPoint
 import icons.StudioIconsCompose
 
 @Composable
-fun ProfileablePreferredWarning(isPreferredProcessSelected: Boolean) {
-  var subText = PROFILEABLE_PREFERRED_WARNING_TOOLTIP
-  if (isPreferredProcessSelected) {
-    subText += "\n\n$PROFILEABLE_REBUILD_INSTRUCTION_TOOLTIP"
-  }
-
+fun ProfileablePreferredWarning(
+  isPreferredProcessSelected: Boolean,
+  supportsProfilingMode: Boolean,
+  profilingProcessStartingPoint: ProfilingProcessStartingPoint,
+) {
+  val isUnverifiedProcessStart = !supportsProfilingMode && profilingProcessStartingPoint == ProfilingProcessStartingPoint.PROCESS_START
   NotificationWithTooltip(
     notificationText = PROFILEABLE_PREFERRED_WARNING_MAIN_TEXT,
     tooltipMainText = PROFILEABLE_PREFERRED_WARNING_MAIN_TEXT,
-    tooltipSubText = subText,
-    iconKey = StudioIconsCompose.Common.Warning,
+    tooltipSubText =
+      getProfileablePreferredWarningTooltipSubText(isPreferredProcessSelected, supportsProfilingMode, profilingProcessStartingPoint),
+    iconKey = if (isUnverifiedProcessStart) StudioIconsCompose.Common.Info else StudioIconsCompose.Common.Warning,
     iconDescription = INFO_ICON_DESC,
   )
 }

@@ -58,11 +58,17 @@ object TaskSelectionVerificationUtils {
     taskType: ProfilerTaskType,
     process: Common.Process,
     profilingProcessStartingPoint: TaskHomeTabModel.ProfilingProcessStartingPoint,
-  ) =
-    taskType.prefersProfileable &&
-      isProcessAlive(process) &&
-      !process.isProfileable() &&
-      profilingProcessStartingPoint == TaskHomeTabModel.ProfilingProcessStartingPoint.NOW
+    supportsProfilingMode: Boolean,
+  ): Boolean {
+    if (!taskType.prefersProfileable || (isProcessAlive(process) && process.isProfileable())) {
+      return false
+    }
+    return when (profilingProcessStartingPoint) {
+      TaskHomeTabModel.ProfilingProcessStartingPoint.NOW -> isProcessAlive(process)
+      TaskHomeTabModel.ProfilingProcessStartingPoint.PROCESS_START -> !supportsProfilingMode
+      TaskHomeTabModel.ProfilingProcessStartingPoint.UNSPECIFIED -> false
+    }
+  }
 
   /**
    * Determines if starting a task from process start is enabled. This method is utilized to determine whether the PROCESS_START option is

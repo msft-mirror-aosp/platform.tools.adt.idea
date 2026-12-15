@@ -608,6 +608,17 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
     return myOpenStudioLeakCanaryDeclarationCount;
   }
 
+  private boolean mySupportsProfilingMode = true;
+
+  public void setSupportsProfilingMode(boolean supportsProfilingMode) {
+    mySupportsProfilingMode = supportsProfilingMode;
+  }
+
+  @Override
+  public boolean supportsProfilingMode() {
+    return mySupportsProfilingMode;
+  }
+
   @Override
   public void buildAndLaunchAction(boolean profileableMode, ProcessListModel.@NotNull ProfilerDeviceSelection device) { }
 

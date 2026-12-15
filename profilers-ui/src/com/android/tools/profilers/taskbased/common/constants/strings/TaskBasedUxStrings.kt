@@ -18,6 +18,7 @@ package com.android.tools.profilers.taskbased.common.constants.strings
 import com.android.tools.leakcanarylib.data.LeakingStatus
 import com.android.tools.profilers.taskbased.home.StartTaskSelectionError
 import com.android.tools.profilers.taskbased.home.StartTaskSelectionError.StartTaskSelectionErrorCode
+import com.android.tools.profilers.taskbased.home.TaskHomeTabModel.ProfilingProcessStartingPoint
 import com.android.tools.profilers.tasks.ProfilerTaskType
 
 object TaskBasedUxStrings {
@@ -245,6 +246,13 @@ object TaskBasedUxStrings {
     "The process currently selected is running in the 'debuggable' state. This will " +
       "result in inconsistent readings. For more accurate data, restart the process as" +
       " 'profileable'."
+  const val PROFILEABLE_PREFERRED_UNSUPPORTED_WARNING_TOOLTIP =
+    "The selected process is 'debuggable', which can skew measurements. For more " +
+      "accurate data, build and run a 'profileable' version of the app."
+  const val PROFILEABLE_PROCESS_START_UNSUPPORTED_WARNING_TOOLTIP =
+    "Starting from '${STARTUP_STARTING_POINT_DROPDOWN_OPTION_PRIMARY_TEXT}' launches " +
+      "your current run configuration without changing its build settings. For more " +
+      "accurate data, make sure it builds a 'profileable' app."
 
   // Rebuild instructions
   const val PROFILEABLE_REBUILD_INSTRUCTION_TOOLTIP =
@@ -255,6 +263,8 @@ object TaskBasedUxStrings {
     "You can restart the process as 'debuggable' by clicking " +
       "'${PROFILE_WITH_COMPLETE_DATA_ACTION_NAME}' in the main toolbar's more " +
       "actions menu (⋮). This will trigger a rebuild."
+  const val DEBUGGABLE_REBUILD_UNSUPPORTED_INSTRUCTION_TOOLTIP =
+    "Build and run your app as 'debuggable', or select another 'debuggable' process to run this task."
   const val DEBUGGABLE_PROCESS_SELECTION_INSTRUCTION_TOOLTIP = "You can select a 'debuggable' process to run this task."
 
   fun getTaskTitle(taskType: ProfilerTaskType) =
@@ -328,16 +338,48 @@ object TaskBasedUxStrings {
   }
 
   /**
+   * Returns the secondary text of the tooltip for the profileable-preferred warning.
+   *
+   * When starting from [ProfilingProcessStartingPoint.PROCESS_START] on a project system that does not support profiling modes, explains
+   * that the current run configuration will be launched without changing its build settings. Otherwise explains the overhead of profiling a
+   * debuggable process, appending toolbar restart instructions when [isPreferredProcessSelected] and [supportsProfilingMode] are both true,
+   * or advising the user to build and run a profileable version when [isPreferredProcessSelected] is true and [supportsProfilingMode] is
+   * false.
+   */
+  fun getProfileablePreferredWarningTooltipSubText(
+    isPreferredProcessSelected: Boolean,
+    supportsProfilingMode: Boolean,
+    profilingProcessStartingPoint: ProfilingProcessStartingPoint,
+  ): String {
+    if (profilingProcessStartingPoint == ProfilingProcessStartingPoint.PROCESS_START && !supportsProfilingMode) {
+      return PROFILEABLE_PROCESS_START_UNSUPPORTED_WARNING_TOOLTIP
+    }
+    return when {
+      !isPreferredProcessSelected -> PROFILEABLE_PREFERRED_WARNING_TOOLTIP
+      supportsProfilingMode -> "$PROFILEABLE_PREFERRED_WARNING_TOOLTIP\n\n$PROFILEABLE_REBUILD_INSTRUCTION_TOOLTIP"
+      else -> PROFILEABLE_PREFERRED_UNSUPPORTED_WARNING_TOOLTIP
+    }
+  }
+
+  /**
    * Returns the secondary text of the tooltip for [taskStartError], or null if there is none.
    *
-   * Only the current project's app can be restarted as 'debuggable' from Android Studio, so when the task requires a debuggable process,
-   * the instruction to do so is shown only if [isPreferredProcessSelected]. Other processes, e.g. system processes, get a hint to select a
-   * debuggable process instead.
+   * When the task requires a debuggable process and [isPreferredProcessSelected] is true, returns toolbar rebuild instructions if
+   * [supportsProfilingMode] is true, or guidance to build and run the app as debuggable otherwise. For other processes (e.g. system
+   * processes), returns a hint to select a debuggable process.
    */
-  fun getStartTaskErrorTooltipSubText(taskStartError: StartTaskSelectionError, isPreferredProcessSelected: Boolean): String? =
+  fun getStartTaskErrorTooltipSubText(
+    taskStartError: StartTaskSelectionError,
+    isPreferredProcessSelected: Boolean,
+    supportsProfilingMode: Boolean,
+  ): String? =
     when (taskStartError.startTaskSelectionErrorCode) {
       StartTaskSelectionErrorCode.TASK_REQUIRES_DEBUGGABLE_PROCESS ->
-        if (isPreferredProcessSelected) DEBUGGABLE_REBUILD_INSTRUCTION_TOOLTIP else DEBUGGABLE_PROCESS_SELECTION_INSTRUCTION_TOOLTIP
+        when {
+          !isPreferredProcessSelected -> DEBUGGABLE_PROCESS_SELECTION_INSTRUCTION_TOOLTIP
+          supportsProfilingMode -> DEBUGGABLE_REBUILD_INSTRUCTION_TOOLTIP
+          else -> DEBUGGABLE_REBUILD_UNSUPPORTED_INSTRUCTION_TOOLTIP
+        }
       StartTaskSelectionErrorCode.NO_STARTING_POINT_SELECTED -> STARTING_POINT_SELECTION_INSTRUCTION_TOOLTIP
       else -> taskStartError.actionableInfo
     }

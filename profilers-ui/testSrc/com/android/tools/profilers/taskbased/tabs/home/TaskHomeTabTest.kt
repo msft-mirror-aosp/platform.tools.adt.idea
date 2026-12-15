@@ -33,6 +33,7 @@ import com.android.testutils.ignore.IgnoreTestRule
 import com.android.tools.adtui.compose.StudioTestTheme
 import com.android.tools.adtui.compose.standaloneSingleWindowApplication
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule.Companion.createStudioComposeTestRule
+import com.android.tools.adtui.compose.utils.lingerMouseHover
 import com.android.tools.adtui.model.FakeTimer
 import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
 import com.android.tools.idea.transport.faketransport.FakeTransportService
@@ -557,5 +558,72 @@ class TaskHomeTabTest {
     // Subsequent calls while session is dead do not show the banner
     taskHomeTabModel.setUnfocusedLiveTaskInEditor(ProfilerTaskType.LEAKCANARY)
     composeTestRule.onNodeWithText(bannerText).assertDoesNotExist()
+  }
+
+  @Test
+  fun `profileable preferred warning omits toolbar instruction when profiling mode is unsupported`() {
+    ideProfilerServices.setSupportsProfilingMode(false)
+    composeTestRule.setContent { TaskHomeTab(taskHomeTabModel, myComponents) }
+    myProfilers.preferredProcessName = "com.foo.bar"
+
+    TaskModelTestUtils.addDeviceWithProcess(
+      TaskModelTestUtils.createDevice("FakeDevice", "123", 456, Common.Device.State.ONLINE, "12", 30),
+      TaskModelTestUtils.createProcess(20, "com.foo.bar", Common.Process.State.ALIVE, 456, Common.Process.ExposureLevel.DEBUGGABLE),
+      myTransportService,
+      myTimer,
+    )
+    taskHomeTabModel.processListModel.onDeviceSelection(ProcessListModel.ToolbarDeviceSelection("FakeDevice", 30, true, false, "123"))
+
+    verifyTaskExistsAndSelect(ProfilerTaskType.SYSTEM_TRACE)
+    verifyAndSelectNow()
+
+    composeTestRule.onNodeWithTag("EnterTaskButton").assertIsEnabled().assertTextContains(TaskBasedUxStrings.START_PROFILER_TASK_ANYWAY)
+
+    composeTestRule.onNodeWithText(TaskBasedUxStrings.PROFILEABLE_PREFERRED_WARNING_MAIN_TEXT).lingerMouseHover(composeTestRule)
+    composeTestRule.onNodeWithText(TaskBasedUxStrings.PROFILEABLE_PREFERRED_UNSUPPORTED_WARNING_TOOLTIP).assertIsDisplayed()
+    composeTestRule.onNodeWithText(TaskBasedUxStrings.PROFILEABLE_REBUILD_INSTRUCTION_TOOLTIP, substring = true).assertDoesNotExist()
+  }
+
+  @Test
+  fun `debuggable required error omits toolbar instruction when profiling mode is unsupported`() {
+    ideProfilerServices.setSupportsProfilingMode(false)
+    composeTestRule.setContent { TaskHomeTab(taskHomeTabModel, myComponents) }
+    myProfilers.preferredProcessName = "com.foo.bar"
+
+    TaskModelTestUtils.addDeviceWithProcess(
+      TaskModelTestUtils.createDevice("FakeDevice", "123", 456, Common.Device.State.ONLINE, "12", 30),
+      TaskModelTestUtils.createProcess(20, "com.foo.bar", Common.Process.State.ALIVE, 456, Common.Process.ExposureLevel.PROFILEABLE),
+      myTransportService,
+      myTimer,
+    )
+    taskHomeTabModel.processListModel.onDeviceSelection(ProcessListModel.ToolbarDeviceSelection("FakeDevice", 30, true, false, "123"))
+
+    verifyTaskExistsAndSelect(ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS)
+    verifyAndSelectNow()
+
+    composeTestRule.onNodeWithTag("EnterTaskButton").assertIsNotEnabled()
+
+    val errorText =
+      TaskBasedUxStrings.getStartTaskErrorMessage(StartTaskSelectionError.StartTaskSelectionErrorCode.TASK_REQUIRES_DEBUGGABLE_PROCESS)
+    composeTestRule.onNodeWithText(errorText).lingerMouseHover(composeTestRule)
+    composeTestRule.onNodeWithText(TaskBasedUxStrings.DEBUGGABLE_REBUILD_UNSUPPORTED_INSTRUCTION_TOOLTIP).assertIsDisplayed()
+    composeTestRule.onNodeWithText(TaskBasedUxStrings.DEBUGGABLE_REBUILD_INSTRUCTION_TOOLTIP, substring = true).assertDoesNotExist()
+  }
+
+  @Test
+  fun `process start shows profileable caveat when profiling mode is unsupported`() {
+    ideProfilerServices.setSupportsProfilingMode(false)
+    composeTestRule.setContent { TaskHomeTab(taskHomeTabModel, myComponents) }
+    myProfilers.preferredProcessName = "com.foo.bar"
+
+    taskHomeTabModel.processListModel.onDeviceSelection(ProcessListModel.ToolbarDeviceSelection("FakeDevice", 30, false, false, ""))
+
+    verifyTaskExistsAndSelect(ProfilerTaskType.SYSTEM_TRACE)
+    verifyAndSelectProcessStart(isSelectedProcessAlive = false)
+
+    composeTestRule.onNodeWithTag("EnterTaskButton").assertIsEnabled().assertTextContains(TaskBasedUxStrings.START_PROFILER_TASK)
+
+    composeTestRule.onNodeWithText(TaskBasedUxStrings.PROFILEABLE_PREFERRED_WARNING_MAIN_TEXT).lingerMouseHover(composeTestRule)
+    composeTestRule.onNodeWithText(TaskBasedUxStrings.PROFILEABLE_PROCESS_START_UNSUPPORTED_WARNING_TOOLTIP).assertIsDisplayed()
   }
 }

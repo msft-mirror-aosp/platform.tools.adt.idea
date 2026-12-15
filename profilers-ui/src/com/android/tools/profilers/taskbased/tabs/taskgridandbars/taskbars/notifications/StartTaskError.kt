@@ -24,15 +24,15 @@ import com.android.tools.profilers.taskbased.home.StartTaskSelectionError
 import icons.StudioIconsCompose
 
 /**
- * Shows why the selected task can't start. [isPreferredProcessSelected] tells whether the selected process is the current project's app,
- * which decides the hint in the tooltip, see [getStartTaskErrorTooltipSubText].
+ * Shows why the selected task can't start. [isPreferredProcessSelected] and [supportsProfilingMode] determine whether the tooltip includes
+ * toolbar rebuild instructions, see [getStartTaskErrorTooltipSubText].
  */
 @Composable
-fun StartTaskError(error: StartTaskSelectionError, isPreferredProcessSelected: Boolean) {
+fun StartTaskError(error: StartTaskSelectionError, isPreferredProcessSelected: Boolean, supportsProfilingMode: Boolean) {
   NotificationWithTooltip(
     notificationText = getStartTaskErrorNotificationText(error),
     tooltipMainText = getStartTaskErrorMessage(error.startTaskSelectionErrorCode),
-    tooltipSubText = getStartTaskErrorTooltipSubText(error, isPreferredProcessSelected),
+    tooltipSubText = getStartTaskErrorTooltipSubText(error, isPreferredProcessSelected, supportsProfilingMode),
     iconKey = StudioIconsCompose.Common.Error,
     iconDescription = START_TASK_SELECTION_ERROR_ICON_DESC,
   )

@@ -25,12 +25,16 @@ import com.android.tools.profilers.ProfilerClient
 import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.sessions.SessionsManager
 import com.android.tools.profilers.taskbased.home.StartTaskSelectionError.StartTaskSelectionErrorCode
+import com.android.tools.profilers.taskbased.home.TaskHomeTabModel.ProfilingProcessStartingPoint
 import com.android.tools.profilers.taskbased.home.TaskSelectionVerificationUtils.getStartTaskError
+import com.android.tools.profilers.taskbased.home.TaskSelectionVerificationUtils.isProfileablePreferredButNotPresent
 import com.android.tools.profilers.tasks.ProfilerTaskType
 import com.android.tools.profilers.tasks.taskhandlers.ProfilerTaskHandlerFactory
 import com.android.tools.profilers.tasks.taskhandlers.TaskModelTestUtils
 import com.android.tools.profilers.tasks.taskhandlers.TaskModelTestUtils.createProfilerDeviceSelection
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -213,6 +217,66 @@ class StartTaskSelectionVerificationTest {
         myProfilers,
       )
     assertEquals(StartTaskSelectionErrorCode.LEAKCANARY_NOT_SUPPORTED_FOR_PCC, error.startTaskSelectionErrorCode)
+  }
+
+  @Test
+  fun testIsProfileablePreferredButNotPresent() {
+    val aliveDebuggable = createProcessSelection(isValid = true, isAlive = true, exposureLevel = ExposureLevel.DEBUGGABLE)
+    val aliveProfileable = createProcessSelection(isValid = true, isAlive = true, exposureLevel = ExposureLevel.PROFILEABLE)
+    val deadPreferred = createProcessSelection(isValid = true, isAlive = false, name = "fake.name")
+    val defaultProcess = createProcessSelection(isValid = false)
+
+    // NOW: warns for alive debuggable processes regardless of profiling mode support.
+    assertTrue(
+      isProfileablePreferredButNotPresent(
+        ProfilerTaskType.SYSTEM_TRACE,
+        aliveDebuggable,
+        ProfilingProcessStartingPoint.NOW,
+        supportsProfilingMode = false,
+      )
+    )
+    assertFalse(
+      isProfileablePreferredButNotPresent(
+        ProfilerTaskType.HEAP_DUMP,
+        aliveDebuggable,
+        ProfilingProcessStartingPoint.NOW,
+        supportsProfilingMode = false,
+      )
+    )
+
+    // PROCESS_START: warns only when profiling modes are unsupported and process is not already alive as profileable.
+    assertFalse(
+      isProfileablePreferredButNotPresent(
+        ProfilerTaskType.SYSTEM_TRACE,
+        deadPreferred,
+        ProfilingProcessStartingPoint.PROCESS_START,
+        supportsProfilingMode = true,
+      )
+    )
+    assertTrue(
+      isProfileablePreferredButNotPresent(
+        ProfilerTaskType.SYSTEM_TRACE,
+        deadPreferred,
+        ProfilingProcessStartingPoint.PROCESS_START,
+        supportsProfilingMode = false,
+      )
+    )
+    assertTrue(
+      isProfileablePreferredButNotPresent(
+        ProfilerTaskType.SYSTEM_TRACE,
+        defaultProcess,
+        ProfilingProcessStartingPoint.PROCESS_START,
+        supportsProfilingMode = false,
+      )
+    )
+    assertFalse(
+      isProfileablePreferredButNotPresent(
+        ProfilerTaskType.SYSTEM_TRACE,
+        aliveProfileable,
+        ProfilingProcessStartingPoint.PROCESS_START,
+        supportsProfilingMode = false,
+      )
+    )
   }
 
   private fun createDeviceSelection(isValid: Boolean, isRunning: Boolean = false, featureLevel: Int = 0) =

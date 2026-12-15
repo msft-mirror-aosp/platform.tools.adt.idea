@@ -199,6 +199,9 @@ interface IdeProfilerServices {
   val legacyTraceProcessorService: TraceProcessorService
     get() = traceProcessorService
 
+  /** Returns true if the active project system supports building with a profiling mode (profileable or debuggable). */
+  fun supportsProfilingMode(): Boolean = false
+
   /** If profileableMode is true, performs the ProfileProfileableAction, otherwise performs the ProfileDebuggableAction. */
   fun buildAndLaunchAction(profileableMode: Boolean, device: ProcessListModel.ProfilerDeviceSelection)
 
