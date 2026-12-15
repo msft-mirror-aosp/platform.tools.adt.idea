@@ -38,11 +38,13 @@ import com.intellij.testFramework.RunsInEdt
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Point
+import java.awt.Rectangle
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.awt.event.KeyEvent
 import java.awt.event.KeyEvent.VK_CONTROL
 import java.awt.event.KeyEvent.VK_SHIFT
+import java.awt.image.BufferedImage
 import java.util.concurrent.TimeoutException
 import java.util.regex.Pattern
 import kotlin.math.absoluteValue
@@ -95,14 +97,57 @@ class ScreenSharingAgentTest {
       waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
         val image = fakeUi.render(deviceView)
         val rect = deviceView.projectionRectangle ?: return@waitForCondition false
-        val leftX = rect.x + rect.width / 4
-        val rightX = rect.x + rect.width * 3 / 4
-        val topY = rect.y + rect.height / 4
-        val bottomY = rect.y + rect.height * 3 / 4
-        Color(image.getRGB(leftX, topY)).isCloseTo(Color.RED) &&
-          Color(image.getRGB(rightX, topY)).isCloseTo(Color.GREEN) &&
-          Color(image.getRGB(leftX, bottomY)).isCloseTo(Color.BLUE) &&
-          Color(image.getRGB(rightX, bottomY)).isCloseTo(Color.YELLOW)
+        hasColorQuadrants(image, rect)
+      }
+    }
+  }
+
+  @Test
+  fun stopAndRestartVideoStream() {
+    waitForFirstFrame()
+    val deviceClient = deviceView.deviceClient
+    val maxVideoSize = deviceView.size
+
+    var streamStopped = false
+    try {
+      deviceClient.stopVideoStream(agentRule.project, PRIMARY_DISPLAY_ID)
+      streamStopped = true
+
+      runEventLogger(colorQuadrants = true) {
+        waitUntilAppRespondsToTouch()
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        fakeUi.render()
+        val frameNumberWhileStopped = deviceView.frameNumber
+
+        // Trigger multiple display redraws while the video stream is stopped and verify no new frames arrive.
+        for (i in 0 until 5) {
+          val p = Point(60 + i * 10, 160 + i * 10)
+          fakeUi.mouse.click(p.x, p.y)
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          waitForLogs(p.clickLogs(), INPUT_TIMEOUT)
+          fakeUi.render()
+        }
+        assertThat(deviceView.frameNumber).isEqualTo(frameNumberWhileStopped)
+
+        // Restart the video stream and verify frames resume cleanly with the color quadrants rendered.
+        deviceClient.startVideoStream(agentRule.project, PRIMARY_DISPLAY_ID, maxVideoSize)
+        streamStopped = false
+        waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+          val image = fakeUi.render(deviceView)
+          val rect = deviceView.projectionRectangle ?: return@waitForCondition false
+          deviceView.frameNumber != frameNumberWhileStopped && hasColorQuadrants(image, rect)
+        }
+      }
+    } finally {
+      if (streamStopped && deviceView.isConnected) {
+        runCatching {
+          val frameBeforeRestart = deviceView.frameNumber
+          deviceClient.startVideoStream(agentRule.project, PRIMARY_DISPLAY_ID, maxVideoSize)
+          waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+            fakeUi.render()
+            !deviceView.isConnected || deviceView.frameNumber != frameBeforeRestart
+          }
+        }
       }
     }
   }
@@ -1115,6 +1160,24 @@ class ScreenSharingAgentTest {
 
     private fun waitFrames(numFrames: Int) {
       agentRule.waitFrames(numFrames)
+    }
+
+    private fun hasColorQuadrants(
+      image: BufferedImage,
+      rect: Rectangle,
+      topLeft: Color = Color.RED,
+      topRight: Color = Color.GREEN,
+      bottomLeft: Color = Color.BLUE,
+      bottomRight: Color = Color.YELLOW,
+    ): Boolean {
+      val leftX = rect.x + rect.width / 4
+      val rightX = rect.x + rect.width * 3 / 4
+      val topY = rect.y + rect.height / 4
+      val bottomY = rect.y + rect.height * 3 / 4
+      return Color(image.getRGB(leftX, topY)).isCloseTo(topLeft) &&
+        Color(image.getRGB(rightX, topY)).isCloseTo(topRight) &&
+        Color(image.getRGB(leftX, bottomY)).isCloseTo(bottomLeft) &&
+        Color(image.getRGB(rightX, bottomY)).isCloseTo(bottomRight)
     }
 
     private fun Color.isCloseTo(expected: Color, tolerance: Int = 50): Boolean =
