@@ -15,6 +15,7 @@
  */
 package com.android.tools.adtui.swing.popup
 
+import java.awt.Dimension
 import javax.swing.JComponent
 
 /** Fake custom component popup for tests to verify content. */
@@ -23,8 +24,42 @@ class FakeComponentPopup(
   val preferableFocusComponent: JComponent?,
   focusable: Boolean,
   requestFocus: Boolean,
+  minSize: Dimension? = null,
 ) : FakeJBPopup<Unit>(emptyList(), isRequestFocus = requestFocus) {
+  private var currentSize: Dimension? = null
+
+  init {
+    minimumSize = minSize
+  }
+
+  override fun onShow() {
+    if (currentSize == null) {
+      currentSize = computePreferredSize()
+    }
+  }
+
   override fun getContent() = contentPanel
 
   override fun getComponent(): JComponent = contentPanel
+
+  override fun getSize(): Dimension = currentSize?.let(::Dimension) ?: computePreferredSize()
+
+  override fun setSize(size: Dimension) {
+    currentSize = Dimension(size)
+  }
+
+  override fun pack(width: Boolean, height: Boolean) {
+    if (!isVisible || (!width && !height)) return
+    val pref = computePreferredSize()
+    val next = size
+    if (width) next.width = pref.width
+    if (height) next.height = pref.height
+    currentSize = next
+  }
+
+  private fun computePreferredSize(): Dimension {
+    val pref = contentPanel.preferredSize
+    val min = minimumSize
+    return Dimension(maxOf(pref.width, min?.width ?: 0), maxOf(pref.height, min?.height ?: 0))
+  }
 }

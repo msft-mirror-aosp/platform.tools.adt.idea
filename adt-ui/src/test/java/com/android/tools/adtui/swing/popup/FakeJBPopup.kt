@@ -92,58 +92,49 @@ open class FakeJBPopup<T>(
   }
 
   override fun showUnderneathOf(componentUnder: Component) {
-    showStyle = ShowStyle.SHOW_UNDERNEATH_OF
-    showArgs = listOf(componentUnder)
-    isVisible = true
+    markShown(ShowStyle.SHOW_UNDERNEATH_OF, listOf(componentUnder))
   }
 
   override fun show(point: RelativePoint) {
-    showStyle = ShowStyle.SHOW
-    showArgs = listOf(point)
-    isVisible = true
+    markShown(ShowStyle.SHOW, listOf(point))
   }
 
   override fun show(owner: Component) {
-    showStyle = ShowStyle.SHOW
-    showArgs = listOf(owner)
-    isVisible = true
+    markShown(ShowStyle.SHOW, listOf(owner))
   }
 
   override fun showInScreenCoordinates(owner: Component, point: Point) {
-    showStyle = ShowStyle.SHOW_IN_SCREEN_COORDINATES
-    showArgs = listOf(owner, point)
-    isVisible = true
+    markShown(ShowStyle.SHOW_IN_SCREEN_COORDINATES, listOf(owner, point))
   }
 
   override fun showInBestPositionFor(dataContext: DataContext) {
-    showStyle = ShowStyle.SHOW_IN_BEST_POSITION_FOR
-    showArgs = listOf(dataContext)
-    isVisible = true
+    markShown(ShowStyle.SHOW_IN_BEST_POSITION_FOR, listOf(dataContext))
   }
 
   override fun showInBestPositionFor(editor: Editor) {
-    showStyle = ShowStyle.SHOW_IN_BEST_POSITION_FOR
-    showArgs = listOf(editor)
-    isVisible = true
+    markShown(ShowStyle.SHOW_IN_BEST_POSITION_FOR, listOf(editor))
   }
 
   override fun showInCenterOf(component: Component) {
-    showStyle = ShowStyle.SHOW_IN_CENTER_OF
-    showArgs = listOf(component)
-    isVisible = true
+    markShown(ShowStyle.SHOW_IN_CENTER_OF, listOf(component))
   }
 
   override fun showInFocusCenter() {
-    showStyle = ShowStyle.SHOW_IN_FOCUS_CENTER
-    showArgs = listOf()
-    isVisible = true
+    markShown(ShowStyle.SHOW_IN_FOCUS_CENTER, listOf())
   }
 
   override fun showCenteredInCurrentWindow(project: Project) {
-    showStyle = ShowStyle.SHOW_CENTERED_IN_CURRENT_WINDOW
-    showArgs = listOf(project)
-    isVisible = true
+    markShown(ShowStyle.SHOW_CENTERED_IN_CURRENT_WINDOW, listOf(project))
   }
+
+  private fun markShown(style: ShowStyle, args: List<Any>) {
+    showStyle = style
+    showArgs = args
+    isVisible = true
+    onShow()
+  }
+
+  protected open fun onShow() {}
 
   override fun setMinimumSize(size: Dimension?) {
     minSize = size

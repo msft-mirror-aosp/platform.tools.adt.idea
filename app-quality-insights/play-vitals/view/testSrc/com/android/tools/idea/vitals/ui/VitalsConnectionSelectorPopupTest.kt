@@ -18,12 +18,12 @@ package com.android.tools.idea.vitals.ui
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.adtui.swing.popup.JBPopupRule
 import com.android.tools.idea.insights.Selection
+import com.android.tools.idea.insights.ui.ConnectionSelectorPopup.NoAvailableAppsBanner
 import com.android.tools.idea.insights.ui.ResizedSimpleColoredComponent
 import com.android.tools.idea.vitals.TEST_CONNECTION_1
 import com.android.tools.idea.vitals.TEST_CONNECTION_2
 import com.android.tools.idea.vitals.TEST_CONNECTION_3
 import com.android.tools.idea.vitals.datamodel.VitalsConnection
-import com.android.tools.idea.vitals.ui.VitalsConnectionSelectorPopup.NoAvailableAppsBanner
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.testFramework.ApplicationRule
