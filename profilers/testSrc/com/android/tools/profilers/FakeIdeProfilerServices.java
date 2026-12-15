@@ -178,7 +178,7 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
   }
 
   private boolean myProfilerHomeTabV2Enabled = true;
-  private boolean myDeobfuscationForCallstackSampleEnabled = false;
+  private boolean myDeobfuscationForCallstackSampleEnabled = true;
   private boolean myDeobfuscationForNativeAllocationsEnabled = true;
   private boolean myDeobfuscationForHeapDumpsEnabled = true;
 
