@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.streaming.device
 
+import com.android.SdkConstants.PRIMARY_DISPLAY_ID
 import com.android.testutils.waitForCondition
 import com.android.tools.adtui.actions.executeAction
 import com.android.tools.adtui.swing.FakeMouse
@@ -500,6 +501,106 @@ class ScreenSharingAgentTest {
         }
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         waitForLog(path.last().releaseLog(), INPUT_TIMEOUT)
+      }
+    }
+  }
+
+  @Test
+  fun touchEvents_cancel() {
+    // Wait for at least one frame to be sure that the device's display rectangle is set.
+    waitForFirstFrame()
+    assertThat(deviceView.projectionRectangle).isNotNull()
+
+    val p1 = Point(80, 180)
+    val p2 = Point(120, 220)
+    val deviceP1 = deviceView.toDeviceDisplayCoordinates(p1)!!
+    val deviceController = deviceView.deviceController!!
+
+    runEventLogger {
+      waitUntilAppRespondsToTouch()
+
+      var pointerDown = false
+      try {
+        // Case 1: Explicit ACTION_CANCEL terminates an active gesture.
+        pointerDown = true
+        deviceController.sendControlMessage(
+          MotionEventMessage(
+            listOf(MotionEventMessage.Pointer(deviceP1.x, deviceP1.y, 0)),
+            MotionEventMessage.ACTION_DOWN,
+            0,
+            0,
+            PRIMARY_DISPLAY_ID,
+            false,
+          )
+        )
+        waitForLog(p1.pressLog(), INPUT_TIMEOUT)
+
+        deviceController.sendControlMessage(
+          MotionEventMessage(
+            listOf(MotionEventMessage.Pointer(deviceP1.x, deviceP1.y, 0)),
+            MotionEventMessage.ACTION_CANCEL,
+            0,
+            0,
+            PRIMARY_DISPLAY_ID,
+            false,
+          )
+        )
+        waitForLog(".*: TOUCH EVENT: ACTION_CANCEL ${p1.coordinates} p=0\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA", INPUT_TIMEOUT)
+        pointerDown = false
+
+        // Subsequent normal click succeeds after cancellation.
+        fakeUi.mouse.click(p2.x, p2.y)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs(p2.clickLogs(), INPUT_TIMEOUT)
+
+        // Case 2: An invalid mid-gesture injection causes the agent to call InjectCancelMotionEvent
+        // so subsequent gestures are not rejected by Android's InputDispatcher.
+        pointerDown = true
+        deviceController.sendControlMessage(
+          MotionEventMessage(
+            listOf(MotionEventMessage.Pointer(deviceP1.x, deviceP1.y, 0)),
+            MotionEventMessage.ACTION_DOWN,
+            0,
+            0,
+            PRIMARY_DISPLAY_ID,
+            false,
+          )
+        )
+        waitForLog(p1.pressLog(), INPUT_TIMEOUT)
+
+        // Injecting a second ACTION_DOWN for the same pointer without ACTION_UP is rejected by InputDispatcher.
+        deviceController.sendControlMessage(
+          MotionEventMessage(
+            listOf(MotionEventMessage.Pointer(deviceP1.x, deviceP1.y, 0)),
+            MotionEventMessage.ACTION_DOWN,
+            0,
+            0,
+            PRIMARY_DISPLAY_ID,
+            false,
+          )
+        )
+        waitForLog(".*: TOUCH EVENT: ACTION_CANCEL \\(0\\.0,0\\.0\\) p=0\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA", INPUT_TIMEOUT)
+        pointerDown = false
+
+        // Subsequent normal click still succeeds after agent-initiated cancellation.
+        fakeUi.mouse.click(p2.x, p2.y)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs(p2.clickLogs(), INPUT_TIMEOUT)
+      } finally {
+        if (pointerDown) {
+          runCatching {
+            deviceController.sendControlMessage(
+              MotionEventMessage(
+                listOf(MotionEventMessage.Pointer(deviceP1.x, deviceP1.y, 0)),
+                MotionEventMessage.ACTION_CANCEL,
+                0,
+                0,
+                PRIMARY_DISPLAY_ID,
+                false,
+              )
+            )
+          }
+        }
       }
     }
   }
