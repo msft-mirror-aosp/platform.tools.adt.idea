@@ -17,7 +17,6 @@ package com.android.tools.idea.naveditor.property.ui
 
 import com.android.tools.adtui.common.AdtSecondaryPanel
 import com.android.tools.idea.common.model.NlComponent
-import com.intellij.ui.ColoredListCellRenderer
 import com.intellij.ui.components.JBList
 import java.awt.BorderLayout
 import java.awt.event.FocusAdapter
@@ -25,12 +24,15 @@ import java.awt.event.FocusEvent
 import javax.swing.DefaultListSelectionModel
 import javax.swing.ListModel
 import javax.swing.ListSelectionModel
+import javax.swing.event.ListDataEvent
+import javax.swing.event.ListDataListener
 
 /**
  * UI to display a list of NlComponents in the property inspector. Parameters: [model]: the list of NlComponents to display [cellRenderer]:
- * the renderer to apply to each list item
+ * the renderer to apply to each list item. The renderer is updated whenever [model] changes, so it never has to read PSI while painting.
+ * Each update reads the XML attributes of every item, so change [model] in bulk rather than one item at a time.
  */
-class ComponentList(model: ListModel<NlComponent>, cellRenderer: ColoredListCellRenderer<NlComponent>) : AdtSecondaryPanel(BorderLayout()) {
+class ComponentList(model: ListModel<NlComponent>, cellRenderer: NavListCellRenderer) : AdtSecondaryPanel(BorderLayout()) {
   val list = JBList(model)
 
   init {
@@ -50,6 +52,16 @@ class ComponentList(model: ListModel<NlComponent>, cellRenderer: ColoredListCell
     list.selectionMode = ListSelectionModel.MULTIPLE_INTERVAL_SELECTION
     list.fixedCellWidth = 1
     list.cellRenderer = cellRenderer
+    cellRenderer.updateCellTexts(model)
+    model.addListDataListener(
+      object : ListDataListener {
+        override fun intervalAdded(event: ListDataEvent) = cellRenderer.updateCellTexts(model)
+
+        override fun intervalRemoved(event: ListDataEvent) = cellRenderer.updateCellTexts(model)
+
+        override fun contentsChanged(event: ListDataEvent) = cellRenderer.updateCellTexts(model)
+      }
+    )
 
     list.addFocusListener(
       object : FocusAdapter() {

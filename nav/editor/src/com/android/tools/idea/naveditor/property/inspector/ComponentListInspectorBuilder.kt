@@ -19,6 +19,7 @@ import com.android.tools.adtui.model.stdui.ValueChangedListener
 import com.android.tools.idea.common.editor.SPLIT_TEXT_EDITOR_KEY
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.naveditor.property.ui.ComponentList
+import com.android.tools.idea.naveditor.property.ui.NavListCellRenderer
 import com.android.tools.idea.uibuilder.property.NlPropertyItem
 import com.android.tools.property.panel.api.InspectorBuilder
 import com.android.tools.property.panel.api.InspectorLineModel
@@ -32,7 +33,6 @@ import com.intellij.openapi.application.invokeLater
 import com.intellij.openapi.editor.event.CaretEvent
 import com.intellij.openapi.editor.event.CaretListener
 import com.intellij.openapi.fileEditor.TextEditor
-import com.intellij.ui.ColoredListCellRenderer
 import com.intellij.ui.components.JBList
 import java.awt.event.HierarchyEvent
 import java.awt.event.HierarchyListener
@@ -45,9 +45,10 @@ import javax.swing.DefaultListModel
 /**
  * Adds a ComponentList component to an [InspectorPanel] to display groups of subtags in a list format within an expandable title. Assumes
  * that the currently selected component is a destination. Parameters: [tagName]: the tag name of the child elements to be displayed
- * [title]: the caption for the expandable title [cellRenderer]: the cell renderer to be used for the list items
+ * [title]: the caption for the expandable title [createCellRenderer]: creates the cell renderer for the list items. Each list gets its own
+ * renderer, since a renderer holds the text of the items in its list.
  */
-abstract class ComponentListInspectorBuilder(val tagName: String, private val cellRenderer: ColoredListCellRenderer<NlComponent>) :
+abstract class ComponentListInspectorBuilder(val tagName: String, private val createCellRenderer: () -> NavListCellRenderer) :
   InspectorBuilder<NlPropertyItem> {
   abstract fun title(component: NlComponent): String
 
@@ -64,6 +65,7 @@ abstract class ComponentListInspectorBuilder(val tagName: String, private val ce
     val model = DefaultListModel<NlComponent>()
     refresh(component, model)
 
+    val cellRenderer = createCellRenderer()
     val componentList = ComponentList(model, cellRenderer)
     val list = componentList.list
 
@@ -79,8 +81,7 @@ abstract class ComponentListInspectorBuilder(val tagName: String, private val ce
       object : MouseAdapter() {
         override fun mouseClicked(e: MouseEvent) {
           if (e.clickCount == 2 && list.selectedValuesList.size == 1) {
-            onEdit(list.selectedValue)
-            titleModel.refresh(childElementChanges = false)
+            editSelectedValue(list, cellRenderer, titleModel)
           }
         }
       }
@@ -96,8 +97,7 @@ abstract class ComponentListInspectorBuilder(val tagName: String, private val ce
           }
 
           if (list.selectedValuesList.size == 1) {
-            onEdit(list.selectedValue)
-            titleModel.refresh(childElementChanges = false)
+            editSelectedValue(list, cellRenderer, titleModel)
           }
         }
       }
@@ -171,11 +171,18 @@ abstract class ComponentListInspectorBuilder(val tagName: String, private val ce
 
   protected abstract fun isApplicable(component: NlComponent): Boolean
 
+  // Editing changes the XML attributes of the item without changing the list model, so update the cell texts here.
+  private fun editSelectedValue(list: JBList<NlComponent>, cellRenderer: NavListCellRenderer, titleModel: InspectorLineModel) {
+    onEdit(list.selectedValue)
+    cellRenderer.updateCellTexts(list.model)
+    list.repaint()
+    titleModel.refresh(childElementChanges = false)
+  }
+
   private fun refresh(component: NlComponent, model: DefaultListModel<NlComponent>) {
     model.clear()
-    for (item in component.children.filter { it.tagName == tagName }) {
-      model.addElement(item)
-    }
+    // Add all items at once: ComponentList recomputes the text of every item on each model event.
+    model.addAll(component.children.filter { it.tagName == tagName })
   }
 
   private class AddAction(

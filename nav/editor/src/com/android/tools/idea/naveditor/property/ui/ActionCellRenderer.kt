@@ -17,17 +17,8 @@ package com.android.tools.idea.naveditor.property.ui
 
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.naveditor.model.actionDestinationId
-import com.intellij.ui.SimpleTextAttributes
 import icons.StudioIcons.NavEditor.Properties.ACTION
-import javax.swing.JList
 
 class ActionCellRenderer : NavListCellRenderer(ACTION) {
-  override fun customizeCellRenderer(list: JList<out NlComponent>, value: NlComponent?, index: Int, selected: Boolean, hasFocus: Boolean) {
-    super.customizeCellRenderer(list, value, index, selected, hasFocus)
-
-    val destination = value?.actionDestinationId ?: ""
-    append(destination)
-    val id = value?.id?.let { " (${it})" } ?: ""
-    append(id, SimpleTextAttributes.GRAYED_ATTRIBUTES)
-  }
+  override fun describe(component: NlComponent) = NavListCellText(component.actionDestinationId ?: "", component.id?.let { " ($it)" } ?: "")
 }

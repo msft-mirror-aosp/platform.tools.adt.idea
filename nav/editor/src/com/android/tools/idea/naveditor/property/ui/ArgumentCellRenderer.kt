@@ -21,17 +21,13 @@ import com.android.tools.idea.naveditor.model.defaultValue
 import com.android.tools.idea.naveditor.model.nullable
 import com.android.tools.idea.naveditor.model.typeAttr
 import icons.StudioIcons.NavEditor.Properties.ARGUMENT
-import javax.swing.JList
 
 class ArgumentCellRenderer : NavListCellRenderer(ARGUMENT) {
-  override fun customizeCellRenderer(list: JList<out NlComponent>, value: NlComponent?, index: Int, selected: Boolean, hasFocus: Boolean) {
-    super.customizeCellRenderer(list, value, index, selected, hasFocus)
-
-    val name = value?.argumentName ?: "<missing name>"
-    val type = value?.typeAttr ?: "<inferred type>"
-    val nullable = value?.nullable ?: false
-    val default = value?.defaultValue?.let { "(${it})" }
-    val title = "${name}: ${type}${if (nullable) "?" else ""} ${default ?: ""}"
-    append(title)
+  override fun describe(component: NlComponent): NavListCellText {
+    val name = component.argumentName ?: "<missing name>"
+    val type = component.typeAttr ?: "<inferred type>"
+    val nullable = component.nullable ?: false
+    val default = component.defaultValue?.let { "(${it})" }
+    return NavListCellText("${name}: ${type}${if (nullable) "?" else ""} ${default ?: ""}")
   }
 }

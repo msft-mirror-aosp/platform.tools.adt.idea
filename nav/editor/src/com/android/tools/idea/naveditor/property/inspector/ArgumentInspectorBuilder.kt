@@ -26,7 +26,7 @@ import com.google.wireless.android.sdk.stats.NavEditorEvent.NavEditorEventType.C
 import com.google.wireless.android.sdk.stats.NavEditorEvent.NavEditorEventType.EDIT_ARGUMENT
 import org.jetbrains.android.dom.navigation.NavigationSchema.TAG_ARGUMENT
 
-class ArgumentInspectorBuilder : ComponentListInspectorBuilder(TAG_ARGUMENT, ArgumentCellRenderer()) {
+class ArgumentInspectorBuilder : ComponentListInspectorBuilder(TAG_ARGUMENT, ::ArgumentCellRenderer) {
   override fun title(component: NlComponent): String = "Arguments"
 
   override fun addActionText(component: NlComponent) = "Add argument"
