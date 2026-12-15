@@ -22,7 +22,6 @@ package com.android.tools.res
  * at the same time, but not all combinations make sense are some overlays override the same resources as others.
  */
 enum class FrameworkOverlay(val overlayName: String) {
-  AVOID_APPS_IN_CUTOUT("AvoidAppsInCutoutOverlay"),
   CUTOUT_CORNER("DisplayCutoutEmulationCornerOverlay"),
   CUTOUT_DOUBLE("DisplayCutoutEmulationDoubleOverlay"),
   CUTOUT_HOLE("DisplayCutoutEmulationHoleOverlay"),

@@ -264,4 +264,137 @@ class PreviewElementUtilTest {
 
     assertThat(mockPreview.isEdgeNavigationImplemented()).isFalse()
   }
+
+  @Test
+  fun testIsEdgeNavigationImplemented_inReferencedFile_isTrue() = runBlocking {
+    projectRule.fixture.addFileToProject(
+      "src/AppNavHost.kt",
+      """
+      package test
+      import androidx.navigationevent.NavigationEvent
+
+      fun AppNavHost(edge: Int) {
+          when (edge) {
+            NavigationEvent.EDGE_RIGHT -> Unit
+            NavigationEvent.EDGE_LEFT -> Unit
+          }
+      }
+      """
+        .trimIndent(),
+    )
+
+    val previewFile =
+      projectRule.fixture.addFileToProject(
+        "src/PreviewFile.kt",
+        """
+        package other
+
+        fun MyPreview() {
+            test.AppNavHost(edge = 0)
+        }
+        """
+          .trimIndent(),
+      )
+
+    val mockPreview = mock<ComposePreviewElementInstance<PsiElement>>()
+    whenever(mockPreview.previewBody).thenReturn(previewFile)
+
+    assertThat(mockPreview.isEdgeNavigationImplemented()).isTrue()
+  }
+
+  @Test
+  fun testIsEdgeNavigationImplemented_inUnreferencedOtherFile_isFalse() = runBlocking {
+    projectRule.fixture.addFileToProject(
+      "src/UnrelatedNavHost.kt",
+      """
+      package edgepkg
+      import androidx.navigationevent.NavigationEvent
+
+      fun UnrelatedNavHost() {
+          NavigationEvent.EDGE_LEFT
+      }
+      """
+        .trimIndent(),
+    )
+
+    projectRule.fixture.addFileToProject(
+      "src/HelperFile.kt",
+      """
+      package test
+
+      fun HelperWithoutEdges() {}
+      """
+        .trimIndent(),
+    )
+
+    val previewFile =
+      projectRule.fixture.addFileToProject(
+        "src/PreviewWithoutEdges.kt",
+        """
+        package test
+        import edgepkg.UnrelatedNavHost
+
+        fun MyPreview() {
+            HelperWithoutEdges()
+        }
+        """
+          .trimIndent(),
+      )
+
+    val mockPreview = mock<ComposePreviewElementInstance<PsiElement>>()
+    whenever(mockPreview.previewBody).thenReturn(previewFile)
+
+    assertThat(mockPreview.isEdgeNavigationImplemented()).isFalse()
+  }
+
+  @Test
+  fun testIsEdgeNavigationImplemented_inTransitivelyReferencedFile_isFalse() = runBlocking {
+    projectRule.fixture.addFileToProject(
+      "src/NavHostWithEdges.kt",
+      """
+      package test
+      import androidx.navigationevent.NavigationEvent
+
+      fun NavHostWithEdges(edge: Int) {
+          when (edge) {
+            NavigationEvent.EDGE_RIGHT -> Unit
+            NavigationEvent.EDGE_LEFT -> Unit
+          }
+      }
+      """
+        .trimIndent(),
+    )
+
+    // The middle file has no edge constants and only forwards to the file that has them.
+    projectRule.fixture.addFileToProject(
+      "src/MiddleScreen.kt",
+      """
+      package test
+
+      fun MiddleScreen() {
+          NavHostWithEdges(edge = 0)
+      }
+      """
+        .trimIndent(),
+    )
+
+    val previewFile =
+      projectRule.fixture.addFileToProject(
+        "src/PreviewMiddleScreen.kt",
+        """
+        package other
+
+        fun MyPreview() {
+            test.MiddleScreen()
+        }
+        """
+          .trimIndent(),
+      )
+
+    val mockPreview = mock<ComposePreviewElementInstance<PsiElement>>()
+    whenever(mockPreview.previewBody).thenReturn(previewFile)
+
+    // Only directly referenced files are checked, so edges two hops away are ignored.
+    assertThat(mockPreview.isEdgeNavigationImplemented()).isFalse()
+  }
 }

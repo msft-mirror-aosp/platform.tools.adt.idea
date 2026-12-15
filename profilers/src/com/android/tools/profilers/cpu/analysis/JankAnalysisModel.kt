@@ -19,11 +19,12 @@ import com.android.tools.adtui.model.Range
 import com.android.tools.profilers.cpu.systemtrace.AndroidFrameTimelineEvent
 import com.android.tools.profilers.cpu.systemtrace.RenderSequence
 import com.android.tools.profilers.cpu.systemtrace.SystemTraceCpuCapture
+import java.util.concurrent.Executor
 
 data class JankAnalysisModel(
   val event: AndroidFrameTimelineEvent,
   val capture: SystemTraceCpuCapture,
-  private val runModelUpdate: (Runnable) -> Unit,
+  private val backgroundExecutor: Executor,
 ) : CpuAnalyzable<JankAnalysisModel> {
 
   override fun getAnalysisModel() =
@@ -31,7 +32,7 @@ data class JankAnalysisModel(
       val eventRange = Range(event.expectedStartUs.toDouble(), event.actualEndUs.toDouble())
       val nodes = capture.captureNodes.filter { eventRange.intersectsWith(it.startGlobal.toDouble(), it.endGlobal.toDouble()) }
       fun chart(type: CpuAnalysisTabModel.Type) =
-        CpuAnalysisChartModel<JankAnalysisModel>(type, eventRange, capture, { nodes }, runModelUpdate).also { it.dataSeries.add(this) }
+        CpuAnalysisChartModel<JankAnalysisModel>(type, eventRange, capture, { nodes }, backgroundExecutor).also { it.dataSeries.add(this) }
 
       model.addTabModel(Summary(event, capture).also { it.dataSeries.add(this) })
       model.addTabModel(chart(CpuAnalysisTabModel.Type.TOP_DOWN))

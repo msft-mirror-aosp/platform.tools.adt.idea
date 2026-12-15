@@ -69,6 +69,14 @@ iml_module(
             "shard_count": 1,
             "test_filter": "com.android.tools.idea.rendering.gradle.PerfgateComposeUiCheckGradleTest",
         },
+        "perfgateComposeInteractiveGradle": {
+            "tags": [
+                "noci:studio-linux",
+                "ci:perfgate-linux",
+            ],
+            "shard_count": 1,
+            "test_filter": "com.android.tools.idea.rendering.gradle.PerfgateComposeInteractiveGradleTest",
+        },
         "perfgateUiCheck": {
             "tags": [
                 "noci:studio-linux",
@@ -126,7 +134,8 @@ iml_module(
         "//tools/adt/idea/project-system-gradle-models:intellij.android.projectSystem.gradle.models",
         "//tools/adt/idea/preview-elements:intellij.android.preview-elements",
         "//tools/adt/idea/preview-fast-compile:intellij.android.preview-fast-compile",
-        "//tools/base/visual-lint:studio.android.sdktools.visual-lint",
+        "//tools/base/uicheck/common:studio.android.sdktools.uicheck.common",
+        "//tools/base/uicheck/studio-validators:studio.android.sdktools.uicheck.studio-validators",
         "//tools/adt/idea/compose-designer:intellij.android.compose-designer.testFramework",
         "//tools/adt/idea/.idea/libraries:truth",
         "//tools/adt/idea/designer:intellij.android.designer.testFramework",

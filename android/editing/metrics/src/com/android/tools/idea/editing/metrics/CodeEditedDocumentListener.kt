@@ -17,20 +17,20 @@ package com.android.tools.idea.editing.metrics
 
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.editor.Document
-import com.intellij.openapi.editor.event.BulkAwareDocumentListener
 import com.intellij.openapi.editor.event.DocumentEvent
+import com.intellij.openapi.editor.event.DocumentListener
 import com.intellij.openapi.editor.event.EditorFactoryEvent
 import com.intellij.openapi.editor.event.EditorFactoryListener
 import com.intellij.openapi.util.Key
 
 /**
- * [BulkAwareDocumentListener] that tracks changes to documents for code edited metrics. Since documents can be opened in multiple editors,
- * it ensures that it's only registered once for each document so that edits aren't double-counted.
+ * [DocumentListener] that tracks changes to documents for code edited metrics. Since documents can be opened in multiple editors, it
+ * ensures that it's only registered once for each document so that edits aren't double-counted.
  */
-private class CodeEditedDocumentListener private constructor() : BulkAwareDocumentListener {
+private class CodeEditedDocumentListener private constructor() : DocumentListener {
   private var editorCount: Int = 0
 
-  override fun documentChangedNonBulk(event: DocumentEvent) {
+  override fun documentChanged(event: DocumentEvent) {
     CodeEditedMetricsService.getInstance().recordCodeEdited(event)
   }
 

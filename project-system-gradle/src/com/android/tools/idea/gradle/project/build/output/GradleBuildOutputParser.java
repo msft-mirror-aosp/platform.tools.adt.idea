@@ -39,7 +39,6 @@ import com.intellij.build.output.BuildOutputInstantReader;
 import com.intellij.build.output.BuildOutputParser;
 import java.io.File;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -95,7 +94,7 @@ public class GradleBuildOutputParser implements BuildOutputParser {
     try {
       Message msg = myGson.fromJson(jsonString, Message.class);
 
-      Set<String> futureOutput = futureOutputMap.computeIfAbsent(buildId, k -> new HashSet<>());
+      Set<String> futureOutput = futureOutputMap.computeIfAbsent(buildId, k -> ConcurrentHashMap.newKeySet());
       futureOutput.addAll(Arrays.asList(msg.getRawMessage().split("\\n")));
       String message = msg.getText().lines().findFirst().orElse(msg.getText());
       String detailedMessage = (msg.getRawMessage().isEmpty() ? msg.getText() : msg.getRawMessage()).trim();

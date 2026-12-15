@@ -16,13 +16,14 @@
 package com.android.tools.idea.streaming.emulator.actions
 
 import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.Feature
 import com.android.tools.idea.streaming.emulator.dialogs.AbstractExtendedControlsDialog.Companion.showDialog
 import com.android.tools.idea.streaming.emulator.dialogs.LocationDialog
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 
 /** Opens the location controls dialog. */
-internal class EmulatorLocationAction : AbstractEmulatorAction() {
+internal class EmulatorLocationAction : AbstractEmulatorAction(configFilter = { Feature.GPS in it.features }) {
 
   override fun update(event: AnActionEvent) {
     if (!StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) {

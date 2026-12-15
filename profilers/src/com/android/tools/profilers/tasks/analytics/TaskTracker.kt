@@ -40,9 +40,9 @@ import com.android.tools.profilers.tasks.taskhandlers.ProfilerTaskHandler
  * origin, configuration, exposure level) and reporting events such as task entry, completion, or failure.
  *
  * ### Usage Restrictions
- * This class should **only be instantiated by [ProfilerTaskHandler.enter], [Stage.enter], and [UnifiedTraceOpener.openUnifiedTrace]** in
- * production. Because [TaskMetadata] is built at the moment of instantiation, calling this at the wrong time (e.g., before a session is
- * fully initialized) will result in incorrect or stale telemetry.
+ * This class should **only be instantiated by [ProfilerTaskHandler.enter] (and LeakCanaryTaskHandler.enter for a failed Process start),
+ * [Stage.enter], and [UnifiedTraceOpener.openUnifiedTrace]** in production. Because [TaskMetadata] is built at the moment of instantiation,
+ * calling this at the wrong time (e.g., before a session is fully initialized) will result in incorrect or stale telemetry.
  *
  * Use [createTaskTracker] to obtain an instance. If the task-based UX is disabled, a no-op [NullTaskTracker] will be returned.
  *
@@ -126,8 +126,9 @@ open class TaskTracker private constructor(private val profilers: StudioProfiler
     /**
      * Creates a [TaskTracker] based on the current profiler state.
      *
-     * Warning: Should only be called by `ProfilerTaskHandler.enter()` and `Stage.enter()` in production. This method captures a snapshot of
-     * the current session and task state; calling it outside the standard task-entry lifecycle can lead to inaccurate telemetry metadata.
+     * Warning: Should only be called by `ProfilerTaskHandler.enter()` (and `LeakCanaryTaskHandler.enter()` for a failed Process start) and
+     * `Stage.enter()` in production. This method captures a snapshot of the current session and task state; calling it outside the standard
+     * task-entry lifecycle can lead to inaccurate telemetry metadata.
      *
      * @param profilers The [StudioProfilers] instance used to retrieve state and services.
      */

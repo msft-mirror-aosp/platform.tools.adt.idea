@@ -22,6 +22,7 @@ import com.android.tools.idea.gradle.project.sync.quickFixes.OpenGradleDaemonJvm
 import com.android.tools.idea.gradle.project.sync.quickFixes.SelectJdkFromFileSystemQuickFix
 import com.android.tools.idea.gradle.project.sync.quickFixes.UpdateDaemonJvmCriteriaCompatibleGradleVersionQuickFix
 import com.android.tools.idea.gradle.project.sync.quickFixes.UpdateGradleJdkConfigurationCompatibleGradleVersionQuickFix
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.project.Project
 import com.intellij.util.lang.JavaVersion
@@ -47,6 +48,7 @@ class GradleJvmCompatibilityChecker {
   }
 
   suspend fun checkIncompatibleGradleJvmForProject(project: Project): Boolean {
+    if (!TrustedProjects.isProjectTrusted(project)) return false
     if (!StudioFlags.EXECUTE_GRADLE_JVM_COMPATIBILITY_CHECK.get()) return false
     val gradleProjectSettings = GradleSettings.getInstance(project).linkedProjectsSettings.firstOrNull() ?: return false
     val currentJavaVersion =

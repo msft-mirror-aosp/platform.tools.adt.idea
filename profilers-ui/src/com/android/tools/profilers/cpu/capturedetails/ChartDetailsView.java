@@ -31,6 +31,7 @@ import com.android.tools.idea.codenavigation.CodeLocation;
 import com.android.tools.idea.codenavigation.CodeNavigator;
 import com.android.tools.profilers.FeatureConfig;
 import com.android.tools.profilers.IdeProfilerServices;
+import com.android.tools.profilers.PinchZoomPanel;
 import com.android.tools.profilers.ProfilerColors;
 import com.android.tools.profilers.StudioProfilersView;
 import com.android.tools.profilers.cpu.CaptureNode;
@@ -79,6 +80,17 @@ public abstract class ChartDetailsView extends CaptureDetailsView {
   @Override
   public JComponent getComponent() {
     return myPanel;
+  }
+
+  @NotNull
+  protected abstract HTreeChart<CaptureNode> getChart();
+
+  @Override
+  public void requestContentFocus() {
+    HTreeChart<CaptureNode> chart = getChart();
+    if (chart.isShowing()) {
+      chart.requestFocusInWindow();
+    }
   }
 
   @NotNull
@@ -212,6 +224,12 @@ public abstract class ChartDetailsView extends CaptureDetailsView {
     public void onReattached() { }
 
     @NotNull
+    @Override
+    protected HTreeChart<CaptureNode> getChart() {
+      return myChart;
+    }
+
+    @NotNull
     private JPanel createChartPanel() {
       Range selectionRange = myProfilersView.getStudioProfilers().getTimeline().getSelectionRange();
       Range captureRange = myCallChart.getCapture().getRange();
@@ -223,7 +241,7 @@ public abstract class ChartDetailsView extends CaptureDetailsView {
 
       AxisComponent axis = createAxis(selectionRange, myProfilersView.getStudioProfilers().getTimeline().getDataRange());
 
-      JPanel panel = new JPanel(new TabularLayout("*,Fit", "*,Fit"));
+      JPanel panel = PinchZoomPanel.forHTreeChart(new TabularLayout("*,Fit", "*,Fit"), myChart);
       panel.add(axis, new TabularLayout.Constraint(0, 0));
       panel.add(myChart, new TabularLayout.Constraint(0, 0));
       panel.add(new HTreeChartVerticalScrollBar<>(myChart), new TabularLayout.Constraint(0, 1));
@@ -302,11 +320,17 @@ public abstract class ChartDetailsView extends CaptureDetailsView {
     }
 
     @NotNull
+    @Override
+    protected HTreeChart<CaptureNode> getChart() {
+      return myChart;
+    }
+
+    @NotNull
     private JPanel createChartPanel() {
       RangeTimeScrollBar horizontalScrollBar = new RangeTimeScrollBar(myFlameChart.getRange(), myMasterRange, TimeUnit.MICROSECONDS);
       horizontalScrollBar.setPreferredSize(new Dimension(horizontalScrollBar.getPreferredSize().width, 10));
 
-      JPanel panel = new JPanel(new TabularLayout("*,Fit", "*,Fit"));
+      JPanel panel = PinchZoomPanel.forHTreeChart(new TabularLayout("*,Fit", "*,Fit"), myChart);
       panel.setBorder(AdtUiUtils.DEFAULT_TOP_BORDER);
       panel.setBackground(StudioColorsKt.getPrimaryContentBackground());
       panel.add(myChart, new TabularLayout.Constraint(0, 0));

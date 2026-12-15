@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<issues format="6" by="lint 9.5.0-dev" type="baseline" client="" dependencies="true" name="" variant="all" version="9.5.0-dev">
+<issues format="6" by="lint 9.6.0-dev" type="baseline" client="" dependencies="true" name="" variant="all" version="9.6.0-dev">
 
     <issue
         id="JbUiStored"
@@ -312,39 +312,6 @@
     <issue
         id="WrongThread"
         message="Call must be from `@{Slow,WorkerThread}`, but the work passed to `invokeLater` is expected to run from `@UiThread`"
-        errorLine1="          promptAndReboot(prompt);"
-        errorLine2="          ~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/com/android/tools/idea/avdmanager/AccelerationErrorSolution.java"
-            line="328"
-            column="11"/>
-    </issue>
-
-    <issue
-        id="WrongThread"
-        message="Call must be from `@{Slow,WorkerThread}`, but context is allowing `@UiThread`"
-        errorLine1="    return wizard.showAndGet()"
-        errorLine2="                  ~~~~~~~~~~~~">
-        <location
-            file="src/com/android/tools/idea/sdk/wizard/AehdWizardService.kt"
-            line="38"
-            column="19"/>
-    </issue>
-
-    <issue
-        id="WrongThread"
-        message="Call must be from `@{Slow,WorkerThread}`, but the work passed to `invokeLater` is expected to run from `@UiThread`"
-        errorLine1="              ApplicationManager.getApplication().invokeLater(() -> openColorPicker(getCurrentColor(), configuration), ModalityState.any());"
-        errorLine2="                                                                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/org/jetbrains/android/AndroidAnnotatorUtil.java"
-            line="410"
-            column="69"/>
-    </issue>
-
-    <issue
-        id="WrongThread"
-        message="Call must be from `@{Slow,WorkerThread}`, but the work passed to `invokeLater` is expected to run from `@UiThread`"
         errorLine1="            AndroidFindStyleApplicationsAction.doRefactoringForTag("
         errorLine2="                                               ^">
         <location
@@ -417,17 +384,6 @@
             file="src/org/jetbrains/android/AndroidUsagesTargetProvider.java"
             line="67"
             column="83"/>
-    </issue>
-
-    <issue
-        id="WrongThread"
-        message="Argument must allow calling `run()` from `@UiThread`, but that call has an unsatisfiable thread requirement"
-        errorLine1="        AccelerationErrorSolution.getActionForFix(code, project, { changeWasMade.complete(true) }, { changeWasMade.complete(false) })"
-        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/com/android/tools/idea/avdmanager/AvdManagerConnection.kt"
-            line="390"
-            column="9"/>
     </issue>
 
     <issue

@@ -28,11 +28,10 @@ import com.android.tools.idea.gradle.model.IdeJavaArtifactCore
 import com.android.tools.idea.gradle.model.IdeJavaLibrary
 import com.android.tools.idea.gradle.model.IdeModuleLibrary
 import com.android.tools.idea.gradle.model.IdeVariantCore
-import com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreDirect
+import com.android.tools.idea.gradle.model.allArtifacts
 import com.android.tools.idea.gradle.model.impl.IdeLibraryModelResolverImpl
 import com.android.tools.idea.gradle.model.impl.IdeModuleSourceSetImpl
 import com.android.tools.idea.gradle.model.impl.IdeModuleWellKnownSourceSet
-import com.android.tools.idea.gradle.model.impl.IdeTestSuiteVariantTargetImpl
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTable
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
@@ -276,14 +275,17 @@ private fun SyncContributorAndroidProjectDependenciesContext.populateDependencie
     ) +
       ideVariant.hostTestArtifacts.map { it.asTestDependency() } +
       if (StudioFlags.AGP_TEST_SUITES_ENABLED.get()) {
-        // TODO(445381129): Pass the dependencies through once they have been added to the test suite artifact
-        ideVariant.testSuiteArtifacts.map { it.asEmptyTestDependency() }
+        ideVariant.testSuiteComponents
+          .flatMap { it.allArtifacts }
+          .map { Triple(it.name.name, it.compileClasspathCore, DependencyScope.TEST) }
       } else {
         emptyList()
       }
 
   classpathsToProcess.forEach { (name, classpath, scope) -> classpath.populateDependenciesForModule(updatedEntities, scope, name) }
   val resolvedVariant = IdeVariantImpl(ideVariant, ideLibraryModelResolver)
+  // Every context in allAndroidContexts already passed SyncContributorAndroidProjectContext.isValidContext during source-set setup,
+  // which verified that the holder ModuleEntity exists in storage.
   val holderModuleEntity =
     checkNotNull(moduleNameToEntityMap[androidProjectContext.resolveHolderModuleName()]) {
       "Can't find module ${androidProjectContext.resolveHolderModuleName()}"
@@ -335,7 +337,9 @@ private fun buildJarArtifactToSourceSetMapFromPlatformModels(
             sourceSet.artifacts.map {
               it to
                 GradleSourceSetProjectPath(
-                  PathUtil.toSystemIndependentName(buildModel.rootProject.projectDirectory.path),
+                  // Use buildIdentifier.rootDir rather than rootProject.projectDirectory so it matches GradleProjectPathSyncExtension
+                  // even when rootProject.projectDir is customized or the build is symlinked.
+                  PathUtil.toSystemIndependentName(buildModel.buildIdentifier.rootDir.path),
                   projectModel.path,
                   IdeModuleSourceSetImpl.wellKnownOrCreate(sourceSet.name),
                 )
@@ -354,6 +358,3 @@ private fun IdeAndroidArtifactCore.asCompileDependency() =
 private fun IdeAndroidArtifactCore.asTestDependency() = Triple(name.toSourceSet().sourceSetName, compileClasspathCore, DependencyScope.TEST)
 
 private fun IdeJavaArtifactCore.asTestDependency() = Triple(name.toSourceSet().sourceSetName, compileClasspathCore, DependencyScope.TEST)
-
-private fun IdeTestSuiteVariantTargetImpl.asEmptyTestDependency() =
-  Triple(suiteName, IdeDependenciesCoreDirect(emptyList()), DependencyScope.TEST)

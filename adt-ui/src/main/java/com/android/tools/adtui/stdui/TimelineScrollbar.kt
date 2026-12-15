@@ -22,10 +22,12 @@ import com.android.tools.adtui.model.Range.Aspect.RANGE
 import com.android.tools.adtui.model.StreamingTimeline
 import com.android.tools.adtui.model.Timeline
 import com.google.common.annotations.VisibleForTesting
+import com.intellij.openapi.client.ClientSystemInfo
 import com.intellij.ui.components.JBScrollBar
 import com.intellij.util.ui.MouseEventAdapter
 import java.awt.Graphics
 import java.awt.Rectangle
+import java.awt.event.MouseWheelEvent
 import java.util.concurrent.TimeUnit
 import javax.swing.JComponent
 import javax.swing.JScrollPane
@@ -47,7 +49,13 @@ private const val STREAMING_POSITION_THRESHOLD_PX = 10f
  *
  * If timeline is a StreamingTimeline, this control sets it into streaming mode if users drags the thumb all the way to the right.
  */
-class TimelineScrollbar(val timeline: Timeline, zoomPanComponent: JComponent) : JBScrollBar(HORIZONTAL) {
+class TimelineScrollbar
+private constructor(val timeline: Timeline, zoomPanComponent: JComponent, private val isMac: () -> Boolean) : JBScrollBar(HORIZONTAL) {
+
+  constructor(timeline: Timeline, zoomPanComponent: JComponent) : this(timeline, zoomPanComponent, ClientSystemInfo::isMac)
+
+  @VisibleForTesting
+  constructor(timeline: Timeline, zoomPanComponent: JComponent, isMac: Boolean) : this(timeline, zoomPanComponent, { isMac })
 
   private val aspectObserver = AspectObserver()
   private var updating = false
@@ -90,13 +98,26 @@ class TimelineScrollbar(val timeline: Timeline, zoomPanComponent: JComponent) : 
           MouseEventAdapter.redispatch(it, SwingUtilities.getAncestorOfClass(JScrollPane::class.java, it.component))
           return@addMouseWheelListener
         }
-        timeline.handleMouseWheelPan(count)
+        timeline.handleMouseWheelPan(computePanCount(it))
       }
       checkStream = count > 0
     }
 
     // Ensure the scrollbar is set to the correct initial state.
     modelChanged()
+  }
+
+  private fun computePanCount(event: MouseWheelEvent): Double {
+    val count = event.preciseWheelRotation
+    // StreamingTimeline's per-unit pan factor is tuned for macOS trackpad momentum streams.
+    // On non-macOS platforms, horizontal wheel events lack that acceleration and carry scrollAmount,
+    // so scale by scrollAmount and a multiplier for responsive panning.
+    return if (!isMac() && timeline is StreamingTimeline) {
+      val scrollAmount = if (event.scrollType == MouseWheelEvent.WHEEL_UNIT_SCROLL) max(1, event.scrollAmount) else 1
+      count * scrollAmount * NON_MAC_STREAMING_PAN_MULTIPLIER
+    } else {
+      count
+    }
   }
 
   private fun modelChanged() {
@@ -161,5 +182,13 @@ class TimelineScrollbar(val timeline: Timeline, zoomPanComponent: JComponent) : 
       g.color = StandardColors.DEFAULT_CONTENT_BACKGROUND_COLOR
       g.fillRect(bounds.x, bounds.y, bounds.width, bounds.height)
     }
+  }
+
+  companion object {
+    /**
+     * Extra non-macOS pan scale on top of scrollAmount (relative to StreamingTimeline's VIEW_PAN_PERCENTAGE_PER_MOUSE_WHEEL_FACTOR);
+     * tuned empirically on Linux/Windows (b/590041138).
+     */
+    @VisibleForTesting const val NON_MAC_STREAMING_PAN_MULTIPLIER = 4.0
   }
 }

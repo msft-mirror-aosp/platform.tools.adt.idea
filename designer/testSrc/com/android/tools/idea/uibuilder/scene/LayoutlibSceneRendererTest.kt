@@ -18,13 +18,18 @@ package com.android.tools.idea.uibuilder.scene
 import com.android.SdkConstants
 import com.android.ide.common.rendering.api.RecyclableImage
 import com.android.ide.common.rendering.api.Result
+import com.android.ide.common.rendering.api.SessionParams.RenderingMode
 import com.android.ide.common.rendering.api.ViewInfo
 import com.android.resources.Density
 import com.android.testutils.delayUntilCondition
 import com.android.tools.idea.common.SyncNlModel
+import com.android.tools.idea.common.model.DefaultModelUpdater
+import com.android.tools.idea.common.model.NlModel
 import com.android.tools.idea.common.model.NlModelUpdaterInterface
+import com.android.tools.idea.common.model.TagSnapshotTreeNode
 import com.android.tools.idea.common.surface.LayoutScannerConfiguration
 import com.android.tools.idea.concurrency.createCoroutineScope
+import com.android.tools.idea.rendering.parsers.PsiXmlTag
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.uibuilder.NlModelBuilderUtil.model
 import com.android.tools.idea.uibuilder.model.viewInfo
@@ -37,10 +42,13 @@ import com.android.tools.rendering.RenderResult
 import com.android.tools.rendering.RenderResultStats
 import com.android.tools.rendering.RenderService.RenderTaskBuilder
 import com.android.tools.rendering.RenderTask
+import com.android.tools.rendering.parsers.TagSnapshot
 import com.google.common.collect.ImmutableList
 import com.google.common.collect.ImmutableMap
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.util.Disposer
+import com.intellij.psi.xml.XmlTag
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RuleChain
 import com.intellij.util.concurrency.EdtExecutorService
@@ -208,6 +216,19 @@ class LayoutlibSceneRendererTest {
     assertEquals("expected inflation but didn't happen", 3, taskInflateCount.get())
     assertEquals("expected render but didn't happen", 2, taskRenderCount.get())
     assertTrue(renderer.renderResult!!.renderResult.isSuccess)
+  }
+
+  @Test
+  fun testCachedRenderImagePreservesRenderingModeOnError(): Unit = runBlocking {
+    simulatedRenderResult = createRenderResult(Result.Status.SUCCESS, renderingMode = RenderingMode.V_SCROLL)
+    renderer.sceneRenderConfiguration.cacheSuccessfulRenderImage = true
+    renderer.requestRenderAndWait(trigger = null)
+    assertThat(renderer.renderResult!!.renderingMode).isEqualTo(RenderingMode.V_SCROLL)
+
+    simulatedRenderResult = createRenderResult(Result.Status.ERROR_RENDER, renderingMode = RenderingMode.NORMAL)
+    renderer.requestRenderAndWait(trigger = null)
+    assertThat(renderer.renderResult!!.renderResult.isSuccess).isFalse()
+    assertThat(renderer.renderResult!!.renderingMode).isEqualTo(RenderingMode.V_SCROLL)
   }
 
   @Test
@@ -435,6 +456,140 @@ class LayoutlibSceneRendererTest {
     assertNull(resultWithViews.validatorResult)
   }
 
+  // Regression test for b/593454084
+  @Test
+  fun testDeactivateDoesNotBlockWhileUpdateHierarchyIsRunning(): Unit = runBlocking {
+    val inUpdateHierarchyLatch = CountDownLatch(1)
+    val releaseUpdateHierarchyLatch = CountDownLatch(1)
+    val defaultUpdater = DefaultModelUpdater()
+    nlModel.setModelUpdater(
+      object : NlModelUpdaterInterface {
+        override fun updateFromTagSnapshot(model: NlModel, newRoot: XmlTag?, roots: List<TagSnapshotTreeNode>) {
+          inUpdateHierarchyLatch.countDown()
+          assertTrue(releaseUpdateHierarchyLatch.await(10, TimeUnit.SECONDS))
+          defaultUpdater.updateFromTagSnapshot(model, newRoot, roots)
+        }
+
+        override fun updateFromViewInfo(model: NlModel, viewInfos: List<ViewInfo>) {
+          defaultUpdater.updateFromViewInfo(model, viewInfos)
+        }
+      }
+    )
+
+    val (resultWithViews, _) = createRenderResultWithRootViewInfo()
+    try {
+      val updateJob = launch(Dispatchers.Default) { renderer.updateHierarchy(resultWithViews) }
+      assertTrue(inUpdateHierarchyLatch.await(10, TimeUnit.SECONDS))
+
+      // deactivate() must return promptly without waiting for updateHierarchyLock to be released.
+      CompletableFuture.runAsync { renderer.deactivate() }.get(2, TimeUnit.SECONDS)
+      assertTrue(updateJob.isActive)
+
+      releaseUpdateHierarchyLatch.countDown()
+      updateJob.join()
+
+      // The in-flight updateHierarchy must clear stale viewInfo once it finishes.
+      assertNull(nlModel.treeReader.components.single().viewInfo)
+    } finally {
+      releaseUpdateHierarchyLatch.countDown()
+      Disposer.dispose(resultWithViews)
+    }
+  }
+
+  @Test
+  fun testDisposeDoesNotBlockWhileUpdateHierarchyIsRunning(): Unit = runBlocking {
+    val inUpdateHierarchyLatch = CountDownLatch(1)
+    val releaseUpdateHierarchyLatch = CountDownLatch(1)
+    val defaultUpdater = DefaultModelUpdater()
+    nlModel.setModelUpdater(
+      object : NlModelUpdaterInterface {
+        override fun updateFromTagSnapshot(model: NlModel, newRoot: XmlTag?, roots: List<TagSnapshotTreeNode>) {
+          inUpdateHierarchyLatch.countDown()
+          assertTrue(releaseUpdateHierarchyLatch.await(10, TimeUnit.SECONDS))
+          defaultUpdater.updateFromTagSnapshot(model, newRoot, roots)
+        }
+
+        override fun updateFromViewInfo(model: NlModel, viewInfos: List<ViewInfo>) {
+          defaultUpdater.updateFromViewInfo(model, viewInfos)
+        }
+      }
+    )
+
+    val (resultWithViews, _) = createRenderResultWithRootViewInfo()
+    try {
+      val updateJob = launch(Dispatchers.Default) { renderer.updateHierarchy(resultWithViews) }
+      assertTrue(inUpdateHierarchyLatch.await(10, TimeUnit.SECONDS))
+
+      CompletableFuture.runAsync { Disposer.dispose(renderer) }.get(2, TimeUnit.SECONDS)
+      assertTrue(updateJob.isActive)
+
+      releaseUpdateHierarchyLatch.countDown()
+      updateJob.join()
+
+      assertNull(nlModel.treeReader.components.single().viewInfo)
+    } finally {
+      releaseUpdateHierarchyLatch.countDown()
+      Disposer.dispose(resultWithViews)
+    }
+  }
+
+  @Test
+  fun testUpdateHierarchyAfterDeactivateDoesNotRepopulateViewInfo(): Unit = runBlocking {
+    val (resultWithViews, _) = createRenderResultWithRootViewInfo()
+    try {
+      renderer.deactivate()
+      renderer.updateHierarchy(resultWithViews)
+
+      assertNull(nlModel.treeReader.components.single().viewInfo)
+    } finally {
+      Disposer.dispose(resultWithViews)
+    }
+  }
+
+  @Test
+  fun testDeactivateThenActivateClearsStaleAndPreservesFreshViewInfo(): Unit = runBlocking {
+    val inUpdateHierarchyLatch = CountDownLatch(1)
+    val releaseUpdateHierarchyLatch = CountDownLatch(1)
+    val defaultUpdater = DefaultModelUpdater()
+    nlModel.setModelUpdater(
+      object : NlModelUpdaterInterface {
+        override fun updateFromTagSnapshot(model: NlModel, newRoot: XmlTag?, roots: List<TagSnapshotTreeNode>) {
+          inUpdateHierarchyLatch.countDown()
+          assertTrue(releaseUpdateHierarchyLatch.await(10, TimeUnit.SECONDS))
+          defaultUpdater.updateFromTagSnapshot(model, newRoot, roots)
+        }
+
+        override fun updateFromViewInfo(model: NlModel, viewInfos: List<ViewInfo>) {
+          defaultUpdater.updateFromViewInfo(model, viewInfos)
+        }
+      }
+    )
+
+    val (staleResult, _) = createRenderResultWithRootViewInfo()
+    val (freshResult, freshViewInfo) = createRenderResultWithRootViewInfo()
+    try {
+      val staleUpdateJob = launch(Dispatchers.Default) { renderer.updateHierarchy(staleResult) }
+      assertTrue(inUpdateHierarchyLatch.await(10, TimeUnit.SECONDS))
+
+      renderer.deactivate()
+      renderer.activate()
+
+      releaseUpdateHierarchyLatch.countDown()
+      staleUpdateJob.join()
+
+      assertNull(nlModel.treeReader.components.single().viewInfo)
+
+      nlModel.setModelUpdater(defaultUpdater)
+      renderer.updateHierarchy(freshResult)
+
+      assertEquals(freshViewInfo, nlModel.treeReader.components.single().viewInfo)
+    } finally {
+      releaseUpdateHierarchyLatch.countDown()
+      Disposer.dispose(staleResult)
+      Disposer.dispose(freshResult)
+    }
+  }
+
   // Regression test for b/575353489
   @Test
   fun testDoubleRenderDisablesLayoutScannerAfterFirstRender(): Unit = runBlocking {
@@ -526,7 +681,36 @@ class LayoutlibSceneRendererTest {
     inflateLatch.countDown()
   }
 
-  private fun createRenderResult(result: Result.Status, t: Throwable? = null): RenderResult {
+  private fun createRenderResultWithRootViewInfo(): Pair<RenderResult, ViewInfo> {
+    val rootTag = runReadAction { nlModel.file.rootTag!! }
+    val snapshot = runReadAction { TagSnapshot.createTagSnapshotWithoutChildren(PsiXmlTag(rootTag)) }
+    val viewInfo = ViewInfo(SdkConstants.TAG_LAYOUT, snapshot, 0, 0, 100, 100, Any(), null, null)
+    val renderResult =
+      RenderResult(
+        { projectRule.fixture.file },
+        projectRule.project,
+        { projectRule.module },
+        RenderLogger(projectRule.project),
+        null,
+        false,
+        Result.Status.SUCCESS.createResult(),
+        ImmutableList.of(viewInfo),
+        ImmutableList.of(),
+        getTestImage(),
+        ImmutableMap.of(),
+        ImmutableMap.of(),
+        null,
+        Dimension(100, 100),
+        RenderResultStats.EMPTY,
+      )
+    return renderResult to viewInfo
+  }
+
+  private fun createRenderResult(
+    result: Result.Status,
+    t: Throwable? = null,
+    renderingMode: RenderingMode? = null,
+  ): RenderResult {
     return RenderResult(
       { projectRule.fixture.file },
       projectRule.project,
@@ -543,6 +727,7 @@ class LayoutlibSceneRendererTest {
       null,
       Dimension(0, 0),
       RenderResultStats.EMPTY,
+      renderingMode,
     )
   }
 

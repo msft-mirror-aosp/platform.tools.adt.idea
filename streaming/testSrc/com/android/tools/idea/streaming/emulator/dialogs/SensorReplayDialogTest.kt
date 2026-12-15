@@ -15,10 +15,6 @@
  */
 package com.android.tools.idea.streaming.emulator.dialogs
 
-import com.android.emulator.control.SensorSession
-import com.android.emulator.control.SensorSession.SensorRecord
-import com.android.emulator.control.SensorSession.SensorRecord.CarPropertyValue
-import com.android.emulator.control.SensorSession.SessionMetadata
 import com.android.testutils.waitForCondition
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.adtui.swing.HeadlessDialogRule
@@ -30,10 +26,13 @@ import com.android.tools.idea.protobuf.TextFormat
 import com.android.tools.idea.streaming.core.ClipboardSynchronizationDisablementRule
 import com.android.tools.idea.streaming.emulator.FakeEmulatorRule
 import com.android.tools.idea.streaming.emulator.dialogs.VhalPropertyConstants.VehicleProperty
+import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession
+import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SensorRecord
+import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SensorRecord.CarPropertyValue
+import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SessionMetadata
 import com.google.common.truth.Truth.assertThat
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
-import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileChooser.FileChooserDialog
@@ -223,14 +222,8 @@ class SensorReplayDialogTest {
     assertThat(reopenedSavedTable.rowCount).isEqualTo(2)
 
     // Remove both sessions via ToolbarDecorator's Remove action and verify empty state returns.
-    val toolbar = reopenedUi.getComponent<ActionToolbar>()
     reopenedSavedTable.selectionModel.setSelectionInterval(0, 1)
-    waitForCondition(5.seconds) {
-      toolbar.updateActionsAsync()
-      toolbar.actions.any { it.templatePresentation.text == "Remove" }
-    }
-    val removeButton = reopenedUi.getComponent<JComponent> { it.accessibleContext?.accessibleName == "Remove" }
-    reopenedUi.clickOn(removeButton)
+    clickRemoveButton(reopenedUi)
     waitForCondition(5.seconds) { reopenedSavedTable.rowCount == 0 }
     assertThat(reopenedUi.getComponent<JPanel> { it.name == "emptyStatePanel" }.isVisible).isTrue()
 
@@ -640,14 +633,8 @@ class SensorReplayDialogTest {
     }
 
     // Remove the first file and verify persistence updates immediately.
-    val toolbar2 = ui2.getComponent<ActionToolbar>()
     savedTable2.selectionModel.setSelectionInterval(0, 0)
-    waitForCondition(5.seconds) {
-      toolbar2.updateActionsAsync()
-      toolbar2.actions.any { it.templatePresentation.text == "Remove" }
-    }
-    val removeButton2 = ui2.getComponent<JComponent> { it.accessibleContext?.accessibleName == "Remove" }
-    ui2.clickOn(removeButton2)
+    clickRemoveButton(ui2)
     waitForCondition(5.seconds) { savedTable2.rowCount == 1 }
     assertThat(properties.getList(SensorReplayDialog.SAVED_SENSOR_FILES_PROPERTY)).containsExactly(expectedPath2)
 
@@ -685,14 +672,8 @@ class SensorReplayDialogTest {
     assertThat(hasValidationError(ui3, "Unable to parse")).isFalse()
 
     // Remove all remaining sessions and verify persisted property is cleared completely.
-    val toolbar3 = ui3.getComponent<ActionToolbar>()
     savedTable3.selectionModel.setSelectionInterval(0, 1)
-    waitForCondition(5.seconds) {
-      toolbar3.updateActionsAsync()
-      toolbar3.actions.any { it.templatePresentation.text == "Remove" }
-    }
-    val removeButton3 = ui3.getComponent<JComponent> { it.accessibleContext?.accessibleName == "Remove" }
-    ui3.clickOn(removeButton3)
+    clickRemoveButton(ui3)
     waitForCondition(5.seconds) { savedTable3.rowCount == 0 }
     assertThat(properties.getList(SensorReplayDialog.SAVED_SENSOR_FILES_PROPERTY)).isNull()
 

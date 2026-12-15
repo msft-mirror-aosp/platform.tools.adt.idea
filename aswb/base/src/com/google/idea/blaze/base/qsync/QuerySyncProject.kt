@@ -156,26 +156,34 @@ class QuerySyncProject(
     }
   }
 
+  /** Refreshes [queryDataToReuse], the query data that the caller picked to reuse, for [requestedPackages]. */
   fun runQueryAndComputePostQuerySyncData(
     context: BlazeContext,
-    lastQuery: PostQuerySyncData?,
-    vcsState: VcsState?,
-    bazelVersion: String?,
+    queryDataToReuse: PostQuerySyncData,
     projectStructureData: ProjectStructureData,
-    requestedPackages: Set<Path>,
+    requestedPackages: Set<Path>?,
   ): PostQuerySyncData {
     val refreshParameters =
       RefreshParameters(
-        lastQuery ?: PostQuerySyncData.EMPTY,
+        queryDataToReuse,
         projectDefinition,
         projectStructureData,
         requestedPackages = requestedPackages,
-        requireFullSync = { ctx -> requireFullSync(ctx, lastQuery, vcsState, bazelVersion) },
         mtimeReader = createMtimeReader(context),
+        canPassQueryInFile = canPassQueryInFile(),
       )
     val postQuerySyncData = projectQuerier.update(refreshParameters, context)
     return postQuerySyncData
   }
+
+  /**
+   * Returns whether the query can be passed in a file (`--query_file`), as [BazelQueryRunner] then does, so that its length doesn't matter.
+   */
+  private fun canPassQueryInFile(): Boolean =
+    buildSystem
+      .getBuildInvoker(ideProject, emptySet())
+      .map { BuildSystem.BuildInvoker.Capability.SUPPORT_QUERY_FILE in it.capabilities }
+      .orElse(true)
 
   /**
    * Returns the reader of the files that packages load, for one sync. Blaze projects only load files from the main repository. Bazel
@@ -207,56 +215,6 @@ class QuerySyncProject(
 
   /** Returns the path that `bazel info` gives for [key], or null if it gives none. */
   private fun BlazeInfo.pathOf(key: String): Path? = get(key)?.takeIf { it.isNotEmpty() }?.let { Path.of(it) }
-
-  fun requireFullSync(context: Context<*>, lastQuery: PostQuerySyncData?, latestVcsState: VcsState?, latestBazelVersion: String?): Boolean {
-    val currentProject = lastQuery ?: PostQuerySyncData.EMPTY
-    val currentSnapshot = snapshotHolder.current.getOrNull()
-    val currentProjectDefinition = currentSnapshot?.projectDefinition ?: projectDefinition
-    val snapshotVcsState = currentSnapshot?.vcsState
-    val snapshotBazelVersion = currentSnapshot?.bazelVersion
-
-    if (!currentProject.querySummary().isCompatibleWithCurrentPluginVersion) {
-      context.output(PrintOutput.output("IDE has updated since last sync; performing full query"))
-      return true
-    }
-    if (currentProjectDefinition != projectDefinition) {
-      context.output(PrintOutput.output("Project definition has changed; performing full query"))
-      return true
-    }
-    if (snapshotVcsState == null) {
-      context.output(PrintOutput.output("No VCS state from last sync: performing full query"))
-      return true
-    }
-    if (latestVcsState == null) {
-      context.output(PrintOutput.output("VCS doesn't support delta updates: performing full query"))
-      return true
-    }
-    if (snapshotVcsState.workspaceId != latestVcsState.workspaceId) {
-      context.output(
-        PrintOutput.output(
-          "Workspace has changed %s -> %s: performing full query",
-          snapshotVcsState.workspaceId,
-          latestVcsState.workspaceId,
-        )
-      )
-      return true
-    }
-    if (snapshotVcsState.upstreamRevision != latestVcsState.upstreamRevision) {
-      context.output(
-        PrintOutput.output(
-          "Upstream revision has changed %s -> %s: performing full query",
-          snapshotVcsState.upstreamRevision,
-          latestVcsState.upstreamRevision,
-        )
-      )
-      return true
-    }
-    if (snapshotBazelVersion != latestBazelVersion) {
-      context.output(PrintOutput.output("Bazel version has changed %s -> %s", snapshotBazelVersion, latestBazelVersion))
-      return true
-    }
-    return false
-  }
 
   fun computeProjectStructureData(context: BlazeContext, lastProjectStructureData: ProjectStructureData?): ProjectStructureData {
     return lastProjectStructureData ?: readProjectStructureFromDirectory(context)

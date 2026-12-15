@@ -20,10 +20,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -173,6 +176,29 @@ class DeviceTableTest {
 
     composeTestRule.onNodeWithText("Google custom renderer").assertExists()
     composeTestRule.onNodeWithText("Samsung custom renderer").assertExists()
+  }
+
+  @Test
+  fun disabledFiltersAndBanner() {
+    composeTestRule.setContent {
+      val source = TestDeviceSource()
+      source.apply { TestDevices.allTestDevices.forEach { add(it) } }
+      val filterState = TestDeviceFilterState()
+      val devices = source.profiles.value.value
+      DeviceTable(
+        devices,
+        columns = testDeviceTableColumns,
+        filterContent = { SetFilter(Manufacturer.uniqueValuesOf(devices), filterState.oemFilter, enabled = false) },
+        filterState = filterState,
+        searchEnabled = false,
+        banner = { Text("Banner text") },
+      )
+    }
+
+    composeTestRule.onNodeWithText("Banner text").assertIsDisplayed()
+    // A disabled text field has no SetText action, so look for its editable text instead.
+    composeTestRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)).assertIsNotEnabled()
+    composeTestRule.onNode(hasText("Google") and hasAnySibling(hasText("OEM"))).assertIsNotEnabled()
   }
 
   @OptIn(ExperimentalTestApi::class)

@@ -19,15 +19,17 @@ import com.android.adblib.AdbSession
 import com.android.sdklib.deviceprovisioner.AvdScanner
 import com.android.sdklib.deviceprovisioner.DeviceIcons
 import com.android.sdklib.deviceprovisioner.DeviceProvisionerPlugin
-import com.android.sdklib.deviceprovisioner.LocalEmulatorContext
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProvisionerPlugin
+import com.android.sdklib.deviceprovisioner.RunningAvd
 import com.android.tools.idea.adblib.AdbLibService
 import com.android.tools.idea.avdmanager.AvdScannerService
+import com.android.tools.idea.avdmanager.RunningAvdTracker
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerFactory
 import com.intellij.openapi.project.Project
 import icons.StudioIcons
-import kotlin.time.Clock
+import java.nio.file.Path
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 
 /** Builds a LocalEmulatorProvisionerPlugin with its dependencies provided by Studio. */
 class LocalEmulatorProvisionerFactory : DeviceProvisionerFactory {
@@ -41,6 +43,7 @@ class LocalEmulatorProvisionerFactory : DeviceProvisionerFactory {
     adbSession: AdbSession,
     project: Project?,
     avdScanner: AvdScanner = AvdScannerService.instance,
+    runningAvdsFlow: Flow<Map<Path, RunningAvd>> = RunningAvdTracker.getInstance().runningAvdsFlow,
   ): DeviceProvisionerPlugin {
     val icons =
       DeviceIcons(
@@ -54,12 +57,12 @@ class LocalEmulatorProvisionerFactory : DeviceProvisionerFactory {
     return StudioLocalEmulatorProvisionerPlugin(
       scope = coroutineScope,
       basePlugin =
-        LocalEmulatorProvisionerPlugin(scope = coroutineScope, adbSession = adbSession, avdScanner = avdScanner, deviceIcons = icons),
-      context =
-        LocalEmulatorContext(
-          logger = adbSession.host.loggerFactory.createLogger(StudioLocalEmulatorProvisionerPlugin::class.java),
+        LocalEmulatorProvisionerPlugin(
+          scope = coroutineScope,
+          adbSession = adbSession,
+          avdScanner = avdScanner,
           deviceIcons = icons,
-          clock = Clock.System,
+          runningAvdsFlow = runningAvdsFlow,
         ),
       project = project,
       avdScanner = avdScanner,

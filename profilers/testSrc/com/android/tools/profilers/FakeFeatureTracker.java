@@ -31,6 +31,8 @@ import com.android.tools.profilers.tasks.analytics.TaskStartFailedMetadata;
 import com.android.tools.profilers.tasks.analytics.TaskStopFailedMetadata;
 import com.android.tools.profilers.tasks.analytics.LeakCanaryUiAction;
 import com.android.tools.profilers.tasks.analytics.LeakCanaryLeakAnalysis;
+import com.android.tools.profilers.tasks.analytics.LeakCanaryPreStartCheckResult;
+import com.android.tools.profilers.tasks.analytics.LeakCanaryWarningCode;
 import com.android.utils.Pair;
 import com.google.common.truth.Truth;
 import com.google.wireless.android.sdk.stats.AndroidProfilerEvent;
@@ -39,7 +41,10 @@ import com.google.wireless.android.sdk.stats.PowerProfilerCaptureMetadata;
 import com.google.wireless.android.sdk.stats.RunWithProfilingMetadata;
 import com.google.wireless.android.sdk.stats.TraceProcessorDaemonQueryStats;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -113,9 +118,22 @@ public final class FakeFeatureTracker implements FeatureTracker {
   private TaskStopFailedMetadata myLastTaskStopFailedMetadata;
   private TaskProcessingFailedMetadata myLastTaskProcessingFailedMetadata;
 
+  /** How many processing-failed events were sent. */
+  private int myTaskProcessingFailedCount;
+
   private LeakCanaryUiAction myLastLeakCanaryUiAction;
   private LeakCanaryLeakAnalysis myLastLeakCanaryLeakAnalysis;
   private boolean myLeakCanaryAutoInjectPopupShown;
+
+  // Counters, so tests can check that an event was sent exactly once.
+  private int myTaskEnteredCount;
+  private final Map<TaskFinishedState, Integer> myTaskFinishedCounts = new HashMap<>();
+  private int myTaskStartFailedCount;
+  private final Map<LeakCanaryUiAction, Integer> myLeakCanaryUiActionCounts = new HashMap<>();
+  private int myLeakCanaryLeakAnalysisCount;
+  private final List<LeakCanaryWarningCode> myLeakCanaryWarnings = Collections.synchronizedList(new ArrayList<>());
+  private final List<LeakCanaryPreStartCheckResult> myLeakCanaryPreStartChecks = Collections.synchronizedList(new ArrayList<>());
+  private int myLeakCanaryManualTraceCount;
 
   @Override
   public void trackPreTransportDaemonStarts(@NotNull Common.Device transportDevice) {
@@ -140,11 +158,6 @@ public final class FakeFeatureTracker implements FeatureTracker {
 
   @Override
   public void trackRunWithProfiling(@NotNull RunWithProfilingMetadata metadata) {
-
-  }
-
-  @Override
-  public void trackAutoProfilingRequested() {
 
   }
 
@@ -174,42 +187,12 @@ public final class FakeFeatureTracker implements FeatureTracker {
   }
 
   @Override
-  public void trackSessionDropdownClicked() {
-
-  }
-
-  @Override
   public void trackCreateSession(Common.SessionMetaData.SessionType sessionType, SessionsManager.SessionCreationSource sourceType) {
 
   }
 
   @Override
-  public void trackStopSession() {
-
-  }
-
-  @Override
-  public void trackSessionsPanelStateChanged(boolean isExpanded) {
-
-  }
-
-  @Override
-  public void trackSessionsPanelResized() {
-
-  }
-
-  @Override
   public void trackSessionArtifactSelected(@NotNull SessionArtifact artifact, boolean isSessionLive) {
-
-  }
-
-  @Override
-  public void trackGoBack() {
-
-  }
-
-  @Override
-  public void trackSelectMonitor() {
 
   }
 
@@ -413,16 +396,6 @@ public final class FakeFeatureTracker implements FeatureTracker {
   }
 
   @Override
-  public void trackOpenProfilingConfigDialog() {
-
-  }
-
-  @Override
-  public void trackCreateCustomProfilingConfig() {
-
-  }
-
-  @Override
   public void trackProfilerToolWindowCreated() {
 
   }
@@ -576,6 +549,7 @@ public final class FakeFeatureTracker implements FeatureTracker {
   @Override
   public void trackTaskEntered(@NotNull TaskMetadata taskMetadata, int profilerTabsCount) {
     myLastTaskMetadata = taskMetadata;
+    myTaskEnteredCount++;
   }
 
   @Override
@@ -583,6 +557,7 @@ public final class FakeFeatureTracker implements FeatureTracker {
                                 @NotNull TaskFinishedState taskFinishedState) {
     myLastTaskMetadata = taskMetadata;
     myLastTaskFinishedState = taskFinishedState;
+    myTaskFinishedCounts.merge(taskFinishedState, 1, Integer::sum);
   }
 
   @Override
@@ -590,6 +565,7 @@ public final class FakeFeatureTracker implements FeatureTracker {
                               @NotNull TaskStartFailedMetadata taskStartFailedMetadata) {
     myLastTaskMetadata = taskMetadata;
     myLastTaskStartFailedMetadata = taskStartFailedMetadata;
+    myTaskStartFailedCount++;
   }
 
   @Override
@@ -604,6 +580,7 @@ public final class FakeFeatureTracker implements FeatureTracker {
                               @NotNull TaskProcessingFailedMetadata taskProcessingFailedMetadata) {
     myLastTaskMetadata = taskMetadata;
     myLastTaskProcessingFailedMetadata = taskProcessingFailedMetadata;
+    myTaskProcessingFailedCount++;
   }
 
   @Override
@@ -611,6 +588,7 @@ public final class FakeFeatureTracker implements FeatureTracker {
                                    @NotNull LeakCanaryUiAction uiAction) {
     myLastTaskMetadata = taskMetadata;
     myLastLeakCanaryUiAction = uiAction;
+    myLeakCanaryUiActionCounts.merge(uiAction, 1, Integer::sum);
   }
 
   @Override
@@ -618,11 +596,29 @@ public final class FakeFeatureTracker implements FeatureTracker {
                                    @NotNull LeakCanaryLeakAnalysis leakAnalysis) {
     myLastTaskMetadata = taskMetadata;
     myLastLeakCanaryLeakAnalysis = leakAnalysis;
+    myLeakCanaryLeakAnalysisCount++;
   }
 
   @Override
   public void trackLeakCanaryAutoInjectPopup() {
     myLeakCanaryAutoInjectPopupShown = true;
+  }
+
+  @Override
+  public void trackLeakCanaryWarning(@NotNull TaskMetadata taskMetadata, @NotNull LeakCanaryWarningCode warningCode) {
+    myLastTaskMetadata = taskMetadata;
+    myLeakCanaryWarnings.add(warningCode);
+  }
+
+  @Override
+  public void trackLeakCanaryPreStartCheck(@NotNull LeakCanaryPreStartCheckResult checkResult) {
+    myLeakCanaryPreStartChecks.add(checkResult);
+  }
+
+  @Override
+  public void trackLeakCanaryManualTrace(@NotNull TaskMetadata taskMetadata) {
+    myLastTaskMetadata = taskMetadata;
+    myLeakCanaryManualTraceCount++;
   }
 
   public TaskMetadata getLastTaskMetadata() {
@@ -645,6 +641,10 @@ public final class FakeFeatureTracker implements FeatureTracker {
     return myLastTaskProcessingFailedMetadata;
   }
 
+  public int getTaskProcessingFailedCount() {
+    return myTaskProcessingFailedCount;
+  }
+
   public LeakCanaryUiAction getLastLeakCanaryUiAction() {
     return myLastLeakCanaryUiAction;
   }
@@ -655,5 +655,37 @@ public final class FakeFeatureTracker implements FeatureTracker {
 
   public boolean getLeakCanaryAutoInjectPopupShown() {
     return myLeakCanaryAutoInjectPopupShown;
+  }
+
+  public int getTaskEnteredCount() {
+    return myTaskEnteredCount;
+  }
+
+  public int getTaskFinishedCount(@NotNull TaskFinishedState state) {
+    return myTaskFinishedCounts.getOrDefault(state, 0);
+  }
+
+  public int getTaskStartFailedCount() {
+    return myTaskStartFailedCount;
+  }
+
+  public int getLeakCanaryUiActionCount(@NotNull LeakCanaryUiAction uiAction) {
+    return myLeakCanaryUiActionCounts.getOrDefault(uiAction, 0);
+  }
+
+  public int getLeakCanaryLeakAnalysisCount() {
+    return myLeakCanaryLeakAnalysisCount;
+  }
+
+  public List<LeakCanaryWarningCode> getLeakCanaryWarnings() {
+    return myLeakCanaryWarnings;
+  }
+
+  public List<LeakCanaryPreStartCheckResult> getLeakCanaryPreStartChecks() {
+    return myLeakCanaryPreStartChecks;
+  }
+
+  public int getLeakCanaryManualTraceCount() {
+    return myLeakCanaryManualTraceCount;
   }
 }

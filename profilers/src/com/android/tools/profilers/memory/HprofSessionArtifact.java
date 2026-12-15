@@ -20,11 +20,13 @@ import static com.android.tools.profilers.memory.MemoryProfiler.saveHeapDumpToFi
 import com.android.tools.adtui.model.Range;
 import com.android.tools.profiler.proto.Common;
 import com.android.tools.profiler.proto.Memory.HeapDumpInfo;
+import com.android.tools.profilers.ProfilerCaptureFileUtils;
 import com.android.tools.profilers.ProfilerFormat;
 import com.android.tools.profilers.StudioProfilers;
 import com.android.tools.profilers.memory.adapters.CaptureObject;
 import com.android.tools.profilers.sessions.SessionArtifact;
 import com.android.tools.profilers.sessions.SessionsManager;
+import com.android.tools.profilers.tasks.ProfilerTaskType;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.util.containers.ContainerUtil;
 import java.io.OutputStream;
@@ -48,7 +50,7 @@ public final class HprofSessionArtifact extends MemorySessionArtifact<HeapDumpIn
     // An imported recording is named after its file, the only surviving record of its format: an imported ART HPROF and Perfetto heap
     // graph both arrive as MEMORY_HEAP_DUMP events. A live ART heap dump is named after the process, so it falls back to HPROF.
     this(profilers, session, sessionMetaData, info,
-         ProfilerFormat.Hprof.extensionOrDefault(StringUtil.substringAfterLast(sessionMetaData.getSessionName(), ".")));
+         ProfilerFormat.heapDumpExtensionOrDefault(StringUtil.substringAfterLast(sessionMetaData.getSessionName(), ".")));
   }
 
   private HprofSessionArtifact(@NotNull StudioProfilers profilers,
@@ -80,7 +82,7 @@ public final class HprofSessionArtifact extends MemorySessionArtifact<HeapDumpIn
   @NotNull
   @Override
   public String getExportableName() {
-    return MemoryProfiler.generateCaptureFileName();
+    return ProfilerCaptureFileUtils.getExportFileName(ProfilerTaskType.HEAP_DUMP);
   }
 
   @NotNull
@@ -108,15 +110,14 @@ public final class HprofSessionArtifact extends MemorySessionArtifact<HeapDumpIn
       // artifact type so the task handler, export and selection apply unchanged.
       ContainerUtil.map(MemoryProfiler.getJavaHeapGraphsForSession(profilers.getClient(), session, queryRangeUs),
                         info -> new HprofSessionArtifact(profilers, session, sessionMetaData, MemoryProfiler.toHeapDumpInfo(info),
-                                                         ProfilerFormat.Hprof.PERFETTO_HEAP_GRAPH_EXTENSION)));
+                                                         ProfilerFormat.PerfettoHeapDump.DEFAULT_EXTENSION)));
   }
 
   private static boolean shouldSkipArtifact(@NotNull StudioProfilers profilers,
                                             @NotNull Common.Session session,
                                             @NotNull Common.SessionMetaData sessionMetaData) {
-    boolean isTaskBasedUxEnabled = profilers.getIdeServices().getFeatureConfig().isTaskBasedUxEnabled();
     boolean isUnifiedEditorEnabled = profilers.getIdeServices().getFeatureConfig().isHeapDumpTraceInEditorEnabled();
-    return isTaskBasedUxEnabled && isUnifiedEditorEnabled &&
+    return isUnifiedEditorEnabled &&
            sessionMetaData.getType() == Common.SessionMetaData.SessionType.FULL &&
            !SessionsManager.isSessionImported(session);
   }

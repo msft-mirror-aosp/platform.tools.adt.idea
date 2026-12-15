@@ -27,7 +27,7 @@ import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintConfigurat
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintRenderResult
 import com.android.tools.preview.PreviewConfiguration
 import com.android.tools.preview.SingleComposePreviewElementInstance
-import com.android.tools.visuallint.analyzers.WearMarginAnalyzer
+import com.android.tools.uicheck.studio.analyzers.WearMarginAnalyzer
 import org.junit.Assert
 import org.junit.Rule
 import org.junit.Test

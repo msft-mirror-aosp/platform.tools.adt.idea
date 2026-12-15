@@ -49,6 +49,9 @@ public abstract class CaptureDetailsView {
   public abstract void onRemoved();
   public abstract void onReattached();
 
+  /** Requests keyboard focus for the primary interactive content of this view, if any. */
+  public void requestContentFocus() {}
+
   @NotNull
   public abstract JComponent getComponent();
 

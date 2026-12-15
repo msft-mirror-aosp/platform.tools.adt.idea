@@ -18,12 +18,14 @@ package com.android.tools.idea.gradle.project.sync
 import com.android.builder.model.v2.ide.AndroidGradlePluginProjectFlags
 import com.android.builder.model.v2.models.AndroidDsl
 import com.android.builder.model.v2.models.BasicAndroidProject
+import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDependencySelection
 import com.android.builder.model.v2.models.ndk.NativeModule
 import com.android.ide.common.repository.AgpVersion
 import com.android.ide.gradle.model.GradlePluginModel
 import com.android.ide.gradle.model.GradlePropertiesModel
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginProperties
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginPropertiesModelParameters
+import com.android.ide.gradle.model.builder.ProjectMavenCoordinates
 import com.android.ide.gradle.model.dependencies.DeclaredDependencies
 import com.android.tools.idea.gradle.project.sync.AndroidProjectResult.Companion.RuntimeClasspathBehaviour
 import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.ignoreExceptionsAndGet
@@ -100,15 +102,17 @@ enum class ModelFeature(
   // ModelVersion(13, 0) is taken by I217c809052b867642de145041de50b5578bc09f5
   HAS_SOURCES_LIST_AND_JAVADOC_IN_VARIANT_DEPENDENCIES(ModelVersion(14, 0)),
   HAS_BUILD_AWARE_PROJECT_GRAPH(ModelVersion(15, 0)),
-  HAS_TEST_SUITES(ModelVersion(16, 0)),
   HAS_R8_MAPPING_FILE_PATH(ModelVersion(18, 0)),
   HAS_R8_PARTITION_FILE_PATH(ModelVersion(19, 0)),
   HAS_MATCHING_FALLBACKS(ModelVersion(20, 0)),
   HAS_MISSING_DIMENSION_STRATEGY(ModelVersion(21, 0)),
-  HAS_TEST_SUITES_SOURCES(ModelVersion(21, 1)),
   HAS_KEEP_RULES_SOURCES(ModelVersion(22, 0)),
   HAS_AAR_KEEP_RULES_SOURCES(ModelVersion(23, 0)),
-  HAS_SOURCE_PROVIDERS_CONFIGURATION_NAMES(ModelVersion(24, 0));
+  HAS_SOURCE_PROVIDERS_CONFIGURATION_NAMES(ModelVersion(24, 0)),
+  // Model version 25.0 moves test suite targets to BasicVariant.testSuiteVariantTargets and adds the test suite host and device
+  // artifacts to Variant.
+  HAS_TEST_SUITES(ModelVersion(25, 0)),
+  HAS_KMP_ANDROID_DEPENDENCY_SELECTION(ModelVersion(26, 0));
 
   init {
     check(!enabledForModelVersions.isEmpty) { "All features should be enabled for some model versions" }
@@ -140,7 +144,7 @@ enum class ModelFeature(
 }
 
 data class ModelVersions(
-  private val agp: AgpVersion,
+  val agp: AgpVersion,
   private val modelVersion: ModelVersion,
   private val minimumModelConsumer: ModelConsumerVersion?,
 ) {
@@ -171,7 +175,8 @@ fun getLegacyAndroidGradlePluginProperties(
       modelVersions[ModelFeature.HAS_SOURCE_PROVIDERS_CONFIGURATION_NAMES]
   )
     return null // Only fetch the model if it is needed.
-  return controller.findModel(
+  // Only registered on classic Android plugins when older AGP features are missing, so treat as optional.
+  return controller.fetchOptionalModel(
     gradleProject,
     LegacyAndroidGradlePluginProperties::class.java,
     LegacyAndroidGradlePluginPropertiesModelParameters::class.java,
@@ -183,6 +188,29 @@ fun getLegacyAndroidGradlePluginProperties(
     it.matchingFallbacks = !modelVersions[ModelFeature.HAS_MATCHING_FALLBACKS]
     it.missingDimensionStrategies = !modelVersions[ModelFeature.HAS_MISSING_DIMENSION_STRATEGY]
     it.sourceProvidersConfigurationNames = !modelVersions[ModelFeature.HAS_SOURCE_PROVIDERS_CONFIGURATION_NAMES]
+    // This will be set to true dynamically where needed as it only applies to KMP projects.
+    it.kmpAndroidDependencySelection = false
+  }
+}
+
+internal fun getLegacyKmpAndroidGradlePluginProperties(
+  controller: BuildController,
+  gradleProject: BasicGradleProject,
+): LegacyAndroidGradlePluginProperties? {
+  return controller.fetchOptionalModel(
+    gradleProject,
+    LegacyAndroidGradlePluginProperties::class.java,
+    LegacyAndroidGradlePluginPropertiesModelParameters::class.java,
+  ) {
+    it.componentToApplicationIdMap = false
+    it.namespace = false
+    it.dataBinding = false
+    it.mappingFile = false
+    it.matchingFallbacks = false
+    it.missingDimensionStrategies = false
+    it.sourceProvidersConfigurationNames = false
+    // Fetch the dependencySelection through reflection.
+    it.kmpAndroidDependencySelection = true
   }
 }
 
@@ -214,24 +242,49 @@ internal class BasicV2AndroidModuleGradleProject(
   override fun getGradleModuleAction(internedModels: InternedModels, buildInfo: BuildInfo): ActionToRun<GradleModule> {
     return ActionToRun(
       fun(controller: BuildController): GradleModule {
+        fun fallbackJavaModule(hasKotlinMultiPlatform: Boolean = false): JavaModule {
+          if (!syncActionOptions.flags.studioResilientSyncIsEnabled) {
+            error("Cannot get required Android models for $gradleProject")
+          }
+          // If we were unable to create an AndroidModule we have enough data to create a JavaModule. This is a fallback allowing
+          // users access to at least build configuration files.
+          return JavaModule(
+            gradleProject,
+            kotlinGradleModel = null,
+            kaptGradleModel = null,
+            hasKotlinMultiPlatform = hasKotlinMultiPlatform,
+            fetchV2SyncIssues = true,
+          )
+        }
+
+        // Versions confirmed this is an AGP V2 project, so these models are required; stop immediately if any fails.
+        val gradlePluginModel = controller.fetchRequiredModel(gradleProject, GradlePluginModel::class.java) ?: return fallbackJavaModule()
+        val hasKotlinMultiPlatform = gradlePluginModel.hasKotlinMultiPlatform()
         val basicAndroidProject =
-          controller.findNonParameterizedV2Model(gradleProject, BasicAndroidProject::class.java)
-            ?: error("Cannot get BasicAndroidProject model for $gradleProject")
+          controller.fetchRequiredModel(gradleProject, BasicAndroidProject::class.java) ?: return fallbackJavaModule(hasKotlinMultiPlatform)
         val androidProject =
-          controller.findNonParameterizedV2Model(gradleProject, com.android.builder.model.v2.models.AndroidProject::class.java)
-            ?: error("Cannot get V2AndroidProject model for $gradleProject")
+          controller.fetchRequiredModel(gradleProject, com.android.builder.model.v2.models.AndroidProject::class.java)
+            ?: return fallbackJavaModule(hasKotlinMultiPlatform)
         val androidDsl =
-          controller.findNonParameterizedV2Model(gradleProject, AndroidDsl::class.java)
-            ?: error("Cannot get AndroidDsl model for $gradleProject")
-        val legacyAndroidGradlePluginProperties = getLegacyAndroidGradlePluginProperties(controller, gradleProject, modelVersions)
+          controller.fetchRequiredModel(gradleProject, AndroidDsl::class.java) ?: return fallbackJavaModule(hasKotlinMultiPlatform)
         val gradlePropertiesModel =
-          controller.findModel(gradleProject, GradlePropertiesModel::class.java)
-            ?: error("Cannot get GradlePropertiesModel (V2) for project '$gradleProject'")
+          controller.fetchRequiredModel(gradleProject, GradlePropertiesModel::class.java)
+            ?: return fallbackJavaModule(hasKotlinMultiPlatform)
+        val declaredDependencies = controller.fetchOptionalModel(gradleProject, DeclaredDependencies::class.java)
+        val legacyAndroidGradlePluginProperties = getLegacyAndroidGradlePluginProperties(controller, gradleProject, modelVersions)
 
-        val declaredDependencies = controller.findModel(gradleProject, DeclaredDependencies::class.java)
-        val hasKotlinMultiPlatform = controller.findModel(gradleProject, GradlePluginModel::class.java)?.hasKotlinMultiPlatform() == true
+        val mavenCoordinates = controller.fetchOptionalModel(gradleProject, ProjectMavenCoordinates::class.java)
 
-        val modelCache = modelCacheV2Impl(internedModels, modelVersions, syncActionOptions.syncTestMode)
+        // Even when phased sync is on, missing project dependencies should still be reported as failures unless resilient sync is enabled
+        // (where broken dependencies may have fallen back to JavaModule).
+        val modelCache =
+          modelCacheV2Impl(
+            internedModels,
+            modelVersions,
+            syncActionOptions.syncTestMode,
+            lenientModuleResolution = syncActionOptions.flags.studioResilientSyncIsEnabled,
+            isResilientSyncEnabled = syncActionOptions.flags.studioResilientSyncIsEnabled,
+          )
         val rootBuildId = buildInfo.buildPathMap[":"] ?: error("Root build (':') not found")
         val androidProjectResult =
           AndroidProjectResult.V2Project(
@@ -255,6 +308,7 @@ internal class BasicV2AndroidModuleGradleProject(
               ),
             additionalArtifactsInModel = syncActionOptions.flags.studioFlagMultiVariantAdditionalArtifactSupport,
             declaredDependencies = declaredDependencies,
+            mavenCoordinates = mavenCoordinates,
           )
 
         return androidProjectResult
@@ -304,16 +358,45 @@ internal class BasicV2AndroidModuleGradleProject(
       )
 }
 
-/** The container class of non-Android modules. */
+/** The container class of non-Android modules (including `com.android.kotlin.multiplatform.library`, which has no `Versions` model). */
 internal class BasicNonAndroidIncompleteGradleModule(gradleProject: BasicGradleProject, buildPath: String) :
   BasicIncompleteGradleModule(gradleProject, buildPath) {
   override fun getGradleModuleAction(internedModels: InternedModels, buildInfo: BuildInfo): ActionToRun<GradleModule> {
     return ActionToRun(
       fun(controller: BuildController): GradleModule {
-        val kotlinGradleModel = controller.findModel(gradleProject, KotlinGradleModel::class.java)
-        val kaptGradleModel = controller.findModel(gradleProject, KaptGradleModel::class.java)
-        val hasKotlinMultiPlatform = controller.findModel(gradleProject, GradlePluginModel::class.java)?.hasKotlinMultiPlatform() == true
-        return JavaModule(gradleProject, kotlinGradleModel, kaptGradleModel, hasKotlinMultiPlatform)
+        // Kotlin and Kapt models are optional on non-Android modules.
+        val kotlinGradleModel = controller.fetchOptionalModel(gradleProject, KotlinGradleModel::class.java)
+        val kaptGradleModel = controller.fetchOptionalModel(gradleProject, KaptGradleModel::class.java)
+        // GradlePluginModel is registered on all projects by AndroidStudioToolingPlugin.
+        val hasKotlinMultiPlatform =
+          controller.fetchRequiredModel(gradleProject, GradlePluginModel::class.java)?.hasKotlinMultiPlatform() == true
+        // AndroidDependencySelection is only fetched for android KMP projects and will return null for JVM KMP.
+        val kmpAndroidDependencySelection =
+          if (hasKotlinMultiPlatform) {
+            controller.fetchOptionalModel(gradleProject, KotlinMultiplatformAndroidDependencySelection::class.java)
+          } else null
+        // Fall back to LegacyAndroidGradlePluginProperties on older AGPs (< modelVersion 26.0) only requesting the DependencySelection.
+        val legacyProperties =
+          if (hasKotlinMultiPlatform && kmpAndroidDependencySelection == null) {
+            getLegacyKmpAndroidGradlePluginProperties(controller, gradleProject)
+          } else null
+        // If this is an Android KMP project, then we would have managed to get the AndroidDependencySelection or the
+        // LegacyAndroidGradlePluginProperties.
+        val isKmpAndroidModule = kmpAndroidDependencySelection != null || legacyProperties != null
+        val declaredDependencies =
+          if (isKmpAndroidModule) controller.fetchOptionalModel(gradleProject, DeclaredDependencies::class.java) else null
+        val mavenCoordinates =
+          if (isKmpAndroidModule) controller.fetchOptionalModel(gradleProject, ProjectMavenCoordinates::class.java) else null
+        return JavaModule(
+          gradleProject = gradleProject,
+          kotlinGradleModel = kotlinGradleModel,
+          kaptGradleModel = kaptGradleModel,
+          hasKotlinMultiPlatform = hasKotlinMultiPlatform,
+          kmpAndroidDependencySelection = kmpAndroidDependencySelection,
+          legacyAndroidGradlePluginProperties = legacyProperties,
+          declaredDependencies = declaredDependencies,
+          mavenCoordinates = mavenCoordinates,
+        )
       },
       fetchesV1Models = false,
       fetchesKotlinModels = true,
@@ -352,6 +435,7 @@ private fun createAndroidModuleV2(
     androidProjectV2 = androidProjectResult.androidProjectV2,
     androidDsl = androidProjectResult.androidDsl,
     declaredDependencies = androidProjectResult.declaredDependencies,
+    mavenCoordinates = androidProjectResult.mavenCoordinates,
     hasKotlinMultiPlatform = hasKotlinMultiPlatform,
   )
 }

@@ -21,6 +21,7 @@ import com.android.sdklib.SdkVersionInfo
 import com.android.tools.adtui.device.FormFactor
 import com.android.tools.adtui.validation.Validator
 import com.android.tools.adtui.validation.createValidator
+import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.gradle.model.IdeArtifactLibrary
 import com.android.tools.idea.gradle.project.model.GradleAndroidDependencyModel
 import com.android.tools.idea.gradle.project.model.GradleAndroidModel
@@ -41,15 +42,26 @@ import com.android.tools.idea.project.AndroidProjectInfo
 import com.android.tools.idea.projectsystem.getSyncManager
 import com.android.tools.idea.util.androidFacet
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
+import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.module.Module
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.TopGap
 import com.intellij.ui.dsl.builder.panel
-import com.jetbrains.rd.util.firstOrNull
+import java.awt.event.ItemEvent
 import javax.swing.JComboBox
 import javax.swing.JPanel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.android.util.AndroidBundle
 import org.jetbrains.annotations.VisibleForTesting
 
@@ -71,7 +83,16 @@ class ConfigureBaselineProfilesModuleStep(model: NewBaselineProfilesModuleModel,
 
   @VisibleForTesting val targetModuleCombo: JComboBox<Module> = ModuleComboProvider().createComponent()
 
-  @VisibleForTesting @Suppress("DialogTitleCapitalization") val useGmdCheck = JBCheckBox("Use Gradle Managed Device", false)
+  @VisibleForTesting @Suppress("DialogTitleCapitalization") val useGmdCheck = JBCheckBox("Use Gradle Managed Device", model.useGmd.get())
+
+  private val scopeDisposable: Disposable =
+    Disposer.newDisposable("ConfigureBaselineProfilesModuleStep").also { child ->
+      if (disposable != null && !Disposer.tryRegister(disposable, child)) {
+        Disposer.dispose(child)
+      }
+    }
+
+  @VisibleForTesting lateinit var bindTargetModuleJob: Job
 
   init {
     bindTargetModule()
@@ -84,47 +105,89 @@ class ConfigureBaselineProfilesModuleStep(model: NewBaselineProfilesModuleModel,
   }
 
   private fun bindTargetModule() {
-
-    // Map each module with the parsed manifests. This allows to check later
-    // what uses-feature tags are defined in the manifest and whether a module is for tv,
-    // automotive and/or wear. We only enable GMD for smartphones.
-    val appModules =
-      AndroidProjectInfo.getInstance(model.project)
-        .getAllModulesOfProjectType(AndroidProjectTypes.PROJECT_TYPE_APP)
-        .filter { it.androidFacet != null }
-        .associateWith { module ->
-          AndroidManifestIndex.getDataForMergedManifestContributors(module.androidFacet!!).toList().flatMap { it.usedFeatures }
-        }
-
-    appModules.forEach { e -> targetModuleCombo.addItem(e.key) }
-
-    targetModuleCombo.addItemListener { itemEvent ->
-      useGmdCheck.isEnabled = appModules[itemEvent.item]?.usesFeatureAutomotiveOrWearOrTv() == false
-      useGmdCheck.isSelected = false
-    }
-
-    // Tries to select the first non automotive, tv, wear project
-    appModules
-      .toList()
-      .firstOrNull { !it.second.usesFeatureAutomotiveOrWearOrTv() }
-      ?.first
-      ?.let {
-        model.targetModule.value = it
-        useGmdCheck.isEnabled = true
-        useGmdCheck.isSelected = false
-      }
-
-    // If nothing was selected, then select the first of the list and set `use gmd` false
-    if (!model.targetModule.isPresent.get()) {
-      appModules.firstOrNull()?.let { model.targetModule.value = it.key }
-      useGmdCheck.isEnabled = false
-      useGmdCheck.isSelected = false
-    }
-
-    bindings.bindTwoWay(SelectedItemProperty(targetModuleCombo), model.targetModule)
-
     val targetModuleValidator = ModuleSelectedValidator()
     validatorPanel.registerValidator(model.targetModule, createValidator { value -> targetModuleValidator.validate(value) })
+    useGmdCheck.isEnabled = false
+
+    bindTargetModuleJob =
+      scopeDisposable.createCoroutineScope(Dispatchers.Default).launch {
+        if (model.project.isDisposed) {
+          return@launch
+        }
+
+        // Map each module with the parsed manifests. This allows to check later
+        // what uses-feature tags are defined in the manifest and whether a module is for tv,
+        // automotive and/or wear. We only enable GMD for smartphones.
+        val appModules =
+          smartReadAction(model.project) {
+            if (model.project.isDisposed) {
+              return@smartReadAction emptyMap()
+            }
+            AndroidProjectInfo.getInstance(model.project)
+              .getAllModulesOfProjectType(AndroidProjectTypes.PROJECT_TYPE_APP)
+              .mapNotNull { module ->
+                ProgressManager.checkCanceled()
+                val facet = module.androidFacet ?: return@mapNotNull null
+                module to AndroidManifestIndex.getDataForMergedManifestContributors(facet).toList().flatMap { it.usedFeatures }
+              }
+              .toMap()
+          }
+
+        // Switch back to the EDT to update Swing widgets and observable bindings from the
+        // precomputed map above (UI/observable-only: no project model, VFS, index, or PSI
+        // access). Dispatchers.EDT defaults to ModalityState.nonModal(), which would defer
+        // this block until the modal New Module Wizard dialog closes; adding
+        // ModalityState.any().asContextElement() allows this UI update to run while the
+        // wizard dialog is open (matching ConfigureModuleStep, since bindTargetModule()
+        // starts during step construction before the panel is attached to a showing window).
+        withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+          if (
+            !isActive ||
+              Disposer.isDisposed(this@ConfigureBaselineProfilesModuleStep) ||
+              Disposer.isDisposed(scopeDisposable) ||
+              model.project.isDisposed
+          ) {
+            return@withContext
+          }
+
+          val validAppModules = appModules.filterKeys { !it.isDisposed }
+          validAppModules.keys.forEach { targetModuleCombo.addItem(it) }
+
+          if (model.targetModule.valueOrNull?.let { it.isDisposed || it !in validAppModules } == true) {
+            model.targetModule.clear()
+          }
+
+          if (!model.targetModule.isPresent.get()) {
+            // Tries to select the first non automotive, tv, wear project; falls back to the first module.
+            val defaultModule =
+              validAppModules.entries.firstOrNull { !it.value.usesFeatureAutomotiveOrWearOrTv() }?.key ?: validAppModules.keys.firstOrNull()
+            defaultModule?.let { model.targetModule.value = it }
+            useGmdCheck.isSelected = false
+          }
+
+          // Sync combo selection before registering ItemListener and two-way binding so initial
+          // programmatic synchronization does not reset a pre-populated useGmd state.
+          targetModuleCombo.selectedItem = model.targetModule.valueOrNull
+          val canUseGmd = validAppModules[model.targetModule.valueOrNull]?.usesFeatureAutomotiveOrWearOrTv() == false
+          useGmdCheck.isEnabled = canUseGmd
+          if (!canUseGmd) {
+            useGmdCheck.isSelected = false
+          }
+
+          bindings.bindTwoWay(SelectedItemProperty(targetModuleCombo), model.targetModule)
+
+          targetModuleCombo.addItemListener { itemEvent ->
+            if (itemEvent.stateChange == ItemEvent.SELECTED) {
+              val selectedModule = itemEvent.item as? Module
+              useGmdCheck.isEnabled = selectedModule?.let { validAppModules[it]?.usesFeatureAutomotiveOrWearOrTv() } == false
+              useGmdCheck.isSelected = false
+            } else if (targetModuleCombo.selectedItem == null) {
+              useGmdCheck.isEnabled = false
+              useGmdCheck.isSelected = false
+            }
+          }
+        }
+      }
   }
 
   private fun validateAgpVersion() =
@@ -261,6 +324,11 @@ class ConfigureBaselineProfilesModuleStep(model: NewBaselineProfilesModuleModel,
       cell(useGmdCheck)
       rowComment(AndroidBundle.message("android.wizard.module.help.baselineprofiles.usegmd.description"))
     }
+  }
+
+  override fun dispose() {
+    Disposer.dispose(scopeDisposable)
+    super.dispose()
   }
 
   override fun onEntering() {

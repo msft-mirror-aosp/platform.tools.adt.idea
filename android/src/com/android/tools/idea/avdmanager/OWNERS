@@ -6,3 +6,4 @@ hanchu@google.com
 rosej@google.com
 rpaquay@google.com
 sprigogin@google.com
+include platform/tools/base:/owners/android_studio_OWNERS

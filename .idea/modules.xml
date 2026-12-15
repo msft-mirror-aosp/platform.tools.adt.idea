@@ -34,7 +34,6 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/onboarding-common/aiplugin.android.onboarding-common.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/onboarding-common/aiplugin.android.onboarding-common.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/onboarding-tests/aiplugin.android.onboarding-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/onboarding-tests/aiplugin.android.onboarding-tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/onboarding-test-utils/aiplugin.android.onboarding-test-utils.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/onboarding-test-utils/aiplugin.android.onboarding-test-utils.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/quickedit-evals/aiplugin.android.quickedit.evals.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/quickedit-evals/aiplugin.android.quickedit.evals.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/rag-evals/aiplugin.android.rag.evals.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/rag-evals/aiplugin.android.rag.evals.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/shared/aiplugin.android.shared.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/shared/aiplugin.android.shared.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/shared/aiplugin.android.shared.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/android/shared/aiplugin.android.shared.tests.iml" />
@@ -76,6 +75,7 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/evals/aiplugin.editor.prediction.collection.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/editor/evals/aiplugin.editor.prediction.collection.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/experimental/aiplugin.experimental.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/experimental/aiplugin.experimental.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/experimental/aiplugin.experimental.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/experimental/aiplugin.experimental.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/gemini-plugin/gemini-plugin.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/gemini-plugin/gemini-plugin.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ij-platform/aiplugin.ij-platform.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ij-platform/aiplugin.ij-platform.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ij-platform-plugin/aiplugin.ij-platform-plugin.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ij-platform-plugin/aiplugin.ij-platform-plugin.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ij-platform/aiplugin.ij-platform-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ij-platform/aiplugin.ij-platform-tests.iml" />
@@ -212,7 +212,6 @@
       <module fileurl="file://$PROJECT_DIR$/../../base/lint/libs/lint-api/android.sdktools.lint-api.iml" filepath="$PROJECT_DIR$/../../base/lint/libs/lint-api/android.sdktools.lint-api.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/lint/libs/lint-checks/android.sdktools.lint-checks.iml" filepath="$PROJECT_DIR$/../../base/lint/libs/lint-checks/android.sdktools.lint-checks.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/lint/libs/lint-model/android.sdktools.lint-model.iml" filepath="$PROJECT_DIR$/../../base/lint/libs/lint-model/android.sdktools.lint-model.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../base/visual-lint/android.sdktools.visual-lint.iml" filepath="$PROJECT_DIR$/../../base/visual-lint/android.sdktools.visual-lint.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/lint/cli/android.sdktools.lint.cli.iml" filepath="$PROJECT_DIR$/../../base/lint/cli/android.sdktools.lint.cli.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/lint/cli/android.sdktools.lint.cli.uast.test.iml" filepath="$PROJECT_DIR$/../../base/lint/cli/android.sdktools.lint.cli.uast.test.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/lint/libs/lint-gradle/android.sdktools.lint.gradle.iml" filepath="$PROJECT_DIR$/../../base/lint/libs/lint-gradle/android.sdktools.lint.gradle.iml" />
@@ -259,6 +258,8 @@
       <module fileurl="file://$PROJECT_DIR$/../../base/threading-agent/android.sdktools.threading-agent.tests.iml" filepath="$PROJECT_DIR$/../../base/threading-agent/android.sdktools.threading-agent.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/tracer/android.sdktools.tracer.iml" filepath="$PROJECT_DIR$/../../base/tracer/android.sdktools.tracer.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/tracer/android.sdktools.tracer.tests.iml" filepath="$PROJECT_DIR$/../../base/tracer/android.sdktools.tracer.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../base/uicheck/common/android.sdktools.uicheck.common.iml" filepath="$PROJECT_DIR$/../../base/uicheck/common/android.sdktools.uicheck.common.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../base/uicheck/studio-validators/android.sdktools.uicheck.studio-validators.iml" filepath="$PROJECT_DIR$/../../base/uicheck/studio-validators/android.sdktools.uicheck.studio-validators.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/zipflinger/android.sdktools.zipflinger.iml" filepath="$PROJECT_DIR$/../../base/zipflinger/android.sdktools.zipflinger.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/zipflinger/android.sdktools.zipflinger.tests.iml" filepath="$PROJECT_DIR$/../../base/zipflinger/android.sdktools.zipflinger.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../emulator/tests/android.tools.emulator.tests.iml" filepath="$PROJECT_DIR$/../../emulator/tests/android.tools.emulator.tests.iml" />
@@ -291,6 +292,8 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/asfp/base/asfp.base.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/asfp/base/asfp.base.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/asfp/cxx/asfp.cxx.iml" filepath="$PROJECT_DIR$/../../vendor/google/asfp/cxx/asfp.cxx.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/asfp/cxx/asfp.cxx.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/asfp/cxx/asfp.cxx.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/asfp/soong-model/asfp.soong-model.iml" filepath="$PROJECT_DIR$/../../vendor/google/asfp/soong-model/asfp.soong-model.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/asfp/soong-model/asfp.soong-model.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/asfp/soong-model/asfp.soong-model.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/asfp/external/core/asfp.external.core.iml" filepath="$PROJECT_DIR$/../../vendor/google/asfp/external/core/asfp.external.core.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/asfp/external/core/asfp.external.core.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/asfp/external/core/asfp.external.core.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/asfp/external/gemini/asfp.external.gemini.iml" filepath="$PROJECT_DIR$/../../vendor/google/asfp/external/gemini/asfp.external.gemini.iml" />
@@ -701,6 +704,7 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/intellij.android.projectSystem.lightbuild.iml" filepath="$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/intellij.android.projectSystem.lightbuild.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/intellij.android.projectSystem.lightbuild.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/intellij.android.projectSystem.lightbuild.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/workspace-model-dump/workspace-model-dump.iml" filepath="$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/workspace-model-dump/workspace-model-dump.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lightbuild-plugin/end-to-end-tests/lightbuild.end-to-end-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/lightbuild-plugin/end-to-end-tests/lightbuild.end-to-end-tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lightbuild-plugin/lightbuild.projectSystem.iml" filepath="$PROJECT_DIR$/../../vendor/google/lightbuild-plugin/lightbuild.projectSystem.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lightbuild-plugin/lightbuild.projectSystem.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/lightbuild-plugin/lightbuild.projectSystem.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lightbuild-plugin/workspace-model-dump/lightbuild.workspace-model-dump.iml" filepath="$PROJECT_DIR$/../../vendor/google/lightbuild-plugin/workspace-model-dump/lightbuild.workspace-model-dump.iml" />
@@ -725,6 +729,7 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/targetsdkversion-upgrade-assistant/targetsdkversion-upgrade-assistant.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/targetsdkversion-upgrade-assistant/targetsdkversion-upgrade-assistant.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../studio/google/cloud/testing/test-recorder/test-recorder.iml" filepath="$PROJECT_DIR$/../../studio/google/cloud/testing/test-recorder/test-recorder.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../studio/google/cloud/testing/test-recorder/gradle/test-recorder.gradle.iml" filepath="$PROJECT_DIR$/../../studio/google/cloud/testing/test-recorder/gradle/test-recorder.gradle.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../studio/google/cloud/testing/test-recorder/gradle/test-recorder.gradle.tests.iml" filepath="$PROJECT_DIR$/../../studio/google/cloud/testing/test-recorder/gradle/test-recorder.gradle.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../studio/google/cloud/testing/test-recorder/test-recorder.tests.iml" filepath="$PROJECT_DIR$/../../studio/google/cloud/testing/test-recorder/test-recorder.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/testutils/testutils-tests.iml" filepath="$PROJECT_DIR$/../../base/testutils/testutils-tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/url-assistant/url-assistant.iml" filepath="$PROJECT_DIR$/../../vendor/google/url-assistant/url-assistant.iml" />
@@ -735,6 +740,7 @@
       <module fileurl="file://$PROJECT_DIR$/../../base/usb-devices/usb-devices.iml" filepath="$PROJECT_DIR$/../../base/usb-devices/usb-devices.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../base/usb-devices/usb-devices.tests.iml" filepath="$PROJECT_DIR$/../../base/usb-devices/usb-devices.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/automated-updates/intellij.android.automated-updates.iml" filepath="$PROJECT_DIR$/automated-updates/intellij.android.automated-updates.iml" />
+      <module fileurl="file://$PROJECT_DIR$/automated-updates/intellij.android.automated-updates.tests.iml" filepath="$PROJECT_DIR$/automated-updates/intellij.android.automated-updates.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/utp/utp.iml" filepath="$PROJECT_DIR$/utp/utp.iml" />
       <module fileurl="file://$PROJECT_DIR$/utp/utp.tests.iml" filepath="$PROJECT_DIR$/utp/utp.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/whats-new-assistant/whats-new-assistant.iml" filepath="$PROJECT_DIR$/whats-new-assistant/whats-new-assistant.iml" />
@@ -756,18 +762,16 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/compdb/altlang.compdb.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/compdb/altlang.compdb.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/cxx/native-workspace/altlang.cxx.native-workspace.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/cxx/native-workspace/altlang.cxx.native-workspace.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/lldb-builtin/altlang.dap.lldb-builtin.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/lldb-builtin/altlang.dap.lldb-builtin.tests.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/python/altlang.python.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/python/altlang.python.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/adapter-kit/altlang.dap.adapter-kit.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/adapter-kit/altlang.dap.adapter-kit.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/adapter-kit/altlang.dap.adapter-kit.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/adapter-kit/altlang.dap.adapter-kit.tests.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/go/altlang.go.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/go/altlang.go.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/go/altlang.go.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/go/altlang.go.tests.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/python/altlang.python.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/python/altlang.python.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/languages/catalog/altlang.languages.catalog.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/languages/catalog/altlang.languages.catalog.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/languages/catalog/altlang.languages.catalog.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/languages/catalog/altlang.languages.catalog.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/vsidl/altlang.vsidl.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/vsidl/altlang.vsidl.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/lldb/altlang.lldb.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/lldb/altlang.lldb.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/value-format/altlang.dap.valueformat.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/value-format/altlang.dap.valueformat.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/rust/altlang.rust.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/rust/altlang.rust.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/rust-analyzer/altlang.rust-analyzer.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/rust-analyzer/altlang.rust-analyzer.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/rust-analyzer/altlang.rust-analyzer.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/rust-analyzer/altlang.rust-analyzer.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/stepping-extra/altlang.dap.stepping-extra.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/stepping-extra/altlang.dap.stepping-extra.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/rust/altlang.rust.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/rust/altlang.rust.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/test/headless-emulator/altlang.test.headless-emulator.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/test/headless-emulator/altlang.test.headless-emulator.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/vsidl/altlang.vsidl.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/vsidl/altlang.vsidl.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/ios-lang/ios-lang-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/ios-lang/ios-lang-tests.iml" />
@@ -777,6 +781,7 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/dap/core/altlang.dap.core.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/dap/core/altlang.dap.core.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/languages/aswb-plugin/altlang-languages-aswb.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/languages/aswb-plugin/altlang-languages-aswb.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/google3/altlang.google3.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/google3/altlang.google3.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/google3/altlang.google3.testutils.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/google3/altlang.google3.testutils.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/test/emulator/altlang.test.emulator.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/test/emulator/altlang.test.emulator.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/languages/optional-file-type/altlang.languages.optional-file-type.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/languages/optional-file-type/altlang.languages.optional-file-type.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/lsp/parserless-commenter/altlang.lsp.parserless-commenter.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/lsp/parserless-commenter/altlang.lsp.parserless-commenter.iml" />

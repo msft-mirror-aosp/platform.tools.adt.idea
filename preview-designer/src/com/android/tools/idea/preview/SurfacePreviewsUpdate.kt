@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.preview
 
+import com.android.ide.common.rendering.api.SessionParams.RenderingMode
 import com.android.ide.common.resources.configuration.FolderConfiguration
 import com.android.tools.configurations.Configuration
 import com.android.tools.idea.common.model.DisplaySettings
@@ -36,8 +37,19 @@ import com.android.tools.idea.uibuilder.model.NlComponentRegistrar
 import com.android.tools.idea.uibuilder.scene.LayoutlibSceneManager
 import com.android.tools.idea.uibuilder.surface.NlDesignSurface
 import com.android.tools.idea.util.findAndroidModule
+import com.android.tools.preview.ConfigurablePreviewElement
 import com.android.tools.preview.PreviewDisplaySettings
 import com.android.tools.preview.PreviewElement
+import com.android.tools.preview.config.ExpandAxis
+import com.android.tools.preview.config.Preview.DeviceSpec.DEFAULT_DPI
+import com.android.tools.preview.config.ScrollTarget
+import com.android.tools.preview.config.parseDeviceSpecExpandMetrics
+import com.android.tools.rendering.RenderResult
+import com.android.tools.rendering.RenderTask
+import com.android.tools.rendering.compose.hasUnsupportedComposePreviewDeviceSpecWarning
+import com.android.tools.rendering.measuredCanvasDimensions
+import com.android.tools.rendering.viewBoundsDimensions
+import com.google.wireless.android.sdk.stats.PreviewRefreshEvent.SinglePreviewRender.DeviceSpecRenderInfo
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
@@ -61,6 +73,7 @@ import org.jetbrains.annotations.VisibleForTesting
  * @param refreshOrder a function that maps scene managers to integers. Then the previews will be refreshed in ascending order according to
  *   these integers. Also, the order between previews mapped to the same integer is not guaranteed.
  * @param refreshEventBuilder optional [PreviewRefreshEventBuilder] used for collecting metrics
+ * @param effectiveDeviceSpec returns the effective device spec string used to render a [PreviewElement] for telemetry
  */
 suspend fun <T : PreviewElement<*>> NlDesignSurface.refreshExistingPreviewElements(
   progressIndicator: ProgressIndicator,
@@ -69,6 +82,7 @@ suspend fun <T : PreviewElement<*>> NlDesignSurface.refreshExistingPreviewElemen
   refreshFilter: (LayoutlibSceneManager) -> Boolean = { true },
   refreshOrder: (LayoutlibSceneManager) -> Int = { 0 },
   refreshEventBuilder: PreviewRefreshEventBuilder?,
+  effectiveDeviceSpec: (T) -> String? = { (it as? ConfigurablePreviewElement<*>)?.configuration?.deviceSpec },
 ) {
   val previewElementsToSceneManagers =
     sceneManagers.filter(refreshFilter).sortedBy(refreshOrder).mapNotNull {
@@ -81,7 +95,11 @@ suspend fun <T : PreviewElement<*>> NlDesignSurface.refreshExistingPreviewElemen
     progressIndicator.text = message("refresh.progress.indicator.rendering.preview", index + 1, previewElementsToSceneManagers.size)
     val (previewElement, sceneManager) = pair
     // When showing decorations, show the full device size
-    renderAndTrack(configureLayoutlibSceneManager(previewElement.displaySettings, sceneManager), refreshEventBuilder)
+    renderAndTrack(
+      configureLayoutlibSceneManager(previewElement.displaySettings, sceneManager),
+      refreshEventBuilder,
+      effectiveDeviceSpec(previewElement),
+    )
   }
 }
 
@@ -100,6 +118,7 @@ suspend fun <T : PreviewElement<*>> NlDesignSurface.refreshExistingPreviewElemen
  * @param modelUpdater [NlModelUpdaterInterface] to be used for updating the [NlModel]
  * @param configureLayoutlibSceneManager helper called when the method needs to configure a [LayoutlibSceneManager].
  * @param refreshEventBuilder optional [PreviewRefreshEventBuilder] used for collecting metrics
+ * @param effectiveDeviceSpec returns the effective device spec string used to render a [PsiPreviewElement] for telemetry
  */
 suspend fun <T : PsiPreviewElement> NlDesignSurface.updatePreviewsAndRefresh(
   reinflate: Boolean,
@@ -113,6 +132,7 @@ suspend fun <T : PsiPreviewElement> NlDesignSurface.updatePreviewsAndRefresh(
   navigationHandler: AbstractPreviewNavigationHandler,
   configureLayoutlibSceneManager: (PreviewDisplaySettings, LayoutlibSceneManager) -> LayoutlibSceneManager,
   refreshEventBuilder: PreviewRefreshEventBuilder?,
+  effectiveDeviceSpec: (T) -> String? = { (it as? ConfigurablePreviewElement<*>)?.configuration?.deviceSpec },
 ): List<T> {
   val debugLogger = if (log.isDebugEnabled) PreviewElementDebugLogger(log) else null
 
@@ -222,7 +242,7 @@ suspend fun <T : PsiPreviewElement> NlDesignSurface.updatePreviewsAndRefresh(
   withContext(Dispatchers.EDT) { revalidateScrollArea() }
 
   // Finally, render
-  elementsToSceneManagers.forEachIndexed { idx, (_, sceneManager) ->
+  elementsToSceneManagers.forEachIndexed { idx, (previewElement, sceneManager) ->
     progressIndicator.text = message("refresh.progress.indicator.rendering.preview", idx + 1, elementsToSceneManagers.size)
 
     // Some components (e.g. Popup) delay their content placement and wrap them into a coroutine
@@ -230,7 +250,11 @@ suspend fun <T : PsiPreviewElement> NlDesignSurface.updatePreviewsAndRefresh(
     // re-render, to make sure the queued behaviors are triggered and displayed in static preview.
     sceneManager.sceneRenderConfiguration.executeCallbacksAfterRender.set(true)
     sceneManager.sceneRenderConfiguration.doubleRender.set(true)
-    renderAndTrack(sceneManager, refreshEventBuilder)
+    renderAndTrack(
+      sceneManager,
+      refreshEventBuilder,
+      effectiveDeviceSpec(previewElement),
+    )
   }
 
   debugLogger?.logRenderComplete(this)
@@ -309,17 +333,70 @@ suspend fun <T : PsiPreviewElement> NlDesignSurface.createOrReuseModelForPreview
   return newModel
 }
 
-private suspend fun renderAndTrack(sceneManager: LayoutlibSceneManager, refreshEventBuilder: PreviewRefreshEventBuilder?) {
+private suspend fun renderAndTrack(
+  sceneManager: LayoutlibSceneManager,
+  refreshEventBuilder: PreviewRefreshEventBuilder?,
+  deviceSpec: String? = null,
+) {
   val inflate = sceneManager.sceneRenderConfiguration.needsInflation.get()
   val quality = sceneManager.sceneRenderConfiguration.quality
   val startMs = System.currentTimeMillis()
   sceneManager.requestRenderAndWait()
   val renderResult = sceneManager.renderResult
+  val configuration = sceneManager.model.configuration
+  val densityDpi = configuration.density.dpiValue.takeIf { it > 0 } ?: DEFAULT_DPI
   refreshEventBuilder?.addPreviewRenderDetails(
     renderResult?.isErrorResult() == true,
     inflate,
     quality,
     System.currentTimeMillis() - startMs,
     renderResult?.logger?.messages?.singleOrNull()?.throwable?.javaClass?.simpleName,
+    buildDeviceSpecRenderInfo(deviceSpec, renderResult, densityDpi, configuration, quality),
   )
+}
+
+@VisibleForTesting
+internal fun buildDeviceSpecRenderInfo(
+  deviceSpec: String?,
+  renderResult: RenderResult?,
+  densityDpi: Int,
+  configuration: Configuration? = null,
+  quality: Float = 1f,
+): DeviceSpecRenderInfo? {
+  val metrics = parseDeviceSpecExpandMetrics(deviceSpec) ?: return null
+  val builder = DeviceSpecRenderInfo.newBuilder()
+  when (metrics.expandAxis) {
+    ExpandAxis.vertical -> builder.setExpandAxis(DeviceSpecRenderInfo.ExpandAxis.VERTICAL)
+    ExpandAxis.horizontal -> builder.setExpandAxis(DeviceSpecRenderInfo.ExpandAxis.HORIZONTAL)
+    null -> {}
+  }
+  builder.setHasCustomMaxSize(metrics.hasCustomMaxSize)
+  when (metrics.scrollTo) {
+    ScrollTarget.End -> builder.setScrollTo(DeviceSpecRenderInfo.ScrollTo.END)
+    null -> {}
+  }
+  val isSuccess = renderResult != null && !renderResult.isErrorResult()
+  val canvasDims = renderResult?.let { measuredCanvasDimensions(configuration, it) }
+  val expandDims = renderResult?.let { viewBoundsDimensions(it.rootViews, it.rootViewDimensions) }
+  val expandSettings = metrics.expandSettings
+  val hitExpandSizeCap =
+    if (isSuccess && expandDims != null && expandSettings != null) {
+      val capPx = expandSettings.maxSizePx(densityDpi)
+      when (expandSettings.axis) {
+        ExpandAxis.vertical -> renderResult.renderingMode == RenderingMode.V_SCROLL && expandDims.height >= capPx
+        ExpandAxis.horizontal -> renderResult.renderingMode == RenderingMode.H_SCROLL && expandDims.width >= capPx
+      }
+    } else {
+      false
+    }
+  val clampedQuality = if (quality.isFinite()) quality.toDouble().coerceIn(1e-6, 1.0) else 1.0
+  val hitMaxImageSizeLimit =
+    isSuccess &&
+      canvasDims != null &&
+      canvasDims.width.toDouble() * canvasDims.height.toDouble() * clampedQuality > RenderTask.MAX_IMAGE_SIZE
+  val unsupportedFallback = hasUnsupportedComposePreviewDeviceSpecWarning(renderResult?.logger)
+  builder.setHitExpandSizeCap(hitExpandSizeCap)
+  builder.setHitMaxImageSizeLimit(hitMaxImageSizeLimit)
+  builder.setUnsupportedUiToolingFallback(unsupportedFallback)
+  return builder.build()
 }

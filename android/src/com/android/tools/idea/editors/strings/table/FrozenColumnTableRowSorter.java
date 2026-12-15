@@ -27,10 +27,10 @@ final class FrozenColumnTableRowSorter<M> {
   private final DefaultRowSorter<M, Integer> myDelegate;
 
   @NotNull
-  private final RowSorter<SubTableModel> myFrozenTableRowSorter;
+  private final SubTableRowSorter<M> myFrozenTableRowSorter;
 
   @NotNull
-  private final RowSorter<SubTableModel> myScrollableTableRowSorter;
+  private final SubTableRowSorter<M> myScrollableTableRowSorter;
 
   FrozenColumnTableRowSorter(@NotNull DefaultRowSorter<M, Integer> delegate, @NotNull FrozenColumnTable table) {
     delegate.setMaxSortKeys(1);
@@ -38,6 +38,18 @@ final class FrozenColumnTableRowSorter<M> {
     myDelegate = delegate;
     myFrozenTableRowSorter = new SubTableRowSorter<>(delegate, (SubTableModel)table.getFrozenTable().getModel());
     myScrollableTableRowSorter = new SubTableRowSorter<>(delegate, (SubTableModel)table.getScrollableTable().getModel());
+    // Forward the delegate's events to both sub table sorters (and so the sub tables) in one listener, so that the table can stop mirroring
+    // the row selection between the sub tables while they restore their selections, and synchronize it afterwards, even if one throws.
+    delegate.addRowSorterListener(event -> {
+      table.onRowSorterChanged(true);
+      try {
+        myScrollableTableRowSorter.forward(event);
+        myFrozenTableRowSorter.forward(event);
+      }
+      finally {
+        table.onRowSorterChanged(false);
+      }
+    });
   }
 
   FrozenColumnTableRowSorter(@NotNull DefaultRowSorter<M, Integer> delegate, @NotNull FrozenColumnTable table, @NotNull List<? extends RowSorter.SortKey> keys) {

@@ -48,6 +48,7 @@ internal class PreviewPickerAnnotationInspectionTest {
   @Before
   fun setup() {
     (rule.fixture.module.getModuleSystem() as DefaultModuleSystem).usesCompose = true
+    fixture.setCaresAboutInjection(false)
     fixture.enableInspections(PreviewPickerAnnotationInspection() as InspectionProfileEntry)
   }
 

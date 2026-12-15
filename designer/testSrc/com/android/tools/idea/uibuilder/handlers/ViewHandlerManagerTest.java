@@ -34,9 +34,15 @@ import com.android.tools.idea.uibuilder.handlers.flexbox.FlexboxLayoutHandler;
 import com.android.tools.idea.uibuilder.handlers.linear.LinearLayoutHandler;
 import com.android.tools.idea.uibuilder.handlers.relative.RelativeLayoutHandler;
 import com.android.tools.idea.uibuilder.util.MockNlComponent;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.WriteAction;
 import com.intellij.psi.xml.XmlFile;
 import com.intellij.testFramework.ServiceContainerUtil;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -126,11 +132,11 @@ public class ViewHandlerManagerTest extends LayoutTestCase {
       "src/com/example/MyTextView.java",
       """
       package com.example;
-            
+
       import android.content.Context;
       import android.util.AttributeSet;
       import android.widget.TextView;
-            
+
       public class MyTextView extends TextView {
           public MyTextView(Context context, AttributeSet attrs) {
               super(context, attrs);
@@ -138,17 +144,156 @@ public class ViewHandlerManagerTest extends LayoutTestCase {
       }
       """
     );
-    int[] updates = new int[1];
-    Runnable callback = () -> { updates[0]++; };
+    AtomicInteger updates = new AtomicInteger();
+    AtomicReference<ViewHandler> handlerInCallback = new AtomicReference<>();
     ViewHandlerManager viewManager = getProject().getService(ViewHandlerManager.class);
+    Runnable callback = () -> {
+      handlerInCallback.set(viewManager.getHandler("com.example.MyTextView", () -> {}));
+      updates.incrementAndGet();
+    };
     assertThat(viewManager.getHandler("com.example.MyTextView", callback)).isNull();
-    waitForCondition(10, TimeUnit.SECONDS, () -> updates[0] >= 1);
+    waitForCondition(10, TimeUnit.SECONDS, () -> updates.get() >= 1);
 
-    // Now that we got the update the real handler should be available in the handler cache:
+    // The resolved handler should already be cached when the callback runs, and remain cached afterwards:
+    assertThat(handlerInCallback.get()).isInstanceOf(TextViewHandler.class);
     assertThat(viewManager.getHandler("com.example.MyTextView", callback)).isInstanceOf(TextViewHandler.class);
 
     // Check that we only got 1 handler update in this test:
-    assertThat(updates[0]).isEqualTo(1);
+    assertThat(updates.get()).isEqualTo(1);
+  }
+
+  public void testLaterCallerIsNotifiedWhenLookupFinishes() throws Exception {
+    myFixture.addFileToProject(
+      "src/com/example/MyTextView.java",
+      """
+      package com.example;
+
+      import android.content.Context;
+      import android.util.AttributeSet;
+      import android.widget.TextView;
+
+      public class MyTextView extends TextView {
+          public MyTextView(Context context, AttributeSet attrs) {
+              super(context, attrs);
+          }
+      }
+      """
+    );
+    AtomicInteger updates = new AtomicInteger();
+    ViewHandlerManager viewManager = getProject().getService(ViewHandlerManager.class);
+    Runnable callback = updates::incrementAndGet;
+
+    // The background lookup can't finish during a write action, so all callers get TEMP (null). The first caller starts the lookup with
+    // a callback that throws CancellationException (e.g. a cancelled/disposed caller). The later caller must still be notified:
+    WriteAction.run(() -> {
+      assertThat(viewManager.getHandler("com.example.MyTextView", () -> {
+        throw new CancellationException("cancelled");
+      })).isNull();
+      assertThat(viewManager.getHandler("com.example.MyTextView", callback)).isNull();
+    });
+    waitForCondition(10, TimeUnit.SECONDS, () -> updates.get() >= 1);
+    viewManager.waitForPendingCallbacks();
+    assertThat(viewManager.getHandler("com.example.MyTextView", callback)).isInstanceOf(TextViewHandler.class);
+    assertThat(updates.get()).isEqualTo(1);
+  }
+
+  public void testConcurrentBaseAndDerivedLookup() throws Exception {
+    myFixture.addFileToProject(
+      "src/com/example/BaseView.java",
+      """
+      package com.example;
+
+      import android.content.Context;
+      import android.util.AttributeSet;
+      import android.widget.TextView;
+
+      public class BaseView extends TextView {
+          public BaseView(Context context, AttributeSet attrs) {
+              super(context, attrs);
+          }
+      }
+      """
+    );
+    myFixture.addFileToProject(
+      "src/com/example/DerivedView.java",
+      """
+      package com.example;
+
+      import android.content.Context;
+      import android.util.AttributeSet;
+
+      public class DerivedView extends BaseView {
+          public DerivedView(Context context, AttributeSet attrs) {
+              super(context, attrs);
+          }
+      }
+      """
+    );
+    AtomicInteger baseUpdates = new AtomicInteger();
+    AtomicInteger derivedUpdates = new AtomicInteger();
+    ViewHandlerManager viewManager = getProject().getService(ViewHandlerManager.class);
+
+    WriteAction.run(() -> {
+      assertThat(viewManager.getHandler("com.example.BaseView", baseUpdates::incrementAndGet)).isNull();
+      assertThat(viewManager.getHandler("com.example.DerivedView", derivedUpdates::incrementAndGet)).isNull();
+    });
+    waitForCondition(10, TimeUnit.SECONDS, () -> baseUpdates.get() >= 1 && derivedUpdates.get() >= 1);
+    viewManager.waitForPendingCallbacks();
+    assertThat(viewManager.getHandler("com.example.BaseView", () -> {})).isInstanceOf(TextViewHandler.class);
+    assertThat(viewManager.getHandler("com.example.DerivedView", () -> {})).isInstanceOf(TextViewHandler.class);
+    assertThat(baseUpdates.get()).isEqualTo(1);
+    assertThat(derivedUpdates.get()).isEqualTo(1);
+  }
+
+  public void testAliasedFrameworkTagLookupDoesNotCacheTemp() throws Exception {
+    AtomicInteger updates = new AtomicInteger();
+    ViewHandlerManager viewManager = getProject().getService(ViewHandlerManager.class);
+
+    WriteAction.run(() -> {
+      assertThat(viewManager.getHandler("android.widget.CustomAliasedWidget", updates::incrementAndGet)).isNull();
+      assertThat(viewManager.getHandler("android.widget.CustomAliasedWidget", updates::incrementAndGet)).isNull();
+    });
+    waitForCondition(
+      10,
+      TimeUnit.SECONDS,
+      () -> viewManager.getHandlerOrDefault("android.widget.CustomAliasedWidget", () -> {}) != ViewHandlerManager.TEMP
+    );
+    viewManager.waitForPendingCallbacks();
+    assertThat(viewManager.getHandlerOrDefault("android.widget.CustomAliasedWidget", () -> {})).isSameAs(ViewHandlerManager.NONE);
+    assertThat(updates.get()).isEqualTo(0);
+  }
+
+  public void testOffEdtCallerNotifiedWhenLookupFinishes() throws Exception {
+    myFixture.addFileToProject(
+      "src/com/example/MyTextView.java",
+      """
+      package com.example;
+
+      import android.content.Context;
+      import android.util.AttributeSet;
+      import android.widget.TextView;
+
+      public class MyTextView extends TextView {
+          public MyTextView(Context context, AttributeSet attrs) {
+              super(context, attrs);
+          }
+      }
+      """
+    );
+    AtomicInteger offEdtUpdates = new AtomicInteger();
+    ViewHandlerManager viewManager = getProject().getService(ViewHandlerManager.class);
+
+    WriteAction.run(() -> {
+      assertThat(viewManager.getHandler("com.example.MyTextView", () -> {})).isNull();
+      Future<ViewHandler> offEdtResult = ApplicationManager.getApplication().executeOnPooledThread(
+        () -> viewManager.getHandler("com.example.MyTextView", offEdtUpdates::incrementAndGet)
+      );
+      assertThat(offEdtResult.get(10, TimeUnit.SECONDS)).isNull();
+    });
+    waitForCondition(10, TimeUnit.SECONDS, () -> offEdtUpdates.get() >= 1);
+    viewManager.waitForPendingCallbacks();
+    assertThat(viewManager.getHandler("com.example.MyTextView", () -> {})).isInstanceOf(TextViewHandler.class);
+    assertThat(offEdtUpdates.get()).isEqualTo(1);
   }
 
   private static class TestHandler implements ViewHandlerProvider {

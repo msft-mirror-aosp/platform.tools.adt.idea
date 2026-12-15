@@ -65,6 +65,18 @@ interface LegacyAndroidGradlePluginProperties {
    */
   val sourceProvidersConfigurationNames: Map<String, Map<String, String?>>
 
+  /**
+   * For AGP 9.0+ (< model version 26.0), `localDependencySelection.selectBuildTypeFrom` from `com.android.kotlin.multiplatform.library`
+   * projects.
+   */
+  val kmpSelectBuildTypeFrom: List<String>
+
+  /**
+   * For AGP 9.0+ (< model version 26.0), `localDependencySelection` product flavor selections from
+   * `com.android.kotlin.multiplatform.library` projects (`dimension -> flavors`).
+   */
+  val kmpProductFlavorSelection: Map<String, List<String>>
+
   /** Exceptions caught from trying to read the additional information from the model, which should be reported as sync warnings. */
   val problems: List<Exception>
 }

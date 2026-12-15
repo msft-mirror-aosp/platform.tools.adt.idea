@@ -17,6 +17,7 @@ package com.android.tools.idea.streaming.emulator.dialogs
 
 import com.android.emulator.control.GpsState
 import com.android.tools.idea.streaming.StreamingBundle.message
+import com.android.tools.idea.streaming.core.EdtAnyModality
 import com.android.tools.idea.streaming.core.ProgressSlider
 import com.android.tools.idea.streaming.core.formatErrorMessage
 import com.android.tools.idea.streaming.emulator.EmulatorController
@@ -31,14 +32,23 @@ import com.intellij.ide.ActivityTracker
 import com.intellij.ide.setToolTipText
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.actionSystem.ActionToolbarPosition
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonShortcuts
+import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.fileChooser.FileChooserDialog
 import com.intellij.openapi.fileChooser.universal.UniversalFileChooser
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogPanel
+import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.text.HtmlChunk
+import com.intellij.ui.CommonActionsPanel
+import com.intellij.ui.LayeredIcon
 import com.intellij.ui.TableUtil
 import com.intellij.ui.ToolbarDecorator
 import com.intellij.ui.components.JBCheckBox
@@ -46,6 +56,7 @@ import com.intellij.ui.components.JBLabel
 import com.intellij.ui.dsl.builder.Align
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.RightGap
+import com.intellij.ui.dsl.builder.RowLayout
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
 import com.intellij.util.ui.ListTableModel
@@ -60,9 +71,8 @@ import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JPanel
-import javax.swing.RowSorter
-import javax.swing.SortOrder
-import javax.swing.event.RowSorterEvent
+import javax.swing.LayoutFocusTraversalPolicy
+import javax.swing.SwingUtilities
 import javax.xml.parsers.ParserConfigurationException
 import kotlin.math.min
 import kotlin.math.roundToLong
@@ -84,7 +94,7 @@ import org.jetbrains.annotations.VisibleForTesting
 import org.xml.sax.SAXException
 
 /** Playback speed multipliers supported by the emulator location dialog. */
-internal enum class PlaybackSpeed(val multiplier: Int, val displayName: String) {
+private enum class PlaybackSpeed(val multiplier: Int, val displayName: String) {
   SPEED_1X(1, "1X"),
   SPEED_2X(2, "2X"),
   SPEED_5X(5, "5X"),
@@ -97,6 +107,7 @@ internal enum class PlaybackSpeed(val multiplier: Int, val displayName: String) 
 }
 
 /** Represents a saved route row in [LocationDialog]. */
+@VisibleForTesting
 internal data class SavedRouteItem(
   val name: String,
   val description: String = "",
@@ -120,45 +131,61 @@ internal data class SavedRouteItem(
 }
 
 /** Table model for saved routes. */
-internal class SavedRoutesTableModel :
-  ListTableModel<SavedRouteItem>(
-    arrayOf(
+private class SavedRoutesTableModel : ListTableModel<SavedRouteItem>(NAME_COLUMN, POINTS_COLUMN, DURATION_COLUMN) {
+
+  companion object {
+    private const val EM_DASH = "\u2014"
+    private val collator = Collator.getInstance()
+
+    private val NAME_COLUMN =
       object : TextColumnInfo<SavedRouteItem>(message("location.dialog.column.name")) {
+        private val comparator = compareBy(collator, SavedRouteItem::name)
+
         override fun valueOf(item: SavedRouteItem): String = item.name
 
         override fun getCellTooltipText(item: SavedRouteItem): String = item.description
 
-        override fun getComparator(): Comparator<SavedRouteItem> = compareBy(Collator.getInstance(), SavedRouteItem::name)
-      },
+        override fun getComparator(): Comparator<SavedRouteItem> = comparator
+      }
+
+    private val POINTS_COLUMN =
       object : TextColumnInfo<SavedRouteItem>(message("location.dialog.column.points")) {
+        private val comparator = compareBy<SavedRouteItem> { it.points.size }.thenBy(collator, SavedRouteItem::name)
+
         override fun valueOf(item: SavedRouteItem): String = item.points.size.toString()
 
-        override fun getComparator(): Comparator<SavedRouteItem> =
-          compareBy<SavedRouteItem> { it.points.size }.thenBy(Collator.getInstance(), SavedRouteItem::name)
-      },
-      object : TextColumnInfo<SavedRouteItem>(message("location.dialog.column.duration")) {
-        override fun valueOf(item: SavedRouteItem): String = GeoMath.formatDuration(item.durationSeconds)
+        override fun getComparator(): Comparator<SavedRouteItem> = comparator
+      }
 
-        override fun getComparator(): Comparator<SavedRouteItem> =
-          compareBy(SavedRouteItem::durationSeconds).thenBy(Collator.getInstance(), SavedRouteItem::name)
-      },
-    ),
-    mutableListOf(),
-    0,
-    SortOrder.ASCENDING,
-  )
+    private val DURATION_COLUMN =
+      object : TextColumnInfo<SavedRouteItem>(message("location.dialog.column.duration")) {
+        private val comparator =
+          compareBy<SavedRouteItem> { if (it.points.size <= 1) -1 else it.durationSeconds }.thenBy(collator, SavedRouteItem::name)
+
+        override fun valueOf(item: SavedRouteItem): String =
+          if (item.points.size <= 1) EM_DASH else GeoMath.formatDuration(item.durationSeconds)
+
+        override fun getComparator(): Comparator<SavedRouteItem> = comparator
+      }
+  }
+}
 
 /**
  * Extended controls dialog for importing and playing back GPX and KML GPS routes on an emulator without requiring any external Maps API.
  */
 internal class LocationDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("location.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("location.dialog.title", emulator.emulatorId.avdName), ::LocationDialog) {
 
   private val dialogJob = SupervisorJob(coroutineScope.coroutineContext[Job])
   private val dialogScope = CoroutineScope(coroutineScope.coroutineContext + dialogJob)
 
   private var currentDeviceLocation: GeoPoint = GeoPoint.DEFAULT
+  private var currentSpeed: Double = 0.0
+  private var currentHeading: Double = 0.0
   private var gpsInitialized: Boolean = false
+  private var gpsSignalSupported: Boolean = false
+  private var gpsSignalEnabled: Boolean = true
+  private var pendingUserLocation: GeoPoint? = null
 
   private val savedRoutes = mutableListOf<SavedRouteItem>()
   private var selectedRoute: SavedRouteItem? = null
@@ -180,7 +207,7 @@ internal class LocationDialog(emulator: EmulatorController) :
 
   private val routesTableModel = SavedRoutesTableModel()
   private val routesTable =
-    ExtendedControlsTable(routesTableModel, "savedRoutesTable", message("location.dialog.empty.routes")).apply {
+    ExtendedControlsTable(routesTableModel, "savedRoutesTable", message("location.dialog.empty.routes"), SORT_ORDER_STORAGE_KEY).apply {
       accessibleContext.accessibleName = message("location.dialog.saved.routes.label")
     }
 
@@ -197,6 +224,7 @@ internal class LocationDialog(emulator: EmulatorController) :
   private lateinit var repeatPlaybackCheckBox: JBCheckBox
   private lateinit var playbackSpeedLabel: JLabel
   private lateinit var playbackSpeedComboBox: ComboBox<PlaybackSpeed>
+  private lateinit var gpsSignalCheckBox: JBCheckBox
 
   private val gpsStateChannel =
     createStateChannel(
@@ -219,16 +247,10 @@ internal class LocationDialog(emulator: EmulatorController) :
       }
     }
 
-    routesTable.rowSorter?.addRowSorterListener { event ->
-      if (event.type == RowSorterEvent.Type.SORT_ORDER_CHANGED && !isUpdatingUi) {
-        saveSortOrderToStorage()
-      }
-    }
-
     if (OfflineWorldMap.loadedMapDataOrNull == null) {
       dialogScope.launch(Dispatchers.IO) {
         OfflineWorldMap.loadedMapData
-        withContext(uiContext) {
+        withContext(Dispatchers.EdtAnyModality) {
           routesMap.repaint()
         }
       }
@@ -244,151 +266,300 @@ internal class LocationDialog(emulator: EmulatorController) :
         GeoPoint(state.latitude, state.longitude, state.altitude)
       }
     gpsInitialized = true
-    val selectedFirstPoint = selectedRoute?.points?.firstOrNull()?.let { GeoPoint(it.latitude, it.longitude, it.elevation) }
-    if (selectedFirstPoint != null) {
-      sendGpsLocation(selectedFirstPoint)
+    gpsSignalSupported = state.hasSignalEnabled()
+    gpsSignalEnabled = if (gpsSignalSupported) state.signalEnabled else true
+    if (::gpsSignalCheckBox.isInitialized) {
+      updateUi {
+        gpsSignalCheckBox.isSelected = gpsSignalEnabled
+        gpsSignalCheckBox.isEnabled = gpsSignalSupported
+      }
+    }
+    val pendingLocation = pendingUserLocation
+    pendingUserLocation = null
+    if (pendingLocation != null) {
+      sendGpsLocation(pendingLocation)
     } else {
       currentDeviceLocation = point
+      currentSpeed = state.speed
+      currentHeading = state.bearing
       routesMap.deviceLocation = point
-      routesMap.panTo(point)
+      if (selectedRoute?.points.isNullOrEmpty()) {
+        routesMap.panTo(point)
+      }
     }
     updateControlsEnabledState()
   }
 
   /** Creates contents of the dialog. */
   override fun createPanel(): DialogPanel {
+    val savedRoutesTablePanel = createSavedRoutesTablePanel()
     val dialogPanel = panel {
       row {
-        panel {
-            row {
-              label(message("location.dialog.saved.routes.label"))
-            }
-
-            row {
-              cell(createSavedRoutesTablePanel()).align(Align.FILL)
-            }
-              .resizableRow()
-          }
-          .align(Align.FILL)
-          .resizableColumn()
-
-        panel {
-            row {
-              cell(routesMap).align(Align.FILL)
-            }
-              .resizableRow()
-
-            row {
-              playbackSlider =
-                ProgressSlider(0, SLIDER_MAX, 0).apply {
-                  name = "playbackSlider"
-                  accessibleContext.accessibleName = message("location.dialog.accessible.playback.progress")
-                  addChangeListener { onPlaybackSliderChanged() }
-                }
-              cell(playbackSlider).align(AlignX.FILL).resizableColumn()
-
-              playbackTimeLabel =
-                JBLabel(formatTimeProgress(Duration.ZERO, Duration.ZERO)).apply {
-                  name = "playbackTimeLabel"
-                }
-              cell(playbackTimeLabel)
-            }
-
-            row {
-              val playLabel = message("location.dialog.button.play")
-              playPauseButton =
-                IconButton(AllIcons.Actions.Execute, playLabel) { toggleRoutePlayback() }
-                  .apply {
-                    name = "playPauseButton"
-                  }
-              cell(playPauseButton).accessibleName(playLabel)
-
-              repeatPlaybackCheckBox =
-                JBCheckBox(message("location.dialog.checkbox.repeat.playback"), repeatPlayback).apply {
-                  name = "repeatPlaybackCheckBox"
-                  addActionListener { repeatPlayback = isSelected }
-                }
-              cell(repeatPlaybackCheckBox)
-
-              placeholder().resizableColumn()
-
-              val speedLabel = message("location.dialog.label.playback.speed")
-              label(speedLabel).gap(RightGap.SMALL).applyToComponent {
-                name = "playbackSpeedLabel"
-                playbackSpeedLabel = this
+          panel {
+              row {
+                label(message("location.dialog.saved.routes.label"))
               }
-              comboBox(
-                  DefaultComboBoxModel(PlaybackSpeed.entries.toTypedArray()),
-                  renderer = textListCellRenderer { it?.displayName ?: "" },
-                )
-                .accessibleName(speedLabel.removeSuffix(":"))
-                .applyToComponent {
-                  name = "playbackSpeedComboBox"
-                  playbackSpeedComboBox = this
-                  playbackSpeedLabel.labelFor = this
-                  selectedItem = playbackSpeed
-                  addItemListener { event ->
-                    if (!isUpdatingUi && event.stateChange == ItemEvent.SELECTED) {
-                      (event.item as? PlaybackSpeed)?.let { playbackSpeed = it }
+
+              row {
+                cell(savedRoutesTablePanel).align(Align.FILL)
+              }
+                .resizableRow()
+            }
+            .align(Align.FILL)
+            .resizableColumn()
+
+          panel {
+              row {
+                cell(routesMap).align(Align.FILL)
+              }
+                .resizableRow()
+
+              row {
+                playbackSlider =
+                  ProgressSlider(0, SLIDER_MAX, 0).apply {
+                    name = "playbackSlider"
+                    accessibleContext.accessibleName = message("location.dialog.accessible.playback.progress")
+                    addChangeListener { onPlaybackSliderChanged() }
+                  }
+                cell(playbackSlider).align(AlignX.FILL).resizableColumn()
+
+                playbackTimeLabel =
+                  JBLabel(formatTimeProgress(Duration.ZERO, Duration.ZERO)).apply {
+                    name = "playbackTimeLabel"
+                  }
+                cell(playbackTimeLabel)
+              }
+            }
+            .align(Align.FILL)
+            .resizableColumn()
+        }
+        .layout(RowLayout.PARENT_GRID)
+        .resizableRow()
+
+      row {
+          gpsSignalCheckBox =
+            checkBox(message("location.dialog.checkbox.gps.signal"))
+              .applyToComponent {
+                name = "gpsSignalCheckBox"
+                isSelected = gpsSignalEnabled
+                isEnabled = gpsSignalSupported
+                addActionListener {
+                  if (!isUpdatingUi) {
+                    onGpsSignalToggled(isSelected)
+                  }
+                }
+              }
+              .component
+
+          panel {
+              row {
+                val playLabel = message("location.dialog.button.play")
+                playPauseButton =
+                  IconButton(AllIcons.Actions.Execute, playLabel) { toggleRoutePlayback() }
+                    .apply {
+                      name = "playPauseButton"
+                    }
+                cell(playPauseButton).accessibleName(playLabel)
+
+                placeholder().resizableColumn()
+
+                val speedLabel = message("location.dialog.label.playback.speed")
+                label(speedLabel).gap(RightGap.SMALL).applyToComponent {
+                  name = "playbackSpeedLabel"
+                  playbackSpeedLabel = this
+                }
+                comboBox(
+                    DefaultComboBoxModel(PlaybackSpeed.entries.toTypedArray()),
+                    renderer = textListCellRenderer { it?.displayName ?: "" },
+                  )
+                  .accessibleName(speedLabel.removeSuffix(":"))
+                  .applyToComponent {
+                    name = "playbackSpeedComboBox"
+                    playbackSpeedComboBox = this
+                    playbackSpeedLabel.labelFor = this
+                    selectedItem = playbackSpeed
+                    addItemListener { event ->
+                      if (!isUpdatingUi && event.stateChange == ItemEvent.SELECTED) {
+                        (event.item as? PlaybackSpeed)?.let { playbackSpeed = it }
+                      }
                     }
                   }
-                }
+
+                repeatPlaybackCheckBox =
+                  checkBox(message("location.dialog.checkbox.repeat.playback"))
+                    .applyToComponent {
+                      name = "repeatPlaybackCheckBox"
+                      isSelected = repeatPlayback
+                      addActionListener { repeatPlayback = isSelected }
+                    }
+                    .component
+              }
             }
-          }
-          .align(Align.FILL)
-          .resizableColumn()
-      }
-        .resizableRow()
+            .align(AlignX.FILL)
+        }
+        .layout(RowLayout.PARENT_GRID)
     }
+
+    dialogPanel.isFocusTraversalPolicyProvider = true
+    dialogPanel.focusTraversalPolicy = createFocusTraversalPolicy(dialogPanel, savedRoutesTablePanel)
 
     var initialIndex = -1
     updateUi {
-      routesTable.rowSorter?.sortKeys = listOf(getPersistedSortKey())
       routesTableModel.items = savedRoutes.toList()
       initialIndex = getInitialSelectedRouteModelIndex()
       if (initialIndex >= 0) {
         routesTable.selectModelRow(initialIndex)
       }
     }
-    applySelectedRoute(savedRoutes.getOrNull(initialIndex))
+    applySelectedRoute(savedRoutes.getOrNull(initialIndex), sendLocation = false)
     updateControlsEnabledState()
 
     return dialogPanel
   }
+
+  private fun createFocusTraversalPolicy(dialogPanel: Component, savedRoutesTablePanel: Component) =
+    object : LayoutFocusTraversalPolicy() {
+      init {
+        val baseComparator = comparator
+        comparator = Comparator { c1, c2 ->
+          when {
+            c1 === c2 -> 0
+            SwingUtilities.isDescendingFrom(c2, c1) -> -1
+            SwingUtilities.isDescendingFrom(c1, c2) -> 1
+            else -> {
+              val leftOrder = if (dialogPanel.componentOrientation.isLeftToRight) 0 else 1
+              val rightOrder = 1 - leftOrder
+              val col1 = if (isLeftColumnComponent(c1, savedRoutesTablePanel)) leftOrder else rightOrder
+              val col2 = if (isLeftColumnComponent(c2, savedRoutesTablePanel)) leftOrder else rightOrder
+              if (col1 != col2) col1.compareTo(col2) else baseComparator.compare(c1, c2)
+            }
+          }
+        }
+      }
+    }
+
+  private fun isLeftColumnComponent(component: Component, savedRoutesTablePanel: Component): Boolean =
+    SwingUtilities.isDescendingFrom(component, savedRoutesTablePanel) || SwingUtilities.isDescendingFrom(component, gpsSignalCheckBox)
 
   private fun createSavedRoutesTablePanel(): JPanel {
     return BorderLayoutPanelWithPreferredSize(280, 280, minimumWidth = 200).apply {
       name = "savedRoutesTablePanel"
       add(
         ToolbarDecorator.createDecorator(routesTable)
-          .setAddAction { chooseAndImportGpxKmlFile() }
+          .setAddAction(null)
           .setRemoveAction { removeSelectedRoutes() }
           .setMoveDownAction(null)
           .setMoveUpAction(null)
-          .setAddActionUpdater { !isPlaying }
+          .addExtraAction(AddAction())
           .setRemoveActionUpdater { !isPlaying && routesTable.selectedObjects.isNotEmpty() }
           .setToolbarPosition(ActionToolbarPosition.BOTTOM)
+          .setButtonComparator(CommonActionsPanel.Buttons.ADD.text, CommonActionsPanel.Buttons.REMOVE.text)
           .createPanel()
       )
     }
   }
 
+  private fun showAddPopup(action: AnAction, e: AnActionEvent) {
+    if (isPlaying) return
+    val actionGroup =
+      DefaultActionGroup(
+        DumbAwareAction.create(message("location.dialog.action.add.location")) { addLocationViaDialog() },
+        DumbAwareAction.create(message("location.dialog.action.import.file")) { chooseAndImportGpxKmlFile() },
+      )
+    val popupFactory = JBPopupFactory.getInstance()
+    val popup =
+      popupFactory.createActionGroupPopup(
+        null,
+        actionGroup,
+        e.dataContext,
+        JBPopupFactory.ActionSelectionAid.MNEMONICS,
+        true,
+      )
+    popup.show(popupFactory.guessBestPopupLocation(action, e))
+  }
+
+  private inner class AddAction : DumbAwareAction(CommonActionsPanel.Buttons.ADD.text, null, LayeredIcon.ADD_WITH_DROPDOWN) {
+
+    init {
+      shortcutSet = CommonShortcuts.getNewForDialogs()
+    }
+
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+
+    override fun update(e: AnActionEvent) {
+      e.presentation.isEnabled = !isPlaying
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      showAddPopup(this, e)
+    }
+  }
+
+  private fun addLocationViaDialog() {
+    if (isPlaying) return
+    clearError()
+    val loadedCities = OfflineWorldMap.loadedMapDataOrNull?.cities
+    val dialog = AddLocationDialog(loadedCities.orEmpty())
+    val loadJob =
+      if (loadedCities == null) {
+        dialogScope.launch(Dispatchers.IO) {
+          val cities = OfflineWorldMap.loadedMapData.cities
+          withContext(Dispatchers.EdtAnyModality) {
+            dialog.setCities(cities)
+          }
+        }
+      } else {
+        null
+      }
+    val parentComponent =
+      (parent ?: dialogWrapper?.window ?: KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow)?.takeIf { it.isShowing }
+    val confirmed =
+      try {
+        dialog.createWrapper(project = project, parent = parentComponent).showAndGet()
+      } finally {
+        loadJob?.cancel()
+      }
+    if (confirmed && dialogWrapper != null) {
+      val item = dialog.toSavedRouteItem()
+      if (item in savedRoutes) {
+        showError(message("location.dialog.error.duplicate.location", item.name))
+        return
+      }
+      addSavedRoute(item)
+    }
+  }
+
+  private fun onGpsSignalToggled(enabled: Boolean) {
+    if (!gpsSignalSupported || gpsSignalEnabled == enabled) return
+    clearError()
+    gpsSignalEnabled = enabled
+    sendGpsState()
+  }
+
   private fun sendGpsLocation(point: GeoPoint, speed: Double = 0.0, heading: Double = 0.0) {
-    stateModified = true
     gpsInitialized = true
     currentDeviceLocation = point
+    currentSpeed = speed
+    currentHeading = heading
     routesMap.deviceLocation = point
-    val gpsState =
+    sendGpsState()
+  }
+
+  private fun sendGpsState() {
+    stateModified = true
+    val builder =
       GpsState.newBuilder()
         .setPassiveUpdate(true)
-        .setLatitude(point.latitude)
-        .setLongitude(point.longitude)
-        .setAltitude(point.elevation)
-        .setSpeed(speed)
-        .setBearing(heading)
+        .setLatitude(currentDeviceLocation.latitude)
+        .setLongitude(currentDeviceLocation.longitude)
+        .setAltitude(currentDeviceLocation.elevation)
+        .setSpeed(currentSpeed)
+        .setBearing(currentHeading)
         .setSatellites(DEFAULT_SATELLITES)
-        .build()
-    gpsStateChannel.trySend(gpsState)
+    if (gpsSignalSupported) {
+      builder.signalEnabled = gpsSignalEnabled
+    }
+    gpsStateChannel.trySend(builder.build())
   }
 
   private fun chooseAndImportGpxKmlFile() {
@@ -442,7 +613,7 @@ internal class LocationDialog(emulator: EmulatorController) :
           return@launch
         }
 
-      withContext(uiContext) {
+      withContext(Dispatchers.EdtAnyModality) {
         if (fixes.isEmpty()) {
           showError(message("location.dialog.error.import.empty"))
           return@withContext
@@ -468,7 +639,7 @@ internal class LocationDialog(emulator: EmulatorController) :
   }
 
   private suspend fun showImportError(error: Exception) {
-    withContext(uiContext) {
+    withContext(Dispatchers.EdtAnyModality) {
       showError(message("location.dialog.error.import.failed", formatErrorMessage(error)))
     }
   }
@@ -529,10 +700,11 @@ internal class LocationDialog(emulator: EmulatorController) :
     updateControlsEnabledState()
   }
 
-  private fun applySelectedRoute(route: SavedRouteItem?) {
+  private fun applySelectedRoute(route: SavedRouteItem?, sendLocation: Boolean = true) {
     selectedRoute = route
     currentPosition = Duration.ZERO
     if (route == null || route.points.isEmpty()) {
+      pendingUserLocation = null
       routesMap.routeOrigin = null
       routesMap.routeDestination = null
       routesMap.routePoints = emptyList()
@@ -545,8 +717,12 @@ internal class LocationDialog(emulator: EmulatorController) :
     routesMap.routeDestination = if (geoPoints.size >= 2) geoPoints.last() else null
     routesMap.routePoints = if (geoPoints.size >= 2) geoPoints else emptyList()
     routesMap.fitBounds(geoPoints)
-    if (gpsInitialized && firstPoint != null) {
-      sendGpsLocation(firstPoint)
+    if (sendLocation && firstPoint != null) {
+      if (gpsInitialized) {
+        sendGpsLocation(firstPoint)
+      } else {
+        pendingUserLocation = firstPoint
+      }
     }
     updatePlaybackProgressUi(Duration.ZERO, route.duration)
   }
@@ -616,7 +792,7 @@ internal class LocationDialog(emulator: EmulatorController) :
 
     lateinit var job: Job
     job =
-      dialogScope.launch(uiContext, start = CoroutineStart.LAZY) {
+      dialogScope.launch(Dispatchers.EdtAnyModality, start = CoroutineStart.LAZY) {
         var reachedDestination = false
         try {
           if (!totalDuration.isPositive()) {
@@ -660,7 +836,7 @@ internal class LocationDialog(emulator: EmulatorController) :
             }
           }
         } finally {
-          withContext(NonCancellable + uiContext) {
+          withContext(NonCancellable + Dispatchers.EdtAnyModality) {
             if (playbackJob === job) {
               playbackJob = null
               if (reachedDestination) {
@@ -773,24 +949,6 @@ internal class LocationDialog(emulator: EmulatorController) :
     val raw = PropertiesComponent.getInstance().getValue(SELECTED_ROUTE_STORAGE_KEY) ?: return defaultIndex
     val index = raw.toIntOrNull() ?: return defaultIndex
     return if (index < 0) -1 else if (index >= savedRoutes.size) defaultIndex else index
-  }
-
-  private fun getPersistedSortKey(): RowSorter.SortKey {
-    val defaultKey = RowSorter.SortKey(0, SortOrder.ASCENDING)
-    val raw = PropertiesComponent.getInstance().getValue(SORT_ORDER_STORAGE_KEY) ?: return defaultKey
-    val parts = raw.split(':', limit = 2)
-    if (parts.size != 2) return defaultKey
-    val column = parts[0].toIntOrNull() ?: return defaultKey
-    if (column !in 0 until routesTableModel.columnCount) return defaultKey
-    val order = SortOrder.entries.firstOrNull { it.name == parts[1] } ?: return defaultKey
-    if (order == SortOrder.UNSORTED) return defaultKey
-    return RowSorter.SortKey(column, order)
-  }
-
-  private fun saveSortOrderToStorage() {
-    val sortKey = routesTable.rowSorter?.sortKeys?.firstOrNull() ?: return
-    if (sortKey.sortOrder == SortOrder.UNSORTED) return
-    PropertiesComponent.getInstance().setValue(SORT_ORDER_STORAGE_KEY, "${sortKey.column}:${sortKey.sortOrder.name}")
   }
 
   private fun saveSelectedRouteToStorage(selected: SavedRouteItem?) {

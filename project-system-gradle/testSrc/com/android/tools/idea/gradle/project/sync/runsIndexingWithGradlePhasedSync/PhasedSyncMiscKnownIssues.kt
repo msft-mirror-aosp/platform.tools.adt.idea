@@ -37,12 +37,6 @@ internal object MiscConsistencyIssues {
           "LIBRARY (Gradle: buildConfigGeneratedClasses [=])"
         )
 
-      TestProject.TEST_SUITES ->
-        setOf(
-          // TODO(b/445376814): Understand why they are different
-          "MODULE (project.app.second)/CONTENT_ENTRY"
-        )
-
       else -> emptySet()
     }
 }
@@ -50,11 +44,6 @@ internal object MiscConsistencyIssues {
 internal object MiscResyncIssues {
   internal fun projectStructure(testProject: TestProject) =
     when (testProject) {
-      TestProject.TEST_SUITES ->
-        setOf(
-          // TODO(b/445376814): Understand why they are different
-          "MODULE (project.app.second)/CONTENT_ENTRY"
-        )
       // Phased sync creates these module level libraries as project level libraries whereas in data services we have them as
       // module level (or vice versa)
       TestProject.NEW_SYNC_KOTLIN_TEST,
@@ -102,6 +91,7 @@ internal object GradleProjectPathConsistencyIssues {
       TestProject.KOTLIN_MULTIPLATFORM_JVM_KMPAPP, // some source sets not included
       TestProject.KOTLIN_MULTIPLATFORM, // some source sets not included
       TestProject.KOTLIN_MULTIPLATFORM_IOS,
+      TestProject.ANDROID_KOTLIN_MULTIPLATFORM, // kmp source-sets not supported
     )
 }
 
@@ -138,7 +128,8 @@ internal object UnactionableConsistencyIssues {
 
   fun ideModels(testProject: TestProject) =
     when (testProject) {
-      TestProject.MULTI_FLAVOR_SWITCH_VARIANT ->
+      TestProject.MULTI_FLAVOR_SWITCH_VARIANT,
+      TestProject.HELLO_JNI_SWITCH_VARIANT ->
         setOf(
           // TODO:(b/384022658): This is a quirk of this project where we have to capture the intermediate state switching variants
           // (essentially

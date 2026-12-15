@@ -45,17 +45,19 @@ class IdeDependencies(
   val unresolvedDependencies: List<IdeDependencyCoreImpl> = classpath.dependencies
 
   /**
-   * Returns whether [other] has the same unresolved [classpath] and each of its library references resolves to the same libraries.
+   * Returns whether each library reference in [unresolvedDependencies] resolves to the same libraries in [other].
+   *
+   * **Precondition: callers must verify `classpath == other.classpath` before calling this method.** To avoid redundantly re-comparing
+   * classpath cores when called from variant/artifact `equals`, this method assumes both sides have equal unresolved [classpath]s and
+   * compares only the resolved library table entries referenced by [unresolvedDependencies].
    *
    * Only the library table entries referenced by this classpath are compared, so changes to unrelated entries of the build-wide library
    * table (e.g. a dependency of another module) do not make otherwise identical classpaths unequal. Nothing is resolved when both sides
-   * share the same [resolver].
+   * share the same [resolver] or underlying library tables.
    */
   internal fun hasSameResolvedLibraries(other: IdeDependencies): Boolean {
     if (this === other) return true
-    if (classpath != other.classpath) return false
-    if (resolver === other.resolver) return true
-    return unresolvedDependencies.all { resolver.resolveOrEmpty(it) == other.resolver.resolveOrEmpty(it) }
+    return resolver.hasSameResolvedLibraries(other.resolver, unresolvedDependencies)
   }
 }
 

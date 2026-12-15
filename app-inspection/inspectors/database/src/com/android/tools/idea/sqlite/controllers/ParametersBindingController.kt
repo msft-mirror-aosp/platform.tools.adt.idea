@@ -23,6 +23,7 @@ import com.android.tools.idea.sqlite.sqlLanguage.expandCollectionParameters
 import com.android.tools.idea.sqlite.sqlLanguage.replaceNamedParametersWithPositionalParameters
 import com.android.tools.idea.sqlite.ui.parametersBinding.ParametersBindingDialogView
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.psi.PsiElement
 import java.util.LinkedList
 
@@ -74,7 +75,8 @@ class ParametersBindingController(
         }
       }
 
-      runStatement(createSqliteStatement(sqliteStatementPsi.project, sqliteStatement, sqliteValues))
+      val project = runReadActionBlocking { sqliteStatementPsi.project }
+      runStatement(createSqliteStatement(project, sqliteStatement, sqliteValues))
     }
   }
 }

@@ -34,7 +34,7 @@ class DependencyConstraintsRefactoringProcessor : AbstractBooleanPropertyDefault
   override val insertPropertyText = AgpUpgradeBundle.message("dependencyConstraintsDefaultRefactoringProcessor.tooltipText")
   override val tooltip = AgpUpgradeBundle.message("dependencyConstraintsDefaultRefactoringProcessor.usage")
   override val usageViewHeader = AgpUpgradeBundle.message("dependencyConstraintsDefaultRefactoringProcessor.usageView.header")
-  override val necessityInfo = PointNecessity(AgpVersion.parse("9.0.0-alpha02"))
+  override val necessityInfo = PointNecessity(DEFAULT_CHANGED)
   // TODO: Add redirect once we have a landing page (b/358385655)
   override val readMoreUrlRedirect = ReadMoreUrlRedirect("dependency-constraints")
 
@@ -43,4 +43,8 @@ class DependencyConstraintsRefactoringProcessor : AbstractBooleanPropertyDefault
   override fun getCommandName() = AgpUpgradeBundle.message("dependencyConstraintsDefaultRefactoringProcessor.commandName")
 
   override fun getShortDescription() = AgpUpgradeBundle.message("dependencyConstraintsDefaultRefactoringProcessor.shortDescription")
+
+  companion object {
+    val DEFAULT_CHANGED: AgpVersion = AgpVersion.parse("9.0.0-alpha02")
+  }
 }

@@ -15,7 +15,11 @@
  */
 package com.android.tools.idea.gradle.project.build.output
 
+import com.google.common.truth.Truth.assertThat
 import com.intellij.build.events.MessageEvent
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.jetbrains.plugins.gradle.execution.build.output.GradleOutputDispatcherFactory.TaskNameId
 import org.junit.Test
 
@@ -405,5 +409,112 @@ class JavaLanguageLevelDeprecationOutputParserTest : BuildOutputParserTest() {
           )
         ),
     )
+  }
+
+  @Test
+  fun testErrorSuppressedOnRootReader() {
+    val parser = FilteringJavacOutputParser()
+    val lines =
+      listOf(
+        "error: Source option 6 is no longer supported. Use 7 or later.",
+        "error: Target option 6 is no longer supported. Use 7 or later.",
+        "error: some other javac error",
+      )
+
+    // ExternalSystemTaskId is the root build ID used by ExternalSystemOutputMessageDispatcherImpl
+    // for non-task build output (not a TaskNameId): unsupported source/target errors are suppressed
+    // while other javac errors are preserved.
+    val rootBuildId = taskId
+    val rootReader = LinesBuildOutputInstantReader(lines, rootBuildId)
+    val rootConsumer = TestMessageEventConsumer()
+    while (true) {
+      val line = rootReader.readLine() ?: break
+      assertThat(parser.parse(line, rootReader, rootConsumer)).isTrue()
+    }
+    assertThat(rootConsumer.messageEvents).hasSize(1)
+    val rootEvent = rootConsumer.messageEvents.single() as MessageEvent
+    assertThat(rootEvent.message).isEqualTo("some other javac error")
+    assertThat(rootEvent.group).isEqualTo("Compiler")
+    assertThat(rootEvent.kind).isEqualTo(MessageEvent.Kind.ERROR)
+    assertThat(rootEvent.parentId).isEqualTo(rootBuildId)
+
+    // For TaskNameId (task-level output), FilteringJavacOutputParser does not suppress them.
+    val taskNameId = TaskNameId(":app:compileDebugJavaWithJavac")
+    val taskReader = LinesBuildOutputInstantReader(lines, taskNameId)
+    val taskConsumer = TestMessageEventConsumer()
+    while (true) {
+      val line = taskReader.readLine() ?: break
+      assertThat(parser.parse(line, taskReader, taskConsumer)).isTrue()
+    }
+    assertThat(taskConsumer.messageEvents.map { it.message })
+      .containsExactly(
+        "Source option 6 is no longer supported. Use 7 or later.",
+        "Target option 6 is no longer supported. Use 7 or later.",
+        "some other javac error",
+      )
+      .inOrder()
+    assertThat(taskConsumer.messageEvents.map { it.parentId }.distinct()).containsExactly(taskNameId)
+  }
+
+  @Test
+  fun testFilteringJavacOutputParserConcurrentTaskAndRootReaders() {
+    val parser = FilteringJavacOutputParser()
+    val rootBuildId = taskId
+    val taskNameId = TaskNameId(":app:compileDebugJavaWithJavac")
+    val lines =
+      listOf(
+        "error: Source option 6 is no longer supported. Use 7 or later.",
+        "error: Target option 6 is no longer supported. Use 7 or later.",
+        "error: some other javac error",
+      )
+    val iterations = 200
+    val startLatch = CountDownLatch(1)
+    val failure = AtomicReference<Throwable?>()
+    val taskConsumer = TestMessageEventConsumer()
+    val rootConsumer = TestMessageEventConsumer()
+
+    val taskThread = Thread {
+      try {
+        assertThat(startLatch.await(5, TimeUnit.SECONDS)).isTrue()
+        repeat(iterations) {
+          val reader = LinesBuildOutputInstantReader(lines, taskNameId)
+          while (true) {
+            val line = reader.readLine() ?: break
+            assertThat(parser.parse(line, reader, taskConsumer)).isTrue()
+          }
+        }
+      } catch (t: Throwable) {
+        failure.compareAndSet(null, t)
+      }
+    }
+    val rootThread = Thread {
+      try {
+        assertThat(startLatch.await(5, TimeUnit.SECONDS)).isTrue()
+        repeat(iterations) {
+          val reader = LinesBuildOutputInstantReader(lines, rootBuildId)
+          while (true) {
+            val line = reader.readLine() ?: break
+            assertThat(parser.parse(line, reader, rootConsumer)).isTrue()
+          }
+        }
+      } catch (t: Throwable) {
+        failure.compareAndSet(null, t)
+      }
+    }
+
+    taskThread.start()
+    rootThread.start()
+    startLatch.countDown()
+    taskThread.join(10_000)
+    rootThread.join(10_000)
+    assertThat(taskThread.isAlive).isFalse()
+    assertThat(rootThread.isAlive).isFalse()
+    failure.get()?.let { throw it }
+
+    assertThat(taskConsumer.messageEvents).hasSize(3 * iterations)
+    assertThat(taskConsumer.messageEvents.map { it.parentId }.distinct()).containsExactly(taskNameId)
+    assertThat(rootConsumer.messageEvents).hasSize(iterations)
+    assertThat(rootConsumer.messageEvents.map { it.message }.distinct()).containsExactly("some other javac error")
+    assertThat(rootConsumer.messageEvents.map { it.parentId }.distinct()).containsExactly(rootBuildId)
   }
 }

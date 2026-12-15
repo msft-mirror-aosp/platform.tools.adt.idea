@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -139,9 +141,22 @@ fun LeakListContent(
   }
 }
 
+/** Holds the last leak [LeakTable] gave to the list. It is not Compose state, so changing it doesn't cause a recomposition. */
+private class LeakHolder(var leak: Leak? = null)
+
 @Composable
 fun LeakTable(leaks: List<Leak>, selectedLeak: Leak?, onLeakSelection: (Leak) -> Unit) {
   val listState = rememberSingleSelectionLazyListState()
+  val lastPushedLeak = remember { LeakHolder() }
+
+  // Give the model's selection to the list, so the list can't send an old selection again by itself (for example after a filter hides
+  // and then shows that leak). Push only when the model's selection changes, so a late recomposition can't undo a newer user pick.
+  SideEffect {
+    if (selectedLeak != lastPushedLeak.leak) {
+      lastPushedLeak.leak = selectedLeak
+      listState.selectedKeys = setOfNotNull<Any>(selectedLeak)
+    }
+  }
 
   Box(modifier = Modifier.fillMaxSize()) {
     SingleSelectionLazyColumn(

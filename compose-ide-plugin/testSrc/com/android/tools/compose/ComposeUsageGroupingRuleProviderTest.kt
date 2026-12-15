@@ -22,7 +22,12 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.getEnclosing
 import com.android.tools.idea.testing.onEdt
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.fixtures.CodeInsightTestFixture
 import com.intellij.usages.PsiElementUsageTarget
@@ -106,6 +111,235 @@ class ComposeUsageGroupingRuleProviderTest {
   }
 }
 
+/** Tests custom and transitive MultiPreview annotations for [ComposeUsageGroupingRuleProvider]. */
+@RunWith(JUnit4::class)
+class ComposeUsageGroupingRuleProviderCustomPreviewTest {
+  @get:Rule val projectRule = AndroidProjectRule.onDisk().onEdt()
+
+  private val fixture by lazy { projectRule.fixture }
+  private val project by lazy { projectRule.project }
+
+  private val groupingRule by lazy { ComposeUsageGroupingRuleProvider().getActiveRules(project).single() as UsageGroupingRuleEx }
+
+  @Before
+  fun setUp() {
+    (fixture.module.getModuleSystem() as DefaultModuleSystem).usesCompose = true
+    fixture.addComposeRuntimeDep()
+    fixture.addComposeUiToolingPreviewDep(version = "1.7.5")
+  }
+
+  @RunsInEdt
+  @Test
+  fun customPreviewAnnotation() {
+    val (usage, targets) =
+      configureCustomPreviewCode(
+        """
+        @Preview
+        annotation class PreviewCustom
+
+        @PreviewCustom
+        @Composable
+        fun usageFunction() {
+          targetFunction() // usage
+        }
+        """
+          .trimIndent()
+      )
+    assertThat(groupingRule.getParentGroupsForInBackground(usage, targets)).containsExactly(PreviewUsageGroup)
+  }
+
+  @RunsInEdt
+  @Test
+  fun repeatableCustomPreviewAnnotation() {
+    val (usage, targets) =
+      configureCustomPreviewCode(
+        """
+        @Preview(name = "Light")
+        @Preview(name = "Dark")
+        annotation class PreviewMulti
+
+        @PreviewMulti
+        @Composable
+        fun usageFunction() {
+          targetFunction() // usage
+        }
+        """
+          .trimIndent()
+      )
+    assertThat(groupingRule.getParentGroupsForInBackground(usage, targets)).containsExactly(PreviewUsageGroup)
+  }
+
+  @RunsInEdt
+  @Test
+  fun transitiveCustomPreviewAnnotation() {
+    val (usage, targets) =
+      configureCustomPreviewCode(
+        """
+        @Preview
+        annotation class PreviewBase
+
+        @PreviewBase
+        annotation class PreviewDerived
+
+        @PreviewDerived
+        @Composable
+        fun usageFunction() {
+          targetFunction() // usage
+        }
+        """
+          .trimIndent()
+      )
+    assertThat(groupingRule.getParentGroupsForInBackground(usage, targets)).containsExactly(PreviewUsageGroup)
+  }
+
+  @RunsInEdt
+  @Test
+  fun customAnnotationWrappingBuiltInMultiPreview() {
+    val (usage, targets) =
+      configureCustomPreviewCode(
+        """
+        @PreviewLightDark
+        annotation class PreviewCustomLightDark
+
+        @PreviewCustomLightDark
+        @Composable
+        fun usageFunction() {
+          targetFunction() // usage
+        }
+        """
+          .trimIndent()
+      )
+    assertThat(groupingRule.getParentGroupsForInBackground(usage, targets)).containsExactly(PreviewUsageGroup)
+  }
+
+  @RunsInEdt
+  @Test
+  fun customPreviewAnnotationWithoutComposableIsProductionUsage() {
+    val (usage, targets) =
+      configureCustomPreviewCode(
+        """
+        @Preview
+        annotation class PreviewCustom
+
+        @PreviewCustom
+        fun usageFunction() {
+          targetFunction() // usage
+        }
+        """
+          .trimIndent()
+      )
+    assertThat(groupingRule.getParentGroupsForInBackground(usage, targets)).containsExactly(ProductionUsageGroup)
+  }
+
+  @RunsInEdt
+  @Test
+  fun nonPreviewCustomAnnotationIsProductionUsage() {
+    val (usage, targets) =
+      configureCustomPreviewCode(
+        """
+        annotation class NotAPreview
+
+        @NotAPreview
+        @Composable
+        fun usageFunction() {
+          targetFunction() // usage
+        }
+        """
+          .trimIndent()
+      )
+    assertThat(groupingRule.getParentGroupsForInBackground(usage, targets)).containsExactly(ProductionUsageGroup)
+  }
+
+  @RunsInEdt
+  @Test
+  fun customPreviewAnnotationInAnotherFile() {
+    val sharedFile =
+      fixture.addFileToProject(
+        "/src/other/pkg/SharedPreviews.kt",
+        """
+        package other.pkg
+        import androidx.compose.ui.tooling.preview.Preview
+
+        @Preview
+        annotation class SharedPreview
+        """
+          .trimIndent(),
+      )
+    val (usage, targets) =
+      configureCustomPreviewCode(
+        """
+        @other.pkg.SharedPreview
+        @Composable
+        fun usageFunction() {
+          targetFunction() // usage
+        }
+        """
+          .trimIndent()
+      )
+    assertThat(groupingRule.getParentGroupsForInBackground(usage, targets)).containsExactly(PreviewUsageGroup)
+
+    // Verify cached preview classification invalidates when the cross-file annotation changes.
+    WriteCommandAction.runWriteCommandAction(project) {
+      fixture.saveText(
+        sharedFile.virtualFile,
+        """
+        package other.pkg
+
+        annotation class SharedPreview
+        """
+          .trimIndent(),
+      )
+      PsiDocumentManager.getInstance(project).commitAllDocuments()
+    }
+    assertThat(groupingRule.getParentGroupsForInBackground(usage, targets)).containsExactly(ProductionUsageGroup)
+  }
+
+  @RunsInEdt
+  @Test
+  fun cyclicCustomAnnotationsTerminateAndAreProductionUsage() {
+    val (usage, targets) =
+      configureCustomPreviewCode(
+        """
+        @CycleB
+        annotation class CycleA
+
+        @CycleA
+        annotation class CycleB
+
+        @CycleA
+        @Composable
+        fun usageFunction() {
+          targetFunction() // usage
+        }
+        """
+          .trimIndent()
+      )
+    assertThat(groupingRule.getParentGroupsForInBackground(usage, targets)).containsExactly(ProductionUsageGroup)
+  }
+
+  private fun configureCustomPreviewCode(usageDeclaration: String): Pair<Usage, Array<out UsageTarget>> {
+    // language=kotlin
+    val contents =
+      """
+      package the.regrettes
+      import ${ComposeFqNames.Composable.asString()}
+      import androidx.compose.ui.tooling.preview.Preview
+      import androidx.compose.ui.tooling.preview.PreviewLightDark
+
+      @Composable
+      fun targetFunction() {}
+
+      $usageDeclaration
+      """
+        .trimIndent()
+    val file = fixture.addFileToProject("/src/the/regrettes/CustomPreviews.kt", contents)
+    fixture.openFileInEditor(file.virtualFile)
+    val element = fixture.getEnclosing<KtExpression>("target|Function() // usage")
+    val target = fixture.getEnclosing<KtExpression>("fun target|Function()")
+    return TestUsage(element) to arrayOf(TestUsageTarget(target))
+  }
+}
+
 /** Test more complex cases for the [ComposeUsageGroupingRuleProvider], covering all relevant potential annotations. */
 @RunWith(Parameterized::class)
 class ComposeUsageGroupingRuleProviderParameterizedTest(private val testConfig: TestConfig) {
@@ -163,7 +397,7 @@ class ComposeUsageGroupingRuleProviderParameterizedTest(private val testConfig: 
         "target|Function() // usage",
         "fun target|Function()",
       )
-    checkUsageGroups(groupingRule.getParentGroupsFor(usage, targets))
+    checkUsageGroups(groupingRule.getParentGroupsForInBackground(usage, targets))
   }
 
   @RunsInEdt
@@ -176,7 +410,7 @@ class ComposeUsageGroupingRuleProviderParameterizedTest(private val testConfig: 
         "target|Function() // nested usage",
         "fun target|Function()",
       )
-    checkUsageGroups(groupingRule.getParentGroupsFor(usage, targets))
+    checkUsageGroups(groupingRule.getParentGroupsForInBackground(usage, targets))
   }
 
   @RunsInEdt
@@ -190,7 +424,7 @@ class ComposeUsageGroupingRuleProviderParameterizedTest(private val testConfig: 
         "PROP|ERTY",
         "fun target|Function()",
       )
-    checkUsageGroups(groupingRule.getParentGroupsFor(usage, targets))
+    checkUsageGroups(groupingRule.getParentGroupsForInBackground(usage, targets))
   }
 
   @RunsInEdt
@@ -204,7 +438,7 @@ class ComposeUsageGroupingRuleProviderParameterizedTest(private val testConfig: 
         "fun target|Function()",
       )
     val usageTarget: UsageTarget = mock()
-    checkUsageGroups(groupingRule.getParentGroupsFor(usage, arrayOf(usageTarget, *targets)))
+    checkUsageGroups(groupingRule.getParentGroupsForInBackground(usage, arrayOf(usageTarget, *targets)))
     verifyNoInteractions(usageTarget)
   }
 
@@ -255,47 +489,53 @@ class ComposeUsageGroupingRuleProviderParameterizedTest(private val testConfig: 
 
     return TestUsage(element) to targets
   }
-
-  private class TestUsage(private val psiElement: PsiElement) : PsiElementUsage {
-    override fun navigate(requestFocus: Boolean) {}
-
-    override fun canNavigate() = false
-
-    override fun canNavigateToSource() = false
-
-    override fun getPresentation() = throw NotImplementedError()
-
-    override fun isValid() = true
-
-    override fun isReadOnly() = false
-
-    override fun getLocation() = null
-
-    override fun selectInEditor() {}
-
-    override fun highlightInEditor() {}
-
-    override fun getElement() = psiElement
-
-    override fun isNonCodeUsage() = false
-  }
-
-  /** Test class so we can easily create instances of [PsiElementUsageTarget]. */
-  private class TestUsageTarget(private val psiElement: PsiElement) : PsiElementUsageTarget {
-    override fun navigate(requestFocus: Boolean) {}
-
-    override fun canNavigate() = true
-
-    override fun canNavigateToSource() = true
-
-    override fun getName(): String = psiElement.text
-
-    override fun getPresentation() = null
-
-    override fun isValid() = true
-
-    override fun findUsages() {}
-
-    override fun getElement() = psiElement
-  }
 }
+
+private class TestUsage(private val psiElement: PsiElement) : PsiElementUsage {
+  override fun navigate(requestFocus: Boolean) {}
+
+  override fun canNavigate() = false
+
+  override fun canNavigateToSource() = false
+
+  override fun getPresentation() = throw NotImplementedError()
+
+  override fun isValid() = true
+
+  override fun isReadOnly() = false
+
+  override fun getLocation() = null
+
+  override fun selectInEditor() {}
+
+  override fun highlightInEditor() {}
+
+  override fun getElement() = psiElement
+
+  override fun isNonCodeUsage() = false
+}
+
+/** Test class so we can easily create instances of [PsiElementUsageTarget]. */
+private class TestUsageTarget(private val psiElement: PsiElement) : PsiElementUsageTarget {
+  override fun navigate(requestFocus: Boolean) {}
+
+  override fun canNavigate() = true
+
+  override fun canNavigateToSource() = true
+
+  override fun getName(): String = psiElement.text
+
+  override fun getPresentation() = null
+
+  override fun isValid() = true
+
+  override fun findUsages() {}
+
+  override fun getElement() = psiElement
+}
+
+private fun UsageGroupingRuleEx.getParentGroupsForInBackground(usage: Usage, targets: Array<out UsageTarget>): List<UsageGroup> =
+  PlatformTestUtil.waitForFuture(
+    ApplicationManager.getApplication().executeOnPooledThread<List<UsageGroup>> { runReadAction { getParentGroupsFor(usage, targets) } },
+    10_000,
+  )

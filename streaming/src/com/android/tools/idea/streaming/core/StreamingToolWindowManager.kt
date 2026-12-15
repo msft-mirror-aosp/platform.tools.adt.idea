@@ -15,26 +15,21 @@
  */
 package com.android.tools.idea.streaming.core
 
+import com.android.adblib.ConnectedDevice as AdbConnectedDevice
 import com.android.adblib.serialNumber
 import com.android.annotations.concurrency.AnyThread
 import com.android.annotations.concurrency.UiThread
 import com.android.sdklib.SdkVersionInfo
+import com.android.sdklib.deviceprovisioner.DeviceActionCanceledException
+import com.android.sdklib.deviceprovisioner.DeviceActionDisabledException
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceProvisioner
 import com.android.sdklib.deviceprovisioner.DeviceState
-import com.android.sdklib.deviceprovisioner.DeviceTemplate
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.EmulatorType
-import com.android.sdklib.deviceprovisioner.ReservationState
 import com.android.sdklib.deviceprovisioner.mapStateNotNull
-import com.android.sdklib.internal.avd.AvdInfo
-import com.android.tools.idea.adb.wireless.PairDevicesUsingWiFiAction
-import com.android.tools.idea.avdmanager.AvdManagerConnection
-import com.android.tools.idea.avdmanager.RunningAvdTracker
-import com.android.tools.idea.concurrency.createChildScope
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
-import com.android.tools.idea.deviceprovisioner.launchCatchingDeviceActionException
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.run.DeviceHeadsUpListener
 import com.android.tools.idea.streaming.DeviceMirroringSettings
@@ -50,7 +45,6 @@ import com.android.tools.idea.streaming.core.StreamingDeviceId.PhysicalDeviceId
 import com.android.tools.idea.streaming.device.DeviceClient
 import com.android.tools.idea.streaming.device.DeviceConfiguration
 import com.android.tools.idea.streaming.device.DeviceToolWindowPanel
-import com.android.tools.idea.streaming.device.composeDeviceName
 import com.android.tools.idea.streaming.device.dialogs.MirroringConfirmationDialog
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionState
@@ -59,42 +53,28 @@ import com.android.tools.idea.streaming.emulator.EmulatorId
 import com.android.tools.idea.streaming.emulator.EmulatorNotificationDispatcher
 import com.android.tools.idea.streaming.emulator.EmulatorToolWindowPanel
 import com.android.tools.idea.streaming.emulator.RunningEmulatorCatalog
-import com.android.tools.idea.streaming.emulator.displayNameWithApi
 import com.android.utils.FlightRecorder
 import com.android.utils.TraceUtils.currentTime
 import com.android.utils.TraceUtils.simpleId
+import com.android.utils.throwIfCancellation
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
-import com.intellij.icons.AllIcons
-import com.intellij.ide.actions.ToggleToolbarAction
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.actionSystem.ActionButtonComponent
-import com.intellij.openapi.actionSystem.ActionManager
-import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.DataSink
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.KeepPopupOnPerform
-import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
-import com.intellij.openapi.actionSystem.PlatformDataKeys
-import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
-import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.DumbAware
-import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Splitter
-import com.intellij.openapi.ui.ex.MessagesEx.showErrorDialog
-import com.intellij.openapi.ui.popup.JBPopupFactory
-import com.intellij.openapi.ui.popup.JBPopupFactory.ActionSelectionAid
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.text.StringUtil
@@ -112,7 +92,6 @@ import com.intellij.openapi.wm.impl.InternalDecorator
 import com.intellij.openapi.wm.impl.content.ToolWindowContentUi
 import com.intellij.toolWindow.InternalDecoratorImpl
 import com.intellij.ui.BadgeIconSupplier
-import com.intellij.ui.JBColor
 import com.intellij.ui.content.Content
 import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.content.ContentManager
@@ -120,13 +99,11 @@ import com.intellij.ui.content.ContentManagerEvent
 import com.intellij.ui.content.ContentManagerEvent.ContentOperation
 import com.intellij.ui.content.ContentManagerListener
 import com.intellij.ui.content.impl.ContentImpl.PROP_CONTENT_MANAGER
-import com.intellij.ui.popup.list.ListPopupImpl
 import com.intellij.util.Alarm
 import com.intellij.util.IncorrectOperationException
 import com.intellij.util.concurrency.AppExecutorUtil.createBoundedApplicationPoolExecutor
 import com.intellij.util.containers.ContainerUtil
 import icons.StudioIcons
-import java.awt.Component
 import java.awt.Dimension
 import java.awt.EventQueue
 import java.awt.event.ContainerEvent
@@ -141,19 +118,15 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.future.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import org.jetbrains.annotations.TestOnly
 import org.jetbrains.annotations.VisibleForTesting
 
 private const val DEVICE_FRAME_VISIBLE_PROPERTY = "com.android.tools.idea.streaming.emulator.frame.visible"
@@ -169,7 +142,6 @@ private val CONTENT_DEVICE_ID_KEY = Key.create<StreamingDeviceId>("StreamingDevi
 private val ATTENTION_REQUEST_EXPIRATION = 30.seconds
 private val REMOTE_DEVICE_REQUEST_EXPIRATION = 60.seconds
 private val AUTO_RECONNECTION_TIMEOUT = 5.seconds // Auto reconnection timeout is just long enough to reconnect after adb kill-server.
-private val EMULATOR_TERMINATION_TIMEOUT = 20.seconds
 
 @VisibleForTesting internal val INACTIVE_ICON = StudioIcons.Shell.ToolWindows.EMULATOR
 @VisibleForTesting internal val LIVE_ICON = BadgeIconSupplier(INACTIVE_ICON).liveIndicatorIcon
@@ -179,8 +151,8 @@ private val EMULATOR_TERMINATION_TIMEOUT = 20.seconds
  * [AbstractDevicePanel]s, one per running AVD or a mirrored physical device.
  */
 @UiThread
-internal class StreamingToolWindowManager @AnyThread constructor(private val toolWindow: ToolWindowEx) :
-  RunningEmulatorCatalog.Listener, DeviceClientRegistry.Listener, DumbAware, Disposable {
+internal class StreamingToolWindowManager(private val toolWindow: ToolWindowEx) :
+  RunningEmulatorCatalog.Listener, DeviceClientRegistry.Listener, AddDeviceAction.Host, DumbAware, Disposable {
 
   private val project
     @AnyThread get() = toolWindow.project
@@ -202,8 +174,15 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
   private val emulators = hashSetOf<EmulatorController>()
 
   private var onlineDevices = mapOf<String, ConnectedDevice>()
+  /**
+   * Devices reported as disconnected by another project before this project's [DeviceProvisioner] observed the disconnection. Keyed by
+   * serial numbers so stale emissions carrying the same [AdbConnectedDevice] instance are ignored until it disconnects or is replaced.
+   */
+  private val disconnectedStaleDevices = hashMapOf<String, AdbConnectedDevice>()
   /** Clients and handles of mirrorable devices keyed by serial numbers. */
   private var deviceClients = mutableMapOf<String, DeviceClientWithHandle>()
+  /** Clients whose tabs were closed and whose [DeviceHandle.deactivationAction] is currently running. */
+  @VisibleForTesting internal val deactivatingClients = hashSetOf<DeviceClient>()
   /** Handles of devices excluded from mirroring keyed by serial numbers. */
   private var devicesExcludedFromMirroring = mutableMapOf<String, DeviceDescription>()
 
@@ -269,8 +248,10 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
         if (contentManagers.size == 1 && content.manager?.contentCount == 1) {
           if (contentShown) {
             createEmptyStatePanel()
+            setLiveIndicator(false)
+          } else {
+            updateLiveIndicator()
           }
-          setLiveIndicator(false)
         }
       }
     }
@@ -334,6 +315,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     }
 
   private var toolbarPlacement: ToolbarPlacement
+    @AnyThread
     get() =
       projectProperties.getValue(TOOLBAR_PLACEMENT_PROPERTY)?.let {
         try {
@@ -368,6 +350,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
   override fun dispose() {
     deviceClientRegistry.removeListener(this)
     contentManagers.clear()
+    deactivatingClients.clear()
     onToolWindowHidden()
     RunningEmulatorCatalog.getInstance().removeListener(this)
   }
@@ -388,14 +371,16 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
 
   private fun addAttentionRequestAndTriggerEmulatorCatalogUpdate(serialNumber: String, activation: ActivationLevel) {
     recentAttentionRequests.put(serialNumber, activation)
-    alarm.addRequest(recentAttentionRequests::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMicroseconds)
+    alarm.addRequest(recentAttentionRequests::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMilliseconds)
     if (isLocalEmulator(serialNumber)) {
       val deferred = RunningEmulatorCatalog.getInstance().updateNow()
       launchOnEdt {
         try {
           val emulators = deferred.await()
           onEmulatorHeadsUp(serialNumber, emulators, activation)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+          e.throwIfCancellation()
+        }
       }
     }
   }
@@ -419,9 +404,9 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
 
     val content = findContentByAvdFolder(avdFolder)
     if (content == null) {
-      RunningEmulatorCatalog.getInstance().updateNow()
+      @Suppress("DeferredResultUnused") RunningEmulatorCatalog.getInstance().updateNow()
       recentAvdLaunches.put(avdFolder, activation)
-      alarm.addRequest(recentAvdLaunches::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMicroseconds)
+      alarm.addRequest(recentAvdLaunches::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMilliseconds)
     } else {
       content.select(activation)
     }
@@ -431,9 +416,9 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     if (!initialized) {
       initialized = true
 
-      val newTabAction = NewTabAction()
-      newTabAction.registerCustomShortcutSet(KeyEvent.VK_T, KeyEvent.CTRL_DOWN_MASK or KeyEvent.SHIFT_DOWN_MASK, toolWindow.component)
-      toolWindow.setTabActions(newTabAction)
+      val addDeviceAction = AddDeviceAction(toolWindow, toolWindowScope, this)
+      addDeviceAction.registerCustomShortcutSet(KeyEvent.VK_T, KeyEvent.CTRL_DOWN_MASK or KeyEvent.SHIFT_DOWN_MASK, toolWindow.component)
+      toolWindow.setTabActions(addDeviceAction)
 
       val actionGroup = DefaultActionGroup()
       actionGroup.addAction(ToolbarPlacementActionGroup())
@@ -450,7 +435,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     contentShown = true
 
     val emulatorCatalog = RunningEmulatorCatalog.getInstance()
-    emulatorCatalog.updateNow()
+    @Suppress("DeferredResultUnused") emulatorCatalog.updateNow()
     emulatorCatalog.addListener(this, EMULATOR_DISCOVERY_INTERVAL_MILLIS)
     assert(emulators.isEmpty())
     emulators.addAll(emulatorCatalog.emulators.filter { it.emulatorId.isEmbedded }) // Ignore standalone emulators.
@@ -471,14 +456,8 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
       }
     }
 
-    for ((client, handle) in deviceClients.values) {
-      if (findContentBySerialNumberOfPhysicalDevice(client.deviceSerialNumber) == null) {
-        addPanel(DeviceToolWindowPanel(toolWindow.disposable, project, handle, client, toolbarPlacement))
-      }
-    }
-
     for (contentManager in contentManagers) {
-      // Remove panels of inactive devices.
+      // Remove panels of inactive devices or panels bound to a replaced DeviceClient.
       for (content in contentManager.contents) {
         val deviceId = content.deviceId ?: continue
         when (deviceId) {
@@ -492,13 +471,22 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
 
           is PhysicalDeviceId -> {
             val clientWithHandle = deviceClients[deviceId.serialNumber]
-            if (clientWithHandle == null) {
+            if (clientWithHandle == null || (content.component as? DeviceToolWindowPanel)?.deviceClient !== clientWithHandle.client) {
               savedUiState.remove(deviceId)
               content.removeAndDispose()
             }
           }
         }
       }
+    }
+
+    for ((client, handle) in deviceClients.values) {
+      if (client !in deactivatingClients && findContentBySerialNumberOfPhysicalDevice(client.deviceSerialNumber) == null) {
+        addPanel(DeviceToolWindowPanel(toolWindow.disposable, project, handle, client, toolbarPlacement))
+      }
+    }
+
+    for (contentManager in contentManagers) {
       // Restore content of visible panels.
       for (content in contentManager.selectedContents) {
         val panel = content.component as? AbstractDevicePanel<*> ?: continue
@@ -573,8 +561,9 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
         putUserData(ToolWindow.SHOW_CONTENT_ICON, true)
         tabName = panel.title
         description = panel.description
-        icon = panel.icon
-        popupIcon = panel.icon
+        val panelIcon = panel.icon
+        icon = panelIcon
+        popupIcon = panelIcon
         deviceId = panel.id
         setPreferredFocusedComponent(panel::preferredFocusableComponent)
       }
@@ -610,7 +599,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
         FlightRecorder.log {
           "$currentTime StreamingToolWindowManager.addPanel ${content.tracingId} splitting ${contentManager.simpleId} at ${layout.side} contentManagers.size: ${contentManagers.size}"
         }
-        @Suppress("UnstableApiUsage") (decorator as InternalDecoratorImpl).splitWithContent(content, layout.side, -1)
+        (decorator as InternalDecoratorImpl).splitWithContent(content, layout.side, -1)
         contentAdded = true
         (content.component.containingDecorator?.parent as? Splitter)?.proportion = layout.splitRatio
         createContentIfNecessary(panel)
@@ -682,7 +671,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
 
   private fun removePhysicalDevicePanel(serialNumber: String) {
     deviceClients.remove(serialNumber)?.let {
-      deviceClientRegistry.removeDeviceClient(serialNumber, this@StreamingToolWindowManager)
+      deviceClientRegistry.removeDeviceClient(serialNumber, this@StreamingToolWindowManager, disconnected = true)
       updateMirroringHandlesFlow()
     }
     val content = findContentBySerialNumberOfPhysicalDevice(serialNumber) ?: return
@@ -737,8 +726,8 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     if (!panel.hasContent) {
       // The panel became visible - create its content.
       panel.createContent(deviceFrameVisible, savedUiState.remove(panel.id))
-      // Synchronize toolbar visibility across panels.
-      ToggleToolbarAction.setToolbarVisible(toolWindow, PropertiesComponent.getInstance(project), null)
+      // Synchronize toolbar visibility and orientation across panels.
+      panel.toolbarPlacement = toolbarPlacement
     }
   }
 
@@ -872,17 +861,13 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
   }
 
   private fun showToolWindowName() {
-    if (StudioFlags.RUNNING_DEVICES_HIDE_TOOL_WINDOW_NAME.get()) {
-      toolWindow.decorator.putClientProperty(ToolWindowContentUi.HIDE_ID_LABEL, null)
-      toolWindow.updateContentUi()
-    }
+    toolWindow.decorator.putClientProperty(ToolWindowContentUi.HIDE_ID_LABEL, null)
+    toolWindow.updateContentUi()
   }
 
   private fun hideToolWindowName() {
-    if (StudioFlags.RUNNING_DEVICES_HIDE_TOOL_WINDOW_NAME.get()) {
-      toolWindow.decorator.putClientProperty(ToolWindowContentUi.HIDE_ID_LABEL, "true")
-      toolWindow.updateContentUi()
-    }
+    toolWindow.decorator.putClientProperty(ToolWindowContentUi.HIDE_ID_LABEL, "true")
+    toolWindow.updateContentUi()
   }
 
   @AnyThread
@@ -918,36 +903,87 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     }
   }
 
-  override fun deviceClientRemoved(client: DeviceClient, requester: Any?) {
+  override fun deviceClientRemoved(client: DeviceClient, requester: Any?, disconnected: Boolean) {
     val serialNumber = client.deviceSerialNumber
     if (requester != this && deviceClients[serialNumber]?.client == client) {
-      deactivateMirroring(serialNumber)
-      deviceClients.remove(serialNumber)
-    } else {
-      updateLiveIndicator()
+      if (disconnected) {
+        onlineDevices[serialNumber]?.let {
+          disconnectedStaleDevices[serialNumber] = it.state.connectedDevice
+          onlineDevices = onlineDevices - serialNumber
+        }
+        if (contentShown) {
+          rememberDisconnectedDevice(serialNumber)
+        }
+        removePhysicalDevicePanel(serialNumber)
+      } else {
+        deactivateMirroring(serialNumber)
+      }
     }
+    updateLiveIndicator()
   }
 
   private fun panelClosed(panel: DeviceToolWindowPanel) {
+    val serialNumber = panel.deviceSerialNumber
+    val client = panel.deviceClient
+    if (deviceClients[serialNumber]?.client !== client) {
+      return
+    }
     val deactivationAction =
       when {
-        isLocalEmulator(panel.deviceSerialNumber) -> null // Don't stop the mirrored standalone emulator.
-        else -> panel.deviceHandle.deactivationAction
+        isLocalEmulator(serialNumber) -> null // Don't stop the mirrored standalone emulator.
+        else -> panel.deviceHandle.deactivationAction?.takeIf { it.presentation.value.enabled }
       }
-    deactivationAction?.let { CoroutineScope(Dispatchers.IO).launch { it.deactivate() } } ?: stopMirroring(panel.deviceSerialNumber)
+    if (deactivationAction == null) {
+      stopMirroring(serialNumber)
+      return
+    }
+    deactivatingClients.add(client)
+    // Keep a detached scope so in-flight Firebase/DirectAccess reservation teardown is not cancelled on tool window/project disposal.
+    CoroutineScope(Dispatchers.IO).launch {
+      try {
+        deactivationAction.deactivate()
+      } catch (e: Exception) {
+        when (e) {
+          is DeviceActionDisabledException,
+          is DeviceActionCanceledException -> logger.info("Unable to deactivate $serialNumber after closing its tab: ${e.message}")
+          is CancellationException -> {
+            logger.info("Deactivation of $serialNumber was cancelled after closing its tab: ${e.message}")
+            throw e
+          }
+          else -> logger.warn("Failed to deactivate $serialNumber after closing its tab", e)
+        }
+      } finally {
+        invokeLater {
+          deactivatingClients.remove(client)
+          if (deviceClients[serialNumber]?.client === client && findContentBySerialNumberOfPhysicalDevice(serialNumber) == null) {
+            stopMirroring(serialNumber)
+          }
+        }
+      }
+    }
   }
 
   private fun deactivateMirroring(serialNumber: String) {
+    // Remove from deviceClients before disposing the tab so panelClosed() does not trigger a duplicate deactivate().
+    val removedClient = deviceClients.remove(serialNumber)
     findContentBySerialNumberOfPhysicalDevice(serialNumber)?.removeAndDispose()
-    stopMirroring(serialNumber)
+    removedClient?.let { finishStopMirroring(serialNumber, it) }
   }
 
   private fun stopMirroring(serialNumber: String) {
-    deviceClients.remove(serialNumber)?.let {
-      devicesExcludedFromMirroring[serialNumber] = DeviceDescription(it.client.deviceName, serialNumber, it.handle, it.client.deviceConfig)
-      deviceClientRegistry.removeDeviceClient(serialNumber, this@StreamingToolWindowManager)
-      updateMirroringHandlesFlow()
-    }
+    deviceClients.remove(serialNumber)?.let { finishStopMirroring(serialNumber, it) }
+  }
+
+  private fun finishStopMirroring(serialNumber: String, clientWithHandle: DeviceClientWithHandle) {
+    devicesExcludedFromMirroring[serialNumber] =
+      DeviceDescription(
+        clientWithHandle.client.deviceName,
+        serialNumber,
+        clientWithHandle.handle,
+        clientWithHandle.client.deviceConfig,
+      )
+    deviceClientRegistry.removeDeviceClient(serialNumber, this@StreamingToolWindowManager)
+    updateMirroringHandlesFlow()
   }
 
   private fun ToolWindow.activate(activation: ActivationLevel) {
@@ -964,7 +1000,11 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     }
   }
 
-  private fun activateMirroring(deviceDescription: DeviceDescription, contentManager: ContentManager? = null) {
+  override fun getDevicesExcludedFromMirroring(): Collection<DeviceDescription> = devicesExcludedFromMirroring.values
+
+  override fun hasContentForAvd(avdFolder: Path): Boolean = findContentByAvdFolder(avdFolder) != null
+
+  override fun activateMirroring(deviceDescription: DeviceDescription, contentManager: ContentManager?) {
     val serialNumber = deviceDescription.serialNumber
     if (serialNumber !in deviceClients) {
       startMirroringIfConfirmed(
@@ -974,6 +1014,24 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
         ActivationLevel.ACTIVATE_TAB,
         contentManager,
       )
+    }
+  }
+
+  @AnyThread
+  override fun onAvdStarting(avdId: String, avdFolder: Path, contentManager: ContentManager?) {
+    if (contentManager != null) {
+      recentAvdStartRequesters.put(avdId, contentManager)
+      alarm.addRequest(recentAvdStartRequesters::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMilliseconds)
+    }
+    // Delay the onEmulatorHeadsUp call slightly to make it more likely that the emulator will
+    // have registered itself by the time of the call.
+    alarm.addRequest({ onEmulatorHeadsUp(avdFolder, ActivationLevel.ACTIVATE_TAB) }, 200)
+  }
+
+  override fun onRemoteDeviceStarting(device: DeviceHandle, contentManager: ContentManager?) {
+    if (contentManager != null) {
+      recentRemoteDeviceRequesters.put(device, contentManager)
+      alarm.addRequest(recentRemoteDeviceRequesters::cleanUp, REMOTE_DEVICE_REQUEST_EXPIRATION.inWholeMilliseconds)
     }
   }
 
@@ -1036,7 +1094,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     activation: ActivationLevel,
     contentManager: ContentManager? = null,
   ) {
-    if (serialNumber in onlineDevices) {
+    if (onlineDevices[serialNumber]?.state?.isOnline() == true) {
       if (contentShown) {
         updateMirroringHandlesFlow()
         deviceClient.establishAgentConnectionWithoutVideoStreamAsync(project) // Start the agent and connect to it proactively.
@@ -1080,13 +1138,14 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
   }
 
   private fun deviceConnected(serialNumber: String, deviceHandle: DeviceHandle, config: DeviceConfiguration) {
-    if (serialNumber in onlineDevices && serialNumber !in deviceClients) {
+    if (onlineDevices[serialNumber]?.state?.isOnline() == true && serialNumber !in deviceClients) {
+      val existingClient = deviceClientRegistry.getDeviceClient(serialNumber)
       val activation =
         maxOf(
           maxOf(recentAttentionRequests.remove(serialNumber), recentDisconnections.remove(serialNumber)),
           when {
             deviceMirroringSettings.activateOnConnection -> ActivationLevel.SHOW_TOOL_WINDOW
-            deviceClientRegistry.containsClientFor(serialNumber) -> ActivationLevel.CREATE_TAB
+            existingClient != null -> ActivationLevel.CREATE_TAB
             else -> null
           },
         )
@@ -1098,6 +1157,9 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
           updateMirroringHandlesFlow()
         }
       } else {
+        if (existingClient != null && !contentShown) {
+          adoptDeviceClient(serialNumber, deviceHandle) { existingClient }
+        }
         activateMirroring(serialNumber, deviceHandle, config, activation)
       }
     }
@@ -1112,7 +1174,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
         else -> ActivationLevel.CREATE_TAB
       }
     recentDisconnections.put(serialNumber, activation)
-    alarm.addRequest(recentDisconnections::cleanUp, AUTO_RECONNECTION_TIMEOUT.inWholeMicroseconds)
+    alarm.addRequest(recentDisconnections::cleanUp, AUTO_RECONNECTION_TIMEOUT.inWholeMilliseconds)
   }
 
   private fun getOrCreateDeviceClient(serialNumber: String, deviceHandle: DeviceHandle, config: DeviceConfiguration): DeviceClient {
@@ -1139,84 +1201,6 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
       updateMirroringHandlesFlow()
     }
     return clientWithHandle
-  }
-
-  private fun showDeviceActionPopup(anchorComponent: Component?, dataContext: DataContext) {
-    val actionGroup = createDeviceActions()
-
-    val popup =
-      JBPopupFactory.getInstance()
-        .createActionGroupPopup(
-          null,
-          actionGroup,
-          dataContext,
-          ActionSelectionAid.SPEEDSEARCH,
-          true,
-          null,
-          -1,
-          null,
-          ActionPlaces.getActionGroupPopupPlace(ActionPlaces.TOOLWINDOW_TOOLBAR_BAR),
-        )
-
-    if (anchorComponent == null) {
-      popup.showInFocusCenter()
-    } else {
-      popup.showUnderneathOf(anchorComponent)
-    }
-    // Clear initial selection.
-    (popup as? ListPopupImpl)?.list?.clearSelection()
-  }
-
-  private fun createDeviceActions(): DefaultActionGroup {
-    return DefaultActionGroup().apply {
-      val deviceDescriptions = devicesExcludedFromMirroring.values.toTypedArray().sorted()
-      if (deviceDescriptions.isNotEmpty()) {
-        add(Separator("Connected Devices"))
-        for (deviceDescription in deviceDescriptions) {
-          add(StartDeviceMirroringAction(deviceDescription))
-        }
-        add(Separator.getInstance())
-      }
-
-      val reservedRemoteDevices = deviceProvisioner.reservedAndStartableDevices()
-      if (reservedRemoteDevices.isNotEmpty()) {
-        add(Separator("Reserved Remote Devices"))
-        for (device in reservedRemoteDevices) {
-          add(StartRemoteDeviceAction(device))
-        }
-        add(Separator.getInstance())
-      }
-
-      val remoteDevices = deviceProvisioner.reservableDevices()
-      if (remoteDevices.isNotEmpty()) {
-        add(Separator("Remote Devices"))
-        for (template in remoteDevices) {
-          add(ReserveRemoteDeviceAction(template))
-        }
-        add(Separator.getInstance())
-      }
-
-      val avds = getStartableVirtualDevices().sortedWith(compareBy({ it.displayName }, { it.androidVersion }))
-      if (avds.isNotEmpty()) {
-        add(Separator("Virtual Devices"))
-        for (avd in avds) {
-          add(StartAvdAction(avd, project))
-        }
-        add(Separator.getInstance())
-      }
-
-      add(ActionManager.getInstance().getAction(PairDevicesUsingWiFiAction.ID))
-    }
-  }
-
-  private fun getStartableVirtualDevices(): List<AvdInfo> {
-    val avds = AvdManagerConnection.getDefaultAvdManagerConnection().getCachedAvds()
-    val runningAvdFolders = RunningAvdTracker.getInstance().runningAvds.filter { !it.value.isShuttingDown }.keys
-    return avds.filter {
-      it.dataFolderPath !in runningAvdFolders &&
-        findContentByAvdFolder(it.dataFolderPath) == null &&
-        (StudioFlags.AI_GLASSES_DEVICE_SUPPORT_ENABLED.get() || !it.isAiGlassesDevice)
-    }
   }
 
   @AnyThread
@@ -1260,7 +1244,6 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
       }
     }
 
-    @Suppress("UnstableApiUsage")
     override fun stateChanged(toolWindowManager: ToolWindowManager, toolWindow: ToolWindow, changeType: ToolWindowManagerEventType) {
       if (toolWindow != this@StreamingToolWindowManager.toolWindow) {
         return
@@ -1317,7 +1300,6 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
     }
 
     @UiThread
-    @Suppress("UnstableApiUsage")
     private fun showInSplitView(device1SerialNumber: String, device2SerialNumber: String) {
       if (!toolWindow.isVisible) {
         toolWindow.show { ToolWindowManager.getInstance(project).invokeLater { showInSplitView(device1SerialNumber, device2SerialNumber) } }
@@ -1412,7 +1394,7 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
 
   private inner class ToolbarPlacementActionGroup : DefaultActionGroup("Toolbar Placement", true), DumbAware {
     init {
-      for (placement in ToolbarPlacement.values()) {
+      for (placement in ToolbarPlacement.entries) {
         add(SetToolbarPlacementAction(placement))
       }
     }
@@ -1447,7 +1429,13 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
       coroutineScope.launch {
         deviceProvisioner.mirrorableDevicesBySerialNumber().collect { newOnlineDevices ->
           invokeLaterIfNeeded {
-            onlineDevices = newOnlineDevices
+            disconnectedStaleDevices.entries.removeIf { (serial, staleDevice) ->
+              val current = newOnlineDevices[serial]
+              current == null || !current.state.isOnline() || current.state.connectedDevice !== staleDevice
+            }
+            onlineDevices = newOnlineDevices.filter { (serial, device) ->
+              device.state.isOnline() && device.state.connectedDevice !== disconnectedStaleDevices[serial]
+            }
             onlineDevicesChanged()
           }
         }
@@ -1459,13 +1447,11 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
       val removedExcluded = devicesExcludedFromMirroring.keys.retainAll(onlineDevices.keys)
       val removed = deviceClients.keys.minus(onlineDevices.keys)
       if (removed.isNotEmpty()) {
-        if (contentShown) {
-          for (device in removed) {
+        for (device in removed) {
+          if (contentShown) {
             rememberDisconnectedDevice(device)
-            removePhysicalDevicePanel(device)
           }
-        } else {
-          deviceClients.keys.removeAll(removed)
+          removePhysicalDevicePanel(device)
         }
       }
 
@@ -1489,108 +1475,12 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
 
     override fun dispose() {
       deviceClients.clear()
+      disconnectedStaleDevices.clear()
       updateMirroringHandlesFlow()
     }
   }
 
   private data class DeviceClientWithHandle(val client: DeviceClient, val handle: DeviceHandle)
-
-  private inner class NewTabAction : DumbAwareAction("Add Device", "Show a new device", AllIcons.General.Add), DumbAware {
-
-    override fun actionPerformed(event: AnActionEvent) {
-      val component = event.getData(PlatformCoreDataKeys.CONTEXT_COMPONENT)
-      val actionComponent = if (component is ActionButtonComponent) component else event.findComponentForAction(this)
-      val dataContext = event.dataContext
-      showDeviceActionPopup(actionComponent, dataContext)
-    }
-
-    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
-  }
-
-  private inner class StartDeviceMirroringAction(private val device: DeviceDescription) :
-    DumbAwareAction(device.htmlDisplayName, null, device.config.deviceProperties.icon) {
-
-    override fun actionPerformed(event: AnActionEvent) {
-      activateMirroring(device, event.contentManager)
-    }
-
-    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
-  }
-
-  private inner class StartRemoteDeviceAction(private val device: DeviceHandle) :
-    DumbAwareAction(device.sourceTemplate?.properties?.composeDeviceName(), null, device.sourceTemplate?.properties?.icon) {
-
-    override fun actionPerformed(event: AnActionEvent) {
-      val contentManager = event.contentManager
-      if (contentManager != null) {
-        recentRemoteDeviceRequesters.put(device, contentManager)
-        alarm.addRequest(recentRemoteDeviceRequesters::cleanUp, REMOTE_DEVICE_REQUEST_EXPIRATION.inWholeMicroseconds)
-      }
-      device.scope.launch { device.activationAction?.activate() }
-    }
-
-    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
-  }
-
-  private inner class ReserveRemoteDeviceAction(private val template: DeviceTemplate) :
-    DumbAwareAction(template.properties.composeDeviceName(), null, template.properties.icon) {
-    override fun actionPerformed(e: AnActionEvent) {
-      val childScope = toolWindowScope.createChildScope(true)
-      template.launchCatchingDeviceActionException(childScope) { activationAction.activate() }
-    }
-
-    override fun getActionUpdateThread() = ActionUpdateThread.BGT
-  }
-
-  private inner class StartAvdAction(private val avd: AvdInfo, private val project: Project) :
-    DumbAwareAction(avd.displayNameWithApi, null, avd.icon) {
-
-    override fun actionPerformed(event: AnActionEvent) {
-      toolWindowScope.launch(Dispatchers.IO) {
-        try {
-          val runningAvd = RunningAvdTracker.getInstance().runningAvds[avd.dataFolderPath]
-          if (runningAvd != null) {
-            if (runningAvd.isShuttingDown) {
-              try {
-                withTimeout(EMULATOR_TERMINATION_TIMEOUT) { runningAvd.processHandle.onExit().await() }
-              } catch (_: TimeoutCancellationException) {
-                throw RuntimeException("${avd.displayName} is shutting down but hasn't terminated yet")
-              }
-            } else {
-              throw RuntimeException("${avd.displayName} is already running")
-            }
-          }
-          val contentManager = event.contentManager
-          if (contentManager != null) {
-            recentAvdStartRequesters.put(avd.id, contentManager)
-            alarm.addRequest(recentAvdStartRequesters::cleanUp, ATTENTION_REQUEST_EXPIRATION.inWholeMicroseconds)
-          }
-          val avdManager = AvdManagerConnection.getDefaultAvdManagerConnection()
-          // Delay the onEmulatorHeadsUp call slightly to make it more likely that the emulator will
-          // have registered itself by the time of the call.
-          alarm.addRequest({ onEmulatorHeadsUp(avd.dataFolderPath, ActivationLevel.ACTIVATE_TAB) }, 200)
-          avdManager.startAvd(project, avd, forceLaunchInToolWindow = true)
-
-          if (avd.isAiGlassesDevice) {
-            val pairedPhoneAvd = deviceProvisioner.findPairedPhoneAvd(avd)
-            if (pairedPhoneAvd != null) {
-              val runningPairedPhone = RunningAvdTracker.getInstance().runningAvds[pairedPhoneAvd.dataFolderPath]
-              if (runningPairedPhone == null || runningPairedPhone.isShuttingDown) {
-                avdManager.startAvd(project, pairedPhoneAvd, forceLaunchInToolWindow = true)
-              }
-            }
-          }
-        } catch (e: Exception) {
-          val avdName = avd.displayName
-          val message =
-            e.message?.let { if (it.contains(avdName)) it else "Unable to launch $avdName - $it" } ?: "Unable to launch $avdName"
-          withContext(Dispatchers.EDT) { showErrorDialog(toolWindow.component, message) }
-        }
-      }
-    }
-
-    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
-  }
 
   private inner class MirroringActivator(private val device: DeviceDescription) : MirroringHandle {
 
@@ -1619,24 +1509,6 @@ internal class StreamingToolWindowManager @AnyThread constructor(private val too
       return "MirroringDeactivator for $serialNumber"
     }
   }
-
-  private class DeviceDescription(
-    val deviceName: String,
-    val serialNumber: String,
-    val handle: DeviceHandle,
-    val config: DeviceConfiguration,
-  ) : Comparable<DeviceDescription> {
-
-    val htmlDisplayName: String
-      get() {
-        return "<html>${deviceName.htmlEscaped()} ${"(${serialNumber.htmlEscaped()})".htmlColored(JBColor.GRAY)}</html>"
-      }
-
-    override fun compareTo(other: DeviceDescription): Int {
-      val c = deviceName.compareTo(other.deviceName)
-      return if (c != 0) c else serialNumber.compareTo(other.serialNumber)
-    }
-  }
 }
 
 private val logger = Logger.getInstance(StreamingToolWindowManager::class.java)
@@ -1651,18 +1523,6 @@ private fun DeviceProvisioner.mirrorableDevicesBySerialNumber(): Flow<Map<String
 
 private fun DeviceProvisioner.connectedDevices(): Flow<List<ConnectedDevice>> {
   return mapStateNotNull { handle, state -> (state as? DeviceState.Connected)?.let { ConnectedDevice(handle, it) } }
-}
-
-private fun DeviceProvisioner.reservedAndStartableDevices(): List<DeviceHandle> {
-  return devices.value
-    .filter { it.state.reservation?.state == ReservationState.ACTIVE && it.activationAction?.presentation?.value?.enabled == true }
-    .sortedBy { it.state.properties.composeDeviceName() }
-}
-
-private fun DeviceProvisioner.reservableDevices(): List<DeviceTemplate> {
-  return templates.value
-    .filter { it.properties.isRemote == true && it.activationAction.presentation.value.enabled }
-    .sortedBy { it.properties.composeDeviceName() }
 }
 
 private suspend fun DeviceState.Connected.isMirrorable(): Boolean {
@@ -1714,18 +1574,6 @@ private fun Content.removeAndDispose() {
   manager?.removeContent(this, true)
 }
 
-private val AnActionEvent.contentManager: ContentManager?
-  get() {
-    val contentManager = getData(PlatformDataKeys.CONTENT_MANAGER)
-    if (contentManager != null) {
-      return contentManager
-    }
-    return getData(PlatformCoreDataKeys.CONTEXT_COMPONENT)?.containingDecorator?.contentManager
-  }
-
-private val Component.containingDecorator: InternalDecorator?
-  get() = findAncestor<InternalDecorator>()
-
 private fun isLocalEmulator(deviceSerialNumber: String) = deviceSerialNumber.startsWith("emulator-")
 
 private fun shortenTitleText(title: String): String = StringUtil.shortenTextWithEllipsis(title, 25, 6)
@@ -1749,89 +1597,6 @@ private fun maxOf(a: ActivationLevel?, b: ActivationLevel?): ActivationLevel? {
   }
 }
 
-@Service(Service.Level.APP)
-internal class DeviceClientRegistry : Disposable {
-
-  private val clientsBySerialNumber = LinkedHashMap<String, DeviceClient>()
-    /** The returned map may only be accessed on the UI thread. */
-    @UiThread get
-
-  private val listeners = ContainerUtil.createLockFreeCopyOnWriteList<Listener>()
-
-  /**
-   * Returns the existing or a newly created client for the specified device. When a new client is created, all listeners are notified by
-   * calling [Listener.deviceClientAdded].
-   */
-  @UiThread
-  fun getOrCreateDeviceClient(serialNumber: String, requester: Any?, clientCreator: (serialNumber: String) -> DeviceClient): DeviceClient {
-    return clientsBySerialNumber.computeIfAbsent(serialNumber) { serial ->
-      clientCreator(serial).also { client ->
-        Disposer.register(this, client)
-        for (listener in listeners) {
-          try {
-            listener.deviceClientAdded(client, requester)
-          } catch (e: Exception) {
-            logger.error(e)
-          }
-        }
-      }
-    }
-  }
-
-  /** Terminates mirroring of the device and deletes the client. All listeners are notified by calling [Listener.deviceClientRemoved]. */
-  @UiThread
-  fun removeDeviceClient(serialNumber: String, requester: Any?) {
-    clientsBySerialNumber.remove(serialNumber)?.also { client ->
-      for (listener in listeners) {
-        try {
-          listener.deviceClientRemoved(client, requester)
-        } catch (e: Exception) {
-          logger.error(e)
-        }
-      }
-      Disposer.dispose(client)
-    }
-  }
-
-  @UiThread fun containsClientFor(serialNumber: String): Boolean = clientsBySerialNumber.containsKey(serialNumber)
-
-  /** Iterates over existing device clients. The passed in consumer should not create or delete clients. */
-  @UiThread
-  fun forEachClient(consumer: (DeviceClient) -> Unit) {
-    for (client in clientsBySerialNumber.values) {
-      consumer(client)
-    }
-  }
-
-  @UiThread fun isEmpty(): Boolean = clientsBySerialNumber.isEmpty()
-
-  fun addListener(listener: Listener) {
-    listeners.add(listener)
-  }
-
-  fun removeListener(listener: Listener) {
-    listeners.remove(listener)
-  }
-
-  override fun dispose() {}
-
-  /** Removes all device clients from the registry. */
-  @TestOnly
-  @UiThread
-  fun clear() {
-    for (serialNumber in clientsBySerialNumber.keys.toList()) {
-      removeDeviceClient(serialNumber, null)
-    }
-  }
-
-  interface Listener {
-
-    @UiThread fun deviceClientAdded(client: DeviceClient, requester: Any?)
-
-    @UiThread fun deviceClientRemoved(client: DeviceClient, requester: Any?)
-  }
-}
-
 private fun <K : Any, V> buildCache(expiration: Duration): Cache<K, V> =
   Caffeine.newBuilder().expireAfterWrite(expiration.toJavaDuration()).build()
 
@@ -1846,16 +1611,6 @@ private var Content.deviceId: StreamingDeviceId?
 
 private val StreamingDeviceId.avdFolder: Path?
   get() = (this as? EmulatorDeviceId)?.emulatorId?.avdFolder
-
-private fun DeviceProvisioner.findPairedPhoneAvd(avd: AvdInfo): AvdInfo? {
-  val devices = devices.value
-  val handle = devices.findByAvdFolder(avd.dataFolderPath)
-  val pairedPhoneId = handle?.state?.properties?.pairedPhoneId ?: return null
-  val pairedPhoneHandle = devices.find { it.id == pairedPhoneId }
-  val pairedPhoneFolder = pairedPhoneHandle?.avdFolder ?: return null
-  val avdManager = AvdManagerConnection.getDefaultAvdManagerConnection()
-  return avdManager.getAvds(false).find { it.dataFolderPath == pairedPhoneFolder }
-}
 
 private val Content?.tracingId: String
   get() = "$simpleId ${this?.description}"

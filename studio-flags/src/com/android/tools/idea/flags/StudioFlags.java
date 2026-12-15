@@ -360,10 +360,6 @@ public final class StudioFlags {
     "When set to DELTA, shows the power rails in a delta view and battery counters in their raw view (cumulative counters).",
     PowerProfilerDisplayMode.DELTA);
 
-  public static final Flag<Boolean> PROFILER_TASK_BASED_UX = new BooleanFlag(
-    PROFILER, "task.based.ux", "Task-based UX",
-    "Enables a simpler profilers UX, with tabs for specific tasks which an app developer usually performs (e.g. Reduce jank)");
-
   public static final Flag<Boolean> PROFILER_LEAKCANARY = new BooleanFlag(
     PROFILER, "leakcanary", "LeakCanary",
     "Enables the integration of leakCanary and display of leaks");
@@ -436,9 +432,26 @@ public final class StudioFlags {
     "Lets AI agents query system traces and navigate the trace viewer. " +
     "Requires profiler.system.trace.in.editor to be on to take effect");
 
+  public static final Flag<Boolean> PROFILER_TRACE_PROCESSOR_SHELL = new BooleanFlag(
+    PROFILER, "trace.processor.shell", "Use Perfetto trace_processor_shell in Sherlock",
+    "Uses Perfetto's trace_processor_shell over stdio instead of the custom gRPC trace processor wrapper");
+
+  public static final Flag<Boolean> PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE = new BooleanFlag(
+    PROFILER, "deobfuscation.for.callstack.sample", "Deobfuscation for Callstack Sample",
+    "Enable R8 deobfuscation for Callstack Sample traces of apps deployed by Android Studio");
+
   public static final Flag<Boolean> PROFILER_DEOBFUSCATION_FOR_NATIVE_ALLOCATIONS = new BooleanFlag(
     PROFILER, "deobfuscation.for.native.allocations", "Symbolization/Deobfuscation for Native Allocations",
     "Enable symbolization and deobfuscation for native allocations captures");
+
+  public static final Flag<Boolean> PROFILER_DEOBFUSCATION_FOR_HEAP_DUMPS = new BooleanFlag(
+    PROFILER, "deobfuscation.for.heap.dumps", "Deobfuscation for Heap Dumps",
+    "Enable R8 deobfuscation for Perfetto heap dumps of apps deployed by Android Studio. " +
+    "Requires profiler.perfetto.heap.dump to be on to take effect");
+
+  public static final Flag<Boolean> PROFILER_PERFETTO_HEAP_DUMP = new BooleanFlag(
+    PROFILER, "perfetto.heap.dump", "Perfetto heap dumps",
+    "Records the Heap Dump task of a profileable app with Perfetto, on Android 11 and higher");
   //endregion
 
   //region Design Tools
@@ -710,6 +723,12 @@ public final class StudioFlags {
     "coroutine.debugger.enable",
     "Enable Coroutine Debugger",
     "Enables the Coroutine Debugger, that shows up as a panel in the debugger when debugging an app that uses coroutines");
+
+  public static final Flag<Boolean> CREATION_STACK_TRACES_ENABLE = new BooleanFlag(
+    RUNDEBUG,
+    "creation.stack.traces.enable",
+    "Enable Creation Stack Traces",
+    "Enables the coroutines creation stack traces");
 
   public static final Flag<Boolean> DDMLIB_ABB_EXEC_INSTALL_ENABLE = new BooleanFlag(
     RUNDEBUG,
@@ -1181,19 +1200,14 @@ public final class StudioFlags {
     "this behaviour completely. This flag is a fail-safe to make sure we can switch this behaviour back to platform's default, if needed."
   );
 
-  public static final Flag<Boolean> PHASED_SYNC_DISABLE_LEGACY_MODEL_PROVIDERS_FOR_SUPPORTED_PROJECTS = new BooleanFlag(
+  public static final Flag<Boolean> RESILIENT_MODEL_FETCH_ENABLED = new BooleanFlag(
     PHASED_SYNC,
-    "disable.legacy.model.providers.for.supported.projects",
-    "Disables legacy model providers for supported projects",
-    "Disables legacy model providers for supported projects. This is an internal implementation detail for an optimization."
+    "resilient.model.fetch.enabled",
+    "Enables resilient Gradle model fetching",
+    "Enables Gradle's resilient model fetch API during phased sync so failures in one module do not abort model fetching for healthy " +
+    "modules. Requires phased sync to be enabled."
   );
-
-  public static final Flag<Boolean> PHASED_SYNC_DEPENDENCY_RESOLUTION_ENABLED = new BooleanFlag(
-    PHASED_SYNC,
-    "dependency.resolution.enabled",
-    "Enables dependency resolution phase in phased sync",
-    "Enables dependency resolution phase in phased sync"
-  );  //endregion
+  //endregion
 
   //region Apk Project System
   private static final FlagGroup APK_IDE = new FlagGroup(FLAGS, "apk.ide", "APK Project System");
@@ -1252,13 +1266,8 @@ public final class StudioFlags {
     "Enable display of state read stacktrace for recompositions."
     );
 
-  public static final Flag<Boolean> DYNAMIC_LAYOUT_INSPECTOR_ENABLE_PARAMETER_CHANGES = new BooleanFlag(
-    LAYOUT_INSPECTOR, "dynamic.layout.inspector.enable.parameter.changes", "Include Parameter Changes in Recomposition Details",
-    "Start collecting parameter changes for each recomposition and show them in the recomposition details."
-  );
-
   public static final Flag<Boolean> DYNAMIC_LAYOUT_INSPECTOR_ENABLE_COMPOSE_UPDATE_OPTIMIZATION = new DebugFlag(
-    LAYOUT_INSPECTOR, "dynamic.layout.inspector.enable.compose.opdate.optimization", "Skip updates when no recompositions",
+    LAYOUT_INSPECTOR, "dynamic.layout.inspector.enable.compose.update.optimization", "Skip updates when no recompositions",
     "Skip model updates when the View layout event is unchanged and there were no recomposition since last GetComposablesCommand."
   );
 
@@ -1305,36 +1314,21 @@ public final class StudioFlags {
   public static final Flag<Boolean> EMBEDDED_EMULATOR_ALLOW_DESKTOP_SDK37PLUS_AVD = new BooleanFlag(
     EMBEDDED_EMULATOR, "allow.desktop.sdk37plus", "Allow Desktop AVD (SDK 37+) to run embedded",
     "Enables running a Desktop AVD (SDK 37+) in the Running Devices tool window");
-  public static final Flag<Boolean> EMBEDDED_EMULATOR_XR_HAND_AND_EYE_INPUT = new BooleanFlag(
-    EMBEDDED_EMULATOR, "xr.hand.and.eye.input", "Enable hand and eye input modes for XR AVDs",
-    "Enables hand and eye input modes for XR AVDs");
   public static final Flag<Boolean> EMBEDDED_EMULATOR_XR_HAND_AND_EYE_CURSORS = new BooleanFlag(
     EMBEDDED_EMULATOR, "xr.hand.and.eye.cursors", "Use hand and eye cursors for XR AVDs",
     "Enables distinctive cursors for hand and eye input modes for XR AVDs");
-  public static final Flag<Boolean> EMBEDDED_EMULATOR_CAMERA_ENVIRONMENT = new BooleanFlag(
-    EMBEDDED_EMULATOR, "camera.environment", "Enable Camera Environment",
-    "Enables displaying host cameras in the environment menu for AI Glasses");
-  public static final Flag<Boolean> EMBEDDED_EMULATOR_360_IMAGE_ENVIRONMENT = new BooleanFlag(
-    EMBEDDED_EMULATOR, "360.image.environment", "Enable 360 Image Environment",
-    "Enables 360 image support for AI Glasses environments");
   public static final Flag<Boolean> EMBEDDED_EMULATOR_3D_SCENE_ENVIRONMENT = new BooleanFlag(
     EMBEDDED_EMULATOR, "3d.scene.environment", "Enable 3D Scene Environment",
     "Enables 3D scene (.obj) support for AI Glasses environments");
   public static final Flag<Boolean> EMBEDDED_EMULATOR_VIDEO_ENVIRONMENT = new BooleanFlag(
     EMBEDDED_EMULATOR, "video.environment", "Enable Video Environment",
     "Enables video (.mp4, .webm) support for AI Glasses environments");
-  public static final Flag<Boolean> EMBEDDED_EMULATOR_DISPLAY_OFF_INDICATOR = new BooleanFlag(
-    EMBEDDED_EMULATOR, "display.off.indicator", "Enable Display Off Indicator",
-    "Enables displaying \"Display off\" indicator for AI Glasses when display is turned off");
+  public static final Flag<Boolean> EMBEDDED_EMULATOR_360_VIDEO_ENVIRONMENT = new BooleanFlag(
+    EMBEDDED_EMULATOR, "360.video.environment", "Enable 360 Video Environment",
+    "Enables 360 video (.mp4, .webm) support for AI Glasses environments");
   public static final Flag<Boolean> EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO = new BooleanFlag(
     EMBEDDED_EMULATOR, "extended.controls.in.studio", "Enable Extended Controls in Studio",
     "Replaces external extended controls with the ones implemented in Studio");
-  public static final Flag<Boolean> RUNNING_DEVICES_HIDE_TOOL_WINDOW_NAME = new BooleanFlag(
-    EMBEDDED_EMULATOR, "hide.tool.window.name", "Hide Tool Window Name",
-    "Hides the name of the Running Devices window when it contains any device tabs");
-  public static final Flag<Boolean> RUNNING_DEVICES_WRAP_TOOLBAR = new BooleanFlag(
-    EMBEDDED_EMULATOR, "wrap.toolbar", "Enable Toolbar Wrapping",
-    "Wraps the toolbar when all buttons don't fit into the available width");
   public static final Flag<Boolean> RUNNING_DEVICES_CONTEXT_MENU = new BooleanFlag(
     EMBEDDED_EMULATOR, "context.menu", "Enable Context Menu",
     "Enables context menu in the Running Devices tool window");
@@ -1375,9 +1369,6 @@ public final class StudioFlags {
   public static final Flag<Boolean> DEVICE_MIRRORING_GLASSES_DISPLAY = new BooleanFlag(
     DEVICE_MIRRORING, "glasses.display", "Mirror Glasses Display",
     "Enable mirroring of glasses display");
-  public static final Flag<Boolean> DEVICE_MIRRORING_XR_SIMULATED_PASSTHROUGH = new BooleanFlag(
-    DEVICE_MIRRORING, "xr.simulated.passthrough", "Enable Simulated Passthrough for XR Headsets",
-    "Enable simulated passthrough for XR headsets");
   //endregion
 
   //region Screenshot and Screen Recording
@@ -1798,13 +1789,6 @@ public final class StudioFlags {
   public static final Flag<Boolean> DESKTOP_PREVIEW_AVD_ENABLED = new BooleanFlag(
     DEVICE_MANAGER, "desktop.preview.avd.enabled", "Enable Desktop (Preview) device profile",
     "Enables using the 'Desktop (Preview)' device profile in AVD creation");
-
-  public static final Flag<Boolean> EMULATOR_AEHD_TO_WHPX_CONVERSION = new BooleanFlag(
-    DEVICE_MANAGER,
-    "emulator.aehd.to.whpx.conversion",
-    "Emulator AEHD to WHPX Conversion",
-    "Migreate emulator AEHD users to use WHPX instead."
-  );
 
   public static final Flag<Boolean> AI_GLASSES_NESTED_DEVICE_VIEW_ENABLED = new BooleanFlag(
     DEVICE_MANAGER,
@@ -2269,16 +2253,6 @@ public final class StudioFlags {
                     "Enable Studio Bot Custom Skill Catalogs.",
                     "When enabled, users can add and delete custom skill catalogs.");
 
-  public static final Flag<Boolean> STUDIOBOT_IS_QUICK_EDIT_ENABLED =
-    new BooleanFlag(STUDIOBOT, "quick.edit.enabled",
-                    "Enable the quick edit support.",
-                    "When enabled, the user can use Command + I and Command + K to quickly chat with agent and make changes inline.");
-
-  public static final Flag<Boolean> STUDIOBOT_RESTRICT_QUICK_EDIT_TOOLS =
-    new BooleanFlag(STUDIOBOT, "restrict.quick.edit.tools",
-                    "Enable the restrictive tools for quick edit.",
-                    "When enabled, the quick edit agent will use a highly-targeted restrictive toolset to reduce latency.");
-
   public static final Flag<Boolean> STUDIOBOT_USE_BM25_FOR_GREP =
     new BooleanFlag(STUDIOBOT, "use.bm25.grep",
                     "Use BM25 for grep tool",
@@ -2328,6 +2302,11 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "acp.client.enabled",
                     "Enable Agent Context Protocol (ACP) Support",
                     "Allows using ACP-compatible agent harnesses");
+
+  public static final Flag<Boolean> STUDIOBOT_ACP_AGENTS_EDITOR_TAB_ENABLED =
+    new BooleanFlag(STUDIOBOT, "acp.agents.editor.tab.enabled",
+                    "Manage ACP agents in an editor tab",
+                    "When enabled, ACP agents are browsed, installed and configured in an \"Agents\" editor tab instead of the Settings page.");
 
   public static final Flag<Boolean> STUDIOBOT_ACP_CODEX_OVERRIDE_DISABLED =
     new BooleanFlag(STUDIOBOT, "acp.codex.override.disabled",
@@ -2501,6 +2480,11 @@ public final class StudioFlags {
                     "Enable Layout XML to Compose migration",
                     "Enables the AI-powered migration flow from Layout XML to Jetpack Compose.");
 
+  public static final Flag<Boolean> STUDIOBOT_TILE_TO_WIDGET_MIGRATION_ENABLED =
+    new BooleanFlag(STUDIOBOT, "tile.to.widget.migration.enabled",
+                    "Enable Wear Tile to Widget migration",
+                    "Enables the AI-powered migration flow from Wear OS Tiles to Wear OS Widgets.");
+
   public static final Flag<Boolean> IS_GEMINI_ONBOARDING_V2_ENABLED =
     new BooleanFlag(STUDIOBOT, "gemini.onboarding.v2.enabled",
                     "Enable the Gemini onboarding V2 support.",
@@ -2520,6 +2504,11 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "new.project.agent.with.planner.ui",
                     "Enable New Project Agent's Planner UI",
                     "Enables the 'New Project Agent' Planner UI.");
+
+  public static final Flag<Boolean> GEMINI_NEW_PROJECT_AGENT_ACP =
+    new BooleanFlag(STUDIOBOT, "new.project.agent.acp",
+                    "Enable New Project Agent on ACP agents",
+                    "Lets the 'New Project Agent' run on ACP agents (such as Claude or Antigravity) instead of only the built-in agent.");
 
   public static final Flag<Boolean> STUDIOBOT_AGENT_V2_TELEMETRY_ENABLED =
     new BooleanFlag(STUDIOBOT, "agent.v2.telemetry.enabled",
@@ -2553,16 +2542,6 @@ public final class StudioFlags {
     new BooleanFlag(STUDIOBOT, "verify.user.tier.in.aida.rpcs",
                     "Verify user tier in all API requests to the AIDA endpoint",
                     "Verify user tier in all API requests to the AIDA endpoint");
-
-  public static final Flag<Boolean> GEMINI_NEXT_PREDICTION_LITE =
-    new BooleanFlag(STUDIOBOT, "gemini.next.prediction.lite",
-                    "Enable next edit prediction lite",
-                    "Enable next edit prediction lite for predictions at the cursor");
-
-  public static final Flag<Boolean> GEMINI_NEXT_PREDICTION_DEBUG_SETTINGS =
-    new BooleanFlag(STUDIOBOT, "gemini.next.prediction.debug.settings",
-                    "Enable next edit/action prediction debug settings",
-                    "Enable next edit/action prediction debug settings");
 
   public static final Flag<Boolean> STUDIOBOT_AGENT_EXPERIMENTAL_BUILD_PROMPT =
     new BooleanFlag(STUDIOBOT, "agent.experimental.build.prompt",
@@ -2657,6 +2636,12 @@ public final class StudioFlags {
                     "Pin the most recent user query at the top of the agent timeline",
                     "When enabled, scrolling a user query off the top of the agent timeline pins a short summary of it to the top; " +
                     "clicking the summary scrolls back to (and expands) the query.");
+
+  public static final Flag<Boolean> STUDIOBOT_CONVERSATION_FORK_ENABLED =
+    new BooleanFlag(STUDIOBOT, "conversation.fork.enabled",
+                    "Enable conversation forking",
+                    "Allows forking an existing conversation (full or from a turn checkpoint) into a new conversation with the same or a " +
+                    "different agent.");
 
   // endregion STUDIO_BOT
 
@@ -2982,6 +2967,18 @@ public final class StudioFlags {
       "Modifies IntelliJ's IDE update flow to enable automated updates and encourage more frequent updates"
     );
   // endregion Automated Updates Flow
+
+  // region New Consent Dialog
+
+  private static final FlagGroup NEW_CONSENT_DIALOG = new FlagGroup(FLAGS, "new.consent.dialog", "New Consent Dialog");
+  public static final Flag<Boolean> NEW_CONSENT_DIALOG_ENABLED =
+    new BooleanFlag(
+      NEW_CONSENT_DIALOG,
+      "enabled",
+      "Enable the New Consent Dialog",
+      "Enable the new consent dialog"
+    );
+  // endregion New Consent Dialog
 
   private StudioFlags() { }
 

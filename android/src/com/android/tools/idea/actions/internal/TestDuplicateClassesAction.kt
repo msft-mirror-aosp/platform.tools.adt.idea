@@ -52,7 +52,6 @@ class TestDuplicateClassesAction : DumbAwareAction("Test Duplicate Classes") {
           "javax.annotation",
           "javax.annotation.concurrent",
           "javax.annotation.meta",
-          "javax.inject",
           "org.objectweb.asm.commons",
           "org.objectweb.asm.signature",
           "org.objectweb.asm.tree.analysis",

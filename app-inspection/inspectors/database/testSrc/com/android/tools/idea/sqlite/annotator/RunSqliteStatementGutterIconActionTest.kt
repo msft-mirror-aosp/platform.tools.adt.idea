@@ -36,6 +36,7 @@ import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.AnActionEvent.createEvent
 import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.application.impl.TestOnlyThreading
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.testFramework.registerServiceInstance
 import com.intellij.ui.awt.RelativePoint
@@ -539,6 +540,37 @@ class RunSqliteStatementGutterIconActionTest : LightJavaCodeInsightFixtureAdtTes
 
     // Assert
     verify(mockAppInspectionIdeServices).showToolWindow()
+  }
+
+  fun testRunSqliteStatementOnEdtWithoutWriteIntentLock() {
+    // Prepare
+    whenever(mockDatabaseInspectorProjectService.hasOpenDatabase()).thenReturn(true)
+    whenever(mockDatabaseInspectorProjectService.getOpenDatabases()).thenReturn(listOf(sqliteDatabaseId1))
+    buildActionFromJavaFile("select * from Foo")
+
+    // Act
+    TestOnlyThreading.releaseTheAcquiredWriteIntentLockThenExecuteActionAndTakeWriteIntentLockBack {
+      anAction.actionPerformed(anActionEvent)
+    }
+
+    // Assert
+    verify(mockDatabaseInspectorProjectService)
+      .runSqliteStatement(sqliteDatabaseId1, SqliteStatement(SqliteStatementType.SELECT, "select * from Foo"))
+  }
+
+  fun testRunParameterizedSqliteStatementOnEdtWithoutWriteIntentLock() {
+    // Prepare
+    whenever(mockDatabaseInspectorProjectService.hasOpenDatabase()).thenReturn(true)
+    whenever(mockDatabaseInspectorProjectService.getOpenDatabases()).thenReturn(listOf(sqliteDatabaseId1))
+    buildActionFromJavaFile("select * from Foo where id = :id")
+
+    // Act
+    TestOnlyThreading.releaseTheAcquiredWriteIntentLockThenExecuteActionAndTakeWriteIntentLockBack {
+      anAction.actionPerformed(anActionEvent)
+    }
+
+    // Assert
+    verify(viewFactory.parametersBindingDialogView).show()
   }
 
   private fun buildActionFromJavaFile(sqlStatement: String) {

@@ -1014,7 +1014,6 @@ MODULE                        : MainActivity.app
             BaselineProfileDirectories    : <ROOT>/app/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -1035,7 +1034,6 @@ MODULE                        : MainActivity.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -1055,7 +1053,6 @@ MODULE                        : MainActivity.app
                     BaselineProfileDirectories    : <ROOT>/app/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -1083,7 +1080,6 @@ MODULE                        : MainActivity.app
             BaselineProfileDirectories    : <ROOT>/app/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -1104,7 +1100,6 @@ MODULE                        : MainActivity.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -1125,7 +1120,6 @@ MODULE                        : MainActivity.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -1154,7 +1148,6 @@ MODULE                        : MainActivity.app
             BaselineProfileDirectories    : <ROOT>/app/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -1175,7 +1168,6 @@ MODULE                        : MainActivity.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testRelease/baselineProfiles [-]
                     ApiConfigurationName          : testReleaseApi
                     CompileOnlyConfigurationName  : testReleaseCompileOnly
-                    CompileOnlyApiConfigurationName         : testReleaseApi
                     ImplementationConfigurationName         : testReleaseImplementation
                     RuntimeOnlyConfigurationName  : testReleaseRuntimeOnly
                     AnnotationProcessorConfigurationName    : testReleaseAnnotationProcessor
@@ -1198,7 +1190,6 @@ MODULE                        : MainActivity.app
             BaselineProfileDirectories    : <ROOT>/app/src/local/baselineProfiles [-]
             ApiConfigurationName          : localApi
             CompileOnlyConfigurationName  : localCompileOnly
-            CompileOnlyApiConfigurationName         : localApi
             ImplementationConfigurationName         : localImplementation
             RuntimeOnlyConfigurationName  : localRuntimeOnly
             AnnotationProcessorConfigurationName    : localAnnotationProcessor
@@ -1219,7 +1210,6 @@ MODULE                        : MainActivity.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestLocal/baselineProfiles [-]
                     ApiConfigurationName          : androidTestLocalApi
                     CompileOnlyConfigurationName  : androidTestLocalCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestLocalApi
                     ImplementationConfigurationName         : androidTestLocalImplementation
                     RuntimeOnlyConfigurationName  : androidTestLocalRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestLocalAnnotationProcessor
@@ -1239,7 +1229,6 @@ MODULE                        : MainActivity.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testLocal/baselineProfiles [-]
                     ApiConfigurationName          : testLocalApi
                     CompileOnlyConfigurationName  : testLocalCompileOnly
-                    CompileOnlyApiConfigurationName         : testLocalApi
                     ImplementationConfigurationName         : testLocalImplementation
                     RuntimeOnlyConfigurationName  : testLocalRuntimeOnly
                     AnnotationProcessorConfigurationName    : testLocalAnnotationProcessor
@@ -1261,7 +1250,6 @@ MODULE                        : MainActivity.app
             BaselineProfileDirectories    : <ROOT>/app/src/remote/baselineProfiles [-]
             ApiConfigurationName          : remoteApi
             CompileOnlyConfigurationName  : remoteCompileOnly
-            CompileOnlyApiConfigurationName         : remoteApi
             ImplementationConfigurationName         : remoteImplementation
             RuntimeOnlyConfigurationName  : remoteRuntimeOnly
             AnnotationProcessorConfigurationName    : remoteAnnotationProcessor
@@ -1282,7 +1270,6 @@ MODULE                        : MainActivity.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestRemote/baselineProfiles [-]
                     ApiConfigurationName          : androidTestRemoteApi
                     CompileOnlyConfigurationName  : androidTestRemoteCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestRemoteApi
                     ImplementationConfigurationName         : androidTestRemoteImplementation
                     RuntimeOnlyConfigurationName  : androidTestRemoteRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestRemoteAnnotationProcessor
@@ -1302,7 +1289,6 @@ MODULE                        : MainActivity.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testRemote/baselineProfiles [-]
                     ApiConfigurationName          : testRemoteApi
                     CompileOnlyConfigurationName  : testRemoteCompileOnly
-                    CompileOnlyApiConfigurationName         : testRemoteApi
                     ImplementationConfigurationName         : testRemoteImplementation
                     RuntimeOnlyConfigurationName  : testRemoteRuntimeOnly
                     AnnotationProcessorConfigurationName    : testRemoteAnnotationProcessor
@@ -1394,7 +1380,6 @@ MODULE                        : MainActivity.app
                     BaselineProfileDirectories    : <ROOT>/app/src/localDebug/baselineProfiles [-]
                     ApiConfigurationName          : localDebugApi
                     CompileOnlyConfigurationName  : localDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : localDebugApi
                     ImplementationConfigurationName         : localDebugImplementation
                     RuntimeOnlyConfigurationName  : localDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : localDebugAnnotationProcessor
@@ -1504,7 +1489,6 @@ MODULE                        : MainActivity.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestLocalDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestLocalDebugApi
                     CompileOnlyConfigurationName  : androidTestLocalDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestLocalDebugApi
                     ImplementationConfigurationName         : androidTestLocalDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestLocalDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestLocalDebugAnnotationProcessor
@@ -1667,7 +1651,6 @@ MODULE                        : MainActivity.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testLocalDebug/baselineProfiles [-]
                     ApiConfigurationName          : testLocalDebugApi
                     CompileOnlyConfigurationName  : testLocalDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testLocalDebugApi
                     ImplementationConfigurationName         : testLocalDebugImplementation
                     RuntimeOnlyConfigurationName  : testLocalDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testLocalDebugAnnotationProcessor
@@ -2073,7 +2056,6 @@ MODULE                        : MainActivity.lib
             BaselineProfileDirectories    : <ROOT>/lib/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -2094,7 +2076,6 @@ MODULE                        : MainActivity.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -2114,7 +2095,6 @@ MODULE                        : MainActivity.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -2142,7 +2122,6 @@ MODULE                        : MainActivity.lib
             BaselineProfileDirectories    : <ROOT>/lib/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -2163,7 +2142,6 @@ MODULE                        : MainActivity.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -2184,7 +2162,6 @@ MODULE                        : MainActivity.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -2214,7 +2191,6 @@ MODULE                        : MainActivity.lib
             BaselineProfileDirectories    : <ROOT>/lib/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -2235,7 +2211,6 @@ MODULE                        : MainActivity.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/testRelease/baselineProfiles [-]
                     ApiConfigurationName          : testReleaseApi
                     CompileOnlyConfigurationName  : testReleaseCompileOnly
-                    CompileOnlyApiConfigurationName         : testReleaseApi
                     ImplementationConfigurationName         : testReleaseImplementation
                     RuntimeOnlyConfigurationName  : testReleaseRuntimeOnly
                     AnnotationProcessorConfigurationName    : testReleaseAnnotationProcessor

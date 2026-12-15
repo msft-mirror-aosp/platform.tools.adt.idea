@@ -38,7 +38,6 @@
     <projectService serviceImplementation="com.google.idea.blaze.android.projectsystem.ExternalLibraryInterner"/>
     <projectService serviceImplementation="com.google.idea.blaze.android.resources.BlazeLightResourceClassService"/>
     <projectService serviceImplementation="com.google.idea.blaze.android.projectsystem.BlazeProjectSystemSyncManager$LastSyncResultCache"/>
-    <projectService serviceImplementation="com.google.idea.blaze.android.editor.ProjectUnresolvedResourceStatsCollector"/>
     <projectService serviceInterface="com.google.idea.blaze.android.run.runner.BlazeDeployTargetService"
         serviceImplementation="com.google.idea.blaze.android.run.runner.BlazeDeployTargetService$DefaultService"/>
     <projectService serviceInterface="com.google.idea.blaze.android.run.runner.BlazeAndroidDebuggerService"
@@ -76,6 +75,7 @@
     <extensionPoint qualifiedName="com.google.idea.blaze.AdbTunnelConfiguratorProvider" interface="com.google.idea.blaze.android.run.binary.mobileinstall.AdbTunnelConfigurator$AdbTunnelConfiguratorProvider"/>
     <extensionPoint qualifiedName="com.google.idea.blaze.ComposeStatusProvider" interface="com.google.idea.blaze.android.compose.ComposeStatusProvider"/>
     <extensionPoint qualifiedName="com.google.idea.blaze.NativeSymbolFinder" interface="com.google.idea.blaze.android.run.NativeSymbolFinder" />
+    <extensionPoint qualifiedName="com.google.idea.blaze.AndroidDebuggerProvider" interface="com.google.idea.blaze.android.run.runner.BlazeAndroidDebuggerProvider" />
     <extensionPoint qualifiedName="com.google.idea.blaze.projectInitializerForTesting" interface="com.google.idea.blaze.android.project.BazelProjectOpenProcessor$BazelProjectInitializerForTesting" />
   </extensionPoints>
 
@@ -90,16 +90,10 @@
     <BlazeCommandRunConfigurationHelper implementation="com.google.idea.blaze.android.run.producers.AndroidBlazeCommandRunConfigurationHelper"/>
     <ProjectViewDefaultValueProvider implementation="com.google.idea.blaze.android.projectview.AndroidSdkPlatformSection$AndroidSdkPlatformProjectViewDefaultValueProvider"/>
     <AndroidTestLaunchMethodsProvider implementation="com.google.idea.blaze.android.run.test.BlazeAndroidTestLaunchMethodsProviderImpl"/>
-    <BlazeHighlightStatsCollector implementation="com.google.idea.blaze.android.editor.UnresolvedResourceStatsCollector"/>
-    <SyncListener implementation="com.google.idea.blaze.android.editor.ProjectUnresolvedResourceStatsCollector$CollectorSyncListener"/>
     <ComposeStatusProvider implementation="com.google.idea.blaze.android.compose.ExperimentComposeStatusProvider"/>
     <BlazeBuildListener implementation="com.google.idea.blaze.android.projectsystem.BlazeProjectSystemBuildManager$BuildCallbackPublisher"/>
     <android.ApkBuildStepProvider implementation="com.google.idea.blaze.android.run.BazelApkBuildStepProvider" />
     <DesugaringLibraryConfigFilesLocator implementation="com.google.idea.blaze.android.projectsystem.BazelDesugaringLibraryConfigFilesLocator"/>
-  </extensions>
-
-  <extensions defaultExtensionNs="com.google.idea.bazel.cpp">
-    <CppSupportChecker implementation="com.google.idea.blaze.android.cppimpl.NdkCppSupportChecker" />
   </extensions>
 
   <extensions defaultExtensionNs="com.android.ide">
@@ -136,10 +130,5 @@
     <projectsystem.ApplicationProjectContextProvider
             implementation="com.google.idea.blaze.android.run.BazelApplicationProjectContextProvider"/>
     <gemini.nepFineTuneDataListener implementation="com.google.idea.blaze.base.editor.BlazeNepFineTuneDataLogger"/>
-  </extensions>
-
-  <extensions defaultExtensionNs="com.android.tools">
-    <ndk.run.NativeDebuggerAppContextProvider
-        implementation="com.google.idea.blaze.android.run.BazelNativeDebuggerAppContextProvider" />
   </extensions>
 </idea-plugin>

@@ -43,16 +43,19 @@ import com.intellij.ui.content.ContentManager
 import com.intellij.ui.content.ContentManagerListener
 import com.intellij.ui.content.impl.ContentImpl
 import com.intellij.util.SmartList
+import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.EmptyIcon
 import com.intellij.util.ui.UIUtil
 import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
 import java.beans.PropertyChangeSupport
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.SwingConstants
+import javax.swing.event.EventListenerList
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
@@ -139,6 +142,7 @@ internal constructor(
 
   override fun getDecorator(): InternalDecorator = contentManager.decorator
 
+  @RequiresEdt
   override fun show(runnable: Runnable?) {
     if (!visible) {
       windowFactory.createToolWindowContent(project, this)
@@ -148,6 +152,7 @@ internal constructor(
     }
   }
 
+  @RequiresEdt
   override fun hide(runnable: Runnable?) {
     if (visible) {
       visible = false
@@ -156,6 +161,7 @@ internal constructor(
     }
   }
 
+  @RequiresEdt
   override fun activate(runnable: Runnable?, autoFocusContents: Boolean, forced: Boolean) {
     active = true
     focused = autoFocusContents
@@ -186,6 +192,7 @@ internal constructor(
 
   override fun getType(): ToolWindowType = type
 
+  @RequiresEdt
   override fun setType(type: ToolWindowType, runnable: Runnable?) {
     if (this.type == type) {
       runnable?.run()
@@ -200,18 +207,24 @@ internal constructor(
     if (type == ToolWindowType.WINDOWED || type == ToolWindowType.FLOATING) {
       return
     }
-    val minWidth = (decorator.minimumSize?.width ?: 0).coerceAtLeast(1)
-    val newWidth = (decorator.width + value).coerceAtLeast(minWidth)
-    decorator.size = Dimension(newWidth, decorator.height)
+    val target = decorator.parent as? Splitter ?: decorator
+    val minWidth = (target.minimumSize?.width ?: 0).coerceAtLeast(1)
+    val maxWidth = (if (target.isMaximumSizeSet) target.maximumSize.width else Int.MAX_VALUE).coerceAtLeast(minWidth)
+    val newWidth = (target.width + value).coerceIn(minWidth, maxWidth)
+    target.size = Dimension(newWidth, target.height)
+    target.validate()
   }
 
   override fun stretchHeight(value: Int) {
     if (type == ToolWindowType.WINDOWED || type == ToolWindowType.FLOATING) {
       return
     }
-    val minHeight = (decorator.minimumSize?.height ?: 0).coerceAtLeast(1)
-    val newHeight = (decorator.height + value).coerceAtLeast(minHeight)
-    decorator.size = Dimension(decorator.width, newHeight)
+    val target = decorator.parent as? Splitter ?: decorator
+    val minHeight = (target.minimumSize?.height ?: 0).coerceAtLeast(1)
+    val maxHeight = (if (target.isMaximumSizeSet) target.maximumSize.height else Int.MAX_VALUE).coerceAtLeast(minHeight)
+    val newHeight = (target.height + value).coerceIn(minHeight, maxHeight)
+    target.size = Dimension(target.width, newHeight)
+    target.validate()
   }
 
   override fun getIcon(): Icon = icon
@@ -224,6 +237,8 @@ internal constructor(
     contentManager.addContentManagerListener(listener)
   }
 
+  /** Publishes a [ToolWindowManagerListener] event. As in production, the listeners are always notified on the EDT. */
+  @RequiresEdt
   private fun notifyStateChanged(changeType: ToolWindowManagerEventType) {
     val publisher = project.messageBus.syncPublisher(ToolWindowManagerListener.TOPIC)
     @Suppress("UnstableApiUsage") publisher.stateChanged(manager, this, changeType)
@@ -417,6 +432,19 @@ class FakeContentManager : ToolWindowHeadlessManagerImpl.MockContentManager() {
       field = Component::class.java.getDeclaredField("objectLock")
       field.isAccessible = true
       field.set(mockDecorator, Any())
+      // The mock's constructor is not executed, so the AppContext has to be set explicitly. Without it JComponent.revalidate,
+      // which is called by ActionToolbarImpl when updating toolbars located inside the decorator, throws an NPE.
+      field = Component::class.java.getDeclaredField("appContext")
+      field.isAccessible = true
+      field.set(mockDecorator, Class.forName("sun.awt.AppContext").getMethod("getAppContext").invoke(null))
+      // Field initializers are not executed for the mock either. This field is used by JComponent.revalidate when it is called
+      // on a thread other than the EDT.
+      field = JComponent::class.java.getDeclaredField("revalidateRunnableScheduled")
+      field.isAccessible = true
+      field.set(mockDecorator, AtomicBoolean(false))
+      field = JComponent::class.java.getDeclaredField("listenerList")
+      field.isAccessible = true
+      field.set(mockDecorator, EventListenerList())
       field = InternalDecoratorImpl::class.java.getDeclaredField("contentUi")
       field.isAccessible = true
       field.set(mockDecorator, mock<ToolWindowContentUi>())

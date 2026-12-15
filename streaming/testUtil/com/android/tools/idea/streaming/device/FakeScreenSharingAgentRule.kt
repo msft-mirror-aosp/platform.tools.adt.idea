@@ -156,8 +156,8 @@ class FakeScreenSharingAgentRule : TestRule {
     manufacturer: String = "Google",
     hostConnectionType: DeviceState.HostConnectionType = DeviceState.HostConnectionType.USB,
     isRemote: Boolean = false,
+    serialNumber: String = (++deviceCounter).toString(),
   ): FakeDevice {
-    val serialNumber = (++deviceCounter).toString()
     val release = "Sweet dessert"
     val deviceState =
       fakeDeviceCreator

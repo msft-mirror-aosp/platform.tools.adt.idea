@@ -158,4 +158,16 @@ class PsAndroidArtifactTest {
         "testFixturesFlavor2Implementation",
       )
   }
+
+  @Test
+  fun getPossibleConfigurationNamesWithNullBuildType() {
+    assertThat(getPossibleConfigurationNames(IdeArtifactName.MAIN, null, listOf()))
+      .containsExactly("compile", "api", "implementation")
+    assertThat(getPossibleConfigurationNames(IdeArtifactName.UNIT_TEST, null, listOf()))
+      .containsExactly("testCompile", "testApi", "testImplementation")
+    assertThat(getPossibleConfigurationNames(IdeArtifactName.ANDROID_TEST, null, listOf()))
+      .containsExactly("androidTestCompile", "androidTestApi", "androidTestImplementation")
+    assertThat(getPossibleConfigurationNames(IdeArtifactName.TEST_FIXTURES, null, listOf()))
+      .containsExactly("testFixturesCompile", "testFixturesApi", "testFixturesImplementation")
+  }
 }

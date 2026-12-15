@@ -23,8 +23,14 @@ The content of `apk-all-resources.ap_` was produced bby the following steps:
 2. copying `Allresources/lib/build/intermediates/apk_for_local_test/debugUnitTest/apk-for-local-test.ap_` to `apk-all-resources.ap_`
 
 The content of `apk-resource-aliases.ap_` was produced by the following steps (using `aapt2` from
-`prebuilts/studio/sdk/linux/build-tools/36.0.0`):
+`prebuilts/studio/sdk/linux/build-tools/36.0.0` and `android.jar` from `prebuilts/studio/sdk/linux/platforms/android-36`):
 
 1. `aapt2 compile --dir ResourceAliases/res -o compiled.zip`
-2. `aapt2 link --manifest ResourceAliases/AndroidManifest.xml -o out.apk compiled.zip`
+2. `aapt2 link -I prebuilts/studio/sdk/linux/platforms/android-36/android.jar --manifest ResourceAliases/AndroidManifest.xml -o out.apk compiled.zip`
 3. copying `resources.arsc` from `out.apk` into `apk-resource-aliases.ap_` with `zip -X apk-resource-aliases.ap_ resources.arsc`
+
+The content of `apk-density-bitmaps.ap_` was produced the same way from `DensityBitmaps` (the mdpi and nodpi PNGs are 2x2 and the xxhdpi PNG is 6x6, all opaque red squares):
+
+1. `aapt2 compile --dir DensityBitmaps/res -o compiled.zip`
+2. `aapt2 link -I prebuilts/studio/sdk/linux/platforms/android-36/android.jar --manifest DensityBitmaps/AndroidManifest.xml -o out.apk compiled.zip`
+3. copying `resources.arsc` from `out.apk` into `apk-density-bitmaps.ap_` with `zip -X apk-density-bitmaps.ap_ resources.arsc`

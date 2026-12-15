@@ -58,6 +58,8 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlinx.coroutines.CoroutineScope
@@ -96,12 +98,24 @@ class LayoutlibSceneRenderer(
   private val isDisposed = AtomicBoolean(false)
   private val isActive = AtomicBoolean(true)
   private val renderIsRunning = AtomicBoolean(false)
+  private val inflateIsRunning = AtomicBoolean(false)
+  private val pendingEnqueueCount = AtomicInteger(0)
+  private val latestEnqueuedRequestId = AtomicLong(-1L)
 
   /** Worker thread based coroutine scope used for processing render requests, and performing inflation and rendering. */
   private val scope: CoroutineScope
 
   /** Lock guarding execution of [NlModelHierarchyUpdater.updateHierarchy] for [model]. */
   private val updateHierarchyLock = ReentrantLock()
+
+  /** Monotonically incremented on each [deactivate] transition to detect concurrent deactivation during [updateHierarchy]. */
+  private val deactivationCount = AtomicLong(0)
+
+  /**
+   * Set by [deactivate] and cleared once [clearViewInfosLocked] or a fresh active [updateHierarchy] runs under [updateHierarchyLock].
+   * Ensures a concurrent [updateHierarchy] clears stale `viewInfo` references without [deactivate] blocking on [updateHierarchyLock].
+   */
+  private val clearViewInfosPending = AtomicBoolean(false)
 
   /** Lock guarding read and write of [renderTask]. */
   private val renderTaskLock = ReentrantLock()
@@ -201,6 +215,7 @@ class LayoutlibSceneRenderer(
               newResult.copyWithNewImageAndRootViewDimensions(
                 RecyclableImage.copyOf(oldResult.getRenderedImage()),
                 oldResult.rootViewDimensions,
+                oldResult.renderingMode,
               )
             resultToDispose = newResult
           } else {
@@ -231,8 +246,10 @@ class LayoutlibSceneRenderer(
     scope.launch {
       requestsChannel.receiveAsFlow().collect {
         renderIsRunning.set(true)
+        var didRender = false
         try {
           if (isActive.get()) {
+            didRender = true
             val doubleRender = sceneRenderConfiguration.doubleRender.getAndSet(false)
             val executeCallbacks = sceneRenderConfiguration.executeCallbacksAfterRender.getAndSet(false)
             val upscalingWasBlockedByScanner = doRender(it, executeCallbacks)
@@ -249,6 +266,9 @@ class LayoutlibSceneRenderer(
         } finally {
           lastProcessedRenderRequestId.tryEmit(maxOf(lastProcessedRenderRequestId.value, it.id))
           renderIsRunning.set(false)
+          if (didRender) {
+            executeOnPooledThread { surface.modelRendered() }
+          }
         }
       }
     }
@@ -263,7 +283,12 @@ class LayoutlibSceneRenderer(
    * @param trigger reason that triggered the render, used for tracking purposes
    */
   fun requestRender(trigger: LayoutEditorRenderResult.Trigger?) {
-    scope.launch { enqueueRenderRequest(trigger) }
+    if (isDisposed.get()) {
+      log.warn("requesting render after LayoutlibSceneRenderer has been disposed")
+      return
+    }
+    pendingEnqueueCount.incrementAndGet()
+    scope.launch { enqueueRenderRequest(trigger) }.invokeOnCompletion { pendingEnqueueCount.decrementAndGet() }
   }
 
   /**
@@ -294,9 +319,15 @@ class LayoutlibSceneRenderer(
     }
     // Mutex is needed to guarantee that requests are sent to the channel in order of their id
     return requestsLock.withLock {
-      RenderRequest(nextRequestId++, trigger)
-        .takeIf { requestsChannel.trySend(it).isSuccess }
-        .also { if (it == null) log.warn("Failed to send render request to channel") }
+      val request = RenderRequest(nextRequestId++, trigger)
+      val previousRequestId = latestEnqueuedRequestId.getAndSet(request.id)
+      if (requestsChannel.trySend(request).isSuccess) {
+        request
+      } else {
+        latestEnqueuedRequestId.set(previousRequestId)
+        log.warn("Failed to send render request to channel")
+        null
+      }
     }
   }
 
@@ -321,7 +352,19 @@ class LayoutlibSceneRenderer(
       if (renderTask == null && !sceneRenderConfiguration.needsInflation.get()) {
         log.warn("Configuration indicates that inflation is not needed, but renderTask is null, reinflating anyway")
       }
-      val inflateResult = if (sceneRenderConfiguration.needsInflation.getAndSet(false) || renderTask == null) inflate() else null
+      val shouldInflate = sceneRenderConfiguration.needsInflation.get() || renderTask == null
+      val inflateResult =
+        if (shouldInflate) {
+          inflateIsRunning.set(true)
+          try {
+            sceneRenderConfiguration.needsInflation.set(false)
+            inflate()
+          } finally {
+            inflateIsRunning.set(false)
+          }
+        } else {
+          null
+        }
       if (inflateResult?.renderResult?.isSuccess == false) {
         surface.updateErrorDisplay()
         return false
@@ -369,11 +412,10 @@ class LayoutlibSceneRenderer(
     } finally {
       result?.let { renderResult = result }
 
-      // Notify surface and track metrics async
+      // Track metrics async (surface.modelRendered() runs after lastProcessedRenderRequestId/renderIsRunning update)
       val renderTimeMs = System.currentTimeMillis() - renderStartTimeMs
-      executeOnPooledThread {
-        surface.modelRendered()
-        result?.let {
+      result?.let {
+        executeOnPooledThread {
           // In an unlikely event when result is disposed we can still safely request the size of
           // the image
           NlDiagnosticsManager.getWriteInstance(surface).recordRender(renderTimeMs, it.renderedImage.width * it.renderedImage.height * 4L)
@@ -439,6 +481,7 @@ class LayoutlibSceneRenderer(
         // After inflation, always execute callbacks to be ready for the follow-up render.
         executeAllCallbacks()
         updateHierarchy(result)
+        inflateIsRunning.set(false)
         // Do more updates async
         scope.launch {
           model.notifyListenersModelDerivedDataChanged()
@@ -448,6 +491,7 @@ class LayoutlibSceneRenderer(
         // If the result is not successful or the renderer is disposed, then we discard the task.
         newTask?.disposeAsync()
         renderTask = null
+        inflateIsRunning.set(false)
       }
     }
     return result
@@ -488,32 +532,79 @@ class LayoutlibSceneRenderer(
   private fun RenderResult?.containsValidImage() = this?.renderedImage?.let { it.width > 1 && it.height > 1 } ?: false
 
   // TODO(b/335424569): make this method private
-  /** Updates the hierarchy based on the [model]'s render/inflate result. */
+  /**
+   * Updates the hierarchy based on the [model]'s render/inflate result. If the renderer is disposed or deactivated (including concurrently
+   * during this call), skips or clears component `viewInfo` references instead of retaining stale views.
+   */
   fun updateHierarchy(result: RenderResult?) {
     try {
-      updateHierarchyLock.withLock {
-        if (result == null || !result.renderResult.isSuccess) {
-          NlModelHierarchyUpdater.updateHierarchy(emptyList<ViewInfo>(), model)
-        } else {
-          NlModelHierarchyUpdater.updateHierarchy(result, model)
+      val deactivationCountAtStart = deactivationCount.get()
+      try {
+        updateHierarchyLock.withLock {
+          if (isDisposedOrDeactivated() || deactivationCount.get() != deactivationCountAtStart) {
+            if (clearViewInfosPending.get() || isDisposedOrDeactivated()) {
+              clearViewInfosLocked()
+            }
+            return
+          }
+          if (clearViewInfosPending.get()) {
+            clearViewInfosLocked()
+          }
+          if (result == null || !result.renderResult.isSuccess) {
+            NlModelHierarchyUpdater.updateHierarchy(emptyList<ViewInfo>(), model)
+          } else {
+            NlModelHierarchyUpdater.updateHierarchy(result, model)
+          }
+          if (clearViewInfosPending.get() || isDisposedOrDeactivated() || deactivationCount.get() != deactivationCountAtStart) {
+            clearViewInfosLocked()
+          }
+        }
+      } finally {
+        // Re-check after unlocking in case deactivate() set clearViewInfosPending after the
+        // in-lock check above (or after an exception) and its tryLock() failed before unlock().
+        while (clearViewInfosPending.get()) {
+          updateHierarchyLock.withLock {
+            if (clearViewInfosPending.get()) {
+              clearViewInfosLocked()
+            }
+          }
         }
       }
     } catch (ignored: InterruptedException) {}
+  }
+
+  private fun clearViewInfosLocked() {
+    clearViewInfosPending.set(false)
+    model.treeReader.flattenComponents().forEach {
+      if (it.hasNlComponentInfo) {
+        it.viewInfo = null
+      }
+    }
   }
 
   fun activate() {
     isActive.set(true)
   }
 
+  /**
+   * Deactivates this renderer and releases its [renderTask], [renderResult], and component `viewInfo` references.
+   *
+   * Never blocks on [updateHierarchyLock]: if a hierarchy update is currently in progress, clearing `viewInfo` references is deferred to
+   * that in-flight [updateHierarchy] call before it completes.
+   */
   fun deactivate() {
     if (isActive.getAndSet(false)) {
+      deactivationCount.incrementAndGet()
+      clearViewInfosPending.set(true)
       renderTask = null
       renderResult = null
-      updateHierarchyLock.withLock {
-        model.treeReader.flattenComponents().forEach {
-          if (it.hasNlComponentInfo) {
-            it.viewInfo = null
+      if (updateHierarchyLock.tryLock()) {
+        try {
+          if (clearViewInfosPending.get()) {
+            clearViewInfosLocked()
           }
+        } finally {
+          updateHierarchyLock.unlock()
         }
       }
     }
@@ -521,6 +612,17 @@ class LayoutlibSceneRenderer(
 
   /** Returns true when there are running or pending render requests and the renderer is not currently deactivated. */
   @OptIn(ExperimentalCoroutinesApi::class) fun isRendering() = isActive.get() && (!requestsChannel.isEmpty || renderIsRunning.get())
+
+  /** Returns true when an inflation render is queued or currently executing on an active renderer. */
+  @OptIn(ExperimentalCoroutinesApi::class)
+  internal fun isInflatingOrInflationQueued(): Boolean =
+    !isDisposedOrDeactivated() &&
+      (inflateIsRunning.get() ||
+        (sceneRenderConfiguration.needsInflation.get() &&
+          (pendingEnqueueCount.get() > 0 ||
+            latestEnqueuedRequestId.get() > lastProcessedRenderRequestId.value ||
+            !requestsChannel.isEmpty ||
+            renderIsRunning.get())))
 
   override fun dispose() {
     if (isDisposed.getAndSet(true)) return

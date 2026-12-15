@@ -26,7 +26,7 @@ import com.intellij.ui.dsl.builder.panel
 
 /** Dialog for configuring emulator cellular network settings, providing functionality similar to the Cellular page in extended controls. */
 internal class CellularDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("cellular.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("cellular.dialog.title", emulator.emulatorId.avdName), ::CellularDialog) {
 
   private var cellularState: CellularState = CellularState()
   private var stateInitialized: Boolean = false

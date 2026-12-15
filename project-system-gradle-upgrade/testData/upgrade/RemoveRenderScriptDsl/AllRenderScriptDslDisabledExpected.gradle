@@ -1,0 +1,25 @@
+plugins {
+  id 'com.android.application'
+}
+
+android {
+  compileSdk = 34
+  defaultConfig {
+    minSdk = 24
+  }
+  flavorDimensions = ['tier']
+  productFlavors {
+    demo {
+      dimension = 'tier'
+    }
+    full {
+    }
+  }
+  buildTypes {
+    release {
+      minifyEnabled = true
+    }
+    staging {
+    }
+  }
+}

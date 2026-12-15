@@ -15,17 +15,44 @@
  */
 package com.android.tools.idea.findings.model
 
-import com.google.play.androidpublisher.v3.Finding as ProtoFinding
-import com.google.play.androidpublisher.v3.FindingData as ProtoFindingData
-import com.google.play.androidpublisher.v3.LargeScreensLayoutFindingData.LayoutIssueType
-import com.google.play.androidpublisher.v3.VitalsDeviceBadBehaviorFindingData
+import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData.OptimizationFeatureIssue
+import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData.ResourceShrinkingIssue
+import com.google.play.developer.findings.v2main.Finding as ProtoFinding
+import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
+import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.StateLossType
+import com.google.play.developer.findings.v2main.LargeScreensLayoutFindingData.LayoutIssueType
+import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
+import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
+import java.time.DateTimeException
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private fun formatVitalsMetric(metric: String): String =
+private val ANOMALY_DATE_FORMATTER = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+private val ANOMALY_HOUR_FORMATTER = DateTimeFormatter.ofPattern("MMM d, yyyy 'at' HH:mm 'UTC'", Locale.US).withZone(ZoneOffset.UTC)
+
+private fun formatVitalsMetric(metric: String): String? =
   when (metric) {
-    "userPerceivedCrashRate" -> "User-perceived crash rate"
-    "userPerceivedAnrRate" -> "User-perceived ANR rate"
-    else -> metric
+    "userPerceivedCrashRate" -> "user-perceived crash rate"
+    "userPerceivedAnrRate" -> "user-perceived ANR rate"
+    else -> metric.takeIf { it.isNotBlank() }
+  }
+
+private fun formatPercent(ratio: Double): String = String.format(Locale.US, "%.2f%%", ratio * 100)
+
+private fun formatAnomalyTime(anomaly: VitalsAnomalyFindingData): String? =
+  try {
+    when (anomaly.anomalyTimeCase) {
+      VitalsAnomalyFindingData.AnomalyTimeCase.DAILY_DATE ->
+        LocalDate.of(anomaly.dailyDate.year, anomaly.dailyDate.month, anomaly.dailyDate.day).format(ANOMALY_DATE_FORMATTER)
+      VitalsAnomalyFindingData.AnomalyTimeCase.HOURLY_TIME ->
+        ANOMALY_HOUR_FORMATTER.format(Instant.ofEpochSecond(anomaly.hourlyTime.seconds))
+      else -> null
+    }
+  } catch (_: DateTimeException) {
+    null
   }
 
 /** Returns a human-readable display name for the given [type] and optional [data]. */
@@ -34,43 +61,60 @@ internal fun getFindingDisplayName(type: ProtoFinding.Type, data: ProtoFindingDa
     ProtoFinding.Type.DRM_APP_COMPAT -> "Bad version of your app protection service"
     ProtoFinding.Type.EDGE_TO_EDGE_COMPAT -> "Edge-to-edge display not supported"
     ProtoFinding.Type.VITALS_ANOMALY -> {
-      val metric = data?.takeIf { it.hasVitalsAnomaly() }?.vitalsAnomaly?.metric?.let(::formatVitalsMetric)?.takeIf { it.isNotBlank() }
-      if (metric != null) "Vitals anomaly detected: $metric" else "Vitals anomaly detected"
+      val metric = if (data?.hasVitalsAnomaly() == true) formatVitalsMetric(data.vitalsAnomaly.metric) else null
+      if (metric != null) "Spike in $metric" else "Unexpected vitals spike"
     }
     ProtoFinding.Type.VITALS_BAD_BEHAVIOR -> {
-      val metric =
-        data?.takeIf { it.hasVitalsBadBehavior() }?.vitalsBadBehavior?.metric?.let(::formatVitalsMetric)?.takeIf { it.isNotBlank() }
-      if (metric != null) "Vitals bad behavior threshold exceeded: $metric" else "Vitals bad behavior threshold exceeded"
+      val metric = if (data?.hasVitalsBadBehavior() == true) formatVitalsMetric(data.vitalsBadBehavior.metric) else null
+      if (metric != null) "$metric exceeds threshold".replaceFirstChar { it.uppercase(Locale.US) } else "Vitals metric exceeds threshold"
     }
     ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR -> {
-      val metric =
-        data
-          ?.takeIf { it.hasVitalsDeviceBadBehavior() }
-          ?.vitalsDeviceBadBehavior
-          ?.metric
-          ?.let(::formatVitalsMetric)
-          ?.takeIf { it.isNotBlank() }
-      if (metric != null) "Per-device vitals bad behavior: $metric" else "Per-device vitals bad behavior"
+      val metric = if (data?.hasVitalsDeviceBadBehavior() == true) formatVitalsMetric(data.vitalsDeviceBadBehavior.metric) else null
+      if (metric != null) "$metric exceeds threshold on some devices".replaceFirstChar { it.uppercase(Locale.US) }
+      else "Vitals metric exceeds threshold on some devices"
     }
     ProtoFinding.Type.SDK_HAS_CRASH_ANNOTATION -> "Some crashes or ANRs have a note from an SDK provider"
     ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY -> "Lab crash detected"
     ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB -> "16 KB page-size compatibility crash"
+    ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED -> "App optimization not enabled"
+    ProtoFinding.Type.APP_OPTIMIZATION_WEAK -> "Weak app optimization"
+    ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR -> "DEX code optimization below threshold"
     ProtoFinding.Type.LARGE_SCREENS_LAYOUT -> {
-      val issueType = data?.takeIf { it.hasLargeScreensLayout() }?.largeScreensLayout?.layoutIssueType
+      val issueType = if (data?.hasLargeScreensLayout() == true) data.largeScreensLayout.layoutIssueType else null
       when (issueType) {
-        LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN -> "App does not use entire screen"
-        LayoutIssueType.CONTENT_CUT_OFF_ON_SCREEN -> "Content cut off on screen"
-        LayoutIssueType.OVERLAPPING -> "Overlapping UI elements"
+        LayoutIssueType.EXCESSIVE_WHITE_SPACE -> "Excessive empty or unused space"
+        LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN -> "App does not use the entire screen"
+        LayoutIssueType.OVERLAPPING -> "UI components overlap each other"
+        LayoutIssueType.IMAGES_OR_TEXT_ARE_TOO_LARGE_OR_BLOWN_UP -> "Images or text scaled disproportionately large"
+        LayoutIssueType.PIXELS_LOOK_BLURRED_OR_STRETCHED -> "Low-resolution or blurry visual assets"
+        LayoutIssueType.CONTENT_CUT_OFF_ON_SCREEN -> "Content is cut off on screen"
+        LayoutIssueType.BUTTONS_OR_CONTROLS_PLACEMENTS_ARE_NOT_UNIFORM -> "Misaligned buttons or interactive controls"
+        LayoutIssueType.IMAGES_OR_TEXT_ARE_STRETCHED -> "Stretched images or distorted aspect ratios"
+        LayoutIssueType.SUBNAVS_LOOK_CRUNCHED_OR_SQUISHED -> "Cramped navigation bars or sub-menus"
+        LayoutIssueType.BUTTONS_OR_CONTROLS_ARE_TOO_BIG -> "Oversized buttons or interactive controls"
+        LayoutIssueType.EDGE_TO_EDGE -> "Content or controls overlap system bars or display cutouts"
         null,
         LayoutIssueType.LAYOUT_ISSUE_TYPE_UNSPECIFIED,
         LayoutIssueType.UNRECOGNIZED -> "Large screens layout issue"
-        else -> "Large screens layout issue: ${issueType.name}"
       }
     }
     ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED -> "Camera preview stretched on large screens"
     ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS -> "Camera preview sideways on large screens"
-    ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> "Large screen continuity issue"
-    ProtoFinding.Type.LARGE_SCREENS_CRASH -> "Large screen crash on configuration change"
+    ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> {
+      val stateLossType = if (data?.hasLargeScreensContinuity() == true) data.largeScreensContinuity.stateLossType else null
+      when (stateLossType) {
+        StateLossType.TEXT_INPUT -> "Entered text lost on configuration change"
+        StateLossType.SELECTION -> "Selection lost on configuration change"
+        StateLossType.SCROLL_POSITION -> "Scroll position lost on configuration change"
+        StateLossType.MEDIA_POSITION -> "Media playback state lost on configuration change"
+        StateLossType.NAVIGATION -> "Navigation state lost on configuration change"
+        StateLossType.APP_RELAUNCHED -> "App relaunched on configuration change"
+        null,
+        StateLossType.STATE_LOSS_TYPE_UNSPECIFIED,
+        StateLossType.UNRECOGNIZED -> "Large screens continuity issue"
+      }
+    }
+    ProtoFinding.Type.LARGE_SCREENS_CRASH -> "App crash on large screens"
     ProtoFinding.Type.TYPE_UNSPECIFIED,
     ProtoFinding.Type.UNRECOGNIZED -> "Unknown Finding"
   }
@@ -80,16 +124,20 @@ internal fun getFindingDisplayName(type: ProtoFinding.Type, data: ProtoFindingDa
 internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingData? = null): String? {
   return when (type) {
     ProtoFinding.Type.DRM_APP_COMPAT -> {
-      data
-        ?.takeIf { it.hasDrmAppCompat() }
-        ?.drmAppCompat
-        ?.run { // TODO(b/517599039): update wording
-          val recommended = recommendedDrmVersion.takeIf { it.isNotEmpty() } ?: "N/A"
-          "Version $drmVersion of the $drmPackageName app protection service has" +
-            " compatibility issues that are known to cause your app to crash or become non-responsive" +
-            " (ANR). Protect your app with version $recommended or later, or" +
-            " get in touch with your app protection service provider, $drmDisplayName."
-        }
+      if (data?.hasDrmAppCompat() != true) {
+        "Your app uses a version of an app protection service with known compatibility issues that may cause crashes or ANRs."
+      } else {
+        val drm = data.drmAppCompat
+        val remediation =
+          if (drm.recommendedDrmVersion.isNotEmpty()) {
+            "Protect your app with version ${drm.recommendedDrmVersion} or later, or get in touch with your app protection service provider, ${drm.drmDisplayName}."
+          } else {
+            "Get in touch with your app protection service provider, ${drm.drmDisplayName}, to resolve this issue."
+          }
+        "Version ${drm.drmVersion} of the ${drm.drmPackageName} app protection service has" +
+          " compatibility issues that are known to cause your app to crash or become non-responsive" +
+          " (ANR). $remediation"
+      }
     }
 
     ProtoFinding.Type.EDGE_TO_EDGE_COMPAT -> {
@@ -99,34 +147,47 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
     }
 
     ProtoFinding.Type.VITALS_ANOMALY -> {
-      data
-        ?.takeIf { it.hasVitalsAnomaly() }
-        ?.vitalsAnomaly
-        ?.let { anomaly ->
-          val metricName = formatVitalsMetric(anomaly.metric).takeIf { it.isNotBlank() } ?: return@let null
-          "An anomalous spike in $metricName was detected (${String.format(Locale.US, "%.1f", anomaly.metricValue * 100)}%). Investigate recent releases or configuration changes affecting user experience."
-        } ?: "An anomalous vitals spike was detected for this release."
+      if (data?.hasVitalsAnomaly() != true) {
+        "An anomalous vitals spike was detected. Investigate recent releases or configuration changes affecting user experience."
+      } else {
+        val anomaly = data.vitalsAnomaly
+        val metric = formatVitalsMetric(anomaly.metric)
+        val subject = if (metric != null) "An anomalous spike in $metric" else "An anomalous vitals spike"
+        val rate = if (anomaly.metricValue > 0.0) " (${formatPercent(anomaly.metricValue)})" else ""
+        val whenDetected = formatAnomalyTime(anomaly)?.let { " on $it" } ?: ""
+        "$subject$rate was detected$whenDetected. Investigate recent releases or configuration changes affecting user experience."
+      }
     }
 
     ProtoFinding.Type.VITALS_BAD_BEHAVIOR -> {
-      data
-        ?.takeIf { it.hasVitalsBadBehavior() }
-        ?.vitalsBadBehavior
-        ?.let { badBehavior ->
-          val metricName = formatVitalsMetric(badBehavior.metric).takeIf { it.isNotBlank() } ?: return@let null
-          "The metric $metricName exceeded the bad behavior threshold of ${String.format(Locale.US, "%.2f", badBehavior.threshold * 100)}% (actual: ${String.format(Locale.US, "%.2f", badBehavior.metricValue * 100)}%). This negatively impacts discovery and user ratings on Google Play."
-        } ?: "App vitals exceed the overall bad behavior threshold on Google Play."
+      if (data?.hasVitalsBadBehavior() != true) {
+        "App vitals exceed the overall bad behavior threshold on Google Play."
+      } else {
+        val badBehavior = data.vitalsBadBehavior
+        val metric = formatVitalsMetric(badBehavior.metric) ?: "vitals"
+        val actual = if (badBehavior.metricValue > 0.0) " (actual: ${formatPercent(badBehavior.metricValue)})" else ""
+        "Your app's $metric exceeded the bad behavior threshold of ${formatPercent(badBehavior.threshold)}$actual. This negatively impacts discovery and user ratings on Google Play."
+      }
     }
 
     ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR -> {
-      data
-        ?.takeIf { it.hasVitalsDeviceBadBehavior() }
-        ?.vitalsDeviceBadBehavior
-        ?.let { deviceBadBehavior ->
-          val metricName = formatVitalsMetric(deviceBadBehavior.metric).takeIf { it.isNotBlank() } ?: return@let null
-          val isEmerging = deviceBadBehavior.badBehaviorType == VitalsDeviceBadBehaviorFindingData.Type.EMERGING_BAD_BEHAVIOR
-          "${deviceBadBehavior.affectedDeviceModelCount} device model(s) exceed the ${if (isEmerging) "emerging " else ""}bad behavior threshold for $metricName. Consider testing on affected device configurations."
-        } ?: "App vitals exceed the bad behavior threshold on specific device models."
+      if (data?.hasVitalsDeviceBadBehavior() != true) {
+        "App vitals exceed the bad behavior threshold on specific device models."
+      } else {
+        val device = data.vitalsDeviceBadBehavior
+        val count = device.affectedDeviceModelCount
+        val devices = if (count == 1L) "1 device model exceeds" else "$count device models exceed"
+        val kind =
+          if (device.badBehaviorType == VitalsDeviceBadBehaviorFindingData.Type.EMERGING_BAD_BEHAVIOR) {
+            "emerging bad behavior"
+          } else {
+            "bad behavior"
+          }
+        val metric = formatVitalsMetric(device.metric)?.let { " for $it" } ?: ""
+        val installs =
+          if (device.affectedInstallsRatio > 0.0) ", affecting ${formatPercent(device.affectedInstallsRatio)} of installs" else ""
+        "$devices the $kind threshold of ${formatPercent(device.threshold)}$metric$installs. Consider testing on affected device configurations."
+      }
     }
 
     ProtoFinding.Type.SDK_HAS_CRASH_ANNOTATION -> {
@@ -151,17 +212,78 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
       }
     }
 
+    ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED -> {
+      "Your app is not optimized. Enabling an optimization tool, such as R8, increases performance, reduces memory usage, and improves user experience."
+    }
+
+    ProtoFinding.Type.APP_OPTIMIZATION_WEAK -> {
+      val weak = data?.takeIf { it.hasAppOptimizationWeak() }?.appOptimizationWeak
+      val details = buildList {
+        if (weak != null) {
+          if (weak.compatibilityMode) add("R8 is running in compatibility mode")
+          if (weak.hasOptimizationIssue()) formatOptimizationFeatureIssue("code optimization", weak.optimizationIssue)?.let(::add)
+          if (weak.hasObfuscationIssue()) formatOptimizationFeatureIssue("code obfuscation", weak.obfuscationIssue)?.let(::add)
+          if (weak.hasShrinkingIssue()) formatOptimizationFeatureIssue("code shrinking", weak.shrinkingIssue)?.let(::add)
+          if (weak.hasResourceShrinkingIssue()) formatResourceShrinkingIssue(weak.resourceShrinkingIssue)?.let(::add)
+          if (weak.agpUpgradeRecommended) add("Android Gradle plugin upgrade is recommended")
+        }
+      }
+      if (details.isNotEmpty()) {
+        "Your app's optimization configuration could be improved: ${details.joinToString("; ")}."
+      } else {
+        "Your app's optimization configuration (such as R8) could be causing higher memory usage and lower performance."
+      }
+    }
+
+    ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR -> {
+      // The 25% bad behavior threshold is defined by AppOptimizationBadBehaviorFindingData's API contract (not sent as a field).
+      val badBehavior = data?.takeIf { it.hasAppOptimizationBadBehavior() }?.appOptimizationBadBehavior
+      val scores = buildList {
+        if (badBehavior != null) {
+          if (badBehavior.hasOptimizationScorePercent()) add("code optimization" to badBehavior.optimizationScorePercent)
+          if (badBehavior.hasObfuscationScorePercent()) add("code obfuscation" to badBehavior.obfuscationScorePercent)
+          if (badBehavior.hasShrinkingScorePercent()) add("code shrinking" to badBehavior.shrinkingScorePercent)
+        }
+      }
+      val summary =
+        when (scores.size) {
+          0 -> "Your app's code optimization, obfuscation, or shrinking score is below the 25% bad behavior threshold."
+          1 -> {
+            val (name, percent) = scores.single()
+            "Your app's $name score ($percent%) is below the 25% bad behavior threshold."
+          }
+          else -> {
+            val formatted = scores.map { (name, percent) -> "$name ($percent%)" }
+            val joined =
+              if (formatted.size == 2) {
+                "${formatted[0]} and ${formatted[1]}"
+              } else {
+                "${formatted.dropLast(1).joinToString(", ")}, and ${formatted.last()}"
+              }
+            "Your app's $joined scores are below the 25% bad behavior threshold."
+          }
+        }
+      "$summary Scores under 25% may impact visibility and publishing capabilities on Google Play."
+    }
+
     ProtoFinding.Type.LARGE_SCREENS_LAYOUT -> {
-      val issueType = data?.takeIf { it.hasLargeScreensLayout() }?.largeScreensLayout?.layoutIssueType
+      val issueType = if (data?.hasLargeScreensLayout() == true) data.largeScreensLayout.layoutIssueType else null
       val issueDesc =
         when (issueType) {
-          LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN -> "App does not use entire screen (letterboxed / pillarboxed)."
-          LayoutIssueType.CONTENT_CUT_OFF_ON_SCREEN -> "Content cut off on screen."
-          LayoutIssueType.OVERLAPPING -> "Overlapping UI elements detected."
+          LayoutIssueType.EXCESSIVE_WHITE_SPACE -> "Layout contains excessive empty or unused space."
+          LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN -> "App content does not fill the available screen area."
+          LayoutIssueType.OVERLAPPING -> "UI elements or text overlap with each other."
+          LayoutIssueType.IMAGES_OR_TEXT_ARE_TOO_LARGE_OR_BLOWN_UP -> "Images or text appear disproportionately large or scaled up."
+          LayoutIssueType.PIXELS_LOOK_BLURRED_OR_STRETCHED -> "Images or visual assets appear blurry or low-resolution."
+          LayoutIssueType.CONTENT_CUT_OFF_ON_SCREEN -> "Text or UI elements are cut off or clipped at screen edges."
+          LayoutIssueType.BUTTONS_OR_CONTROLS_PLACEMENTS_ARE_NOT_UNIFORM -> "Buttons or interactive controls are inconsistently aligned."
+          LayoutIssueType.IMAGES_OR_TEXT_ARE_STRETCHED -> "Images or text appear stretched with distorted aspect ratios."
+          LayoutIssueType.SUBNAVS_LOOK_CRUNCHED_OR_SQUISHED -> "Navigation bars or sub-menus appear cramped or compressed."
+          LayoutIssueType.BUTTONS_OR_CONTROLS_ARE_TOO_BIG -> "Buttons or controls are oversized for large screen layouts."
+          LayoutIssueType.EDGE_TO_EDGE -> "Content or controls overlap system bars, display cutouts, or navigation bars."
           null,
           LayoutIssueType.LAYOUT_ISSUE_TYPE_UNSPECIFIED,
           LayoutIssueType.UNRECOGNIZED -> "Layout issues detected on large screen devices."
-          else -> "UI layout issue detected on large screens: ${issueType.name}."
         }
       "$issueDesc Optimize your layouts for tablets, foldables, and desktop devices."
     }
@@ -175,20 +297,41 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
     }
 
     ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> {
-      "State loss or continuity issue detected on fold/unfold or screen resizing. Preserve UI and app state across configuration changes and display resizing."
+      val stateLossType = if (data?.hasLargeScreensContinuity() == true) data.largeScreensContinuity.stateLossType else null
+      val stateLossDesc =
+        when (stateLossType) {
+          StateLossType.TEXT_INPUT -> "Text entered by the user is cleared across configuration changes."
+          StateLossType.SELECTION ->
+            "User selections (such as checkboxes, switches, or selected items) are reset across configuration changes."
+          StateLossType.SCROLL_POSITION -> "The scroll position is reset across configuration changes."
+          StateLossType.MEDIA_POSITION -> "Media playback position or state is reset across configuration changes."
+          StateLossType.NAVIGATION -> "The current screen or back stack is lost across configuration changes."
+          StateLossType.APP_RELAUNCHED ->
+            "The app restarts and returns to its launch screen across configuration changes, losing its state."
+          null,
+          StateLossType.STATE_LOSS_TYPE_UNSPECIFIED,
+          StateLossType.UNRECOGNIZED -> "App state is lost across configuration changes such as folding, unfolding, rotating, or resizing."
+        }
+      "$stateLossDesc Preserve UI and app state across configuration changes and display resizing."
     }
 
-    ProtoFinding.Type.LARGE_SCREENS_CRASH -> {
-      val stackTrace = data?.takeIf { it.hasLargeScreensCrash() }?.largeScreensCrash?.stackTrace
-      val exceptionLine = stackTrace?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
-      if (exceptionLine != null) {
-        "App crashed during a configuration change: $exceptionLine. Handle configuration changes or avoid lifecycle destruction issues."
-      } else {
-        "App crashed during a configuration change (such as folding, unfolding, or resizing on large screen devices). Handle configuration changes or avoid lifecycle destruction issues."
-      }
-    }
+    ProtoFinding.Type.LARGE_SCREENS_CRASH -> "App crashed during testing on large screen devices."
 
     ProtoFinding.Type.TYPE_UNSPECIFIED,
     ProtoFinding.Type.UNRECOGNIZED -> null
   }
 }
+
+private fun formatOptimizationFeatureIssue(featureName: String, issue: OptimizationFeatureIssue): String? =
+  when (issue.issueTypeCase) {
+    OptimizationFeatureIssue.IssueTypeCase.NOT_ENABLED -> "$featureName is not enabled"
+    OptimizationFeatureIssue.IssueTypeCase.LOW_SCORE_PERCENT -> "$featureName score is low (${issue.lowScorePercent}%)"
+    OptimizationFeatureIssue.IssueTypeCase.ISSUETYPE_NOT_SET -> null
+  }
+
+private fun formatResourceShrinkingIssue(issue: ResourceShrinkingIssue): String? =
+  when (issue.issueTypeCase) {
+    ResourceShrinkingIssue.IssueTypeCase.NOT_ENABLED -> "resource shrinking is not enabled"
+    ResourceShrinkingIssue.IssueTypeCase.OPTIMIZED_SHRINKING_NOT_ENABLED -> "optimized resource shrinking is not enabled"
+    ResourceShrinkingIssue.IssueTypeCase.ISSUETYPE_NOT_SET -> null
+  }

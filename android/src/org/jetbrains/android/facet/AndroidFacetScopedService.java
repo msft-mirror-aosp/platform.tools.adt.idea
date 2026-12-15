@@ -20,6 +20,7 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.util.Disposer;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 public abstract class AndroidFacetScopedService implements Disposable {
   private final Object myLock = new Object();
@@ -57,6 +58,16 @@ public abstract class AndroidFacetScopedService implements Disposable {
   @NotNull
   protected final Module getModule() {
     return getFacet().getModule();
+  }
+
+  @Nullable
+  protected final AndroidFacet getFacetIfNotDisposed() {
+    synchronized (myLock) {
+      if (myDisposed || myFacet == null || myFacet.isDisposed() || Disposer.isDisposed(myFacet)) {
+        return null;
+      }
+      return myFacet;
+    }
   }
 
   @NotNull

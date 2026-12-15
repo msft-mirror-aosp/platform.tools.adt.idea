@@ -209,6 +209,7 @@ abstract class ModuleModel(
             bytecodeLevel = (this@ModuleModel as? NewAndroidModuleModel)?.bytecodeLevel?.valueOrNull,
             dslLanguage = dslLanguage.get(),
             useAppCompat = false,
+            templateRendererStrategy = templateRendererStrategy.valueOrNull,
           )
         } else null
 

@@ -48,7 +48,7 @@ class PairGlassesAction : DumbAwareAction("Pair Glasses") {
         properties?.deviceType == DeviceType.HANDHELD && (properties as? LocalEmulatorProperties)?.isAiGlassesCompatible == true
       if (handle != null && (isGlasses || isCompatiblePhone)) {
         e.presentation.isVisible = true
-        e.presentation.isEnabled = handle.isPairGlassesEnabled()
+        e.presentation.isEnabled = handle.isPairGlassesEnabled.value
         return
       }
     }
@@ -73,7 +73,7 @@ class UnpairGlassesAction : DumbAwareAction("Unpair Glasses") {
       val handle = e.deviceHandle() as? GlassesInteractivePairableDeviceHandle
       if (handle?.state?.properties?.deviceType == DeviceType.AI_GLASSES && handle.state.properties.pairedPhoneId != null) {
         e.presentation.isVisible = true
-        e.presentation.isEnabled = handle.isUnpairGlassesEnabled()
+        e.presentation.isEnabled = handle.isUnpairGlassesEnabled.value
         return
       }
     }

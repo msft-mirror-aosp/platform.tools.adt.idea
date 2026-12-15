@@ -18,10 +18,15 @@ package com.android.tools.idea.layoutinspector.model
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.project.Project
 import com.intellij.ui.EditorNotificationPanel
-import com.jetbrains.rd.util.AtomicReference
+import java.util.concurrent.CopyOnWriteArrayList
 import org.jetbrains.annotations.VisibleForTesting
 
 interface NotificationListener {
+  /**
+   * Called when the notifications have changed, on the thread that changed them, with a snapshot of the notifications at that time. Changes
+   * from different threads may reach the listener in a different order than they were made, so use [NotificationModel.notifications] for
+   * the current notifications.
+   */
   fun notificationsChanged(notifications: List<StatusNotification>)
 }
 
@@ -32,25 +37,27 @@ class NotificationModel(val project: Project) {
 
   val dismissAction = StatusNotificationAction("Dismiss") { notification -> removeNotification(notification.id) }
 
-  /** The current list of notifications. This list may change at any time. */
+  /**
+   * Guards [notificationData] and the publication of [notificationList]. Notifications are added from both background threads and the EDT.
+   */
+  private val lock = Any()
+
+  /** The current list of notifications. Only access while holding [lock]. */
   private val notificationData = mutableListOf<StatusNotification>()
 
-  /** A copy of [notificationData]. Once retrieved the list of notification is guaranteed not to change. */
-  private val notificationList = AtomicReference<List<StatusNotification>>(emptyList())
+  /** A copy of [notificationData], replaced while holding [lock]. Once retrieved the list of notification is guaranteed not to change. */
+  @Volatile private var notificationList: List<StatusNotification> = emptyList()
 
   /** Listeners to be notified when the notifications have changed. */
-  @VisibleForTesting val notificationListeners = mutableListOf<NotificationListener>()
+  @VisibleForTesting val notificationListeners: MutableList<NotificationListener> = CopyOnWriteArrayList()
 
   /**
    * The current notifications.
    *
-   * A copy of [notificationData] is made to avoid modifications in the middle of an extern usage.
+   * This is an immutable snapshot of [notificationData], taken under [lock] whenever the notifications change.
    */
-  var notifications: List<StatusNotification>
-    get() = if (!isDisposed) notificationList.get() else emptyList()
-    private set(value) {
-      notificationList.getAndSet(value.toList())
-    }
+  val notifications: List<StatusNotification>
+    get() = if (!isDisposed) notificationList else emptyList()
 
   private val isDisposed: Boolean
     get() = project.isDisposed
@@ -62,6 +69,9 @@ class NotificationModel(val project: Project) {
    * @param status the kind of notification (error, warning, info)
    * @param actions the list of actions to show with this notification.
    * @param sticky if true the notification will stay until explicitly dismissed with [removeNotification].
+   *
+   * Re-adding a notification with the same status, text, sticky flag and action instances is a no-op. Reuse action instances to avoid
+   * needless banner updates.
    */
   fun addNotification(
     id: String,
@@ -70,12 +80,20 @@ class NotificationModel(val project: Project) {
     actions: List<StatusNotificationAction> = listOf(dismissAction),
     sticky: Boolean = false,
   ) {
-    if (isDisposed) {
-      return
+    val notification = StatusNotification(status, id, text, sticky, actions)
+    update { data ->
+      val index = data.indexOfFirst { it.id == id }
+      when {
+        index < 0 -> data.add(notification)
+        // Avoid notifying listeners when nothing changed, to prevent needless UI updates.
+        data[index].isDisplayedSameAs(notification) && data[index].sticky == notification.sticky -> false
+        // Keep the position of an existing notification to avoid reordering the banner.
+        else -> {
+          data[index] = notification
+          true
+        }
+      }
     }
-    notificationData.removeIf { it.id == id }
-    notificationData.add(StatusNotification(status, id, text, sticky, actions))
-    notifyChanges()
   }
 
   fun hasNotification(id: String): Boolean {
@@ -83,17 +101,11 @@ class NotificationModel(val project: Project) {
   }
 
   fun removeNotification(id: String) {
-    if (isDisposed) {
-      return
-    }
-    if (notificationData.removeIf { it.id == id }) {
-      notifyChanges()
-    }
+    update { data -> data.removeIf { it.id == id } }
   }
 
   fun clear() {
-    notificationData.removeIf { !it.sticky }
-    notifyChanges()
+    update { data -> data.removeIf { !it.sticky } }
   }
 
   fun addNotificationListener(listener: NotificationListener) {
@@ -105,11 +117,19 @@ class NotificationModel(val project: Project) {
     notificationListeners.remove(listener)
   }
 
-  private fun notifyChanges() {
+  /**
+   * Applies [change] to the notifications while holding [lock], and notifies the listeners outside the lock if [change] returns true (see
+   * [NotificationListener.notificationsChanged]).
+   */
+  private fun update(change: (MutableList<StatusNotification>) -> Boolean) {
     if (isDisposed) {
       return
     }
-    notifications = notificationData
-    notificationListeners.forEach { it.notificationsChanged(notifications) }
+    val current =
+      synchronized(lock) {
+        if (!change(notificationData)) return
+        notificationData.toList().also { notificationList = it }
+      }
+    notificationListeners.forEach { it.notificationsChanged(current) }
   }
 }

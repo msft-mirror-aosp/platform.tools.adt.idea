@@ -43,6 +43,8 @@ import com.google.wireless.android.sdk.stats.ScreenshotTestComposePreviewEvent
 import com.intellij.accessibility.AccessibilityUtils
 import com.intellij.execution.process.ProcessHandler
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
@@ -66,6 +68,7 @@ import java.awt.BorderLayout
 import java.awt.CardLayout
 import java.awt.Dimension
 import java.io.File
+import java.util.concurrent.CancellationException
 import javax.accessibility.AccessibleContext
 import javax.accessibility.AccessibleRole
 import javax.swing.BorderFactory
@@ -106,6 +109,7 @@ class UpdateReferenceImagesDialog(
     }
   private var isFirstTestDiscovered = false
   private var isTestSuiteFinished = false
+  private var isUpdating = false
   private var renderedCount = 0
   @get:VisibleForTesting
   lateinit var tree: CheckboxTree
@@ -150,10 +154,14 @@ class UpdateReferenceImagesDialog(
   }
 
   override fun doCancelAction() {
+    if (isUpdating) return
     isCancelled = true
     buildProcessHandler?.destroyProcess()
     // Log the SCREENSHOT_DIALOG_CLOSE event
-    logScreenshotTestEvent(ScreenshotTestComposePreviewEvent.Type.SCREENSHOT_DIALOG_CLOSE, project)
+    logScreenshotTestEvent(
+      ScreenshotTestComposePreviewEvent.Type.SCREENSHOT_DIALOG_CLOSE,
+      project?.takeUnless { it.isDisposed },
+    )
     super.doCancelAction()
   }
 
@@ -542,6 +550,8 @@ class UpdateReferenceImagesDialog(
   }
 
   private fun collectCheckedPreviews(): List<PreviewDetails> {
+    // tree is initialized lazily in populateCenterPanel() when the first preview arrives.
+    if (!this::tree.isInitialized) return emptyList()
     val root = tree.model.root as CheckedTreeNode
     return TreeUtil.treeNodeTraverser(root)
       .mapNotNull { node ->
@@ -556,16 +566,22 @@ class UpdateReferenceImagesDialog(
   }
 
   private fun updateOkButtonState() {
-    val hasCheckedPreviews = collectCheckedPreviews().isNotEmpty()
-    okAction.isEnabled = hasCheckedPreviews && isTestSuiteFinished
+    okAction.isEnabled = !isUpdating && isTestSuiteFinished && collectCheckedPreviews().isNotEmpty()
   }
 
   override fun doOKAction() {
-    val projectBasePath = project?.basePath
-    if (projectBasePath.isNullOrBlank()) {
+    if (isUpdating) return
+    val currentProject = project
+    if (currentProject?.isDisposed == true) {
+      logger.warn("Skipping reference image update because project is disposed.")
+      close(CANCEL_EXIT_CODE)
+      return
+    }
+    val projectBasePath = currentProject?.basePath
+    if (currentProject == null || projectBasePath.isNullOrBlank()) {
       logger.error("Project base path is missing. Reference image copy aborted for safety.")
       Messages.showErrorDialog(
-        project,
+        currentProject,
         "Project base path is missing. Cannot add reference images.",
         "Error",
       )
@@ -595,7 +611,7 @@ class UpdateReferenceImagesDialog(
         }
       logger.error("The following selected previews have no source image: $failedNames")
       Messages.showErrorDialog(
-        project,
+        currentProject,
         "The following selected previews have no source image. Please uncheck them to proceed:\n\n$failedNames",
         "Cannot Add Reference Images",
       )
@@ -603,51 +619,113 @@ class UpdateReferenceImagesDialog(
     }
 
     val okButton = getButton(okAction)
-    val cancelButton = getButton(cancelAction)
     val originalText = okButton?.text
     val progressIcon = AnimatedIcon.Default()
 
+    isUpdating = true
+    tree.isEnabled = false
+    updateOkButtonState()
+    cancelAction.isEnabled = false
     okButton?.text = "Updating..."
     okButton?.icon = progressIcon
-    okButton?.isEnabled = false
-    cancelButton?.isEnabled = false
+
+    val modalityState = rootPane?.let(ModalityState::stateForComponent) ?: ModalityState.current()
+
+    fun restoreButtons() {
+      isUpdating = false
+      tree.isEnabled = true
+      okButton?.text = originalText
+      okButton?.icon = null
+      cancelAction.isEnabled = true
+      updateOkButtonState()
+    }
+
+    fun scheduleRestoreButtons() {
+      ApplicationManager.getApplication()
+        .invokeLater(
+          {
+            if (isDisposed) return@invokeLater
+            if (currentProject.isDisposed) {
+              close(CANCEL_EXIT_CODE)
+              return@invokeLater
+            }
+            restoreButtons()
+          },
+          modalityState,
+        )
+    }
 
     AppExecutorUtil.getAppExecutorService().submit {
-      val failures = copyReferenceImages(imagesToCopy, projectBasePath)
+      try {
+        val failures = copyReferenceImages(imagesToCopy, currentProject)
 
-      ApplicationManager.getApplication().invokeLater {
-        if (failures.isEmpty()) {
-          // Log the UPDATE_CLICKED event for analytics on successful copy of reference images.
-          logScreenshotTestEvent(ScreenshotTestComposePreviewEvent.Type.UPDATE_CLICKED, project)
-          close(OK_EXIT_CODE)
-          logger.info("Reference images were updated successfully")
-          Messages.showInfoMessage(
-            project,
-            "Reference images were updated successfully.",
-            "Update Successful",
+        ApplicationManager.getApplication()
+          .invokeLater(
+            {
+              if (isDisposed) return@invokeLater
+              if (currentProject.isDisposed) {
+                close(CANCEL_EXIT_CODE)
+                return@invokeLater
+              }
+              if (failures.isEmpty()) {
+                // Log the UPDATE_CLICKED event for analytics on successful copy of reference images.
+                logScreenshotTestEvent(ScreenshotTestComposePreviewEvent.Type.UPDATE_CLICKED, currentProject)
+                close(OK_EXIT_CODE)
+                logger.info("Reference images were updated successfully")
+                Messages.showInfoMessage(
+                  currentProject,
+                  "Reference images were updated successfully.",
+                  "Update Successful",
+                )
+              } else {
+                // Log the SCREENSHOT_DIALOG_UPDATE_ACTION_FAILURE event for analytics
+                // on failure to copy reference images
+                logScreenshotTestEvent(
+                  ScreenshotTestComposePreviewEvent.Type.SCREENSHOT_DIALOG_UPDATE_ACTION_FAILURE,
+                  currentProject,
+                )
+                val failedNames =
+                  failures.joinToString(separator = "\n") {
+                    "- ${it.previewData.methodName}.${it.previewData.previewName}"
+                  }
+                logger.error("Failed to copy the following previews: $failedNames")
+                Messages.showErrorDialog(
+                  currentProject,
+                  "Failed to copy the following previews:\n\n$failedNames",
+                  "Copy Failed",
+                )
+                restoreButtons()
+              }
+            },
+            modalityState,
           )
-        } else {
-          // Log the SCREENSHOT_DIALOG_UPDATE_ACTION_FAILURE event for analytics
-          // on failure to copy reference images
-          logScreenshotTestEvent(
-            ScreenshotTestComposePreviewEvent.Type.SCREENSHOT_DIALOG_UPDATE_ACTION_FAILURE,
-            project,
-          )
-          val failedNames =
-            failures.joinToString(separator = "\n") {
-              "- ${it.previewData.methodName}.${it.previewData.previewName}"
-            }
-          logger.error("Failed to copy the following previews: $failedNames")
-          Messages.showErrorDialog(
-            project,
-            "Failed to copy the following previews:\n\n$failedNames",
-            "Copy Failed",
-          )
-          okButton?.text = originalText
-          okButton?.icon = null
-          okButton?.isEnabled = true
-          cancelButton?.isEnabled = true
+      } catch (t: Throwable) {
+        if (t is CancellationException || t is ControlFlowException) {
+          scheduleRestoreButtons()
+          throw t
         }
+        logger.error("Unexpected error while updating screenshot reference images", t)
+        ApplicationManager.getApplication()
+          .invokeLater(
+            {
+              if (isDisposed) return@invokeLater
+              if (currentProject.isDisposed) {
+                close(CANCEL_EXIT_CODE)
+                return@invokeLater
+              }
+              logScreenshotTestEvent(
+                ScreenshotTestComposePreviewEvent.Type.SCREENSHOT_DIALOG_UPDATE_ACTION_FAILURE,
+                currentProject,
+              )
+              Messages.showErrorDialog(
+                currentProject,
+                "An unexpected error occurred while updating reference images.",
+                "Copy Failed",
+              )
+              restoreButtons()
+            },
+            modalityState,
+          )
       }
     }
   }

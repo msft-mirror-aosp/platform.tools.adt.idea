@@ -37,8 +37,6 @@ import com.android.tools.idea.run.profiler.CpuProfilerConfigsState
 import com.android.tools.nativeSymbolizer.SymbolFilesLocator
 import com.android.tools.profilers.tasks.ProfilerTaskType
 import com.google.common.truth.Truth.assertThat
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.google.common.util.concurrent.SettableFuture
 import com.intellij.execution.RunManager
@@ -53,7 +51,9 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.module.EmptyModuleManager
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.progress.EmptyProgressIndicator
 import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.psi.PsiManager
@@ -77,7 +77,10 @@ import org.junit.rules.TemporaryFolder
 import org.mockito.Mockito
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doCallRealMethod
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -120,7 +123,6 @@ class IntellijProfilerServicesTest {
   @After
   fun after() {
     StudioFlags.PROFILER_TRACEBOX.clearOverride()
-    StudioFlags.PROFILER_TASK_BASED_UX.clearOverride()
     StudioFlags.PROFILER_LEAKCANARY.clearOverride()
     StudioFlags.PROFILER_SYSTEM_TRACE_IN_EDITOR.clearOverride()
     StudioFlags.PROFILER_METHOD_TRACE_IN_EDITOR.clearOverride()
@@ -196,8 +198,7 @@ class IntellijProfilerServicesTest {
   }
 
   @Test
-  fun testGetNativeMemorySamplingRateForCurrentConfigForTaskBased() {
-    StudioFlags.PROFILER_TASK_BASED_UX.override(true)
+  fun testGetNativeMemorySamplingRateForCurrentConfig() {
     project = Mockito.spy(MockProjectEx(disposableRule.disposable))
     mockProjectAttributes(project)
     val intellijProfilerServicesNow = IntellijProfilerServices(project, Mockito.mock(SymbolFilesLocator::class.java))
@@ -245,15 +246,15 @@ class IntellijProfilerServicesTest {
   }
 
   @Test
-  fun testAddDependencyAbortsForLeakCanaryIfVersionResolutionReturnsNull() {
+  fun testAddDependencyAbortsForLeakCanaryIfGoogleMavenHasNoStableVersion() {
     val artifact = GoogleMavenArtifactId.LEAKCANARY
     val mocks = setupDependencyMocks()
     whenever(mocks.androidModuleSystem.hasResolvedDependency(any())).thenReturn(false)
     doReturn(false).whenever(mocks.services).showConfirmationDialog(any(), any(), any(), anyOrNull())
 
+    // Also what happens when offline with nothing cached, or when the build system has no token (like Bazel).
     val unresolvedId = FakeDependencyId("$artifact:+")
-    whenever(mocks.registeringModuleSystem.getRegisteredDependencyId(artifact)).thenReturn(unresolvedId)
-    whenever(mocks.registeringModuleSystem.analyzeDependencyCompatibility(any())).thenReturn(null)
+    mockLeakCanaryOnGoogleMaven(mocks, unresolvedId, null)
 
     val future = mocks.services.addDependency(artifact, DependencyType.DEBUG_IMPLEMENTATION)
     ApplicationManager.getApplication().invokeAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
@@ -269,10 +270,10 @@ class IntellijProfilerServicesTest {
     doReturn(true).whenever(mocks.services).showConfirmationDialog(any(), any(), any(), anyOrNull())
     whenever(mocks.syncManager.requestSyncProject(any())).thenReturn(mock())
 
-    // Mock background resolution to a pinned stable version.
+    // Google Maven has a stable version.
     val unresolvedId = FakeDependencyId("$artifact:+")
     val resolvedId = FakeDependencyId("$artifact:1.0.0")
-    mockLeakCanaryResolution(mocks, unresolvedId, Futures.immediateFuture(compatibilityResult(unresolvedId to resolvedId)))
+    mockLeakCanaryOnGoogleMaven(mocks, unresolvedId, resolvedId)
 
     mocks.services.addDependency(artifact, DependencyType.IMPLEMENTATION)
     ApplicationManager.getApplication().invokeAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
@@ -291,7 +292,7 @@ class IntellijProfilerServicesTest {
 
     val unresolvedId = FakeDependencyId("$artifact:+")
     val resolvedId = FakeDependencyId("$artifact:+")
-    mockLeakCanaryResolution(mocks, unresolvedId, Futures.immediateFuture(compatibilityResult(unresolvedId to resolvedId)))
+    mockLeakCanaryOnGoogleMaven(mocks, unresolvedId, resolvedId)
 
     val future = mocks.services.addDependency(artifact, DependencyType.DEBUG_IMPLEMENTATION)
     ApplicationManager.getApplication().invokeAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
@@ -308,24 +309,7 @@ class IntellijProfilerServicesTest {
 
     val unresolvedId = FakeDependencyId("$artifact:+")
     val resolvedId = FakeDependencyId("$artifact:1.1.0-alpha01")
-    mockLeakCanaryResolution(mocks, unresolvedId, Futures.immediateFuture(compatibilityResult(unresolvedId to resolvedId)))
-
-    val future = mocks.services.addDependency(artifact, DependencyType.DEBUG_IMPLEMENTATION)
-    ApplicationManager.getApplication().invokeAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
-
-    assertLeakCanaryInjectionAborted(mocks, future)
-  }
-
-  @Test
-  fun testAddDependencyAbortsForLeakCanaryIfArtifactNotResolved() {
-    val artifact = GoogleMavenArtifactId.LEAKCANARY
-    val mocks = setupDependencyMocks()
-    whenever(mocks.androidModuleSystem.hasResolvedDependency(any())).thenReturn(false)
-    doReturn(true).whenever(mocks.services).showConfirmationDialog(any(), any(), any(), anyOrNull())
-
-    // The result has no version for the dependency (e.g. not found).
-    val unresolvedId = FakeDependencyId("$artifact:+")
-    mockLeakCanaryResolution(mocks, unresolvedId, Futures.immediateFuture(compatibilityResult()))
+    mockLeakCanaryOnGoogleMaven(mocks, unresolvedId, resolvedId)
 
     val future = mocks.services.addDependency(artifact, DependencyType.DEBUG_IMPLEMENTATION)
     ApplicationManager.getApplication().invokeAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
@@ -341,7 +325,8 @@ class IntellijProfilerServicesTest {
     doReturn(true).whenever(mocks.services).showConfirmationDialog(any(), any(), any(), anyOrNull())
 
     val unresolvedId = FakeDependencyId("$artifact:+")
-    mockLeakCanaryResolution(mocks, unresolvedId, Futures.immediateFailedFuture(RuntimeException("Network failure")))
+    whenever(mocks.registeringModuleSystem.getRegisteredDependencyId(artifact)).thenReturn(unresolvedId)
+    doThrow(RuntimeException("Network failure")).whenever(mocks.services).findNewestStableDependencyId(any(), eq(artifact))
 
     val future = mocks.services.addDependency(artifact, DependencyType.DEBUG_IMPLEMENTATION)
     ApplicationManager.getApplication().invokeAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
@@ -366,52 +351,56 @@ class IntellijProfilerServicesTest {
 
     verify(mocks.services).showConfirmationDialog(any(), eq(artifact), eq(DependencyType.IMPLEMENTATION), eq("$artifact:+"))
     verify(mocks.registeringModuleSystem, never()).registerDependency(any<RegisteredDependencyId>(), any())
+    verify(mocks.services, never()).findNewestStableDependencyId(any(), any())
   }
 
   @Test
-  fun testAddDependencyDoesNotCancelOrCacheFailedCompatibilityAnalysis() {
-    // On failure we stop waiting, never cancel the lookup, and cache nothing.
+  fun testAddDependencyDoesNotCacheFailedLeakCanaryLookup() {
+    // A failed lookup is not remembered, so the next try asks Google Maven again.
     val artifact = GoogleMavenArtifactId.LEAKCANARY
     val mocks = setupDependencyMocks()
     whenever(mocks.androidModuleSystem.hasResolvedDependency(any())).thenReturn(false)
+    doReturn(false).whenever(mocks.services).showConfirmationDialog(any(), any(), any(), anyOrNull())
 
     val unresolvedId = FakeDependencyId("$artifact:+")
-    val lookup = SettableFuture.create<RegisteredDependencyCompatibilityResult<RegisteredDependencyId>>()
-    lookup.setException(RuntimeException("Network failure"))
-    mockLeakCanaryResolution(mocks, unresolvedId, lookup)
+    whenever(mocks.registeringModuleSystem.getRegisteredDependencyId(artifact)).thenReturn(unresolvedId)
+    doThrow(RuntimeException("Network failure"))
+      .doReturn(FakeDependencyId("$artifact:1.0.0"))
+      .whenever(mocks.services)
+      .findNewestStableDependencyId(any(), eq(artifact))
 
     val future = mocks.services.addDependency(artifact, DependencyType.DEBUG_IMPLEMENTATION)
     ApplicationManager.getApplication().invokeAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
 
     assertLeakCanaryInjectionAborted(mocks, future)
-    assertThat(lookup.isCancelled).isFalse()
     assertThat(mocks.services.dependencyVersionResolver.getCached(leakCanaryKey())).isNull()
-  }
 
-  @Test
-  fun testTimeoutAbortsWithoutCancelingAndRetryUsesLateResult() {
-    val artifact = GoogleMavenArtifactId.LEAKCANARY
-    val mocks = setupDependencyMocks(DependencyVersionResolver(System::nanoTime, 50))
-    whenever(mocks.androidModuleSystem.hasResolvedDependency(any())).thenReturn(false)
-    doReturn(false).whenever(mocks.services).showConfirmationDialog(any(), any(), any(), anyOrNull())
-
-    val unresolvedId = FakeDependencyId("$artifact:+")
-    val lookup = SettableFuture.create<RegisteredDependencyCompatibilityResult<RegisteredDependencyId>>()
-    mockLeakCanaryResolution(mocks, unresolvedId, lookup)
-
-    // The lookup doesn't finish in time: the injection is aborted, but the lookup keeps running.
-    val first = mocks.services.addDependency(artifact, DependencyType.DEBUG_IMPLEMENTATION)
-    ApplicationManager.getApplication().invokeAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
-    assertLeakCanaryInjectionAborted(mocks, first)
-    assertThat(lookup.isCancelled).isFalse()
-
-    // It finishes later with nobody waiting. The retry uses its result, no new lookup.
-    lookup.set(compatibilityResult(unresolvedId to FakeDependencyId("$artifact:1.0.0")))
     mocks.services.addDependency(artifact, DependencyType.DEBUG_IMPLEMENTATION)
     ApplicationManager.getApplication().invokeAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
 
-    verify(mocks.registeringModuleSystem, times(1)).analyzeDependencyCompatibility(any())
     verify(mocks.services).showConfirmationDialog(any(), eq(artifact), eq(DependencyType.DEBUG_IMPLEMENTATION), eq("$artifact:1.0.0"))
+  }
+
+  @Test
+  fun testAddDependencyShowsLeakCanaryDialogOnFirstTryEvenIfRepositorySearchHangs() {
+    // b/593281775: LeakCanary asks only Google Maven, so a slow search of all repositories can't make the first try fail.
+    val artifact = GoogleMavenArtifactId.LEAKCANARY
+    val mocks = setupDependencyMocks()
+    whenever(mocks.androidModuleSystem.hasResolvedDependency(any())).thenReturn(false)
+    doReturn(false).whenever(mocks.services).showConfirmationDialog(any(), any(), any(), anyOrNull())
+    whenever(mocks.registeringModuleSystem.analyzeDependencyCompatibility(any()))
+      .thenReturn(SettableFuture.create<RegisteredDependencyCompatibilityResult<RegisteredDependencyId>>())
+
+    val unresolvedId = FakeDependencyId("$artifact:+")
+    mockLeakCanaryOnGoogleMaven(mocks, unresolvedId, FakeDependencyId("$artifact:1.1.0"))
+    // Use the real background thread here. There is only one try, so nothing can race.
+    doCallRealMethod().whenever(mocks.services).googleMavenLookupExecutor
+
+    mocks.services.addDependency(artifact, DependencyType.DEBUG_IMPLEMENTATION)
+    ApplicationManager.getApplication().invokeAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
+
+    verify(mocks.services).showConfirmationDialog(any(), eq(artifact), eq(DependencyType.DEBUG_IMPLEMENTATION), eq("$artifact:1.1.0"))
+    verify(mocks.registeringModuleSystem, never()).analyzeDependencyCompatibility(any())
   }
 
   @Test
@@ -422,8 +411,7 @@ class IntellijProfilerServicesTest {
     doReturn(false).whenever(mocks.services).showConfirmationDialog(any(), any(), any(), anyOrNull())
 
     val unresolvedId = FakeDependencyId("$artifact:+")
-    val resolvedId = FakeDependencyId("$artifact:1.0.0")
-    mockLeakCanaryResolution(mocks, unresolvedId, Futures.immediateFuture(compatibilityResult(unresolvedId to resolvedId)))
+    mockLeakCanaryOnGoogleMaven(mocks, unresolvedId, FakeDependencyId("$artifact:1.0.0"))
 
     repeat(2) {
       mocks.services.addDependency(artifact, DependencyType.DEBUG_IMPLEMENTATION)
@@ -431,7 +419,7 @@ class IntellijProfilerServicesTest {
     }
 
     // The second try uses the cached version, no new lookup.
-    verify(mocks.registeringModuleSystem, times(1)).analyzeDependencyCompatibility(any())
+    verify(mocks.services, times(1)).findNewestStableDependencyId(any(), eq(artifact))
     verify(mocks.services, times(2))
       .showConfirmationDialog(any(), eq(artifact), eq(DependencyType.DEBUG_IMPLEMENTATION), eq("$artifact:1.0.0"))
   }
@@ -445,8 +433,7 @@ class IntellijProfilerServicesTest {
     doReturn(false).whenever(mocks.services).showConfirmationDialog(any(), any(), any(), anyOrNull())
 
     val unresolvedId = FakeDependencyId("$artifact:+")
-    val resolvedId = FakeDependencyId("$artifact:1.0.0")
-    mockLeakCanaryResolution(mocks, unresolvedId, Futures.immediateFuture(compatibilityResult(unresolvedId to resolvedId)))
+    mockLeakCanaryOnGoogleMaven(mocks, unresolvedId, FakeDependencyId("$artifact:1.0.0"))
 
     mocks.services.addDependency(artifact, DependencyType.DEBUG_IMPLEMENTATION)
     ApplicationManager.getApplication().invokeAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
@@ -455,7 +442,7 @@ class IntellijProfilerServicesTest {
     mocks.services.addDependency(artifact, DependencyType.DEBUG_IMPLEMENTATION)
     ApplicationManager.getApplication().invokeAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
 
-    verify(mocks.registeringModuleSystem, times(2)).analyzeDependencyCompatibility(any())
+    verify(mocks.services, times(2)).findNewestStableDependencyId(any(), eq(artifact))
   }
 
   @Test
@@ -538,6 +525,8 @@ class IntellijProfilerServicesTest {
     Disposer.register(disposableRule.disposable, actualInstance)
     val servicesSpy = spy(actualInstance)
     doReturn(featureTracker).whenever(servicesSpy).featureTracker
+    // Run the Google Maven lookup right away, so each try is fully done before the next one starts.
+    doReturn(MoreExecutors.directExecutor()).whenever(servicesSpy).googleMavenLookupExecutor
     spiesToDispose.add(actualInstance)
 
     return DependencyMocks(servicesSpy, androidModuleSystem, registeringModuleSystem, syncManager, runManager, configurationModule)
@@ -551,18 +540,10 @@ class IntellijProfilerServicesTest {
   /** The lookup key for LeakCanary in the "app" module used by [setupDependencyMocks]. */
   private fun leakCanaryKey() = DependencyVersionResolver.Key("app", GoogleMavenArtifactId.LEAKCANARY)
 
-  private fun compatibilityResult(
-    vararg compatible: Pair<RegisteredDependencyId, RegisteredDependencyId>
-  ): RegisteredDependencyCompatibilityResult<RegisteredDependencyId> =
-    RegisteredDependencyCompatibilityResult(compatible = mapOf(*compatible), incompatible = listOf(), warning = "")
-
-  private fun mockLeakCanaryResolution(
-    mocks: DependencyMocks,
-    unresolvedId: RegisteredDependencyId,
-    result: ListenableFuture<RegisteredDependencyCompatibilityResult<RegisteredDependencyId>>,
-  ) {
+  /** Makes the Google Maven lookup for LeakCanary return [pinnedId]. Null means no stable version, or no build system token. */
+  private fun mockLeakCanaryOnGoogleMaven(mocks: DependencyMocks, unresolvedId: RegisteredDependencyId, pinnedId: RegisteredDependencyId?) {
     whenever(mocks.registeringModuleSystem.getRegisteredDependencyId(GoogleMavenArtifactId.LEAKCANARY)).thenReturn(unresolvedId)
-    whenever(mocks.registeringModuleSystem.analyzeDependencyCompatibility(listOf(unresolvedId))).thenReturn(result)
+    doReturn(pinnedId).whenever(mocks.services).findNewestStableDependencyId(any(), eq(GoogleMavenArtifactId.LEAKCANARY))
   }
 
   private fun assertLeakCanaryInjectionAborted(mocks: DependencyMocks, future: CompletableFuture<Boolean>) {
@@ -589,15 +570,16 @@ class IntellijProfilerServicesTest {
   }
 
   @Test
-  fun saveFileShowsSuccessNotification() {
+  fun writeFileShowsSuccessNotification() {
     val androidNotification = project.getService(AndroidNotification::class.java)
     val tempFile = File.createTempFile("test_recording", ".trace")
     tempFile.deleteOnExit()
 
-    intellijProfilerServices.saveFile(
+    intellijProfilerServices.writeFile(
       tempFile,
       { fos -> fos.write("test_data".toByteArray()) },
       null,
+      EmptyProgressIndicator(),
     )
 
     assertTrue(tempFile.exists())
@@ -624,17 +606,18 @@ class IntellijProfilerServicesTest {
   }
 
   @Test
-  fun saveFileShowsErrorNotificationOnFailure() {
+  fun writeFileShowsErrorNotificationOnFailure() {
     val androidNotification = project.getService(AndroidNotification::class.java)
     val parentAsFile = File.createTempFile("fake_dir", ".tmp")
     parentAsFile.deleteOnExit()
     val uncreatableDir = File(parentAsFile, "uncreatable_dir")
     val nonExistentDirFile = File(uncreatableDir, "test.trace")
 
-    intellijProfilerServices.saveFile(
+    intellijProfilerServices.writeFile(
       nonExistentDirFile,
       { fos -> fos.write("data".toByteArray()) },
       null,
+      EmptyProgressIndicator(),
     )
 
     verify(androidNotification)
@@ -659,12 +642,12 @@ class IntellijProfilerServicesTest {
   }
 
   @Test
-  fun saveFileShowsErrorNotificationOnWriteFailure() {
+  fun writeFileShowsErrorNotificationOnWriteFailure() {
     val androidNotification = project.getService(AndroidNotification::class.java)
     val tempFile = File.createTempFile("test_recording", ".trace")
     tempFile.deleteOnExit()
 
-    intellijProfilerServices.saveFile(tempFile, { throw IOException("disk full") }, null)
+    intellijProfilerServices.writeFile(tempFile, { throw IOException("disk full") }, null, EmptyProgressIndicator())
 
     // Opening the stream truncates the file, so a failed write must not leave an empty one behind.
     assertFalse(tempFile.exists())
@@ -678,17 +661,112 @@ class IntellijProfilerServicesTest {
   }
 
   @Test
-  fun saveFileRethrowsCancellationWithoutNotification() {
+  fun writeFileRethrowsCancellationWithoutNotification() {
     val androidNotification = project.getService(AndroidNotification::class.java)
     val tempFile = File.createTempFile("test_recording", ".trace")
     tempFile.deleteOnExit()
 
     assertFailsWith<ProcessCanceledException> {
-      intellijProfilerServices.saveFile(tempFile, { throw ProcessCanceledException() }, null)
+      intellijProfilerServices.writeFile(tempFile, { throw ProcessCanceledException() }, null, EmptyProgressIndicator())
     }
 
-    // A cancelled export is not a failure, so no balloon should be shown.
+    // A cancelled export is not a failure, so no balloon should be shown. The partly written file is removed.
+    assertFalse(tempFile.exists())
     verifyNoInteractions(androidNotification)
+  }
+
+  @Test
+  fun writeFileDeletesFileWhenUserCancels() {
+    val androidNotification = project.getService(AndroidNotification::class.java)
+    val tempFile = File.createTempFile("test_recording", ".trace")
+    tempFile.deleteOnExit()
+    val indicator = EmptyProgressIndicator()
+
+    // The user clicks Cancel while the writer runs. The writer can't stop, so it still finishes.
+    assertFailsWith<ProcessCanceledException> {
+      intellijProfilerServices.writeFile(
+        tempFile,
+        { fos ->
+          indicator.cancel()
+          fos.write("test_data".toByteArray())
+        },
+        null,
+        indicator,
+      )
+    }
+
+    // The finished file is thrown away and no "Export Successful" balloon is shown.
+    assertFalse(tempFile.exists())
+    verifyNoInteractions(androidNotification)
+  }
+
+  @Test
+  fun writeFileDoesNothingWhenCancelledBeforeStart() {
+    val androidNotification = project.getService(AndroidNotification::class.java)
+    val existingFile = File.createTempFile("test_recording", ".trace")
+    existingFile.deleteOnExit()
+    existingFile.writeText("old_data")
+    val indicator = EmptyProgressIndicator()
+    indicator.cancel()
+    var writeCalled = false
+
+    assertFailsWith<ProcessCanceledException> {
+      intellijProfilerServices.writeFile(existingFile, { writeCalled = true }, null, indicator)
+    }
+
+    // The existing file the user chose to replace must be left as it was.
+    assertFalse(writeCalled)
+    assertEquals("old_data", existingFile.readText())
+    verifyNoInteractions(androidNotification)
+  }
+
+  @Test
+  fun saveFileWritesInCancellableBackgroundTask() {
+    val tempFile = File.createTempFile("test_recording", ".trace")
+    tempFile.deleteOnExit()
+    val services = spy(intellijProfilerServices)
+    var task: Task.Backgroundable? = null
+    doAnswer { invocation ->
+        task = invocation.getArgument(0)
+        null
+      }
+      .whenever(services)
+      .runExportTask(any())
+    var writeCalled = false
+
+    ApplicationManager.getApplication().invokeAndWait {
+      services.saveFile(
+        tempFile,
+        { fos ->
+          writeCalled = true
+          fos.write("test_data".toByteArray())
+        },
+        null,
+      )
+    }
+
+    // saveFile must hand the write to a task and return, so a slow export does not freeze the UI.
+    val exportTask = task!!
+    assertThat(writeCalled).isFalse()
+    assertThat(exportTask.isCancellable).isTrue()
+    assertThat(exportTask.title).isEqualTo("Exporting ${tempFile.name}")
+
+    // The progress manager runs the task on a background thread.
+    ApplicationManager.getApplication().executeOnPooledThread { exportTask.run(EmptyProgressIndicator()) }.get(10, TimeUnit.SECONDS)
+
+    assertThat(writeCalled).isTrue()
+    assertEquals("test_data", tempFile.readText())
+  }
+
+  @Test
+  fun saveFileWritesFileThroughProgressManager() {
+    val tempFile = File.createTempFile("test_recording", ".trace")
+    tempFile.deleteOnExit()
+
+    // In unit test mode the progress manager runs the task right away, on the calling thread.
+    intellijProfilerServices.saveFile(tempFile, { fos -> fos.write("test_data".toByteArray()) }, null)
+
+    assertEquals("test_data", tempFile.readText())
   }
 
   @Test

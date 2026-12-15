@@ -21,30 +21,18 @@ import com.android.tools.idea.gradle.dsl.api.PluginModel
 import com.android.tools.idea.gradle.dsl.api.dependencies.ArtifactDependencyModel
 import com.android.tools.idea.gradle.dsl.api.dependencies.CommonConfigurationNames
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel
+import com.android.tools.idea.gradle.dsl.model.ext.GradlePropertyModelImpl
 import com.android.tools.idea.gradle.dsl.parser.dependencies.FakeArtifactElement
 import com.android.tools.idea.gradle.util.AGP_MINIMUM_BUILT_IN_KOTLIN_VERSION
 import com.android.tools.idea.gradle.util.CompatibleGradleVersion
+import com.android.tools.idea.gradle.util.CompatibleGradleVersion.Companion.VERSION_7_2
+import com.android.tools.idea.gradle.util.CompatibleGradleVersion.Companion.VERSION_7_3_3
+import com.android.tools.idea.gradle.util.CompatibleGradleVersion.Companion.VERSION_7_4
+import com.android.tools.idea.gradle.util.CompatibleGradleVersion.Companion.VERSION_8_0
+import com.android.tools.idea.gradle.util.CompatibleGradleVersion.Companion.VERSION_8_4
+import com.android.tools.idea.gradle.util.CompatibleGradleVersion.Companion.VERSION_9_1_0
+import com.android.tools.idea.gradle.util.CompatibleGradleVersion.Companion.VERSION_FOR_DEV
 import com.android.tools.idea.gradle.util.CompatibleGradleVersion.Companion.getCompatibleGradleVersion
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_7_0_2
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_7_2
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_7_3_3
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_7_4
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_7_5
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_8_0
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_8_10_2
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_8_11_1
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_8_13
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_8_2
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_8_4
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_8_6
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_8_7
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_8_9
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_9_1_0
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_9_3_1
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_9_4_1
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_9_5_0
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_9_6_0
-import com.android.tools.idea.gradle.util.CompatibleGradleVersion.VERSION_FOR_DEV
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiElement
@@ -68,7 +56,22 @@ class GradlePluginsRefactoringProcessor : AgpUpgradeComponentRefactoringProcesso
   override val necessityInfo = AlwaysNeeded
 
   override fun findComponentUsages(): Array<out UsageInfo> {
-    val usages = mutableListOf<UsageInfo>()
+    val usagesByTarget = LinkedHashMap<PsiElement, Pair<Version, UsageInfo>>()
+    fun recordUsage(psiElement: PsiElement, minVersion: Version, createUsage: () -> UsageInfo) {
+      val existing = usagesByTarget[psiElement]
+      if (existing == null || minVersion > existing.first) {
+        usagesByTarget[psiElement] = minVersion to createUsage()
+      }
+    }
+
+    fun targetPsiElement(resultModel: GradlePropertyModel): PsiElement? =
+      when (val element = (resultModel as? GradlePropertyModelImpl)?.element ?: resultModel.rawElement) {
+        null -> null
+        // TODO(xof): most likely we need a range in PsiElement, if the dependency is expressed in compactNotation
+        is FakeArtifactElement -> element.realExpression.psiElement
+        else -> element.psiElement
+      }
+
     fun addUsagesFor(plugin: PluginModel) {
       if (plugin.version().valueType == GradlePropertyModel.ValueType.STRING) {
         val version = Version.parse(plugin.version().toString()).takeIf { it > Version.prefixInfimum("0") } ?: return
@@ -76,10 +79,11 @@ class GradlePluginsRefactoringProcessor : AgpUpgradeComponentRefactoringProcesso
           val minVersion = info(compatibleGradleVersion)
           if (minVersion <= version) return
           val resultModel = plugin.version().resultModel
-          val element = resultModel.rawElement
-          val psiElement = element?.psiElement ?: return
-          val wrappedPsiElement = WrappedPsiElement(psiElement, this, WELL_KNOWN_GRADLE_PLUGIN_USAGE_TYPE)
-          usages.add(WellKnownGradlePluginDslUsageInfo(wrappedPsiElement, plugin, resultModel, minVersion.toString()))
+          val psiElement = targetPsiElement(resultModel) ?: return
+          recordUsage(psiElement, minVersion) {
+            val wrappedPsiElement = WrappedPsiElement(psiElement, this, WELL_KNOWN_GRADLE_PLUGIN_USAGE_TYPE)
+            WellKnownGradlePluginDslUsageInfo(wrappedPsiElement, plugin, resultModel, minVersion.toString())
+          }
         }
       }
     }
@@ -95,16 +99,10 @@ class GradlePluginsRefactoringProcessor : AgpUpgradeComponentRefactoringProcesso
             val minVersion = info(compatibleGradleVersion)
             if (minVersion <= currentVersion) return@dep
             val resultModel = dep.version().resultModel
-            val psiElement =
-              when (val element = resultModel.rawElement) {
-                null -> return@dep
-                // TODO(xof): most likely we need a range in PsiElement, if the dependency is expressed in compactNotation
-                is FakeArtifactElement -> element.realExpression.psiElement
-                else -> element.psiElement
-              }
-            psiElement?.let {
+            val psiElement = targetPsiElement(resultModel) ?: return@dep
+            recordUsage(psiElement, minVersion) {
               val wrappedPsiElement = WrappedPsiElement(psiElement, this, WELL_KNOWN_GRADLE_PLUGIN_USAGE_TYPE)
-              usages.add(WellKnownGradlePluginDependencyUsageInfo(wrappedPsiElement, dep, resultModel, minVersion.toString()))
+              WellKnownGradlePluginDependencyUsageInfo(wrappedPsiElement, dep, resultModel, minVersion.toString())
             }
           }
         }
@@ -112,7 +110,7 @@ class GradlePluginsRefactoringProcessor : AgpUpgradeComponentRefactoringProcesso
       model.plugins().forEach(::addUsagesFor)
     }
     projectBuildModel.projectSettingsModel?.pluginManagement()?.plugins()?.plugins()?.forEach(::addUsagesFor)
-    return usages.toTypedArray()
+    return usagesByTarget.values.map { it.second }.toTypedArray()
   }
 
   override fun completeComponentInfo(builder: UpgradeAssistantComponentInfo.Builder): UpgradeAssistantComponentInfo.Builder =
@@ -146,319 +144,85 @@ class GradlePluginsRefactoringProcessor : AgpUpgradeComponentRefactoringProcesso
       UsageType(AgpUpgradeBundle.messagePointer("gradlePluginsRefactoringProcessor.wellKnownGradlePluginUsageType"))
 
     fun `kotlin-gradle-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
-        VERSION_7_0_2 -> Version.parse("1.3.40")
-        VERSION_7_2 -> Version.parse("1.3.40")
-        VERSION_7_3_3 -> Version.parse("1.3.40")
-        VERSION_7_4 -> Version.parse("1.6.21")
-        VERSION_7_5 -> Version.parse("1.6.21")
-        VERSION_8_0 -> Version.parse("1.6.21")
-        VERSION_8_2 -> Version.parse("1.6.21")
-        VERSION_8_4 -> Version.parse("1.6.21")
-        VERSION_8_6 -> Version.parse("1.6.21")
-        VERSION_8_7 -> Version.parse("1.6.21")
-        VERSION_8_9 -> Version.parse("1.6.21")
-        VERSION_8_10_2 -> Version.parse("1.6.21")
-        VERSION_8_11_1 -> Version.parse("1.6.21")
-        VERSION_8_13 -> Version.parse("1.6.21")
-        VERSION_9_1_0 -> Version.parse("2.2.10")
-        VERSION_9_3_1 -> Version.parse("2.2.10")
-        VERSION_9_4_1 -> Version.parse("2.2.10")
-        VERSION_9_5_0 -> Version.parse("2.2.10")
-        VERSION_9_6_0 -> Version.parse("2.2.10")
-        VERSION_FOR_DEV -> Version.parse(AGP_MINIMUM_BUILT_IN_KOTLIN_VERSION)
+      when {
+        compatibleGradleVersion < VERSION_7_4 -> Version.parse("1.3.40")
+        compatibleGradleVersion < VERSION_9_1_0 -> Version.parse("1.6.21")
+        // If AGP_MINIMUM_BUILT_IN_KOTLIN_VERSION is raised above 2.2.10, add an explicit
+        // VERSION_* threshold here so that pinning the current dev AGP on the next minor bump
+        // does not fall back to 2.2.10.
+        compatibleGradleVersion < VERSION_FOR_DEV -> Version.parse("2.2.10")
+        else -> Version.parse(AGP_MINIMUM_BUILT_IN_KOTLIN_VERSION)
       }
 
     fun `androidx-navigation-safeargs-gradle-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
-        VERSION_7_0_2 -> Version.parse("2.0.0")
+      when {
+        compatibleGradleVersion < VERSION_7_2 -> Version.parse("2.0.0")
         // AGP 7.1 removed an incubating API used by safeargs.
-        VERSION_7_2,
-        VERSION_7_3_3,
-        VERSION_7_4,
-        VERSION_7_5,
-        VERSION_8_0,
-        VERSION_8_2,
-        VERSION_8_4,
-        VERSION_8_6,
-        VERSION_8_7,
-        VERSION_8_9,
-        VERSION_8_10_2,
-        VERSION_8_11_1,
-        VERSION_8_13 -> Version.parse("2.4.1")
+        compatibleGradleVersion < VERSION_9_1_0 -> Version.parse("2.4.1")
         // AGP 9.0's built-in-Kotlin was not supported by safeargs' Kotlin detection
-        VERSION_9_1_0,
-        VERSION_9_3_1,
-        VERSION_9_4_1,
-        VERSION_9_5_0,
-        VERSION_9_6_0,
-        VERSION_FOR_DEV -> Version.parse("2.9.6")
+        else -> Version.parse("2.9.6")
       }
 
     // compatibility information from b/174686925 and https://github.com/mannodermaus/android-junit5/releases
+    @Suppress("UNUSED_PARAMETER")
     fun `de-mannodermaus-android-junit5-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
-        VERSION_7_0_2,
-        VERSION_7_2,
-        VERSION_7_3_3,
-        VERSION_7_4,
-        VERSION_7_5,
-        VERSION_8_0,
-        VERSION_8_2,
-        VERSION_8_4,
-        VERSION_8_6,
-        VERSION_8_7,
-        VERSION_8_9,
-        VERSION_8_10_2,
-        VERSION_8_11_1,
-        VERSION_8_13,
-        VERSION_9_1_0,
-        VERSION_9_3_1,
-        VERSION_9_4_1,
-        VERSION_9_5_0,
-        VERSION_9_6_0,
-        VERSION_FOR_DEV -> Version.parse("1.6.1.0")
-      }
+      Version.parse("1.6.1.0")
 
+    @Suppress("UNUSED_PARAMETER")
     fun `com-google-firebase-crashlytics-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
-        VERSION_7_0_2,
-        VERSION_7_2,
-        VERSION_7_3_3,
-        VERSION_7_4,
-        VERSION_7_5,
-        VERSION_8_0,
-        VERSION_8_2,
-        VERSION_8_4,
-        VERSION_8_6,
-        VERSION_8_7,
-        VERSION_8_9,
-        VERSION_8_10_2,
-        VERSION_8_11_1,
-        VERSION_8_13,
-        VERSION_9_1_0,
-        VERSION_9_3_1,
-        VERSION_9_4_1,
-        VERSION_9_5_0,
-        VERSION_9_6_0,
-        VERSION_FOR_DEV -> Version.parse("2.5.2")
-      }
+      Version.parse("2.5.2")
 
+    @Suppress("UNUSED_PARAMETER")
     fun `com-google-firebase-appdistribution-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
-        VERSION_7_0_2,
-        VERSION_7_2,
-        VERSION_7_3_3,
-        VERSION_7_4,
-        VERSION_7_5,
-        VERSION_8_0,
-        VERSION_8_2,
-        VERSION_8_4,
-        VERSION_8_6,
-        VERSION_8_7,
-        VERSION_8_9,
-        VERSION_8_10_2,
-        VERSION_8_11_1,
-        VERSION_8_13,
-        VERSION_9_1_0,
-        VERSION_9_3_1,
-        VERSION_9_4_1,
-        VERSION_9_5_0,
-        VERSION_9_6_0,
-        VERSION_FOR_DEV -> Version.parse("2.1.1")
-      }
+      Version.parse("2.1.1")
 
     fun `com-google-firebase-perf-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
-        VERSION_7_0_2 -> Version.parse("1.2.1")
-        VERSION_7_2,
-        VERSION_7_3_3,
-        VERSION_7_4,
-        VERSION_7_5,
-        VERSION_8_0,
-        VERSION_8_2,
-        VERSION_8_4,
-        VERSION_8_6,
-        VERSION_8_7,
-        VERSION_8_9,
-        VERSION_8_10_2,
-        VERSION_8_11_1,
-        VERSION_8_13 -> Version.parse("1.4.1")
-        VERSION_9_1_0,
-        VERSION_9_3_1,
-        VERSION_9_4_1,
-        VERSION_9_5_0,
-        VERSION_9_6_0,
-        VERSION_FOR_DEV -> Version.parse("2.0.0")
+      when {
+        compatibleGradleVersion < VERSION_7_2 -> Version.parse("1.2.1")
+        compatibleGradleVersion < VERSION_9_1_0 -> Version.parse("1.4.1")
+        else -> Version.parse("2.0.0")
       }
 
+    @Suppress("UNUSED_PARAMETER")
     fun `com-google-android-gms-oss-licenses-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
-        VERSION_7_0_2,
-        VERSION_7_2,
-        VERSION_7_3_3,
-        VERSION_7_4,
-        VERSION_7_5,
-        VERSION_8_0,
-        VERSION_8_2,
-        VERSION_8_4,
-        VERSION_8_6,
-        VERSION_8_7,
-        VERSION_8_9,
-        VERSION_8_10_2,
-        VERSION_8_11_1,
-        VERSION_8_13,
-        VERSION_9_1_0,
-        VERSION_9_3_1,
-        VERSION_9_4_1,
-        VERSION_9_5_0,
-        VERSION_9_6_0,
-        VERSION_FOR_DEV -> Version.parse("0.10.4")
-      }
+      Version.parse("0.10.4")
 
     fun `com-google-gms-google-services-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
-        VERSION_7_0_2 -> Version.parse("4.0.1")
-        VERSION_7_2,
-        VERSION_7_3_3,
-        VERSION_7_4,
-        VERSION_7_5,
-        VERSION_8_0,
-        VERSION_8_2,
-        VERSION_8_4,
-        VERSION_8_6,
-        VERSION_8_7,
-        VERSION_8_9,
-        VERSION_8_10_2,
-        VERSION_8_11_1,
-        VERSION_8_13,
-        VERSION_9_1_0,
-        VERSION_9_3_1,
-        VERSION_9_4_1,
-        VERSION_9_5_0,
-        VERSION_9_6_0,
-        VERSION_FOR_DEV -> Version.parse("4.3.10")
+      when {
+        compatibleGradleVersion < VERSION_7_2 -> Version.parse("4.0.1")
+        else -> Version.parse("4.3.10")
       }
 
     fun `com-google-dagger-hilt-android-gradle-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
-        VERSION_7_0_2,
-        VERSION_7_2 -> Version.parse("2.38")
-        VERSION_7_3_3,
-        VERSION_7_4,
-        VERSION_7_5,
-        VERSION_8_0,
-        VERSION_8_2,
-        VERSION_8_4,
-        VERSION_8_6,
-        VERSION_8_7,
-        VERSION_8_9,
-        VERSION_8_10_2,
-        VERSION_8_11_1,
-        VERSION_8_13 -> Version.parse("2.40.1")
-        VERSION_9_1_0,
-        VERSION_9_3_1,
-        VERSION_9_4_1,
-        VERSION_9_5_0,
-        VERSION_9_6_0,
-        VERSION_FOR_DEV -> Version.parse("2.57.2")
+      when {
+        compatibleGradleVersion < VERSION_7_3_3 -> Version.parse("2.38")
+        compatibleGradleVersion < VERSION_9_1_0 -> Version.parse("2.40.1")
+        else -> Version.parse("2.57.2")
       }
 
     fun `com-google-protobuf-protobuf-gradle-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
-        VERSION_7_0_2,
-        VERSION_7_2,
-        VERSION_7_3_3,
-        VERSION_7_4,
-        VERSION_7_5 -> Version.parse("0.8.16")
-        VERSION_8_0,
-        VERSION_8_2,
-        VERSION_8_4,
-        VERSION_8_6,
-        VERSION_8_7,
-        VERSION_8_9,
-        VERSION_8_10_2,
-        VERSION_8_11_1,
-        VERSION_8_13,
-        VERSION_9_1_0,
-        VERSION_9_3_1,
-        VERSION_9_4_1,
-        VERSION_9_5_0,
-        VERSION_9_6_0,
-        VERSION_FOR_DEV -> Version.parse("0.9.0")
+      when {
+        compatibleGradleVersion < VERSION_8_0 -> Version.parse("0.8.16")
+        else -> Version.parse("0.9.0")
       }
 
     fun `androidx-baselineprofile-gradle-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
-        VERSION_7_0_2,
-        VERSION_7_2,
-        VERSION_7_3_3,
-        VERSION_7_4,
-        VERSION_7_5,
-        VERSION_8_0,
-        VERSION_8_2 -> Version.parse("1.2.0")
-        VERSION_8_4,
-        VERSION_8_6,
-        VERSION_8_7,
-        VERSION_8_9,
-        VERSION_8_10_2,
-        VERSION_8_11_1,
-        VERSION_8_13,
-        VERSION_9_1_0,
-        VERSION_9_3_1,
-        VERSION_9_4_1,
-        VERSION_9_5_0,
-        VERSION_9_6_0,
-        VERSION_FOR_DEV -> Version.parse("1.2.4")
+      when {
+        compatibleGradleVersion < VERSION_8_4 -> Version.parse("1.2.0")
+        else -> Version.parse("1.2.4")
       }
 
     fun `kotlin-symbol-processing-gradle-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
+      when {
         // do not recommend a specific KSP version before 9.0
-        VERSION_7_0_2,
-        VERSION_7_2,
-        VERSION_7_3_3,
-        VERSION_7_4,
-        VERSION_7_5,
-        VERSION_8_0,
-        VERSION_8_2,
-        VERSION_8_4,
-        VERSION_8_6,
-        VERSION_8_7,
-        VERSION_8_9,
-        VERSION_8_10_2,
-        VERSION_8_11_1,
-        VERSION_8_13 -> UNDEFINED_VERSION
-        VERSION_9_1_0,
-        VERSION_9_3_1,
-        VERSION_9_4_1,
-        VERSION_9_5_0,
-        VERSION_9_6_0,
-        VERSION_FOR_DEV -> Version.parse("2.3.6")
+        compatibleGradleVersion < VERSION_9_1_0 -> UNDEFINED_VERSION
+        else -> Version.parse("2.3.6")
       }
 
     fun `androidx-room-plugin-compatibility-info`(compatibleGradleVersion: CompatibleGradleVersion): Version =
-      when (compatibleGradleVersion) {
-        VERSION_7_0_2,
-        VERSION_7_2,
-        VERSION_7_3_3,
-        VERSION_7_4,
-        VERSION_7_5,
-        VERSION_8_0,
-        VERSION_8_2,
-        VERSION_8_4,
-        VERSION_8_6,
-        VERSION_8_7,
-        VERSION_8_9,
-        VERSION_8_10_2,
-        VERSION_8_11_1,
-        VERSION_8_13 -> UNDEFINED_VERSION
-        VERSION_9_1_0,
-        VERSION_9_3_1,
-        VERSION_9_4_1,
-        VERSION_9_5_0,
-        VERSION_9_6_0,
-        VERSION_FOR_DEV -> Version.parse("2.7.2")
+      when {
+        compatibleGradleVersion < VERSION_9_1_0 -> UNDEFINED_VERSION
+        else -> Version.parse("2.7.2")
       }
 
     /**

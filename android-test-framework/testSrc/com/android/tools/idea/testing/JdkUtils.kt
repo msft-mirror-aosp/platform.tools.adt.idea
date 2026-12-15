@@ -71,4 +71,39 @@ object JdkUtils {
     }
     return sdk
   }
+
+  /** Creates a minimal fake JDK directory layout at [jdkDir] whose `release` file reports [javaVersion]. */
+  @JvmStatic
+  fun createFakeJdkWithReleaseVersion(jdkDir: File, javaVersion: String): File {
+    val binDir = File(jdkDir, "bin").apply { mkdirs() }
+    File(binDir, "javac").writeText("")
+    File(binDir, "javac.exe").writeText("")
+    File(binDir, "java").writeText("")
+    File(binDir, "java.exe").writeText("")
+    val libDir = File(jdkDir, "lib").apply { mkdirs() }
+    File(libDir, "jrt-fs.jar").writeText("")
+    File(jdkDir, "release").writeText("JAVA_VERSION=\"$javaVersion\"\n")
+    return jdkDir
+  }
+
+  /**
+   * Creates a minimal fake POSIX JDK directory layout at [jdkDir] without a `release` file, whose executable `bin/java` script writes to
+   * [markerFile] and prints [javaVersion] on stderr. Useful for verifying whether JDK probing executes `bin/java`.
+   */
+  @JvmStatic
+  @JvmOverloads
+  fun createFakeJdkWithExecutableJavaPayload(jdkDir: File, markerFile: File, javaVersion: String = "21.0.2"): File {
+    val binDir = File(jdkDir, "bin").apply { mkdirs() }
+    File(binDir, "javac").apply {
+      writeText("#!/bin/sh\nexit 0\n")
+      setExecutable(true)
+    }
+    File(binDir, "java").apply {
+      writeText("#!/bin/sh\n" + "echo executed > \"${markerFile.absolutePath}\"\n" + "echo 'openjdk version \"$javaVersion\"' >&2\n")
+      setExecutable(true)
+    }
+    val libDir = File(jdkDir, "lib").apply { mkdirs() }
+    File(libDir, "jrt-fs.jar").writeText("")
+    return jdkDir
+  }
 }

@@ -19,6 +19,7 @@ import com.android.ide.common.rendering.api.ResourceReference
 import com.android.tools.idea.res.resolveResourceNamespace
 import com.google.common.collect.ImmutableList
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.runReadAction
 import com.intellij.psi.PsiElement
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.xml.XmlAttribute
@@ -74,9 +75,13 @@ class NlTreeReader(private val file: () -> XmlFile) {
     return nlRootComponent?.findViewByTag(tag)
   }
 
-  fun findByOffset(offset: Int): ImmutableList<NlComponent> {
+  /**
+   * Finds the [NlComponent]s at [offset] in the XML file. Acquires a read action internally and is safe to call without holding a read lock
+   * (e.g., from EDT listeners).
+   */
+  fun findByOffset(offset: Int): ImmutableList<NlComponent> = runReadAction {
     val tag = PsiTreeUtil.findElementOfClassAtOffset(file(), offset, XmlTag::class.java, false)
-    return if ((tag != null)) findViewsByTag(tag) else ImmutableList.of()
+    if (tag != null) findViewsByTag(tag) else ImmutableList.of()
   }
 
   private fun findViewsByTag(tag: XmlTag): ImmutableList<NlComponent> {

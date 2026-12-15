@@ -1,3 +1,4 @@
 # Bug component: 1312333
 vanjani@google.com
 pulkitkmr@google.com
+include platform/tools/base:/owners/android_studio_OWNERS

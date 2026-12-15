@@ -15,21 +15,34 @@
  */
 package com.android.screenshottest.ui
 
+import com.android.screenshottest.util.ScreenshotReferenceDirectoryProvider
 import com.android.tools.idea.metrics.MetricsTrackerRule
 import com.android.tools.idea.testartifacts.instrumented.testsuite.model.AndroidTestCaseResult
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent
 import com.google.wireless.android.sdk.stats.ScreenshotTestComposePreviewEvent
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.extensions.ExtensionPoint
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.TestDialog
 import com.intellij.openapi.ui.TestDialogManager
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.ui.CheckedTreeNode
 import com.intellij.util.ui.UIUtil
 import java.io.File
+import java.lang.reflect.Proxy
+import java.nio.file.Path
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.Action
+import javax.swing.JButton
 import javax.swing.JList
 import javax.swing.tree.TreePath
 import org.junit.After
@@ -42,6 +55,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.mockito.Mockito.any
 import org.mockito.Mockito.contains
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
@@ -517,6 +531,246 @@ class UpdateReferenceImagesDialogTest {
     PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
     assertEquals(refreshCountAfterSelection, dialog.rightPaneRefreshCount)
+  }
+
+  @Test
+  fun testOkActionRestoresButtonsOnCancellation() = runInEdtAndWait {
+    ensureReferenceDirectoryProviderPointRegistered()
+    populateSingleCheckedPreview("source_cancel.png", "dest_cancel.png")
+
+    val okButton = getDialogButton(dialog, "getOKAction")
+    val cancelButton = getDialogButton(dialog, "getCancelAction")
+    val initialOkText = okButton.text
+
+    val cancelDisposable = Disposer.newDisposable()
+    try {
+      ScreenshotReferenceDirectoryProvider.EP_NAME.point.registerExtension(
+        object : ScreenshotReferenceDirectoryProvider {
+          override fun getAllowedReferenceDirectories(project: Project): Set<Path> {
+            throw ProcessCanceledException()
+          }
+        },
+        cancelDisposable,
+      )
+      callDoOKAction(dialog)
+      PlatformTestUtil.waitWithEventsDispatching(
+        "Buttons were not restored after cancellation",
+        { okButton.isEnabled && cancelButton.isEnabled && okButton.text == initialOkText && okButton.icon == null },
+        10,
+      )
+      assertFalse(dialog.isDisposed)
+    } finally {
+      Disposer.dispose(cancelDisposable)
+    }
+  }
+
+  @Test
+  fun testOkActionRestoresButtonsOnUnexpectedError() = runInEdtAndWait {
+    ensureReferenceDirectoryProviderPointRegistered()
+    populateSingleCheckedPreview("source_error.png", "dest_error.png")
+
+    val okButton = getDialogButton(dialog, "getOKAction")
+    val cancelButton = getDialogButton(dialog, "getCancelAction")
+    val initialOkText = okButton.text
+
+    val errorDisposable = Disposer.newDisposable()
+    TestDialogManager.setTestDialog(TestDialog.OK)
+    try {
+      ScreenshotReferenceDirectoryProvider.EP_NAME.point.registerExtension(
+        object : ScreenshotReferenceDirectoryProvider {
+          override fun getAllowedReferenceDirectories(project: Project): Set<Path> {
+            throw AssertionError("Simulated unexpected crash")
+          }
+        },
+        errorDisposable,
+      )
+      callDoOKAction(dialog)
+      PlatformTestUtil.waitWithEventsDispatching(
+        "Buttons were not restored after unexpected error",
+        { okButton.isEnabled && cancelButton.isEnabled && okButton.text == initialOkText && okButton.icon == null },
+        10,
+      )
+      assertFalse(dialog.isDisposed)
+      verify(mockLogger).error(contains("Unexpected error while updating screenshot reference images"), any(Throwable::class.java))
+      val failureEvent =
+        metricsTrackerRule.testTracker.usages.find {
+          it.studioEvent.screenshotTestComposePreviewEvent.type ==
+            ScreenshotTestComposePreviewEvent.Type.SCREENSHOT_DIALOG_UPDATE_ACTION_FAILURE
+        }
+      assertNotNull(failureEvent)
+    } finally {
+      Disposer.dispose(errorDisposable)
+      TestDialogManager.setTestDialog(TestDialog.DEFAULT)
+    }
+  }
+
+  @Test
+  fun testOkActionDisablesTreeAndRecomputesOkStateAfterInFlightCopy() = runInEdtAndWait {
+    ensureReferenceDirectoryProviderPointRegistered()
+    populateSingleCheckedPreview("source_inflight.png", "dest_inflight.png")
+
+    val okButton = getDialogButton(dialog, "getOKAction")
+    val cancelButton = getDialogButton(dialog, "getCancelAction")
+    val initialOkText = okButton.text
+
+    val providerEntered = CountDownLatch(1)
+    val releaseProvider = CountDownLatch(1)
+    val providerDisposable = Disposer.newDisposable()
+    try {
+      ScreenshotReferenceDirectoryProvider.EP_NAME.point.registerExtension(
+        object : ScreenshotReferenceDirectoryProvider {
+          override fun getAllowedReferenceDirectories(project: Project): Set<Path> {
+            providerEntered.countDown()
+            releaseProvider.await(10, TimeUnit.SECONDS)
+            throw ProcessCanceledException()
+          }
+        },
+        providerDisposable,
+      )
+
+      callDoOKAction(dialog)
+      assertTrue(providerEntered.await(10, TimeUnit.SECONDS))
+
+      assertFalse(dialog.tree.isEnabled)
+      assertFalse(dialog.isOKActionEnabled)
+      assertFalse(okButton.isEnabled)
+      assertFalse(cancelButton.isEnabled)
+      assertEquals("Updating...", okButton.text)
+
+      callUpdateOkButtonState(dialog)
+      assertFalse(dialog.isOKActionEnabled)
+      assertFalse(okButton.isEnabled)
+
+      val root = dialog.tree.model.root as CheckedTreeNode
+      val leaf = ((root.firstChild as CheckedTreeNode).firstChild as CheckedTreeNode).firstChild as CheckedTreeNode
+      leaf.isChecked = false
+
+      releaseProvider.countDown()
+      PlatformTestUtil.waitWithEventsDispatching(
+        "Tree and Cancel button were not restored after cancellation",
+        { dialog.tree.isEnabled && cancelButton.isEnabled && okButton.text == initialOkText && okButton.icon == null },
+        10,
+      )
+      assertFalse(dialog.isOKActionEnabled)
+      assertFalse(okButton.isEnabled)
+    } finally {
+      releaseProvider.countDown()
+      Disposer.dispose(providerDisposable)
+    }
+  }
+
+  @Test
+  fun testOkActionClosesDialogWhenProjectDisposedDuringUpdate() = runInEdtAndWait {
+    ensureReferenceDirectoryProviderPointRegistered()
+    val realProject = projectRule.project
+    val projectDisposed = AtomicBoolean(false)
+    // Delegate Project service lookups required by DialogWrapper to realProject while toggling isDisposed.
+    val proxyProject =
+      Proxy.newProxyInstance(Project::class.java.classLoader, arrayOf(Project::class.java)) { proxy, method, args ->
+        when (method.name) {
+          "isDisposed" -> projectDisposed.get() || realProject.isDisposed
+          "dispose" -> Unit
+          "equals" -> proxy === args?.get(0)
+          "hashCode" -> System.identityHashCode(proxy)
+          else -> if (args == null) method.invoke(realProject) else method.invoke(realProject, *args)
+        }
+      } as Project
+
+    val providerDisposable = Disposer.newDisposable()
+    Disposer.register(providerDisposable, proxyProject)
+    val proxyDialog = UpdateReferenceImagesDialog(proxyProject, mockLogger)
+    val providerEntered = CountDownLatch(1)
+    val releaseProvider = CountDownLatch(1)
+    try {
+      val srcPath = createTempImage("source_disposed.png")
+      val destDir = File(realProject.basePath, "app/src/screenshotTest/reference").apply { mkdirs() }
+      val destPath = File(destDir, "dest_disposed.png").canonicalPath
+      proxyDialog.updateDialogWithTestResult(
+        PreviewDetails(
+          testId = "id",
+          className = "Class",
+          methodName = "method",
+          previewName = "preview",
+          testResult = AndroidTestCaseResult.PASSED,
+          srcImagePath = srcPath,
+          destImagePath = destPath,
+        ),
+        isChecked = true,
+      )
+      proxyDialog.onTestSuiteFinished()
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+      ScreenshotReferenceDirectoryProvider.EP_NAME.point.registerExtension(
+        object : ScreenshotReferenceDirectoryProvider {
+          override fun getAllowedReferenceDirectories(project: Project): Set<Path> {
+            providerEntered.countDown()
+            releaseProvider.await(10, TimeUnit.SECONDS)
+            return emptySet()
+          }
+        },
+        providerDisposable,
+      )
+
+      callDoOKAction(proxyDialog)
+      assertTrue(providerEntered.await(10, TimeUnit.SECONDS))
+      assertFalse(proxyDialog.isDisposed)
+      projectDisposed.set(true)
+      releaseProvider.countDown()
+
+      PlatformTestUtil.waitWithEventsDispatching(
+        "Dialog should close with CANCEL_EXIT_CODE when project is disposed mid-flight",
+        { proxyDialog.isDisposed && proxyDialog.exitCode == DialogWrapper.CANCEL_EXIT_CODE },
+        10,
+      )
+    } finally {
+      releaseProvider.countDown()
+      if (!proxyDialog.isDisposed) {
+        proxyDialog.close(DialogWrapper.CANCEL_EXIT_CODE)
+      }
+      Disposer.dispose(providerDisposable)
+    }
+  }
+
+  private fun ensureReferenceDirectoryProviderPointRegistered() {
+    val extensionArea = ApplicationManager.getApplication().extensionArea
+    val epName = ScreenshotReferenceDirectoryProvider.EP_NAME
+    if (!extensionArea.hasExtensionPoint(epName)) {
+      extensionArea.registerExtensionPoint(
+        epName.name,
+        ScreenshotReferenceDirectoryProvider::class.java.name,
+        ExtensionPoint.Kind.INTERFACE,
+        true,
+      )
+      Disposer.register(projectRule.testRootDisposable) {
+        extensionArea.unregisterExtensionPoint(epName.name)
+      }
+    }
+  }
+
+  private fun populateSingleCheckedPreview(srcFileName: String, destFileName: String) {
+    val srcPath = createTempImage(srcFileName)
+    val destDir = File(projectRule.project.basePath, "app/src/screenshotTest/reference").apply { mkdirs() }
+    val destPath = File(destDir, destFileName).canonicalPath
+    val details =
+      PreviewDetails(
+        testId = "id",
+        className = "Class",
+        methodName = "method",
+        previewName = "preview",
+        testResult = AndroidTestCaseResult.PASSED,
+        srcImagePath = srcPath,
+        destImagePath = destPath,
+      )
+    dialog.updateDialogWithTestResult(details, isChecked = true)
+    dialog.onTestSuiteFinished()
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+  }
+
+  private fun getDialogButton(dialog: UpdateReferenceImagesDialog, actionGetterName: String): JButton {
+    val actionMethod = DialogWrapper::class.java.getDeclaredMethod(actionGetterName).apply { isAccessible = true }
+    val action = actionMethod.invoke(dialog) as Action
+    val buttonMethod = DialogWrapper::class.java.getDeclaredMethod("getButton", Action::class.java).apply { isAccessible = true }
+    return buttonMethod.invoke(dialog, action) as JButton
   }
 
   private fun preview(name: String, method: String = "testMethod") =

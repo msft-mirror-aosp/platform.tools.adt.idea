@@ -69,6 +69,9 @@ class ResourceRepositoryInnerRClass(
 
   override val fieldsDependencies = ModificationTracker { resourcesSource.resourceRepository.modificationCount }
 
+  override val additionalFieldsDependencies: Collection<Any>
+    get() = listOfNotNull(resourcesSource.backingClassModificationTracker)
+
   /**
    * Returns whether this scenario is unsupported. This can be due to one of three reasons:
    * * The [ResourceType] is [ResourceType.STYLEABLE] - styleables require further modification of the name to handle sub attributes.
@@ -97,6 +100,7 @@ class ResourceRepositoryInnerRClass(
           context,
           resourceRepositoryManager,
           resourceFilter = ::isResourceAccessible,
+          backingClass = getBackingClassResources(),
         )
       }
 

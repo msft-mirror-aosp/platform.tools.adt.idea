@@ -74,6 +74,14 @@ class WidgetConstraintSection(private val widgetModel: WidgetConstraintModel) : 
 
   private var expanded: Boolean = false
 
+  // Warning state read from widgetModel only in updateWarningState() (from init and configureUi()).
+  // widgetModel falls back to PSI under a read lock when no TagSnapshot is attached, so
+  // expand/collapse and paint() use these cached values instead. Callers must call configureUi()
+  // after any constraint or component change to refresh them.
+  private var missingHorizontal = false
+  private var missingVertical = false
+  private var overConstrained = false
+
   private var previousComponent: NlComponent? = null
   private var selectedData: ConstraintCellData? = null
   private var initialized = false
@@ -162,6 +170,7 @@ class WidgetConstraintSection(private val widgetModel: WidgetConstraintModel) : 
         override fun getDefaultComponent(aContainer: Container?) = list
       }
 
+    updateWarningState()
     val hasConstraintSelection = updateConstraintSelection()
     // Force expand the list if there is constraint selection
     setExpand(if (hasConstraintSelection) true else expanded)
@@ -179,8 +188,8 @@ class WidgetConstraintSection(private val widgetModel: WidgetConstraintModel) : 
 
   private fun setExpand(expanded: Boolean) {
     this.expanded = expanded
-    sectionTitle.updateTitle()
-    warningPanel.updateWarningMessage()
+    sectionTitle.updateTitle(missingHorizontal || missingVertical || overConstrained)
+    warningPanel.updateWarningMessage(missingHorizontal, missingVertical, overConstrained)
 
     warningPanel.isVisible = expanded
     list.isVisible = if (listData.size == 0) false else expanded
@@ -217,11 +226,18 @@ class WidgetConstraintSection(private val widgetModel: WidgetConstraintModel) : 
       }
     }
     list.visibleRowCount = listData.size
+    updateWarningState()
 
     val hasConstraintSelection = updateConstraintSelection()
     // Force expand the list if there is constraint selection
     setExpand(if (hasConstraintSelection) true else expanded)
     repaint()
+  }
+
+  private fun updateWarningState() {
+    missingHorizontal = widgetModel.isMissingHorizontalConstrained
+    missingVertical = widgetModel.isMissingVerticalConstrained
+    overConstrained = widgetModel.isOverConstrained
   }
 
   // Return true if list has constraint selection, otherwise false.
@@ -278,12 +294,13 @@ class WidgetConstraintSection(private val widgetModel: WidgetConstraintModel) : 
           }
         }
       }
+    // Set from the section's cached warning state in updateTitle() so paint() never queries
+    // widgetModel, which falls back to PSI under a read lock when no TagSnapshot is attached.
+    private var hasWarning = false
     private val constraintText =
       object : JLabel() {
         override fun paint(g: Graphics) {
           super.paint(g)
-          val hasWarning =
-            widgetModel.isMissingHorizontalConstrained || widgetModel.isMissingVerticalConstrained || widgetModel.isOverConstrained
           if (!expanded && hasWarning) {
             val originalColor = g.color
             g.color = Color.RED
@@ -331,7 +348,8 @@ class WidgetConstraintSection(private val widgetModel: WidgetConstraintModel) : 
       }
     }
 
-    fun updateTitle() {
+    fun updateTitle(hasWarning: Boolean) {
+      this.hasWarning = hasWarning
       icon.icon = if (expanded) UIUtil.getTreeExpandedIcon() else UIUtil.getTreeCollapsedIcon()
       if (expanded) {
         icon.icon = UIUtil.getTreeExpandedIcon()
@@ -401,10 +419,10 @@ class WidgetConstraintSection(private val widgetModel: WidgetConstraintModel) : 
       }
     }
 
-    fun updateWarningMessage() {
-      horizontalWarning.isVisible = widgetModel.isMissingHorizontalConstrained
-      verticalWarning.isVisible = widgetModel.isMissingVerticalConstrained
-      overConstrainedWarning.isVisible = widgetModel.isOverConstrained
+    fun updateWarningMessage(missingHorizontal: Boolean, missingVertical: Boolean, overConstrained: Boolean) {
+      horizontalWarning.isVisible = missingHorizontal
+      verticalWarning.isVisible = missingVertical
+      overConstrainedWarning.isVisible = overConstrained
 
       isVisible = components.any { it.isVisible }
     }

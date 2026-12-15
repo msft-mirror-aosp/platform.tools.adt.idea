@@ -59,8 +59,8 @@ public final class RenderParamsFlags {
       new Key<Boolean>("enableResultImageAutoScale", Boolean.class);
 
     /**
-     * To tell Layoutlib the path of the image resource of the wallpaper to use for dynamic theming.
-     * If null, use default system colors.
+     * To tell Layoutlib the wallpaper color name (e.g. "RED", "GREEN", "BLUE", "YELLOW") to use
+     * for dynamic theming. If null, use default system colors.
      */
     public static final Key<String> FLAG_KEY_WALLPAPER_PATH =
       new Key<>("wallpaperPath", String.class);

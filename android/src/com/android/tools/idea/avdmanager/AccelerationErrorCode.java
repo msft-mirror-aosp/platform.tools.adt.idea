@@ -22,19 +22,15 @@ import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.Soluti
 import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.DOWNLOAD_EMULATOR;
 import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.DOWNLOAD_QEMU_NEXT;
 import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.ENABLE_WHPX;
-import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.INSTALL_AEHD;
 import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.INSTALL_KVM;
 import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.NONE;
-import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.REINSTALL_AEHD;
 import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.TURNOFF_HYPER_V;
 import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.UPDATE_EMULATOR;
 import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.UPDATE_PLATFORM_TOOLS;
 import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.UPDATE_SYSTEM_IMAGES;
-import static com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode.UPDATE_WHPX;
 import static com.android.tools.idea.avdmanager.EmulatorAccelerationCheck.MINIMUM_EMULATOR_VERSION;
 
 import com.android.SdkConstants;
-import com.android.tools.idea.flags.StudioFlags;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.util.system.OS;
 import org.jetbrains.annotations.NotNull;
@@ -45,29 +41,27 @@ import org.jetbrains.annotations.NotNull;
  */
 public enum AccelerationErrorCode {
   ALREADY_INSTALLED(0, "", NONE, ""),
-  NESTED_NOT_SUPPORTED(1, "HAXM is deprecated and should be uninstalled.", NONE, "Please use the latest emulator and follow https://developer.android.com/studio/run/emulator-acceleration#vm-windows to configure WHPX or AEHD instead"),
-  INTEL_REQUIRED(2, "HAXM is deprecated and should be uninstalled.", NONE, "Please use the latest emulator and follow https://developer.android.com/studio/run/emulator-acceleration#vm-windows to configure WHPX or AEHD instead"),
+  NESTED_NOT_SUPPORTED(1, "HAXM is deprecated and should be uninstalled.", NONE, "Please use the latest emulator and follow https://developer.android.com/studio/run/emulator-acceleration#vm-windows to configure WHPX instead"),
+  INTEL_REQUIRED(2, "HAXM is deprecated and should be uninstalled.", NONE, "Please use the latest emulator and follow https://developer.android.com/studio/run/emulator-acceleration#vm-windows to configure WHPX instead"),
   NO_CPU_SUPPORT(3, "Your CPU does not support required features (VT-x or SVM).", NONE, SOLUTION_ACCELERATION_NOT_SUPPORTED),
   NO_CPU_VTX_SUPPORT(4, "Your CPU does not support VT-x.", NONE, SOLUTION_ACCELERATION_NOT_SUPPORTED),
   NO_CPU_NX_SUPPORT(5, "Your CPU does not support NX.", NONE, SOLUTION_ACCELERATION_NOT_SUPPORTED),
   ACCELERATION_NOT_INSTALLED_LINUX(6, "KVM is not installed.", INSTALL_KVM, "Enable Linux KVM for better emulation performance."),
-  ACCELERATION_NOT_INSTALLED_WIN_AEHD(6, "Android Emulator hypervisor driver is not installed.", INSTALL_AEHD, "Install Android Emulator hypervisor driver for better emulation performance."),
-  ACCELERATION_NOT_INSTALLED_WIN_WHPX(6, "Windows Hypervisor Platform is not enabled.", ENABLE_WHPX, "Enable Windows Hypervisor Platform."),
-  ACCELERATION_OBSOLETE(7, "Virtual machine acceleration driver is out-of-date.", REINSTALL_AEHD, "Reinstall Android Emulator hypervisor driver."),
+  ACCELERATION_NOT_INSTALLED_WIN(6, "Windows Hypervisor Platform is not enabled.", ENABLE_WHPX, "Enable Windows Hypervisor Platform."),
+  ACCELERATION_OBSOLETE(7, "Virtual machine acceleration driver is deprecated. Windows Hypervisor Platform is not enabled.", ENABLE_WHPX, "Enable Windows Hypervisor Platform."),
   DEV_NOT_FOUND_LINUX(8, "/dev/kvm is not found.", NONE, "Enable VT-x in your BIOS security settings, ensure that your Linux distro has working KVM module."),
-  DEV_NOT_FOUND_WIN(8, "Android Emulator hypervisor driver device is not found.", NONE, "Enable VT-x in your BIOS security settings, ensure that Android Emulator hypervisor driver is installed properly. Try disabling 3rd party security software if the problem still occurs."),
+  DEV_NOT_FOUND_WIN(8, "Android Emulator hypervisor driver is deprecated. Windows Hypervisor Platform is not enabled.", ENABLE_WHPX, "Enable Windows Hypervisor Platform."),
   VT_DISABLED(9, "VT-x is disabled in BIOS.", NONE, "Enable VT-x in your BIOS security settings (refer to documentation for your computer)."),
   NX_DISABLED(10, "NX is disabled in BIOS.", NONE, "Enable NX in your BIOS settings (refer to documentation for your computer)."),
   DEV_PERMISSION_LINUX(11, "/dev/kvm device: permission denied.", NONE, "Grant current user access to /dev/kvm"),
-  DEV_PERMISSION_WIN(11, "Android Emulator hypervisor driver device: permission denied.", REINSTALL_AEHD, "Reinstall Android Emulator hypervisor driver."),
+  DEV_PERMISSION_WIN(11, "Android Emulator hypervisor driver is deprecated. Windows Hypervisor Platform is not enabled.", ENABLE_WHPX, "Enable Windows Hypervisor Platform."),
   DEV_OPEN_FAILED_LINUX(12, "/dev/kvm device: open failed.", NONE, "Grant current user access to /dev/kvm"),
-  DEV_OPEN_FAILED_WIN(12, "Android Emulator hypervisor driver device: open failed.", REINSTALL_AEHD, "Reinstall Android Emulator hypervisor driver."),
+  DEV_OPEN_FAILED_WIN(12, "Android Emulator hypervisor driver is deprecated. Windows Hypervisor Platform is not enabled.", ENABLE_WHPX, "Enable Windows Hypervisor Platform."),
   DEV_IOCTL_FAILED_LINUX(13, "/dev/kvm device: ioctl denied.", NONE, "Upgrade your kernel."),
-  DEV_IOCTL_FAILED_WIN(13, "Android Emulator hypervisor driver device: ioctl denied.", REINSTALL_AEHD, "Reinstall Android Emulator hypervisor driver."),
+  DEV_IOCTL_FAILED_WIN(13, "Android Emulator hypervisor driver is deprecated. Windows Hypervisor Platform is not enabled.", ENABLE_WHPX, "Enable Windows Hypervisor Platform."),
   DEV_OBSOLETE_LINUX(14, "KVM module is too old.", NONE, "Upgrade your kernel."),
-  DEV_OBSOLETE_WIN(14, "Virtual machine acceleration driver out-of-date.", REINSTALL_AEHD, "Reinstall Android Emulator hypervisor driver."),
+  DEV_OBSOLETE_WIN(14, "Virtual machine acceleration driver is deprecated. Windows Hypervisor Platform is not enabled.", ENABLE_WHPX, "Enable Windows Hypervisor Platform."),
   HYPER_V_ENABLED(15, "Android Emulator is incompatible with Hyper-V.", TURNOFF_HYPER_V, SOLUTION_TURN_OFF_HYPER_V),
-  WHPX_RECOMMENDED(16, "Update to Windows Hypervisor Platform by Jan 1, 2027 to continue using the emulator", UPDATE_WHPX, "Enable Windows Hypervisor Platform."),
   EMULATOR_ERROR(138, "Accelerator Detection Problem.", NONE, "Please file a bug against Android Studio."),
   UNKNOWN_ERROR(-1, "Unknown Error", NONE, "Please file a bug against Android Studio."),
   NO_EMULATOR_INSTALLED(-2, "No emulator installed", DOWNLOAD_EMULATOR, "Please download the emulator."),
@@ -76,8 +70,7 @@ public enum AccelerationErrorCode {
   HAXM_REQUIRES_WINDOWS(-5, "HAXM is deprecated.", NONE, "Please file a bug against Android Studio."),
   PLATFORM_TOOLS_UPDATE_ADVISED(-6, "Platform tools update is available", UPDATE_PLATFORM_TOOLS, "Please download platform tools"),
   SYSTEM_IMAGE_UPDATE_ADVISED(-7, "System image update is available", UPDATE_SYSTEM_IMAGES, "Please update system images"),
-  HAXM_REQUIRES_INTEL_CPU(-8, "HAXM is deprecated and should be uninstalled.", NONE, "Please use the latest emulator and follow https://developer.android.com/studio/run/emulator-acceleration#vm-windows to configure WHPX or AEHD instead"),
-  AEHD_REQUIRES_WINDOWS(-9, "Android Emulator hypervisor driver can only be installed on Windows.", NONE, "Please file a bug against Android Studio."),
+  HAXM_REQUIRES_INTEL_CPU(-8, "HAXM is deprecated and should be uninstalled.", NONE, "Please use the latest emulator and follow https://developer.android.com/studio/run/emulator-acceleration#vm-windows to configure WHPX instead"),
   MACOS_VERSION_TOO_OLD(-10, "The Android Emulator requires macOS 12.7 or newer.", NONE, "Please upgrade to a newer version of macOS."),
   QEMU_NEXT_REQUIRED(-11, QEMU_NEXT_PACKAGE_NAME + " is not installed.", DOWNLOAD_QEMU_NEXT, "Please download " + QEMU_NEXT_PACKAGE_NAME + ".");
 
@@ -113,10 +106,6 @@ public enum AccelerationErrorCode {
     return mySolutionMessage;
   }
 
-  public boolean isInfo() {
-    return this == WHPX_RECOMMENDED;
-  }
-
   public static AccelerationErrorCode fromExitCode(int code) {
     return switch (code) {
       case   0 -> ALREADY_INSTALLED;
@@ -124,7 +113,9 @@ public enum AccelerationErrorCode {
       case   4 -> NO_CPU_VTX_SUPPORT;
       case   5 -> NO_CPU_NX_SUPPORT;
       case   6 -> OS.CURRENT == OS.Linux ? ACCELERATION_NOT_INSTALLED_LINUX :
-                  OS.CURRENT == OS.Windows ? ((StudioFlags.EMULATOR_AEHD_TO_WHPX_CONVERSION.get()) ? ACCELERATION_NOT_INSTALLED_WIN_WHPX : ACCELERATION_NOT_INSTALLED_WIN_AEHD) :
+                  OS.CURRENT == OS.Windows ? ACCELERATION_NOT_INSTALLED_WIN :
+                  UNKNOWN_ERROR;
+      case   7 -> OS.CURRENT == OS.Windows ? ACCELERATION_OBSOLETE :
                   UNKNOWN_ERROR;
       case   8 -> OS.CURRENT == OS.Linux ? DEV_NOT_FOUND_LINUX :
                   OS.CURRENT == OS.Windows ? DEV_NOT_FOUND_WIN :

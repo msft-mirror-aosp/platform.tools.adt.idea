@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.avdmanager
 
+import com.android.sdklib.deviceprovisioner.RunningAvd.RunType
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.testutils.FakeProcessHandle
 import com.android.tools.idea.avdmanager.EmulatorLogListener.Severity
@@ -71,7 +72,7 @@ class EmulatorProcessHandlerTest {
     val process = FakeProcess(12345, logMessages, 0)
     val processHandle = process.toHandle()
     val loggedMessages = executeCapturingLoggedErrorsAndWarnings {
-      val processHandler = EmulatorProcessHandler(process, commandLine, avd)
+      val processHandler = EmulatorProcessHandler(process, commandLine, avd, RunType.EMBEDDED)
       processHandler.startNotify()
       processHandler.waitFor()
     }

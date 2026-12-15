@@ -34,7 +34,6 @@ data class AiEventStats(
     FEATURE_UNSPECIFIED,
     CHAT,
     AGENT,
-    QUICK_EDIT,
     CODE_COMPLETION,
     TRANSFORM_CODE,
     SKILLS,
@@ -251,14 +250,12 @@ data class ChatBotEventMetadata(
     PLAY_VITALS,
     OTHER_EDITOR,
     LOGCAT,
-    QUICK_EDIT_ENTRY_POINT,
   }
 
   enum class ChatMode {
     UNKNOWN_CHAT_MODE,
     CHAT,
     AGENT_MODE,
-    QUICK_EDIT,
     PLANNING,
     VERSION_UPGRADE_AGENT,
   }

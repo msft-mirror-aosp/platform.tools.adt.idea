@@ -27,12 +27,12 @@ import com.intellij.uiDesigner.core.GridConstraints;
 import com.intellij.uiDesigner.core.GridLayoutManager;
 import com.intellij.util.PlatformIcons;
 import java.awt.event.ItemEvent;
-import java.awt.event.ItemListener;
 import org.jetbrains.android.facet.AndroidFacet;
 import org.jetbrains.android.uipreview.DeviceConfiguratorPanel;
 import org.jetbrains.android.util.AndroidBundle;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -67,6 +67,7 @@ public class CreateResourceFileDialog extends CreateResourceFileDialogBase {
   private ValidatorFactory myValidatorFactory;
 
   private final DeviceConfiguratorPanel myDeviceConfiguratorPanel;
+  private final CreateResourceDialogUtils.MinSdkUpdater myMinSdkUpdater;
   private final AndroidFacet myFacet;
   private PsiDirectory myResDirectory;
 
@@ -92,6 +93,7 @@ public class CreateResourceFileDialog extends CreateResourceFileDialogBase {
     String selectedTemplate = setupSubActions(actions, myResourceTypeCombo, folderType);
 
     myDeviceConfiguratorPanel = setupDeviceConfigurationPanel(myDirectoryNameTextField, myResourceTypeCombo, myErrorLabel);
+    myMinSdkUpdater = new CreateResourceDialogUtils.MinSdkUpdater(getDisposable(), myDeviceConfiguratorPanel);
     if (folderConfiguration != null) {
       myDeviceConfiguratorPanel.init(folderConfiguration);
     }
@@ -144,11 +146,20 @@ public class CreateResourceFileDialog extends CreateResourceFileDialogBase {
       myModuleCombo.setVisible(false);
     }
     myModuleCombo.setSelectedModule(module);
-    myModuleCombo.addItemListener(new ItemListener() {
-      @Override
-      public void itemStateChanged(ItemEvent e) {
-        CreateResourceDialogUtils
-          .updateSourceSetCombo(mySourceSetLabel, mySourceSetCombo, AndroidFacet.getInstance(getSelectedModule()), myResDirectory);
+    myModuleCombo.addItemListener(e -> {
+      // Switching modules fires DESELECTED (with the new module already selected) then SELECTED,
+      // whereas clearing selection to null fires only DESELECTED with getSelectedModule() == null.
+      if (e.getStateChange() != ItemEvent.SELECTED && myModuleCombo.getSelectedModule() != null) {
+        return;
+      }
+      Module selectedModule = myModuleCombo.getSelectedModule();
+      AndroidFacet selectedFacet = selectedModule != null ? AndroidFacet.getInstance(selectedModule) : null;
+      CreateResourceDialogUtils
+        .updateSourceSetCombo(mySourceSetLabel, mySourceSetCombo, selectedFacet, myResDirectory);
+      // When myResDirectory is fixed, getResourceDirectory() ignores myModuleCombo, so keep the
+      // fixed target directory's minSdk rather than switching to the newly selected module's facet.
+      if (myResDirectory == null) {
+        myMinSdkUpdater.update(selectedFacet);
       }
     });
 
@@ -171,6 +182,8 @@ public class CreateResourceFileDialog extends CreateResourceFileDialogBase {
       myRootElementField.setText(rootElement);
     }
     init();
+    AndroidFacet initialMinSdkFacet = myResDirectory != null ? AndroidFacet.getInstance(myResDirectory) : null;
+    myMinSdkUpdater.update(initialMinSdkFacet != null ? initialMinSdkFacet : facet);
 
     setTitle(AndroidBundle.message("new.resource.dialog.title"));
 
@@ -184,6 +197,12 @@ public class CreateResourceFileDialog extends CreateResourceFileDialogBase {
     if (validateImmediately) {
       validateName();
     }
+  }
+
+  @TestOnly
+  @NotNull
+  CreateResourceDialogUtils.MinSdkUpdater getMinSdkUpdater() {
+    return myMinSdkUpdater;
   }
 
   @Override
@@ -243,6 +262,24 @@ public class CreateResourceFileDialog extends CreateResourceFileDialogBase {
       catch (Throwable ignore) {
       }
     }
+  }
+
+  @TestOnly
+  @NotNull
+  DeviceConfiguratorPanel getDeviceConfiguratorPanel() {
+    return myDeviceConfiguratorPanel;
+  }
+
+  @TestOnly
+  @NotNull
+  JTextField getDirectoryNameTextField() {
+    return myDirectoryNameTextField;
+  }
+
+  @TestOnly
+  @NotNull
+  ModulesComboBox getModuleCombo() {
+    return myModuleCombo;
   }
 
   @VisibleForTesting

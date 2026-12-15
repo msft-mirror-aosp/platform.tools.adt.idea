@@ -18,17 +18,19 @@ package com.android.tools.componenttree.treetable
 import com.android.tools.componenttree.api.ColumnInfo
 import com.android.tools.componenttree.api.ComponentTreeModel
 import com.android.tools.componenttree.api.NodeType
+import com.android.tools.componenttree.api.PaintSnapshot
 import com.intellij.ui.tree.BaseTreeModel
 import com.intellij.ui.treeStructure.treetable.TreeTableModel
 import com.intellij.util.containers.ContainerUtil
 import java.awt.Image
 import java.awt.datatransfer.Transferable
+import java.util.concurrent.atomic.AtomicLong
 import javax.swing.JTree
+import javax.swing.SwingUtilities
 import javax.swing.event.TreeModelEvent
 import javax.swing.event.TreeModelListener
 import javax.swing.tree.TreeCellRenderer
 import javax.swing.tree.TreePath
-import kotlin.properties.Delegates
 
 /** Type safe access to generic accessor */
 private fun <T> NodeType<T>.parentOf(item: Any): Any? {
@@ -71,27 +73,127 @@ private fun <T> NodeType<T>.createDragImage(item: Any): Image? {
 }
 
 /** Implementation of the tree model specified in the [com.android.tools.componenttree.api.ComponentTreeBuilder]. */
-class TreeTableModelImpl(
+class TreeTableModelImpl
+internal constructor(
   val columns: List<ColumnInfo>,
   private val nodeTypeLookupMap: Map<Class<*>, NodeType<*>>,
   private val invokeLater: (Runnable) -> Unit,
+  private val paintSnapshot: PaintSnapshot?,
 ) : ComponentTreeModel, TreeTableModel, BaseTreeModel<Any>() {
+
+  constructor(
+    columns: List<ColumnInfo>,
+    nodeTypeLookupMap: Map<Class<*>, NodeType<*>>,
+    invokeLater: (Runnable) -> Unit,
+  ) : this(columns, nodeTypeLookupMap, invokeLater, null)
+
   private val rendererCache: MutableMap<Class<*>, TreeCellRenderer> = mutableMapOf()
   private val modelListeners: MutableList<TreeModelListener> = ContainerUtil.createConcurrentList()
+  // EDT-only pending tree-change state, recorded before snapshot.refresh() and flushed once the snapshot is up to date:
+  private var pendingRootChanged = false
+  private val pendingToExpand = LinkedHashSet<Any?>()
+  private var isTreeChangePending = false
+  private val rootVersion = AtomicLong(0)
 
   // region ComponentTreeModel implementation
-  override var treeRoot: Any? by
-    Delegates.observable(null) { _, oldRoot, newRoot -> hierarchyChanged(newRoot, newRoot != oldRoot, emptyList()) }
+  @Volatile private var _treeRoot: Any? = null
+
+  override var treeRoot: Any?
+    get() = _treeRoot
+    set(value) {
+      val oldRoot = _treeRoot
+      _treeRoot = value
+      val rootChanged = value != oldRoot
+      if (rootChanged) {
+        rootVersion.incrementAndGet()
+      }
+      hierarchyChanged(value, rootChanged, emptyList())
+    }
 
   override fun hierarchyChanged(changedNode: Any?, toExpand: List<Any?>) {
     hierarchyChanged(changedNode, false, toExpand)
   }
 
   private fun hierarchyChanged(changedNode: Any?, rootChanged: Boolean, toExpand: List<Any?>) {
-    invokeLater.invoke(Runnable { fireTreeChange(changedNode, rootChanged, toExpand) })
+    val snapshot = paintSnapshot
+    if (snapshot == null) {
+      invokeLater.invoke(Runnable { fireTreeChange(changedNode, rootChanged, toExpand) })
+      return
+    }
+    val version = rootVersion.get()
+    // On the EDT, refresh the snapshot inline so subsequent paints see the updated snapshot before the queued runnable runs.
+    // Off-EDT callers refresh on the queued EDT runnable instead.
+    val refreshedNow = SwingUtilities.isEventDispatchThread()
+    if (refreshedNow) {
+      recordPendingTreeChange(rootChanged, toExpand)
+      snapshot.refresh()
+    }
+    invokeLater.invoke(
+      Runnable {
+        if (rootVersion.get() != version) {
+          return@Runnable
+        }
+        if (!refreshedNow) {
+          recordPendingTreeChange(rootChanged, toExpand)
+          snapshot.refresh()
+        }
+        flushPendingTreeChange(changedNode)
+      }
+    )
   }
 
-  override fun columnDataChanged() = fireColumnDataChanged()
+  override fun columnDataChanged() {
+    if (paintSnapshot == null) {
+      fireColumnDataChanged()
+    } else if (SwingUtilities.isEventDispatchThread()) {
+      refreshSnapshotAndFireColumnDataChanged()
+    } else {
+      invokeLater.invoke(Runnable { refreshSnapshotAndFireColumnDataChanged() })
+    }
+  }
+
+  private fun refreshSnapshotAndFireColumnDataChanged() {
+    val snapshot = paintSnapshot
+    if (snapshot != null && (snapshot.refresh() || hasPendingTreeChange) && !snapshot.isRefreshPending) {
+      // The structure changed as well:
+      invokeLater.invoke(Runnable { fireTreeChangeFromSnapshot() })
+    }
+    fireColumnDataChanged()
+  }
+
+  internal val hasPendingTreeChange: Boolean
+    get() = pendingRootChanged || pendingToExpand.isNotEmpty() || isTreeChangePending
+
+  private fun recordPendingTreeChange(rootChanged: Boolean, toExpand: List<Any?>) {
+    if (rootChanged) {
+      pendingRootChanged = true
+      pendingToExpand.clear()
+    }
+    pendingToExpand.addAll(toExpand)
+    isTreeChangePending = true
+  }
+
+  /** Flushes any pending tree change once [paintSnapshot] is no longer waiting on a retry. Must be called on the EDT. */
+  private fun flushPendingTreeChange(changedNode: Any?) {
+    val snapshot = paintSnapshot ?: return
+    if (snapshot.isRefreshPending || (!snapshot.isTreeUpdatePending && !hasPendingTreeChange)) {
+      return
+    }
+    val rootChanged = pendingRootChanged
+    val toExpand = pendingToExpand.filter { it != null && it in snapshot }
+    pendingRootChanged = false
+    pendingToExpand.clear()
+    isTreeChangePending = false
+    // The whole snapshot was refreshed, so a change outside of changedNode must be sent from the root:
+    val node = if (snapshot.isTreeUpdatePending || changedNode == null || changedNode !in snapshot) treeRoot else changedNode
+    fireTreeChange(node, rootChanged, toExpand)
+  }
+
+  /** Notifies the tree that the [paintSnapshot] was refreshed with a changed structure. */
+  internal fun fireTreeChangeFromSnapshot() = flushPendingTreeChange(treeRoot)
+
+  /** Notifies the tree that the [paintSnapshot] was refreshed with changed values. */
+  internal fun fireColumnDataChangeFromSnapshot() = fireColumnDataChanged()
 
   // endregion
 
@@ -210,6 +312,7 @@ class TreeTableModelImpl(
   private fun fireTreeChange(changedNode: Any?, rootChanged: Boolean, toExpand: List<Any?>) {
     val event = TreeTableModelEvent(this, toPath(changedNode), rootChanged, toExpand.mapNotNull { toPath(it) })
     modelListeners.forEach { (it as? TreeTableModelImplListener)?.treeChanged(event) }
+    paintSnapshot?.treeUpdated()
   }
 
   private fun toPath(node: Any?): TreePath? = node?.let {

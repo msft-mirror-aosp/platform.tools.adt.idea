@@ -187,6 +187,52 @@ class PlatformComponentsPanelTest {
   }
 
   @Test
+  fun testCanaryAndBeta() {
+    val panel = PlatformComponentsPanel(propertiesComponent)
+    panel.setConfigurable(myConfigurable)
+    val typeDetails = AndroidSdkHandler.repositoryModule.createLatestFactory().createPlatformDetailsType() as TypeDetails
+    panel.setPackages(
+      ImmutableMultimap.of(
+        AndroidVersion(36, 1).withCanaryNumber(20261004),
+        UpdatablePackage(createLocalPackage("android-canary-20261004", 1, typeDetails = typeDetails)),
+        AndroidVersion(36, 1).withCanaryNumber(20261011),
+        UpdatablePackage(createLocalPackage("android-canary-20261011", 1, typeDetails = typeDetails)),
+        AndroidVersion(37, 2).withBetaNumber(3),
+        UpdatablePackage(createLocalPackage("android-37.2-beta3", 1, typeDetails = typeDetails)),
+        AndroidVersion(37, 0),
+        UpdatablePackage(createLocalPackage("android-37.0", 1, typeDetails = typeDetails)),
+      )
+    )
+    assertEquals(
+      """
+      Root
+       Android Preview (API 37.2-beta3)
+       Android 17.0 ("CinnamonBun")
+       Android Preview (Canary 20261011)
+       Android Preview (Canary 20261004)
+      """
+        .trimIndent(),
+      panel.myPlatformSummaryRootNode.asString(),
+    )
+
+    assertEquals(
+      """
+      Root
+       Android Preview (API 37.2-beta3)
+        android-37.2-beta3
+       Android 17.0 ("CinnamonBun")
+        android-37.0
+       Android Preview (Canary 20261011)
+        android-canary-20261011
+       Android Preview (Canary 20261004)
+        android-canary-20261004
+      """
+        .trimIndent(),
+      panel.myPlatformDetailsRootNode.asString(),
+    )
+  }
+
+  @Test
   fun testHideIncompatibleSystemImages_selected() {
     whenever(propertiesComponent.getBoolean("updater.configure.hide.incompatible.system.images.checkbox.selected", true)).thenReturn(true)
 

@@ -16,10 +16,17 @@
 package com.android.tools.idea.publishing.play.wizard.page
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import com.android.flags.junit.FlagRule
 import com.android.testutils.waitForCondition
 import com.android.tools.adtui.compose.LocalProject
@@ -29,6 +36,7 @@ import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.gservices.DevServicesDeprecationData
 import com.android.tools.idea.gservices.DevServicesDeprecationDataProvider
 import com.android.tools.idea.gservices.DevServicesDeprecationStatus
+import com.android.tools.idea.publishing.play.wizard.clickExternalLinkAndAssertBrowsedUrl
 import com.android.tools.idea.testing.flags.overrideForTest
 import com.google.common.truth.Truth.assertThat
 import com.google.gct.login2.GoogleLoginService
@@ -81,12 +89,14 @@ class AccountChooserPageTest {
     composeTestRule.onNodeWithText("Upload your Android App Bundle (.aab)").assertIsDisplayed()
     composeTestRule.onNodeWithText("Configure your release").assertIsDisplayed()
 
-    composeTestRule
-      .onNodeWithText(
+    val registrationNode =
+      composeTestRule.onNodeWithText(
         "You must have a Google Play developer account to publish apps. If you don't have one yet, you can start the registration at Google Play Console",
         substring = true,
       )
-      .assertIsDisplayed()
+    registrationNode.assertIsDisplayed()
+
+    registrationNode.clickExternalLinkAndAssertBrowsedUrl("Google Play Console", "https://play.google.com/console/signup")
 
     composeTestRule
       .onNodeWithText("Signing in to Android Studio is required. You will be redirected to the web to sign in as the next step.")
@@ -152,6 +162,31 @@ class AccountChooserPageTest {
 
     // Other logged in users and new account option are visible in dropdown menu
     composeTestRule.onNodeWithText("user1@google.com").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Sign in with a new account").assertIsDisplayed()
+  }
+
+  @Test
+  fun testScrollableAccountDropdown() {
+    for (i in 1..15) {
+      loginUsersRule.setActiveUser("user$i@google.com")
+    }
+    loginUsersRule.setActiveUser("user1@google.com")
+
+    val wizard = TestComposeWizard { AccountChooserPage() }
+
+    composeTestRule.setContent { CompositionLocalProvider(LocalProject provides projectRule.project) { wizard.Content() } }
+
+    composeTestRule.onNodeWithText("user1@google.com").assertIsDisplayed()
+    composeTestRule.onNodeWithText("user1@google.com").performClick()
+
+    val scrollablePopup = composeTestRule.onNode(hasScrollAction() and hasAnyAncestor(hasTestTag("Jewel.ComboBox.Popup")))
+    scrollablePopup.assertIsDisplayed()
+    assertThat(scrollablePopup.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()).isGreaterThan(0f)
+    composeTestRule.onNodeWithText("Sign in with a new account").assertIsNotDisplayed()
+
+    scrollablePopup.performScrollToNode(hasText("Sign in with a new account"))
+    composeTestRule.onNodeWithText("Sign in with a new account").assertIsDisplayed().performClick()
+
     composeTestRule.onNodeWithText("Sign in with a new account").assertIsDisplayed()
   }
 

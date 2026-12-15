@@ -18,23 +18,47 @@ package com.android.tools.asdriver.tests;
 import com.android.annotations.Nullable;
 import com.android.tools.asdriver.proto.ASDriver;
 import com.android.tools.asdriver.tests.base.Ide;
-import com.android.tools.asdriver.tests.metric.StepTimingRecorder;
 import com.android.tools.idea.io.grpc.StatusRuntimeException;
 import com.android.tools.perflogger.Benchmark;
 import com.android.tools.testlib.TestLogger;
 import com.intellij.openapi.util.Ref;
 import com.intellij.openapi.util.SystemInfo;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.channels.Channels;
+import java.nio.channels.SeekableByteChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class AndroidStudio extends Ide {
 
+  private static final String INDEXING_FINISHED_REGEX = ".*Unindexed files update took ([^;]*);.*";
+
+  /** How long {@link #close()} waits for the descendants of Studio that it killed to exit. */
+  private static final long KILLED_PROCESSES_EXIT_TIMEOUT_SECONDS = 10;
+
+  /** How long {@link #waitForIndex()} keeps reading idea.log on a relaunch for an indexing pass whose line may not be written yet. */
+  private static final long RELAUNCH_INDEXING_LOG_TIMEOUT_SECONDS = 2;
+
   private final AndroidStudioInstallation install;
+
+  /** Size of idea.log when this Studio instance was launched. It is non-zero when the installation has been launched before. */
+  private final long ideaLogLaunchOffset;
 
   private final String PAST_DEADLINE = "Studio quitting thread is still alive at deadline in quit().";
 
@@ -43,11 +67,12 @@ public class AndroidStudio extends Ide {
   public AndroidStudio(AndroidStudioInstallation install, ProcessHandle process, int port) {
     super(process, port);
     this.install = install;
+    this.ideaLogLaunchOffset = install.getIdeaLogLaunchOffset();
   }
 
   @Override
   public void close() throws Exception {
-    java.util.List<ProcessHandle> descendants = new java.util.ArrayList<>();
+    Set<ProcessHandle> descendants = new LinkedHashSet<>();
     if (process != null) {
       process.descendants().forEach(descendants::add);
     }
@@ -56,15 +81,36 @@ public class AndroidStudio extends Ide {
       quitAndWaitForShutdown();
     } finally {
       if (process != null) {
+        process.descendants().forEach(descendants::add);
+        // Kill all the descendants before waiting for any of them, so that a slow one does not delay killing the others.
+        List<ProcessHandle> killed = new ArrayList<>();
         descendants.forEach(d -> {
           String cmd = d.info().command().orElse("").toLowerCase();
           if (!cmd.contains("restarter") && !cmd.contains("studio")) {
             d.destroyForcibly();
+            killed.add(d);
           }
         });
+        waitForKilledProcesses(killed);
         process.destroyForcibly();
         waitForProcess();
       }
+    }
+  }
+
+  /** Waits for the given processes, which have already been killed, to exit. The timeout applies to all of them together. */
+  private static void waitForKilledProcesses(List<ProcessHandle> killed) {
+    CompletableFuture<?>[] exits = killed.stream().map(ProcessHandle::onExit).toArray(CompletableFuture<?>[]::new);
+    try {
+      CompletableFuture.allOf(exits).get(KILLED_PROCESSES_EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+    catch (InterruptedException e) {
+      // Stop waiting and leave the interrupt for the caller to handle.
+      Thread.currentThread().interrupt();
+    }
+    catch (ExecutionException | TimeoutException e) {
+      List<Long> alive = killed.stream().filter(ProcessHandle::isAlive).map(ProcessHandle::pid).toList();
+      TestLogger.log("Failed to wait for the killed processes to exit: %s. Still alive: %s", e, alive);
     }
   }
 
@@ -191,13 +237,7 @@ public class AndroidStudio extends Ide {
         .setRunWhenSmart(whenSmart)
         .build();
     ASDriver.ExecuteActionResponse response;
-    if ("MakeGradleProject".equals(action)) {
-      StepTimingRecorder.startSpan("MakeGradleProject");
-    }
     response = ide.executeAction(rq);
-    if ("MakeGradleProject".equals(action)) {
-      StepTimingRecorder.endSpan("MakeGradleProject");
-    }
 
     switch (response.getResult()) {
       case OK -> {
@@ -214,12 +254,64 @@ public class AndroidStudio extends Ide {
     TestLogger.log("Waiting for indexing to complete");
     ASDriver.WaitForIndexRequest rq = ASDriver.WaitForIndexRequest.newBuilder().build();
     ASDriver.WaitForIndexResponse ignore = ide.waitForIndex(rq);
-    install.getIdeaLog().reset(); //Log position can be moved past if used after waitForBuild
-    Matcher matcher = install.getIdeaLog().waitForMatchingLine(".*Unindexed files update took ([^;]*);.*", 300, TimeUnit.SECONDS);
-    String indexingDuration = matcher.group(1);
-    TestLogger.log("Indexing took %s", indexingDuration);
-    StepTimingRecorder.recordParsedDuration("Indexing", indexingDuration);
+    String indexingDuration;
+    if (ideaLogLaunchOffset == 0) {
+      install.getIdeaLog().reset(); //Log position can be moved past if used after waitForBuild
+      Matcher matcher = install.getIdeaLog().waitForMatchingLine(INDEXING_FINISHED_REGEX, 300, TimeUnit.SECONDS);
+      indexingDuration = matcher.group(1);
+    }
+    else {
+      // idea.log already holds the output of an earlier launch of this installation, so only the lines logged by this launch count.
+      // An indexing pass is not required here: when the indexes are up to date, none is logged.
+      indexingDuration = waitForIndexingDurationSinceLaunch();
+    }
+    if (indexingDuration == null) {
+      TestLogger.log("No indexing pass has been logged since this Studio instance was launched");
+    }
+    else {
+      TestLogger.log("Indexing took %s", indexingDuration);
+    }
     benchmarkLog("after_waitForIndex");
+  }
+
+  /**
+   * Returns the duration reported by the first indexing pass logged since this Studio instance was launched, or null if none shows
+   * up in idea.log. Studio writes its log asynchronously, so the line of a pass that has just finished may not be in the file yet.
+   * The log is therefore read again for a short time before giving up.
+   */
+  @Nullable
+  private String waitForIndexingDurationSinceLaunch() throws IOException, InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(RELAUNCH_INDEXING_LOG_TIMEOUT_SECONDS);
+    while (true) {
+      String indexingDuration = findIndexingDurationSinceLaunch();
+      if (indexingDuration != null || System.nanoTime() >= deadline) {
+        return indexingDuration;
+      }
+      Thread.sleep(100);
+    }
+  }
+
+  /**
+   * Returns the duration reported by the first indexing pass logged since this Studio instance was launched, or null if no indexing
+   * pass has been logged since then.
+   */
+  @Nullable
+  private String findIndexingDurationSinceLaunch() throws IOException {
+    Pattern pattern = Pattern.compile(INDEXING_FINISHED_REGEX);
+    try (SeekableByteChannel channel = Files.newByteChannel(install.getIdeaLog().getPath())) {
+      // A log that is shorter than it was at launch has been rotated since then, so all of its lines come from this launch.
+      if (channel.size() >= ideaLogLaunchOffset) {
+        channel.position(ideaLogLaunchOffset);
+      }
+      BufferedReader reader = new BufferedReader(new InputStreamReader(Channels.newInputStream(channel), StandardCharsets.UTF_8));
+      for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+        Matcher matcher = pattern.matcher(line);
+        if (matcher.matches()) {
+          return matcher.group(1);
+        }
+      }
+    }
+    return null;
   }
 
   public void waitForNativeBreakpointHit() throws IOException, InterruptedException {
@@ -249,9 +341,7 @@ public class AndroidStudio extends Ide {
       .waitForMatchingLine(".*Gradle build finished in (.*)",
                            "(.*org\\.gradle\\.tooling\\.\\w+Exception.*)|" +
                            "(.*Gradle build failed in (.*))", timeout, unit);
-    String buildDuration = matcher.group(1);
-    TestLogger.log("Build took %s", buildDuration);
-    StepTimingRecorder.recordParsedDuration("GradleBuild", buildDuration);
+    TestLogger.log("Build took %s", matcher.group(1));
   }
 
   public void waitForSync() throws IOException, InterruptedException {
@@ -266,10 +356,8 @@ public class AndroidStudio extends Ide {
       .waitForMatchingLine(".*(?:Gradle sync finished in (.*)|Up-to-date models found in the cache\\. Not invoking Gradle sync.*)",
                            "(.*org\\.gradle\\.tooling\\.\\w+Exception.*)|" +
                            "(.*Gradle sync failed in (.*))", timeout, unit);
-    String syncDuration = matcher.group(1);
-    if (syncDuration != null) {
-      TestLogger.log("Sync took %s", syncDuration);
-      StepTimingRecorder.recordParsedDuration("GradleSync", syncDuration);
+    if (matcher.group(1) != null) {
+      TestLogger.log("Sync took %s", matcher.group(1));
     } else {
       TestLogger.log("Sync was skipped (Up-to-date models found in cache)");
     }

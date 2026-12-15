@@ -19,6 +19,7 @@ import static com.android.tools.idea.gradle.project.sync.idea.data.service.Andro
 import static com.android.tools.idea.gradle.project.sync.setup.Facets.findFacet;
 import static com.android.tools.idea.gradle.project.sync.setup.Facets.removeAllFacets;
 
+import com.android.tools.idea.gradle.project.entities.NdkModuleModelEntityKt;
 import com.android.tools.idea.gradle.project.facet.ndk.NdkFacet;
 import com.android.tools.idea.gradle.project.facet.ndk.NdkFacetType;
 import com.android.tools.idea.gradle.project.model.NdkModuleModel;
@@ -31,6 +32,7 @@ import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Computable;
+import com.intellij.platform.workspace.storage.MutableEntityStorage;
 import java.util.Collection;
 import java.util.Map;
 import org.jetbrains.annotations.NotNull;
@@ -63,7 +65,11 @@ public class NdkModuleModelDataService extends ModuleModelDataService<NdkModuleM
           //noinspection UnstableApiUsage
           model.addFacet(facet, ExternalSystemApiUtil.toExternalSource(GradleConstants.SYSTEM_ID));
         }
-        facet.setNdkModuleModel(ndkModuleModelNode.getData());
+        NdkModuleModel ndkModuleModel = ndkModuleModelNode.getData();
+        facet.updateSelectedVariantAbi(ndkModuleModel);
+        // Persist NdkModuleModel as a Workspace Model entity so phased sync and reopen can share the same storage mechanism.
+        MutableEntityStorage storage = modelsProvider.getActualStorageBuilder();
+        NdkModuleModelEntityKt.setNdkModuleModelFromDataNode(storage, module, ndkModuleModel);
       }
     }
   }
@@ -74,9 +80,11 @@ public class NdkModuleModelDataService extends ModuleModelDataService<NdkModuleM
                          @NotNull ProjectData projectData,
                          @NotNull Project project,
                          @NotNull IdeModifiableModelsProvider modelsProvider) {
+    MutableEntityStorage storage = modelsProvider.getActualStorageBuilder();
     for (Module module : toRemoveComputable.get()) {
       ModifiableFacetModel facetModel = modelsProvider.getModifiableFacetModel(module);
       removeAllFacets(facetModel, NdkFacet.getFacetTypeId());
+      NdkModuleModelEntityKt.removeNdkModuleModelFromStorage(storage, module);
     }
   }
 }

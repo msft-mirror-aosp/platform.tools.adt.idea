@@ -1,0 +1,12 @@
+// ART: Override for kt15652.out — ART prints (Unknown Source:0) instead of (kt15652.kt) for the
+// ART: synthetic main(String[]) bridge method with no LineNumberTable (b/589751908).
+LineBreakpoint created at kt15652.kt:6
+Run Java
+Connected to the target VM
+kt15652.kt:6
+Disconnected from the target VM
+
+Process finished with exit code 1
+Exception in thread "main" java.lang.Exception
+	at test.Kt15652Kt.main(kt15652.kt:6)
+	at test.Kt15652Kt.main(Unknown Source:0)  // ART: JVM expects test.Kt15652Kt.main(kt15652.kt)

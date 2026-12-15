@@ -43,10 +43,7 @@ class SimpleperfTraceParserTest {
     // Create the trace file that'll be used for this test by copying the test trace file to a temp file.
 
     myTraceFile =
-      File("C:\\Users\\vaage\\Desktop\\cpu_trace.trace").also {
-        if (it.exists()) {
-          it.delete()
-        }
+      FileUtil.createTempFile("cpu_trace", ".trace", true).also {
         it.writeBytes(CpuProfilerTestUtils.traceFileToByteString("simpleperf.trace").toByteArray())
       }
 

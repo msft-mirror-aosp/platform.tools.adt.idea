@@ -36,12 +36,11 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import kotlin.Lazy;
 import kotlin.LazyKt;
-import kotlin.Unit;
-import kotlin.jvm.functions.Function1;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
@@ -69,13 +68,13 @@ public class CpuThreadTrackModel implements CpuAnalyzable<CpuThreadTrackModel> {
    */
   @NotNull private final Lazy<Map<String, List<CaptureNode>>> lazyNameToNodes;
 
-  @NotNull private final Function1<Runnable, Unit> myRunInBackground;
+  @NotNull private final Executor myBackgroundExecutor;
 
   public CpuThreadTrackModel(@NotNull CpuCapture capture,
                              @NotNull CpuThreadInfo threadInfo,
                              @NotNull Timeline timeline,
                              @NotNull MultiSelectionModel<CpuAnalyzable<?>> multiSelectionModel,
-                             @NotNull Function1<Runnable, Unit> runModelUpdate) {
+                             @NotNull Executor backgroundExecutor) {
     myThreadStateChartModel = new StateChartModel<>();
     myThreadStateTooltip = new CpuThreadsTooltip(timeline);
     // CallChart always uses wall-clock time, a.k.a. ClockType.GLOBAL
@@ -86,7 +85,7 @@ public class CpuThreadTrackModel implements CpuAnalyzable<CpuThreadTrackModel> {
     myThreadInfo = threadInfo;
     myTimeline = timeline;
     myMultiSelectionModel = multiSelectionModel;
-    myRunInBackground = runModelUpdate;
+    myBackgroundExecutor = backgroundExecutor;
 
     if (capture.getSystemTraceData() != null) {
       myThreadStateSeries = new LazyDataSeries<>(() -> capture.getSystemTraceData().getThreadStatesForThread(threadInfo.getId()));
@@ -133,21 +132,21 @@ public class CpuThreadTrackModel implements CpuAnalyzable<CpuThreadTrackModel> {
     // Flame Chart
     CpuAnalysisChartModel<CpuThreadTrackModel> flameChart =
       new CpuAnalysisChartModel<>(CpuAnalysisTabModel.Type.FLAME_CHART, selectionRange, myCapture,
-                                  CpuThreadTrackModel::getCaptureNode, myRunInBackground);
+                                  CpuThreadTrackModel::getCaptureNode, myBackgroundExecutor);
     flameChart.getDataSeries().add(this);
     model.addTabModel(flameChart);
 
     // Top Down
     CpuAnalysisChartModel<CpuThreadTrackModel> topDown =
       new CpuAnalysisChartModel<>(CpuAnalysisTabModel.Type.TOP_DOWN, selectionRange, myCapture,
-                                  CpuThreadTrackModel::getCaptureNode, myRunInBackground);
+                                  CpuThreadTrackModel::getCaptureNode, myBackgroundExecutor);
     topDown.getDataSeries().add(this);
     model.addTabModel(topDown);
 
     // Bottom Up
     CpuAnalysisChartModel<CpuThreadTrackModel> bottomUp =
       new CpuAnalysisChartModel<>(CpuAnalysisTabModel.Type.BOTTOM_UP, selectionRange, myCapture,
-                                  CpuThreadTrackModel::getCaptureNode, myRunInBackground);
+                                  CpuThreadTrackModel::getCaptureNode, myBackgroundExecutor);
     bottomUp.getDataSeries().add(this);
     model.addTabModel(bottomUp);
 

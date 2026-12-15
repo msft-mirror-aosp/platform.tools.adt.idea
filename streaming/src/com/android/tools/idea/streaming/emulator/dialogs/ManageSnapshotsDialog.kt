@@ -29,10 +29,9 @@ import com.android.tools.idea.streaming.StreamingBundle.message
 import com.android.tools.idea.streaming.core.textComponent
 import com.android.tools.idea.streaming.emulator.EmptyStreamObserver
 import com.android.tools.idea.streaming.emulator.EmulatorController
-import com.android.tools.idea.streaming.emulator.EmulatorView
+import com.android.tools.idea.streaming.emulator.EmulatorLongRunningOperationListener
 import com.google.common.html.HtmlEscapers
 import com.google.common.util.concurrent.Futures.immediateFuture
-import com.intellij.CommonBundle
 import com.intellij.execution.runners.ExecutionUtil.getLiveIndicator
 import com.intellij.ide.ActivityTracker
 import com.intellij.ide.setToolTipText
@@ -50,9 +49,6 @@ import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.ui.DialogWrapper
-import com.intellij.openapi.ui.DialogWrapper.IdeModalityType
-import com.intellij.openapi.ui.ValidationInfo
-import com.intellij.openapi.util.DimensionService
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.NlsSafe
 import com.intellij.openapi.util.io.NioFiles
@@ -64,10 +60,8 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.LayeredIcon
 import com.intellij.ui.TableUtil
 import com.intellij.ui.ToolbarDecorator
-import com.intellij.ui.components.DialogManager
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
-import com.intellij.ui.components.dialog
 import com.intellij.ui.dsl.builder.Align
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.AlignY
@@ -89,7 +83,6 @@ import java.awt.Component
 import java.awt.Dimension
 import java.awt.EventQueue
 import java.awt.Font
-import java.awt.event.ActionEvent
 import java.awt.event.MouseEvent
 import java.io.IOException
 import java.nio.file.Path
@@ -103,12 +96,10 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.imageio.ImageIO
-import javax.swing.AbstractAction
 import javax.swing.Icon
 import javax.swing.JButton
 import javax.swing.JPanel
 import javax.swing.JTable
-import javax.swing.JTextField
 import javax.swing.ListSelectionModel
 import javax.swing.RowSorter
 import javax.swing.SortOrder
@@ -124,11 +115,15 @@ import kotlin.concurrent.read
 import kotlin.concurrent.write
 import kotlin.math.max
 import org.jetbrains.annotations.Nls
-import org.jetbrains.annotations.NonNls
 import org.jetbrains.kotlin.utils.SmartSet
 
 /** Dialog for managing emulator snapshots. */
-internal class ManageSnapshotsDialog(private val emulator: EmulatorController, private val emulatorView: EmulatorView) {
+internal class ManageSnapshotsDialog(emulator: EmulatorController) :
+  AbstractExtendedControlsDialog(
+    emulator,
+    message("manage.snapshots.dialog.title", emulator.emulatorId.avdName),
+    ::ManageSnapshotsDialog,
+  ) {
 
   private val snapshotTableModel = SnapshotTableModel()
   private val snapshotTable = SnapshotTable(snapshotTableModel)
@@ -157,10 +152,6 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
         }
       }
     }
-  /** An invisible text field used to trigger clearing of the error messages. See the [clearError] function. */
-  private var validationText = JTextField()
-  /** Dialog wrapper. Not null when and only when the dialog is shown. */
-  private var dialogManager: DialogWrapper? = null
   private val snapshotManager = SnapshotManager(emulator)
   private val backgroundExecutor = createBoundedApplicationPoolExecutor("ManageSnapshotsDialog", 1)
   /** Used to avoid deleting a snapshot folder while accessing files under that folder. Particularly important on Windows. */
@@ -186,7 +177,7 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
   }
 
   /** Creates contents of the dialog. */
-  private fun createPanel(): DialogPanel {
+  override fun createPanel(): DialogPanel {
     return panel {
       row { label(message("manage.snapshots.list.title")) }
       row {
@@ -314,11 +305,11 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
           createSnapshotButton.transferFocusBackward() // Transfer focus to the table.
           createSnapshotButton.isEnabled = false // Disable the button temporarily.
           startLongOperation(message("manage.snapshots.label.saving.snapshot"))
-          emulatorView.showLongRunningOperationIndicator(message("manage.snapshots.saving.state"))
+          notifyLongRunningOperation(message("manage.snapshots.saving.state"))
         }
 
         override fun onCompleted() {
-          EventQueue.invokeLater { emulatorView.hideLongRunningOperationIndicator() }
+          EventQueue.invokeLater { notifyLongRunningOperation(null) }
           invokeLaterIfDialogIsShowing { finished() }
           try {
             backgroundExecutor.submit {
@@ -340,7 +331,7 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
         }
 
         override fun onError(t: Throwable) {
-          EventQueue.invokeLater { emulatorView.hideLongRunningOperationIndicator() }
+          EventQueue.invokeLater { notifyLongRunningOperation(null) }
           invokeLaterIfDialogIsShowing {
             showError()
             finished()
@@ -359,7 +350,11 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
         }
       }
 
-    emulator.saveSnapshot(snapshotId, completionTracker)
+    try {
+      emulator.saveSnapshot(snapshotId, completionTracker)
+    } catch (e: RuntimeException) {
+      completionTracker.onError(e)
+    }
   }
 
   private fun loadSnapshot() {
@@ -371,7 +366,7 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
 
         init {
           startLongOperation(message("manage.snapshots.loading.snapshot"))
-          emulatorView.showLongRunningOperationIndicator(message("manage.snapshots.loading.snapshot"))
+          notifyLongRunningOperation(message("manage.snapshots.loading.snapshot"))
         }
 
         override fun onNext(message: SnapshotPackage) {
@@ -387,12 +382,12 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
         }
 
         override fun onCompleted() {
-          EventQueue.invokeLater { emulatorView.hideLongRunningOperationIndicator() }
+          EventQueue.invokeLater { notifyLongRunningOperation(null) }
           invokeLaterIfDialogIsShowing { endLongOperation() }
         }
 
         override fun onError(t: Throwable) {
-          EventQueue.invokeLater { emulatorView.hideLongRunningOperationIndicator() }
+          EventQueue.invokeLater { notifyLongRunningOperation(null) }
           invokeLaterIfDialogIsShowing {
             showError(message("manage.snapshots.error.loading.snapshot.with.log"))
             endLongOperation()
@@ -400,7 +395,11 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
         }
       }
 
-    emulator.loadSnapshot(snapshotToLoad.snapshotId, errorHandler)
+    try {
+      emulator.loadSnapshot(snapshotToLoad.snapshotId, errorHandler)
+    } catch (e: RuntimeException) {
+      errorHandler.onError(e)
+    }
   }
 
   private fun editSnapshot() {
@@ -504,79 +503,43 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
     runningOperationLabel.isVisible = false
   }
 
-  /** Shows a red error message at the bottom of the dialog. */
-  private fun showError(@Nls message: String) {
-    // Unfortunately, DialogWrapper.setErrorInfoAll and the related methods are protected
-    // and cannot be called directly since we are not subclassing DialogWrapper. To get
-    // around this limitation we take advantage of the existing setErrorInfoAll call in
-    // the MyDialogWrapper.performAction method in components.kt.
-    (dialogManager as DialogManager?)?.performAction {
-      validationText.text = message
-      listOf(ValidationInfo(message), ValidationInfo(message, validationText))
+  @UiThread
+  private fun notifyLongRunningOperation(@Nls text: String?) {
+    val application = ApplicationManager.getApplication()
+    if (application != null && !application.isDisposed) {
+      application.messageBus.syncPublisher(EmulatorLongRunningOperationListener.TOPIC).longRunningOperationStateChanged(emulator, text)
     }
   }
 
-  /** Clears the error message at the bottom of the dialog. */
-  private fun clearError() {
-    // Changing validationText.text triggers a call to setErrorInfoAll(emptyList()) in
-    // the MyDialogWrapper.clearErrorInfoOnFirstChange method in components.kt.
-    validationText.text = ""
-  }
-
   /** Creates the dialog wrapper. */
-  fun createWrapper(project: Project? = null, parent: Component? = null): DialogWrapper {
-    return dialog(
-        title = message("manage.snapshots.dialog.title", emulator.emulatorId.avdName),
-        resizable = true,
-        panel = createPanel(),
-        project = project,
-        parent = parent,
-        modality = IdeModalityType.MODELESS,
-        createActions = { listOf(CloseDialogAction()) },
-      )
-      .apply {
-        dialogManager = this
+  override fun createWrapper(project: Project?, parent: Component?): DialogWrapper {
+    return super.createWrapper(project, parent).apply {
+      backgroundExecutor.submit { readBootModeAndSnapshotList() }
 
-        backgroundExecutor.submit { readBootModeAndSnapshotList() }
+      val connection = ApplicationManager.getApplication().messageBus.connect(disposable)
+      connection.subscribe(LafManagerListener.TOPIC, LafManagerListener { updateSelectionState() })
 
-        setInitialLocationCallback {
-          val dimensionService = DimensionService.getInstance()
-          val savedSize = dimensionService.getSize(DIMENSION_SERVICE_KEY, project)
-          if (savedSize != null) {
-            setSize(savedSize.width, savedSize.width)
-          }
-          return@setInitialLocationCallback dimensionService.getLocation(DIMENSION_SERVICE_KEY, project)
+      onDispose {
+        // The dialog is closing, but we still need to wait for all background operations to finish.
+        // Cancel unfinished icon loading.
+        for (future in snapshotTableModel.snapshotIconMap.values) {
+          future.cancel(true)
         }
 
-        val connection = ApplicationManager.getApplication().messageBus.connect(disposable)
-        connection.subscribe(LafManagerListener.TOPIC, LafManagerListener { updateSelectionState() })
-
-        Disposer.register(disposable) {
-          val dimensionService = DimensionService.getInstance()
-          dimensionService.setLocation(DIMENSION_SERVICE_KEY, location, project)
-          dimensionService.setSize(DIMENSION_SERVICE_KEY, size, project)
-
-          // The dialog is closing, but we still need to wait for all background operations to finish.
-          dialogManager = null
-          // Cancel unfinished icon loading.
-          for (future in snapshotTableModel.snapshotIconMap.values) {
-            future.cancel(true)
-          }
-
-          backgroundExecutor.shutdown()
-          ProgressManager.getInstance()
-            .run(
-              object : Task.Backgroundable(project, message("manage.snapshots.progress.saving.changes"), false) {
-                override fun run(indicator: ProgressIndicator) {
-                  if (!backgroundExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
-                    thisLogger().warn("Background activity is still running after 5 seconds")
-                  }
-                  snapshotIoLock.write {} // Wait for all file read operations to complete.
+        backgroundExecutor.shutdown()
+        ProgressManager.getInstance()
+          .run(
+            object : Task.Backgroundable(project, message("manage.snapshots.progress.saving.changes"), false) {
+              override fun run(indicator: ProgressIndicator) {
+                if (!backgroundExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                  thisLogger().warn("Background activity is still running after 5 seconds")
                 }
+                snapshotIoLock.write {} // Wait for all file read operations to complete.
               }
-            )
-        }
+            }
+          )
       }
+    }
   }
 
   /*
@@ -656,7 +619,7 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
   }
 
   private fun invokeLaterIfDialogIsShowing(runnable: Runnable) {
-    dialogManager?.disposable?.let {
+    dialogWrapper?.disposable?.let {
       val disposableRunnable = DisposableRunnable(runnable)
       Disposer.register(it, disposableRunnable)
       EventQueue.invokeLater { disposableRunnable.run() }
@@ -1147,18 +1110,6 @@ internal class ManageSnapshotsDialog(private val emulator: EmulatorController, p
       return if (isPreferredSizeSet) super.getPreferredSize() else JBUI.size(preferredWidth, preferredHeight)
     }
   }
-
-  private class CloseDialogAction : AbstractAction(CommonBundle.getCloseButtonText()) {
-
-    init {
-      putValue(DialogWrapper.DEFAULT_ACTION, true)
-    }
-
-    override fun actionPerformed(event: ActionEvent) {
-      val wrapper = DialogWrapper.findInstance(event.source as? Component)
-      wrapper?.close(DialogWrapper.CLOSE_EXIT_CODE)
-    }
-  }
 }
 
 private fun formatPrettySnapshotDateTime(time: Long): String =
@@ -1187,5 +1138,3 @@ private val TIMESTAMP_FORMAT = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US
 private const val HEADER_GAP = 17
 
 private const val QUICK_BOOT_SNAPSHOT_MODEL_ROW = 0 // The QuickBoot snapshot is always first in the list.
-
-@NonNls private val DIMENSION_SERVICE_KEY = "#${ManageSnapshotsDialog::class.qualifiedName}"

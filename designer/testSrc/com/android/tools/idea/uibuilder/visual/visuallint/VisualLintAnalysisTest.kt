@@ -23,8 +23,8 @@ import com.android.tools.idea.rendering.RenderTestUtil
 import com.android.tools.idea.testing.AndroidGradleProjectRule
 import com.android.tools.idea.uibuilder.model.NlComponentRegistrar
 import com.android.tools.rendering.RenderTask
-import com.android.tools.visuallint.VisualLintBaseConfigIssues
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
+import com.android.tools.uicheck.studio.UiCheckBaseConfigIssues
 import com.intellij.codeHighlighting.HighlightDisplayLevel
 import com.intellij.codeInsight.daemon.HighlightDisplayKey
 import com.intellij.lang.annotation.HighlightSeverity
@@ -68,7 +68,7 @@ class VisualLintAnalysisTest {
     projectRule.fixture.enableInspections(*visualLintInspections)
     InspectionProfileManager.getInstance(projectRule.project)
       .currentProfile
-      .setErrorLevel(HighlightDisplayKey.find(VisualLintErrorType.BOUNDS.shortName)!!, HighlightDisplayLevel.ERROR, projectRule.project)
+      .setErrorLevel(HighlightDisplayKey.find(UiCheckErrorType.BOUNDS.shortName)!!, HighlightDisplayLevel.ERROR, projectRule.project)
   }
 
   @After
@@ -98,7 +98,7 @@ class VisualLintAnalysisTest {
     issues.forEach {
       assertEquals("Visual Lint Issue", it.category)
       when ((it as VisualLintRenderIssue).type) {
-        VisualLintErrorType.OVERLAP -> {
+        UiCheckErrorType.OVERLAP -> {
           assertEquals(3, it.models.size)
           assertEquals("text_dashboard <TextView> is covered by imageView <ImageView>", it.summary)
           assertEquals(
@@ -108,7 +108,7 @@ class VisualLintAnalysisTest {
           )
           assertEquals(HighlightSeverity.WARNING, it.severity)
         }
-        VisualLintErrorType.BOTTOM_NAV -> {
+        UiCheckErrorType.BOTTOM_NAV -> {
           assertEquals(3, it.models.size)
           assertEquals("Bottom navigation bar is not recommended for breakpoints over 600dp", it.summary)
           assertEquals(
@@ -122,7 +122,7 @@ class VisualLintAnalysisTest {
           assertNotNull(it.hyperlinkListener)
           assertEquals(HighlightSeverity.WARNING, it.severity)
         }
-        VisualLintErrorType.LONG_TEXT -> {
+        UiCheckErrorType.LONG_TEXT -> {
           assertEquals(2, it.models.size)
           assertEquals("text_notifications <TextView> has lines containing more than 120 characters", it.summary)
           assertEquals(
@@ -135,7 +135,7 @@ class VisualLintAnalysisTest {
           assertNotNull(it.hyperlinkListener)
           assertEquals(HighlightSeverity.WARNING, it.severity)
         }
-        VisualLintErrorType.BOUNDS -> {
+        UiCheckErrorType.BOUNDS -> {
           assertEquals(2, it.models.size)
           assertEquals("imageView <ImageView> is partially hidden in layout", it.summary)
           assertEquals(
@@ -145,7 +145,7 @@ class VisualLintAnalysisTest {
           )
           assertEquals(HighlightSeverity.ERROR, it.severity)
         }
-        VisualLintErrorType.BUTTON_SIZE -> {
+        UiCheckErrorType.BUTTON_SIZE -> {
           assertEquals(4, it.models.size)
           assertEquals("The button button <Button> is too wide", it.summary)
           assertEquals(
@@ -155,7 +155,7 @@ class VisualLintAnalysisTest {
           )
           assertEquals(HighlightSeverity.WARNING, it.severity)
         }
-        VisualLintErrorType.TEXT_FIELD_SIZE -> {
+        UiCheckErrorType.TEXT_FIELD_SIZE -> {
           assertEquals(3, it.models.size)
           assertEquals("The text field text_field <EditText> is too wide", it.summary)
           assertEquals(
@@ -181,8 +181,8 @@ class VisualLintAnalysisTest {
     issues
       .map { it as VisualLintRenderIssue }
       .forEach {
-        assertNotEquals(VisualLintErrorType.BOUNDS, it.type)
-        assertNotEquals(VisualLintErrorType.TEXT_FIELD_SIZE, it.type)
+        assertNotEquals(UiCheckErrorType.BOUNDS, it.type)
+        assertNotEquals(UiCheckErrorType.TEXT_FIELD_SIZE, it.type)
       }
 
     val wearLayout = projectRule.project.baseDir.findFileByRelativePath("app/src/main/res/layout/wear_layout.xml")!!
@@ -190,7 +190,7 @@ class VisualLintAnalysisTest {
     issueProvider.clear()
     analyzeFile(module, filesToAnalyze, "_device_class_phone")
     assertEquals(7, issues.size)
-    issues.map { it as VisualLintRenderIssue }.forEach { assertNotEquals(VisualLintErrorType.WEAR_MARGIN, it.type) }
+    issues.map { it as VisualLintRenderIssue }.forEach { assertNotEquals(UiCheckErrorType.WEAR_MARGIN, it.type) }
 
     issueProvider.clear()
     analyzeFile(module, filesToAnalyze, "wearos_square")
@@ -198,7 +198,7 @@ class VisualLintAnalysisTest {
     analyzeFile(module, filesToAnalyze, "wearos_small_round")
     analyzeFile(module, filesToAnalyze, "wearos_large_round")
     assertEquals(12, issues.size)
-    val wearIssues = issues.filterIsInstance<VisualLintRenderIssue>().filter { it.type == VisualLintErrorType.WEAR_MARGIN }
+    val wearIssues = issues.filterIsInstance<VisualLintRenderIssue>().filter { it.type == UiCheckErrorType.WEAR_MARGIN }
     assertEquals(5, wearIssues.size)
     wearIssues.forEach {
       assertEquals("Visual Lint Issue", it.category)
@@ -276,7 +276,7 @@ class VisualLintAnalysisTest {
         try {
           val result = task.render().get()
           val service = VisualLintService.getInstance(projectRule.project)
-          service.analyzeAfterModelUpdate(issueProvider, result, nlModel, VisualLintBaseConfigIssues())
+          service.analyzeAfterModelUpdate(issueProvider, result, nlModel, UiCheckBaseConfigIssues())
         } catch (ex: Exception) {
           throw RuntimeException(ex)
         }

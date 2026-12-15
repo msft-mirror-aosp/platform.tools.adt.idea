@@ -20,6 +20,8 @@ import com.android.tools.profiler.proto.Memory.TrackStatus
 import com.android.tools.profiler.proto.Trace
 import com.google.common.truth.Truth.assertThat
 import com.google.wireless.android.sdk.stats.LeakCanaryTaskMetadata.LeakAnalysis
+import com.google.wireless.android.sdk.stats.LeakCanaryTaskMetadata.PreStartCheck
+import com.google.wireless.android.sdk.stats.LeakCanaryTaskMetadata.Warning
 import com.google.wireless.android.sdk.stats.TaskFailedMetadata.AllocationTrackStatus
 import com.google.wireless.android.sdk.stats.TaskFailedMetadata.HeapDumpStatus
 import com.google.wireless.android.sdk.stats.TaskFailedMetadata.LeakCanaryProcessingStatus
@@ -107,6 +109,22 @@ class TaskMetadataMappersTest {
     for (errorCode in LeakCanaryStartErrorCode.entries) {
       val statsProto = errorCode.toStatsProto()
       assertThat(statsProto.errorCode).isEqualTo(LeakCanaryStartStatus.ErrorCode.valueOf(errorCode.name))
+    }
+  }
+
+  @Test
+  fun testLeakCanaryWarningCodeToStatsProto() {
+    for (warningCode in LeakCanaryWarningCode.entries) {
+      val statsProto = warningCode.toStatsProto()
+      assertThat(statsProto.code).isEqualTo(Warning.WarningCode.valueOf(warningCode.name))
+    }
+  }
+
+  @Test
+  fun testLeakCanaryPreStartCheckResultToStatsProto() {
+    for (checkResult in LeakCanaryPreStartCheckResult.entries) {
+      val statsProto = checkResult.toStatsProto()
+      assertThat(statsProto.result).isEqualTo(PreStartCheck.CheckResult.valueOf(checkResult.name))
     }
   }
 

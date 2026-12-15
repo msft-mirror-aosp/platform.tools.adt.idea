@@ -17,10 +17,15 @@
 
 package com.android.tools.idea.testing
 
+import com.android.ide.common.resources.ResourceRepository
 import com.android.testutils.waitForCondition
+import com.android.tools.idea.res.ModuleResourceKotlinCacheInvalidator
+import com.android.tools.idea.res.ModuleResourceRepository
+import com.android.tools.idea.res.ResourceFolderRepository
 import com.android.tools.idea.res.StudioResourceRepositoryManager
 import com.android.tools.idea.testing.AndroidTestUtilsHelpers.splitWindows
 import com.android.tools.res.LocalResourceRepository
+import com.android.tools.res.MultiResourceRepository
 import com.android.utils.text.ellipsize
 import com.google.common.truth.Truth.assertWithMessage
 import com.intellij.codeInsight.intention.IntentionAction
@@ -30,11 +35,14 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.application.impl.TestOnlyThreading
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.impl.FileDocumentManagerImpl
 import com.intellij.openapi.module.Module
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.guessProjectDir
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiDocumentManager
@@ -297,14 +305,22 @@ fun waitForResourceRepositoryUpdates(facet: AndroidFacet, timeout: Long = 2, uni
   waitForUpdates(StudioResourceRepositoryManager.getInstance(facet).projectResources, timeout, unit)
 }
 
-/** Waits for the app resource repository to finish currently pending updates. */
+/**
+ * Waits for the app resource repository to finish currently pending updates, including any background K2 cache invalidations scheduled by
+ * [ModuleResourceKotlinCacheInvalidator]. Tests that edit resources before checking Kotlin resolution or highlighting should call this (or
+ * [waitForUpdates]) rather than only pumping EDT events.
+ */
 @Throws(InterruptedException::class, TimeoutException::class)
 @JvmOverloads
 fun waitForResourceRepositoryUpdates(module: Module, timeout: Long = 2, unit: TimeUnit = TimeUnit.SECONDS) {
   waitForUpdates(StudioResourceRepositoryManager.getInstance(module)!!.projectResources, timeout, unit)
 }
 
-/** Waits for the app resource repository to finish currently pending updates. */
+/**
+ * Waits for [repository] to finish currently pending updates, including any background K2 cache invalidations scheduled by
+ * [ModuleResourceKotlinCacheInvalidator]. Tests that edit resources before checking Kotlin resolution or highlighting should call this
+ * rather than only pumping EDT events.
+ */
 @Throws(InterruptedException::class, TimeoutException::class)
 @JvmOverloads
 fun waitForUpdates(repository: LocalResourceRepository<*>, timeout: Long = 2, unit: TimeUnit = TimeUnit.SECONDS) {
@@ -314,7 +330,44 @@ fun waitForUpdates(repository: LocalResourceRepository<*>, timeout: Long = 2, un
   val done = AtomicBoolean()
   repository.invokeAfterPendingUpdatesFinish(SameThreadExecutor.INSTANCE) { done.set(true) }
   waitForCondition(timeout, unit) { done.get() }
+  waitForPendingResourceKotlinInvalidations(repository, timeout, unit)
 }
+
+/** Waits for pending background [ModuleResourceKotlinCacheInvalidator] flushes, releasing the write-intent lock if called on the EDT. */
+@Throws(InterruptedException::class, TimeoutException::class)
+fun ModuleResourceKotlinCacheInvalidator.waitForPendingInvalidations(timeout: Long, unit: TimeUnit) {
+  if (EDT.isCurrentThreadEdt()) {
+    TestOnlyThreading.releaseTheAcquiredWriteIntentLockThenExecuteActionAndTakeWriteIntentLockBack {
+      awaitPendingInvalidations(timeout, unit)
+    }
+  } else {
+    awaitPendingInvalidations(timeout, unit)
+  }
+}
+
+private fun waitForPendingResourceKotlinInvalidations(repository: LocalResourceRepository<*>, timeout: Long, unit: TimeUnit) {
+  val project = findProject(repository)?.takeUnless(Project::isDisposed) ?: return
+  val invalidator = ModuleResourceKotlinCacheInvalidator.getInstanceIfCreated(project) ?: return
+  val app = ApplicationManager.getApplication()
+  if (app.isWriteAccessAllowed || (!EDT.isCurrentThreadEdt() && app.isReadAccessAllowed)) {
+    if (invalidator.hasPendingInvalidations()) {
+      Logger.getInstance("com.android.tools.idea.testing.AndroidTestUtils")
+        .warn(
+          "Skipping wait for pending ModuleResourceKotlinCacheInvalidator flushes while holding a write or off-EDT read lock to avoid deadlock."
+        )
+    }
+    return
+  }
+  invalidator.waitForPendingInvalidations(timeout, unit)
+}
+
+private fun findProject(repository: ResourceRepository): Project? =
+  when (repository) {
+    is ModuleResourceRepository -> repository.project
+    is ResourceFolderRepository -> if (repository.facet.isDisposed) null else repository.facet.module.project
+    is MultiResourceRepository<*> -> repository.children.firstNotNullOfOrNull(::findProject)
+    else -> null
+  }
 
 /**
  * Invalidates the file document to ensure it is reloaded from scratch. This will ensure that we run the code path that requires the read

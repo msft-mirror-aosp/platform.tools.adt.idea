@@ -178,7 +178,7 @@ class NavPropertiesViewTest : NavTestCase() {
     val propertiesView = NavPropertiesView(propertiesModel)
 
     val provider = NlPropertiesProvider(facet)
-    val propertiesTable = provider.getProperties(propertiesModel, null, listOf(component))
+    val propertiesTable = provider.getProperties(propertiesModel, listOf(component))
     val panel = FakeInspectorPanel()
 
     for (builder in propertiesView.main.builders) {

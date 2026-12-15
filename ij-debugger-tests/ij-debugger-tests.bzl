@@ -38,6 +38,8 @@ def debugger_test(
         test_dep,
         "//tools/adt/idea/ij-debugger-tests/lib:bazel-runner",
         "@tools_idea//:main_test_lib",
+        "@tools_idea//java/java-impl/testFramework:testFramework",
+        "@tools_idea//plugins/gradle/plugin:plugin",
     ] + [it.replace("@community/", "@tools_idea/").replace("@lib/", "@tools_idea_lib/") for it in TEST_FRAMEWORK_DEPS]
 
     test_jar = test_dep.removeprefix("@tools_idea/").replace(":", "/") + ".jar"
@@ -74,6 +76,8 @@ def debugger_test(
             "//prebuilts/tools/common/m2:r8.jar",
             "//prebuilts/tools/linux-x86_64/art",
             "//prebuilts/tools/linux-x86_64/art:art_deps",
+            "//tools/adt/idea/ij-debugger-tests:art-expected-outputs",
+            "//tools/base/debuggers/native/coroutine/agent:coroutine_debugger_agent.so",
         ]
         jvm_flags = jvm_flags + [
             "-Didea.platform.prefix=AndroidStudio",

@@ -15,6 +15,7 @@
  */
 package com.android.tools.rendering.api
 
+import com.android.annotations.concurrency.Slow
 import com.android.ide.common.rendering.api.AssetRepository
 import com.android.tools.module.AndroidModuleInfo
 import com.android.tools.module.ModuleDependencies
@@ -41,7 +42,7 @@ interface RenderModelModule : IdeaModuleProvider, RenderModelModuleLoggingId {
 
   val assetRepository: AssetRepository?
 
-  val manifest: RenderModelManifest?
+  @get:Slow val manifest: RenderModelManifest?
 
   val resourceRepositoryManager: ResourceRepositoryManager
 

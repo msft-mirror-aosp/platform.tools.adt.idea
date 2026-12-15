@@ -19,7 +19,6 @@ import com.android.ide.common.repository.AgpVersion
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.BOOLEAN_TYPE
 import com.android.tools.idea.gradle.dsl.model.android.android
-import com.android.tools.idea.projectsystem.SourceProviderManager
 import com.android.tools.idea.projectsystem.gradle.isMainModule
 import com.android.tools.idea.util.androidFacet
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo
@@ -47,11 +46,10 @@ class AidlDefaultRefactoringProcessor : AgpUpgradeComponentRefactoringProcessor 
     val modules = ModuleManager.getInstance(project).modules.filter { it.isMainModule() }
     modules.forEach module@{ module ->
       val facet = module.androidFacet ?: return@module
-      // Note: This only finds the aidl directories for the main artifact.  This is probably OK.
-      val aidlDirectories = SourceProviderManager.getInstance(facet).sources.aidlDirectories
       // Note: This test is conservative in that any content (even e.g. empty subdirectories) under the aidl
       // roots will cause this processor to be active.
-      val isAidlUsed = aidlDirectories.any { it.exists() && it.children.isNotEmpty() }
+      val isAidlUsed =
+        facet.mainAndAndroidTestSourceProviders().any { provider -> provider.aidlDirectoryUrls.any(::isNonEmptySourceDirectoryUrl) }
       if (!isAidlUsed) return@module
       val buildModel = projectBuildModel.getModuleBuildModel(module) ?: return@module
       val aidlModel = buildModel.android().buildFeatures().aidl()

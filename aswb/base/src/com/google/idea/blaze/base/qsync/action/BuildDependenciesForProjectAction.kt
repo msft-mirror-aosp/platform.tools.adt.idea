@@ -19,11 +19,14 @@ import com.google.idea.blaze.base.actions.BlazeProjectAction
 import com.google.idea.blaze.base.logging.utils.querysync.QuerySyncActionStatsScope
 import com.google.idea.blaze.base.qsync.QuerySyncManager
 import com.google.idea.blaze.base.qsync.QuerySyncManager.Companion.getInstance
+import com.google.idea.blaze.qsync.QuerySyncProjectSnapshot
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.util.Computable
+import com.intellij.util.ui.UIUtil
 import javax.swing.Action
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -55,18 +58,19 @@ class BuildDependenciesForProjectAction : BlazeProjectAction() {
       return
     }
 
-    // TODO(b/581985883): The graph may only have the packages that were queried, so a large project that wasn't queried gets no warning.
-    // Check the count after the whole-project query in enableAnalysisForWholeProjectOperation instead.
+    val querySyncActionStats = QuerySyncActionStatsScope.create(project, this.javaClass, e)
+    // Ask once the whole project is queried. Before that, the graph may miss packages that weren't queried, or have packages that are no
+    // longer in the project, so its size isn't the project's.
+    syncMan.enableAnalysisForWholeProject(querySyncActionStats, QuerySyncManager.TaskOrigin.USER_ACTION) { refreshed ->
+      !isLarge(refreshed) || UIUtil.invokeAndWaitIfNeeded(Computable { WarningDialog(project).showAndGet() })
+    }
+  }
+
+  /** Returns whether the project in [snapshot] is large enough to warn before building its dependencies. */
+  private fun isLarge(snapshot: QuerySyncProjectSnapshot): Boolean {
     val externalDeps = snapshot.staleGraph.externalDependencyCountForStatsOnly
     logger.warn("Total external deps: $externalDeps")
-    if (externalDeps > EXTERNAL_DEPS_WARNING_THRESHOLD) {
-      if (!WarningDialog(project).showAndGet()) {
-        return
-      }
-    }
-
-    val querySyncActionStats = QuerySyncActionStatsScope.create(project, this.javaClass, e)
-    syncMan.enableAnalysisForWholeProject(querySyncActionStats, QuerySyncManager.TaskOrigin.USER_ACTION)
+    return externalDeps > EXTERNAL_DEPS_WARNING_THRESHOLD
   }
 
   internal class WarningDialog(project: Project) : DialogWrapper(project) {

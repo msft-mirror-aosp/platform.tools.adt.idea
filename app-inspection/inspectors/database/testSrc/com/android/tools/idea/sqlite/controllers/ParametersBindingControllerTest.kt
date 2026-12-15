@@ -22,6 +22,8 @@ import com.android.tools.idea.sqlite.model.SqliteStatementType
 import com.android.tools.idea.sqlite.ui.parametersBinding.ParametersBindingDialogView
 import com.android.tools.idea.sqlite.utils.toSqliteValues
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.application.impl.TestOnlyThreading
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.util.Disposer
 import com.intellij.psi.PsiElement
 import com.intellij.testFramework.DisposableRule
@@ -523,6 +525,32 @@ class ParametersBindingControllerTest {
           "select * from Foo where bar = ?",
           listOf("\"test\"").toSqliteValues(),
           "select * from Foo where bar = '\"test\"'",
+        )
+      )
+  }
+
+  @Test
+  fun testRunStatementOnEdtWithoutWriteIntentLock() {
+    // Prepare
+    val psiFile = AndroidSqlParserDefinition.parseSqlQuery(project, "select * from Foo where bar = :barVal")
+    val psiElement = runReadActionBlocking { psiFile.firstChild }
+    val controller = parametersBindingController(view, psiElement) { ranStatements.add(it) }
+    controller.setUp()
+    val listener = view.listeners.first()
+
+    // Act
+    TestOnlyThreading.releaseTheAcquiredWriteIntentLockThenExecuteActionAndTakeWriteIntentLockBack {
+      listener.bindingCompletedInvoked(mapOf(SqliteParameter(":barVal") to SqliteParameterValue.fromAny("42")))
+    }
+
+    // Assert
+    assertThat(ranStatements)
+      .containsExactly(
+        SqliteStatement(
+          SqliteStatementType.SELECT,
+          "select * from Foo where bar = ?",
+          listOf("42").toSqliteValues(),
+          "select * from Foo where bar = '42'",
         )
       )
   }

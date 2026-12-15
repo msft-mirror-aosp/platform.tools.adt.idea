@@ -36,6 +36,7 @@ import com.intellij.psi.xml.XmlFile
 import com.intellij.psi.xml.XmlTag
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.util.FileContentUtilCore
 import java.util.Collections
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -66,7 +67,11 @@ class StringResourceDataTest {
   fun setUp() {
     facet.properties.ALLOW_USER_CONFIGURATION = false
     resourceDirectory = fixture.copyDirectoryToProject("stringsEditor/base/res", "res")
+    createData()
+  }
 
+  /** Creates [data] from new repositories, which load the current contents of [resourceDirectory]. */
+  private fun createData() {
     val field = DynamicResourceValue(ResourceType.STRING, "L'Étranger")
 
     val dynamicRepository = DynamicValueResourceRepository.createForTest(facet, Collections.singletonMap("dynamic_key1", field))
@@ -378,6 +383,96 @@ class StringResourceDataTest {
     assertThat(newValue2.defaultValueAsString).isEqualTo("Key 2 default")
     assertThat(newValue2.translatedLocales.associate { Pair(it.toLocaleId(), value2.getTranslationAsString(it)) })
       .isEqualTo(expectedTranslations)
+  }
+
+  @Test
+  fun getDefaultLocaleXml_tracksSingleAndMultiFileTransitions() {
+    val fr = Locale.create("fr")
+    val hi = Locale.create("hi")
+    val zh = Locale.create("zh")
+
+    // fr has translations in a single file; hi is split across strings.xml and donottranslate.xml; zh has none:
+    val initialFrXml = findXmlFile("values-fr/strings.xml")
+    assertThat(data.getDefaultLocaleXml(fr)).isEqualTo(initialFrXml)
+    assertThat(data.getDefaultLocaleXml(hi)).isNull()
+    assertThat(data.getDefaultLocaleXml(zh)).isNull()
+
+    // Forcing a PSI reload invalidates the old XmlFile, but VirtualFile-backed lookup resolves the new XmlFile:
+    FileContentUtilCore.reparseFiles(listOf(initialFrXml.virtualFile))
+    assertThat(initialFrXml.isValid).isFalse()
+    val reloadedFrXml = findXmlFile("values-fr/strings.xml")
+    assertThat(reloadedFrXml.isValid).isTrue()
+    assertThat(data.getDefaultLocaleXml(fr)).isEqualTo(reloadedFrXml)
+    assertThat(data.getStringResource(newStringResourceKey("key2")).getTargetXmlFile(fr)).isEqualTo(reloadedFrXml)
+
+    // Adding the first zh translation makes values-zh/strings.xml the single file for zh:
+    val key1 = newStringResourceKey("key1")
+    assertThat(putTranslation(data.getStringResource(key1), zh, "一")).isTrue()
+    val zhStringsXml = findXmlFile("values-zh/strings.xml")
+    assertThat(data.getDefaultLocaleXml(zh)).isEqualTo(zhStringsXml)
+
+    // Renaming key1 preserves the single-file registration:
+    data.setKeyName(key1, "renamed_key1").getOnEdt()
+    val renamedKey1 = newStringResourceKey("renamed_key1")
+    assertThat(data.getDefaultLocaleXml(zh)).isEqualTo(zhStringsXml)
+
+    // Editing the zh translation replaces its entry and keeps the file registered:
+    assertThat(putTranslation(data.getStringResource(renamedKey1), zh, "二")).isTrue()
+    assertThat(data.getDefaultLocaleXml(zh)).isEqualTo(zhStringsXml)
+
+    // Deleting the sole zh translation drops zh back to zero files (null), which also shows that the rename and the edit didn't leave
+    // old items registered:
+    assertThat(putTranslation(data.getStringResource(renamedKey1), zh, "")).isTrue()
+    assertThat(data.getDefaultLocaleXml(zh)).isNull()
+
+    // Deleting both translations in values-hi/donottranslate.xml transitions hi from 2 files (null) to 1 file:
+    val doNotTranslateKey1 = data.keys.single { it.name == "donottranslate_key1" }
+    val doNotTranslateKey2 = data.keys.single { it.name == "donottranslate_key2" }
+    assertThat(putTranslation(data.getStringResource(doNotTranslateKey1), hi, "")).isTrue()
+    assertThat(data.getDefaultLocaleXml(hi)).isNull()
+    assertThat(putTranslation(data.getStringResource(doNotTranslateKey2), hi, "")).isTrue()
+    assertThat(data.getDefaultLocaleXml(hi)).isEqualTo(findXmlFile("values-hi/strings.xml"))
+  }
+
+  @Test
+  fun getDefaultLocaleXml_nameSharedWithDoNotTranslateFile_tracksSharedItemOnce() {
+    // key1 in both values/strings.xml and values-zh/donottranslate.xml yields two keys whose resources load the same zh item:
+    fixture.addFileToProject("res/values-zh/donottranslate.xml", "<resources><string name=\"key1\">一</string></resources>")
+    createData()
+    val zh = Locale.create("zh")
+    val key1Keys = data.keys.filter { it.name == "key1" }
+    assertThat(key1Keys.map { it.isFromDoNotTranslateFile }).containsExactly(false, true)
+    assertThat(data.getDefaultLocaleXml(zh)).isEqualTo(findXmlFile("values-zh/donottranslate.xml"))
+
+    // Deleting the translation through one of the resources leaves zh without any files:
+    assertThat(putTranslation(data.getStringResource(key1Keys.single { !it.isFromDoNotTranslateFile }), zh, "")).isTrue()
+    assertThat(data.getDefaultLocaleXml(zh)).isNull()
+  }
+
+  @Test
+  fun getTargetXmlFile_resolvesExistingAndFallbackFiles() {
+    val fr = Locale.create("fr")
+    val hi = Locale.create("hi")
+    val zh = Locale.create("zh")
+
+    val key1Resource = data.getStringResource(newStringResourceKey("key1"))
+    val key4Resource = data.getStringResource(newStringResourceKey("key4"))
+    val doNotTranslate1Resource = data.getStringResource(data.keys.single { it.name == "donottranslate_key1" })
+    val dynamicResource = data.getStringResource(StringResourceKey("dynamic_key1"))
+
+    assertThat(key1Resource.getTargetXmlFile(null)).isEqualTo(findXmlFile("values/strings.xml"))
+    assertThat(key4Resource.getTargetXmlFile(null)).isEqualTo(findXmlFile("values/strings.xml"))
+    assertThat(doNotTranslate1Resource.getTargetXmlFile(hi)).isEqualTo(findXmlFile("values-hi/donottranslate.xml"))
+    assertThat(key1Resource.getTargetXmlFile(fr)).isEqualTo(findXmlFile("values-fr/strings.xml"))
+    assertThat(key1Resource.getTargetXmlFile(hi)).isEqualTo(findXmlFile("values-hi/strings.xml"))
+    assertThat(key1Resource.getTargetXmlFile(zh)).isNull()
+    assertThat(dynamicResource.getTargetXmlFile(null)).isNull()
+    assertThat(dynamicResource.getTargetXmlFile(fr)).isNull()
+  }
+
+  private fun findXmlFile(relativePath: String): XmlFile {
+    val file = requireNotNull(resourceDirectory.findFileByRelativePath(relativePath)) { relativePath }
+    return requireNotNull(PsiManager.getInstance(project).findFile(file) as? XmlFile)
   }
 
   private fun putTranslation(resource: StringResource, locale: Locale, value: String): Boolean =

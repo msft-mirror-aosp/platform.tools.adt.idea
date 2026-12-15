@@ -15,7 +15,7 @@
  */
 package com.android.tools.idea.findings.model
 
-import com.google.play.androidpublisher.v3.Finding as ProtoFinding
+import com.google.play.developer.findings.v2main.Finding as ProtoFinding
 import com.intellij.openapi.diagnostic.Logger
 
 private val LOG = Logger.getInstance(FindingSeverity::class.java)

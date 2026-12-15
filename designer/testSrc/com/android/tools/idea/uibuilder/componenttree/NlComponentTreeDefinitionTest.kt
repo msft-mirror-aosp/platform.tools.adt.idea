@@ -38,6 +38,7 @@ import com.android.tools.adtui.workbench.Side
 import com.android.tools.adtui.workbench.Split
 import com.android.tools.adtui.workbench.ToolContent
 import com.android.tools.componenttree.treetable.TreeTableImpl
+import com.android.tools.componenttree.treetable.ViewTreeCellRenderer.ColoredViewRenderer
 import com.android.tools.idea.common.SyncNlModel
 import com.android.tools.idea.common.error.Issue
 import com.android.tools.idea.common.error.IssueModel
@@ -61,11 +62,15 @@ import com.android.tools.idea.testing.ui.FileOpenCaptureRule
 import com.android.tools.idea.ui.resourcemanager.ResourcePickerDialog
 import com.android.tools.idea.uibuilder.NlModelBuilderUtil
 import com.android.tools.idea.uibuilder.editor.LayoutNavigationManager
+import com.android.tools.idea.uibuilder.model.getViewGroupHandler
 import com.android.tools.idea.uibuilder.scene.SyncLayoutlibSceneManager
 import com.google.common.collect.ImmutableCollection
 import com.google.common.truth.Truth.assertThat
 import com.intellij.ide.impl.HeadlessDataManager
 import com.intellij.openapi.application.ApplicationInfo
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ex.ApplicationManagerEx
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
@@ -97,7 +102,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
 import org.mockito.ArgumentCaptor
+import org.mockito.Mockito.spy
 import org.mockito.Mockito.verify
+import org.mockito.kotlin.any
 import org.mockito.kotlin.whenever
 
 private const val TEST_DATA_PATH = "tools/adt/idea/designer/testData/componenttree"
@@ -596,6 +603,57 @@ class NlComponentTreeDefinitionTest {
 
   @RunsInEdt
   @Test
+  fun testIssueAddedAfterAttachIsShown() {
+    val content = createToolContent()
+    val model = createFlowModel()
+    val table = attach(content, model)
+    val textView = model.treeReader.find("a")!!
+    val issues = model.surface.issueModel
+    assertThat(renderWithLocksProhibited(table)).contains("TextView a")
+
+    // Issues may arrive after a render without any model notification. The issue badge should show them right away:
+    var hasIssue = true
+    val provider =
+      object : IssueProvider() {
+        override fun collectIssues(issueListBuilder: ImmutableCollection.Builder<Issue>) {
+          if (hasIssue) {
+            issueListBuilder.add(TestIssue("Problem", source = NlComponentIssueSource(textView)))
+          }
+        }
+      }
+    issues.addIssueProvider(provider)
+    issues.updateErrorsList()
+    assertThat(renderWithLocksProhibited(table)).contains("TextView a {Problem}")
+
+    // And remove the badge when the issue is fixed:
+    hasIssue = false
+    issues.updateErrorsList()
+    assertThat(renderWithLocksProhibited(table)).contains("TextView a")
+  }
+
+  @RunsInEdt
+  @Test
+  fun testIssueModelListenerIsAddedAndRemoved() {
+    val content = createToolContent()
+    val modelA = createFlowModel()
+    val issueModelA = spy(modelA.surface.issueModel)
+    whenever(modelA.surface.issueModel).thenReturn(issueModelA)
+    attach(content, modelA)
+    verify(issueModelA).addErrorModelListener(any())
+
+    val modelB = createFlowModel("other_layout.xml")
+    val issueModelB = spy(modelB.surface.issueModel)
+    whenever(modelB.surface.issueModel).thenReturn(issueModelB)
+    content.setToolContext(modelB.surface)
+    verify(issueModelA).removeErrorModelListener(any())
+    verify(issueModelB).addErrorModelListener(any())
+
+    Disposer.dispose(content)
+    verify(issueModelB).removeErrorModelListener(any())
+  }
+
+  @RunsInEdt
+  @Test
   fun testVisibilityBadge() {
     val content = createToolContent()
     val model = createFlowModel()
@@ -636,6 +694,286 @@ class NlComponentTreeDefinitionTest {
       assertThat(table.getToolTipText(rect.midX, rect.midY)).isEqualTo(expectedValue ?: "Visibility not set")
     }
   }
+
+  @RunsInEdt
+  @Test
+  fun testPaintDoesNotTakeLocks() {
+    val content = createToolContent()
+    val model = createFlowModel()
+    val table = attach(content, model)
+    assertThat(renderWithLocksProhibited(table))
+      .containsExactly(
+        "ConstraintLayout",
+        "TextView a",
+        "Button b",
+        "Switch c",
+        "Flow flow",
+        "@id/a",
+        "@id/b",
+        "@id/c",
+        "@id/include",
+        "@id/linear",
+        "<include> include",
+        "LinearLayout linear",
+        "CheckBox d",
+      )
+      .inOrder()
+
+    // Make the TextView gone. The tree and the visibility badge should show the new visibility without taking a lock:
+    val textView = model.treeReader.find("a")!!
+    WriteCommandAction.runWriteCommandAction(model.project) { textView.setAttribute(ANDROID_URI, ATTR_VISIBILITY, "gone") }
+    model.notifyModified(ChangeType.EDIT)
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat(renderWithLocksProhibited(table)).contains("TextView a (gone) [gone]")
+
+    // Add a component with an id. The tree should show the new component without taking a lock:
+    val constraint = model.treeReader.components.first()
+    val newTagText = "<TextView xmlns:android=\"$ANDROID_URI\" android:id=\"@+id/e\"/>"
+    val newTag = XmlElementFactory.getInstance(model.project).createTagFromText(newTagText)
+    constraint.addChild(NlComponent(model, newTag))
+    model.notifyModified(ChangeType.ADD_COMPONENTS)
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat(renderWithLocksProhibited(table)).contains("TextView e")
+  }
+
+  @RunsInEdt
+  @Test
+  fun testSelectedReferenceStaysSelectedAfterModelChange() {
+    val content = createToolContent()
+    val model = createFlowModel()
+    val table = attach(content, model)
+    val row = (0 until table.tree.rowCount).first { (table.tree.getPathForRow(it).lastPathComponent as? NlComponentReference)?.id == "b" }
+    table.setRowSelectionInterval(row, row)
+
+    // The references are created again when the tree is refreshed:
+    model.notifyModified(ChangeType.EDIT)
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat(table.selectedRow).isEqualTo(row)
+    assertThat((table.tree.getPathForRow(row).lastPathComponent as NlComponentReference).id).isEqualTo("b")
+  }
+
+  @RunsInEdt
+  @Test
+  fun testDuplicateReferencesAreShownOnce() {
+    val content = createToolContent()
+    val model = createFlowModel()
+    val table = attach(content, model)
+    val flow = model.treeReader.find("flow")!!
+
+    // Duplicate ids are common while typing. They are shown once, since equal references would be ambiguous in the tree:
+    WriteCommandAction.runWriteCommandAction(model.project) {
+      flow.setAttribute(SdkConstants.AUTO_URI, SdkConstants.CONSTRAINT_REFERENCED_IDS, "a,b,a")
+    }
+    model.notifyModified(ChangeType.EDIT)
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat(renderWithLocksProhibited(table).filter { it.startsWith("@id/") }).containsExactly("@id/a", "@id/b").inOrder()
+    val handler = flow.getViewGroupHandler {}!!
+    assertThat(handler.getComponentTreeChildCount(flow)).isEqualTo(2)
+    assertThat((handler.getComponentTreeChild(flow, 1) as NlComponentReference).id).isEqualTo("b")
+  }
+
+  @RunsInEdt
+  @Test
+  fun testTreeIsClearedWhenModelIsDisposed() {
+    val content = createToolContent()
+    val model = createFlowModel()
+    val table = attach(content, model)
+    assertThat(table.tree.rowCount).isGreaterThan(0)
+
+    // The model may be disposed before the panel:
+    Disposer.dispose(model)
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat(table.tree.rowCount).isEqualTo(0)
+    assertThat(renderWithLocksProhibited(table)).isEmpty()
+  }
+
+  @RunsInEdt
+  @Test
+  fun testDisposingPreviousModelDoesNotClearTree() {
+    val content = createToolContent()
+    val modelA = createFlowModel()
+    attach(content, modelA)
+    val modelB = createFlowModel("other_layout.xml")
+    val table = attach(content, modelB)
+
+    // The previous model is often disposed after the tree switched to another model:
+    Disposer.dispose(modelA)
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat((table.tree.getPathForRow(0).lastPathComponent as NlComponent).model).isSameAs(modelB)
+    assertThat(renderWithLocksProhibited(table)).contains("TextView a")
+  }
+
+  @RunsInEdt
+  @Test
+  fun testTreeIsClearedWhenModelIsDisposedOffEdt() {
+    val content = createToolContent()
+    val model = createFlowModel()
+    val table = attach(content, model)
+    assertThat(table.tree.rowCount).isGreaterThan(0)
+
+    ApplicationManager.getApplication().executeOnPooledThread { Disposer.dispose(model) }.get()
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat(table.tree.rowCount).isEqualTo(0)
+    assertThat(renderWithLocksProhibited(table)).isEmpty()
+  }
+
+  @RunsInEdt
+  @Test
+  fun testDisposedModelIsNotShownAgain() {
+    val content = createToolContent()
+    val model = createFlowModel()
+    val table = attach(content, model)
+    Disposer.dispose(model)
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat(model.surface.model).isSameAs(model)
+
+    // A late update, e.g. setting the same surface again, must not show the components of the disposed model:
+    content.setToolContext(model.surface)
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat(table.tree.rowCount).isEqualTo(0)
+    assertThat(renderWithLocksProhibited(table)).isEmpty()
+  }
+
+  @RunsInEdt
+  @Test
+  fun testDisposingPreviousModelOffEdtDoesNotClearTree() {
+    val content = createToolContent()
+    val modelA = createFlowModel()
+    attach(content, modelA)
+    val modelB = createFlowModel("other_layout.xml")
+
+    ApplicationManager.getApplication().executeOnPooledThread { Disposer.dispose(modelA) }.get()
+    val table = attach(content, modelB)
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat((table.tree.getPathForRow(0).lastPathComponent as NlComponent).model).isSameAs(modelB)
+    assertThat(renderWithLocksProhibited(table)).contains("TextView a")
+  }
+
+  @RunsInEdt
+  @Test
+  fun testAsyncViewHandlerUpdateRefreshesSnapshot() {
+    projectRule.fixture.addFileToProject(
+      "src/androidx/constraintlayout/helper/widget/Flow.java",
+      """
+      package androidx.constraintlayout.helper.widget;
+      public class Flow extends android.view.View {
+        public Flow(android.content.Context context) { super(context); }
+      }
+      """
+        .trimIndent(),
+    )
+    projectRule.fixture.addFileToProject(
+      "src/com/example/MyAsyncFlow.java",
+      """
+      package com.example;
+      public class MyAsyncFlow extends androidx.constraintlayout.helper.widget.Flow {
+        public MyAsyncFlow(android.content.Context context) { super(context); }
+      }
+      """
+        .trimIndent(),
+    )
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val model =
+      NlModelBuilderUtil.model(
+          AndroidBuildTargetReference.gradleOnly(facet),
+          projectRule.fixture,
+          SdkConstants.FD_RES_LAYOUT,
+          "async_handler_layout.xml",
+          component(AndroidXConstants.CONSTRAINT_LAYOUT.defaultName())
+            .withBounds(0, 0, 1000, 1000)
+            .matchParentWidth()
+            .matchParentHeight()
+            .children(component(SdkConstants.TEXT_VIEW).withBounds(0, 0, 100, 100).id("@+id/a").width("100dp").height("100dp")),
+        )
+        .build()
+        .also {
+          val manager = it.surface.getSceneManager(it) as? SyncLayoutlibSceneManager
+          manager?.ignoreRenderRequests = true
+          manager?.ignoreModelUpdateRequests = true
+        }
+    val content = createToolContent()
+    val table = attach(content, model)
+
+    // Add the custom view after attach so the component tree's snapshot triggers the async ViewHandler lookup.
+    // The update queue is pass-through in this test, so the handler callback refreshes the tree directly from the background thread of
+    // the lookup. This intentionally covers the off-EDT branch of TreeTableModelImpl.hierarchyChanged:
+    val root = model.treeReader.components.first()
+    val newTag =
+      XmlElementFactory.getInstance(model.project)
+        .createTagFromText(
+          """<com.example.MyAsyncFlow xmlns:android="$ANDROID_URI" xmlns:app="${SdkConstants.AUTO_URI}" android:id="@+id/custom" app:constraint_referenced_ids="a"/>"""
+        )
+    root.addChild(NlComponent(model, newTag))
+    model.notifyModified(ChangeType.ADD_COMPONENTS)
+    UIUtil.dispatchAllInvocationEvents()
+
+    waitForCondition(10.seconds) {
+      UIUtil.dispatchAllInvocationEvents()
+      renderWithLocksProhibited(table).contains("Flow custom")
+    }
+    assertThat(renderWithLocksProhibited(table)).containsExactly("ConstraintLayout", "TextView a", "Flow custom").inOrder()
+  }
+
+  @RunsInEdt
+  @Test
+  fun testPsiChangeWithoutModelNotificationIsShown() {
+    val content = createToolContent()
+    val model = createFlowModel()
+    val table = attach(content, model)
+    val button = model.treeReader.find("b")!!
+
+    // Change the PSI without notifying the model. The PSI modification count should cause a refresh after the next paint:
+    WriteCommandAction.runWriteCommandAction(model.project) { button.setAttribute(ANDROID_URI, ATTR_VISIBILITY, "invisible") }
+    assertThat(renderWithLocksProhibited(table)).contains("Button b")
+    UIUtil.dispatchAllInvocationEvents()
+    assertThat(renderWithLocksProhibited(table)).contains("Button b [invisible]")
+  }
+
+  /**
+   * Render all cells of the tree table on a thread without any locks while locks are softly prohibited (like during paint).
+   *
+   * Returns a description of each row and fails the test if a lock was requested while rendering. A component row is described by its tag
+   * name, id, "(gone)" if it is shown with a strikeout, the visibility in brackets if a visibility attribute is set, and the issue in
+   * braces if the component has an issue.
+   */
+  private fun renderWithLocksProhibited(table: TreeTableImpl): List<String> {
+    val tree = table.tree
+    val rows = (0 until tree.rowCount).map { tree.getPathForRow(it).lastPathComponent }
+    val visibilityColumn = (1 until table.columnCount).single { table.getColumnName(it) == "Visibility" }
+    val issueColumn = (1 until table.columnCount).single { table.getColumnName(it) == "Issues" }
+    val violations = mutableListOf<Throwable>()
+    val result =
+      ApplicationManager.getApplication()
+        .executeOnPooledThread<List<String>> {
+          ApplicationManagerEx.getApplicationEx().withLocksSoftlyProhibited("Locks are not allowed during paint", { violations.add(it) }) {
+            rows.mapIndexed { row, node ->
+              // BasicTreeUI asks the model for the children of a node while painting:
+              table.tableModel.isLeaf(node)
+              table.tableModel.getChildCount(node)
+              val treeCell = tree.cellRenderer.getTreeCellRendererComponent(tree, node, false, true, false, row, false)
+              val badges =
+                (1 until table.columnCount).map { column ->
+                  table.getCellRenderer(row, column).getTableCellRendererComponent(table, node, false, false, row, column) as JComponent
+                }
+              when (treeCell) {
+                is ColoredViewRenderer -> {
+                  val visibility = badges[visibilityColumn - 1].toolTipText.takeIf { it != "Visibility not set" }?.let { "[$it]" }
+                  val issue = badges[issueColumn - 1].toolTipText.takeIf { !it.isNullOrEmpty() }?.let { "{${it.issueSummary()}}" }
+                  listOfNotNull(treeCell.tagName, treeCell.id, "(gone)".takeIf { !treeCell.enabledValue }, visibility, issue)
+                    .joinToString(" ")
+                }
+                else -> "@id/${(treeCell as JBLabel).text}"
+              }
+            }
+          }
+        }
+        .get(10, TimeUnit.SECONDS)
+    assertThat(violations).isEmpty()
+    return result
+  }
+
+  /** The issue summary from the tooltip of an issue badge. */
+  private fun String.issueSummary(): String = removePrefix("<html>").substringBefore("<br>")
 
   private fun FakeBalloon.click(target: JComponent) {
     val rect = SwingUtilities.convertRectangle(target.parent, target.bounds, component)
@@ -681,13 +1019,13 @@ class NlComponentTreeDefinitionTest {
     return builder.toString().trim()
   }
 
-  private fun createFlowModel(): SyncNlModel {
+  private fun createFlowModel(fileName: String = "some_layout.xml"): SyncNlModel {
     val facet = AndroidFacet.getInstance(projectRule.module)!!
     return NlModelBuilderUtil.model(
         AndroidBuildTargetReference.gradleOnly(facet),
         projectRule.fixture,
         SdkConstants.FD_RES_LAYOUT,
-        "some_layout.xml",
+        fileName,
         component(AndroidXConstants.CONSTRAINT_LAYOUT.defaultName())
           .withBounds(0, 0, 1000, 1000)
           .matchParentWidth()

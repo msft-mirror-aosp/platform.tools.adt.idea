@@ -1027,7 +1027,6 @@ MODULE                        : MainActivity.app
             ShadersDirectories            : <ROOT>/app/src/main/shaders [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -1049,7 +1048,6 @@ MODULE                        : MainActivity.app
                     ShadersDirectories            : <ROOT>/app/src/androidTest/shaders [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -1070,7 +1068,6 @@ MODULE                        : MainActivity.app
                     ShadersDirectories            : <ROOT>/app/src/test/shaders [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -1099,7 +1096,6 @@ MODULE                        : MainActivity.app
             ShadersDirectories            : <ROOT>/app/src/debug/shaders [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -1121,7 +1117,6 @@ MODULE                        : MainActivity.app
                     ShadersDirectories            : <ROOT>/app/src/androidTestDebug/shaders [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -1143,7 +1138,6 @@ MODULE                        : MainActivity.app
                     ShadersDirectories            : <ROOT>/app/src/testDebug/shaders [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -1173,7 +1167,6 @@ MODULE                        : MainActivity.app
             ShadersDirectories            : <ROOT>/app/src/release/shaders [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -1195,7 +1188,6 @@ MODULE                        : MainActivity.app
                     ShadersDirectories            : <ROOT>/app/src/testRelease/shaders [-]
                     ApiConfigurationName          : testReleaseApi
                     CompileOnlyConfigurationName  : testReleaseCompileOnly
-                    CompileOnlyApiConfigurationName         : testReleaseApi
                     ImplementationConfigurationName         : testReleaseImplementation
                     RuntimeOnlyConfigurationName  : testReleaseRuntimeOnly
                     AnnotationProcessorConfigurationName    : testReleaseAnnotationProcessor
@@ -1219,7 +1211,6 @@ MODULE                        : MainActivity.app
             ShadersDirectories            : <ROOT>/app/src/local/shaders [-]
             ApiConfigurationName          : localApi
             CompileOnlyConfigurationName  : localCompileOnly
-            CompileOnlyApiConfigurationName         : localApi
             ImplementationConfigurationName         : localImplementation
             RuntimeOnlyConfigurationName  : localRuntimeOnly
             AnnotationProcessorConfigurationName    : localAnnotationProcessor
@@ -1241,7 +1232,6 @@ MODULE                        : MainActivity.app
                     ShadersDirectories            : <ROOT>/app/src/androidTestLocal/shaders [-]
                     ApiConfigurationName          : androidTestLocalApi
                     CompileOnlyConfigurationName  : androidTestLocalCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestLocalApi
                     ImplementationConfigurationName         : androidTestLocalImplementation
                     RuntimeOnlyConfigurationName  : androidTestLocalRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestLocalAnnotationProcessor
@@ -1262,7 +1252,6 @@ MODULE                        : MainActivity.app
                     ShadersDirectories            : <ROOT>/app/src/testLocal/shaders [-]
                     ApiConfigurationName          : testLocalApi
                     CompileOnlyConfigurationName  : testLocalCompileOnly
-                    CompileOnlyApiConfigurationName         : testLocalApi
                     ImplementationConfigurationName         : testLocalImplementation
                     RuntimeOnlyConfigurationName  : testLocalRuntimeOnly
                     AnnotationProcessorConfigurationName    : testLocalAnnotationProcessor
@@ -1285,7 +1274,6 @@ MODULE                        : MainActivity.app
             ShadersDirectories            : <ROOT>/app/src/remote/shaders [-]
             ApiConfigurationName          : remoteApi
             CompileOnlyConfigurationName  : remoteCompileOnly
-            CompileOnlyApiConfigurationName         : remoteApi
             ImplementationConfigurationName         : remoteImplementation
             RuntimeOnlyConfigurationName  : remoteRuntimeOnly
             AnnotationProcessorConfigurationName    : remoteAnnotationProcessor
@@ -1307,7 +1295,6 @@ MODULE                        : MainActivity.app
                     ShadersDirectories            : <ROOT>/app/src/androidTestRemote/shaders [-]
                     ApiConfigurationName          : androidTestRemoteApi
                     CompileOnlyConfigurationName  : androidTestRemoteCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestRemoteApi
                     ImplementationConfigurationName         : androidTestRemoteImplementation
                     RuntimeOnlyConfigurationName  : androidTestRemoteRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestRemoteAnnotationProcessor
@@ -1328,7 +1315,6 @@ MODULE                        : MainActivity.app
                     ShadersDirectories            : <ROOT>/app/src/testRemote/shaders [-]
                     ApiConfigurationName          : testRemoteApi
                     CompileOnlyConfigurationName  : testRemoteCompileOnly
-                    CompileOnlyApiConfigurationName         : testRemoteApi
                     ImplementationConfigurationName         : testRemoteImplementation
                     RuntimeOnlyConfigurationName  : testRemoteRuntimeOnly
                     AnnotationProcessorConfigurationName    : testRemoteAnnotationProcessor
@@ -1425,7 +1411,6 @@ MODULE                        : MainActivity.app
                     ShadersDirectories            : <ROOT>/app/src/localDebug/shaders [-]
                     ApiConfigurationName          : localDebugApi
                     CompileOnlyConfigurationName  : localDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : localDebugApi
                     ImplementationConfigurationName         : localDebugImplementation
                     RuntimeOnlyConfigurationName  : localDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : localDebugAnnotationProcessor
@@ -1540,7 +1525,6 @@ MODULE                        : MainActivity.app
                     ShadersDirectories            : <ROOT>/app/src/androidTestLocalDebug/shaders [-]
                     ApiConfigurationName          : androidTestLocalDebugApi
                     CompileOnlyConfigurationName  : androidTestLocalDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestLocalDebugApi
                     ImplementationConfigurationName         : androidTestLocalDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestLocalDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestLocalDebugAnnotationProcessor
@@ -1706,7 +1690,6 @@ MODULE                        : MainActivity.app
                     ShadersDirectories            : <ROOT>/app/src/testLocalDebug/shaders [-]
                     ApiConfigurationName          : testLocalDebugApi
                     CompileOnlyConfigurationName  : testLocalDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testLocalDebugApi
                     ImplementationConfigurationName         : testLocalDebugImplementation
                     RuntimeOnlyConfigurationName  : testLocalDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testLocalDebugAnnotationProcessor
@@ -2094,7 +2077,6 @@ MODULE                        : MainActivity.lib
             ShadersDirectories            : <ROOT>/lib/src/main/shaders [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -2116,7 +2098,6 @@ MODULE                        : MainActivity.lib
                     ShadersDirectories            : <ROOT>/lib/src/androidTest/shaders [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -2137,7 +2118,6 @@ MODULE                        : MainActivity.lib
                     ShadersDirectories            : <ROOT>/lib/src/test/shaders [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -2166,7 +2146,6 @@ MODULE                        : MainActivity.lib
             ShadersDirectories            : <ROOT>/lib/src/debug/shaders [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -2188,7 +2167,6 @@ MODULE                        : MainActivity.lib
                     ShadersDirectories            : <ROOT>/lib/src/androidTestDebug/shaders [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -2210,7 +2188,6 @@ MODULE                        : MainActivity.lib
                     ShadersDirectories            : <ROOT>/lib/src/testDebug/shaders [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -2241,7 +2218,6 @@ MODULE                        : MainActivity.lib
             ShadersDirectories            : <ROOT>/lib/src/release/shaders [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -2263,7 +2239,6 @@ MODULE                        : MainActivity.lib
                     ShadersDirectories            : <ROOT>/lib/src/testRelease/shaders [-]
                     ApiConfigurationName          : testReleaseApi
                     CompileOnlyConfigurationName  : testReleaseCompileOnly
-                    CompileOnlyApiConfigurationName         : testReleaseApi
                     ImplementationConfigurationName         : testReleaseImplementation
                     RuntimeOnlyConfigurationName  : testReleaseRuntimeOnly
                     AnnotationProcessorConfigurationName    : testReleaseAnnotationProcessor

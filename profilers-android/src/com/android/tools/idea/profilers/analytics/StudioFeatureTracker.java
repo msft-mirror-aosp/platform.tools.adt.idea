@@ -25,7 +25,6 @@ import com.android.ddmlib.TimeoutException;
 import com.android.sdklib.AndroidVersion;
 import com.android.tools.analytics.CommonMetricsData;
 import com.android.tools.analytics.UsageTracker;
-import com.android.tools.idea.flags.StudioFlags;
 import com.android.tools.idea.profilers.profilingconfig.CpuProfilerConfigConverter;
 import com.android.tools.idea.run.profiler.CpuProfilerConfig;
 import com.android.tools.idea.stats.AnonymizerUtil;
@@ -53,6 +52,8 @@ import com.android.tools.profilers.sessions.SessionArtifact;
 import com.android.tools.profilers.sessions.SessionItem;
 import com.android.tools.profilers.sessions.SessionsManager;
 import com.android.tools.profilers.tasks.ProfilerTaskType;
+import com.android.tools.profilers.tasks.analytics.LeakCanaryPreStartCheckResult;
+import com.android.tools.profilers.tasks.analytics.LeakCanaryWarningCode;
 import com.android.tools.profilers.tasks.analytics.TaskAttachmentPoint;
 import com.android.tools.profilers.tasks.analytics.TaskDataOrigin;
 import com.android.tools.profilers.tasks.analytics.TaskFinishedState;
@@ -271,9 +272,6 @@ public final class StudioFeatureTracker implements FeatureTracker {
       FailingPoint.TASK_PROCESSING, TaskFailedMetadata.FailingPoint.TASK_PROCESSING
     );
 
-  @NotNull
-  private AndroidProfilerEvent.Stage myCurrStage = AndroidProfilerEvent.Stage.UNKNOWN_STAGE;
-
   @Override
   public void trackPreTransportDaemonStarts(@NotNull Common.Device transportDevice) {
     newTracker(AndroidProfilerEvent.Type.PRE_TRANSPORT_DAEMON_STARTS).setDevice(transportDevice).track();
@@ -297,18 +295,12 @@ public final class StudioFeatureTracker implements FeatureTracker {
 
   @Override
   public void trackEnterStage(AndroidProfilerEvent.Stage stageType) {
-    myCurrStage = stageType;
     track(AndroidProfilerEvent.Type.STAGE_ENTERED);
   }
 
   @Override
   public void trackRunWithProfiling(@NotNull RunWithProfilingMetadata metadata) {
     newTracker(AndroidProfilerEvent.Type.RUN_WITH_PROFILING).setRunWithProfilingMetadata(metadata).track();
-  }
-
-  @Override
-  public void trackAutoProfilingRequested() {
-    track(AndroidProfilerEvent.Type.AUTO_PROFILING_REQUESTED);
   }
 
   @Override
@@ -343,11 +335,6 @@ public final class StudioFeatureTracker implements FeatureTracker {
   }
 
   @Override
-  public void trackSessionDropdownClicked() {
-    track(AndroidProfilerEvent.Type.SESSION_DROPDOWN_CLICKED);
-  }
-
-  @Override
   public void trackCreateSession(Common.SessionMetaData.SessionType sessionType, SessionsManager.SessionCreationSource sourceType) {
     ProfilerSessionCreationMetaData.Builder builder = ProfilerSessionCreationMetaData.newBuilder()
       .setCreatedType(SESSION_TYPE_MAP.getOrDefault(sessionType, ProfilerSessionCreationMetaData.SessionType.UNKNOWN_SESSION))
@@ -357,37 +344,12 @@ public final class StudioFeatureTracker implements FeatureTracker {
   }
 
   @Override
-  public void trackStopSession() {
-    track(AndroidProfilerEvent.Type.SESSION_STOPPED);
-  }
-
-  @Override
-  public void trackSessionsPanelStateChanged(boolean isExpanded) {
-    track(isExpanded ? AndroidProfilerEvent.Type.SESSION_UI_EXPANDED : AndroidProfilerEvent.Type.SESSION_UI_COLLAPSED);
-  }
-
-  @Override
-  public void trackSessionsPanelResized() {
-    track(AndroidProfilerEvent.Type.SESSION_UI_RESIZED);
-  }
-
-  @Override
   public void trackSessionArtifactSelected(@NotNull SessionArtifact artifact, boolean isSessionLive) {
     ProfilerSessionSelectionMetaData.Builder builder = ProfilerSessionSelectionMetaData.newBuilder()
       .setSelectedType(
         SESSION_ARTIFACT_MAP.getOrDefault(artifact.getClass(), ProfilerSessionSelectionMetaData.ArtifactType.UNKNOWN_ARTIFACT_TYPE))
       .setIsSessionAlive(isSessionLive);
     newTracker(AndroidProfilerEvent.Type.SESSION_ARTIFACT_SELECTED).setSessionSelectionMetadata(builder.build()).track();
-  }
-
-  @Override
-  public void trackGoBack() {
-    track(AndroidProfilerEvent.Type.GO_BACK);
-  }
-
-  @Override
-  public void trackSelectMonitor() {
-    track(AndroidProfilerEvent.Type.SELECT_MONITOR);
   }
 
   @Override
@@ -583,16 +545,6 @@ public final class StudioFeatureTracker implements FeatureTracker {
   @Override
   public void trackSelectNetworkThreadsView() {
     track(AndroidProfilerEvent.Type.SELECT_CONNECTIONS_THREADS_VIEW);
-  }
-
-  @Override
-  public void trackOpenProfilingConfigDialog() {
-    track(AndroidProfilerEvent.Type.OPEN_CPU_CONFIG_DIALOG);
-  }
-
-  @Override
-  public void trackCreateCustomProfilingConfig() {
-    track(AndroidProfilerEvent.Type.CREATE_CPU_CONFIG);
   }
 
   @Override
@@ -912,6 +864,46 @@ public final class StudioFeatureTracker implements FeatureTracker {
     newTracker(AndroidProfilerEvent.Type.LEAKCANARY_EVENT).setLeakCanaryMetadata(builder.build()).track();
   }
 
+  @Override
+  public void trackLeakCanaryWarning(com.android.tools.profilers.tasks.analytics.@NotNull TaskMetadata taskMetadata,
+                                     @NotNull LeakCanaryWarningCode warningCode) {
+    newTracker(AndroidProfilerEvent.Type.LEAKCANARY_EVENT).setLeakCanaryMetadata(buildLeakCanaryWarningMetadata(taskMetadata, warningCode))
+      .track();
+  }
+
+  @Override
+  public void trackLeakCanaryPreStartCheck(@NotNull LeakCanaryPreStartCheckResult checkResult) {
+    newTracker(AndroidProfilerEvent.Type.LEAKCANARY_EVENT).setLeakCanaryMetadata(buildLeakCanaryPreStartCheckMetadata(checkResult)).track();
+  }
+
+  @Override
+  public void trackLeakCanaryManualTrace(com.android.tools.profilers.tasks.analytics.@NotNull TaskMetadata taskMetadata) {
+    newTracker(AndroidProfilerEvent.Type.LEAKCANARY_EVENT).setLeakCanaryMetadata(buildLeakCanaryManualTraceMetadata(taskMetadata)).track();
+  }
+
+  LeakCanaryTaskMetadata buildLeakCanaryWarningMetadata(com.android.tools.profilers.tasks.analytics.@NotNull TaskMetadata taskMetadata,
+                                                        @NotNull LeakCanaryWarningCode warningCode) {
+    return LeakCanaryTaskMetadata.newBuilder()
+      .setTaskId(taskMetadata.getTaskId())
+      .setWarning(TaskMetadataMappersKt.toStatsProto(warningCode))
+      .build();
+  }
+
+  LeakCanaryTaskMetadata buildLeakCanaryPreStartCheckMetadata(@NotNull LeakCanaryPreStartCheckResult checkResult) {
+    // No task id: the check runs before a task exists.
+    return LeakCanaryTaskMetadata.newBuilder()
+      .setPreStartCheck(TaskMetadataMappersKt.toStatsProto(checkResult))
+      .build();
+  }
+
+  LeakCanaryTaskMetadata buildLeakCanaryManualTraceMetadata(
+    com.android.tools.profilers.tasks.analytics.@NotNull TaskMetadata taskMetadata) {
+    return LeakCanaryTaskMetadata.newBuilder()
+      .setTaskId(taskMetadata.getTaskId())
+      .setManualTraceReceived(true)
+      .build();
+  }
+
   TaskFailedMetadata.TaskProcessingFailedMetadata buildStatsTaskProcessingFailedMetadata(TaskProcessingFailedMetadata metadata) {
     TaskFailedMetadata.TaskProcessingFailedMetadata.Builder result = TaskFailedMetadata.TaskProcessingFailedMetadata.newBuilder();
     if (metadata.getCpuCaptureMetadata() != null) {
@@ -965,7 +957,7 @@ public final class StudioFeatureTracker implements FeatureTracker {
    */
   @NotNull
   private Tracker newTracker(AndroidProfilerEvent.Type eventType) {
-    return new Tracker(myTrackingProject, eventType, myCurrStage);
+    return new Tracker(myTrackingProject, eventType);
   }
 
   /**
@@ -979,7 +971,6 @@ public final class StudioFeatureTracker implements FeatureTracker {
 
   private static final class Tracker {
     @NotNull private final AndroidProfilerEvent.Type myEventType;
-    @NotNull private final AndroidProfilerEvent.Stage myCurrStage;
     @NotNull private final Project myTrackingProject;
     @Nullable private Common.Device myDevice;
     @Nullable private com.android.tools.profilers.cpu.CpuCaptureMetadata myCpuCaptureMetadata;
@@ -1014,10 +1005,8 @@ public final class StudioFeatureTracker implements FeatureTracker {
     private AndroidProfilerEvent.MemoryHeap myMemoryHeap = AndroidProfilerEvent.MemoryHeap.UNKNOWN_HEAP;
 
     public Tracker(@NotNull Project trackingProject,
-                   @NotNull AndroidProfilerEvent.Type eventType,
-                   @NotNull AndroidProfilerEvent.Stage stage) {
+                   @NotNull AndroidProfilerEvent.Type eventType) {
       myEventType = eventType;
-      myCurrStage = stage;
       myTrackingProject = trackingProject;
     }
 
@@ -1168,11 +1157,6 @@ public final class StudioFeatureTracker implements FeatureTracker {
     public void track() {
       AndroidProfilerEvent.Builder profilerEvent = AndroidProfilerEvent.newBuilder().setType(myEventType);
 
-      // In the Task-Based UX, the current stage is not useful to know and thus will not be set.
-      if (!StudioFlags.PROFILER_TASK_BASED_UX.get()) {
-        profilerEvent.setStage(myCurrStage);
-      }
-
       populateCpuCaptureMetadata(profilerEvent);
       populateFilterMetadata(profilerEvent);
       populateMemoryInstanceFilterMetadata(profilerEvent);
@@ -1212,7 +1196,8 @@ public final class StudioFeatureTracker implements FeatureTracker {
         case TPD_QUERY_LOAD_TRACE: // Fallthrough
         case TPD_QUERY_PROCESS_METADATA: // Fallthrough
         case TPD_QUERY_LOAD_CPU_DATA: // Fallthrough
-        case TPD_QUERY_LOAD_MEMORY_DATA:
+        case TPD_QUERY_LOAD_MEMORY_DATA: // Fallthrough
+        case TPD_QUERY_LOAD_HEAP_DUMP_DATA:
           profilerEvent.setTpdQueryStats(myTraceProcessorDaemonQueryStats);
           break;
         case TRACK_GROUP_ACTION:

@@ -228,13 +228,23 @@ final class MergedManifestInfo {
 
   @NotNull
   public static MergedManifestInfo createEmpty(@NotNull AndroidFacet facet) {
+    return createEmpty(facet, null);
+  }
+
+  /**
+   * Creates a {@link MergedManifestInfo} without a merged document, with the given manifest merger logging records. Used when
+   * the merged document cannot be turned into a valid snapshot (e.g. it has no package), so that the merger's errors can still
+   * be shown to the user.
+   */
+  @NotNull
+  static MergedManifestInfo createEmpty(@NotNull AndroidFacet facet, @Nullable ImmutableList<MergingReport.Record> loggingRecords) {
     Project project = facet.getModule().getProject();
 
     MergedManifestContributors contributors = ProjectSystemUtil.getModuleSystem(facet).getMergedManifestContributors();
     ModificationStamps modificationStamps = ModificationStamps.forFiles(project, contributors.allFiles);
     long syncModificationCount = ProjectSyncModificationTracker.getInstance(project).getModificationCount();
 
-    return new MergedManifestInfo(facet, null, modificationStamps, syncModificationCount, null, null);
+    return new MergedManifestInfo(facet, null, modificationStamps, syncModificationCount, loggingRecords, null);
   }
 
   @Slow

@@ -64,6 +64,7 @@ public class CreateResourceDirectoryDialog extends CreateResourceDirectoryDialog
   private JBLabel mySourceSetLabel;
 
   private final DeviceConfiguratorPanel myDeviceConfiguratorPanel;
+  private final CreateResourceDialogUtils.MinSdkUpdater myMinSdkUpdater;
   private ElementCreatingValidator myValidator;
   private final ValidatorFactory myValidatorFactory;
   private final PsiDirectory myResDirectory;
@@ -98,7 +99,12 @@ public class CreateResourceDirectoryDialog extends CreateResourceDirectoryDialog
     myResourceTypeComboBox.setModel(new EnumComboBoxModel<>(ResourceFolderType.class));
     myResourceTypeComboBox.setRenderer(BuilderKt.textListCellRenderer("", ResourceFolderType::getName));
 
+    Module effectiveModule =
+      module != null ? module : (dataContext != null ? PlatformCoreDataKeys.MODULE.getData(dataContext) : null);
+    AndroidFacet resFacet = resDirectory != null ? AndroidFacet.getInstance(resDirectory) : null;
+    AndroidFacet facet = resFacet != null ? resFacet : (effectiveModule != null ? AndroidFacet.getInstance(effectiveModule) : null);
     myDeviceConfiguratorPanel = setupDeviceConfigurationPanel(myResourceTypeComboBox, myDirectoryNameTextField, myErrorLabel);
+    myMinSdkUpdater = new CreateResourceDialogUtils.MinSdkUpdater(getDisposable(), myDeviceConfiguratorPanel);
     myDeviceConfiguratorWrapper.add(myDeviceConfiguratorPanel, BorderLayout.CENTER);
     myResourceTypeComboBox.addActionListener(event -> myDeviceConfiguratorPanel.applyEditors());
 
@@ -111,12 +117,18 @@ public class CreateResourceDirectoryDialog extends CreateResourceDirectoryDialog
       myResourceTypeComboBox.setSelectedItem(ResourceFolderType.VALUES);
     }
 
-    AndroidFacet facet = module != null ? AndroidFacet.getInstance(module) : null;
     CreateResourceDialogUtils.updateSourceSetCombo(mySourceSetLabel, mySourceSetCombo, facet, myResDirectory);
 
     myDeviceConfiguratorPanel.updateAll();
     setOKActionEnabled(!myDirectoryNameTextField.getText().isEmpty());
     init();
+    myMinSdkUpdater.update(facet);
+  }
+
+  @TestOnly
+  @NotNull
+  CreateResourceDialogUtils.MinSdkUpdater getMinSdkUpdater() {
+    return myMinSdkUpdater;
   }
 
   @Nullable
@@ -180,6 +192,12 @@ public class CreateResourceDirectoryDialog extends CreateResourceDirectoryDialog
   @VisibleForTesting
   JTextComponent getDirectoryNameTextField() {
     return myDirectoryNameTextField;
+  }
+
+  @TestOnly
+  @NotNull
+  DeviceConfiguratorPanel getDeviceConfiguratorPanel() {
+    return myDeviceConfiguratorPanel;
   }
 
   @TestOnly

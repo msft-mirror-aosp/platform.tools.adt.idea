@@ -23,6 +23,7 @@ import com.android.tools.idea.gradle.project.sync.jdk.exceptions.cause.InvalidGr
 import com.android.tools.idea.gradle.util.GradleConfigProperties
 import com.android.tools.idea.project.AndroidNotification
 import com.android.tools.idea.sdk.IdeSdks
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.externalSystem.service.execution.ExternalSystemJdkUtil
 import com.intellij.openapi.project.Project
@@ -45,6 +46,7 @@ abstract class GradleJdkException(private val project: Project, private val grad
   val reason by lazy { cause.reason }
 
   fun recover() {
+    if (!TrustedProjects.isProjectTrusted(project)) return
     getJdkRecoveryCandidates()
       .firstOrNull { ExternalSystemJdkUtil.isValidJdk(it.path) }
       ?.run {

@@ -16,7 +16,6 @@
 package com.android.screenshottest.producers
 
 import com.android.tools.idea.flags.StudioFlags
-import com.android.tools.idea.projectsystem.getModuleSystem
 import com.android.tools.idea.testartifacts.testsuite.GradleRunConfigurationExtension.BooleanOptions.SHOW_TEST_RESULT_IN_ANDROID_TEST_SUITE_VIEW
 import com.intellij.execution.actions.ConfigurationContext
 import com.intellij.execution.testframework.AbstractJavaTestConfigurationProducer
@@ -55,11 +54,9 @@ class ScreenshotTestAllInPackageGradleConfigurationProducer : AllInPackageGradle
     val androidModule = AndroidUtils.getAndroidModule(context) ?: return false
     val androidFacet = AndroidFacet.getInstance(androidModule) ?: return false
     if (!isScreenshotTestSourceSet(location, androidFacet)) return false
-    // TODO: Enable screenshot tests for release variants as well.
-    if (!androidModule.getModuleSystem().isDebuggable) return false
 
-    val configurationTaskNames = configuration.settings.taskNames
-    return configurationTaskNames == taskNamesWithFilter(context, psiPackage)
+    val expectedTaskNames = taskNamesWithFilter(context, psiPackage) ?: return false
+    return configuration.settings.taskNames == expectedTaskNames
   }
 
   override fun getAllTestsTaskToRun(
@@ -106,15 +103,14 @@ class ScreenshotTestAllInPackageGradleConfigurationProducer : AllInPackageGradle
     if (!isScreenshotTestSourceSet(location, facet)) {
       return false
     }
-    // TODO: Enable screenshot tests for release variants as well.
-    if (!myModule.getModuleSystem().isDebuggable) return false
 
     val project = context.project ?: return false
     val packageName = psiPackage.qualifiedName
     if (packageName.isEmpty()) return false
+    val taskNames = taskNamesWithFilter(context, psiPackage) ?: return false
     sourceElementRef.set(psiPackage)
     configuration.settings.externalProjectPath = project.basePath
-    configuration.settings.taskNames = taskNamesWithFilter(context, psiPackage)
+    configuration.settings.taskNames = taskNames
     configuration.name = suggestConfigurationName(context, psiPackage, emptyList())
     return true
   }
@@ -122,7 +118,8 @@ class ScreenshotTestAllInPackageGradleConfigurationProducer : AllInPackageGradle
   private fun taskNamesWithFilter(
     context: ConfigurationContext,
     psiPackage: PsiPackage,
-  ): List<String> {
-    return getScreenshotTestTaskNames(context)!! + "--tests" + "\"${psiPackage.qualifiedName}.*\""
+  ): List<String>? {
+    val baseTasks = getScreenshotTestTaskNames(context) ?: return null
+    return baseTasks + "--tests" + "\"${psiPackage.qualifiedName}.*\""
   }
 }

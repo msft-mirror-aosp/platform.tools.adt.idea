@@ -31,6 +31,7 @@ import com.intellij.ui.CommonActionsPanel
 import java.nio.file.Path
 import javax.swing.JButton
 import javax.swing.JComboBox
+import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JLayeredPane
 import kotlin.time.Duration.Companion.seconds
@@ -81,6 +82,22 @@ internal fun performAddAction(ui: FakeUi) {
   val actionsPanel = ui.getComponent<CommonActionsPanel>()
   val addAction = checkNotNull(actionsPanel.getAnAction(CommonActionsPanel.Buttons.ADD))
   performAction(addAction)
+}
+
+/** Updates toolbars, waits for the Remove toolbar button to become enabled, and clicks it. */
+internal fun clickRemoveButton(ui: FakeUi) {
+  var removeButton: JComponent? = null
+  waitForCondition(5.seconds) {
+    ui.updateToolbarsIfNecessary()
+    val button = ui.findComponent<JComponent> { it.accessibleContext?.accessibleName == "Remove" }
+    if (button != null && button.isEnabled && !button.bounds.isEmpty) {
+      removeButton = button
+      true
+    } else {
+      false
+    }
+  }
+  ui.clickOn(removeButton!!)
 }
 
 private fun performAction(action: AnAction) {

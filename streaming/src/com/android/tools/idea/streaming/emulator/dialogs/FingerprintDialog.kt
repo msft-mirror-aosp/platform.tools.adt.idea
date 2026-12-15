@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
 
 /** Dialog for simulating fingerprint sensor touches on the emulator, similar to the Fingerprint page in extended controls. */
 internal class FingerprintDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("fingerprint.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("fingerprint.dialog.title", emulator.emulatorId.avdName), ::FingerprintDialog) {
 
   private var finger: Finger = Finger.FINGER_1
   private var isTouching: Boolean = false

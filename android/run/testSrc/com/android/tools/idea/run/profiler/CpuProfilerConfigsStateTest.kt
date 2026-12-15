@@ -22,18 +22,6 @@ class CpuProfilerConfigsStateTest {
   private val myConfigsState = CpuProfilerConfigsState()
 
   @Test
-  fun testDefaultConfigs() {
-    val configs = CpuProfilerConfigsState.getDefaultConfigs()
-    assertThat(configs.map { it.name })
-      .containsExactly(
-        CpuProfilerConfig.Technology.SAMPLED_NATIVE.getName(),
-        CpuProfilerConfig.Technology.SYSTEM_TRACE.getName(),
-        CpuProfilerConfig.Technology.INSTRUMENTED_JAVA.getName(),
-      )
-      .inOrder()
-  }
-
-  @Test
   fun testTaskConfigWhenItsEmpty() {
     val result = myConfigsState.savedTaskConfigsIfPresentOrDefault
     // Default task configs added when task config is empty

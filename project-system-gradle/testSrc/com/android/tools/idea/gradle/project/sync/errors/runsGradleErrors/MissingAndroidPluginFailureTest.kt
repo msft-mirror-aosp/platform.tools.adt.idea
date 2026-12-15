@@ -83,6 +83,8 @@ class MissingAndroidPluginFailureTest : AbstractIssueCheckerIntegrationTest() {
         }
         """
           .trimIndent(),
+      // Missing plugin classpath fails during Gradle configuration, so resilient sync streams it as a BuildIssueEvent.
+      expectStreamedInResilientSync = true,
     )
   }
 
@@ -136,6 +138,7 @@ class MissingAndroidPluginFailureTest : AbstractIssueCheckerIntegrationTest() {
         }
         """
           .trimIndent(),
+      expectStreamedInResilientSync = true,
     )
   }
 
@@ -185,8 +188,12 @@ class MissingAndroidPluginFailureTest : AbstractIssueCheckerIntegrationTest() {
             """
               .trimIndent()
           )
-        Truth.assertThat(it.gradleFailureDetails.toTestString())
-          .isEqualTo(
+        val expectedFailureDetails =
+          if (isResilientSyncEnabled) {
+            // Resilient sync streams the plugin-resolution failure and ends with ExternalSystemPartialResolutionException
+            // instead of aborting with the raw BuildActionFailureException chain.
+            RESILIENT_SYNC_FAILURE_DETAILS
+          } else {
             """
             failure {
               error {
@@ -202,7 +209,8 @@ class MissingAndroidPluginFailureTest : AbstractIssueCheckerIntegrationTest() {
             }
             """
               .trimIndent()
-          )
+          }
+        Truth.assertThat(it.gradleFailureDetails.toTestString()).isEqualTo(expectedFailureDetails)
       },
     )
   }

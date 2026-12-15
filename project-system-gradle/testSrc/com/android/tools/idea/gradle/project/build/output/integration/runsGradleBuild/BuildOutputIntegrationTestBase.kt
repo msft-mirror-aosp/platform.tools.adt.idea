@@ -37,6 +37,7 @@ import com.intellij.build.issue.BuildIssueQuickFix
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId
 import com.intellij.openapi.project.Project
 import com.intellij.util.containers.ContainerUtil
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.fail
@@ -91,14 +92,14 @@ abstract class BuildOutputIntegrationTestBase {
   ) {
     open { project ->
       val buildEvents = ContainerUtil.createConcurrentList<BuildEvent>()
-      val outputsMap = mutableMapOf<String, MutableList<String>>()
+      val outputsMap = ConcurrentHashMap<String, MutableList<String>>()
       val allBuildEventsProcessedLatch = CountDownLatch(1)
       // Build
       val result =
         project.buildAndWait(
           eventHandler = { event ->
             if (event is OutputBuildEvent) {
-              outputsMap.getOrPut(event.parentPath()) { ArrayList() }.add(event.message)
+              outputsMap.computeIfAbsent(event.parentPath()) { ContainerUtil.createConcurrentList() }.add(event.message)
             }
             if (event !is BuildIssueEvent && event !is MessageEvent && event !is FinishBuildEvent) return@buildAndWait
             buildEvents.add(event)

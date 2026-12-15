@@ -23,7 +23,6 @@ import com.android.tools.idea.projectsystem.getProductionAndroidModule
 import com.android.tools.idea.res.AndroidDependenciesCache
 import com.android.tools.idea.res.ModuleRClass
 import com.android.tools.idea.res.ModuleRClass.SourceSet
-import com.android.tools.idea.res.RClassResources
 import com.android.tools.idea.res.ResourceRepositoryRClass
 import com.android.tools.idea.res.ResourceRepositoryRClass.Transitivity
 import com.android.tools.idea.res.ResourceRepositoryRClass.Transitivity.NON_TRANSITIVE
@@ -70,7 +69,6 @@ class AndroidResolveScopeEnlarger : ResolveScopeEnlarger() {
      * modules' resolve scope.
      */
     @JvmField val LIGHT_CLASS_KEY: Key<Class<out LightElement>> = Key.create(::LIGHT_CLASS_KEY.qualifiedName<AndroidResolveScopeEnlarger>())
-    @JvmField val BACKING_CLASS: Key<RClassResources> = Key.create(::BACKING_CLASS.qualifiedName<AndroidResolveScopeEnlarger>())
     @JvmField val MODULE_POINTER_KEY: Key<ModulePointer> = Key.create(::MODULE_POINTER_KEY.qualifiedName<AndroidResolveScopeEnlarger>())
     val AAR_ADDRESS_KEY: Key<String> = Key.create(::AAR_ADDRESS_KEY.qualifiedName<AndroidResolveScopeEnlarger>())
     val FILE_SOURCE_SET_KEY: Key<SourceSet> = Key.create(::FILE_SOURCE_SET_KEY.qualifiedName<AndroidResolveScopeEnlarger>())

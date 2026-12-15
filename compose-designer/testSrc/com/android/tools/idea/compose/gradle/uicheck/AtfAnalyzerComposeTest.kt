@@ -29,8 +29,8 @@ import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintRenderIssue.
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintConfiguration
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintRenderResult
 import com.android.tools.preview.SingleComposePreviewElementInstance
-import com.android.tools.visuallint.VisualLintErrorType
-import com.android.tools.visuallint.analyzers.AtfAnalyzer
+import com.android.tools.uicheck.UiCheckErrorType
+import com.android.tools.uicheck.studio.analyzers.AtfAnalyzer
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
 import com.intellij.psi.SmartPsiElementPointer
@@ -73,7 +73,7 @@ class AtfAnalyzerComposeTest {
     val facet = projectRule.androidFacet(":app")
     val visualLintPreviewFile = facet.virtualFile("src/main/java/google/simpleapplication/VisualLintPreview.kt")
     val issues =
-      collectIssuesFromRenders(uiCheckPreviews, facet, visualLintPreviewFile).filter { it.type == VisualLintErrorType.ATF_COLORBLIND }
+      collectIssuesFromRenders(uiCheckPreviews, facet, visualLintPreviewFile).filter { it.type == UiCheckErrorType.ATF_COLORBLIND }
 
     Assert.assertEquals(1, issues.size)
 
@@ -100,7 +100,7 @@ class AtfAnalyzerComposeTest {
     val facet = projectRule.androidFacet(":app")
     val visualLintPreviewFile = facet.virtualFile("src/main/java/google/simpleapplication/VisualLintPreview.kt")
     val issues =
-      collectIssuesFromRenders(uiCheckPreviews, facet, visualLintPreviewFile).filter { it.type == VisualLintErrorType.ATF_COLORBLIND }
+      collectIssuesFromRenders(uiCheckPreviews, facet, visualLintPreviewFile).filter { it.type == UiCheckErrorType.ATF_COLORBLIND }
 
     Assert.assertEquals(2, issues.size)
 
@@ -128,7 +128,7 @@ class AtfAnalyzerComposeTest {
     val facet = projectRule.androidFacet(":app")
     val visualLintPreviewFile = facet.virtualFile("src/main/java/google/simpleapplication/VisualLintPreview.kt")
     val issues =
-      collectIssuesFromRenders(uiCheckPreviews, facet, visualLintPreviewFile).filter { it.type == VisualLintErrorType.ATF_COLORBLIND }
+      collectIssuesFromRenders(uiCheckPreviews, facet, visualLintPreviewFile).filter { it.type == UiCheckErrorType.ATF_COLORBLIND }
 
     Assert.assertEquals(3, issues.size)
 
@@ -152,30 +152,29 @@ class AtfAnalyzerComposeTest {
     uiCheckPreviews: Collection<PsiComposePreviewElementInstance>,
     facet: AndroidFacet,
     targetFile: VirtualFile,
-  ): List<VisualLintRenderIssue> =
-    uiCheckPreviews.flatMap {
-      val renderResult =
-        renderPreviewElementForResult(
-            facet = facet,
-            originFile = targetFile,
-            previewElement = it,
-            useLayoutScanner = true,
-            customViewInfoParser = accessibilityBasedHierarchyParser,
-          )
-          .get()
-
-      val file = renderResult.lightVirtualFile
-      val nlModel = createNlModelForCompose(projectRule.fixture.testRootDisposable, facet, file)
-      nlModel.displaySettings.setDisplayName(it.displaySettings.name)
-
-      // We need to update the hierarchy with the render result so that ATF can link the result with
-      // the NlModel
-      val result = renderResult.result!!
-      NlModelHierarchyUpdater.updateHierarchy(result, nlModel)
-      AtfAnalyzer.findIssues(
-          renderResult = renderResult.result!!.toVisualLintRenderResult(),
-          configuration = nlModel.configuration.toVisualLintConfiguration(),
+  ): List<VisualLintRenderIssue> = uiCheckPreviews.flatMap {
+    val renderResult =
+      renderPreviewElementForResult(
+          facet = facet,
+          originFile = targetFile,
+          previewElement = it,
+          useLayoutScanner = true,
+          customViewInfoParser = accessibilityBasedHierarchyParser,
         )
-        .map { createVisualLintRenderIssue(it, nlModel, VisualLintErrorType.ATF) }
-    }
+        .get()
+
+    val file = renderResult.lightVirtualFile
+    val nlModel = createNlModelForCompose(projectRule.fixture.testRootDisposable, facet, file)
+    nlModel.displaySettings.setDisplayName(it.displaySettings.name)
+
+    // We need to update the hierarchy with the render result so that ATF can link the result with
+    // the NlModel
+    val result = renderResult.result!!
+    NlModelHierarchyUpdater.updateHierarchy(result, nlModel)
+    AtfAnalyzer.findIssues(
+        renderResult = renderResult.result!!.toVisualLintRenderResult(),
+        configuration = nlModel.configuration.toVisualLintConfiguration(),
+      )
+      .map { createVisualLintRenderIssue(it, nlModel, UiCheckErrorType.ATF) }
+  }
 }

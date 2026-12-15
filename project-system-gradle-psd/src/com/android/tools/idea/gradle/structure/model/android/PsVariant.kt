@@ -25,13 +25,13 @@ import javax.swing.Icon
 
 private val LOG = Logger.getInstance(PsVariant::class.java)
 
-data class PsVariantKey(val buildType: String, val productFlavors: List<String>, val name: String)
+data class PsVariantKey(val buildType: String?, val productFlavors: List<String>, val name: String)
 
 open class PsVariant(override val parent: PsAndroidModule, val key: PsVariantKey) : PsChildModel() {
   final override var name: String = key.name
     private set
 
-  val buildTypeName: String
+  val buildTypeName: String?
     get() = key.buildType
 
   val productFlavorNames: List<String>
@@ -45,8 +45,8 @@ open class PsVariant(override val parent: PsAndroidModule, val key: PsVariantKey
   val artifacts: Collection<PsAndroidArtifact>
     get() = artifactCollection
 
-  open val buildType: PsBuildType
-    get() = parent.findBuildType(buildTypeName)!!
+  open val buildType: PsBuildType?
+    get() = buildTypeName?.let { parent.findBuildType(it) }
 
   internal fun init(resolvedModel: IdeVariant?) {
     this.resolvedModel = resolvedModel

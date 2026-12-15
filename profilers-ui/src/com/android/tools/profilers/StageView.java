@@ -143,22 +143,6 @@ public abstract class StageView<T extends Stage> extends AspectObserver {
     return getStage().getTimeline() instanceof StreamingTimeline;
   }
 
-  /**
-   * @return whether user can navigate to other stages from here. Useful for toggling the stage navigation controls (e.g. Go Back button,
-   * profiler dropdown list).
-   */
-  public boolean supportsStageNavigation() {
-    return getStage().getStudioProfilers().getSession().getPid() != 0;
-  }
-
-  /**
-   * A purely visual concept as to whether this stage wants the "process and devices" selection being shown to the user.
-   * It is not possible to assume processes won't change while a stage is running. For example: a process dying.
-   */
-  public boolean needsProcessSelection() {
-    return false;
-  }
-
   protected void tooltipChanged() {
     if (myActiveTooltipView != null) {
       myActiveTooltipView.dispose();

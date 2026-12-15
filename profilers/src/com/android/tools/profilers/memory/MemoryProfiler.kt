@@ -15,6 +15,7 @@
  */
 package com.android.tools.profilers.memory
 
+import com.android.sdklib.AndroidVersion
 import com.android.tools.adtui.model.AspectObserver
 import com.android.tools.adtui.model.Range
 import com.android.tools.idea.io.grpc.StatusRuntimeException
@@ -31,6 +32,7 @@ import com.android.tools.profiler.proto.Trace.TraceInfo
 import com.android.tools.profiler.proto.Transport
 import com.android.tools.profiler.proto.Transport.GetEventGroupsRequest
 import com.android.tools.profiler.proto.Transport.TimeRequest
+import com.android.tools.profilers.FeatureConfig
 import com.android.tools.profilers.ImportedSessionUtils
 import com.android.tools.profilers.ImportedSessionUtils.importEventBasedArtifact
 import com.android.tools.profilers.ImportedSessionUtils.importFileWithArtifactEvent
@@ -38,8 +40,10 @@ import com.android.tools.profilers.ImportedSessionUtils.makeEndedEvent
 import com.android.tools.profilers.ImportedSessionUtils.makeStartedEvent
 import com.android.tools.profilers.ProfilerAspect
 import com.android.tools.profilers.ProfilerClient
+import com.android.tools.profilers.ProfilerFormat
 import com.android.tools.profilers.StudioProfiler
 import com.android.tools.profilers.StudioProfilers
+import com.android.tools.profilers.SupportLevel
 import com.android.tools.profilers.analytics.FeatureTracker
 import com.android.tools.profilers.memory.BaseStreamingMemoryProfilerStage.LiveAllocationSamplingMode.FULL
 import com.android.tools.profilers.perfetto.config.PerfettoTraceConfigBuilders.JAVA_HEAP_GRAPH_DATA_SOURCE_NAME
@@ -66,26 +70,14 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
   init {
     if (!this.profilers.isOffline) {
       this.profilers.addDependency(myAspectObserver).onChange(ProfilerAspect.AGENT, ::agentStatusChanged)
-      sessionsManager.registerImportHandler("hprof", Consumer(::importHprof))
-      sessionsManager.registerImportHandler("prof", Consumer(::importHprof))
-      sessionsManager.registerImportHandler("perfetto-java-heap-dump", Consumer(::importHprof))
+      sessionsManager.registerImportHandler("hprof") { importHeapDump(profilers, it) }
+      sessionsManager.registerImportHandler("prof") { importHeapDump(profilers, it) }
+      sessionsManager.registerImportHandler(ProfilerFormat.PerfettoHeapDump.LEGACY_EXTENSION) { importHeapDump(profilers, it) }
       sessionsManager.registerImportHandler("alloc", Consumer(::importLegacyAllocations))
       sessionsManager.registerImportHandler("heapprofd", Consumer(::importHeapprofd))
       sessionsManager.registerImportHandler("asdb") { file -> ImportedSessionUtils.importAsdbTask(profilers, file) }
-      this.profilers.registerSessionChangeListener(Common.SessionMetaData.SessionType.MEMORY_CAPTURE) {
-        val stage = MainMemoryProfilerStage(this.profilers)
-        this.profilers.stage = stage
-        stage.setPendingCaptureStartTimeGuarded(this.profilers.session.startTimestamp)
-        this.profilers.timeline.apply {
-          reset(this@MemoryProfiler.profilers.session.startTimestamp, this@MemoryProfiler.profilers.session.endTimestamp)
-          viewRange.set(dataRange)
-          setIsPaused(true)
-        }
-      }
     }
   }
-
-  override fun newMonitor() = MemoryMonitor(profilers)
 
   override fun startProfiling(session: Common.Session) {}
 
@@ -121,8 +113,7 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
       else ->
         try {
           if (
-            profilers.ideServices.featureConfig.isTaskBasedUxEnabled &&
-              profilers.sessionsManager.isSessionAlive &&
+            profilers.sessionsManager.isSessionAlive &&
               profilers.sessionsManager.currentTaskType == ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS &&
               profilers.stage is AllocationStage &&
               !(profilers.stage as AllocationStage).hasStartedTracking
@@ -138,16 +129,6 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
           logger.info(e)
         }
     }
-  }
-
-  private fun importHprof(file: File) {
-    fun makeInfo(start: Long, end: Long) = HeapDumpInfo.newBuilder().setStartTime(start).setEndTime(end).build()
-    importFileWithArtifactEvent(sessionsManager, file, Common.SessionData.SessionStarted.SessionType.MEMORY_CAPTURE) { start, end ->
-      makeEndedEvent(start, start, Common.Event.Kind.MEMORY_HEAP_DUMP) {
-        setMemoryHeapdump(Memory.MemoryHeapDumpData.newBuilder().setInfo(makeInfo(start, end)))
-      }
-    }
-    featureTracker.trackCreateSession(Common.SessionMetaData.SessionType.MEMORY_CAPTURE, SessionsManager.SessionCreationSource.MANUAL)
   }
 
   private fun importHeapprofd(file: File) {
@@ -175,6 +156,23 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
   companion object {
     private val logger: Logger
       get() = Logger.getInstance(MemoryProfiler::class.java)
+
+    /** Imports [file], in any format the Heap Dump task opens, as a recording that holds a heap dump. */
+    @JvmStatic
+    fun importHeapDump(profilers: StudioProfilers, file: File) {
+      fun makeInfo(start: Long, end: Long) = HeapDumpInfo.newBuilder().setStartTime(start).setEndTime(end).build()
+      importFileWithArtifactEvent(profilers.sessionsManager, file, Common.SessionData.SessionStarted.SessionType.MEMORY_CAPTURE) {
+        start,
+        end ->
+        makeEndedEvent(start, start, Common.Event.Kind.MEMORY_HEAP_DUMP) {
+          setMemoryHeapdump(Memory.MemoryHeapDumpData.newBuilder().setInfo(makeInfo(start, end)))
+        }
+      }
+      profilers.ideServices.featureTracker.trackCreateSession(
+        Common.SessionMetaData.SessionType.MEMORY_CAPTURE,
+        SessionsManager.SessionCreationSource.MANUAL,
+      )
+    }
 
     @JvmStatic
     fun importAllocations(profilers: StudioProfilers, file: File) {
@@ -288,6 +286,23 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
      * type.
      */
     @JvmStatic fun generateCaptureFileName() = "memory-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss"))}"
+
+    /**
+     * Minimum API level for a Heap Dump of a profileable process, which is captured as a Perfetto heap graph.
+     *
+     * The data source exists from Android 11. There it ends with the session instead of waiting for ART to finish the graph, so the daemon
+     * only stops the session once the trace file stops growing.
+     */
+    const val JAVA_HEAP_GRAPH_MIN_API = AndroidVersion.VersionCodes.R
+
+    /**
+     * Whether a Heap Dump of a process at [supportLevel] is recorded as a Perfetto heap graph, if the device has at least
+     * [JAVA_HEAP_GRAPH_MIN_API]. Profileable processes can only be dumped this way, as `am dumpheap` needs a debuggable process. Behind a
+     * flag.
+     */
+    @JvmStatic
+    fun recordsHeapDumpAsJavaHeapGraph(supportLevel: SupportLevel, featureConfig: FeatureConfig) =
+      supportLevel == SupportLevel.PROFILEABLE && featureConfig.isRecordPerfettoHeapDumpEnabled
 
     /** Returns true if [info] describes a Perfetto heap graph rather than a Native Allocations (heapprofd) recording. */
     private fun isJavaHeapGraphTrace(info: TraceInfo): Boolean =
@@ -404,8 +419,6 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
                           " track allocations log, if end session is true; isSessionAlive = " +
                           profilers.sessionsManager.isSessionAlive.toString()
                       )
-                    }
-                    if (profilers.ideServices.featureConfig.isTaskBasedUxEnabled && endSession) {
                       shouldEndSession = true
                     }
                     setStopAllocTracking(Memory.StopAllocTracking.newBuilder().setRequestTime(timeNs))

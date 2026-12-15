@@ -16,6 +16,7 @@
 package com.android.tools.idea.logcat.hyperlinks
 
 import com.android.sdklib.AndroidApiLevel
+import com.android.tools.idea.console.SafeUrlFilter
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.logcat.LogcatConsoleFilterProvider
 import com.android.tools.idea.logcat.util.LOGGER
@@ -90,8 +91,14 @@ internal class EditorHyperlinkDetector(
   }
 
   companion object {
-    // These filters don't apply to Logcat output
-    private val IGNORE_FILTERS =
-      setOf(GradleConsoleFilter::class.java.name, "com.intellij.debugger.impl.attach.JavaDebuggerAttachFilter", UrlFilter::class.java.name)
+    // These filters don't apply to Logcat output. Entries are binary class names (nested classes use '$');
+    // EditorHyperlinkDetectorTest verifies each one still exists.
+    @VisibleForTesting
+    internal val IGNORE_FILTERS =
+      setOf(
+        GradleConsoleFilter::class.java.name,
+        "com.intellij.debugger.impl.attach.JavaDebuggerConsoleFilterProvider\$JavaDebuggerAttachFilter",
+        UrlFilter::class.java.name,
+      )
   }
 }

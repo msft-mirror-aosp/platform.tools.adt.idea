@@ -19,7 +19,9 @@ import com.android.tools.profiler.proto.Memory
 import com.android.tools.profiler.proto.Memory.TrackStatus
 import com.android.tools.profiler.proto.Trace
 import com.google.wireless.android.sdk.stats.LeakCanaryTaskMetadata.LeakAnalysis
+import com.google.wireless.android.sdk.stats.LeakCanaryTaskMetadata.PreStartCheck
 import com.google.wireless.android.sdk.stats.LeakCanaryTaskMetadata.UiAction
+import com.google.wireless.android.sdk.stats.LeakCanaryTaskMetadata.Warning
 import com.google.wireless.android.sdk.stats.TaskFailedMetadata.AllocationTrackStatus
 import com.google.wireless.android.sdk.stats.TaskFailedMetadata.HeapDumpStatus
 import com.google.wireless.android.sdk.stats.TaskFailedMetadata.LeakCanaryProcessingStatus
@@ -114,8 +116,35 @@ fun LeakCanaryStartErrorCode.toStatsProto(): LeakCanaryStartStatus {
       LeakCanaryStartErrorCode.APP_CONTEXT_NULL -> LeakCanaryStartStatus.ErrorCode.APP_CONTEXT_NULL
       LeakCanaryStartErrorCode.LIBRARY_NOT_INSTALLED_TIMEOUT -> LeakCanaryStartStatus.ErrorCode.LIBRARY_NOT_INSTALLED_TIMEOUT
       LeakCanaryStartErrorCode.TRANSPORT_TIMEOUT -> LeakCanaryStartStatus.ErrorCode.TRANSPORT_TIMEOUT
+      LeakCanaryStartErrorCode.LIBRARY_REFLECTION_FAILED -> LeakCanaryStartStatus.ErrorCode.LIBRARY_REFLECTION_FAILED
+      LeakCanaryStartErrorCode.COMMAND_SEND_FAILED -> LeakCanaryStartStatus.ErrorCode.COMMAND_SEND_FAILED
     }
   return LeakCanaryStartStatus.newBuilder().setErrorCode(statsProtoStatus).build()
+}
+
+fun LeakCanaryWarningCode.toStatsProto(): Warning {
+  val statsProtoCode =
+    when (this) {
+      LeakCanaryWarningCode.ON_DEVICE_HEAP_DUMP_FAILED -> Warning.WarningCode.ON_DEVICE_HEAP_DUMP_FAILED
+      LeakCanaryWarningCode.ON_DEVICE_SAVE_FAILED -> Warning.WarningCode.ON_DEVICE_SAVE_FAILED
+      LeakCanaryWarningCode.ON_DEVICE_RESULT_READ_FAILED -> Warning.WarningCode.ON_DEVICE_RESULT_READ_FAILED
+      LeakCanaryWarningCode.FORCE_DUMP_TIMEOUT -> Warning.WarningCode.FORCE_DUMP_TIMEOUT
+      LeakCanaryWarningCode.STOP_RECORDING_TIMEOUT -> Warning.WarningCode.STOP_RECORDING_TIMEOUT
+    }
+  return Warning.newBuilder().setCode(statsProtoCode).build()
+}
+
+fun LeakCanaryPreStartCheckResult.toStatsProto(): PreStartCheck {
+  val statsProtoResult =
+    when (this) {
+      LeakCanaryPreStartCheckResult.AGENT_ATTACH_FAILED -> PreStartCheck.CheckResult.AGENT_ATTACH_FAILED
+      LeakCanaryPreStartCheckResult.TRANSPORT_TIMEOUT -> PreStartCheck.CheckResult.TRANSPORT_TIMEOUT
+      LeakCanaryPreStartCheckResult.LIBRARY_NOT_INSTALLED_TIMEOUT -> PreStartCheck.CheckResult.LIBRARY_NOT_INSTALLED_TIMEOUT
+      LeakCanaryPreStartCheckResult.LIBRARY_REFLECTION_FAILED -> PreStartCheck.CheckResult.LIBRARY_REFLECTION_FAILED
+      LeakCanaryPreStartCheckResult.COMMAND_SEND_FAILED -> PreStartCheck.CheckResult.COMMAND_SEND_FAILED
+      LeakCanaryPreStartCheckResult.PASSED -> PreStartCheck.CheckResult.PASSED
+    }
+  return PreStartCheck.newBuilder().setResult(statsProtoResult).build()
 }
 
 fun LeakCanaryProcessingErrorCode.toStatsProto(): LeakCanaryProcessingStatus {
@@ -128,6 +157,7 @@ fun LeakCanaryProcessingErrorCode.toStatsProto(): LeakCanaryProcessingStatus {
       LeakCanaryProcessingErrorCode.SHARK_ANALYSIS_OOM -> LeakCanaryProcessingStatus.ErrorCode.SHARK_ANALYSIS_OOM
       LeakCanaryProcessingErrorCode.SHARK_ANALYSIS_EXCEPTION -> LeakCanaryProcessingStatus.ErrorCode.SHARK_ANALYSIS_EXCEPTION
       LeakCanaryProcessingErrorCode.PARSING_FAILURE -> LeakCanaryProcessingStatus.ErrorCode.PARSING_FAILURE
+      LeakCanaryProcessingErrorCode.UNSUPPORTED_LEAKCANARY_VERSION -> LeakCanaryProcessingStatus.ErrorCode.UNSUPPORTED_LEAKCANARY_VERSION
     }
   return LeakCanaryProcessingStatus.newBuilder().setErrorCode(statsProtoStatus).build()
 }
@@ -142,7 +172,6 @@ fun LeakCanaryUiAction.toStatsProto(): UiAction {
     LeakCanaryUiAction.EXPAND_ALL_NODES_CLICKED -> UiAction.EXPAND_ALL_NODES_CLICKED
     LeakCanaryUiAction.COLLAPSE_ALL_NODES_CLICKED -> UiAction.COLLAPSE_ALL_NODES_CLICKED
     LeakCanaryUiAction.NEW_LEAK_SELECTED -> UiAction.NEW_LEAK_SELECTED
-    LeakCanaryUiAction.CANCELLED_DURING_ANALYSIS -> UiAction.CANCELLED_DURING_ANALYSIS
     LeakCanaryUiAction.INSIGHT_PANEL_OPENED -> UiAction.INSIGHT_PANEL_OPENED
     LeakCanaryUiAction.INSIGHT_PANEL_CLOSED -> UiAction.INSIGHT_PANEL_CLOSED
     LeakCanaryUiAction.INSIGHT_AUTO_GENERATE_ENABLED -> UiAction.INSIGHT_AUTO_GENERATE_ENABLED

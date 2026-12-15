@@ -1,2 +1,3 @@
 # Bug component: 327883
 include platform/tools/base:/owners/deploy_OWNERS
+include platform/tools/base:/owners/android_studio_OWNERS

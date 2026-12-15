@@ -15,3 +15,4 @@ xof@google.com
 
 # US timezone
 jedo@google.com
+include platform/tools/base:/owners/android_studio_OWNERS

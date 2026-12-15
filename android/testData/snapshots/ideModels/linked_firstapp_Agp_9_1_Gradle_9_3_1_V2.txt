@@ -637,7 +637,7 @@ MODULE                        : My_First_App.app
     ProjectType                   : PROJECT_TYPE_APP
     CompileTarget                 : android-36.1
     BuildFolder                   : <ROOT>/firstapp/app/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : true
     GroupId                       : My First App
     Namespace                     : com.example.firstapp
@@ -720,7 +720,7 @@ MODULE                        : My_First_App.app
             KeepRulesDirectories          : <ROOT>/firstapp/app/src/main/keepRules [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -742,7 +742,7 @@ MODULE                        : My_First_App.app
                     KeepRulesDirectories          : <ROOT>/firstapp/app/src/androidTest/keepRules [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -763,7 +763,7 @@ MODULE                        : My_First_App.app
                     KeepRulesDirectories          : <ROOT>/firstapp/app/src/test/keepRules [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -792,7 +792,7 @@ MODULE                        : My_First_App.app
             KeepRulesDirectories          : <ROOT>/firstapp/app/src/debug/keepRules [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -814,7 +814,7 @@ MODULE                        : My_First_App.app
                     KeepRulesDirectories          : <ROOT>/firstapp/app/src/androidTestDebug/keepRules [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -836,7 +836,7 @@ MODULE                        : My_First_App.app
                     KeepRulesDirectories          : <ROOT>/firstapp/app/src/testDebug/keepRules [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -866,7 +866,7 @@ MODULE                        : My_First_App.app
             KeepRulesDirectories          : <ROOT>/firstapp/app/src/release/keepRules [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -1756,7 +1756,7 @@ MODULE                        : My_First_App.app.mysharedlibrary
     ProjectType                   : PROJECT_TYPE_LIBRARY
     CompileTarget                 : android-36.1
     BuildFolder                   : <ROOT>/shared/mysharedlibrary/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : false
     GroupId                       : My First App.app
     Namespace                     : com.example.mysharedlibrary
@@ -1834,7 +1834,7 @@ MODULE                        : My_First_App.app.mysharedlibrary
             KeepRulesDirectories          : <ROOT>/shared/mysharedlibrary/src/main/keepRules [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -1856,7 +1856,7 @@ MODULE                        : My_First_App.app.mysharedlibrary
                     KeepRulesDirectories          : <ROOT>/shared/mysharedlibrary/src/androidTest/keepRules [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -1877,7 +1877,7 @@ MODULE                        : My_First_App.app.mysharedlibrary
                     KeepRulesDirectories          : <ROOT>/shared/mysharedlibrary/src/test/keepRules [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -1906,7 +1906,7 @@ MODULE                        : My_First_App.app.mysharedlibrary
             KeepRulesDirectories          : <ROOT>/shared/mysharedlibrary/src/debug/keepRules [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -1928,7 +1928,7 @@ MODULE                        : My_First_App.app.mysharedlibrary
                     KeepRulesDirectories          : <ROOT>/shared/mysharedlibrary/src/androidTestDebug/keepRules [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -1950,7 +1950,7 @@ MODULE                        : My_First_App.app.mysharedlibrary
                     KeepRulesDirectories          : <ROOT>/shared/mysharedlibrary/src/testDebug/keepRules [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -1980,7 +1980,7 @@ MODULE                        : My_First_App.app.mysharedlibrary
             KeepRulesDirectories          : <ROOT>/shared/mysharedlibrary/src/release/keepRules [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor

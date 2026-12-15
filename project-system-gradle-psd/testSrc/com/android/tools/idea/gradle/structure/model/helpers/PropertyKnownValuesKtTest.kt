@@ -16,21 +16,30 @@
 package com.android.tools.idea.gradle.structure.model.helpers
 
 import com.android.ide.common.gradle.Version
+import com.android.tools.idea.gradle.plugin.AgpVersions
 import com.android.tools.idea.gradle.project.sync.snapshots.AndroidCoreTestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProjectDefinition.Companion.prepareTestProject
+import com.android.tools.idea.gradle.repositories.search.ArtifactRepositorySearchService
 import com.android.tools.idea.gradle.repositories.search.FoundArtifact
+import com.android.tools.idea.gradle.repositories.search.RepositorySearchFactory
+import com.android.tools.idea.gradle.repositories.search.SearchRequest
 import com.android.tools.idea.gradle.repositories.search.SearchResult
+import com.android.tools.idea.gradle.repositories.search.SingleModuleSearchQuery
 import com.android.tools.idea.gradle.repositories.search.combine
+import com.android.tools.idea.gradle.structure.model.PsProject
 import com.android.tools.idea.gradle.structure.model.PsProjectImpl
 import com.android.tools.idea.gradle.structure.model.meta.ValueDescriptor
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.IntegrationTestEnvironmentRule
+import com.google.common.util.concurrent.Futures
 import com.intellij.testFramework.RunsInEdt
 import org.hamcrest.CoreMatchers.equalTo
 import org.hamcrest.core.IsEqual
 import org.junit.Assert.assertThat
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
 @RunsInEdt
 class PropertyKnownValuesKtTest {
@@ -97,5 +106,41 @@ class PropertyKnownValuesKtTest {
       searchResults.toVersionValueDescriptors { it >= Version.parse("1.0") },
       IsEqual.equalTo(listOf(ValueDescriptor("1.1"), ValueDescriptor("1.0"))),
     )
+  }
+
+  @Test
+  fun testAndroidGradlePluginVersionValues() {
+    val latestKnown = AgpVersions.latestKnown.toString()
+    var capturedRequest: SearchRequest? = null
+    val searchService =
+      object : ArtifactRepositorySearchService {
+        override fun search(request: SearchRequest) =
+          Futures.immediateFuture(
+              SearchResult(
+                listOf(
+                  FoundArtifact(
+                    "google",
+                    "com.android.tools.build",
+                    "gradle",
+                    listOf(Version.parse("3.0.0"), Version.parse(latestKnown), Version.parse("not-an-agp-version")),
+                  )
+                )
+              )
+            )
+            .also { capturedRequest = request }
+      }
+    val psProject = mock<PsProject>()
+    whenever(psProject.getPluginArtifactRepositories()).thenReturn(emptyList())
+    whenever(psProject.repositorySearchFactory)
+      .thenReturn(
+        object : RepositorySearchFactory {
+          override fun create(repositories: Collection<ArtifactRepositorySearchService>) = searchService
+        }
+      )
+
+    val values = androidGradlePluginVersionValues(psProject).get()
+
+    assertThat(capturedRequest?.query, equalTo(SingleModuleSearchQuery("com.android.tools.build", "gradle")))
+    assertThat(values, equalTo(listOf(ValueDescriptor(latestKnown))))
   }
 }

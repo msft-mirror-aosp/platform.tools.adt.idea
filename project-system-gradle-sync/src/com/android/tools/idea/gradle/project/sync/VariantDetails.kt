@@ -21,7 +21,7 @@ import java.io.Serializable
 
 data class VariantDetails(
   val name: String,
-  val buildType: String,
+  val buildType: String?,
 
   /** Dimension name to flavor name pairs in the dimension order. emptyList() if there is no flavors or dimensions defined. */
   val flavors: List<Pair<String, String>>,
@@ -78,13 +78,18 @@ fun VariantDetails.applyChange(selectionChange: VariantSelectionChange, applyAbi
   val newBuildType = selectionChange.buildType ?: buildType
   val newFlavors = flavors.map { (dimension, flavor) -> dimension to (selectionChange.flavors[dimension] ?: flavor) }
   val newAbi = selectionChange.abi?.takeIf { applyAbiMode == ApplyAbiSelectionMode.ALWAYS || abi != null } ?: abi
-  return VariantDetails(buildVariantName(newBuildType, newFlavors.asSequence().map { it.second }), newBuildType, newFlavors, newAbi)
+  val newName =
+    if (newBuildType == buildType && newFlavors == flavors) name
+    else buildVariantName(newBuildType, newFlavors.asSequence().map { it.second })
+  return VariantDetails(newName, newBuildType, newFlavors, newAbi)
 }
 
-fun buildVariantName(buildType: String, flavors: Sequence<String>): String {
+fun buildVariantName(buildType: String?, flavors: Sequence<String>): String {
   return buildString {
     flavors.forEach { appendCamelCase(it) }
-    appendCamelCase(buildType)
+    if (buildType != null) {
+      appendCamelCase(buildType)
+    }
   }
 }
 

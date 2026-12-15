@@ -25,6 +25,9 @@ import com.android.tools.idea.wearpairing.WearPairingManager
 import com.intellij.openapi.project.Project
 import java.awt.Component
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class WearPairingDelegate(private val project: Project?) : PairingDelegate {
   override val addMenuItemTitle: String
@@ -35,22 +38,32 @@ class WearPairingDelegate(private val project: Project?) : PairingDelegate {
   override fun isDelegateForDevice(handle: DeviceHandle, pairedDevice: DeviceHandle): Boolean =
     pairedDevice.state.properties.wearPairingId != null || pairedDevice.state.properties.deviceType == DeviceType.WEAR
 
-  override fun isPairDeviceWizardSupported(handle: DeviceHandle): Boolean {
-    val properties = handle.state.properties
-    val isPhysicalWear = handle.state.isOnline() && properties.deviceType == DeviceType.WEAR && properties.isVirtual != true
-    return properties.wearPairingId != null && !isPhysicalWear
-  }
+  override fun isPairDeviceWizardSupported(handle: DeviceHandle): Flow<Boolean> =
+    handle.stateFlow
+      .map { state ->
+        val properties = state.properties
+        val isPhysicalWear = state.isOnline() && properties.deviceType == DeviceType.WEAR && properties.isVirtual != true
+        properties.wearPairingId != null && !isPhysicalWear
+      }
+      .distinctUntilChanged()
 
   override suspend fun showPairDeviceWizard(parent: Component, handle: DeviceHandle) {
     val pairingId = getPairingId(handle) ?: return
     WearDevicePairingWizard().show(project, pairingId)
   }
 
-  override fun getRemovePresentation(handle: DeviceHandle, pairedDevice: DeviceHandle): RemovePresentation {
+  override fun removePresentation(handle: DeviceHandle, pairedDevice: DeviceHandle): Flow<RemovePresentation> {
     val (phone, wear) = getPhoneAndWear(handle, pairedDevice)
-    val title = DeviceManagerBundle.message("pairedDevices.remove.title", wear.state.properties.title, phone.state.properties.title)
-    val message = DeviceManagerBundle.message("pairedDevices.remove.message", wear.state.properties.title, phone.state.properties.title)
-    return RemovePresentation(isEnabled = true, confirmationTitle = title, confirmationMessage = message)
+    return combine(phone.stateFlow, wear.stateFlow) { phoneState, wearState ->
+        RemovePresentation(
+          isEnabled = true,
+          confirmationTitle =
+            DeviceManagerBundle.message("pairedDevices.remove.title", wearState.properties.title, phoneState.properties.title),
+          confirmationMessage =
+            DeviceManagerBundle.message("pairedDevices.remove.message", wearState.properties.title, phoneState.properties.title),
+        )
+      }
+      .distinctUntilChanged()
   }
 
   override suspend fun removeDevice(parent: Component?, handle: DeviceHandle, pairedDevice: DeviceHandle) {

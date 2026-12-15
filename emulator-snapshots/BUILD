@@ -40,13 +40,6 @@ java_library(
 )
 
 emulator_quickboot_snapshot(
-    name = "emulator_quickboot_api_30_snapshot",
-    jvm_flags = emulator_test_jvm_flags("//prebuilts/studio/sdk:system_image_android-30_default"),
-    system_image = "//prebuilts/studio/sdk:system_image_android-30_default",
-    visibility = ["//visibility:public"],
-)
-
-emulator_quickboot_snapshot(
     name = "emulator_quickboot_api_31_snapshot",
     jvm_flags = emulator_test_jvm_flags(INTEGRATION_TEST_SYSTEM_IMAGE),
     system_image = INTEGRATION_TEST_SYSTEM_IMAGE,

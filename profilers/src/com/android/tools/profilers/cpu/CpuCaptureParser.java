@@ -538,17 +538,15 @@ public class CpuCaptureParser {
         metadata.setRecordDurationMs(calculateRecordDurationMs(capture));
         metadata.setHasComposeTracingNodes(checkHasComposeTracingNodes(capture));
       } else {
-        LOGGER.warn("Unable to parse capture", throwable);
-        myServices.showNotification(CpuProfilerNotifications.getCaptureParseFailure(status));
-
-        // More granular preprocess failures are logged by preprocessors. Skip logging here.
-        if (status == CpuCaptureMetadata.CaptureStatus.PREPROCESS_FAILURE && !myServices.getFeatureConfig().isTaskBasedUxEnabled()) {
-          return;
-        }
-
         if (status == CpuCaptureMetadata.CaptureStatus.USER_ABORTED_PARSING) {
+          // The user chose to stop the parsing, so there is no failure to diagnose with a stack trace.
+          String reason = getErrorReason(throwable).getMessage();
+          LOGGER.info(reason != null && !reason.isEmpty() ? "Capture parsing aborted: " + reason : "Capture parsing aborted");
           myTaskTracker.trackTaskFinished(TaskFinishedState.USER_CANCELLED);
+        } else {
+          LOGGER.warn("Unable to parse capture", throwable);
         }
+        myServices.showNotification(CpuProfilerNotifications.getCaptureParseFailure(status));
       }
 
       // Don't report metrics for the same trace/capture twice. Can we track this in the metadata somehow?
@@ -561,13 +559,10 @@ public class CpuCaptureParser {
                      ? capture.getType() // get info from capture
                      : metadata.getProfilingConfiguration().getTraceType(); // best effort to get info
           var isSuccess = capture != null;
-          if (myServices.getFeatureConfig().isTaskBasedUxEnabled()) {
-            if (!isSuccess) {
-              myTaskTracker.trackProcessingTaskFailed(new TaskProcessingFailedMetadata(metadata));
-            }
+          if (!isSuccess) {
+            myTaskTracker.trackProcessingTaskFailed(new TaskProcessingFailedMetadata(metadata));
           }
-          // Always track import trace regardless of whether Task-Based UX is enabled or not,
-          // because imported legacy traces still use this parser.
+          // Always track import trace, because imported legacy traces still use this parser.
           var importMetadata = createCpuImportTraceMetadata(type, isSuccess, metadata.getHasComposeTracingNodes());
           myServices.getFeatureTracker().trackImportTrace(importMetadata);
         }

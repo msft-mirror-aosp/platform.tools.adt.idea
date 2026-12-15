@@ -24,6 +24,8 @@ import com.android.sdklib.SystemImageTags
 import com.android.sdklib.deviceprovisioner.DeviceActionCanceledException
 import com.android.sdklib.deviceprovisioner.DeviceActionException
 import com.android.sdklib.deviceprovisioner.DeviceType
+import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
+import com.android.sdklib.deviceprovisioner.awaitReady
 import com.android.sdklib.deviceprovisioner.deviceType
 import com.android.sdklib.devices.Abi
 import com.android.sdklib.internal.avd.AvdBuilder
@@ -39,8 +41,9 @@ import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.sdklib.util.ProcessHandleProvider
 import com.android.tools.idea.avdmanager.AccelerationErrorSolution.SolutionCode
 import com.android.tools.idea.avdmanager.AvdManagerConnection.Companion.NULL_CONNECTION
-import com.android.tools.idea.avdmanager.DeviceSkinUpdater.updateSkin
 import com.android.tools.idea.avdmanager.emulatorcommand.EmulatorCommandBuilder
+import com.android.tools.idea.deviceprovisioner.ActivatableDeviceHandle
+import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.log.LogWrapper
 import com.android.tools.idea.progress.StudioLoggerProgressIndicator
@@ -52,18 +55,15 @@ import com.intellij.credentialStore.isFulfilled
 import com.intellij.execution.ExecutionException
 import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.icons.AllIcons
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
+import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.wm.ToolWindowManager
-import com.intellij.platform.ide.progress.withBackgroundProgress
-import com.intellij.platform.util.progress.reportProgress
-import com.intellij.platform.util.progress.withProgressText
 import com.intellij.util.net.ProxyConfiguration
 import com.intellij.util.net.ProxyConfiguration.StaticProxyConfiguration
 import com.intellij.util.net.ProxyCredentialStore
@@ -74,17 +74,15 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.WeakHashMap
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.listDirectoryEntries
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.guava.await
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.annotations.TestOnly
 import org.jetbrains.annotations.VisibleForTesting
 
@@ -143,16 +141,81 @@ constructor(
     }
   }
 
-  /** Starts the AVD, after running checks and possibly resolving some errors. */
+  /**
+   * Shim to call [startAvd] but translate [DeviceActionCanceledException] to [CancellationException]. This should be used with care, as it
+   * will cause this coroutine to terminate normally rather than propagating the exception to the enclosing scope.
+   *
+   * @throws DeviceActionException if the emulator crashes or the device fails to come online
+   * @throws CancellationException if the emulator terminates normally before coming online (presumably terminated by the user)
+   */
+  open suspend fun startAvdAndCancelOnUserCancellation(
+    project: Project?,
+    avd: AvdInfo,
+    forceLaunchInToolWindow: Boolean = false,
+    bootMode: BootMode = BootMode.fromProperties(avd.properties),
+  ) {
+    try {
+      startAvd(project, avd, forceLaunchInToolWindow, bootMode)
+    } catch (e: DeviceActionCanceledException) {
+      throw CancellationException(e.message)
+    }
+  }
+
+  /**
+   * Starts the AVD, after running checks and possibly resolving some errors, and waits for it to finish booting.
+   *
+   * This is a compatibility shim for clients that do not already have a DeviceHandle or ActivatableDeviceHandle. Clients with those can
+   * directly invoke activate.
+   *
+   * @throws DeviceActionException if the emulator crashes or the device fails to come online
+   * @throws DeviceActionCanceledException if the emulator terminates normally before coming online (presumably terminated by the user)
+   */
   open suspend fun startAvd(
     project: Project?,
     avd: AvdInfo,
     forceLaunchInToolWindow: Boolean = false,
     bootMode: BootMode = BootMode.fromProperties(avd.properties),
   ) {
+    val deviceHandle = project?.findDeviceHandle(avd)
+    if (deviceHandle != null) {
+      deviceHandle.activate(project, forceLaunchInToolWindow, bootMode)
+      if (withTimeoutOrNull(5.minutes) { deviceHandle.awaitReady() } == null) {
+        throw DeviceActionException("Timed out after 5 minutes waiting for emulator to come online.")
+      }
+    } else {
+      if (project != null) {
+        IJ_LOG.warn("No DeviceHandle found for AVD ${avd.dataFolderPath}; not waiting for boot to complete.")
+      }
+      checkAvdPreLaunch(project, avd)
+      startAvdProcess(project, avd, forceLaunchInToolWindow, bootMode)
+    }
+  }
+
+  private fun Project.findDeviceHandle(avd: AvdInfo): ActivatableDeviceHandle? =
+    service<DeviceProvisionerService>().deviceProvisioner.devices.value.find {
+      (it.state.properties as? LocalEmulatorProperties)?.avdPath == avd.dataFolderPath
+    } as? ActivatableDeviceHandle
+
+  /**
+   * Updates the device skin and checks for acceleration and emulator version errors, prompting the user to resolve them if needed.
+   *
+   * @throws DeviceActionException if the AVD cannot be launched
+   * @throws DeviceActionCanceledException if the AVD cannot be launched and the user declines a fix
+   */
+  open suspend fun checkAvdPreLaunch(project: Project?, avd: AvdInfo) {
     avdManager ?: throw DeviceActionException("No Android SDK Found")
     checkNotNull(sdkHandler)
 
+    withContext(Dispatchers.Default) {
+      updateSkin(sdkHandler, avd)
+
+      while (!checkAcceleration(sdkHandler, project, avd) || !checkQemuNext(project, avd)) {
+        // Repeat until all checks return true. If a fix is applied, the check still returns false, and the loop is restarted from the top.
+      }
+    }
+  }
+
+  private fun updateSkin(sdkHandler: AndroidSdkHandler, avd: AvdInfo) {
     val skinPath = avd.properties[SKIN_PATH]
     if (skinPath != null) {
       var skin = sdkHandler.toCompatiblePath(skinPath)
@@ -162,45 +225,47 @@ constructor(
         skin = skin.subpath(1, skin.nameCount)
       }
 
-      updateSkin(skin)
-    }
-
-    withContext(Dispatchers.Default) {
-      val code = checkAcceleration(sdkHandler)
-      continueToStartAvdIfAccelerationErrorIsNotBlocking(code, project, avd, forceLaunchInToolWindow, bootMode)
+      DeviceSkinUpdater.updateSkin(skin)
     }
   }
 
-  private suspend fun continueToStartAvdIfAccelerationErrorIsNotBlocking(
-    code: AccelerationErrorCode,
+  /**
+   * Runs emulator-check and determines if we can continue based on the error code.
+   *
+   * @return true if all checks passed; false if a change was made and we need to retry the checks
+   * @throws DeviceActionException if we cannot continue (no fix available)
+   */
+  private suspend fun checkAcceleration(
+    sdkHandler: AndroidSdkHandler,
     project: Project?,
     avd: AvdInfo,
-    forceLaunchInToolWindow: Boolean,
-    bootMode: BootMode,
-  ) {
+  ): Boolean {
+    val code = checkAcceleration(sdkHandler)
     if (!code.problem.isEmpty()) {
       IJ_LOG.warn(String.format("Launching %s: %s: %s", avd.name, code, code.problem))
     }
     when (code) {
-      AccelerationErrorCode.ALREADY_INSTALLED,
-      AccelerationErrorCode.WHPX_RECOMMENDED -> return continueToStartAvd(project, avd, forceLaunchInToolWindow, bootMode)
+      AccelerationErrorCode.ALREADY_INSTALLED -> return true
       AccelerationErrorCode.PLATFORM_TOOLS_UPDATE_ADVISED,
       AccelerationErrorCode.SYSTEM_IMAGE_UPDATE_ADVISED ->
         // Launch the virtual device with possibly degraded performance even if there are updates
-        // noinspection DuplicateBranchesInSwitch
-        return continueToStartAvd(project, avd, forceLaunchInToolWindow, bootMode)
+        return true
       AccelerationErrorCode.EMULATOR_UPDATE_REQUIRED,
       AccelerationErrorCode.QEMU_NEXT_REQUIRED,
-      AccelerationErrorCode.NO_EMULATOR_INSTALLED -> return handleAccelerationError(project, avd, forceLaunchInToolWindow, bootMode, code)
+      AccelerationErrorCode.NO_EMULATOR_INSTALLED -> {
+        handleAccelerationError(project, code)
+        return false
+      }
       else -> {
-        val abi = Abi.getEnum(avd.abiType) ?: return continueToStartAvd(project, avd, forceLaunchInToolWindow, bootMode)
+        val abi = Abi.getEnum(avd.abiType) ?: return true
 
         if (abi == Abi.X86 || abi == Abi.X86_64) {
-          return handleAccelerationError(project, avd, forceLaunchInToolWindow, bootMode, code)
+          handleAccelerationError(project, code)
+          return false
         }
 
         // Let ARM and MIPS virtual devices launch without hardware acceleration
-        return continueToStartAvd(project, avd, forceLaunchInToolWindow, bootMode)
+        return true
       }
     }
   }
@@ -208,22 +273,33 @@ constructor(
   private fun isQemuNextRequired(avd: AvdInfo) =
     QemuNext.isRequired() && avd.androidVersion.androidApiLevel.majorVersion >= 37 && avd.deviceType() == DeviceType.HANDHELD
 
-  private suspend fun continueToStartAvd(project: Project?, avd: AvdInfo, forceLaunchInToolWindow: Boolean, bootMode: BootMode): Unit =
-    coroutineScope {
-      // Check AVD-specific error conditions
-      if (isQemuNextRequired(avd)) {
-        if (sdkHandler?.getEmulatorPackage(REPO_LOG, requireLatestEmulator = true) == null) {
-          return@coroutineScope handleAccelerationError(
-            project,
-            avd,
-            forceLaunchInToolWindow,
-            bootMode,
-            AccelerationErrorCode.QEMU_NEXT_REQUIRED,
-          )
-        }
+  /**
+   * Checks if we have qemu-next available, if required.
+   *
+   * @return true if all checks passed; false if a change was made and we need to retry the checks
+   * @throws DeviceActionException if we cannot continue (no fix available)
+   */
+  private suspend fun checkQemuNext(project: Project?, avd: AvdInfo): Boolean {
+    if (isQemuNextRequired(avd)) {
+      if (sdkHandler?.getEmulatorPackage(REPO_LOG, requireLatestEmulator = true) == null) {
+        handleAccelerationError(project, AccelerationErrorCode.QEMU_NEXT_REQUIRED)
+        return false
       }
+    }
+    return true
+  }
 
-      var avd = avd
+  /** Starts the AVD process. */
+  open suspend fun startAvdProcess(
+    project: Project?,
+    avd: AvdInfo,
+    forceLaunchInToolWindow: Boolean = false,
+    bootMode: BootMode = BootMode.fromProperties(avd.properties),
+  ): Process =
+    withContext(Dispatchers.Default) {
+      val avdManager = avdManager ?: throw DeviceActionException("No Android SDK Found")
+      checkNotNull(sdkHandler)
+
       val emulator = emulator
       if (emulator == null) {
         IJ_LOG.error("No emulator binary found!")
@@ -236,61 +312,27 @@ constructor(
         throw DeviceActionException("No emulator binary found")
       }
 
-      val avdManager = checkNotNull(avdManager)
-      avd = avdManager.reloadAvd(avd) // Reload the AVD in case it was modified externally.
-      val avdName = avd.displayName
+      val reloadedAvd = avdManager.reloadAvd(avd) // Reload the AVD in case it was modified externally.
+      val avdName = reloadedAvd.displayName
 
-      val pid = avdManager.getPid(avd)
+      val pid = avdManager.getPid(reloadedAvd)
       if (pid != 0L) {
         if (ProcessHandleProvider.getProcessHandle(pid)?.isAlive == true) {
           // TODO: Bring the running emulator's window to the front.
-          throw AvdIsAlreadyRunningException(avd.displayName, pid)
+          throw AvdIsAlreadyRunningException(reloadedAvd.displayName, pid)
         } else {
-          avdManager.deleteLockFiles(avd)
+          avdManager.deleteLockFiles(reloadedAvd)
         }
       }
 
-      val commandLine = newEmulatorCommand(project, emulatorBinary, avd, forceLaunchInToolWindow, bootMode)
-      val runner = EmulatorRunner(commandLine, avd)
+      val commandLine = newEmulatorCommand(project, emulatorBinary, reloadedAvd, forceLaunchInToolWindow, bootMode)
+      val runner = EmulatorRunner(commandLine, reloadedAvd)
 
-      val processHandler =
-        try {
-          runner.start()
-        } catch (e: ExecutionException) {
-          IJ_LOG.error("Error launching emulator", e)
-          throw DeviceActionException(String.format("Error launching emulator %1\$s", avdName), e)
-        }
-
-      // It takes >= 8 seconds to start the Emulator. Display a small progress indicator; otherwise,
-      // it seems like the action wasn't invoked.
-      val progressJob = launch {
-        if (project != null) {
-          withBackgroundProgress(project, "Launching emulator") {
-            reportProgress(80) { reporter ->
-              withProgressText("Starting AVD...") {
-                repeat(80) {
-                  reporter.itemStep { delay(100) }
-                  if (processHandler.isProcessTerminated) {
-                    return@withProgressText
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
       try {
-        EmulatorConnectionListener.getDeviceForEmulator(
-            project,
-            avd.displayName,
-            avd.dataFolderPath.toString(),
-            processHandler,
-            5,
-            TimeUnit.MINUTES,
-          )
-          .await()
-      } finally {
-        progressJob.cancel()
+        runner.start().process
+      } catch (e: ExecutionException) {
+        IJ_LOG.error("Error launching emulator", e)
+        throw DeviceActionException(String.format("Error launching emulator %1\$s", avdName), e)
       }
     }
 
@@ -312,6 +354,7 @@ constructor(
           canLaunchInToolWindow(avd, project) && (forceLaunchInToolWindow || EmulatorSettings.getInstance().launchInToolWindow)
         studioEmuParams.addAll(params)
         this.bootMode = bootMode
+        emulatorPackage = this@AvdManagerConnection.emulator
       }
       .build()
   }
@@ -330,21 +373,23 @@ constructor(
 
   private suspend fun handleAccelerationError(
     project: Project?,
-    info: AvdInfo,
-    launchInToolWindow: Boolean,
-    bootMode: BootMode,
     code: AccelerationErrorCode,
   ) {
     if (code.solution == SolutionCode.NONE) {
       throw DeviceActionException("${code.problem}\n\n${code.solutionMessage}\n")
     }
 
-    val result = showAccelerationErrorDialog(code, project)
-    if (result == Messages.CANCEL) {
-      throw DeviceActionCanceledException("Could not start AVD")
+    if (code.solution != SolutionCode.ENABLE_WHPX) {
+      // WhpxUpdateDialog already presents the full WHPX enablement prompt, Help link, and Cancel
+      // option; skip the generic OK/Cancel warning dialog to avoid showing two confirmation
+      // dialogs back-to-back.
+      val result = showAccelerationErrorDialog(code, project)
+      if (result == Messages.CANCEL) {
+        throw DeviceActionCanceledException("Could not start AVD")
+      }
     }
 
-    tryFixingAccelerationError(project, info, launchInToolWindow, bootMode, code)
+    tryFixingAccelerationError(project, code)
   }
 
   private suspend fun showAccelerationErrorDialog(code: AccelerationErrorCode, project: Project?): Int =
@@ -367,24 +412,18 @@ constructor(
       )
     }
 
-  private suspend fun tryFixingAccelerationError(
-    project: Project?,
-    avd: AvdInfo,
-    launchInToolWindow: Boolean,
-    bootMode: BootMode,
-    code: AccelerationErrorCode,
-  ) {
+  private suspend fun tryFixingAccelerationError(project: Project?, code: AccelerationErrorCode) {
     val changeWasMade = CompletableDeferred<Boolean>()
-
-    ApplicationManager.getApplication()
-      .invokeLater(
-        AccelerationErrorSolution.getActionForFix(code, project, { changeWasMade.complete(true) }, { changeWasMade.complete(false) })
-      )
-
-    if (changeWasMade.await()) {
-      startAvd(project, avd, launchInToolWindow, bootMode)
-    } else {
+    withContext(uiContext) {
+      AccelerationErrorSolution.getActionForFix(code, project, { changeWasMade.complete(true) }, { changeWasMade.complete(false) }).run()
+    }
+    if (!changeWasMade.await()) {
       throw DeviceActionCanceledException("Retry after fixing problem by hand")
+    }
+    if (code.solution == SolutionCode.ENABLE_WHPX) {
+      // Enabling WHPX requires a Windows restart before checkAcceleration() can succeed; cancel
+      // launch here so checkAvdPreLaunch's retry loop does not immediately reopen the dialog.
+      throw DeviceActionCanceledException("System restart required to complete enabling Windows Hypervisor Platform")
     }
   }
 

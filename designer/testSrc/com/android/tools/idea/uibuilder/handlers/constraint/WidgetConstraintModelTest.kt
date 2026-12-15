@@ -17,15 +17,21 @@ package com.android.tools.idea.uibuilder.handlers.constraint
 
 import com.android.AndroidXConstants
 import com.android.SdkConstants
+import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.idea.common.command.NlWriteCommandActionUtil
 import com.android.tools.idea.common.fixtures.ModelBuilder
 import com.android.tools.idea.common.model.ChangeType
 import com.android.tools.idea.uibuilder.scene.SceneTest
 import com.android.tools.idea.uibuilder.scene.SyncLayoutlibSceneManager
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ex.ApplicationManagerEx
 import com.intellij.testFramework.PlatformTestUtil
 import java.awt.event.ActionEvent
+import java.awt.image.BufferedImage
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import javax.swing.JLabel
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -289,6 +295,53 @@ class WidgetConstraintModelTest : SceneTest() {
 
     assertThat(component.getAttribute(SdkConstants.ANDROID_URI, SdkConstants.ATTR_LAYOUT_MARGIN_TOP)).isEqualTo("8dp")
     assertThat(component.getAttribute(SdkConstants.ANDROID_URI, SdkConstants.ATTR_LAYOUT_MARGIN_BOTTOM)).isEqualTo("16dp")
+  }
+
+  @Test
+  fun testWidgetConstraintSectionPaintDoesNotAcquireReadLock() {
+    val widgetModel = WidgetConstraintModel {}
+    val section = WidgetConstraintSection(widgetModel)
+    section.setSize(300, 400)
+    val ui = FakeUi(section)
+
+    for (id in listOf("textView2", "textView")) {
+      val component = myModel.treeReader.find(id)!!
+      widgetModel.component = component
+      section.configureUi()
+      ui.layout()
+
+      assertThat(ui.findComponent<JLabel> { it.text?.matches(Regex("\\(\\d+\\)")) == true }).isNotNull()
+      assertThat(widgetModel.isMissingHorizontalConstrained).isEqualTo(id == "textView")
+      // The cached warning state must reach the section's UI.
+      val horizontalWarning = ui.getComponent<JLabel> { it.text == "Not Horizontally Constrained" }
+      assertThat(horizontalWarning.isVisible).isEqualTo(id == "textView")
+
+      // Simulate painting before Layoutlib attaches a TagSnapshot (or after it is cleared).
+      component.snapshot = null
+
+      val violations = mutableListOf<Throwable>()
+      val image = BufferedImage(300, 400, BufferedImage.TYPE_INT_ARGB)
+      val graphics = image.createGraphics()
+      try {
+        // The detached section is painted into an offscreen BufferedImage on a pooled thread
+        // because SceneTest runs on the EDT with write-intent read access already held, which
+        // would mask read-lock acquisitions during paint().
+        ApplicationManager.getApplication()
+          .executeOnPooledThread {
+            assertThat(ApplicationManager.getApplication().isReadAccessAllowed).isFalse()
+            ApplicationManagerEx.getApplicationEx().withLocksSoftlyProhibited(
+              "Locks are not allowed during paint",
+              { violations.add(it) },
+            ) {
+              section.paint(graphics)
+            }
+          }
+          .get(10, TimeUnit.SECONDS)
+      } finally {
+        graphics.dispose()
+      }
+      assertThat(violations).isEmpty()
+    }
   }
 
   // To speed up the tests ignore all render requests

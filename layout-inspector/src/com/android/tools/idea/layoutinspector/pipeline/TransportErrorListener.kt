@@ -15,8 +15,14 @@
  */
 package com.android.tools.idea.layoutinspector.pipeline
 
+import com.android.adblib.AdbSession
+import com.android.adblib.connectedDevicesTracker
+import com.android.adblib.serialNumber
+import com.android.tools.idea.adblib.AdbLibService
+import com.android.tools.idea.appinspection.ide.ui.buildDeviceName
 import com.android.tools.idea.appinspection.internal.process.toDeviceDescriptor
 import com.android.tools.idea.layoutinspector.LayoutInspectorBundle
+import com.android.tools.idea.layoutinspector.MIN_SUPPORTED_VERSION
 import com.android.tools.idea.layoutinspector.metrics.LayoutInspectorMetrics
 import com.android.tools.idea.layoutinspector.model.NotificationModel
 import com.android.tools.idea.transport.FailedToStartServerException
@@ -26,8 +32,12 @@ import com.google.wireless.android.sdk.stats.DynamicLayoutInspectorTransportErro
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
 import com.intellij.ui.EditorNotificationPanel.Status
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -40,9 +50,17 @@ class TransportErrorListener(
   private val layoutInspectorMetrics: LayoutInspectorMetrics,
   disposable: Disposable,
   scope: CoroutineScope,
+  connectedDeviceSerials: Flow<Set<String>> = connectedDeviceSerials(AdbLibService.getSession(project)),
 ) : TransportDeviceManager.TransportDeviceManagerListener {
 
-  private var hasStartServerFailed = false
+  /** Names of supported devices where the transport failed to start the server, by serial. */
+  private val failedDevices = ConcurrentHashMap<String, String>()
+
+  /** Serials of all devices reported by [connectedDeviceSerials] so far. */
+  private val seenDeviceSerials = ConcurrentHashMap.newKeySet<String>()
+
+  /** The latest serials from [connectedDeviceSerials]. */
+  @Volatile private var connectedSerials = emptySet<String>()
 
   init {
     project.messageBus.connect(disposable).subscribe(TransportDeviceManager.TOPIC, this)
@@ -51,10 +69,12 @@ class TransportErrorListener(
     // error banner, even if they restart the layout inspector multiple times.
     scope.launch {
       while (isActive) {
-        if (hasStartServerFailed) {
+        val failedDeviceNames = failedDeviceNames()
+        if (failedDeviceNames.isNotEmpty()) {
+          // Name the devices: the banner is also shown while inspecting another device.
           notificationModel.addNotification(
             TWO_VERSIONS_RUNNING_KEY,
-            LayoutInspectorBundle.message(TWO_VERSIONS_RUNNING_KEY),
+            LayoutInspectorBundle.message(TWO_VERSIONS_RUNNING_KEY, failedDeviceNames.joinToString()),
             Status.Error,
             emptyList(),
           )
@@ -64,10 +84,22 @@ class TransportErrorListener(
         delay(500)
       }
     }
+    // The transport doesn't report disconnected devices: forget failures from devices that are no longer connected.
+    scope.launch {
+      connectedDeviceSerials.collect { serials ->
+        // The order matters for onStartTransportDaemonServerFail, which runs on other threads: a serial is only marked as seen after
+        // connectedSerials contains it, and connectedSerials is updated before retainAll removes the failures of disconnected devices.
+        connectedSerials = serials
+        seenDeviceSerials.addAll(serials)
+        failedDevices.keys.retainAll(serials)
+      }
+    }
   }
 
   override fun onPreTransportDaemonStart(device: Common.Device) {
-    hasStartServerFailed = false
+    if (device.isSupported()) {
+      failedDevices.remove(device.serial)
+    }
   }
 
   override fun onTransportDaemonException(device: Common.Device, exception: java.lang.Exception) {}
@@ -77,10 +109,37 @@ class TransportErrorListener(
   override fun onStartTransportDaemonServerFail(device: Common.Device, exception: FailedToStartServerException) {
     // this happens if the transport can't start the server on the designated port.
     // for example if multiple versions of Studio are running.
-    hasStartServerFailed = true
+    // Ignore devices Layout Inspector can't inspect, the transport may fail to start on those.
+    if (!device.isSupported()) {
+      return
+    }
+    // Skip a device that was reported and is no longer connected: the failure may arrive after the device was removed. A device that
+    // was never reported is kept, since the transport can see a device before the device tracker reports it. Write first and check
+    // again: the collector sets connectedSerials before retainAll, so either this check or retainAll removes the entry.
+    failedDevices[device.serial] = device.displayName()
+    if (device.serial in seenDeviceSerials && device.serial !in connectedSerials) {
+      failedDevices.remove(device.serial)
+    }
     layoutInspectorMetrics.logTransportError(
       DynamicLayoutInspectorTransportError.Type.TRANSPORT_FAILED_TO_START_DAEMON,
       device.toDeviceDescriptor(),
     )
   }
+
+  private fun Common.Device.isSupported() = apiLevel >= MIN_SUPPORTED_VERSION
+
+  /** The sorted names of the failed devices, as in the device picker, with the serial added to names used by several devices. */
+  private fun failedDeviceNames(): List<String> {
+    val devices = failedDevices.toMap()
+    val nameCounts = devices.values.groupingBy { it }.eachCount()
+    return devices.map { (serial, name) -> if (nameCounts.getValue(name) > 1) "$name ($serial)" else name }.sorted()
+  }
+
+  private fun Common.Device.displayName() = toDeviceDescriptor().buildDeviceName().ifBlank { serial }
 }
+
+private fun connectedDeviceSerials(adbSession: AdbSession): Flow<Set<String>> =
+  adbSession.connectedDevicesTracker.connectedDevices
+    // Only use the lists of active device tracking: the lists sent while starting, retrying or stopping are empty.
+    .filter { it.flowStatus.isActive }
+    .map { devices -> devices.map { it.serialNumber }.toSet() }

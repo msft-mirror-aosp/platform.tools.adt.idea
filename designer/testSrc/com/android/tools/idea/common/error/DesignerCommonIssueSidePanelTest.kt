@@ -23,7 +23,7 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.uibuilder.error.RenderIssueProvider
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintRenderIssue
 import com.android.tools.rendering.RenderLogger
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.android.utils.HtmlBuilder
 import com.intellij.ide.DataManager
 import com.intellij.ide.impl.HeadlessDataManager
@@ -104,7 +104,7 @@ class DesignerCommonIssueSidePanelTest {
         .contentDescriptionProvider { HtmlBuilder() }
         .model(model)
         .components(mutableListOf())
-        .type(VisualLintErrorType.BOUNDS)
+        .type(UiCheckErrorType.BOUNDS)
         .build()
 
     // Creating panel with action that captures the virtual file
@@ -140,7 +140,7 @@ class DesignerCommonIssueSidePanelTest {
         .contentDescriptionProvider { HtmlBuilder() }
         .model(mock())
         .components(mutableListOf())
-        .type(VisualLintErrorType.BOUNDS)
+        .type(UiCheckErrorType.BOUNDS)
         .build()
 
     val expectedActionText = "FixWithAiButton"

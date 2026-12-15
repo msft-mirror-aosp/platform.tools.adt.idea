@@ -121,7 +121,6 @@ import com.android.tools.idea.lint.inspections.AndroidLintUnusedResourcesInspect
 import com.android.tools.idea.lint.inspections.AndroidLintUseCheckPermissionInspection
 import com.android.tools.idea.lint.inspections.AndroidLintUselessLeafInspection
 import com.android.tools.idea.lint.inspections.AndroidLintUselessParentInspection
-import com.android.tools.idea.lint.inspections.AndroidLintValidActionsXmlInspection
 import com.android.tools.idea.lint.inspections.AndroidLintWakelockTimeoutInspection
 import com.android.tools.idea.lint.inspections.AndroidLintWearStandaloneAppFlagInspection
 import com.android.tools.idea.lint.inspections.AndroidLintWifiManagerLeakInspection
@@ -466,10 +465,6 @@ class AndroidLintTest : AbstractAndroidLintTest() {
   fun testMissingPrefix4() { // lint.xml which suppresses this specific error path
     myFixture.copyFileToProject("$globalTestDir/lint.xml", "lint.xml")
     doTestHighlighting(AndroidLintMissingPrefixInspection(), "/res/layout/layout.xml", "xml")
-  }
-
-  fun testActions() { // Regression test for issue 79120601
-    doTestNoFix(AndroidLintValidActionsXmlInspection(), "/res/xml/actions.xml", "xml")
   }
 
   fun testDuplicatedIds() {

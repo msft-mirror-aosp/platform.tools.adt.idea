@@ -17,9 +17,12 @@ package com.android.tools.idea.gradle.project.sync
 
 import com.android.builder.model.v2.models.ModelBuilderParameter
 import com.android.builder.model.v2.models.ProjectGraph
+import com.android.ide.common.repository.AgpVersion
+import com.android.ide.gradle.model.builder.IncludedBuildSubstitutions
 import com.android.tools.idea.gradle.model.IdeAndroidProjectType
 import com.android.tools.idea.gradle.model.IdeArtifactName
 import com.android.tools.idea.gradle.model.IdeUnresolvedDependency
+import com.android.tools.idea.gradle.model.allArtifacts
 import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.ignoreExceptionsAndGet
 import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.mapCatching
 import com.android.utils.associateWithNotNull
@@ -56,6 +59,7 @@ internal class VariantDiscovery(
   private val buildInfo: BuildInfo,
   private val internedModels: InternedModels,
   private val androidProjectPathResolver: AndroidProjectPathResolver,
+  private val javaModules: List<JavaModule> = emptyList(),
 ) {
 
   // In all variant sync we sync all the variants available,
@@ -63,12 +67,32 @@ internal class VariantDiscovery(
   private fun ModuleConfiguration.toMapKey() = FetchedVariant(id, variant.takeIf { syncOptions is AllVariantsSyncActionOptions })
 
   private val inputModules = androidModulesById.values
+  private val kmpAndroidModules = javaModules.filter {
+    it.kmpAndroidDependencySelection != null || it.legacyAndroidGradlePluginProperties != null
+  }
   private val moduleFetchResults = Collections.synchronizedMap(HashMap<FetchedVariant, FetchedVariantResult>())
 
-  private val hasInboundDependencyByPath: Set<String> by lazy {
-    inputModules
-      .flatMap { module ->
-        module.declaredDependencies?.allOutgoingProjectsDependenciesToConfigurations?.keys.orEmpty()
+  private fun computeInboundDependencyModuleIds(includedBuildSubstitutions: Map<BuildId, IncludedBuildSubstitutions>?): Set<String> {
+    val coordinatesToProjects =
+      if (includedBuildSubstitutions != null) {
+        buildCoordinatesToProjectsMap(
+          inputModules.map { it.gradleProject to it.mavenCoordinates } + kmpAndroidModules.map { it.gradleProject to it.mavenCoordinates },
+          includedBuildSubstitutions,
+        )
+      } else {
+        // When IncludedBuildSubstitutions was not fetched (legacy sync), avoid cross-build ProjectMavenCoordinates matching so
+        // standalone libraries in included builds with explicit substitutions are never falsely marked as non-root.
+        emptyMap()
+      }
+    return (inputModules.map { it.gradleProject to it.declaredDependencies } +
+        kmpAndroidModules.map { it.gradleProject to it.declaredDependencies })
+      .flatMap { (gradleProject, declaredDependencies) ->
+        processAllOutgoingProjectDependencies(
+            consumerBuildRootDir = gradleProject.projectIdentifier.buildIdentifier.rootDir,
+            declaredDependencies = declaredDependencies,
+            coordinatesToProjects = coordinatesToProjects,
+          )
+          .keys
       }
       .toSet()
   }
@@ -98,7 +122,7 @@ internal class VariantDiscovery(
                 when (it) {
                   is SyncVariantResultFailure -> Unit
                   is SyncVariantResultSuccess -> {
-                    val allKotlinModels = controller.findKotlinModelsForAndroidProject(module.findModelRoot, it.ideVariant.name)
+                    val allKotlinModels = controller.findKotlinModelsForAndroidProject(module.findModelRoot, it.ideVariant.variant)
                     module.kotlinGradleModel = allKotlinModels.kotlinModel
                     module.kaptGradleModel = allKotlinModels.kaptModel
                   }
@@ -132,29 +156,51 @@ internal class VariantDiscovery(
   fun discoverVariantsAndSync(shouldUseProjectGraph: Boolean) {
     if (inputModules.isEmpty()) return
 
-    // Run the new resolution for V2 projects.
+    // Run the new resolution for V2 projects (including composite builds via ProjectMavenCoordinates and new KMP libraries on AGP 9.0+
+    // via KotlinMultiplatformAndroidDependencySelection or LegacyAndroidGradlePluginProperties). Old KMP
+    // (com.android.library + org.jetbrains.kotlin.multiplatform) and pre-9.0 KMP projects fall back to legacy traversal.
+    val hasUnsupportedKmp = javaModules.any { it.hasKotlinMultiPlatform } && inputModules.any { it.modelVersions.agp < AgpVersion(9, 0) }
+
     val useNewResolution =
       syncOptions.flags.studioFlagUsedPhasedSyncVariantResolution &&
-        syncOptions.flags.studioFlagPhasedSyncDependencyResolutionEnabled &&
-        buildInfo.buildIdMap.keys.size == 1 &&
+        !hasUnsupportedKmp &&
         inputModules.all {
           it is AndroidModule.V2 && it.nativeModelVersion == AndroidModule.NativeModelVersion.None && !it.hasKotlinMultiPlatform
         }
 
     if (shouldUsePreviouslyResolvedVariants) {
-      val modulesToSetUpWithPriority = prepareRequestedOrDefaultModuleConfigurations()
+      val includedBuildSubstitutions = if (useNewResolution) fetchIncludedBuildSubstitutions() else null
+      val modulesToSetUpWithPriority =
+        prepareRequestedOrDefaultModuleConfigurations(computeInboundDependencyModuleIds(includedBuildSubstitutions))
       // If we know which variants to fetch for each module, fetch and populate those without traversing the dependencies
       populatePreviouslyResolvedVariantResults(modulesToSetUpWithPriority.values.flatten())
     } else if (useNewResolution) {
-      val androidModulesData = inputModules.associateWithNotNull { userSelectedOrDefaultModuleConfiguration(it) }
+      val includedBuildSubstitutions = fetchIncludedBuildSubstitutions()
+      val inboundDependencyIds = computeInboundDependencyModuleIds(includedBuildSubstitutions)
+      val androidModulesData = inputModules.associateWithNotNull { userSelectedOrDefaultModuleConfiguration(it, inboundDependencyIds) }
       val variantsResolutionIssues = mutableMapOf<BasicGradleProject, Throwable>()
+      val kmpProjectsData = kmpAndroidModules.map { module ->
+        module.gradleProject to
+          KmpAndroidProjectData(
+            module.kmpAndroidDependencySelection,
+            module.declaredDependencies,
+            module.mavenCoordinates,
+            module.legacyAndroidGradlePluginProperties,
+          )
+      }
 
       val selectedVariantsPerBatch =
         resolveVariantsForRegularSync(
           androidModulesData.map { it.key.gradleProject to Pair(it.key, it.value.variant) },
           syncOptions,
           variantsResolutionIssues,
+          kmpProjectsData,
+          includedBuildSubstitutions,
         )
+      val modulesByGradleProject = androidModulesData.keys.associateBy { it.gradleProject }
+      variantsResolutionIssues.forEach { (gradleProject, issue) ->
+        modulesByGradleProject[gradleProject]?.variantResolutionSyncIssues = listOf(issue.toIdeSyncIssue())
+      }
       // Fetch the successfully resolved modules in priority batches (consumers first, then libraries).
       selectedVariantsPerBatch.values.forEach { batch ->
         val fetchActions = batch.mapNotNull { (module, resolvedVariantName) ->
@@ -166,7 +212,8 @@ internal class VariantDiscovery(
       // Make sure we mark the results as final.
       moduleFetchResults.keys.forEach { it.setFinal() }
     } else {
-      val modulesToSetUpWithPriority = prepareRequestedOrDefaultModuleConfigurations()
+      val modulesToSetUpWithPriority =
+        prepareRequestedOrDefaultModuleConfigurations(computeInboundDependencyModuleIds(includedBuildSubstitutions = null))
       // Otherwise fetch each module with the same priority in a batch
       for (nextBatch in modulesToSetUpWithPriority.values) {
         val modulesToVisit = nextBatch.filter { it.shouldVisit() }
@@ -200,6 +247,21 @@ internal class VariantDiscovery(
     results.forEach { updateAndroidModuleWithResult(it) }
   }
 
+  private fun fetchIncludedBuildSubstitutions(): Map<BuildId, IncludedBuildSubstitutions> {
+    val androidBuildIds =
+      (inputModules.map { it.gradleProject } + kmpAndroidModules.map { it.gradleProject }).mapTo(mutableSetOf()) {
+        BuildId(it.projectIdentifier.buildIdentifier.rootDir)
+      }
+    // Short-circuit before accessing buildInfo.rootBuild.buildIdentifier.rootDir, which is unnecessary when all Android modules belong
+    // to a single build (and may be unstubbed in single-build tests).
+    if (androidBuildIds.size <= 1) return emptyMap()
+    return fetchIncludedBuildSubstitutions(buildInfo.buildModels, buildInfo.rootBuild.buildIdentifier.rootDir, androidBuildIds) {
+      builds,
+      fetch ->
+      actionRunner.runActions(builds.map { buildModel -> ActionToRun({ controller -> fetch(buildModel, controller) }) })
+    }
+  }
+
   /**
    * Returns the default configuration to be fetched for each module and groups them according to their priorities.
    *
@@ -211,13 +273,13 @@ internal class VariantDiscovery(
    *
    * Returns a map with the highest priority batch first.
    */
-  private fun prepareRequestedOrDefaultModuleConfigurations(): Map<Int, List<ModuleConfiguration>> {
+  private fun prepareRequestedOrDefaultModuleConfigurations(inboundDependencyModuleIds: Set<String>): Map<Int, List<ModuleConfiguration>> {
     // The module whose variant selection was changed from UI, the dependency modules should be consistent with this module. Achieve this by
     // adding this module to the head of allModules so that its dependency modules are resolved first.
     return inputModules
       .asSequence()
       .mapNotNull { module ->
-        val configuration = userSelectedOrDefaultModuleConfiguration(module) ?: return@mapNotNull null
+        val configuration = userSelectedOrDefaultModuleConfiguration(module, inboundDependencyModuleIds) ?: return@mapNotNull null
         val priority =
           when {
             module.id == (syncOptions as SingleVariantSyncActionOptions).switchVariantRequest?.moduleId -> 0
@@ -250,7 +312,13 @@ internal class VariantDiscovery(
           ?: ModelResult.create {
               val ideVariant: IdeVariantWithPostProcessor =
                 module.variantFetcher(controller, androidProjectPathResolver, module, this@toFetchVariantDependenciesAction).recordAndGet()
-                  ?: error("Resolved variant '${variant}' does not exist.")
+                  ?: if (syncOptions.flags.studioResilientSyncIsEnabled) {
+                    // VariantDependencies failure was already streamed as a Build Issue; return a failure result so sibling modules keep
+                    // syncing.
+                    return@create SyncVariantResultFailure(this@toFetchVariantDependenciesAction, module)
+                  } else {
+                    error("Resolved variant '${variant}' does not exist.")
+                  }
 
               val variantName = ideVariant.name
               val abiToRequest: String? = chooseAbiToRequest(module, variantName, abi)
@@ -271,6 +339,9 @@ internal class VariantDiscovery(
                   ?.let { unresolvedDependencies.addAll(it.unresolvedDependencies) }
                 ideVariant.testFixturesArtifact?.let { unresolvedDependencies.addAll(it.unresolvedDependencies) }
                 ideVariant.hostTestArtifacts.forEach { unresolvedDependencies.addAll(it.unresolvedDependencies) }
+                ideVariant.testSuiteComponents.forEach { component ->
+                  component.allArtifacts.forEach { unresolvedDependencies.addAll(it.unresolvedDependencies) }
+                }
                 return unresolvedDependencies
               }
 
@@ -290,7 +361,10 @@ internal class VariantDiscovery(
     )
   }
 
-  private fun userSelectedOrDefaultModuleConfiguration(module: AndroidModule): ModuleConfiguration? {
+  private fun userSelectedOrDefaultModuleConfiguration(
+    module: AndroidModule,
+    inboundDependencyModuleIds: Set<String>,
+  ): ModuleConfiguration? {
     // TODO(b/181028873): Better predict variants that needs to be prefetched. Add a new field to record the predicted variant.
     val selectedVariants = (syncOptions as SingleVariantSyncActionOptions).selectedVariants
     val switchVariantRequest = syncOptions.switchVariantRequest
@@ -328,7 +402,7 @@ internal class VariantDiscovery(
           module.id,
           selectedVariantName,
           selectedAbi,
-          isRoot = !hasInboundDependencyByPath.contains(module.gradleProject.path),
+          isRoot = !inboundDependencyModuleIds.contains(module.id),
         )
       }
     }
@@ -346,34 +420,38 @@ internal class VariantDiscovery(
     ActionToRun(
       { controller ->
         val parentModule = androidModulesById[id]!!
-        // `runSubProjectGraphAction` runs these actions in parallel via `BuildController.run`, which shares Tooling API view proxies across
-        // nested actions. When multiple modules depend on the same subproject, their `ProjectGraph` models share the same underlying
-        // `ProjectInfo` instances (the keys of `resolvedVariantsWithProjectInfo`). Because each Tooling API view caches its property values
-        // in an unsynchronized `HashMap`, reading `projectInfo.projectPath` and `projectInfo.buildTreePath` below across parallel actions
-        // can race and return `null` for non-null properties. Wrapping `projectGraph` in [synchronizedViews] synchronizes calls on each
-        // view's monitor.
+        // Only called when shouldUseProjectGraph is true, so ProjectGraph is required on this module.
         val projectGraph =
-          controller
-            .findModel(parentModule.gradleProject, ProjectGraph::class.java, ModelBuilderParameter::class.java) {
-              it.variantName = variant
-              // The below is ignored for this model, but we need to set them regardless to avoid issues
-              // Ideally we should have a separate set of parameters for each model, but that's currently not the case
-              it.buildAllRuntimeClasspaths(addAdditionalArtifactsInModel = true)
-            }!!
-            .synchronizedViews()
+          controller.fetchRequiredModel(parentModule.gradleProject, ProjectGraph::class.java, ModelBuilderParameter::class.java) {
+            it.variantName = variant
+            // The below is ignored for this model, but we need to set them regardless to avoid issues
+            // Ideally we should have a separate set of parameters for each model, but that's currently not the case
+            it.buildAllRuntimeClasspaths(addAdditionalArtifactsInModel = true)
+          } ?: return@ActionToRun emptyList()
 
         @Suppress("DEPRECATION") // Have to be backwards compatible here
         val modulesIdsByVariantName =
           if (parentModule.modelVersions[ModelFeature.HAS_BUILD_AWARE_PROJECT_GRAPH]) {
             projectGraph.resolvedVariantsWithProjectInfo!!.mapNotNull { (projectInfo, variantName) ->
-              val projectPath = projectInfo.projectPath
+              val ideProjectInfo = internedModels.getOrCreateProjectInfo(projectInfo)
+              val projectPath = ideProjectInfo.projectPath
               val buildId =
-                parentModule.buildPathMap[projectInfo.buildTreePath]
-                  ?: error("Expected android module not found in build map! Build id: ${projectInfo.buildId} Path: $projectPath")
+                parentModule.buildPathMap[ideProjectInfo.buildTreePath]
+                  ?: if (syncOptions.flags.studioResilientSyncIsEnabled) {
+                    // In resilient sync, an included build whose root failed configuration won't be in buildPathMap.
+                    return@mapNotNull null
+                  } else {
+                    error("Expected android module not found in build map! Build id: ${ideProjectInfo.buildId} Path: $projectPath")
+                  }
 
               val discoveredModule =
                 androidProjectPathResolver.resolve(buildId, projectPath)
-                  ?: error("Expected android module not found! Build id: ${buildId.asString} Path: $projectPath")
+                  ?: if (syncOptions.flags.studioResilientSyncIsEnabled) {
+                    // In resilient sync, a dependency module may have failed to configure and won't be in androidProjectPathResolver.
+                    return@mapNotNull null
+                  } else {
+                    error("Expected android module not found! Build id: ${buildId.asString} Path: $projectPath")
+                  }
               Modules.createUniqueModuleId(discoveredModule.gradleProject) to variantName
             }
           } else {
@@ -395,7 +473,10 @@ internal class VariantDiscovery(
           }
 
         modulesIdsByVariantName.mapNotNull { (moduleId, variantName) ->
-          check(androidModulesById.contains(moduleId)) { "Expected android module not found! $moduleId" }
+          if (!androidModulesById.contains(moduleId)) {
+            if (syncOptions.flags.studioResilientSyncIsEnabled) return@mapNotNull null
+            error("Expected android module not found! $moduleId")
+          }
           ModuleConfiguration(
               moduleId,
               variantName,
@@ -559,7 +640,7 @@ private fun selectVariantForAppOrLeaf(androidModule: AndroidModule, selectedVari
 private fun fetchKotlinModelsAction(result: SyncVariantResultSuccess) =
   ActionToRun(
     { controller ->
-      val allKotlinModels = controller.findKotlinModelsForAndroidProject(result.module.findModelRoot, result.ideVariant.name)
+      val allKotlinModels = controller.findKotlinModelsForAndroidProject(result.module.findModelRoot, result.ideVariant.variant)
 
       result.module.kotlinGradleModel = allKotlinModels.kotlinModel
       result.module.kaptGradleModel = allKotlinModels.kaptModel

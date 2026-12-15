@@ -23,20 +23,22 @@ import com.android.emulation.control.incubating.Call
 import com.android.emulation.control.incubating.CarEvent
 import com.android.emulation.control.incubating.CarServiceGrpc
 import com.android.emulation.control.incubating.CellInfo
-import com.android.emulation.control.incubating.EmulatorMessage
 import com.android.emulation.control.incubating.ModemGrpc
-import com.android.emulation.control.incubating.MsgType
 import com.android.emulation.control.incubating.PhoneEvent
 import com.android.emulation.control.incubating.Poster
 import com.android.emulation.control.incubating.PosterList
 import com.android.emulation.control.incubating.ReloadEnvironmentRequest
 import com.android.emulation.control.incubating.ReloadEnvironmentResponse
 import com.android.emulation.control.incubating.SmsMessage as ModemSmsMessage
-import com.android.emulation.control.incubating.Status as VhalStatus
-import com.android.emulation.control.incubating.VehiclePropConfig
-import com.android.emulation.control.incubating.VehiclePropStatus
-import com.android.emulation.control.incubating.VehiclePropValue
 import com.android.emulation.control.incubating.VirtualSceneServiceGrpc
+import com.android.emulation.control.incubating.vhal.EmulatorMessage
+import com.android.emulation.control.incubating.vhal.MsgType
+import com.android.emulation.control.incubating.vhal.Status as VhalStatus
+import com.android.emulation.control.incubating.vhal.VehiclePropConfig
+import com.android.emulation.control.incubating.vhal.VehiclePropStatus
+import com.android.emulation.control.incubating.vhal.VehiclePropValue
+import com.android.emulator.control.AnimationState as SceneAnimationState
+import com.android.emulator.control.AnimationStateTarget
 import com.android.emulator.control.BatteryState
 import com.android.emulator.control.CameraList
 import com.android.emulator.control.CameraNotification
@@ -74,6 +76,7 @@ import com.android.emulator.control.Rotation.SkinRotation
 import com.android.emulator.control.RotationRadian
 import com.android.emulator.control.SensorValue
 import com.android.emulator.control.SensorValue.SensorType
+import com.android.emulator.control.SetAnimationStateRequest
 import com.android.emulator.control.SmsMessage
 import com.android.emulator.control.SnapshotDetails
 import com.android.emulator.control.SnapshotFilter
@@ -99,6 +102,15 @@ import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProvisionerPlugin
 import com.android.sdklib.deviceprovisioner.PairedGlassesInfo
 import com.android.sdklib.deviceprovisioner.RunningAvd.RunType
+import com.android.sdklib.devices.DeviceManager
+import com.android.sdklib.devices.DeviceManager.DeviceCategory
+import com.android.sdklib.devices.DeviceResourceTable
+import com.android.sdklib.internal.avd.BootMode
+import com.android.sdklib.internal.avd.BootSnapshot
+import com.android.sdklib.internal.avd.ColdBoot
+import com.android.sdklib.internal.avd.ConfigKey
+import com.android.sdklib.internal.avd.HardwareProperties
+import com.android.sdklib.internal.avd.QuickBoot
 import com.android.sdklib.repository.targets.SystemImageManager
 import com.android.sdklib.util.ProcessHandleProvider
 import com.android.testutils.FakeProcessHandle
@@ -111,6 +123,7 @@ import com.android.tools.adtui.ImageUtils.scale
 import com.android.tools.adtui.util.normalizedRotation
 import com.android.tools.adtui.util.scaled
 import com.android.tools.idea.avdmanager.RunningAvdTracker
+import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.io.grpc.ForwardingServerCall.SimpleForwardingServerCall
 import com.android.tools.idea.io.grpc.ForwardingServerCallListener.SimpleForwardingServerCallListener
 import com.android.tools.idea.io.grpc.Metadata
@@ -123,6 +136,7 @@ import com.android.tools.idea.io.grpc.ServerInterceptors
 import com.android.tools.idea.io.grpc.Status
 import com.android.tools.idea.io.grpc.StatusRuntimeException
 import com.android.tools.idea.io.grpc.inprocess.InProcessServerBuilder
+import com.android.tools.idea.io.grpc.stub.ServerCallStreamObserver
 import com.android.tools.idea.io.grpc.stub.StreamObserver
 import com.android.tools.idea.protobuf.ByteString
 import com.android.tools.idea.protobuf.BytesValue
@@ -132,7 +146,12 @@ import com.android.tools.idea.protobuf.MessageOrBuilder
 import com.android.tools.idea.protobuf.TextFormat.shortDebugString
 import com.android.tools.idea.streaming.core.interpolate
 import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.PostureDescriptor
+import com.android.tools.idea.streaming.emulator.actions.isVideo
 import com.android.utils.FileUtils.copyDirectory
+import com.android.utils.NullLogger
+import com.android.utils.readKeyValueFile
+import com.android.utils.updateKeyValueFile
+import com.android.utils.writeKeyValueFile
 import com.google.common.base.Predicates.alwaysTrue
 import com.google.common.util.concurrent.SettableFuture
 import com.intellij.concurrency.ConcurrentCollectionFactory
@@ -158,7 +177,6 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
-import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -209,9 +227,20 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   @Volatile private var screenshotStreamObserver: StreamObserver<Image>? = null
   @Volatile private var clipboardStreamObserver: StreamObserver<ClipData>? = null
   @Volatile private var notificationStreamObserver: StreamObserver<Notification>? = null
+  @Volatile private var animationStateStreamObserver: StreamObserver<SceneAnimationState>? = null
   @Volatile private var phoneEventStreamObserver: StreamObserver<PhoneEvent>? = null
   @Volatile private var carEventStreamObserver: StreamObserver<CarEvent>? = null
+  @Volatile private var pendingCarEventStreamObserver: StreamObserver<CarEvent>? = null
   @Volatile var carEventStreamEnabled: Boolean = true
+  @Volatile var deferCarEventStreamRegistration: Boolean = false
+  @Volatile var carEventMessageHandler: ((EmulatorMessage) -> Boolean)? = null
+  @Volatile var classicQemu: Boolean = false
+  val hasPhoneEventStream: Boolean
+    get() = phoneEventStreamObserver != null
+
+  val hasCarEventStream: Boolean
+    get() = carEventStreamObserver != null
+
   private val vehicleProperties =
     ConcurrentHashMap<Pair<Int, Int>, VehiclePropValue>().apply {
       if (config.deviceType == DeviceType.AUTOMOTIVE) {
@@ -226,9 +255,12 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
 
   @Volatile
   var batteryStatus: BatteryState = BatteryState.newBuilder().setChargeLevel(100).setStatus(BatteryState.BatteryStatus.NOT_CHARGING).build()
-  @Volatile var gpsLocation: GpsState = GpsState.newBuilder().setLatitude(0.0).setLongitude(0.0).setAltitude(0.0).build()
+  @Volatile var gpsLocation: GpsState = GpsState.newBuilder().setSignalEnabled(true).build()
   @Volatile var cellInfo: CellInfo = CellInfo.getDefaultInstance()
-  @Volatile var activeCalls: List<Call> = emptyList()
+  @Volatile
+  var activeCalls: List<Call> = emptyList()
+    private set
+
   @Volatile var receivedSms: List<ModemSmsMessage> = emptyList()
   @Volatile var fingerprint: Fingerprint = Fingerprint.getDefaultInstance()
   @Volatile
@@ -238,6 +270,26 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       "table" to Poster.newBuilder().setName("table").setMinWidth(0.2f).setMaxWidth(1.0f).setScale(1.0f).build(),
     )
   @Volatile var animationState: AnimationState = AnimationState.newBuilder().setTvOn(true).build()
+  @Volatile
+  var environmentAnimationState: SceneAnimationState =
+    SceneAnimationState.newBuilder().setState(SceneAnimationState.State.STATE_UNKNOWN).build()
+    private set
+
+  fun updateEnvironmentAnimationState(state: SceneAnimationState) {
+    executor.execute {
+      environmentAnimationState = state
+      animationStateStreamObserver?.sendStreamingResponse(state)
+    }
+  }
+
+  /** Completes the current animation state stream, if any. */
+  fun endEnvironmentAnimationStateStream() {
+    executor.execute {
+      animationStateStreamObserver?.onCompleted()
+      animationStateStreamObserver = null
+    }
+  }
+
   @Volatile var deviceRotation: List<Float> = listOf(0f, 0f, 0f)
   @Volatile var devicePosition: List<Float> = listOf(0f, 0f, 0f)
   @Volatile var ambientTemperature: Float = 0f
@@ -373,7 +425,12 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   private val incompatibleSnapshots = ConcurrentCollectionFactory.createConcurrentSet<String>()
 
   /** The ID of the last loaded snapshot. */
-  private var lastLoadedSnapshot: String? = null
+  @Volatile private var lastLoadedSnapshot: String? = null
+
+  /** The [BootMode] passed to the most recent [start] call, or null if none was specified. */
+  @Volatile
+  var lastBootMode: BootMode? = null
+    private set
 
   val serialPort: Int
     get() = grpcPort - 3000 // Just like a real emulator.
@@ -401,42 +458,57 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   private val grpcCallHandlers = ConcurrentHashMap<String, (Any?) -> Status>()
 
   /** Starts the Emulator. The Emulator is fully initialized when the method returns. */
-  fun start(standalone: Boolean = false) {
+  fun start(standalone: Boolean = false, bootMode: BootMode? = null) {
     synchronized(lifeCycleLock) {
       pid += 10000
-      val keysToExtract = setOf("fastboot.chosenSnapshotFile", "fastboot.forceChosenSnapshotBoot", "fastboot.forceFastBoot")
-      val map = readKeyValueFile(avdFolder.resolve("config.ini"), keysToExtract)
+      lastBootMode = bootMode
       val snapshotId =
-        when {
-          map["fastboot.forceFastBoot"] == "yes" -> "default_boot"
-          map["fastboot.forceChosenSnapshotBoot"] == "yes" -> map["fastboot.chosenSnapshotFile"]
-          else -> null
+        when (bootMode) {
+          ColdBoot -> null
+          is BootSnapshot -> bootMode.snapshot
+          QuickBoot,
+          null -> {
+            val keysToExtract = setOf("fastboot.chosenSnapshotFile", "fastboot.forceChosenSnapshotBoot", "fastboot.forceFastBoot")
+            val map = readKeyValueFile(avdFolder.resolve("config.ini"), keysToExtract)
+            when {
+              map["fastboot.forceFastBoot"] == "yes" -> "default_boot"
+              map["fastboot.forceChosenSnapshotBoot"] == "yes" -> map["fastboot.chosenSnapshotFile"]
+              else -> null
+            }
+          }
         }
-      lastLoadedSnapshot = if (snapshotId == null || snapshotId in incompatibleSnapshots) null else snapshotId
+      lastLoadedSnapshot = if (snapshotId.isNullOrBlank() || snapshotId in incompatibleSnapshots) null else snapshotId
 
       startTime = System.currentTimeMillis()
       grpcCallLog.clear()
       grpcServer = createAndStartGrpcServer()
-      Files.writeString(registrationFile, registrationContent(standalone), CREATE_NEW)
+      writeKeyValueFile(registrationFile, registrationContent(standalone))
     }
     createProcessHandle(standalone)
   }
 
-  private fun registrationContent(standalone: Boolean): String {
-    val embeddedFlags = if (standalone) "" else """ "-qt-hide-window" "-idle-grpc-timeout" "300""""
+  private fun registrationContent(standalone: Boolean): Map<String, String> {
+    val embeddedFlags =
+      if (standalone) {
+        ""
+      } else {
+        val windowFlags =
+          if (StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) """"-tag" "Studio"""" else """"-qt-hide-window""""
+        """ $windowFlags "-grpc-use-token" "-idle-grpc-timeout" "300""""
+      }
     val id = avdFolder.fileName.toString().removeSuffix(".avd")
+    val binary = if (classicQemu) "/emulator_home/qemu/linux-x86_64/qemu-system-x86_64" else "/emulator_home/fake_emulator"
 
-    return """
-      port.serial=$serialPort
-      port.adb=${serialPort + 1}
-      avd.name=$avdName
-      avd.dir=$avdFolder
-      avd.id=$id
-      cmdline="/emulator_home/fake_emulator" "-netdelay" "none" "-netspeed" "full" "-avd" "$id" $embeddedFlags
-      grpc.port=$grpcPort
-      grpc.token=RmFrZSBnUlBDIHRva2Vu
-      """
-      .trimIndent()
+    return mapOf(
+      "port.serial" to serialPort.toString(),
+      "port.adb" to (serialPort + 1).toString(),
+      "avd.name" to avdName,
+      "avd.dir" to avdFolder.toString(),
+      "avd.id" to id,
+      "cmdline" to """"$binary" "-netdelay" "none" "-netspeed" "full" "-avd" "$id" $embeddedFlags""".trimEnd(),
+      "grpc.port" to grpcPort.toString(),
+      "grpc.token" to "RmFrZSBnUlBDIHRva2Vu",
+    )
   }
 
   /** Stops the Emulator. The Emulator is completely shut down when the method returns. */
@@ -495,8 +567,10 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     screenshotStreamRequest = null
     clipboardStreamObserver = null
     notificationStreamObserver = null
+    animationStateStreamObserver = null
     phoneEventStreamObserver = null
     carEventStreamObserver = null
+    pendingCarEventStreamObserver = null
   }
 
   /** Adds, removes, updates secondary displays. */
@@ -990,6 +1064,19 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       executor.execute {
         environment.clear()
         environment.putAll(request.environmentMap)
+        val newState =
+          if (request.isVideo()) {
+            SceneAnimationState.newBuilder()
+              .setState(SceneAnimationState.State.STATE_PLAYING)
+              .setPlaybackSpeed(1f)
+              .setPlaybackPositionMs(0L)
+              .setDurationMs(60_000L)
+              .build()
+          } else {
+            SceneAnimationState.newBuilder().setState(SceneAnimationState.State.STATE_UNKNOWN).build()
+          }
+        environmentAnimationState = newState
+        animationStateStreamObserver?.sendStreamingResponse(newState)
         sendEmptyResponse(responseObserver)
       }
     }
@@ -998,6 +1085,39 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       executor.execute {
         val response = Environment.newBuilder().putAllEnvironment(environment).build()
         sendResponse(responseObserver, response)
+      }
+    }
+
+    override fun setAnimationState(request: SetAnimationStateRequest, responseObserver: StreamObserver<Empty>) {
+      executor.execute {
+        val builder = environmentAnimationState.toBuilder()
+        if (request.hasState()) {
+          val update = request.state
+          if (update.hasState()) {
+            builder.state = update.state
+          }
+          if (update.hasPlaybackSpeed()) {
+            builder.playbackSpeed = update.playbackSpeed
+          }
+          if (update.hasPlaybackPositionMs()) {
+            builder.playbackPositionMs = update.playbackPositionMs
+          }
+        }
+        val newState = builder.build()
+        environmentAnimationState = newState
+        animationStateStreamObserver?.sendStreamingResponse(newState)
+        sendEmptyResponse(responseObserver)
+      }
+    }
+
+    override fun getAnimationState(request: AnimationStateTarget, responseObserver: StreamObserver<SceneAnimationState>) {
+      executor.execute { sendResponse(responseObserver, environmentAnimationState) }
+    }
+
+    override fun streamAnimationState(request: AnimationStateTarget, responseObserver: StreamObserver<SceneAnimationState>) {
+      executor.execute {
+        animationStateStreamObserver = responseObserver
+        responseObserver.sendStreamingResponse(environmentAnimationState)
       }
     }
 
@@ -1077,7 +1197,13 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
 
     override fun setGps(request: GpsState, responseObserver: StreamObserver<Empty>) {
       executor.execute {
-        gpsLocation = request
+        val previous = gpsLocation
+        gpsLocation =
+          if (!request.hasSignalEnabled() && previous.hasSignalEnabled()) {
+            request.toBuilder().setSignalEnabled(previous.signalEnabled).build()
+          } else {
+            request
+          }
         sendEmptyResponse(responseObserver)
       }
     }
@@ -1421,6 +1547,12 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
           responseObserver.onError(StatusRuntimeException(Status.NOT_FOUND.withDescription("Unable to find call ${request.number}")))
           return@execute
         }
+        if (!classicQemu && request.state == Call.CallState.CALL_STATE_HELD && existing.state != Call.CallState.CALL_STATE_ACTIVE) {
+          responseObserver.onError(
+            StatusRuntimeException(Status.FAILED_PRECONDITION.withDescription("Call ${request.number} is not active"))
+          )
+          return@execute
+        }
         val updated = existing.toBuilder().setState(request.state).build()
         activeCalls = activeCalls.map { if (it.number == request.number) updated else it }
         sendResponse(responseObserver, updated)
@@ -1430,6 +1562,10 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
 
     override fun deleteCall(request: Call, responseObserver: StreamObserver<Empty>) {
       executor.execute {
+        if (activeCalls.none { it.number == request.number }) {
+          responseObserver.onError(StatusRuntimeException(Status.NOT_FOUND.withDescription("Unable to find call ${request.number}")))
+          return@execute
+        }
         activeCalls = activeCalls.filter { it.number != request.number }
         sendEmptyResponse(responseObserver)
         notifyActiveCallsChanged()
@@ -1450,8 +1586,18 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     }
 
     override fun receivePhoneEvents(request: Empty, responseObserver: StreamObserver<PhoneEvent>) {
+      val serverObserver = responseObserver as? ServerCallStreamObserver<PhoneEvent>
+      serverObserver?.setOnCancelHandler {
+        executor.execute {
+          if (phoneEventStreamObserver === responseObserver) {
+            phoneEventStreamObserver = null
+          }
+        }
+      }
       executor.execute {
-        phoneEventStreamObserver = responseObserver
+        if (serverObserver?.isCancelled != true) {
+          phoneEventStreamObserver = responseObserver
+        }
       }
     }
   }
@@ -1466,12 +1612,37 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     observer.sendStreamingResponse(event)
   }
 
+  /** Sets the list of active calls without sending a phone event notification. */
+  fun setActiveCalls(calls: List<Call>) {
+    executor.submit { activeCalls = calls }.get()
+  }
+
+  /** Simulates a call state change on the device (e.g., answering an incoming call) and notifies listeners. */
+  fun updateCallStateOnDevice(number: String, state: Call.CallState) {
+    executor
+      .submit {
+        activeCalls = activeCalls.map { if (it.number == number) it.toBuilder().setState(state).build() else it }
+        notifyActiveCallsChanged()
+      }
+      .get()
+  }
+
   /** Simulates the device hanging up all active calls. */
   fun endAllCallsOnDevice() {
     executor
       .submit {
         activeCalls = emptyList()
         notifyActiveCallsChanged()
+      }
+      .get()
+  }
+
+  /** Fails the active phone event stream with [status], if any. */
+  fun failPhoneEventStream(status: Status) {
+    executor
+      .submit {
+        phoneEventStreamObserver?.onError(StatusRuntimeException(status))
+        phoneEventStreamObserver = null
       }
       .get()
   }
@@ -1493,20 +1664,22 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
           builder.clearFileName()
           builder.clearImage()
         } else {
-          if (request.hasFileName()) {
+          val filePath = fileName?.takeIf { it.isNotEmpty() }?.let { runCatching { Path.of(it) }.getOrNull() }
+          if (filePath != null && Files.isRegularFile(filePath) && Files.isReadable(filePath)) {
             builder.fileName = request.fileName
-          }
-          if (request.hasImage()) {
-            builder.image = request.image
-          } else if (fileName != null) {
             try {
-              builder.image = BytesValue.of(ByteString.copyFrom(Files.readAllBytes(Path.of(fileName))))
-            } catch (_: Exception) {}
+              builder.image = BytesValue.of(ByteString.copyFrom(Files.readAllBytes(filePath)))
+            } catch (_: Exception) {
+              builder.clearImage()
+            }
+          } else if (request.hasImage()) {
+            builder.clearFileName()
+            builder.image = request.image
           }
         }
         val updated = builder.build()
         posters = posters + (request.name to updated)
-        sendResponse(responseObserver, updated)
+        sendResponse(responseObserver, updated.toBuilder().clearFileName().clearImage().build())
       }
     }
 
@@ -1549,6 +1722,33 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       .get()
   }
 
+  /** Completes registration of a deferred car event stream, if any. */
+  fun completePendingCarEventStreamRegistration() {
+    executor
+      .submit {
+        pendingCarEventStreamObserver?.let {
+          carEventStreamObserver = it
+          pendingCarEventStreamObserver = null
+        }
+      }
+      .get()
+  }
+
+  /** Fails the active car event stream with [status], if any. */
+  fun failCarEventStream(status: Status) {
+    executor
+      .submit {
+        carEventStreamObserver?.onError(StatusRuntimeException(status))
+        carEventStreamObserver = null
+      }
+      .get()
+  }
+
+  /** Emits a raw VHAL [EmulatorMessage] on the active car event stream, if any. */
+  fun emitCarEventMessage(emulatorMessage: EmulatorMessage) {
+    executor.execute { sendCarEventMessage(emulatorMessage) }
+  }
+
   private fun sendCarEventMessage(emulatorMessage: EmulatorMessage) {
     if (carEventStreamEnabled) {
       carEventStreamObserver?.sendStreamingResponse(CarEvent.newBuilder().setData(emulatorMessage.toByteString()).build())
@@ -1559,7 +1759,11 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
 
     override fun receiveCarEvents(request: Empty, responseObserver: StreamObserver<CarEvent>) {
       executor.execute {
-        carEventStreamObserver = responseObserver
+        if (deferCarEventStreamRegistration) {
+          pendingCarEventStreamObserver = responseObserver
+        } else {
+          carEventStreamObserver = responseObserver
+        }
       }
     }
 
@@ -1572,7 +1776,31 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     }
 
     private fun handleEmulatorMessage(emulatorMsg: EmulatorMessage) {
+      if (carEventMessageHandler?.invoke(emulatorMsg) == true) {
+        return
+      }
       when (emulatorMsg.msgType) {
+        MsgType.GET_CONFIG_CMD -> {
+          val configs =
+            emulatorMsg.propList.mapNotNull { getReq ->
+              if (vehicleProperties.keys.any { (propId, _) -> propId == getReq.prop }) {
+                VehiclePropConfig.newBuilder()
+                  .setProp(getReq.prop)
+                  .setAccess(3) // READ_WRITE
+                  .setValueType(getReq.prop and 0x00ff0000)
+                  .build()
+              } else {
+                null
+              }
+            }
+          sendCarEventMessage(
+            EmulatorMessage.newBuilder()
+              .setMsgType(MsgType.GET_CONFIG_RESP)
+              .setStatus(if (configs.isNotEmpty()) VhalStatus.RESULT_OK else VhalStatus.ERROR_INVALID_PROPERTY)
+              .addAllConfig(configs)
+              .build()
+          )
+        }
         MsgType.GET_CONFIG_ALL_CMD -> {
           val configs =
             vehicleProperties.keys
@@ -3255,6 +3483,103 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       return createAvd(avdId, avdFolder, configIni, hardwareIni)
     }
 
+    /** Creates a fake Desktop AVD. */
+    @JvmStatic
+    fun createDesktopAvd(
+      parentFolder: Path,
+      sdkFolder: Path = getSdkFolder(parentFolder),
+      androidVersion: AndroidVersion = AndroidVersion(37, 0),
+    ): Path {
+      val api = androidVersion.androidApiLevel.majorVersion
+      val avdId = "Desktop_API_$api"
+      val avdFolder = parentFolder.resolve("${avdId}.avd")
+      val avdName = avdId.replace('_', ' ')
+      val systemImage = "system-images/android-$api/android-desktop/x86_64/"
+      val systemImageFolder = sdkFolder.resolve(systemImage)
+
+      val configIni =
+        """
+        AvdId=${avdId}
+        PlayStore.enabled=false
+        abi.type=x86_64
+        avd.ini.displayname=${avdName}
+        avd.ini.encoding=UTF-8
+        disk.dataPartition.size=2G
+        hw.accelerometer=no
+        hw.arc=false
+        hw.audioInput=yes
+        hw.battery=yes
+        hw.camera.back=None
+        hw.camera.front=None
+        hw.cpu.arch=x86_64
+        hw.cpu.ncore=4
+        hw.dPad=no
+        hw.device.manufacturer=Google
+        hw.device.name=desktop_small
+        hw.gps=yes
+        hw.gpu.enabled=yes
+        hw.gpu.mode=auto
+        hw.initialOrientation=landscape
+        hw.keyboard=yes
+        hw.lcd.density=160
+        hw.lcd.height=1080
+        hw.lcd.width=1920
+        hw.mainKeys=no
+        hw.ramSize=2048
+        hw.sdCard=no
+        hw.sensors.orientation=no
+        hw.sensors.proximity=no
+        hw.trackBall=no
+        image.sysdir.1=$systemImage
+        runtime.network.latency=none
+        runtime.network.speed=full
+        showDeviceFrame=no
+        skin.dynamic=yes
+        skin.path=_no_skin
+        tag.display=Android Desktop
+        tag.id=android-desktop
+        """
+          .trimIndent()
+
+      val hardwareIni =
+        """
+        hw.cpu.arch = x86_64
+        hw.cpu.model = qemu32
+        hw.cpu.ncore = 4
+        hw.lcd.density = 160
+        hw.lcd.width = 1920
+        hw.lcd.height = 1080
+        hw.ramSize = 2048
+        hw.screen = multi-touch
+        hw.dPad = false
+        hw.rotaryInput = false
+        hw.gsmModem = false
+        hw.gps = true
+        hw.battery = true
+        hw.accelerometer = false
+        hw.audioInput = true
+        hw.audioOutput = true
+        hw.sdCard = false
+        android.sdk.root = $sdkFolder
+        """
+          .trimIndent()
+
+      val sourceProperties =
+        """
+        Pkg.Desc=System Image x86_64 with Android Desktop.
+        SystemImage.Abi=x86_64
+        SystemImage.TagId=android-desktop
+        SystemImage.TagDisplay=Android Desktop
+        SystemImage.GpuSupport=true
+        Addon.VendorId=google
+        Addon.VendorDisplay=Google Inc.
+        """
+          .trimIndent()
+
+      createSystemImage(systemImageFolder, androidVersion, sourceProperties)
+      return createAvd(avdId, avdFolder, configIni, hardwareIni)
+    }
+
     private fun createSystemImage(
       systemImageFolder: Path,
       androidVersion: AndroidVersion,
@@ -3291,13 +3616,40 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       Files.createFile(systemImageFolder.resolve(SystemImageManager.SYS_IMG_NAME))
     }
 
+    private val deviceManager: DeviceManager by lazy {
+      val log = NullLogger.getLogger()
+      DeviceManager(
+        mapOf(
+          DeviceCategory.VENDOR to DeviceResourceTable(log, { true }, DeviceManager.VENDOR_DEVICE_RESOURCES),
+          DeviceCategory.DEFAULT to DeviceResourceTable(log, { true }, listOf("devices")),
+        )
+      )
+    }
+
     @JvmStatic
     private fun createAvd(avdId: String, avdFolder: Path, configIni: String, hardwareIni: String): Path {
       avdFolder.createDirectories()
-      Files.writeString(avdFolder.resolve("config.ini"), configIni)
+      val configIniFile = avdFolder.resolve("config.ini")
+      Files.writeString(configIniFile, configIni)
+      addDeviceHash(configIniFile)
       Files.writeString(avdFolder.resolve("hardware-qemu.ini"), hardwareIni)
-      Files.writeString(avdFolder.parent.resolve("$avdId.ini"), "path=$avdFolder")
+      writeKeyValueFile(avdFolder.parent.resolve("$avdId.ini"), mapOf("path" to avdFolder.toString()))
       return avdFolder
+    }
+
+    /**
+     * Adds [ConfigKey.DEVICE_HASH_V2] matching the built-in device profile if not already present so that background `AvdManager` scans do
+     * not rewrite `config.ini` in place via `updateDeviceChanged`.
+     */
+    private fun addDeviceHash(configIniFile: Path) {
+      val keys = setOf(ConfigKey.DEVICE_HASH_V2, ConfigKey.DEVICE_NAME, ConfigKey.DEVICE_MANUFACTURER)
+      val props = readKeyValueFile(configIniFile, keys)
+      if (ConfigKey.DEVICE_HASH_V2 in props) return
+      val deviceName = props[ConfigKey.DEVICE_NAME] ?: return
+      val deviceManufacturer = props[ConfigKey.DEVICE_MANUFACTURER] ?: return
+      val device = deviceManager.getDevice(deviceName, deviceManufacturer) ?: return
+      val hash = HardwareProperties.getHardwareProperties(device)[ConfigKey.DEVICE_HASH_V2] ?: return
+      updateKeyValueFile(configIniFile, mapOf(ConfigKey.DEVICE_HASH_V2 to hash))
     }
 
     @JvmStatic fun getSkinFolder(skinName: String): Path = getDeviceArtFolder().resolve(skinName)
@@ -3338,6 +3690,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
         "android.emulation.control.EmulatorController/getXrOptions",
         "android.emulation.control.EmulatorController/getHostCameras",
         "android.emulation.control.EmulatorController/getEnvironment",
+        "android.emulation.control.EmulatorController/streamAnimationState",
       )
     val IGNORE_SCREENSHOT_CALL_FILTER = DEFAULT_CALL_FILTER.or("android.emulation.control.EmulatorController/streamScreenshot")
 

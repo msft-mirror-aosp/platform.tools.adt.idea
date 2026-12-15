@@ -15,6 +15,7 @@
  */
 package com.android.tools.profilers.memory.adapters.instancefilters
 
+import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
 import com.android.tools.profiler.perfetto.proto.TraceProcessor
 import com.android.tools.profiler.proto.Common
 import com.android.tools.profiler.proto.Memory
@@ -30,10 +31,12 @@ import com.android.tools.profilers.memory.adapters.ValueObject
 import com.google.common.collect.ImmutableSet
 import com.google.common.truth.Truth.assertThat
 import java.io.File
+import org.junit.Rule
 import org.junit.Test
 
 /** Tests for [TraceProcessorActivityFragmentLeakFilter] validating Activity and Fragment leak detection in Trace Processor heap dumps. */
 class TraceProcessorActivityFragmentLeakFilterTest {
+  @get:Rule val grpcChannel = FakeGrpcChannel("TraceProcessorActivityFragmentLeakFilterTestChannel")
 
   /** Tests Activity leak identification based on mFinished/mDestroyed boolean fields and instance depth. */
   @Test
@@ -158,7 +161,7 @@ class TraceProcessorActivityFragmentLeakFilterTest {
         override val traceProcessorService = traceProcessorService
       }
 
-    val client = ProfilerClient("localhost")
+    val client = ProfilerClient(grpcChannel.channel)
     val session = Common.Session.newBuilder().setSessionId(1L).build()
     val dumpInfo = Memory.HeapDumpInfo.newBuilder().setStartTime(0L).setEndTime(1L).build()
 

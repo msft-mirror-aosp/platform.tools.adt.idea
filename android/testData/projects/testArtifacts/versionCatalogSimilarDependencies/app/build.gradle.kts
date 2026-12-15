@@ -3,12 +3,6 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
-kotlin {
-  compilerOptions {
-    jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
-  }
-}
-
 android {
     namespace = "com.example.myapplication"
     compileSdk = 34
@@ -47,6 +41,12 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+kotlin {
+  compilerOptions {
+    jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
+  }
 }
 
 dependencies {

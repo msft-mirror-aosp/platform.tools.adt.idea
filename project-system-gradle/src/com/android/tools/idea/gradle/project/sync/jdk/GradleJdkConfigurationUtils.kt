@@ -18,6 +18,7 @@ package com.android.tools.idea.gradle.project.sync.jdk
 import com.android.tools.idea.gradle.project.AndroidStudioGradleInstallationManager
 import com.android.tools.idea.gradle.util.GradleConfigProperties
 import com.android.tools.idea.sdk.Jdks
+import com.intellij.openapi.application.edtWriteAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.projectRoots.JavaSdk
 import com.jetbrains.rd.util.firstOrNull
@@ -62,6 +63,8 @@ object GradleJdkConfigurationUtils {
   /**
    * Configure given a project with single gradle root the [GradleProjectSettings.setGradleJvm] to use the Gradle JDK.
    *
+   * Must be invoked inside a write action when the project is not using [USE_GRADLE_LOCAL_JAVA_HOME].
+   *
    * @param project Project to be modified
    * @param jdkPath Jdk absolute path
    */
@@ -71,6 +74,8 @@ object GradleJdkConfigurationUtils {
 
   /**
    * Configure given a gradle root project the [GradleProjectSettings.setGradleJvm] to use the Gradle JDK
+   *
+   * Must be invoked inside a write action when the project is not using [USE_GRADLE_LOCAL_JAVA_HOME].
    *
    * @param project Project to be modified
    * @param gradleRootPath Gradle project root absolute path
@@ -115,9 +120,15 @@ object GradleJdkConfigurationUtils {
     val resolvedSdk =
       ProjectJdkTableUtils.findProjectTableJdkWithVersion(version) ?: JdkDownloadUtils.downloadJdkWithVersion(project, version)
 
-    resolvedSdk?.homePath?.let {
-      setProjectGradleJdk(project, gradleRootPath, it)
-      onSucceeded.invoke()
+    resolvedSdk?.homePath?.let { jdkPath ->
+      val updated = edtWriteAction {
+        if (project.isDisposed) return@edtWriteAction false
+        setProjectGradleJdk(project, gradleRootPath, jdkPath)
+        true
+      }
+      if (updated) {
+        onSucceeded.invoke()
+      }
     }
   }
 }

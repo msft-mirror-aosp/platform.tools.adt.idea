@@ -33,9 +33,11 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileEvent
@@ -47,6 +49,8 @@ import com.intellij.util.ui.JBUI
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.function.Consumer
 import javax.swing.DefaultComboBoxModel
 import kotlin.io.path.div
@@ -89,16 +93,30 @@ private constructor(
       box.item = ID_ANIMATED_SELECTOR_MODEL
 
       box.addActionListener {
-        // Stop the animation (if playing) when switching the preview option.
         myAnalyticsManager.trackAction(toolbarType, AnimationToolbarAction.SELECT_ANIMATION)
-        stop()
         val transitionId = box.item
-        animatedSelectorModel.setPreviewOption(transitionId)
-        // Update visibility of slider bar
-        setTimeSliderVisibility(SdkConstants.TAG_ANIMATION_LIST == animatedSelectorModel.getPreviewOptionTagName(transitionId))
+        val optionChanged = animatedSelectorModel.setPreviewOption(transitionId)
+        if (optionChanged) {
+          listener.onTransitionChanged()
+        }
+        // Update visibility of slider bar and reset duration/looping when switching transitions
+        setTimeSliderVisibility(
+          SdkConstants.TAG_ANIMATION_LIST == animatedSelectorModel.getCurrentPreviewOptionTagName(),
+          resetMetadata = optionChanged,
+        )
+        // Stop the animation (if playing) when switching the preview option.
+        stop()
         onTransitionChanged(transitionId != ID_ANIMATED_SELECTOR_MODEL)
       }
     }
+    animatedSelectorModel.setTagChangedListener { tagName ->
+      if (!isDisposed) {
+        setTimeSliderVisibility(SdkConstants.TAG_ANIMATION_LIST == tagName, resetMetadata = true)
+        stop()
+        onTransitionChanged(isTransitionSelected())
+      }
+    }
+    Disposer.register(this) { animatedSelectorModel.setTagChangedListener(null) }
     // The default select item should be ID_ANIMATED_SELECTOR_MODEL, which is not an animation
     setTimeSliderVisibility(false)
     onTransitionChanged(false)
@@ -123,13 +141,16 @@ private constructor(
     }
   }
 
-  private fun setTimeSliderVisibility(visibility: Boolean) {
+  private fun setTimeSliderVisibility(visibility: Boolean, resetMetadata: Boolean = false) {
     myTimeSlider?.isVisible = visibility
     timeSliderSeparator?.isVisible = visibility
     if (!visibility) {
       // Set maxtimeMs to -1 to indicate it is infinity animation. The slider is invisible whe
       // animation is infinitely.
       setMaxTimeMs(-1)
+    } else if (resetMetadata || getMaxTimeMs() == -1L) {
+      setMaxTimeMs(0)
+      setLooping(true)
     }
   }
 
@@ -201,10 +222,18 @@ class AnimatedSelectorModel(
   config: Configuration,
 ) {
 
-  private var animationOptions: Map<String, AnimationOptionInfo>
+  @Volatile private var animationOptions: Map<String, AnimationOptionInfo>
   private val tempModelFile: VirtualFile
   private val nlModelOfTempFile: NlModel
-  private var currentOption: String? = null
+  @Volatile private var currentOption: String? = null
+  @Volatile private var currentOptionInfo: AnimationOptionInfo? = null
+  @Volatile private var lastNotifiedTagName: String? = null
+  @Volatile private var pendingForcedAnimationListReset = false
+  private val pendingOptionWrites = AtomicInteger(0)
+  private val latestWriteGeneration = AtomicLong(0L)
+  @Volatile private var onBeforeOptionWriteUnlock: (() -> Unit)? = null
+  @Volatile private var optionWriteListener: (() -> Unit)? = null
+  @Volatile private var tagChangedListener: ((String) -> Unit)? = null
 
   init {
     ApplicationManager.getApplication().assertWriteAccessAllowed()
@@ -220,9 +249,23 @@ class AnimatedSelectorModel(
         object : VirtualFileListener {
           override fun contentsChanged(event: VirtualFileEvent) {
             if (event.file == originalFile) {
-              val file = runReadAction { originalFile.toPsiFile(project) as? XmlFile } ?: return
-              animationOptions = createIdAnimationMap(file)
-              setPreviewOption(currentOption ?: ID_ANIMATED_SELECTOR_MODEL)
+              val newOptions =
+                runReadAction {
+                  if (project.isDisposed || nlModelOfTempFile.isDisposed || !originalFile.isValid) {
+                    return@runReadAction null
+                  }
+                  val file = originalFile.toPsiFile(project) as? XmlFile ?: return@runReadAction null
+                  if (!file.isValid) {
+                    return@runReadAction null
+                  }
+                  createIdAnimationMap(file)
+                } ?: return
+              animationOptions = newOptions
+              val activeOption = currentOption ?: ID_ANIMATED_SELECTOR_MODEL
+              val newInfo = newOptions[activeOption]
+              if (newInfo != null && newInfo != currentOptionInfo) {
+                setPreviewOption(activeOption, force = true)
+              }
             }
           }
         },
@@ -300,24 +343,82 @@ class AnimatedSelectorModel(
   /** Get the [NlModel] for animated selector file. Which should be created by a temp file. */
   fun getNlModel() = nlModelOfTempFile
 
-  /** Set the content of given the [option], this will change the content of temp file to the given option. */
-  fun setPreviewOption(option: String) {
-    if (currentOption == option) {
-      return
+  /**
+   * Sets the content of the given [option], updating the temp file to match the selected transition.
+   *
+   * @return true if the selected option changed and a temp file update was scheduled.
+   */
+  fun setPreviewOption(option: String): Boolean = setPreviewOption(option, force = false)
+
+  /**
+   * Updates the temp file to match the given [option]. When [force] is true, schedules a rewrite even if [option] is already selected.
+   *
+   * @return true if a temp file update was scheduled.
+   */
+  private fun setPreviewOption(option: String, force: Boolean): Boolean {
+    if (!force && currentOption == option) {
+      return false
+    }
+    val optionInfo = animationOptions[option] ?: return false
+    if (!force) {
+      // Non-forced switches come from the toolbar comboBox, which updates slider visibility synchronously.
+      lastNotifiedTagName = optionInfo.tagName
+      pendingForcedAnimationListReset = false
+    } else if (optionInfo.tagName == SdkConstants.TAG_ANIMATION_LIST) {
+      // In-place XML edits of an active <animation-list> must clear stale duration/looping even if the root tag did not change.
+      pendingForcedAnimationListReset = true
     }
     currentOption = option
-    val optionInfo = animationOptions[option] ?: return
+    currentOptionInfo = optionInfo
     val content = optionInfo.content
+    val generation = latestWriteGeneration.incrementAndGet()
+    pendingOptionWrites.incrementAndGet()
     ApplicationManager.getApplication()
       .invokeLater({
-        WriteCommandAction.runWriteCommandAction(nlModelOfTempFile.project) {
-          try {
-            tempModelFile.getOutputStream(this).writer().use { it.write(content) }
-          } catch (e: IOException) {
-            // Ignore
+        var shouldNotify = false
+        try {
+          if (generation == latestWriteGeneration.get() && !nlModelOfTempFile.isDisposed && !nlModelOfTempFile.project.isDisposed) {
+            WriteCommandAction.runWriteCommandAction(nlModelOfTempFile.project) {
+              try {
+                tempModelFile.getOutputStream(this).writer().use { it.write(content) }
+              } catch (e: IOException) {
+                LOG.warn("Failed to update animated selector preview file", e)
+              }
+            }
+            if (generation == latestWriteGeneration.get() && !nlModelOfTempFile.isDisposed && !nlModelOfTempFile.project.isDisposed) {
+              onBeforeOptionWriteUnlock?.invoke()
+              val shouldNotifyTagOrReset =
+                lastNotifiedTagName != optionInfo.tagName ||
+                  (pendingForcedAnimationListReset && optionInfo.tagName == SdkConstants.TAG_ANIMATION_LIST)
+              pendingForcedAnimationListReset = false
+              if (shouldNotifyTagOrReset) {
+                lastNotifiedTagName = optionInfo.tagName
+                tagChangedListener?.invoke(optionInfo.tagName)
+              }
+              shouldNotify = true
+            }
           }
+        } finally {
+          pendingOptionWrites.decrementAndGet()
+        }
+        if (shouldNotify) {
+          optionWriteListener?.invoke()
         }
       })
+    return true
+  }
+
+  internal fun hasPendingOptionWrite(): Boolean = pendingOptionWrites.get() > 0
+
+  internal fun getCurrentPreviewOptionTagName(): String? = currentOptionInfo?.tagName
+
+  internal fun setOptionWriteListener(onBeforeUnlock: (() -> Unit)? = null, listener: (() -> Unit)?) {
+    onBeforeOptionWriteUnlock = onBeforeUnlock
+    optionWriteListener = listener
+  }
+
+  internal fun setTagChangedListener(listener: ((String) -> Unit)?) {
+    tagChangedListener = listener
   }
 
   fun getPreviewOptionTagName(option: String): String? {
@@ -326,4 +427,8 @@ class AnimatedSelectorModel(
 
   /** Get the id of preview options. It must have [ID_ANIMATED_SELECTOR_MODEL] in it. */
   fun getPreviewOption(): Set<String> = animationOptions.keys
+
+  companion object {
+    private val LOG = Logger.getInstance(AnimatedSelectorModel::class.java)
+  }
 }

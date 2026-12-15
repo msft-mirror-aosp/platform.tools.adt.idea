@@ -279,12 +279,6 @@ void DisplayStreamer::Run() {
       }
       display_info_ = display_info;
       int32_t rotation_correction = video_orientation_ >= 0 ? NormalizeRotation(video_orientation_ - display_info.rotation) : 0;
-      if (display_info.rotation == 2 && rotation_correction == 0 && Agent::device_type() != DeviceType::WATCH) {
-        // Simulated rotation is not capable of distinguishing between regular and upside down
-        // display orientation. Compensate for that using rotation_correction.
-        display_info.rotation = 0;
-        rotation_correction = 2;
-      }
       CreateCodec();
       Size video_size = ConfigureCodec(
           codec_, *codec_info_, max_video_resolution_.Rotated(rotation_correction), bit_rate_, media_format, display_info, display_id_);
@@ -301,8 +295,11 @@ void DisplayStreamer::Run() {
           virtual_display = DisplayManager::CreateVirtualDisplay(
               jni, display_name.c_str(), video_size.width, video_size.height, display_id_, new_surface);
         } else {
-          virtual_display.Resize(video_size.width, video_size.height, display_info_.logical_density_dpi);
+          // Set the new surface before resizing the display. The resize triggers recalculation of the mirroring transformation by
+          // the window manager. If the virtual display is still attached to the surface of the deleted codec at that time,
+          // the window manager sees a zero-size surface and scales the mirrored content down to nothing.
           virtual_display.SetSurface(new_surface);
+          virtual_display.Resize(video_size.width, video_size.height, display_info_.logical_density_dpi);
         }
       } else {
         if (display_token.IsNull()) {

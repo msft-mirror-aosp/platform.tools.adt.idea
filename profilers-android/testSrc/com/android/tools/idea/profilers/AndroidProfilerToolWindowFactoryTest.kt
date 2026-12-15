@@ -12,6 +12,7 @@ import com.android.tools.profilers.cpu.CpuProfilerStage
 import com.android.tools.profilers.memory.HeapProfdSessionArtifact
 import com.android.tools.profilers.memory.MainMemoryProfilerStage
 import com.android.tools.profilers.taskbased.common.constants.strings.StringUtils
+import com.android.tools.profilers.taskbased.common.icons.TaskIconUtils
 import com.android.tools.profilers.taskbased.home.OpenHomeTabListener
 import com.android.tools.profilers.taskbased.pastrecordings.OpenPastRecordingsTabListener
 import com.android.tools.profilers.taskbased.task.OpenProfilerTaskTabListener
@@ -33,7 +34,6 @@ import java.util.concurrent.TimeUnit
 import javax.swing.JPanel
 import kotlin.test.fail
 import org.junit.After
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
@@ -46,15 +46,8 @@ class AndroidProfilerToolWindowFactoryTest {
   private val project
     get() = projectRule.project
 
-  @Before
-  fun setup() {
-    // This test suite assumes the Task-Based UX is enabled unless otherwise specified.
-    StudioFlags.PROFILER_TASK_BASED_UX.override(true)
-  }
-
   @After
   fun cleanup() {
-    StudioFlags.PROFILER_TASK_BASED_UX.clearOverride()
     StudioFlags.PROFILER_LIVE_TELEMETRY_IN_EDITOR.clearOverride()
   }
 
@@ -291,6 +284,8 @@ class AndroidProfilerToolWindowFactoryTest {
 
     // Store task tab content to be used to make sure the re-opened task tab is the same as the original task tab.
     val taskTabContent = toolWindow.contentManager.contents[2]
+    assertThat(taskTabContent.icon)
+      .isSameAs(TaskIconUtils.getTaskIcon(ProfilerTaskType.SYSTEM_TRACE, StudioFlags.PROFILER_HOME_TAB_V2.get()))
 
     // Open the home tab again.
     profilerToolWindow.openHomeTab()

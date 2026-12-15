@@ -11,14 +11,8 @@ iml_module(
         "//tools/adt/idea/.idea/libraries:junit4",
         "@intellij//:intellij-sdk",
         "//tools/adt/idea/as-driver:as-driver.utils",
-        "//tools/base/testutils:studio.android.sdktools.testutils",
-        "//tools/base/common:studio.android.sdktools.common",
         "//tools/adt/idea/.idea/libraries:truth",
-        "//tools/base/perf-logger:studio.perf-logger",
         "//tools/adt/idea/android:intellij.android.core",
-        "//tools/adt/idea/.idea/libraries:studio-analytics-proto",
-        "//tools/adt/idea/platform-performance-testing",
-        "//tools/adt/idea/as-driver:as-driver.integration",
     ],
     test_srcs = ["testSrc"],
     visibility = ["//visibility:public"],
@@ -33,13 +27,13 @@ iml_test(
         "//prebuilts/studio/jdk:jdk21",
         "//prebuilts/studio/sdk:emulator",
         "//prebuilts/studio/sdk:platform-tools",
-        "//prebuilts/studio/sdk:system_image_android-CANARY_r11_default",
+        "//prebuilts/studio/sdk:system_image_android-37_default",
     ],
     exec_properties = {
         # needed to allow mDNS traffic.
         "dockerNetwork": "standard",
     },
-    jvm_flags = emulator_test_jvm_flags("//prebuilts/studio/sdk:system_image_android-CANARY_r11_default"),
+    jvm_flags = emulator_test_jvm_flags("//prebuilts/studio/sdk:system_image_android-37_default"),
     module = ":intellij.android.core.integration.adb_wifi",
     tags = [
         "studio-e2e-test",
@@ -59,13 +53,13 @@ iml_test(
         "//prebuilts/studio/jdk:jdk21",
         "//prebuilts/studio/sdk:emulator",
         "//prebuilts/studio/sdk:platform-tools",
-        "//prebuilts/studio/sdk:system_image_android-CANARY_r11_default",
+        "//prebuilts/studio/sdk:system_image_android-37_default",
     ],
     exec_properties = {
         # needed to allow mDNS traffic.
         "dockerNetwork": "standard",
     },
-    jvm_flags = emulator_test_jvm_flags("//prebuilts/studio/sdk:system_image_android-CANARY_r11_default"),
+    jvm_flags = emulator_test_jvm_flags("//prebuilts/studio/sdk:system_image_android-37_default"),
     module = ":intellij.android.core.integration.adb_wifi",
     tags = [
         "studio-e2e-test",

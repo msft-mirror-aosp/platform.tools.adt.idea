@@ -1,10 +1,9 @@
+load("@rules_java//java:defs.bzl", "java_library")
 load(
     "//tools/adt/idea/aswb:build-visibility.bzl",
     "COMMON_PLUGINS_VISIBILITY",
     "DEFAULT_TEST_VISIBILITY",
-    "G3PLUGINS_VISIBILITY",
     "PLUGIN_PACKAGES_VISIBILITY",
-    "SERVICES_EXPERIMENT_SUBPACKAGES",
 )
 load(
     "//tools/adt/idea/aswb/build_defs:build_defs.bzl",

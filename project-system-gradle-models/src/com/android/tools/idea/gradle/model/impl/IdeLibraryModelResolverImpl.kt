@@ -19,8 +19,10 @@ import com.android.tools.idea.gradle.model.IdeDependencyCore
 import com.android.tools.idea.gradle.model.IdeLibrary
 import com.android.tools.idea.gradle.model.IdeLibraryModelResolver
 import com.android.tools.idea.gradle.model.IdeUnresolvedLibrary
+import com.android.tools.idea.gradle.model.LibraryReference
 import com.android.tools.idea.gradle.model.ResolverType
 import java.io.Serializable
+import java.util.WeakHashMap
 import kotlin.collections.asSequence
 import org.jetbrains.annotations.VisibleForTesting
 
@@ -46,15 +48,69 @@ constructor(
   }
 
   /**
-   * Returns the libraries the target of [unresolved] resolves to, or an empty list if the corresponding library table is not available or
-   * does not contain it. Unlike [resolve] this never throws and does not allocate, so it is safe to use from equality checks.
+   * Returns whether every reference in [dependencies] resolves to equal library lists in `this` and [other].
+   *
+   * Per-index results for a pair of resolvers are memoized lazily in [comparisonCache] so comparing thousands of artifacts across two sync
+   * snapshots compares each referenced library table entry at most once while leaving unreferenced entries untouched.
    */
-  internal fun resolveOrEmpty(unresolved: IdeDependencyCore): List<IdeLibrary> {
-    val table = if (unresolved.target.resolverType == ResolverType.KMP_ANDROID) kmpLibraryTable else globalLibraryTable
-    return table?.libraries?.getOrNull(unresolved.target.libraryIndex).orEmpty()
+  internal fun hasSameResolvedLibraries(other: IdeLibraryModelResolverImpl, dependencies: List<IdeDependencyCoreImpl>): Boolean {
+    if (this === other || dependencies.isEmpty()) return true
+    if (globalLibraryTable === other.globalLibraryTable && kmpLibraryTable === other.kmpLibraryTable) return true
+    val comparison = getOrCreateComparison(this, other)
+    return dependencies.all { comparison.areEqual(this, other, it.target) }
+  }
+
+  /**
+   * Returns the libraries [target] resolves to, or an empty list if the corresponding library table is not available or does not contain
+   * it. Unlike [resolve] this never throws and does not allocate, so it is safe to use from equality checks.
+   */
+  private fun resolveOrEmpty(target: LibraryReference): List<IdeLibrary> {
+    val table = if (target.resolverType == ResolverType.KMP_ANDROID) kmpLibraryTable else globalLibraryTable
+    return table?.libraries?.getOrNull(target.libraryIndex).orEmpty()
+  }
+
+  private class TableComparison(globalSize: Int?, kmpSize: Int?) {
+    // 0 = uncomputed, 1 = equal, -1 = not equal. Holds no references to resolvers or tables so WeakHashMap entries stay collectible.
+    private val globalResults = globalSize?.let(::ByteArray)
+    private val kmpResults = kmpSize?.let(::ByteArray)
+
+    fun areEqual(first: IdeLibraryModelResolverImpl, second: IdeLibraryModelResolverImpl, target: LibraryReference): Boolean {
+      val cache = (if (target.resolverType == ResolverType.KMP_ANDROID) kmpResults else globalResults) ?: return true
+      val index = target.libraryIndex
+      if (index !in cache.indices) {
+        return first.resolveOrEmpty(target) == second.resolveOrEmpty(target)
+      }
+      val cached = cache[index].toInt()
+      if (cached != 0) return cached > 0
+      val equal = first.resolveOrEmpty(target) == second.resolveOrEmpty(target)
+      cache[index] = if (equal) 1 else -1
+      return equal
+    }
   }
 
   companion object {
+    // Kept out of instance fields so Workspace Model metadata and Kryo/Objenesis deserialization of resolvers remain unchanged.
+    private val comparisonCache = WeakHashMap<IdeLibraryModelResolverImpl, WeakHashMap<IdeLibraryModelResolverImpl, TableComparison>>()
+
+    private fun getOrCreateComparison(first: IdeLibraryModelResolverImpl, second: IdeLibraryModelResolverImpl): TableComparison {
+      val (primary, secondary) = if (System.identityHashCode(first) <= System.identityHashCode(second)) first to second else second to first
+      synchronized(comparisonCache) {
+        comparisonCache[primary]?.get(secondary)?.let {
+          return it
+        }
+      }
+      val globalSize =
+        if (primary.globalLibraryTable === secondary.globalLibraryTable) null
+        else maxOf(primary.globalLibraryTable?.libraries?.size ?: 0, secondary.globalLibraryTable?.libraries?.size ?: 0)
+      val kmpSize =
+        if (primary.kmpLibraryTable === secondary.kmpLibraryTable) null
+        else maxOf(primary.kmpLibraryTable?.libraries?.size ?: 0, secondary.kmpLibraryTable?.libraries?.size ?: 0)
+      val created = TableComparison(globalSize, kmpSize)
+      synchronized(comparisonCache) {
+        return comparisonCache.computeIfAbsent(primary) { WeakHashMap() }.computeIfAbsent(secondary) { created }
+      }
+    }
+
     @JvmStatic
     fun fromLibraryTables(globalLibraryTable: IdeResolvedLibraryTableImpl?, kmpLibraryTable: KotlinMultiplatformIdeLibraryTable?) =
       IdeLibraryModelResolverImpl(globalLibraryTable, kmpLibraryTable)

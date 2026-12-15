@@ -2,6 +2,7 @@
 #
 # Scripts for building IntelliJ plugins
 
+load("@rules_python//python:defs.bzl", "py_binary")
 load(
     "//tools/adt/idea/aswb:build-visibility.bzl",
     "INTELLIJ_PLUGINS_VISIBILITY",

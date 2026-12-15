@@ -6,3 +6,4 @@ knwang@google.com
 
 # for merges
 gharrma@google.com
+include platform/tools/base:/owners/android_studio_OWNERS

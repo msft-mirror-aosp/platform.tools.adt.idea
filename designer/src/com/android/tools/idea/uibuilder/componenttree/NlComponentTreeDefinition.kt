@@ -52,6 +52,7 @@ import com.android.tools.lint.detector.api.stripIdPrefix
 import com.google.common.collect.ImmutableList
 import com.google.common.html.HtmlEscapers
 import com.intellij.ide.DeleteProvider
+import com.intellij.lang.xml.XMLLanguage
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
@@ -63,9 +64,11 @@ import com.intellij.openapi.actionSystem.EdtNoGetDataProvider
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.invokeLater
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.Alarm.ThreadToUse.SWING_THREAD
 import com.intellij.util.text.nullize
@@ -77,9 +80,9 @@ import com.intellij.util.ui.update.Update
 import icons.StudioIcons
 import java.awt.BorderLayout
 import java.awt.Image
+import java.awt.Point
 import java.awt.Rectangle
 import java.awt.datatransfer.Transferable
-import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.Icon
@@ -126,7 +129,12 @@ private class ComponentTreePanel(val project: Project, isPassThroughQueue: Boole
   private val modelSelectionListener: SelectionListener
   private val modelChangeListener: ModelListener
   private val selectionIsUpdating = AtomicBoolean(false)
-  private var wasDisposed = false
+  @Volatile private var wasDisposed = false
+  /** Clears the tree when the current model is disposed, see [watchModelDisposal]. */
+  @Volatile private var modelDisposalWatcher: ModelWatcher? = null
+
+  /** Repaint the issue badges when the issues change, e.g. when lint or render issues arrive after a render. */
+  private val issueModelListener = IssueModel.IssueModelListener { componentTree.focusComponent.repaint() }
   private val updateQueue =
     MergingUpdateQueue("android.layout.structure-pane", UPDATE_DELAY_MILLISECONDS, true, null, this, null, SWING_THREAD)
 
@@ -134,7 +142,8 @@ private class ComponentTreePanel(val project: Project, isPassThroughQueue: Boole
     componentTree =
       ComponentTreeBuilder()
         .withInvokeLaterOption { ApplicationManager.getApplication().invokeLater(it) }
-        .withNodeType(NlComponentNodeType { repaint() })
+        // The view handlers may be loaded asynchronously, and the callback may happen on a background thread:
+        .withNodeType(NlComponentNodeType { queueStructureUpdate() })
         .withNodeType(NlComponentReferenceNodeType())
         .withAutoScroll()
         .withDataProvider(EdtNoGetDataProvider { sink -> uiDataSnapshot(sink) })
@@ -145,6 +154,7 @@ private class ComponentTreePanel(val project: Project, isPassThroughQueue: Boole
         .withContextMenu { item, _, x, y -> showContextMenu(item, x, y) }
         .withMultipleSelection()
         .withExpandAllOnRootChange()
+        .withLockFreePainting(this, PsiModificationTracker.getInstance(project).forLanguage(XMLLanguage.INSTANCE))
         .build()
     componentTree.selectionModel.addSelectionListener { selectionIsUpdating.setWhile { setSurfaceSelection(it) } }
     modelSelectionListener = SelectionListener { _, selection ->
@@ -155,15 +165,11 @@ private class ComponentTreePanel(val project: Project, isPassThroughQueue: Boole
     modelChangeListener =
       object : ModelListener {
         override fun modelChanged(model: NlModel) {
-          update()
+          queueStructureUpdate()
         }
 
         override fun modelDerivedDataChanged(model: NlModel) {
-          update()
-        }
-
-        private fun update() {
-          updateQueue.queue(Update.create("updateComponentStructure") { fireHierarchyChanged(model) })
+          queueStructureUpdate()
         }
       }
     add(backNavigation, BorderLayout.NORTH)
@@ -178,20 +184,86 @@ private class ComponentTreePanel(val project: Project, isPassThroughQueue: Boole
 
   override fun dispose() {
     wasDisposed = true
+    surface?.issueModel?.removeErrorModelListener(issueModelListener)
+    watchModelDisposal(null)
   }
 
   override fun setToolContext(context: DesignSurface<*>?) {
     surface?.selectionModel?.removeListener(modelSelectionListener)
+    surface?.issueModel?.removeErrorModelListener(issueModelListener)
     surface = context as? NlDesignSurface
     surface?.selectionModel?.addListener(modelSelectionListener)
+    surface?.issueModel?.addErrorModelListener(issueModelListener)
     surface?.actionManager?.registerActionsShortcuts(focusedComponent)
     backNavigation.designSurface = surface
     model?.removeListener(modelChangeListener)
     model = surface?.model
-    model?.addListener(modelChangeListener)
+    watchModelDisposal(model)
+    model?.takeIf { canShow(it) }?.addListener(modelChangeListener)
     facet = model?.facet
-    componentTree.model.treeRoot = model?.treeReader?.components?.firstOrNull()
+    fireHierarchyChanged(model)
     invokeLater { TreeUtil.expandAll(componentTree.tree) }
+  }
+
+  /**
+   * Clear the tree when [newModel] is disposed.
+   *
+   * A model may be disposed before this panel, or before [setToolContext] switches to another model. Clearing the root makes sure the tree
+   * no longer reads the components of a disposed model.
+   */
+  private fun watchModelDisposal(newModel: NlModel?) {
+    val oldWatcher = modelDisposalWatcher
+    modelDisposalWatcher = null
+    oldWatcher?.let { Disposer.dispose(it) }
+    if (newModel == null || newModel.isDisposed || wasDisposed) {
+      return
+    }
+    val watcher = ModelWatcher(newModel)
+    modelDisposalWatcher = watcher
+    if (!Disposer.tryRegister(newModel, watcher)) {
+      // The model is being disposed:
+      modelDisposalWatcher = null
+    }
+  }
+
+  /**
+   * Returns true if the components of [model] can be shown: the model is watched and not being disposed.
+   *
+   * Only the model passed to the last [watchModelDisposal] call is shown, so code that switches the model must call [watchModelDisposal]
+   * with the new model before [fireHierarchyChanged], as [setToolContext] does.
+   */
+  private fun canShow(model: NlModel): Boolean {
+    val watcher = modelDisposalWatcher ?: return false
+    return watcher.model === model && !watcher.isModelDisposed && !model.isDisposed
+  }
+
+  /** Watches [model], and clears the tree when the model is disposed. */
+  private inner class ModelWatcher(val model: NlModel) : Disposable {
+    /** Set when [model] is being disposed, possibly on a background thread. */
+    @Volatile
+    var isModelDisposed = false
+      private set
+
+    override fun dispose() {
+      // Only clear the tree if the model was disposed, not if this watcher was replaced:
+      if (modelDisposalWatcher !== this) {
+        return
+      }
+      isModelDisposed = true
+      // setToolContext may replace the watcher on the EDT at the same time, so check again on the EDT:
+      val application = ApplicationManager.getApplication()
+      if (application.isDispatchThread) {
+        clearTreeIfStillWatched()
+      } else {
+        application.invokeLater({ clearTreeIfStillWatched() }, ModalityState.any())
+      }
+    }
+
+    private fun clearTreeIfStillWatched() {
+      if (modelDisposalWatcher === this && !wasDisposed) {
+        componentTree.model.treeRoot = null
+      }
+    }
   }
 
   private fun setSurfaceSelection(selection: List<Any>) {
@@ -202,8 +274,14 @@ private class ComponentTreePanel(val project: Project, isPassThroughQueue: Boole
     surface?.repaint()
   }
 
+  /** Refresh the tree later. Model changes and view handler callbacks use the same update, so they are merged by [updateQueue]. */
+  private fun queueStructureUpdate() {
+    updateQueue.queue(Update.create("updateComponentStructure") { fireHierarchyChanged(model) })
+  }
+
   private fun fireHierarchyChanged(model: NlModel?) {
-    componentTree.model.treeRoot = model?.treeReader?.components?.firstOrNull()
+    // An update queued before the model was disposed must not show the components of the disposed model:
+    componentTree.model.treeRoot = model?.takeIf { canShow(it) }?.treeReader?.components?.firstOrNull()
   }
 
   private fun activateComponent(component: Any) =
@@ -221,14 +299,9 @@ private class ComponentTreePanel(val project: Project, isPassThroughQueue: Boole
     }
 
   private fun showContextMenuForComponent(component: NlComponent, x: Int, y: Int) {
-    surface
-      ?.actionManager
-      ?.getPopupMenuActions(
-        component,
-        // TODO(b/432214528): Pass the real mouse event here
-        MouseEvent(componentTree.focusComponent, MouseEvent.MOUSE_CLICKED, 0, 0, x, y, 1, true),
-      )
-      ?.let { showPopup(surface, componentTree.focusComponent, x, y, it, ActionPlaces.EDITOR_POPUP) }
+    surface?.actionManager?.getPopupMenuActions(component, componentTree.focusComponent, Point(x, y))?.let {
+      showPopup(surface, componentTree.focusComponent, x, y, it, ActionPlaces.EDITOR_POPUP)
+    }
   }
 
   private fun showContextMenuForReference(x: Int, y: Int) {

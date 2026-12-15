@@ -17,8 +17,7 @@ package com.android.tools.profilers.cpu.analysis;
 
 import com.android.tools.adtui.model.Range;
 import com.android.tools.profilers.cpu.CpuCapture;
-import kotlin.Unit;
-import kotlin.jvm.functions.Function1;
+import java.util.concurrent.Executor;
 import org.jetbrains.annotations.NotNull;
 
 public class CpuFullTraceAnalysisModel extends CpuAnalysisModel<CpuCapture> {
@@ -26,12 +25,12 @@ public class CpuFullTraceAnalysisModel extends CpuAnalysisModel<CpuCapture> {
 
   public CpuFullTraceAnalysisModel(@NotNull CpuCapture capture,
                                    @NotNull Range selectionRange,
-                                   @NotNull Function1<Runnable, Unit> runModelUpdate) {
+                                   @NotNull Executor backgroundExecutor) {
     super(DEFAULT_ANALYSIS_NAME);
-    init(capture, selectionRange, runModelUpdate);
+    init(capture, selectionRange, backgroundExecutor);
   }
 
-  private void init(@NotNull CpuCapture capture, @NotNull Range selectionRange, @NotNull Function1<Runnable, Unit> runInBackground) {
+  private void init(@NotNull CpuCapture capture, @NotNull Range selectionRange, @NotNull Executor backgroundExecutor) {
     // Summary
     FullTraceAnalysisSummaryTabModel summaryModel = new FullTraceAnalysisSummaryTabModel(capture.getRange(), selectionRange);
     summaryModel.getDataSeries().add(capture);
@@ -40,21 +39,21 @@ public class CpuFullTraceAnalysisModel extends CpuAnalysisModel<CpuCapture> {
     // Flame Chart
     CpuAnalysisChartModel<CpuCapture> flameModel =
       new CpuAnalysisChartModel<>(CpuAnalysisTabModel.Type.FLAME_CHART, selectionRange, capture,
-                                  CpuCapture::getCaptureNodes, runInBackground);
+                                  CpuCapture::getCaptureNodes, backgroundExecutor);
     flameModel.getDataSeries().add(capture);
     addTabModel(flameModel);
 
     // Top Down
     CpuAnalysisChartModel<CpuCapture> topDown =
       new CpuAnalysisChartModel<>(CpuAnalysisTabModel.Type.TOP_DOWN, selectionRange, capture,
-                                  CpuCapture::getCaptureNodes, runInBackground);
+                                  CpuCapture::getCaptureNodes, backgroundExecutor);
     topDown.getDataSeries().add(capture);
     addTabModel(topDown);
 
     // Bottom up
     CpuAnalysisChartModel<CpuCapture> bottomUp =
       new CpuAnalysisChartModel<>(CpuAnalysisTabModel.Type.BOTTOM_UP, selectionRange, capture,
-                                  CpuCapture::getCaptureNodes, runInBackground);
+                                  CpuCapture::getCaptureNodes, backgroundExecutor);
     bottomUp.getDataSeries().add(capture);
     addTabModel(bottomUp);
   }

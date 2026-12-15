@@ -27,14 +27,22 @@ public class FakeTracePreProcessor implements TracePreProcessor {
 
   private List<String> mySymbolDirs;
 
+  private List<String> myProguardMappingFiles;
+
   @Override
-  public ByteString preProcessTrace(@NotNull ByteString trace, @NotNull List<String> symbolDirs) {
+  @NotNull
+  public ByteString preProcessTrace(@NotNull ByteString trace,
+                                    @NotNull List<String> symbolDirs,
+                                    @NotNull List<String> proguardMappingFiles) {
     myTracePreProcessed = true;
     mySymbolDirs = symbolDirs;
+    myProguardMappingFiles = proguardMappingFiles;
     return myFailedToPreProcess ? TracePreProcessor.FAILURE : trace;
   }
 
   public List<String> getSymbolDirs() { return mySymbolDirs; }
+
+  public List<String> getProguardMappingFiles() { return myProguardMappingFiles; }
 
   public boolean isTracePreProcessed() {
     return myTracePreProcessed;

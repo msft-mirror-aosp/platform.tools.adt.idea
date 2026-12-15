@@ -112,6 +112,63 @@ internal class PreviewPickerTrackerTest {
     assertEquals(PreviewPickerParameter.UNKNOWN_PREVIEW_PICKER_PARAMETER, registeredParameters[1])
     assertEquals(PreviewPickerParameter.UNKNOWN_PREVIEW_PICKER_PARAMETER, registeredParameters[2])
   }
+
+  @Test
+  fun testExpandAndScrollToParametersTracked() {
+    val tracker =
+      TestTracker().applyValidModifications {
+        registerModification("Expand", PreviewPickerValue.EXPAND_VERTICAL, createDevice(true, false, "tagId"))
+        registerModification("MaxWidth", PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED, createDevice(true, false, "tagId"))
+        registerModification("MaxHeight", PreviewPickerValue.CLEARED, createDevice(true, false, "tagId"))
+        registerModification("ScrollTo", PreviewPickerValue.SCROLL_TO_END, createDevice(true, false, "tagId"))
+      }
+
+    val registeredActions = tracker.lastActionsLogged.toList()
+    assertEquals(4, registeredActions.size)
+    assertEquals(PreviewPickerParameter.DEVICE_EXPAND, registeredActions[0].previewModification.parameter)
+    assertEquals(PreviewPickerValue.EXPAND_VERTICAL, registeredActions[0].previewModification.assignedValue)
+    assertEquals(PreviewPickerParameter.DEVICE_MAX_WIDTH, registeredActions[1].previewModification.parameter)
+    assertEquals(PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED, registeredActions[1].previewModification.assignedValue)
+    assertEquals(PreviewPickerParameter.DEVICE_MAX_HEIGHT, registeredActions[2].previewModification.parameter)
+    assertEquals(PreviewPickerValue.CLEARED, registeredActions[2].previewModification.assignedValue)
+    assertEquals(PreviewPickerParameter.DEVICE_SCROLL_TO, registeredActions[3].previewModification.parameter)
+    assertEquals(PreviewPickerValue.SCROLL_TO_END, registeredActions[3].previewModification.assignedValue)
+  }
+
+  @Test
+  fun testInnerDevicePropertiesTracked() {
+    val tracker =
+      TestTracker().applyValidModifications {
+        val device = createDevice(true, false, "tagId")
+        registerModification("Cutout", PreviewPickerValue.CUTOUT_CORNER, device)
+        registerModification("Navigation", PreviewPickerValue.NAVIGATION_GESTURE, device)
+        registerModification("IsRound", PreviewPickerValue.SHAPE_ROUND, device)
+        registerModification("ChinSize", PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED, device)
+        registerModification("WindowPosture", PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED, device)
+        registerModification("PointerPrecision", PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED, device)
+        registerModification("KeyboardKind", PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED, device)
+        registerModification("HasCamera", PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED, device)
+        registerModification("HasMicrophone", PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED, device)
+        registerModification("ViewingDistance", PreviewPickerValue.UNSUPPORTED_OR_OPEN_ENDED, device)
+      }
+
+    val registeredParameters = tracker.lastActionsLogged.map { it.previewModification.parameter }
+    assertEquals(
+      listOf(
+        PreviewPickerParameter.DEVICE_CUTOUT,
+        PreviewPickerParameter.DEVICE_NAVIGATION,
+        PreviewPickerParameter.DEVICE,
+        PreviewPickerParameter.DEVICE,
+        PreviewPickerParameter.DEVICE,
+        PreviewPickerParameter.DEVICE,
+        PreviewPickerParameter.DEVICE,
+        PreviewPickerParameter.DEVICE,
+        PreviewPickerParameter.DEVICE,
+        PreviewPickerParameter.DEVICE,
+      ),
+      registeredParameters,
+    )
+  }
 }
 
 private class TestTracker : PreviewPickerTracker() {

@@ -22,6 +22,7 @@ import com.android.adblib.shellAsLines
 import com.android.tools.idea.adblib.AdbLibApplicationService
 import com.android.tools.idea.adblib.AdbLibService
 import com.android.tools.idea.streaming.StreamingBundle.message
+import com.android.tools.idea.streaming.core.EdtAnyModality
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionState
 import com.android.utils.throwIfCancellation
@@ -75,22 +76,22 @@ import kotlin.math.sqrt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.annotations.TestOnly
 
 /**
  * Dialog simulating an Android Automotive rotary controller, providing functionality similar to the Car rotary page in extended controls.
  */
-internal class CarRotaryDialog(
-  emulator: EmulatorController,
-  private val serviceCheckInterval: Duration,
-) : AbstractExtendedControlsDialog(emulator, message("car.rotary.dialog.title", emulator.emulatorId.avdName)) {
+internal class CarRotaryDialog(emulator: EmulatorController) :
+  AbstractExtendedControlsDialog(emulator, message("car.rotary.dialog.title", emulator.emulatorId.avdName), ::CarRotaryDialog) {
 
-  constructor(emulator: EmulatorController) : this(emulator, SERVICE_CHECK_INTERVAL)
+  @Volatile private var serviceCheckInterval: Duration = SERVICE_CHECK_INTERVAL
 
   private var longPressIntervalMs: Int =
     (emulator.getUserData(LONG_PRESS_INTERVAL_KEY) ?: DEFAULT_LONG_PRESS_INTERVAL_MS).coerceIn(
@@ -181,6 +182,11 @@ internal class CarRotaryDialog(
     return dialogPanel
   }
 
+  @TestOnly
+  fun setServiceCheckInterval(interval: Duration) {
+    serviceCheckInterval = interval
+  }
+
   private fun startCarRotaryServiceCheck() {
     serviceCheckJob?.cancel()
     serviceCheckJob = coroutineScope.launch {
@@ -216,11 +222,11 @@ internal class CarRotaryDialog(
         }
       }
       if (isRunning) {
-        withContext(uiContext) { setWarningVisible(false) }
+        withContext(Dispatchers.EdtAnyModality) { setWarningVisible(false) }
         return true
       }
       if (exitCode == 0) {
-        withContext(uiContext) { setWarningVisible(true) }
+        withContext(Dispatchers.EdtAnyModality) { setWarningVisible(true) }
       }
     } catch (t: Throwable) {
       t.throwIfCancellation()

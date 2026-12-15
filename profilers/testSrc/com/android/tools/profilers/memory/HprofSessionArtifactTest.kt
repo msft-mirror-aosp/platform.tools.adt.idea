@@ -83,6 +83,9 @@ class HprofSessionArtifactTest {
     assertThat(artifactOfSessionNamed("capture.prof").exportExtension).isEqualTo("prof")
     assertThat(artifactOfSessionNamed("memory-20260918T070840.perfetto-java-heap-dump").exportExtension)
       .isEqualTo("perfetto-java-heap-dump")
+    // A Perfetto trace imported as a heap dump keeps its extension too.
+    assertThat(artifactOfSessionNamed("heap.perfetto").exportExtension).isEqualTo("perfetto")
+    assertThat(artifactOfSessionNamed("heap.pftrace").exportExtension).isEqualTo("pftrace")
     // Case is not significant, the format is.
     assertThat(artifactOfSessionNamed("capture.HPROF").exportExtension).isEqualTo("hprof")
   }
@@ -113,7 +116,7 @@ class HprofSessionArtifactTest {
     // A heap graph is listed as a Heap Dump that exports in its own format. A Native Allocations recording is not a Heap Dump.
     val artifacts = HprofSessionArtifact.getSessionArtifacts(myProfilers, session, Common.SessionMetaData.getDefaultInstance())
     assertThat(artifacts.map { it as HprofSessionArtifact }.map { it.artifactProto to it.exportExtension })
-      .containsExactly(HeapDumpInfo.newBuilder().setStartTime(10).setEndTime(20).build() to "perfetto-java-heap-dump")
+      .containsExactly(HeapDumpInfo.newBuilder().setStartTime(10).setEndTime(20).build() to "perfetto")
   }
 
   private fun artifactOfSessionNamed(sessionName: String) =

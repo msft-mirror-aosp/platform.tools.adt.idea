@@ -15,7 +15,7 @@
  */
 package com.android.tools.idea.uibuilder.visual.visuallint
 
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import java.util.concurrent.ConcurrentHashMap
 
 /** List of visual lint issues. */
@@ -25,7 +25,7 @@ class VisualLintIssues {
   private val _map = ConcurrentHashMap<Int, VisualLintRenderIssue>()
 
   /** For accessing by type. To be used later for categorization. */
-  private val _mapByType = ConcurrentHashMap<VisualLintErrorType, VisualLintRenderIssue>()
+  private val _mapByType = ConcurrentHashMap<UiCheckErrorType, VisualLintRenderIssue>()
 
   val list: Collection<VisualLintRenderIssue>
     get() = _map.values

@@ -17,6 +17,7 @@ package com.android.tools.idea.compose.preview.resize
 
 import com.android.SdkConstants
 import com.android.flags.junit.FlagRule
+import com.android.resources.NightMode
 import com.android.sdklib.SystemImageTags
 import com.android.sdklib.devices.Device
 import com.android.tools.adtui.stdui.OUTLINE_PROPERTY
@@ -28,6 +29,7 @@ import com.android.tools.configurations.Configuration
 import com.android.tools.configurations.ConfigurationListener
 import com.android.tools.configurations.ConversionUtil
 import com.android.tools.configurations.DeviceSize
+import com.android.tools.configurations.UiModeState
 import com.android.tools.configurations.deviceSizeDp
 import com.android.tools.configurations.deviceSizePx
 import com.android.tools.configurations.dpi
@@ -45,8 +47,11 @@ import com.android.tools.idea.uibuilder.NlModelBuilderUtil
 import com.android.tools.idea.uibuilder.scene.LayoutlibSceneManager
 import com.android.tools.idea.uibuilder.surface.NlSurfaceBuilder
 import com.android.tools.preview.MAX_DIMENSION_DP
+import com.android.tools.preview.PreviewConfiguration
 import com.android.tools.preview.SingleComposePreviewElementInstance
+import com.android.tools.preview.UNSET_UI_MODE_VALUE
 import com.android.tools.preview.config.DimUnit
+import com.android.tools.preview.getUiModeForDevice
 import com.google.common.truth.Truth.assertThat
 import com.intellij.ide.DataManager
 import com.intellij.ide.impl.HeadlessDataManager
@@ -68,11 +73,14 @@ import com.intellij.ui.components.fields.IntegerField
 import java.awt.Dimension
 import java.awt.event.ActionEvent
 import java.awt.event.FocusEvent
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JButton
 import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JTextField
+import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -1087,6 +1095,221 @@ class ResizePanelTest {
     assertEquals(com.android.resources.UiMode.NORMAL, configuration.uiMode)
     assertEquals(com.android.resources.UiMode.NORMAL, configuration.fullConfig.uiModeQualifier?.value)
     assertFalse(resizePanel.hasBeenResized)
+  }
+
+  @Test
+  fun `concurrent setSceneManager calls attach the listeners once`() {
+    // E.g. Focus mode binds the panel while a refresh that just finished binds it too, both on background threads.
+    runInEdtAndWait { resizePanel.setSceneManager(sceneManager) }
+    val expectedListeners = configuration.listeners()
+    assertEquals(1, expectedListeners.count { it is ConfigurationResizeListener })
+
+    val replacedListeners = mutableListOf<ConfigurationResizeListener>()
+    repeat(50) { round ->
+      if (round % 2 == 0) {
+        // Exercises the !isSameElement branch.
+        runInEdtAndWait { resizePanel.clear() }
+      } else {
+        // Exercises the isSameElement == true (detachListeners) branch and tracks the listener being replaced.
+        replacedListeners += configuration.listeners().filterIsInstance<ConfigurationResizeListener>().single()
+      }
+      val start = CountDownLatch(1)
+      val error = AtomicReference<Throwable>()
+      val threads =
+        List(2) {
+          thread {
+            try {
+              start.await()
+              resizePanel.setSceneManager(sceneManager)
+            } catch (t: Throwable) {
+              error.compareAndSet(null, t)
+            }
+          }
+        }
+      start.countDown()
+      threads.forEach { it.join() }
+      error.get()?.let { throw it }
+
+      val listeners = configuration.listeners()
+      val activeResizeListener = listeners.filterIsInstance<ConfigurationResizeListener>().single()
+      assertFalse("Active listener in round $round should not be disposed", activeResizeListener.isDisposed())
+      assertEquals("Resize listeners in round $round", 1, listeners.count { it is ConfigurationResizeListener })
+      assertEquals("All listeners in round $round", expectedListeners.size, listeners.size)
+    }
+
+    assertTrue("Replaced listeners should all be disposed", replacedListeners.all { it.isDisposed() })
+
+    // Verify clear() and dispose() leave the panel disabled and detached even after draining queued EDT updates.
+    runInEdtAndWait {
+      resizePanel.clear()
+      PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+    }
+    assertFalse(resizePanel.isEnabled)
+    assertEquals(0, configuration.listeners().count { it is ConfigurationResizeListener })
+
+    runInEdtAndWait { Disposer.dispose(resizePanel) }
+    resizePanel.setSceneManager(sceneManager)
+    runInEdtAndWait { PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue() }
+    assertFalse(resizePanel.isEnabled)
+    assertEquals(0, configuration.listeners().count { it is ConfigurationResizeListener })
+  }
+
+  /** The listeners attached to this [Configuration]. */
+  private fun Configuration.listeners(): List<ConfigurationListener> {
+    val listeners = Configuration::class.java.getDeclaredField("myListeners").apply { isAccessible = true }.get(this)
+    val list = listeners.javaClass.getDeclaredField("listeners").apply { isAccessible = true }.get(listeners) as List<*>
+    return list.filterIsInstance<ConfigurationListener>()
+  }
+
+  @Test
+  fun `selecting a tv device renders at night unless the preview sets night bits`() = runInEdtAndGet {
+    configuration.nightMode = NightMode.NOTNIGHT
+    setupAndShowPanel()
+    val tvDevice = configuration.settings.devices.first { Device.isTv(it) }
+    val phoneDevice = configuration.settings.devices.first { it.id == "pixel_9" }
+
+    // Like PreviewConfiguration.applyTo, TVs use the dark theme by default.
+    resizePanel.selectDeviceForTest(tvDevice)
+    assertEquals(NightMode.NIGHT, configuration.nightMode)
+    // Other devices go back to the night mode of the original preview.
+    resizePanel.selectDeviceForTest(phoneDevice)
+    assertEquals(NightMode.NOTNIGHT, configuration.nightMode)
+
+    resizePanel.selectDeviceForTest(tvDevice)
+    revert()
+    assertEquals(NightMode.NOTNIGHT, configuration.nightMode)
+  }
+
+  @Test
+  fun `selecting a tv device keeps the night mode set by the preview`() = runInEdtAndGet {
+    setPreviewElementConfiguration(PreviewConfiguration.cleanAndGet(uiMode = UiModeState.UI_MODE_NIGHT_NO))
+    configuration.nightMode = NightMode.NOTNIGHT
+    setupAndShowPanel()
+
+    resizePanel.selectDeviceForTest(configuration.settings.devices.first { Device.isTv(it) })
+
+    assertEquals(NightMode.NOTNIGHT, configuration.nightMode)
+  }
+
+  @Test
+  fun `selecting a phone for a tv preview at night by default renders it with the light theme`() = runInEdtAndGet {
+    val tvDevice = configuration.settings.devices.first { Device.isTv(it) }
+    configuration.setDevice(tvDevice, false)
+    configuration.uiMode = com.android.resources.UiMode.TELEVISION
+    configuration.nightMode = NightMode.NIGHT
+    setupAndShowPanel()
+
+    resizePanel.selectDeviceForTest(configuration.settings.devices.first { it.id == "pixel_9" })
+    assertEquals(NightMode.NOTNIGHT, configuration.nightMode)
+
+    revert()
+    assertEquals(NightMode.NIGHT, configuration.nightMode)
+  }
+
+  @Test
+  fun `refreshing a preview resized to a tv keeps the night mode its edited uiMode sets`() = runInEdtAndGet {
+    configuration.nightMode = NightMode.NOTNIGHT
+    val initialDevice = setupAndShowPanel()
+    val tvDevice = configuration.settings.devices.first { Device.isTv(it) }
+    resizePanel.selectDeviceForTest(tvDevice)
+    assertEquals(NightMode.NIGHT, configuration.nightMode)
+
+    // The @Preview is edited to UI_MODE_NIGHT_NO, which overrides the night default of TVs.
+    val refreshedConfiguration = refreshPreview(initialDevice, UiModeState.UI_MODE_NIGHT_NO, NightMode.NOTNIGHT)
+
+    assertEquals(tvDevice.id, refreshedConfiguration.cachedDevice?.id)
+    assertEquals(NightMode.NOTNIGHT, refreshedConfiguration.nightMode)
+    // The night mode of the @Preview is kept on other devices too.
+    resizePanel.selectDeviceForTest(configuration.settings.devices.first { it.id == "pixel_9" })
+    assertEquals(NightMode.NOTNIGHT, refreshedConfiguration.nightMode)
+    resizePanel.selectDeviceForTest(tvDevice)
+    assertEquals(NightMode.NOTNIGHT, refreshedConfiguration.nightMode)
+  }
+
+  @Test
+  fun `refreshing a resized preview edited to UI_MODE_NIGHT_YES renders it at night`() = runInEdtAndGet {
+    configuration.nightMode = NightMode.NOTNIGHT
+    val initialDevice = setupAndShowPanel()
+    resizePanel.selectDeviceForTest(configuration.settings.devices.first { it.id == "pixel_9" })
+    assertTrue(resizePanel.hasBeenResized)
+    assertEquals(NightMode.NOTNIGHT, configuration.nightMode)
+
+    val refreshedConfiguration = refreshPreview(initialDevice, UiModeState.UI_MODE_NIGHT_YES, NightMode.NIGHT)
+
+    assertEquals("pixel_9", refreshedConfiguration.cachedDevice?.id)
+    assertEquals(NightMode.NIGHT, refreshedConfiguration.nightMode)
+  }
+
+  @Test
+  fun `refreshing a preview resized to a tv edited to remove its night bits renders it at night`() = runInEdtAndGet {
+    setPreviewElementConfiguration(PreviewConfiguration.cleanAndGet(uiMode = UiModeState.UI_MODE_NIGHT_NO))
+    configuration.nightMode = NightMode.NOTNIGHT
+    val initialDevice = setupAndShowPanel()
+    resizePanel.selectDeviceForTest(configuration.settings.devices.first { Device.isTv(it) })
+    assertEquals(NightMode.NOTNIGHT, configuration.nightMode)
+
+    // Without night bits, the TV default applies again.
+    val refreshedConfiguration = refreshPreview(initialDevice, UNSET_UI_MODE_VALUE, NightMode.NOTNIGHT)
+
+    assertEquals(NightMode.NIGHT, refreshedConfiguration.nightMode)
+  }
+
+  @Test
+  fun `refreshing a tv preview resized to a phone edited to remove its night bits keeps the light theme`() = runInEdtAndGet {
+    setPreviewElementConfiguration(PreviewConfiguration.cleanAndGet(uiMode = UiModeState.UI_MODE_NIGHT_NO))
+    configuration.setDevice(configuration.settings.devices.first { Device.isTv(it) }, false)
+    configuration.uiMode = com.android.resources.UiMode.TELEVISION
+    configuration.nightMode = NightMode.NOTNIGHT
+    val initialDevice = setupAndShowPanel()
+    resizePanel.selectDeviceForTest(configuration.settings.devices.first { it.id == "pixel_9" })
+    assertEquals(NightMode.NOTNIGHT, configuration.nightMode)
+
+    // Without night bits, the TV preview is at night by default, but only because it is on a TV, so the phone keeps the light theme.
+    val refreshedConfiguration = refreshPreview(initialDevice, UNSET_UI_MODE_VALUE, NightMode.NIGHT)
+
+    assertEquals("pixel_9", refreshedConfiguration.cachedDevice?.id)
+    assertEquals(NightMode.NOTNIGHT, refreshedConfiguration.nightMode)
+    revert()
+    assertEquals(NightMode.NIGHT, refreshedConfiguration.nightMode)
+  }
+
+  /**
+   * Refreshes the preview as if its @Preview was edited to the `uiMode` value [previewUiMode]: like a refresh, the configuration of the new
+   * model is on [baselineDevice], with its UI mode type and the night mode of the @Preview, [nightMode], then the resize overrides are
+   * applied to it and the panel is bound to it.
+   *
+   * @return the configuration of the new model.
+   */
+  private fun refreshPreview(baselineDevice: Device, previewUiMode: Int, nightMode: NightMode): Configuration {
+    val previewElement =
+      SingleComposePreviewElementInstance.forTesting<Unit>(
+        "PreviewMethod",
+        configuration = PreviewConfiguration.cleanAndGet(uiMode = previewUiMode),
+      )
+    val refreshedModel =
+      NlModelBuilderUtil.model(projectRule, "layout", "layout4.xml", ComponentDescriptor(SdkConstants.CLASS_COMPOSE_VIEW_ADAPTER)).build()
+    refreshedModel.dataProvider =
+      object : NlDataProvider(PSI_COMPOSE_PREVIEW_ELEMENT_INSTANCE) {
+        override fun getData(dataId: String) = previewElement.takeIf { dataId == PSI_COMPOSE_PREVIEW_ELEMENT_INSTANCE.name }
+      }
+    val refreshedConfiguration = refreshedModel.configuration
+    refreshedConfiguration.setDevice(baselineDevice, false)
+    refreshedConfiguration.uiMode = getUiModeForDevice(baselineDevice)
+    refreshedConfiguration.nightMode = nightMode
+    val refreshedSceneManager = surface.addModelsWithoutRender(listOf(refreshedModel)).single()
+
+    resizePanel.applyOverrides(refreshedSceneManager)
+    resizePanel.setSceneManager(refreshedSceneManager)
+    return refreshedConfiguration
+  }
+
+  /** Makes the model show a preview with the given [previewConfiguration], as if the @Preview declared it. */
+  private fun setPreviewElementConfiguration(previewConfiguration: PreviewConfiguration) {
+    val previewElement = SingleComposePreviewElementInstance.forTesting<Unit>("PreviewMethod", configuration = previewConfiguration)
+    model.dataProvider =
+      object : NlDataProvider(PSI_COMPOSE_PREVIEW_ELEMENT_INSTANCE) {
+        override fun getData(dataId: String) = previewElement.takeIf { dataId == PSI_COMPOSE_PREVIEW_ELEMENT_INSTANCE.name }
+      }
   }
 
   @Test

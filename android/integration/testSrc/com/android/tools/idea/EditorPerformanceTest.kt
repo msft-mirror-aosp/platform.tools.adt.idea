@@ -49,12 +49,16 @@ class EditorPerformanceTest {
 
   companion object {
     private fun checkCompletionTestCase(studio: AndroidStudio, completionPosition: CompletionPosition, isWarmup: Boolean) {
-      studio.openFile(null, completionPosition.path, completionPosition.line, completionPosition.column, false, isWarmup)
+      // Wait for the first code analysis pass of the file, so that firstCodeAnalysis covers only the opening of the file and the
+      // following commands don't overlap with the loading of the editor.
+      studio.openFileAndWaitForCodeAnalysis(null, completionPosition.path, completionPosition.line, completionPosition.column, isWarmup)
       if (isWarmup) studio.completeCode(isWarmup) else studio.completeCode(isWarmup, completionPosition.completionSymbol)
 
       studio.executeEditorAction("GotoDeclarationOnly", isWarmup)
       if (completionPosition.checkFindUsages) {
         if (isWarmup) studio.findUsages(isWarmup) else studio.findUsages(isWarmup, completionPosition.path, completionPosition.line)
+        // The "Show Usages" popup can outlive closeAllEditorTabs() and overlap with the next iteration, so dismiss it explicitly.
+        studio.closeAllPopups()
       }
       studio.closeAllEditorTabs()
     }
@@ -134,6 +138,15 @@ class EditorPerformanceTest {
       }
       telemetry.getChild("completion", "invokeCompletion").max(Long::compareTo).get().let {
         benchmark.logWithoutAnalyzer("invokeCompletion_max", it)
+      }
+
+      // invokeCompletion ends once the lookup is shown, so it doesn't reflect how long it takes to compute all the variants.
+      // performCompletion is the part of the completion span spent in the completion contributors.
+      Quantiles.median().compute(telemetry.getChild("completion", "performCompletion").toList()).let {
+        benchmark.log("performCompletion_median", it.toLong(), if (SystemInfo.isWindows) 310 else 30)
+      }
+      telemetry.getChild("completion", "performCompletion").max(Long::compareTo).get().let {
+        benchmark.logWithoutAnalyzer("performCompletion_max", it)
       }
     }
 

@@ -17,8 +17,6 @@ package com.android.tools.idea.welcome.install
 
 import com.android.annotations.concurrency.Slow
 import com.android.repository.api.Downloader
-import com.android.repository.api.InstallerFactory
-import com.android.repository.api.LocalPackage
 import com.android.repository.api.ProgressIndicator
 import com.android.repository.api.RemotePackage
 import com.android.repository.api.RepoManager
@@ -31,7 +29,6 @@ import com.android.tools.idea.sdk.wizard.SdkQuickfixUtils
 import com.android.tools.idea.sdk.wizard.SdkQuickfixUtils.PackageResolutionException
 import com.android.tools.idea.ui.ApplicationUtils
 import com.android.tools.idea.welcome.config.AndroidFirstRunPersistentData
-import com.google.common.base.Function
 import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.openapi.application.ModalityState
 import java.io.File
@@ -72,21 +69,29 @@ class SdkComponentInstaller {
     }
 
     val INSTALL_COMPONENTS_OPERATION_PROGRESS_SHARE = 1.0
-    val install =
-      InstallSdkComponentsOperation(
-        installContext,
-        localHandler,
-        installableSdkComponents,
-        this,
-        INSTALL_COMPONENTS_OPERATION_PROGRESS_SHARE,
-      )
-
     try {
-      install
-        .then(SetPreference(installerTimestamp, modalityState))
-        .then(ConfigureComponents(installContext, installableSdkComponents, localHandler))
-        .then(CheckSdkOperation(installContext))
-        .execute(destination)
+      InstallSdkComponentsOperation(
+          installContext,
+          localHandler,
+          installableSdkComponents,
+          this,
+          INSTALL_COMPONENTS_OPERATION_PROGRESS_SHARE,
+        )
+        .execute()
+
+      installContext.checkCanceled()
+      ApplicationUtils.invokeWriteActionAndWait(modalityState) {
+        IdeSdks.getInstance().setAndroidSdkPath(destination)
+        AndroidFirstRunPersistentData.getInstance().markSdkUpToDate(installerTimestamp)
+      }
+
+      installContext.checkCanceled()
+      for (component in installableSdkComponents) {
+        component.configure(installContext, localHandler)
+      }
+
+      installContext.checkCanceled()
+      CheckSdk.check(localHandler)
     } catch (e: InstallationCancelledException) {
       installContext.print("Android Studio setup was canceled", ConsoleViewContentType.ERROR_OUTPUT)
     }
@@ -103,8 +108,6 @@ class SdkComponentInstaller {
     packages
       .map { factory.createInstaller(it, sdkManager, downloader) }
       .forEach { installer ->
-        // Intentionally don't register any listeners on the installer, so we don't recurse on AEHD
-        // TODO: This is a hack. Any future rewrite of this shouldn't require this behavior.
         progressMax += progressIncrement
         if (installer.prepare(throttledProgress.createSubProgress(progressMax))) {
           installer.complete(throttledProgress.createSubProgress(progressMax + progressIncrement))
@@ -114,76 +117,5 @@ class SdkComponentInstaller {
       }
 
     sdkManager.loadSynchronously(RepoManager.DEFAULT_EXPIRATION_PERIOD_MS, throttledProgress.createSubProgress(1.0), null, null)
-  }
-
-  @Slow
-  fun ensureSdkPackagesUninstalled(sdkHandler: AndroidSdkHandler, packageNames: Collection<String>, progress: ProgressIndicator) {
-    val sdkManager = sdkHandler.getRepoManagerAndLoadSynchronously(progress)
-    val localPackages = sdkManager.packages.localPackages
-    val packagesToUninstall = mutableListOf<LocalPackage>()
-    for (packageName in packageNames) {
-      val p = localPackages[packageName]
-      if (p != null) {
-        packagesToUninstall.add(p)
-      } else {
-        progress.logInfo("Package '$packageName' does not appear to be installed - ignoring")
-      }
-    }
-    var progressMax = 0.0
-    val progressIncrement = 0.9 / (packagesToUninstall.size * 2.0)
-    val factory: InstallerFactory = BasicInstallerFactory()
-
-    // This is pretty much symmetric to the installPackages() method above, so the same comments
-    // apply.
-    // Should we have registered listeners, AehdInstallListener would have invoked another instance
-    // of AehdWizard.
-    // The good news is that as of writing this,
-    // this class is used in Welcome and Aehd wizards only, and plays the role of a utility class.
-    // If we have more packages which require custom pre- and post-installation steps like AEHD,
-    // then we might still need a way to invoke non-recursive / listener-free uninstall operations
-    // for cleanup purposes
-    // It's possible that a change in packaging API would make sense to support that later -
-    // there is already some cleanup() support in operation chain implementation, but its limitation
-    // is that cleanup()
-    // is executed unconditionally, whereas in most cases it should be dependent on the next
-    // operation success status -
-    // like stack unwinding after an exception.
-    packagesToUninstall
-      .map { factory.createUninstaller(it, sdkManager) }
-      .forEach { uninstaller ->
-        progressMax += progressIncrement
-        if (uninstaller.prepare(progress.createSubProgress(progressMax))) {
-          uninstaller.complete(progress.createSubProgress(progressMax + progressIncrement))
-        }
-        progressMax += progressIncrement
-        progress.fraction = progressMax
-      }
-    sdkManager.loadSynchronously(RepoManager.DEFAULT_EXPIRATION_PERIOD_MS, progress.createSubProgress(1.0), null, null)
-    progress.fraction = 1.0
-  }
-
-  private class SetPreference(private val myInstallerTimestamp: String?, private val myModalityState: ModalityState) :
-    Function<File, File> {
-    override fun apply(input: File): File {
-      ApplicationUtils.invokeWriteActionAndWait(myModalityState) {
-        IdeSdks.getInstance().setAndroidSdkPath(input)
-        AndroidFirstRunPersistentData.getInstance().markSdkUpToDate(myInstallerTimestamp)
-      }
-
-      return input
-    }
-  }
-
-  private class ConfigureComponents(
-    private val myInstallContext: InstallContext,
-    private val mySelectedComponents: Collection<InstallableSdkComponentTreeNode>,
-    private val mySdkHandler: AndroidSdkHandler,
-  ) : Function<File, File> {
-    override fun apply(input: File): File {
-      for (component in mySelectedComponents) {
-        component.configure(myInstallContext, mySdkHandler)
-      }
-      return input
-    }
   }
 }

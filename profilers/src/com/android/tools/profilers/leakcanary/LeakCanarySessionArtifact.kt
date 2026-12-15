@@ -21,14 +21,14 @@ import com.android.tools.profiler.proto.Common.SessionMetaData
 import com.android.tools.profiler.proto.LeakCanary
 import com.android.tools.profiler.proto.Transport
 import com.android.tools.profilers.ExportableArtifact
+import com.android.tools.profilers.ProfilerCaptureFileUtils
 import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.sessions.SessionArtifact
+import com.android.tools.profilers.tasks.ProfilerTaskType
 import com.intellij.openapi.diagnostic.Logger
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 class LeakCanarySessionArtifact(
   override val profilers: StudioProfilers,
@@ -51,7 +51,7 @@ class LeakCanarySessionArtifact(
     get() = !isOngoing
 
   override val exportableName: String
-    get() = "leakcanary-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss"))}"
+    get() = ProfilerCaptureFileUtils.getExportFileName(ProfilerTaskType.LEAKCANARY)
 
   override val exportExtension: String
     get() = "asdb"
@@ -98,10 +98,17 @@ class LeakCanarySessionArtifact(
       val artifacts: MutableList<SessionArtifact<*>> = mutableListOf()
       val leakInfoEvents =
         LeakCanaryModel.getLeakCanaryAnalysisInfo(
-          profilers.client,
-          session,
-          Range(session.startTimestamp.toDouble(), session.endTimestamp.toDouble()),
-        )
+            profilers.client,
+            session,
+            Range(session.startTimestamp.toDouble(), session.endTimestamp.toDouble()),
+          )
+          .filter { event ->
+            // Skip end events of recordings that started before this session. If a new task starts before the old one has stopped, the
+            // old recording's end event can land in this session's range. That recording belongs to the old session.
+            // A start time of 0 means it is unknown (e.g. the end event made when the device disconnects), so keep those events.
+            val recordingStart = event.leakCanaryAnalysisStatus.analysisEnded.startTimestamp
+            recordingStart == 0L || recordingStart >= session.startTimestamp
+          }
       leakInfoEvents.forEach { leakEvent ->
         run {
           artifacts.add(LeakCanarySessionArtifact(profilers, session, sessionMetadata, leakEvent.leakCanaryAnalysisStatus.analysisEnded))

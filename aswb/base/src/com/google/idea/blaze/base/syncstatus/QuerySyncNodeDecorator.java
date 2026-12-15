@@ -17,8 +17,8 @@ package com.google.idea.blaze.base.syncstatus;
 
 import com.google.idea.blaze.base.model.primitives.WorkspaceRoot;
 import com.google.idea.blaze.base.qsync.QuerySyncManager;
-import com.google.idea.blaze.base.scope.BlazeContext;
 import com.google.idea.blaze.base.sync.SyncListener;
+import com.google.idea.blaze.base.sync.SyncResult;
 import com.google.idea.blaze.common.Label;
 import com.google.idea.blaze.qsync.QuerySyncProjectSnapshot;
 import com.google.idea.common.experiments.BoolExperiment;
@@ -36,7 +36,6 @@ import com.intellij.psi.util.PsiUtilCore;
 import com.intellij.ui.ColoredTreeCellRenderer;
 import com.intellij.ui.SimpleTextAttributes;
 import java.util.Set;
-
 
 /** Shows the number of external dependencies that need to be build for a source file. */
 public class QuerySyncNodeDecorator implements ProjectViewNodeDecorator {
@@ -90,25 +89,25 @@ public class QuerySyncNodeDecorator implements ProjectViewNodeDecorator {
 
   static class Listener implements SyncListener {
     private void updatePane(Project project) {
-      ApplicationManager.getApplication().invokeLater(
-        ()-> {
-          AbstractProjectViewPane currentPane =
-            ProjectView.getInstance(project).getCurrentProjectViewPane();
-          if (currentPane != null) {
-            // This tells the active pane to rebuild its tree structure from the root.
-            currentPane.updateFromRoot(true);
-          }
-        }
-      );
+      ApplicationManager.getApplication()
+          .invokeLater(
+              () -> {
+                AbstractProjectViewPane currentPane =
+                    ProjectView.getInstance(project).getCurrentProjectViewPane();
+                if (currentPane != null) {
+                  // This tells the active pane to rebuild its tree structure from the root.
+                  currentPane.updateFromRoot(true);
+                }
+              });
     }
 
     @Override
-    public void onQuerySyncStart(Project project, BlazeContext context) {
+    public void onQuerySyncStart(Project project) {
       updatePane(project);
     }
 
     @Override
-    public void afterQuerySync(Project project, BlazeContext context) {
+    public void afterQuerySync(Project project, SyncResult syncResult) {
       updatePane(project);
     }
   }

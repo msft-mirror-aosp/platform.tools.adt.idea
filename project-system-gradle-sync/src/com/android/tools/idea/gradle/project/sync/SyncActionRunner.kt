@@ -24,12 +24,15 @@ import com.android.builder.model.v2.models.VariantDependencies
 import com.android.builder.model.v2.models.VariantDependenciesAdjacencyList
 import com.android.builder.model.v2.models.VariantDependenciesFlatList
 import com.android.builder.model.v2.models.Versions
+import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDependencySelection
 import com.android.builder.model.v2.models.ndk.NativeModule
 import com.android.ide.gradle.model.GradlePluginModel
 import com.android.ide.gradle.model.GradlePropertiesModel
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginProperties
 import com.android.ide.gradle.model.LegacyV1AgpVersionModel
 import com.android.ide.gradle.model.artifacts.AdditionalClassifierArtifactsModel
+import com.android.ide.gradle.model.builder.IncludedBuildSubstitutions
+import com.android.ide.gradle.model.builder.ProjectMavenCoordinates
 import com.android.ide.gradle.model.dependencies.DeclaredDependencies
 import com.android.tools.idea.projectsystem.gradle.sync.Counter
 import org.gradle.api.Action
@@ -92,13 +95,18 @@ data class ActionToRun<T>(
         KotlinGradleModel::class.java -> fetchesKotlinModels
         KaptGradleModel::class.java -> fetchesKotlinModels
         KotlinMPPGradleModel::class.java -> fetchesKotlinModels
-        LegacyAndroidGradlePluginProperties::class.java -> fetchesV1Models || fetchesV2Models
+        // Allow getting this model when fetchKotlinModels is true because we now fetch it for KMP projects in AGP 9.0+, meaning
+        // there is no V1 or V2.
+        LegacyAndroidGradlePluginProperties::class.java -> fetchesV1Models || fetchesV2Models || fetchesKotlinModels
         NativeModule::class.java -> fetchesV1Models || fetchesV2Models // We trust actions request it with Gradle models.
         AdditionalClassifierArtifactsModel::class.java -> true // No known incompatibilities.
         LegacyV1AgpVersionModel::class.java -> true
         GradlePluginModel::class.java -> true
         GradlePropertiesModel::class.java -> true
         DeclaredDependencies::class.java -> true
+        ProjectMavenCoordinates::class.java -> true
+        KotlinMultiplatformAndroidDependencySelection::class.java -> true
+        IncludedBuildSubstitutions::class.java -> true
         else -> error("Unexpected model type: $modelType. ActionToRun.validateModelType needs to be updated.")
       }
     if (!isDeclared) {
@@ -112,7 +120,10 @@ data class ActionToRun<T>(
    */
   private fun BuildController.toSafeController(): BuildController {
     val delegate = this
-    return object : BuildController {
+    return object : ResilientSyncBuildController {
+      override val isResilientSyncEnabled: Boolean
+        get() = delegate.isResilientSyncEnabled()
+
       override fun <T> getModel(modelType: Class<T>): T {
         validateModelType(modelType)
         return delegate.getModel(modelType)
@@ -171,7 +182,11 @@ data class ActionToRun<T>(
       @Suppress("UnstableApiUsage")
       override fun getCanQueryProjectModelInParallel(p0: Class<*>?): Boolean = error("Not intended to be used")
 
-      override fun send(p0: Any): Unit = error("Not intended to be used")
+      // Forward streamed failure states to the IDE during Resilient Sync.
+      override fun send(p0: Any) {
+        check(isResilientSyncEnabled) { "BuildController.send is only expected during resilient model fetch" }
+        delegate.send(p0)
+      }
 
       override fun <M : Any> fetch(modelType: Class<M>): FetchModelResult<M>? {
         validateModelType(modelType)
@@ -291,7 +306,10 @@ private constructor(
 /** Wraps this [BuildController] and records time it takes to build each model. */
 private fun BuildController.toMeasuringController(syncCounters: SyncCounters): BuildController {
   val delegate = this
-  return object : BuildController {
+  return object : ResilientSyncBuildController {
+    override val isResilientSyncEnabled: Boolean
+      get() = delegate.isResilientSyncEnabled()
+
     override fun <T> getModel(modelType: Class<T>): T {
       return syncCounters.measure(modelType) { delegate.getModel(modelType) }
     }
@@ -366,7 +384,11 @@ private fun BuildController.toMeasuringController(syncCounters: SyncCounters): B
 
     @Suppress("UnstableApiUsage") override fun getCanQueryProjectModelInParallel(p0: Class<*>?): Boolean = error("Not intended to be used")
 
-    override fun send(p0: Any): Unit = error("Not intended to be used")
+    // Forward streamed failure states to the IDE during Resilient Sync.
+    override fun send(p0: Any) {
+      check(isResilientSyncEnabled) { "BuildController.send is only expected during resilient model fetch" }
+      delegate.send(p0)
+    }
   }
 }
 
@@ -393,6 +415,9 @@ private fun <T> SyncCounters.measure(modelType: Class<*>, block: () -> T): T {
       GradlePluginModel::class.java -> otherModel
       GradlePropertiesModel::class.java -> otherModel
       DeclaredDependencies::class.java -> otherModel
+      ProjectMavenCoordinates::class.java -> otherModel
+      KotlinMultiplatformAndroidDependencySelection::class.java -> otherModel
+      IncludedBuildSubstitutions::class.java -> otherModel
       else -> error("Unexpected model type: $modelType. ActionToRun.SyncCounters.measure needs to be updated.")
     }
   return counter(block)

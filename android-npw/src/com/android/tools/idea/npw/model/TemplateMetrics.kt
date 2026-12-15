@@ -30,4 +30,5 @@ data class TemplateMetrics(
   val bytecodeLevel: BytecodeLevel?,
   val dslLanguage: DslLanguage,
   val useAppCompat: Boolean,
+  val templateRendererStrategy: TemplateRendererStrategy<*>? = null,
 )

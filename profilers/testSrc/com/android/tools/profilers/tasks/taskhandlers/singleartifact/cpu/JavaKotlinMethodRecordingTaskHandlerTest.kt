@@ -48,8 +48,8 @@ import org.junit.runners.Parameterized
 @RunWith(Parameterized::class)
 class JavaKotlinMethodRecordingTaskHandlerTest(private val myExposureLevel: ExposureLevel) {
   private val myTimer = FakeTimer()
-  private val ideProfilerServices = FakeIdeProfilerServices().apply { enableTaskBasedUx(true) }
-  private val myTransportService = FakeTransportService(myTimer, false, ideProfilerServices.featureConfig.isTaskBasedUxEnabled)
+  private val ideProfilerServices = FakeIdeProfilerServices()
+  private val myTransportService = FakeTransportService(myTimer, false)
 
   @get:Rule var myGrpcChannel = FakeGrpcChannel("JavaKotlinMethodTraceTaskHandlerTestChannel", myTransportService)
 
@@ -332,6 +332,20 @@ class JavaKotlinMethodRecordingTaskHandlerTest(private val myExposureLevel: Expo
     val minVersionDevice = TaskHandlerTestUtils.createDevice(1)
     val process = TaskHandlerTestUtils.createProcess(myExposureLevel == ExposureLevel.PROFILEABLE)
     assertNull(myJavaKotlinMethodRecordingTaskHandler.checkSupportForDeviceAndProcess(minVersionDevice, process))
+  }
+
+  @Test
+  fun testSetupStageUsesSavedTaskConfiguration() {
+    TaskHandlerTestUtils.startSession(
+      myExposureLevel,
+      myProfilers,
+      myTransportService,
+      myTimer,
+      Common.ProfilerTaskType.JAVA_KOTLIN_METHOD_RECORDING,
+    )
+    myJavaKotlinMethodRecordingTaskHandler.setupStage()
+    assertThat(myJavaKotlinMethodRecordingTaskHandler.stage!!.profilerConfigModel.profilingConfiguration)
+      .isSameAs(FakeIdeProfilerServices.ART_INSTRUMENTED_CONFIG)
   }
 
   @Test

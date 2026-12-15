@@ -15,7 +15,6 @@
  */
 package com.android.tools.idea.layoutinspector.recompositions
 
-import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.layoutinspector.TestScopeRule
 import com.android.tools.idea.layoutinspector.model
 import com.android.tools.idea.layoutinspector.model.COMPOSE1
@@ -35,7 +34,6 @@ import com.android.tools.idea.layoutinspector.properties.DimensionUnits
 import com.android.tools.idea.layoutinspector.properties.PropertiesSettings
 import com.android.tools.idea.layoutinspector.window
 import com.android.tools.idea.testing.AndroidProjectRule
-import com.android.tools.idea.testing.flags.overrideForTest
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionPlaces
@@ -440,7 +438,6 @@ class RecompositionUiModelTest {
         RecompositionDetails(emptyList(), emptyList()),
         hasDataForPreviousRecomposition = false,
       )
-    StudioFlags.DYNAMIC_LAYOUT_INSPECTOR_ENABLE_PARAMETER_CHANGES.overrideForTest(false, projectRule.testRootDisposable)
     inspectorModel.recompositionModel.recompositionDetails.emit(emptyResult)
     testScheduler.advanceUntilIdle()
 
@@ -448,9 +445,7 @@ class RecompositionUiModelTest {
     assertThat(content.recompositionText).isEqualTo("Recomposition 2")
     assertThat(content.stateReadsText).isEqualTo("State Reads: 0")
     assertThat(content.emptyStateText)
-      .isEqualTo(
-        "The selected composable recomposed without making any state reads.\n" + "Most likely a parameter change caused this recomposition."
-      )
+      .isEqualTo("No parameter changes nor state reads were detected when the selected composable recomposed.")
     assertThat(content.detailsText).isEmpty()
     assertThat(results).isEqualTo(1)
 
@@ -469,19 +464,6 @@ class RecompositionUiModelTest {
     assertThat(content.emptyStateText).isEmpty()
     assertThat(content.detailsText).isNotEmpty()
     assertThat(results).isEqualTo(2)
-
-    // Emulate empty state reads for recomposition 2 again. This time with parameter changes turned on:
-    StudioFlags.DYNAMIC_LAYOUT_INSPECTOR_ENABLE_PARAMETER_CHANGES.overrideForTest(true, projectRule.testRootDisposable)
-    inspectorModel.recompositionModel.recompositionDetails.emit(emptyResult)
-    testScheduler.advanceUntilIdle()
-
-    content = model.content.value
-    assertThat(content.recompositionText).isEqualTo("Recomposition 2")
-    assertThat(content.stateReadsText).isEqualTo("State Reads: 0")
-    assertThat(content.emptyStateText)
-      .isEqualTo("No parameter changes nor state reads were detected when the selected composable recomposed.")
-    assertThat(content.detailsText).isEmpty()
-    assertThat(results).isEqualTo(3)
   }
 
   @Test

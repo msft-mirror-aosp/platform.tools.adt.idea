@@ -30,6 +30,7 @@ import java.lang.Byte
 import java.lang.Double
 import java.lang.Float
 import java.lang.Short
+import java.lang.ref.Reference
 import java.lang.ref.SoftReference
 import java.lang.ref.WeakReference
 import java.lang.reflect.Array
@@ -220,7 +221,9 @@ class HProfBuilder(dos: DataOutputStream, val classNameMapping: ((Class<*>) -> S
               Double.TYPE -> dos.writeDouble(field.getDouble(o))
               Float.TYPE -> dos.writeFloat(field.getFloat(o))
               else -> {
-                val refObject = field.get(o)
+                // Skip JVM-internal GC pending reference list link, which can point to unrelated
+                // Reference instances across the JVM (e.g. jdk.internal.util.WeakReferenceKey).
+                val refObject = if (oClass == Reference::class.java && field.name == "discovered") null else field.get(o)
                 val refObjectId = addObject(refObject)
                 when (idSize) {
                   8 -> dos.writeLong(refObjectId)

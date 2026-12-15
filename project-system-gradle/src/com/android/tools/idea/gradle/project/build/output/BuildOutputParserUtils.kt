@@ -85,10 +85,11 @@ class LinesBuildOutputInstantReader(private val lines: List<String>, private val
   override fun getParentEventId() = parentEventId
 
   override fun readLine(): String? {
+    if (currentIndex + 1 >= lines.size) {
+      return null
+    }
     currentIndex++
-    return if (currentIndex >= lines.size) {
-      null
-    } else lines[currentIndex]
+    return lines[currentIndex]
   }
 
   override fun pushBack() {
@@ -96,6 +97,7 @@ class LinesBuildOutputInstantReader(private val lines: List<String>, private val
   }
 
   override fun pushBack(numberOfLines: Int) {
-    currentIndex -= numberOfLines
+    if (numberOfLines <= 0) return
+    currentIndex = maxOf(-1, currentIndex - numberOfLines)
   }
 }

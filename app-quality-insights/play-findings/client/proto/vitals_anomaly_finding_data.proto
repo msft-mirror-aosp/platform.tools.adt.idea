@@ -1,16 +1,16 @@
 syntax = "proto3";
 
-package google.play.androidpublisher.v3;
+package google.play.developer.findings.v2main;
 
 import "google/protobuf/timestamp.proto";
 import "google/type/date.proto";
 
 option java_multiple_files = true;
 option java_outer_classname = "VitalsAnomalyFindingDataProto";
-option java_package = "com.google.play.androidpublisher.v3";
+option java_package = "com.google.play.developer.findings.v2main";
 
 // Data for Vitals Anomaly findings (finding type
-// [Finding.Type.VITALS_ANOMALY][google.play.androidpublisher.v3.Finding.Type.VITALS_ANOMALY]).
+// [Finding.Type.VITALS_ANOMALY][google.play.developer.findings.{$api_version}.Finding.Type.VITALS_ANOMALY]).
 message VitalsAnomalyFindingData {
   // The metric set as defined by the Play Developer Reporting API that contains
   // the anomalous metric, for example "vitals.crashrate".

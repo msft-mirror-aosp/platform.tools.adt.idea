@@ -18,6 +18,7 @@ package com.android.tools.idea.project
 import com.android.tools.idea.concurrency.coroutineScope
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.waitForSmartMode
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.util.concurrency.ThreadingAssertions
 import kotlinx.coroutines.Job
@@ -30,13 +31,27 @@ class AndroidRunConfigurationsManager(private val project: Project) {
 
   private val operationsStates = mutableListOf<Job>()
   private val mutex = Mutex()
+  private var smartModePassNeeded = false
 
   fun createProjectRunConfigurations() =
     project.coroutineScope
       .launch {
         mutex.withLock {
           withBackgroundProgress(project, "Setting up run configurations...") {
-            AndroidRunConfigurations.instance.createRunConfigurations(project)
+            AndroidRunConfigurations.instance.createNonSmartModeRunConfigurations(project)
+          }
+          smartModePassNeeded = true
+        }
+        // Wait for smart mode without holding the mutex, so indexing doesn't delay the
+        // non-smart-mode pass of later calls or show a progress indicator while indexing.
+        project.waitForSmartMode()
+        mutex.withLock {
+          // A single smart-mode pass reads the latest project state once it starts, so it covers
+          // all non-smart-mode passes that completed before it acquired the mutex.
+          if (!smartModePassNeeded) return@withLock
+          smartModePassNeeded = false
+          withBackgroundProgress(project, "Setting up run configurations...") {
+            AndroidRunConfigurations.instance.createSmartModeRunConfigurations(project)
           }
         }
       }

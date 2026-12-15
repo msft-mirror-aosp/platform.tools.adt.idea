@@ -17,12 +17,10 @@ package com.android.tools.idea.streaming.emulator.dialogs
 
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.streaming.core.CloseDialogAction
+import com.android.tools.idea.streaming.core.EdtAnyModality
 import com.android.tools.idea.streaming.core.formatErrorMessage
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.utils.throwIfCancellation
-import com.intellij.openapi.application.EDT
-import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogPanel
@@ -44,7 +42,6 @@ import com.intellij.ui.scale.JBUIScale
 import java.awt.Component
 import java.awt.event.ItemEvent
 import javax.swing.JTextField
-import kotlin.coroutines.CoroutineContext
 import kotlin.reflect.KMutableProperty0
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,16 +52,15 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.annotations.Nls
+import org.jetbrains.annotations.TestOnly
 
 /** Base class for emulator extended controls dialogs. */
 internal abstract class AbstractExtendedControlsDialog(
   protected val emulator: EmulatorController,
   private val title: @NlsContexts.DialogTitle String,
+  private val dialogCreator: (EmulatorController) -> AbstractExtendedControlsDialog,
 ) {
   protected val coroutineScope: CoroutineScope = emulator.createCoroutineScope()
-
-  protected val uiContext: CoroutineContext
-    get() = Dispatchers.EDT + ModalityState.any().asContextElement()
 
   protected var stateModified: Boolean = false
   protected var isUpdatingUi: Boolean = false
@@ -76,6 +72,10 @@ internal abstract class AbstractExtendedControlsDialog(
   /** An invisible text field used to trigger clearing of the error messages. See the [clearError] function. */
   private val validationText = JTextField()
   private var pendingErrorMessage: @Nls String? = null
+  @get:TestOnly
+  internal val errorMessage: String?
+    get() = pendingErrorMessage ?: validationText.text.ifEmpty { null }
+
   var dialogWrapper: DialogWrapper? = null
     private set
 
@@ -84,6 +84,9 @@ internal abstract class AbstractExtendedControlsDialog(
 
   var parent: Component? = null
     private set
+
+  protected open val resizable: Boolean
+    get() = true
 
   protected open val dimensionServiceKey: String
     get() = "#${this::class.qualifiedName}"
@@ -123,14 +126,14 @@ internal abstract class AbstractExtendedControlsDialog(
     val initialStateJob = coroutineScope.launch {
       try {
         val state = emulator.callWithRetry(getState)
-        withContext(uiContext) {
+        withContext(Dispatchers.EdtAnyModality) {
           if (!stateModified) {
             onStateLoaded(state)
           }
         }
       } catch (e: Exception) {
         e.throwIfCancellation()
-        withContext(uiContext) {
+        withContext(Dispatchers.EdtAnyModality) {
           showError(e)
         }
       }
@@ -146,7 +149,7 @@ internal abstract class AbstractExtendedControlsDialog(
           emulator.callWithRetry { setState(this, state) }
         } catch (e: Exception) {
           e.throwIfCancellation()
-          withContext(uiContext) {
+          withContext(Dispatchers.EdtAnyModality) {
             showError(e)
           }
         }
@@ -157,19 +160,32 @@ internal abstract class AbstractExtendedControlsDialog(
 
   /**
    * Launches a coroutine that executes [action] and invokes [onSuccess] on the EDT with the result. If [action] throws a non-cancellation
-   * exception, its message is displayed using [showError].
+   * exception, its message is displayed using [showError]. [onFinally], if provided, is invoked on the EDT after [onSuccess] or [showError]
+   * when the call finishes without cancellation.
    */
-  protected fun <T> launchGrpcCall(action: suspend (EmulatorController) -> T, onSuccess: (T) -> Unit = {}) {
+  protected fun <T> launchGrpcCall(
+    action: suspend (EmulatorController) -> T,
+    onFinally: () -> Unit = {},
+    onSuccess: (T) -> Unit = {},
+  ) {
     coroutineScope.launch {
       try {
         val result = emulator.callWithRetry(action)
-        withContext(uiContext) {
-          onSuccess(result)
+        withContext(Dispatchers.EdtAnyModality) {
+          try {
+            onSuccess(result)
+          } finally {
+            onFinally()
+          }
         }
       } catch (e: Exception) {
         e.throwIfCancellation()
-        withContext(uiContext) {
-          showError(e)
+        withContext(Dispatchers.EdtAnyModality) {
+          try {
+            showError(e)
+          } finally {
+            onFinally()
+          }
         }
       }
     }
@@ -245,7 +261,7 @@ internal abstract class AbstractExtendedControlsDialog(
     val dialogPanel = createPanel()
     return dialog(
         title = title,
-        resizable = true,
+        resizable = resizable,
         panel = dialogPanel,
         project = project,
         parent = parent,
@@ -260,9 +276,11 @@ internal abstract class AbstractExtendedControlsDialog(
 
         setInitialLocationCallback {
           val dimensionService = DimensionService.getInstance()
-          val savedSize = dimensionService.getSize(dimensionServiceKey, project)
-          if (savedSize != null) {
-            setSize(savedSize.width, savedSize.height)
+          if (resizable) {
+            val savedSize = dimensionService.getSize(dimensionServiceKey, project)
+            if (savedSize != null) {
+              setSize(savedSize.width, savedSize.height)
+            }
           }
           return@setInitialLocationCallback dimensionService.getLocation(dimensionServiceKey, project)
         }
@@ -276,7 +294,9 @@ internal abstract class AbstractExtendedControlsDialog(
           }
           val dimensionService = DimensionService.getInstance()
           dimensionService.setLocation(dimensionServiceKey, location, project)
-          dimensionService.setSize(dimensionServiceKey, size, project)
+          if (resizable) {
+            dimensionService.setSize(dimensionServiceKey, size, project)
+          }
         }
       }
   }
@@ -287,6 +307,14 @@ internal abstract class AbstractExtendedControlsDialog(
   /** Closes the dialog if it is currently open. */
   fun close() {
     dialogWrapper?.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  /** Returns a callback that creates and shows a fresh copy of this dialog without retaining a reference to this instance. */
+  fun createRestorer(): () -> Unit {
+    val creator = dialogCreator
+    val emulator = this.emulator
+    val project = this.project
+    return { creator(emulator).show(project) }
   }
 
   companion object {

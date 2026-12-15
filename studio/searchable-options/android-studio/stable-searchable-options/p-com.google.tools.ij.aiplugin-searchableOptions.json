@@ -367,11 +367,31 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Browse, install and configure ACP agents",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Cancel Next Edit Prediction",
       "path": "ActionManager"
     },
     {
+      "hit": "Collapse/Expand Editor",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Collapses or expands the editor beside the agent chat",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Compose Preview",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Create Module with AI\u2026",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Create a new module or Android component using Gemini.",
       "path": "ActionManager"
     },
     {
@@ -415,10 +435,6 @@
       "path": "ActionManager"
     },
     {
-      "hit": "Inline Edit",
-      "path": "ActionManager"
-    },
-    {
       "hit": "Instantly loads the migration agent configured for resumption from disk artifacts.",
       "path": "ActionManager"
     },
@@ -443,6 +459,10 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Manage Agents",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Merge Conflicts with Agent",
       "path": "ActionManager"
     },
@@ -455,7 +475,15 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Migrate Wear OS TileService to a Wear OS Widget using AI.",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Migrate to Compose",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Migrate to Wear Widget",
       "path": "ActionManager"
     },
     {
@@ -476,10 +504,6 @@
     },
     {
       "hit": "Next Chat",
-      "path": "ActionManager"
-    },
-    {
-      "hit": "Open inline AI editor",
       "path": "ActionManager"
     },
     {
@@ -742,6 +766,9 @@
       "hit": "More"
     },
     {
+      "hit": "Open Antigravity"
+    },
+    {
       "hit": "OpenAI-compatible"
     },
     {
@@ -764,6 +791,9 @@
     },
     {
       "hit": "URL:"
+    },
+    {
+      "hit": "Upgrade now"
     },
     {
       "hit": "http://localhost:"
@@ -930,6 +960,10 @@
       "path": "Model Providers"
     },
     {
+      "hit": "Open Antigravity",
+      "path": "Model Providers"
+    },
+    {
       "hit": "OpenAI-compatible",
       "path": "Model Providers"
     },
@@ -959,6 +993,10 @@
     },
     {
       "hit": "URL:",
+      "path": "Model Providers"
+    },
+    {
+      "hit": "Upgrade now",
       "path": "Model Providers"
     },
     {

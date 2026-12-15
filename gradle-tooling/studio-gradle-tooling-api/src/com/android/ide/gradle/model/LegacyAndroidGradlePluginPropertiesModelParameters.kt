@@ -24,4 +24,5 @@ interface LegacyAndroidGradlePluginPropertiesModelParameters {
   var matchingFallbacks: Boolean
   var missingDimensionStrategies: Boolean
   var sourceProvidersConfigurationNames: Boolean
+  var kmpAndroidDependencySelection: Boolean
 }

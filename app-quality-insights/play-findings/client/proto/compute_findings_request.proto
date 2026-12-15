@@ -13,8 +13,50 @@ message ComputeFindingsRequest {
   string parent = 1;
 
   // The filter to apply to the findings.
+  //
+  // The filter follows the standard Google API filtering syntax
+  // (https://google.aip.dev/160).
+  //
+  // Supported types:
+  // * Enum values are unquoted and case sensitive, for example, BLOCKING.
+  // * Strings are quoted with double quotes.
+  //
+  // Supported fields and operators:
+  //
+  // Equality operators (=, !=):
+  // * `finding_type`: Filters by the `Finding.Type` enum.
+  // * `finding_severity`: Filters by the `Finding.Severity` enum.
+  //
+  // Comparison operators (>, <, >=, <=):
+  // * `finding_severity`: Filters by severity level.
+  //
+  // Combinations:
+  // Filters can be combined using logical operators (AND, OR, NOT) and
+  // grouped with parentheses.
+  //
+  // Examples:
+  // * `finding_severity = BLOCKING`
+  // * `finding_type = CRASH_WARNING AND finding_severity >= WARNING`
+  //
+  // Optional. If not set, all findings for the app will be returned.
   string filter = 2;
 
-  // The order in which to return the findings.
+  // The order to return the findings.
+  //
+  // Ordering follows the standard Google API syntax
+  // (https://google.aip.dev/132#ordering).
+  //
+  // Supported fields:
+  // * `finding_severity`: Orders by the severity level of the finding.
+  //
+  // By default, sorting is in ascending order, for example, INFO to BLOCKING.
+  // To specify descending order, append ` desc` to the field name.
+  //
+  // Examples:
+  // * `finding_severity` (ascending)
+  // * `finding_severity desc` (descending)
+  //
+  // Optional. If not set, a default order of `finding_severity desc`
+  // (most severe findings first) will be applied.
   string order_by = 3;
 }

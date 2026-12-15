@@ -37,9 +37,9 @@ import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintRenderIssue.
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintConfiguration
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintRenderResult
 import com.android.tools.preview.applyTo
-import com.android.tools.visuallint.VisualLintErrorType
-import com.android.tools.visuallint.analyzers.ButtonSizeAnalyzer
-import com.android.tools.visuallint.analyzers.TextFieldSizeAnalyzer
+import com.android.tools.uicheck.UiCheckErrorType
+import com.android.tools.uicheck.studio.analyzers.ButtonSizeAnalyzer
+import com.android.tools.uicheck.studio.analyzers.TextFieldSizeAnalyzer
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.psi.util.PsiTreeUtil
@@ -117,12 +117,12 @@ class ComposeVisualLintSuppressTaskTest {
     assertEquals(2, issueProvider.getIssues().size)
     assertEquals(2, issueProvider.getUnsuppressedIssues().size)
 
-    ComposeVisualLintSuppressTask(facet, projectRule.project, previewElement, VisualLintErrorType.BUTTON_SIZE).run()
+    ComposeVisualLintSuppressTask(facet, projectRule.project, previewElement, UiCheckErrorType.BUTTON_SIZE).run()
     assertEquals(2, issueProvider.getIssues().size)
     assertEquals(1, issueProvider.getUnsuppressedIssues().size)
-    assertEquals(VisualLintErrorType.TEXT_FIELD_SIZE, issueProvider.getUnsuppressedIssues()[0].type)
+    assertEquals(UiCheckErrorType.TEXT_FIELD_SIZE, issueProvider.getUnsuppressedIssues()[0].type)
 
-    ComposeVisualLintSuppressTask(facet, projectRule.project, previewElement, VisualLintErrorType.TEXT_FIELD_SIZE).run()
+    ComposeVisualLintSuppressTask(facet, projectRule.project, previewElement, UiCheckErrorType.TEXT_FIELD_SIZE).run()
     assertEquals(2, issueProvider.getIssues().size)
     assertEquals(0, issueProvider.getUnsuppressedIssues().size)
   }

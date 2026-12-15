@@ -22,7 +22,7 @@ import com.android.tools.idea.uibuilder.getRoot
 import com.android.tools.idea.uibuilder.model.viewInfo
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintConfiguration
 import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintRenderResult
-import com.android.tools.visuallint.analyzers.BottomAppBarAnalyzer
+import com.android.tools.uicheck.studio.analyzers.BottomAppBarAnalyzer
 import com.google.common.collect.ImmutableList
 
 class BottomAppBarAnalyzerTest : LayoutTestCase() {

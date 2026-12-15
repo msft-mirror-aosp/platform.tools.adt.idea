@@ -27,11 +27,11 @@ import com.android.tools.idea.streaming.DEFAULT_SNAPSHOT_AUTO_DELETION_POLICY
 import com.android.tools.idea.streaming.EmulatorSettings
 import com.android.tools.idea.streaming.EmulatorSettings.SnapshotAutoDeletionPolicy
 import com.android.tools.idea.streaming.core.StreamingLoadingPanel
+import com.android.tools.idea.streaming.emulator.EmulatorDisplayPanel
 import com.android.tools.idea.streaming.emulator.EmulatorView
 import com.android.tools.idea.streaming.emulator.EmulatorViewRule
 import com.android.tools.idea.streaming.emulator.FakeEmulator
 import com.android.tools.idea.streaming.emulator.FakeEmulator.Companion.DEFAULT_CALL_FILTER
-import com.android.tools.idea.streaming.emulator.actions.findManageSnapshotDialog
 import com.android.tools.idea.streaming.testutil.newEmulatorView
 import com.google.common.truth.Truth.assertThat
 import com.intellij.diagnostic.ThreadDumper
@@ -93,10 +93,10 @@ class ManageSnapshotsDialogTest {
     emulatorView = emulatorViewRule.newEmulatorView()
     emulator = emulatorViewRule.getFakeEmulator(emulatorView)
     Disposer.register(testRootDisposable) {
-      val dialog = findManageSnapshotDialog(emulatorView)
+      val dialog = AbstractExtendedControlsDialog.findOpenDialog(emulatorView.emulator)?.dialogWrapper
       dialog?.let { thisLogger().warn("The dialog was not closed by the test") }
       dialog?.disposeIfNeeded()
-      if (findManageSnapshotDialog(emulatorView) != null) {
+      if (AbstractExtendedControlsDialog.findOpenDialog(emulatorView.emulator) != null) {
         thisLogger().warn("The dialog is still not closed after calling disposeIfNeeded")
       }
 
@@ -261,8 +261,8 @@ class ManageSnapshotsDialogTest {
 
     // Close the dialog.
     assertThat(dialog.isShowing).isTrue()
-    val closeButton = rootPane.defaultButton
-    assertThat(closeButton.text).isEqualTo("Close")
+    assertThat(rootPane.defaultButton).isNull()
+    val closeButton = ui.getComponent<JButton> { it.text == "Close" }
     ui.clickOn(closeButton)
     assertThat(dialog.isShowing).isFalse()
   }
@@ -317,6 +317,72 @@ class ManageSnapshotsDialogTest {
     assertThat(call.methodName).isEqualTo("android.emulation.control.SnapshotService/LoadSnapshot")
     waitForCondition(2.seconds) { call.completion.isDone }
     waitForCondition(2.seconds) { !loadingPanelListener.popupVisible } // The "Loading snapshot..." popup should disappear.
+  }
+
+  @Test
+  fun testLongRunningOperationIndicatorOnlyAffectsPrimaryViewOfTargetEmulator() {
+    val secondaryDisplayPanel =
+      EmulatorDisplayPanel(
+        testRootDisposable,
+        emulatorView.emulator,
+        emulatorViewRule.project,
+        displayId = 1,
+        displaySize = null,
+        zoomToolbarVisible = false,
+        deviceFrameVisible = false,
+      )
+    val otherEmulatorView = emulatorViewRule.newEmulatorView(FakeEmulator::createTabletAvd)
+
+    val primaryPanel = emulatorView.getParentOfType<StreamingLoadingPanel>()!!
+    val secondaryPanel = secondaryDisplayPanel.displayView.getParentOfType<StreamingLoadingPanel>()!!
+    val otherEmulatorPanel = otherEmulatorView.getParentOfType<StreamingLoadingPanel>()!!
+
+    // Clear initial "Connecting to the Emulator" state before attaching listeners.
+    primaryPanel.stopLoadingInstantly()
+    otherEmulatorPanel.stopLoadingInstantly()
+
+    val primaryListener = LoadingPanelListener()
+    val secondaryListener = LoadingPanelListener()
+    val otherEmulatorListener = LoadingPanelListener()
+    primaryPanel.addListener(primaryListener)
+    secondaryPanel.addListener(secondaryListener)
+    otherEmulatorPanel.addListener(otherEmulatorListener)
+
+    // Start an unrelated indicator on the secondary display and the other emulator so a wrongly delivered hide would be detected.
+    secondaryDisplayPanel.displayView.showLongRunningOperationIndicator("Other operation")
+    otherEmulatorView.showLongRunningOperationIndicator("Other operation")
+
+    assertThat(primaryListener.popupVisible).isFalse()
+    assertThat(secondaryListener.popupVisible).isTrue()
+    assertThat(otherEmulatorListener.popupVisible).isTrue()
+
+    val dialog = showManageSnapshotsDialog()
+    val ui = FakeUi(dialog.rootPane)
+    val table = ui.getComponent<TableView<SnapshotInfo>>()
+    waitForCondition(4.seconds) { table.items.isNotEmpty() }
+
+    emulator.pauseGrpc()
+    val createSnapshotButton = ui.getComponent<JButton> { it.text == "Create Snapshot" }
+    ui.clickOn(createSnapshotButton)
+    assertThat(primaryListener.popupVisible).isTrue()
+    assertThat(primaryListener.startCount).isEqualTo(1)
+    assertThat(primaryPanel.getLoadingText()).isEqualTo("Saving state...")
+    assertThat(secondaryListener.startCount).isEqualTo(1)
+    assertThat(otherEmulatorListener.startCount).isEqualTo(1)
+    assertThat(secondaryPanel.getLoadingText()).isEqualTo("Other operation")
+    assertThat(otherEmulatorPanel.getLoadingText()).isEqualTo("Other operation")
+
+    emulator.resumeGrpc()
+    val call = emulator.getNextGrpcCall(2.seconds, GRPC_CALL_FILTER)
+    assertThat(call.methodName).isEqualTo("android.emulation.control.SnapshotService/SaveSnapshot")
+    waitForCondition(2.seconds) { call.completion.isDone }
+    waitForCondition(2.seconds) { !primaryListener.popupVisible }
+    assertThat(primaryListener.finishCount).isEqualTo(1)
+    assertThat(secondaryListener.popupVisible).isTrue()
+    assertThat(otherEmulatorListener.popupVisible).isTrue()
+    assertThat(secondaryListener.finishCount).isEqualTo(0)
+    assertThat(otherEmulatorListener.finishCount).isEqualTo(0)
+    dialog.close(CLOSE_EXIT_CODE)
   }
 
   @Test
@@ -375,7 +441,7 @@ class ManageSnapshotsDialogTest {
     assertThat(table.items).hasSize(2) // 1 QuickBoot + 1 valid.
     assertThat(table.items.count { !it.isCompatible }).isEqualTo(0) // The two incompatible snapshots were deleted.
     // Close the "Manage Snapshots" dialog.
-    ui1.clickOn(rootPane1.defaultButton)
+    ui1.clickOn(ui1.getComponent<JButton> { it.text == "Close" })
 
     PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
@@ -411,7 +477,7 @@ class ManageSnapshotsDialogTest {
     assertThat(table.items).hasSize(4) // 1 QuickBoot + 1 valid + 2 incompatible.
     assertThat(table.items.count { !it.isCompatible }).isEqualTo(2) // The two incompatible snapshots were preserved.
     // Close the "Manage Snapshots" dialog.
-    ui1.clickOn(rootPane1.defaultButton)
+    ui1.clickOn(ui1.getComponent<JButton> { it.text == "Close" })
   }
 
   @Test
@@ -433,7 +499,7 @@ class ManageSnapshotsDialogTest {
     }
     assertThat(table.items).hasSize(2) // The two incompatible snapshots were deleted automatically.
     // Close the "Manage Snapshots" dialog.
-    ui.clickOn(rootPane.defaultButton)
+    ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
   }
 
   @Test
@@ -455,12 +521,12 @@ class ManageSnapshotsDialogTest {
     }
     assertThat(table.items).hasSize(4) // No snapshots were deleted.
     // Close the "Manage Snapshots" dialog.
-    ui.clickOn(rootPane.defaultButton)
+    ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
   }
 
   private fun showManageSnapshotsDialog(): DialogWrapper {
     emulatorViewRule.executeAction("android.emulator.snapshots", emulatorView)
-    val dialog = findManageSnapshotDialog(emulatorView)!!
+    val dialog = AbstractExtendedControlsDialog.findOpenDialog(emulatorView.emulator)?.dialogWrapper!!
     Disposer.register(testRootDisposable) { dialog.close(CLOSE_EXIT_CODE) }
     return dialog
   }
@@ -551,13 +617,17 @@ class ManageSnapshotsDialogTest {
 private class LoadingPanelListener : JBLoadingPanelListener {
 
   var popupVisible: Boolean = false
+  var startCount: Int = 0
+  var finishCount: Int = 0
 
   override fun onLoadingStart() {
     popupVisible = true
+    startCount++
   }
 
   override fun onLoadingFinish() {
     popupVisible = false
+    finishCount++
   }
 }
 

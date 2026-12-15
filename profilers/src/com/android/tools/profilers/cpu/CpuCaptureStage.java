@@ -35,7 +35,6 @@ import com.android.tools.adtui.model.trackgroup.TrackGroupModel;
 import com.android.tools.adtui.model.trackgroup.TrackModel;
 import com.android.tools.adtui.model.updater.Updater;
 import com.android.tools.idea.flags.enums.PowerProfilerDisplayMode;
-import com.android.tools.idea.transport.EventStreamServer;
 import com.android.tools.profiler.perfetto.proto.TraceProcessor;
 import com.android.tools.profiler.proto.Common;
 import com.android.tools.profiler.proto.Trace;
@@ -47,7 +46,6 @@ import com.android.tools.profilers.ProfilerContext;
 import com.android.tools.profilers.ProfilerTrackRendererType;
 import com.android.tools.profilers.Stage;
 import com.android.tools.profilers.StudioProfilers;
-import com.android.tools.profilers.TraceConfigOptionsUtils;
 import com.android.tools.profilers.analytics.FeatureTracker;
 import com.android.tools.profilers.cpu.analysis.AndroidFrameTimelineAnalysisModel;
 import com.android.tools.profilers.cpu.analysis.CpuAnalysisModel;
@@ -88,7 +86,6 @@ import com.android.tools.profilers.event.UserEventDataSeries;
 import com.android.tools.profilers.event.UserEventTooltip;
 import com.android.tools.profilers.perfetto.config.PerfettoTraceConfigBuilders;
 import com.android.tools.profilers.perfetto.traceprocessor.TraceProcessorModelKt;
-import com.android.tools.profilers.sessions.SessionsManager;
 import com.android.tools.profilers.tasks.ProfilerTaskType;
 import com.android.tools.profilers.tasks.analytics.TaskFinishedState;
 import com.android.tools.profilers.tasks.analytics.TaskTracker;
@@ -103,12 +100,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Executor;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
-import kotlin.Unit;
 import kotlin.collections.CollectionsKt;
 import kotlin.jvm.functions.Function1;
 import org.jetbrains.annotations.NotNull;
@@ -187,36 +183,38 @@ public class CpuCaptureStage extends Stage<Timeline> {
   public static CpuCaptureStage create(@NotNull StudioProfilers profilers, @NotNull ProfilingConfiguration configuration, long traceId) {
     CpuCaptureMetadata metadata = new CpuCaptureMetadata(configuration);
     metadata.setCpuProfilerEntryPoint(CpuCaptureMetadata.CpuProfilerEntryPoint.UNKNOWN);
-    return create(profilers, configuration, metadata, traceId);
+    return create(profilers, profilers.getSession(), configuration, metadata, traceId);
   }
 
   /**
-   * Create a capture stage that loads a given trace id. If a trace id is not found null will be returned.
+   * Create a capture stage that loads a given trace id, recorded in {@code session}. If a trace id is not found null will be returned.
    * Takes in the entry point as a parameter to track how the user got to the CpuProfilerStage. The entry
    * point is tracked only when a recording is being captured.
    */
   @Nullable
   public static CpuCaptureStage create(@NotNull StudioProfilers profilers,
+                                       @NotNull Common.Session session,
                                        @NotNull ProfilingConfiguration configuration,
                                        @NotNull CpuCaptureMetadata captureMetadata,
                                        long traceId) {
     File captureFile;
 
     boolean openInEditor = ProfilerInEditorUtils.isEditorEnabled(profilers.getIdeServices().getFeatureConfig(), configuration.getTraceType().toTaskType());
+    Trace.TraceInfo traceInfo = CpuProfiler.getTraceInfoFromId(profilers, session, traceId);
 
-    if (openInEditor) {
-      captureFile = ProfilerCaptureFileUtils.getAndRenameCapture(profilers, profilers.getSession(), traceId);
+    if (openInEditor && !Trace.TraceInfo.getDefaultInstance().equals(traceInfo)) {
+      captureFile = ProfilerCaptureFileUtils.getAndRenameCapture(profilers, session, traceInfo);
     } else {
-      captureFile = ProfilerCaptureFileUtils.getCaptureAsFile(profilers, traceId);
+      captureFile = ProfilerCaptureFileUtils.getCaptureAsFile(profilers, session, traceId);
     }
 
     if (captureFile == null) {
       return null;
     }
 
-    String captureProcessNameHint = CpuProfiler.getTraceInfoFromId(profilers, traceId).getConfiguration().getAppName();
+    String captureProcessNameHint = traceInfo.getConfiguration().getAppName();
     return new CpuCaptureStage(profilers, configuration, captureMetadata, captureFile, traceId, captureProcessNameHint,
-                               profilers.getSession().getPid());
+                               session.getPid());
   }
 
   @NotNull
@@ -257,40 +255,6 @@ public class CpuCaptureStage extends Stage<Timeline> {
               profilers.getSessionsManager().resetSessionSelection();
               profilers.setStage(new NullMonitorStage(profilers, message));
             });
-        }
-      }
-
-      @Override
-      public void reportParsedTrace(@NotNull CpuCapture capture) {
-        if (SessionsManager.isSessionImported(profilers.getSession()) &&
-            !profilers.getIdeServices().getFeatureConfig().isTaskBasedUxEnabled()) {
-          // For an imported traces we need to insert a CPU_TRACE event into the database. This is used by the Sessions' panel to display the
-          // correct trace type associated with the imported file. In the Task Based UX, however, a CPU_TRACE event is inserted at import-time,
-          // so we do not need to insert another event here.
-          Trace.TraceInfo.Builder importedTraceInfo = Trace.TraceInfo.newBuilder()
-          // Use session ID as trace ID for imported traces.
-            .setTraceId(profilers.getSession().getSessionId())
-            .setFromTimestamp(TimeUnit.MICROSECONDS.toNanos((long)capture.getRange().getMin()))
-            .setToTimestamp(TimeUnit.MICROSECONDS.toNanos((long)capture.getRange().getMax()));
-
-          Trace.TraceConfiguration.Builder config = Trace.TraceConfiguration.newBuilder();
-          TraceConfigOptionsUtils.addDefaultTraceOptions(config, capture.getType());
-          importedTraceInfo.setConfiguration(config);
-
-          // TODO(b/141560550): add test when we can mock TransportService#registerStreamServer.
-          EventStreamServer streamServer =
-            profilers.getSessionsManager().getEventStreamServer(profilers.getSession().getStreamId());
-          if (streamServer != null) {
-            streamServer.getEventDeque().offer(
-              Common.Event.newBuilder()
-                .setGroupId(importedTraceInfo.getTraceId())
-                .setTimestamp(importedTraceInfo.getToTimestamp())
-                .setIsEnded(true)
-                .setKind(Common.Event.Kind.CPU_TRACE)
-                .setTraceData(
-                  Trace.TraceData.newBuilder().setTraceEnded(Trace.TraceData.TraceEnded.newBuilder().setTraceInfo(importedTraceInfo)))
-                .build());
-          }
         }
       }
     };
@@ -426,9 +390,7 @@ public class CpuCaptureStage extends Stage<Timeline> {
 
   @Override
   public void onEnter() {
-    if (myContext.getIdeProfilerServices().getFeatureConfig().isTaskBasedUxEnabled()) {
-      myTaskTracker = TaskTracker.createTaskTracker(getStudioProfilers(), myContext);
-    }
+    myTaskTracker = TaskTracker.createTaskTracker(getStudioProfilers(), myContext);
     myContext.getUpdater().register(myCpuCaptureHandler);
     myContext.getIdeProfilerServices().getFeatureTracker().trackEnterStage(getStageType());
 
@@ -442,9 +404,7 @@ public class CpuCaptureStage extends Stage<Timeline> {
           myCapture = capture;
           onCaptureParsed(capture);
           setState();
-          if (myContext.getIdeProfilerServices().getFeatureConfig().isTaskBasedUxEnabled()) {
-            myTaskTracker.trackTaskFinished(TaskFinishedState.COMPLETED);
-          }
+          myTaskTracker.trackTaskFinished(TaskFinishedState.COMPLETED);
         }
       }
       catch (Exception ex) {
@@ -469,18 +429,6 @@ public class CpuCaptureStage extends Stage<Timeline> {
     myAspect.changed(Aspect.ANALYSIS_MODEL_UPDATED);
   }
 
-  @NotNull
-  @Override
-  public Stage<?> getParentStage() {
-    return new CpuProfilerStage(getStudioProfilers(), CpuCaptureMetadata.CpuProfilerEntryPoint.CHILD_STAGE_BACK_BTN_OR_FAILURE);
-  }
-
-  @NotNull
-  @Override
-  public Class<? extends Stage<?>> getHomeStageClass() {
-    return CpuProfilerStage.class;
-  }
-
   private void onCaptureParsed(@NotNull CpuCapture capture) {
     myTrackGroupTimeline.getDataRange().set(capture.getRange());
     ProfilerTaskType taskType = capture.getType().toTaskType();
@@ -489,7 +437,8 @@ public class CpuCaptureStage extends Stage<Timeline> {
     if (!capture.getRange().isEmpty()) {
       initTrackGroupList(capture);
       myPinnedAnalysisModels.clear();
-      addPinnedCpuAnalysisModel(new CpuFullTraceAnalysisModel(capture, getTimeline().getViewRange(), this::runInBackground));
+      addPinnedCpuAnalysisModel(
+        new CpuFullTraceAnalysisModel(capture, getTimeline().getViewRange(), myContext.getIdeProfilerServices().getPoolExecutor()));
 
       CpuAnalysisModel<?> jankModel = AndroidFrameTimelineAnalysisModel.of(capture);
       CpuAnalysisModel<?> framesModel = FramesAnalysisModel.of(capture);
@@ -500,7 +449,6 @@ public class CpuCaptureStage extends Stage<Timeline> {
         addPinnedCpuAnalysisModel(framesModel);
       }
     }
-    myContext.reportParsedTrace(capture);
   }
   /**
    * The order of track groups dictates their default order in the UI.
@@ -807,13 +755,14 @@ public class CpuCaptureStage extends Stage<Timeline> {
       // For box selection
       .setBoxSelectionModel(boxSelectionModel)
       .build();
+    Executor poolExecutor = myContext.getIdeProfilerServices().getPoolExecutor();
     for (CpuThreadInfo threadInfo : threadInfos) {
       String title = threadInfo.getName();
       // Since thread tracks display multiple elements with different tooltip we don't set a default tooltip model here but defer to the
       // track renderer to switch between its various tooltip models.
       threads.addTrackModel(
         TrackModel.newBuilder(new CpuThreadTrackModel(capture, threadInfo, myTrackGroupTimeline, myMultiSelectionModel,
-                                                      this::runInBackground),
+                                                      poolExecutor),
                               ProfilerTrackRendererType.CPU_THREAD, title)
           .setCollapsible(true)
           .setCollapsed(collapseThreads));
@@ -956,10 +905,5 @@ public class CpuCaptureStage extends Stage<Timeline> {
                              "Battery info is available on devices running Android Q+.";
     }
     return compatibilityMessage;
-  }
-
-  private Unit runInBackground(Runnable work) {
-    myContext.getIdeProfilerServices().getPoolExecutor().execute(work);
-    return Unit.INSTANCE;
   }
 }

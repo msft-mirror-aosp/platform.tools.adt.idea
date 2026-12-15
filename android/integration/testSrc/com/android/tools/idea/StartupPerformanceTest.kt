@@ -41,17 +41,30 @@ class StartupPerformanceTest {
     system.installRepo(MavenRepo("tools/adt/idea/android/integration/editor_performance_test_deps.manifest"))
     project.setDistribution("tools/external/gradle/gradle-9.6.0-bin.zip")
 
+    // Pin the number of indexing threads (b/576214298).
+    system.installation.addVmOption("-Dcaches.indexerThreadsCount=4")
+    // Registers the listeners that waitForFinishedCodeAnalysis relies on.
+    system.installation.addVmOption("-Didea.is.integration.test=true")
+    system.installation.addVmOption("-Dide.no.platform.update=true")
+
     system.runStudio(project) { studio ->
       studio.waitForSync()
       studio.waitForIndex()
+      studio.closeAllEditorTabs()
 
-      studio.openFile(
+      studio.openFileAndWaitForCodeAnalysis(
         null,
         "app/src/androidTest/java/com/example/android/architecture/blueprints/todoapp/tasks/TasksScreenTest.kt",
-        false,
         true,
       )
+      studio.waitForFinishedCodeAnalysis(null)
     }
+
+    // Stop any Gradle daemons spawned during the cold launch and clear indexing diagnostics and
+    // studio events so that the metrics reported below come from the second launch only.
+    system.stopGradleDaemons()
+    system.installation.indexingMetrics.clear()
+    system.installation.studioEvents.clear()
 
     system.runStudio(project, watcher.dashboardName) { studio ->
       studio.waitForSync()

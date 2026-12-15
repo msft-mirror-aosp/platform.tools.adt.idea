@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
 import javax.swing.event.HyperlinkEvent;
+import org.jetbrains.android.facet.AndroidFacet;
 import org.jetbrains.android.util.AndroidBundle;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.VisibleForTesting;
@@ -73,8 +74,9 @@ public class SupportedModuleChecker {
         if (!GRADLE_SYSTEM_ID.getId().equals(externalSystemId)) {
           unsupportedModules.add(module);
         }
-        else
+        else if (AndroidFacet.getInstance(module) != null) {
           androidGradleSeen = true;
+        }
       }
     }
 

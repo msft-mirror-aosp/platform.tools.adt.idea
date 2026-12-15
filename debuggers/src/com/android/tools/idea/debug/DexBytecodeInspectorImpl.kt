@@ -16,11 +16,16 @@
 package com.android.tools.idea.debug
 
 import com.intellij.debugger.BytecodeInspector
+import com.intellij.debugger.actions.JvmSmartStepIntoErrorReporter
+import com.intellij.debugger.actions.JvmSmartStepIntoHandler.SmartStepIntoDetectionStatus
 import com.intellij.debugger.engine.DebugProcessImpl
 import com.intellij.debugger.engine.DebuggerUtils
 import com.intellij.debugger.engine.PositionManagerAsync
 import com.intellij.debugger.impl.DebuggerUtilsEx
+import com.intellij.debugger.statistics.DebuggerStatistics
+import com.intellij.debugger.statistics.Engine
 import com.intellij.openapi.application.readAction
+import com.intellij.openapi.util.registry.Registry
 import com.intellij.psi.util.parentOfType
 import com.sun.jdi.LocalVariable
 import com.sun.jdi.Location
@@ -35,6 +40,8 @@ import kexter.Instruction
 import kexter.InvokeInstruction
 import kexter.LineTableEntry
 import kexter.Opcode
+import org.jetbrains.annotations.VisibleForTesting
+import org.jetbrains.kotlin.idea.debugger.base.util.safeAllLineLocations
 import org.jetbrains.kotlin.idea.debugger.base.util.safeGetSourcePositionAsync
 import org.jetbrains.kotlin.idea.debugger.base.util.safeMethod
 import org.jetbrains.kotlin.idea.debugger.core.DexBytecodeInspector
@@ -102,18 +109,46 @@ class DexBytecodeInspectorImpl : DexBytecodeInspector, BytecodeInspector {
       (instructions.size == 2 || instructions[1].opcode.isMoveResult())
   }
 
+  @Suppress("UnstableApiUsage")
   override suspend fun filterAlreadyExecutedTargets(
     targets: List<KotlinMethodSmartStepTarget>,
-    @Suppress("UnstableApiUsage") context: SmartStepIntoContext,
+    context: SmartStepIntoContext,
   ): List<KotlinMethodSmartStepTarget> {
-    val (expression, debugProcess, _, lines, location) = context
-    val method = location.safeMethod() ?: return targets
-
-    val dex = DexFinder.findDex(debugProcess, expression, location) ?: return targets
-
-    val filterer = KotlinSmartStepTargetFilterer(targets, debugProcess)
-    filterer.visitMethodUntilLocation(debugProcess, method, lines, location, dex)
-    return filterer.getUnvisitedTargets()
+    val (expression, debugProcess, position, lines, location) = context
+    val visitation =
+      location.safeMethod()?.let { method ->
+        DexFinder.findDex(debugProcess, expression, location)?.let { dex ->
+          visitMethod(targets, debugProcess, method, lines, location, dex)
+        }
+      }
+    if (visitation == null) {
+      DebuggerStatistics.logSmartStepIntoTargetsDetection(
+        debugProcess.project,
+        Engine.KOTLIN,
+        SmartStepIntoDetectionStatus.BYTECODE_NOT_AVAILABLE,
+      )
+      return targets
+    }
+    val (eliminatedEqualsCalls, remainingEliminated) = visitation.eliminated.partition { it.methodInfo.isEqualsNullCall }
+    if (remainingEliminated.isNotEmpty()) {
+      if (Registry.`is`("debugger.kotlin.report.smart.step.into.targets.detection.failure")) {
+        val targetStrings = remainingEliminated.map { "Target(name=${it.methodInfo.name}, info=${it.methodInfo})" }
+        JvmSmartStepIntoErrorReporter.report(expression, debugProcess.session, position, "Failed to locate target calls: $targetStrings")
+      }
+      DebuggerStatistics.logSmartStepIntoTargetsDetection(
+        debugProcess.project,
+        Engine.KOTLIN,
+        SmartStepIntoDetectionStatus.TARGETS_MISMATCH,
+      )
+      // We failed to filter out all smart step targets during the traversal of the whole method, so
+      // we can't guarantee the correctness of filtering.
+      return targets
+    }
+    DebuggerStatistics.logSmartStepIntoTargetsDetection(debugProcess.project, Engine.KOTLIN, SmartStepIntoDetectionStatus.SUCCESS)
+    return when (eliminatedEqualsCalls.isNotEmpty()) {
+      true -> visitation.unvisited - eliminatedEqualsCalls.toSet()
+      false -> visitation.unvisited
+    }
   }
 
   override fun isApplicable(virtualMachine: VirtualMachine) = DebuggerUtils.isAndroidVM(virtualMachine)
@@ -137,41 +172,247 @@ class DexBytecodeInspectorImpl : DexBytecodeInspector, BytecodeInspector {
     // // Implicit return instruction at the end of bytecode should not be treated as conditional return.
     return instruction.opcode.isReturn() && instruction.index != bytecode.getLastInstructionOfLastLine()?.index
   }
+
+  // TODO(b/594208784): Add override and remove @Suppress("unused") once IDEA-396856 is merged.
+  @Suppress("unused")
+  fun removeSameLineLocations(method: Method, locations: List<Location>): List<Location> {
+    if (locations.size < 2) {
+      return locations
+    }
+    val bytecodes = method.bytecodes()
+    val bytecode = DexBytecode.fromBytes(bytecodes)
+    if (bytecode.instructions.isEmpty()) {
+      return locations
+    }
+    val sorted = locations.sortedBy { it.codeIndex() }
+    val lastInsnIndex = bytecode.instructions.last().index.toLong()
+    if (sorted.first().codeIndex() < 0 || sorted.last().codeIndex() > lastInsnIndex) {
+      return locations
+    }
+    val branchTargets = collectBranchTargets(bytecode.instructions, bytecodes)
+    val result = mutableListOf<Location>()
+    var locIdx = 0
+    var newBlock = true
+    for (instruction in bytecode.instructions) {
+      val insnIndex = instruction.index.toLong()
+      if (insnIndex in branchTargets || instruction.opcode == Opcode.MOVE_EXCEPTION) {
+        newBlock = true
+      }
+      while (locIdx < sorted.size && sorted[locIdx].codeIndex() <= insnIndex) {
+        if (newBlock) {
+          result.add(sorted[locIdx])
+          newBlock = false
+        }
+        locIdx++
+      }
+      if (locIdx >= sorted.size) break
+      if (instruction.opcode.endsBasicBlock()) {
+        newBlock = true
+      }
+    }
+    return result
+  }
+
+  companion object {
+    /**
+     * Returns the contiguous slice of [instructions] containing [targetCodeIndex] that belongs to a single execution of [lines], bounded by
+     * unconditional method exits (`return*`, `throw`), exception handler entries (`move-exception`), and non-inline instructions on other
+     * lines.
+     *
+     * This prevents duplicated copies of [lines] (such as a `finally` block emitted before `catch` by D8) from marking targets as already
+     * visited before [targetCodeIndex] is reached.
+     */
+    @VisibleForTesting
+    internal fun findTargetSegment(
+      instructions: List<Instruction>,
+      lineTable: List<LineTableEntry>,
+      inlineRanges: List<LongRange>,
+      lines: ClosedRange<Int>,
+      targetCodeIndex: UInt,
+    ): List<Instruction>? {
+      var lineTableIdx = 0
+      var currentLineNumber: Int? = null
+      var segmentStart: Int? = null
+      var targetSeen = false
+
+      for ((i, insn) in instructions.withIndex()) {
+        while (lineTableIdx < lineTable.size && lineTable[lineTableIdx].index <= insn.index) {
+          currentLineNumber = lineTable[lineTableIdx].lineNumber
+          lineTableIdx++
+        }
+
+        val inInline = segmentStart != null && inlineRanges.any { insn.index.toLong() in it }
+
+        if (!inInline && insn.opcode == Opcode.MOVE_EXCEPTION) {
+          if (targetSeen && segmentStart != null) {
+            return instructions.subList(segmentStart, i)
+          }
+          segmentStart = null
+        }
+
+        val inLines = currentLineNumber != null && (currentLineNumber - 1) in lines
+
+        if (!inLines && !inInline) {
+          if (targetSeen && segmentStart != null) {
+            return instructions.subList(segmentStart, i)
+          }
+          segmentStart = null
+          continue
+        }
+
+        if (segmentStart == null) {
+          segmentStart = i
+        }
+        if (insn.index == targetCodeIndex) {
+          targetSeen = true
+        }
+
+        if (!inInline && (insn.opcode.isReturn() || insn.opcode == Opcode.THROW)) {
+          if (targetSeen) {
+            return instructions.subList(segmentStart, i + 1)
+          }
+          segmentStart = null
+        }
+      }
+
+      return when (targetSeen && segmentStart != null) {
+        true -> instructions.subList(segmentStart, instructions.size)
+        false -> null
+      }
+    }
+  }
 }
 
-private suspend fun KotlinSmartStepTargetFilterer.visitMethodUntilLocation(
+private fun collectBranchTargets(instructions: List<Instruction>, bytecodes: ByteArray): Set<Long> {
+  val targets = HashSet<Long>()
+  for (insn in instructions) {
+    val base = insn.index.toLong()
+    val p = insn.payload
+    when (insn.opcode) {
+      Opcode.GOTO -> targets.add(base + p[0].toLong())
+      Opcode.GOTO_16 -> targets.add(base + readShortLe(p, 1).toLong())
+      Opcode.GOTO_32 -> targets.add(base + readIntLe(p, 1).toLong())
+      in Opcode.IF_EQ..Opcode.IF_LEZ -> targets.add(base + readShortLe(p, 1).toLong())
+      Opcode.PACKED_SWITCH -> addSwitchTargets(base, readIntLe(p, 1), bytecodes, isPacked = true, targets)
+      Opcode.SPARSE_SWITCH -> addSwitchTargets(base, readIntLe(p, 1), bytecodes, isPacked = false, targets)
+      else -> Unit
+    }
+  }
+  return targets
+}
+
+private fun addSwitchTargets(base: Long, tableOffset: Int, bytecodes: ByteArray, isPacked: Boolean, targets: MutableSet<Long>) {
+  val tableByteOffsetLong = (base + tableOffset) * 2
+  if (tableByteOffsetLong < 0 || tableByteOffsetLong + 4 > bytecodes.size) return
+  val tableByteOffset = tableByteOffsetLong.toInt()
+  val ident = readShortLe(bytecodes, tableByteOffset).toInt() and 0xFFFF
+  val expectedIdent =
+    when (isPacked) {
+      true -> 0x0100
+      false -> 0x0200
+    }
+  if (ident != expectedIdent) return
+  val size = readShortLe(bytecodes, tableByteOffset + 2).toInt() and 0xFFFF
+  val targetsStartLong =
+    when (isPacked) {
+      true -> tableByteOffsetLong + 8 // ident(2) + size(2) + first_key(4)
+      false -> tableByteOffsetLong + 4 + size.toLong() * 4 // ident(2) + size(2) + keys(size * 4)
+    }
+  if (targetsStartLong + size.toLong() * 4 > bytecodes.size) return
+  val targetsStart = targetsStartLong.toInt()
+  for (i in 0 until size) {
+    targets.add(base + readIntLe(bytecodes, targetsStart + i * 4).toLong())
+  }
+}
+
+private fun readShortLe(bytes: ByteArray, offset: Int): Short =
+  ((bytes[offset].toInt() and 0xFF) or (bytes[offset + 1].toInt() shl 8)).toShort()
+
+private fun readIntLe(bytes: ByteArray, offset: Int): Int =
+  (bytes[offset].toInt() and 0xFF) or
+    ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+    ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+    (bytes[offset + 3].toInt() shl 24)
+
+private fun Opcode.endsBasicBlock(): Boolean =
+  isReturn() ||
+    this == Opcode.THROW ||
+    this == Opcode.GOTO ||
+    this == Opcode.GOTO_16 ||
+    this == Opcode.GOTO_32 ||
+    this == Opcode.PACKED_SWITCH ||
+    this == Opcode.SPARSE_SWITCH ||
+    this in Opcode.IF_EQ..Opcode.IF_LEZ
+
+private data class MethodVisitation(
+  val unvisited: List<KotlinMethodSmartStepTarget>,
+  val eliminated: List<KotlinMethodSmartStepTarget>,
+)
+
+private suspend fun visitMethod(
+  targets: List<KotlinMethodSmartStepTarget>,
   debugProcess: DebugProcessImpl,
   method: Method,
   lines: ClosedRange<Int>,
   location: Location,
   dex: Dex,
-) {
+): MethodVisitation? {
   val debugInfo = method.getDebugInfo()
   if (debugInfo.lineTable.isEmpty()) {
-    return
+    return null
   }
 
   val methodBytecode = DexBytecode.fromBytes(method.bytecodes(), debugInfo)
   if (methodBytecode.instructions.isEmpty()) {
-    return
+    return null
   }
 
-  val lineTableIterator = debugInfo.lineTable.iterator()
-  var nextLine = lineTableIterator.next()
+  val inlineCalls = extractInlineCalls(location)
+  val targetCodeIndex = location.codeIndex().toUInt()
+  val segment =
+    DexBytecodeInspectorImpl.findTargetSegment(
+      methodBytecode.instructions,
+      debugInfo.lineTable,
+      inlineCalls.map { it.bciRange },
+      lines,
+      targetCodeIndex,
+    )
+  if (segment != null && segment.size < methodBytecode.instructions.size) {
+    val segmentVisitation =
+      KotlinSmartStepTargetFilterer(targets, debugProcess)
+        .visitInstructions(debugProcess, segment, debugInfo.lineTable, inlineCalls, lines, targetCodeIndex, dex)
+    if (segmentVisitation.eliminated.all { it.methodInfo.isEqualsNullCall }) {
+      return segmentVisitation
+    }
+  }
+
+  return KotlinSmartStepTargetFilterer(targets, debugProcess)
+    .visitInstructions(debugProcess, methodBytecode.instructions, debugInfo.lineTable, inlineCalls, lines, targetCodeIndex, dex)
+}
+
+private suspend fun KotlinSmartStepTargetFilterer.visitInstructions(
+  debugProcess: DebugProcessImpl,
+  instructions: List<Instruction>,
+  lineTable: List<LineTableEntry>,
+  inlineCalls: List<InlineCallInfo>,
+  lines: ClosedRange<Int>,
+  targetCodeIndex: UInt,
+  dex: Dex,
+): MethodVisitation {
+  var lineTableIdx = 0
   var currentLineNumber: Int? = null
   var lineEverMatched = false
   var inInline = false
-  val sortedInlineCalls = LinkedList(extractInlineCalls(location))
-  for (insn in methodBytecode.instructions) {
-    if (insn.index >= location.codeIndex().toUInt()) {
-      break
+  val sortedInlineCalls = LinkedList(inlineCalls)
+  var unvisited: List<KotlinMethodSmartStepTarget>? = null
+  for (insn in instructions) {
+    if (unvisited == null && insn.index >= targetCodeIndex) {
+      unvisited = getUnvisitedTargets()
     }
 
-    if (insn.index >= nextLine.index) {
-      currentLineNumber = nextLine.lineNumber
-      if (lineTableIterator.hasNext()) {
-        nextLine = lineTableIterator.next()
-      }
+    while (lineTableIdx < lineTable.size && lineTable[lineTableIdx].index <= insn.index) {
+      currentLineNumber = lineTable[lineTableIdx].lineNumber
+      lineTableIdx++
     }
 
     if (currentLineNumber != null && (currentLineNumber - 1) in lines) {
@@ -206,6 +447,8 @@ private suspend fun KotlinSmartStepTargetFilterer.visitMethodUntilLocation(
       }
     }
   }
+  val eliminated = getUnvisitedTargets()
+  return MethodVisitation(unvisited ?: eliminated, eliminated)
 }
 
 private val DexMethod.owner: String
@@ -228,7 +471,7 @@ private fun Opcode.isReturn(): Boolean {
 }
 
 private fun Method.getDebugInfo(): DexMethodDebugInfo {
-  val lineTable = allLineLocations().map { LineTableEntry(it.codeIndex().toUInt(), it.lineNumber()) }
+  val lineTable = safeAllLineLocations().map { LineTableEntry(it.codeIndex().toUInt(), it.lineNumber()) }
   return DexMethodDebugInfo(lineTable)
 }
 
@@ -252,22 +495,27 @@ private fun extractInlineCalls(location: Location): List<InlineCallInfo> {
 /*
 On Dex/ART, D8 register allocation can split a single inline function's marker
 variable (e.g. $i$f$foo) into multiple contiguous LocalVariable records.
-Merge contiguous or overlapping ranges of the same variable so that enclosing
-inline functions are properly filtered out and inline calls are not split.
+Merge contiguous ranges of the same variable so that enclosing inline functions
+are properly filtered out and inline calls are not split, without absorbing
+nested calls to the same inline function (whose ranges strictly overlap).
 */
 private fun mergeCalls(inlineVariables: List<ScopedVariable>): List<InlineCallInfo> {
   return inlineVariables
     .groupBy { it.variable.name() }
     .values
     .flatMap { varsWithSameName ->
-      val sorted = varsWithSameName.sortedBy { it.scope.start.codeIndex() }
+      val sorted =
+        varsWithSameName.sortedWith(
+          compareBy<ScopedVariable> { it.scope.start.codeIndex() }.thenByDescending { it.scope.endInclusive.codeIndex() }
+        )
       val merged = mutableListOf<InlineCallInfo>()
       sorted.forEach { (variable, scope) ->
-        val last = merged.lastOrNull()
         val start = scope.start.codeIndex()
         val end = scope.endInclusive.codeIndex()
-        if (last != null && start <= last.bciRange.last + 1) {
-          merged[merged.lastIndex] = last.copy(bciRange = last.bciRange.first..maxOf(last.bciRange.last, end))
+        val contiguousIndex = merged.indexOfFirst { start == it.bciRange.last + 1 }
+        if (contiguousIndex >= 0) {
+          val prev = merged[contiguousIndex]
+          merged[contiguousIndex] = prev.copy(bciRange = prev.bciRange.first..maxOf(prev.bciRange.last, end))
         } else {
           merged.add(
             InlineCallInfo(

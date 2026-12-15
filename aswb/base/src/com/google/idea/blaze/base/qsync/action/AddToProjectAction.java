@@ -32,6 +32,7 @@ import com.google.idea.blaze.base.qsync.CandidatePackageFinder.CandidatePackage;
 import com.google.idea.blaze.base.qsync.QuerySyncManager;
 import com.google.idea.blaze.base.qsync.QuerySyncManager.TaskOrigin;
 import com.google.idea.blaze.base.qsync.QuerySyncProject;
+import com.google.idea.blaze.base.qsync.QuerySyncUserPreferencesProvider;
 import com.google.idea.blaze.exception.BuildException;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
@@ -263,9 +264,26 @@ public class AddToProjectAction extends BlazeProjectAction {
         return;
       }
       edit.apply();
-      notify(NotificationType.INFORMATION, "Added %s to project view; starting sync", chosen.path);
-      QuerySyncManager.getInstance(project)
-          .fullSync(QuerySyncActionStatsScope.create(project, getClass(), event), TaskOrigin.USER_ACTION);
+      QuerySyncManager querySyncManager = QuerySyncManager.getInstance(project);
+      QuerySyncActionStatsScope stats =
+          QuerySyncActionStatsScope.create(project, getClass(), event);
+      // The directory's packages are queried when they're needed, so the project is only reloaded.
+      // With enable_code_analysis_on_sync, the whole project is queried and built instead.
+      if (QuerySyncUserPreferencesProvider.getInstance(project)
+          .getUserPreferences()
+          .getEnableCodeAnalysisOnSync()) {
+        notify(
+            NotificationType.INFORMATION,
+            "Added %s to project view; enabling analysis for the whole project",
+            chosen.path);
+        querySyncManager.enableAnalysisForWholeProject(stats, TaskOrigin.USER_ACTION);
+      } else {
+        notify(
+            NotificationType.INFORMATION,
+            "Added %s to project view; reloading project",
+            chosen.path);
+        querySyncManager.reloadProject(stats, TaskOrigin.USER_ACTION);
+      }
     }
   }
 

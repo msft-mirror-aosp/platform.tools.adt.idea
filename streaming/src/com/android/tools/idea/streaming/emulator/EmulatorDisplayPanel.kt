@@ -55,6 +55,12 @@ internal class EmulatorDisplayPanel(
   override val deviceType: DeviceType
     get() = displayView.emulator.emulatorConfig.deviceType
 
+  /** The "Display off" or "No display" indicator, if any. */
+  private var displayIndicator: DisplayIndicatorPopup? = null
+  private var notificationTracker: NotificationTracker? = null
+  private var videoPlaybackOverlay: VideoPlaybackOverlay? = null
+  private var videoPlaybackPanelVisible = false
+
   init {
     displayView = EmulatorView(this, emulator, project, displayId, displaySize, deviceFrameVisible)
 
@@ -63,24 +69,45 @@ internal class EmulatorDisplayPanel(
       loadingPanel.startLoading() // The stopLoading method is called by EmulatorView after the gRPC connection is established.
     }
 
-    if (deviceType == DeviceType.AI_GLASSES && StudioFlags.EMBEDDED_EMULATOR_DISPLAY_OFF_INDICATOR.get()) {
+    if (deviceType == DeviceType.AI_GLASSES) {
       if (emulator.emulatorConfig.displayWidth > 0 && emulator.emulatorConfig.displayHeight > 0) {
         val popup = DisplayIndicatorPopup("Display off").apply { isVisible = false }
+        displayIndicator = popup
         notificationLayerPane.add(popup)
         val coroutineScope = createCoroutineScope()
-        val notificationTracker = NotificationTracker.forEmulator(emulator)
-        coroutineScope.launch(Dispatchers.EDT) {
-          notificationTracker.displayPowerModes.collect { modes ->
-            popup.isVisible = modes[displayId] == DisplayPowerModeNotification.PowerMode.OFF
-          }
-        }
+        val tracker = NotificationTracker.forEmulator(emulator)
+        notificationTracker = tracker
+        coroutineScope.launch(Dispatchers.EDT) { tracker.displayPowerModes.collect { updateDisplayIndicatorVisibility() } }
       } else {
         val popup = DisplayIndicatorPopup("No display")
+        displayIndicator = popup
         notificationLayerPane.add(popup)
+      }
+
+      if (displayId == PRIMARY_DISPLAY_ID && StudioFlags.EMBEDDED_EMULATOR_VIDEO_ENVIRONMENT.get()) {
+        val overlay = VideoPlaybackOverlay(this, emulator)
+        overlay.onPlaybackPanelVisibilityChanged = { visible ->
+          videoPlaybackPanelVisible = visible
+          zoomToolbarCollapsed = visible
+          updateDisplayIndicatorVisibility()
+        }
+        videoPlaybackOverlay = overlay
+        addOverlayPane(overlay)
       }
     }
 
     emulator.addConnectionStateListener(this)
+  }
+
+  override fun onZoomToolbarActivated() {
+    videoPlaybackOverlay?.hidePlaybackPanel()
+  }
+
+  /** Shows the display indicator when the state of the display calls for it, unless the video playback panel is shown. */
+  private fun updateDisplayIndicatorVisibility() {
+    val needed =
+      notificationTracker?.let { it.displayPowerModes.value[displayView.displayId] == DisplayPowerModeNotification.PowerMode.OFF } ?: true
+    displayIndicator?.isVisible = needed && !videoPlaybackPanelVisible
   }
 
   @AnyThread

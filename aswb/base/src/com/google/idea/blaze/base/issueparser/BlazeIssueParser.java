@@ -137,8 +137,10 @@ public class BlazeIssueParser {
     protected abstract IssueOutput createIssue(Matcher matcher);
   }
 
+  /** Returns the file at the given path, or null if it is a network (UNC) path. */
+  @Nullable
   public static File fileFromAbsolutePath(String absolutePath) {
-    return new File(absolutePath);
+    return FileResolver.hasUncPrefix(absolutePath) ? null : new File(absolutePath);
   }
 
   @Nullable
@@ -284,7 +286,7 @@ public class BlazeIssueParser {
         message.append(System.lineSeparator()).append(currentLine);
         return ParseResult.output(
             IssueOutput.error(message.toString())
-                .inFile(new File(matcher.group(2)))
+                .inFile(fileFromAbsolutePath(matcher.group(2)))
                 .onLine(Integer.parseInt(matcher.group(3)))
                 .inColumn(parseOptionalInt(matcher.group(4)))
                 .build());
@@ -342,7 +344,7 @@ public class BlazeIssueParser {
     @Override
     protected IssueOutput createIssue(Matcher matcher) {
       return IssueOutput.error(matcher.group(2))
-          .inFile(new File(matcher.group(1)))
+          .inFile(fileFromAbsolutePath(matcher.group(1)))
           .consoleHyperlinkRange(fileHighlightRange(matcher, 1))
           .build();
     }

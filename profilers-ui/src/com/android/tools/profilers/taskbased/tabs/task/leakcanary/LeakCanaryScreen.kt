@@ -55,11 +55,14 @@ import androidx.compose.ui.unit.dp
 import com.android.tools.profilers.IdeProfilerComponents
 import com.android.tools.profilers.cpu.CpuProfilerStage
 import com.android.tools.profilers.cpu.config.CpuProfilerConfigModel
+import com.android.tools.profilers.cpu.config.ProfilingConfiguration
+import com.android.tools.profilers.cpu.config.UnspecifiedConfiguration
 import com.android.tools.profilers.leakcanary.LeakCanaryModel
 import com.android.tools.profilers.taskbased.common.dividers.ToolWindowHorizontalDivider
 import com.android.tools.profilers.taskbased.common.dividers.ToolWindowVerticalDivider
 import com.android.tools.profilers.taskbased.tabs.task.leakcanary.actionbars.LeakCanaryActionBar
 import com.android.tools.profilers.taskbased.tabs.task.leakcanary.banner.LeakCanaryBanner
+import com.android.tools.profilers.taskbased.tabs.task.leakcanary.banner.OutdatedLibraryBanner
 import com.android.tools.profilers.taskbased.tabs.task.leakcanary.insight.LeakInsightPanel
 import com.android.tools.profilers.taskbased.tabs.task.leakcanary.leakdetails.LeakDetailsPanel
 import com.android.tools.profilers.taskbased.tabs.task.leakcanary.leaklist.LeakListView
@@ -78,6 +81,8 @@ fun LeakCanaryScreen(leakCanaryModel: LeakCanaryModel, ideProfilerComponents: Id
   val selectedLeakOccurrenceIndex by leakCanaryModel.selectedLeakOccurrenceIndex.collectAsState()
   val isOccurrencesEnabled = leakCanaryModel.isOccurrencesEnabled
   val isBannerVisible by leakCanaryModel.isBannerVisible.collectAsState()
+  val outdatedLibraryVersion by leakCanaryModel.outdatedLibraryVersion.collectAsState()
+  val canOpenBuildFile by leakCanaryModel.canOpenBuildFile.collectAsState()
   val traceNodes = selectedLeak?.displayedLeakTrace?.getOrNull(selectedLeakOccurrenceIndex)?.nodes ?: emptyList()
   var openStates by remember(selectedLeak, selectedLeakOccurrenceIndex) { mutableStateOf(List(traceNodes.size) { false }) }
 
@@ -126,6 +131,14 @@ fun LeakCanaryScreen(leakCanaryModel: LeakCanaryModel, ideProfilerComponents: Id
         }
       }
   ) {
+    outdatedLibraryVersion?.let { version ->
+      OutdatedLibraryBanner(
+        foundVersion = version,
+        showOpenBuildFile = canOpenBuildFile,
+        onOpenBuildFileClick = leakCanaryModel::openBuildFile,
+        onBannerClose = leakCanaryModel::dismissOutdatedLibraryBanner,
+      )
+    }
     if (isBannerVisible) {
       LeakCanaryBanner(
         onBannerClose = leakCanaryModel::dismissBanner,
@@ -135,11 +148,9 @@ fun LeakCanaryScreen(leakCanaryModel: LeakCanaryModel, ideProfilerComponents: Id
           val configModel = CpuProfilerConfigModel(leakCanaryModel.studioProfilers, dummyStage)
           val leakConfig =
             leakCanaryModel.studioProfilers.ideServices.getTaskCpuProfilerConfigs(0).find {
-              it.traceType == com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType.LEAKCANARY
+              it.traceType == ProfilingConfiguration.TraceType.LEAKCANARY
             }
-          if (leakConfig != null) {
-            configModel.profilingConfiguration = leakConfig
-          }
+          configModel.profilingConfiguration = leakConfig ?: UnspecifiedConfiguration("")
           ideProfilerComponents.openCpuProfilingConfigurationsDialog(configModel, 0, {}, leakCanaryModel.studioProfilers.ideServices)
           leakCanaryModel.updateModeFromSettings()
         },

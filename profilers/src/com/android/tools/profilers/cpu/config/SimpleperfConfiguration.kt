@@ -35,11 +35,19 @@ class SimpleperfConfiguration(name: String) : ProfilingConfiguration(name) {
     configBuilder.addAllSymbolDirs(symbolDirs)
   }
 
+  private fun setProguardMappingFiles(configBuilder: SimpleperfOptions.Builder, proguardMappingFiles: Iterable<String>) {
+    configBuilder.clearProguardMappingFiles()
+    configBuilder.addAllProguardMappingFiles(proguardMappingFiles)
+  }
+
   override fun addOptions(configBuilder: Trace.TraceConfiguration.Builder, additionalOptions: Map<AdditionalOptions, Any>) {
     val simpleperfOptionsBuilder = options.toBuilder()
 
     val symbolDirs = additionalOptions.getOrDefault(AdditionalOptions.SYMBOL_DIRS, null) as Iterable<String>?
     symbolDirs?.let { setSymbolDirs(simpleperfOptionsBuilder, it) }
+
+    val proguardMappingFiles = additionalOptions.getOrDefault(AdditionalOptions.PROGUARD_MAPPING_FILES, null) as Iterable<String>?
+    proguardMappingFiles?.let { setProguardMappingFiles(simpleperfOptionsBuilder, it) }
 
     configBuilder.simpleperfOptions = simpleperfOptionsBuilder.build()
   }

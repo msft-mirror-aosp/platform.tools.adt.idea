@@ -22,14 +22,13 @@ import com.android.tools.idea.insights.AppInsightsModel
 import com.android.tools.idea.insights.InsightsProvider
 import com.android.tools.idea.insights.OfflineStatusManagerImpl
 import com.android.tools.idea.insights.Selection
-import com.android.tools.idea.insights.experiments.InsightFeedback
 import com.android.tools.idea.insights.model.connection.Connection
 import com.android.tools.idea.insights.ui.AppInsightsTabPanel
 import com.android.tools.idea.play.findings.PlayFindingsInsightsProvider
+import com.android.tools.idea.testing.AndroidProjectRule
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.DisposableRule
-import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.replaceService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,7 +43,7 @@ import org.mockito.kotlin.whenever
 
 class FindingsTabProviderTest {
 
-  private val projectRule = ProjectRule()
+  private val projectRule = AndroidProjectRule.inMemory()
   private val disposableRule = DisposableRule()
 
   @get:Rule val ruleChain: RuleChain = RuleChain.outerRule(projectRule).around(disposableRule)
@@ -95,15 +94,10 @@ private class FakeFindingsProjectLevelController(project: Project) : FindingsPro
 
   override val provider: InsightsProvider = PlayFindingsInsightsProvider
   override val connections: StateFlow<Selection<Connection>> = MutableStateFlow(Selection.emptySelection())
-  override val aiInsightToolkit: FindingsInsightToolkit = FindingsInsightToolkit(project)
 
   override fun refresh() = Unit
 
   override fun selectFinding(finding: AppFinding?) {
     mutableState.value = mutableState.value.copy(selectedFinding = finding)
   }
-
-  override fun refreshInsight(forceGenerateNewInsight: Boolean) = Unit
-
-  override fun submitInsightFeedback(feedback: InsightFeedback) = Unit
 }

@@ -20,13 +20,14 @@ import com.android.emulator.control.PhysicalModelValue
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.tools.idea.protobuf.Empty
 import com.android.tools.idea.streaming.emulator.EmptyStreamObserver
+import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.Feature
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import java.awt.EventQueue
 
 /** Rotates the emulator left or right. */
 sealed class EmulatorRotateAction(private val rotationQuadrants: Int) :
-  AbstractEmulatorAction(configFilter = { it.hasOrientationSensors && it.deviceType == DeviceType.HANDHELD }) {
+  AbstractEmulatorAction(configFilter = { Feature.ORIENTATION_SENSORS in it.features && it.deviceType == DeviceType.HANDHELD }) {
 
   override fun actionPerformed(event: AnActionEvent) {
     val emulatorController = getEmulatorController(event) ?: return

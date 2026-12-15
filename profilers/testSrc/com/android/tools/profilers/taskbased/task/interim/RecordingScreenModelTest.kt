@@ -49,15 +49,14 @@ class RecordingScreenModelTest {
   @Before
   fun setup() {
     ideProfilerServices = FakeIdeProfilerServices()
-    ideProfilerServices.enableTaskBasedUx(true)
     myProfilers = StudioProfilers(ProfilerClient(myGrpcChannel.channel), ideProfilerServices, myTimer)
     myManager = myProfilers.sessionsManager
     val taskHandlers = ProfilerTaskHandlerFactory.createTaskHandlers(myManager)
     taskHandlers.forEach { myProfilers.addTaskHandler(it.key, it.value) }
     cpuProfilerStage = CpuProfilerStage(myProfilers)
-    cpuRecordingScreenModel = cpuProfilerStage.recordingScreenModel!!
+    cpuRecordingScreenModel = cpuProfilerStage.recordingScreenModel
     memoryProfilerStage = MainMemoryProfilerStage(myProfilers)
-    memoryRecordingScreenModel = memoryProfilerStage.recordingScreenModel!!
+    memoryRecordingScreenModel = memoryProfilerStage.recordingScreenModel
   }
 
   @Test
@@ -113,14 +112,10 @@ class RecordingScreenModelTest {
   }
 
   companion object {
-    /**
-     * Creates a "valid" (see: RecordingOptionsModel#isValid) RecordingOption, selects it, and then sets isRecording is true, fulfilling all
-     * conditions for RecordingOptionsModel#canStop to return true.
-     */
     fun startFakeRecording(recordingModel: RecordingOptionsModel) {
       val recordingOption = RecordingOption("", "", {}, {})
-      recordingModel.customConfigurationModel.addElement(recordingOption)
-      recordingModel.selectedOption = recordingOption
+      recordingModel.addBuiltInOptions(recordingOption)
+      recordingModel.selectBuiltInOption(recordingOption)
       recordingModel.setRecording()
     }
   }

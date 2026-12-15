@@ -110,10 +110,6 @@ data class PhasedSyncSnapshotConsistencyTestDef(
   }
 
   companion object {
-    // projects excluded from Gradle Project Path tests
-    val tests =
-      phasedSyncTestProjects
-        .filterNot { KmpConsistencyIssues.filteredProjects.contains(it) }
-        .map { PhasedSyncSnapshotConsistencyTestDef(it) }
+    val tests = phasedSyncTestProjects.map { PhasedSyncSnapshotConsistencyTestDef(it) }
   }
 }

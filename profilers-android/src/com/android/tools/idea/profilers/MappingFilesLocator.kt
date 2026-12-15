@@ -15,23 +15,45 @@
  */
 package com.android.tools.idea.profilers
 
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.project.Project
+import java.io.IOException
 import java.lang.ref.WeakReference
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.attribute.BasicFileAttributes
 
 fun interface R8MappingSource {
   fun getMappings(): List<ProfilerR8MappingToken.R8Mapping>
 }
 
+/**
+ * An [R8MappingSource] backed by a [Project]'s [ProfilerR8MappingToken]s.
+ *
+ * Queries mappings under a read action with a disposal guard. Background callers use a non-blocking read action that yields to write
+ * actions; callers already holding read access run inline, and lock-free EDT callers fall back to a blocking read action.
+ */
 class ProjectR8MappingSource(project: Project) : R8MappingSource {
   private val projectRef = WeakReference(project)
 
   override fun getMappings(): List<ProfilerR8MappingToken.R8Mapping> {
     val project = projectRef.get()?.takeIf { !it.isDisposed } ?: return emptyList()
-    return runReadActionBlocking {
-      ProfilerR8MappingToken.getR8Mappings(project)
+    val compute: () -> List<ProfilerR8MappingToken.R8Mapping> = {
+      if (project.isDisposed) {
+        emptyList()
+      } else {
+        ProfilerR8MappingToken.getR8Mappings(project)
+      }
+    }
+    val app = ApplicationManager.getApplication()
+    return when {
+      app.isReadAccessAllowed -> compute()
+      app.isDispatchThread -> runReadActionBlocking(compute)
+      else -> ReadAction.nonBlocking<List<ProfilerR8MappingToken.R8Mapping>>(compute).executeSynchronously()
     }
   }
 }
@@ -52,7 +74,7 @@ class MappingFilesLocator(private val source: R8MappingSource) {
 
     val result = mutableMapOf<String, String>()
     for ((pkg, mappings) in byPackage) {
-      val chosen = mappings.maxByOrNull { getFileModifiedTime(it.text) }
+      val chosen = mappings.maxByOrNull { getLastModifiedMillis(it.text) ?: 0L }
       if (chosen != null) {
         result[pkg] = chosen.text.toAbsolutePath().toString()
       }
@@ -60,11 +82,26 @@ class MappingFilesLocator(private val source: R8MappingSource) {
     return result
   }
 
-  private fun getFileModifiedTime(path: Path): Long {
-    return try {
-      Files.getLastModifiedTime(path).toMillis()
-    } catch (e: Exception) {
-      0L
+  companion object {
+    /** Returns the last-modified timestamp (epoch millis) if [path] points to an existing regular file, or null otherwise. */
+    @JvmStatic
+    fun getLastModifiedMillis(path: Path): Long? =
+      try {
+        val attrs = Files.readAttributes(path, BasicFileAttributes::class.java)
+        if (attrs.isRegularFile) attrs.lastModifiedTime().toMillis() else null
+      } catch (_: IOException) {
+        null
+      }
+
+    /** Returns the last-modified timestamp (epoch millis) if [path] points to an existing regular file, or null otherwise. */
+    @JvmStatic
+    fun getLastModifiedMillis(path: String): Long? {
+      if (path.isEmpty()) return null
+      return try {
+        getLastModifiedMillis(Paths.get(path))
+      } catch (_: InvalidPathException) {
+        null
+      }
     }
   }
 }

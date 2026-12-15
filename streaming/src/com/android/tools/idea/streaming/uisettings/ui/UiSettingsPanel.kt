@@ -30,11 +30,20 @@ import com.intellij.ui.dsl.builder.Row
 import com.intellij.ui.dsl.builder.actionListener
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.scale.JBUIScale
+import com.intellij.util.ui.StartupUiUtil
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.components.BorderLayoutPanel
+import java.awt.Point
+import java.awt.event.FocusAdapter
+import java.awt.event.FocusEvent
+import java.awt.event.InputEvent
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import javax.swing.AbstractButton
 import javax.swing.JSlider
 import javax.swing.ListCellRenderer
+import javax.swing.event.AncestorEvent
+import javax.swing.event.AncestorListener
 import javax.swing.plaf.UIResource
 
 private const val LANGUAGE_WIDTH = 200
@@ -62,7 +71,11 @@ private val SPACING =
  * @param model the UI settings model
  * @param deviceType some controls are only available for certain device types
  */
-internal class UiSettingsPanel(private val model: UiSettingsModel, deviceType: DeviceType) : BorderLayoutPanel() {
+internal class UiSettingsPanel(
+  private val model: UiSettingsModel,
+  deviceType: DeviceType,
+  private val isWaylandToolkit: Boolean = StartupUiUtil.isWaylandToolkit(),
+) : BorderLayoutPanel() {
   init {
     add(
       panel {
@@ -122,7 +135,7 @@ internal class UiSettingsPanel(private val model: UiSettingsModel, deviceType: D
 
           if (deviceType == DeviceType.HANDHELD || deviceType == DeviceType.DESKTOP || deviceType == DeviceType.XR_HEADSET) {
             row(JBLabel(DENSITY_TITLE)) {
-                slider(0, model.screenDensityIndex.value, 1, 1)
+                slider(0, model.screenDensityMaxIndex.value, 1, 1)
                   .accessibleName(DENSITY_TITLE)
                   .noLabels()
                   .align(Align.FILL)
@@ -174,7 +187,105 @@ internal class UiSettingsPanel(private val model: UiSettingsModel, deviceType: D
     property.addControllerListener { component.value = it }
     component.value = property.value
     component.addChangeListener { if (!component.valueIsAdjusting) property.setFromUi(component.value) }
+    if (isWaylandToolkit) {
+      component.installDroppedReleaseWorkaround(property)
+    }
     return this
+  }
+
+  /**
+   * Workaround for b/594214736 / https://youtrack.jetbrains.com/issue/JBR-10944: on Linux Wayland (`WLToolkit`) inside a `JBPopup`,
+   * `mouseReleased` can be dropped while dragging a [JSlider] outside the popup, leaving `valueIsAdjusting == true` and `BasicSliderUI`
+   * stuck in a drag or track scroll. Remove once JBR-10944 is fixed.
+   */
+  private fun JSlider.installDroppedReleaseWorkaround(property: TwoWayProperty<Int>) {
+    var lastDragPoint: Point? = null
+    var dragOutside = false
+    // Commit immediately while a drag has left the slider bounds on Wayland, since a subsequent mouseReleased outside the popup may be
+    // dropped (controllers do not echo slider values back mid-drag). Committing in the change listener avoids depending on mouse-listener
+    // order across LAF updates.
+    addChangeListener {
+      if (!valueIsAdjusting) {
+        dragOutside = false
+      } else if (dragOutside) {
+        property.setFromUi(value)
+      }
+    }
+    // A synthetic release makes BasicSliderUI stop dragging and scrolling, and reset valueIsAdjusting, which commits the value through the
+    // change listener above. BasicSliderUI.TrackListener.mouseReleased ignores coordinates, but we pass the last drag point (or slider
+    // center) rather than (0, 0) in case another listener inspects it.
+    val flushIfAdjusting = {
+      if (valueIsAdjusting) {
+        val point = lastDragPoint ?: Point(width / 2, height / 2)
+        lastDragPoint = null
+        dragOutside = false
+        dispatchEvent(
+          MouseEvent(this, MouseEvent.MOUSE_RELEASED, System.currentTimeMillis(), 0, point.x, point.y, 1, false, MouseEvent.BUTTON1)
+        )
+        // BasicSliderUI ignores the release if the slider is disabled:
+        valueIsAdjusting = false
+      }
+    }
+    val mouseAdapter =
+      object : MouseAdapter() {
+        override fun mousePressed(e: MouseEvent) {
+          lastDragPoint = null
+          dragOutside = false
+        }
+
+        override fun mouseReleased(e: MouseEvent) {
+          lastDragPoint = null
+          dragOutside = false
+        }
+
+        override fun mouseMoved(e: MouseEvent) = flushIfButtonReleased(e)
+
+        override fun mouseEntered(e: MouseEvent) = flushIfButtonReleased(e)
+
+        override fun mouseDragged(e: MouseEvent) {
+          lastDragPoint = e.point
+          dragOutside = !contains(e.point)
+          if (valueIsAdjusting && dragOutside) {
+            property.setFromUi(value)
+          }
+        }
+
+        override fun mouseExited(e: MouseEvent) {
+          if ((e.modifiersEx and InputEvent.BUTTON1_DOWN_MASK) == 0) {
+            flushIfAdjusting()
+          } else if (valueIsAdjusting) {
+            dragOutside = true
+            property.setFromUi(value)
+          }
+        }
+
+        private fun flushIfButtonReleased(e: MouseEvent) {
+          if ((e.modifiersEx and InputEvent.BUTTON1_DOWN_MASK) == 0) {
+            flushIfAdjusting()
+          }
+        }
+      }
+    addMouseListener(mouseAdapter)
+    addMouseMotionListener(mouseAdapter)
+    addFocusListener(
+      object : FocusAdapter() {
+        override fun focusLost(e: FocusEvent) {
+          // A temporary focus loss may happen during a drag with the mouse button still down.
+          if (!e.isTemporary) {
+            flushIfAdjusting()
+          }
+        }
+      }
+    )
+    addAncestorListener(
+      object : AncestorListener {
+        override fun ancestorAdded(event: AncestorEvent) {}
+
+        override fun ancestorRemoved(event: AncestorEvent) = flushIfAdjusting()
+
+        override fun ancestorMoved(event: AncestorEvent) {}
+      }
+    )
   }
 
   private fun Cell<JSlider>.bindSliderMaximum(property: ReadOnlyProperty<Int>): Cell<JSlider> {

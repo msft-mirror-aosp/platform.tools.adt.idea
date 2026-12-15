@@ -15,7 +15,7 @@
  */
 package com.android.tools.idea.findings.model
 
-import com.google.play.androidpublisher.v3.Finding as ProtoFinding
+import com.google.play.developer.findings.v2main.Finding as ProtoFinding
 import com.intellij.openapi.diagnostic.Logger
 
 private val LOG = Logger.getInstance(FindingCategory::class.java)
@@ -37,6 +37,9 @@ internal fun ProtoFinding.Type.toFindingCategory(): FindingCategory {
     ProtoFinding.Type.SDK_HAS_CRASH_ANNOTATION,
     ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY,
     ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB,
+    ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED,
+    ProtoFinding.Type.APP_OPTIMIZATION_WEAK,
+    ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR,
     ProtoFinding.Type.LARGE_SCREENS_CRASH -> FindingCategory.TECHNICAL_QUALITY
 
     ProtoFinding.Type.EDGE_TO_EDGE_COMPAT,

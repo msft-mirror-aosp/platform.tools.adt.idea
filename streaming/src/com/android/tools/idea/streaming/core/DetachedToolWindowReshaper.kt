@@ -20,7 +20,6 @@ import com.intellij.ide.DataManager
 import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.wm.ToolWindowType
 import com.intellij.openapi.wm.ex.ToolWindowEx
-import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
 import java.awt.Rectangle
@@ -78,36 +77,15 @@ internal class DetachedToolWindowReshaper(displayView: ZoomablePanel) : ToolWind
         computeLogicalSizeForScale(newActualSize.height, targetScale),
       )
 
-    val devicePanel = displayView.findAncestor<AbstractDevicePanel<*>>()
-    val toolbarPanel = (devicePanel?.layout as? BorderLayout)?.getLayoutComponent(BorderLayout.NORTH)
-    val originalToolbarBounds = toolbarPanel?.bounds?.let { Rectangle(it) }
-    val originalToolbarHeight = toolbarPanel?.height ?: 0
-    val toolbarHeightDelta =
-      updateToolbarHeightForWidth(
-        viewport,
-        desiredSize.width,
-        originalToolbarHeight,
-        originalToolbarBounds,
-        canResizeToolWindowWidth = true,
-        canResizeToolWindowHeight = true,
-      )
-
-    if (desiredSize.width == availableWidth && desiredSize.height == availableHeight) {
-      if (toolbarPanel != null && originalToolbarBounds != null) {
-        toolbarPanel.bounds = Rectangle(originalToolbarBounds)
-        layoutToolbarPanel(toolbarPanel)
-      }
-    } else {
+    if (desiredSize.width != availableWidth || desiredSize.height != availableHeight) {
       val rootContainer = findRootContainer()
       applyDesiredViewportSize(
         toolWindow = toolWindow,
         viewport = viewport,
         rootContainer = rootContainer,
         desiredSize = desiredSize,
-        toolbarHeightDelta = toolbarHeightDelta,
         isDetached = true,
-        canResizeToolWindowWidth = true,
-        canResizeToolWindowHeight = true,
+        capabilities = ResizeCapabilities.UNRESTRICTED,
       )
     }
 

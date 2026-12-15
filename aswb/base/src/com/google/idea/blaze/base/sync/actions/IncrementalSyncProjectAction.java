@@ -15,17 +15,26 @@
  */
 package com.google.idea.blaze.base.sync.actions;
 
+import com.google.common.collect.ImmutableList;
 import com.google.idea.blaze.base.logging.utils.querysync.QuerySyncActionStatsScope;
 import com.google.idea.blaze.base.qsync.QuerySyncManager;
 import com.google.idea.blaze.base.qsync.QuerySyncManager.TaskOrigin;
+import com.google.idea.blaze.base.qsync.action.ActionUtil;
 import com.google.idea.blaze.base.sync.status.BlazeSyncStatus;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.VirtualFile;
+import java.nio.file.Path;
+import java.util.List;
 import javax.annotation.Nullable;
 
-/** Syncs the project with BUILD files. */
+/**
+ * Refreshes the packages of the focused or selected files, every package under a selected
+ * directory, and the packages already in the build graph. With enable_code_analysis_on_sync, it
+ * refreshes every package of the project instead, since the whole project is built next.
+ */
 public class IncrementalSyncProjectAction extends BlazeProjectSyncAction {
 
   public static final String ID = "Blaze.IncrementalSyncProject";
@@ -37,8 +46,14 @@ public class IncrementalSyncProjectAction extends BlazeProjectSyncAction {
 
   public static void doIncrementalSync(Class<?> klass, Project project, @Nullable AnActionEvent e) {
     QuerySyncManager qsm = QuerySyncManager.getInstance(project);
-    QuerySyncActionStatsScope scope = QuerySyncActionStatsScope.create(project, klass, e);
-    qsm.deltaSync(scope, TaskOrigin.USER_ACTION);
+    // Sync the files that the user is looking at: the file in the focused editor, or the files
+    // selected in the project view.
+    List<VirtualFile> files = e == null ? null : ActionUtil.getVirtualFiles(e);
+    List<Path> paths = e == null ? null : ActionUtil.getWorkspaceRelativePaths(e);
+    QuerySyncActionStatsScope scope =
+        QuerySyncActionStatsScope.createForFiles(
+            project, klass, e, files == null ? ImmutableList.of() : ImmutableList.copyOf(files));
+    qsm.deltaSync(scope, TaskOrigin.USER_ACTION, paths == null ? ImmutableList.of() : paths);
   }
 
   @Override

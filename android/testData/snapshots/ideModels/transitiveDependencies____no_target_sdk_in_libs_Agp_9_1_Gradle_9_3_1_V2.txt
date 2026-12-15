@@ -941,7 +941,7 @@ MODULE                        : project.app
     ProjectType                   : PROJECT_TYPE_APP
     CompileTarget                 : android-36.1
     BuildFolder                   : <ROOT>/app/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : true
     GroupId                       : project
     Namespace                     : com.example.alruiz.transitive_dependencies
@@ -1024,7 +1024,7 @@ MODULE                        : project.app
             KeepRulesDirectories          : <ROOT>/app/src/main/keepRules [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -1046,7 +1046,7 @@ MODULE                        : project.app
                     KeepRulesDirectories          : <ROOT>/app/src/androidTest/keepRules [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -1067,7 +1067,7 @@ MODULE                        : project.app
                     KeepRulesDirectories          : <ROOT>/app/src/test/keepRules [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -1096,7 +1096,7 @@ MODULE                        : project.app
             KeepRulesDirectories          : <ROOT>/app/src/debug/keepRules [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -1118,7 +1118,7 @@ MODULE                        : project.app
                     KeepRulesDirectories          : <ROOT>/app/src/androidTestDebug/keepRules [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -1140,7 +1140,7 @@ MODULE                        : project.app
                     KeepRulesDirectories          : <ROOT>/app/src/testDebug/keepRules [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -1170,7 +1170,7 @@ MODULE                        : project.app
             KeepRulesDirectories          : <ROOT>/app/src/release/keepRules [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -2188,7 +2188,7 @@ MODULE                        : project.library1
     ProjectType                   : PROJECT_TYPE_LIBRARY
     CompileTarget                 : android-36.1
     BuildFolder                   : <ROOT>/library1/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : false
     GroupId                       : project
     Namespace                     : com.example.library1
@@ -2262,7 +2262,7 @@ MODULE                        : project.library1
             KeepRulesDirectories          : <ROOT>/library1/src/main/keepRules [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -2284,7 +2284,7 @@ MODULE                        : project.library1
                     KeepRulesDirectories          : <ROOT>/library1/src/androidTest/keepRules [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -2305,7 +2305,7 @@ MODULE                        : project.library1
                     KeepRulesDirectories          : <ROOT>/library1/src/test/keepRules [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -2334,7 +2334,7 @@ MODULE                        : project.library1
             KeepRulesDirectories          : <ROOT>/library1/src/debug/keepRules [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -2356,7 +2356,7 @@ MODULE                        : project.library1
                     KeepRulesDirectories          : <ROOT>/library1/src/androidTestDebug/keepRules [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -2378,7 +2378,7 @@ MODULE                        : project.library1
                     KeepRulesDirectories          : <ROOT>/library1/src/testDebug/keepRules [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -2408,7 +2408,7 @@ MODULE                        : project.library1
             KeepRulesDirectories          : <ROOT>/library1/src/release/keepRules [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -3401,7 +3401,7 @@ MODULE                        : project.library2
     ProjectType                   : PROJECT_TYPE_LIBRARY
     CompileTarget                 : android-36.1
     BuildFolder                   : <ROOT>/library2/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : false
     GroupId                       : project
     Namespace                     : com.example.library2
@@ -3475,7 +3475,7 @@ MODULE                        : project.library2
             KeepRulesDirectories          : <ROOT>/library2/src/main/keepRules [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -3497,7 +3497,7 @@ MODULE                        : project.library2
                     KeepRulesDirectories          : <ROOT>/library2/src/androidTest/keepRules [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -3518,7 +3518,7 @@ MODULE                        : project.library2
                     KeepRulesDirectories          : <ROOT>/library2/src/test/keepRules [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -3547,7 +3547,7 @@ MODULE                        : project.library2
             KeepRulesDirectories          : <ROOT>/library2/src/debug/keepRules [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -3569,7 +3569,7 @@ MODULE                        : project.library2
                     KeepRulesDirectories          : <ROOT>/library2/src/androidTestDebug/keepRules [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -3591,7 +3591,7 @@ MODULE                        : project.library2
                     KeepRulesDirectories          : <ROOT>/library2/src/testDebug/keepRules [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -3621,7 +3621,7 @@ MODULE                        : project.library2
             KeepRulesDirectories          : <ROOT>/library2/src/release/keepRules [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor

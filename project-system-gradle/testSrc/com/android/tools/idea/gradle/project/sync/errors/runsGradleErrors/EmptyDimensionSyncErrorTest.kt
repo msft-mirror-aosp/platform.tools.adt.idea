@@ -19,7 +19,8 @@ import com.android.SdkConstants
 import com.android.testutils.VirtualTimeScheduler
 import com.android.tools.analytics.TestUsageTracker
 import com.android.tools.analytics.UsageTracker
-import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.idea.gradle.model.IdeSyncIssue
+import com.android.tools.idea.gradle.project.build.events.AndroidSyncIssueFileEvent
 import com.android.tools.idea.gradle.project.sync.GradleSyncInvoker
 import com.android.tools.idea.gradle.project.sync.snapshots.AndroidCoreTestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProjectDefinition.Companion.prepareTestProject
@@ -31,9 +32,11 @@ import com.android.tools.idea.testing.IntegrationTestEnvironmentRule
 import com.google.common.truth.Truth
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent
 import com.intellij.build.events.BuildEvent
+import com.intellij.build.events.BuildIssueEvent
 import com.intellij.build.events.impl.FinishBuildEventImpl
 import com.intellij.openapi.application.runWriteActionAndWait
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.util.containers.ContainerUtil
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.After
@@ -54,36 +57,12 @@ class EmptyDimensionSyncErrorTest {
 
   @After
   fun cleanUp() {
-    StudioFlags.PHASED_SYNC_DISABLE_LEGACY_MODEL_PROVIDERS_FOR_SUPPORTED_PROJECTS.clearOverride()
     usageTracker.close()
     UsageTracker.cleanAfterTesting()
   }
 
   @Test
   fun testSyncErrorOnEmptyFavorDimension_firstSync() {
-    StudioFlags.PHASED_SYNC_DISABLE_LEGACY_MODEL_PROVIDERS_FOR_SUPPORTED_PROJECTS.override(false)
-    checkEmptyFlavorDimensionFirstSync()
-  }
-
-  @Test
-  fun testSyncErrorOnEmptyFavorDimension_firstSync_legacyModelProvidersDisabled() {
-    StudioFlags.PHASED_SYNC_DISABLE_LEGACY_MODEL_PROVIDERS_FOR_SUPPORTED_PROJECTS.override(true)
-    checkEmptyFlavorDimensionFirstSync()
-  }
-
-  @Test
-  fun testSyncErrorOnEmptyFavorDimension_subsequentSync() {
-    StudioFlags.PHASED_SYNC_DISABLE_LEGACY_MODEL_PROVIDERS_FOR_SUPPORTED_PROJECTS.override(false)
-    checkEmptyFlavorDimensionSubsequentSync()
-  }
-
-  @Test
-  fun testSyncErrorOnEmptyFavorDimension_subsequentSync_legacyModelProvidersDisabled() {
-    StudioFlags.PHASED_SYNC_DISABLE_LEGACY_MODEL_PROVIDERS_FOR_SUPPORTED_PROJECTS.override(true)
-    checkEmptyFlavorDimensionSubsequentSync()
-  }
-
-  private fun checkEmptyFlavorDimensionFirstSync() {
     val preparedProject = projectRule.prepareTestProject(AndroidCoreTestProject.SIMPLE_APPLICATION)
 
     val buildFile = preparedProject.root.resolve("app").resolve(SdkConstants.FN_BUILD_GRADLE)
@@ -102,13 +81,17 @@ class EmptyDimensionSyncErrorTest {
         .trimIndent()
     )
 
+    val isResilientSync = isResilientSyncEnabled
     var capturedException: Exception? = null
-    val buildEvents = mutableListOf<BuildEvent>()
+    val buildEvents = ContainerUtil.createConcurrentList<BuildEvent>()
     val allBuildEventsProcessedLatch = CountDownLatch(1)
 
     preparedProject.open(
       updateOptions = {
         it.copy(
+          // Resilient sync imports partial DataNodes even on failure (so TYPE_EMPTY_FLAVOR_DIMENSION is attached to :app),
+          // whereas non-resilient sync aborts via AndroidSyncException before saving DataNodes.
+          expectedSyncIssues = if (isResilientSync) setOf(IdeSyncIssue.TYPE_EMPTY_FLAVOR_DIMENSION) else emptySet(),
           verifyOpened = { project ->
             Truth.assertThat(project.getProjectSystem().getSyncManager().getLastSyncResult())
               .isEqualTo(ProjectSystemSyncManager.SyncResult.FAILURE)
@@ -123,13 +106,25 @@ class EmptyDimensionSyncErrorTest {
         )
       }
     ) {
-      allBuildEventsProcessedLatch.await(10, TimeUnit.SECONDS)
+      Truth.assertThat(allBuildEventsProcessedLatch.await(10, TimeUnit.SECONDS)).isTrue()
     }
 
-    Truth.assertThat(capturedException?.message)
-      .startsWith(
-        "No variants found for ':app'. Check ${buildFile.absolutePath} to ensure at least one variant exists and address any sync warnings and errors."
-      )
+    val expectedMessagePrefix =
+      "No variants found for ':app'. Check ${buildFile.absolutePath} to ensure at least one variant exists and address any sync warnings and errors."
+    if (isResilientSync) {
+      // Resilient sync streams NO_VARIANTS_FOUND as a BuildIssueEvent (via NoVariantsFoundIssueChecker) and
+      // imports partial SyncIssues (reporting TYPE_EMPTY_FLAVOR_DIMENSION as an AndroidSyncIssueFileEvent)
+      // while ending with an empty ExternalSystemPartialResolutionException marker rather than throwing AndroidSyncException.
+      val issueEvents = buildEvents.filterIsInstance<BuildIssueEvent>()
+      val syncIssueEvents = issueEvents.filterIsInstance<AndroidSyncIssueFileEvent>()
+      val streamedIssueEvents = issueEvents.filterNot { it is AndroidSyncIssueFileEvent }
+      Truth.assertThat(streamedIssueEvents).hasSize(1)
+      Truth.assertThat(streamedIssueEvents.single().issue.description).startsWith(expectedMessagePrefix)
+      Truth.assertThat(syncIssueEvents.map { it.message }).containsExactly("No flavor is associated with flavor dimension 'flv_dim3'.")
+    } else {
+      // Non-resilient sync throws AndroidSyncException directly with the message.
+      Truth.assertThat(capturedException?.message).startsWith(expectedMessagePrefix)
+    }
 
     val failureEvents =
       usageTracker.usages
@@ -141,7 +136,8 @@ class EmptyDimensionSyncErrorTest {
       .containsExactly(listOf(AndroidStudioEvent.GradleSyncIssueType.TYPE_EMPTY_FLAVOR_DIMENSION))
   }
 
-  private fun checkEmptyFlavorDimensionSubsequentSync() {
+  @Test
+  fun testSyncErrorOnEmptyFavorDimension_subsequentSync() {
     println(">>> start _subsequentSync test " + Thread.currentThread())
     val allBuildEventsProcessedLatch = CountDownLatch(2) // Two syncs are expected in this test and we need to wait for both.
     projectRule.prepareTestProject(AndroidCoreTestProject.SIMPLE_APPLICATION).open(
@@ -195,13 +191,19 @@ class EmptyDimensionSyncErrorTest {
     Truth.assertThat(issuesEvents.map { it.studioEvent.gradleSyncIssuesList.map { issue -> issue.type } })
       .containsExactly(listOf(AndroidStudioEvent.GradleSyncIssueType.TYPE_EMPTY_FLAVOR_DIMENSION))
 
+    val isResilientSync = isResilientSyncEnabled
     val gradleFailureDetails =
       usageTracker.usages
         .single { it.studioEvent.kind == AndroidStudioEvent.EventKind.GRADLE_SYNC_FAILURE_DETAILS }
         .studioEvent
         .gradleFailureDetails
-    Truth.assertThat(gradleFailureDetails.toTestString())
-      .isEqualTo(
+    val expectedFailureDetails =
+      if (isResilientSync) {
+        // Resilient sync throws IntelliJ's ExternalSystemPartialResolutionException so partial models/issues
+        // are still imported, instead of aborting with AndroidSyncException.
+        RESILIENT_SYNC_FAILURE_DETAILS
+      } else {
+        // Non-resilient sync aborts via root IdeAndroidSyncError -> AndroidSyncException.
         """
         failure {
           error {
@@ -211,6 +213,7 @@ class EmptyDimensionSyncErrorTest {
         }
         """
           .trimIndent()
-      )
+      }
+    Truth.assertThat(gradleFailureDetails.toTestString()).isEqualTo(expectedFailureDetails)
   }
 }

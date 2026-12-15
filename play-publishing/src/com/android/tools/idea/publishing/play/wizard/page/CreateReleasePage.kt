@@ -15,7 +15,6 @@
  */
 package com.android.tools.idea.publishing.play.wizard.page
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,10 +32,12 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,7 +48,7 @@ import com.android.tools.adtui.compose.WizardAction
 import com.android.tools.adtui.compose.WizardPageScope
 import com.android.tools.idea.publishing.AppPublishingService
 import com.android.tools.idea.publishing.play.PlayPublishingUsageTracker
-import com.android.tools.idea.publishing.play.client.NO_APP_LISTING_CORRECTION_MESSAGE
+import com.android.tools.idea.publishing.play.client.NoAppListingException
 import com.android.tools.idea.publishing.play.client.PlayPublishingClient
 import com.android.tools.idea.publishing.play.client.PlayPublishingException
 import com.android.tools.idea.publishing.play.client.playStoreLanguageNamesLower
@@ -57,6 +58,7 @@ import com.android.tools.idea.publishing.play.client.type.Track
 import com.android.tools.idea.publishing.play.wizard.FormField
 import com.android.tools.idea.publishing.play.wizard.PlayPublishingWizardHeader
 import com.android.tools.idea.publishing.play.wizard.PlayPublishingWizardState
+import com.android.tools.idea.publishing.play.wizard.TextWithExternalLinks
 import com.google.gct.login2.GoogleLoginService
 import com.google.wireless.android.sdk.stats.PlayPublishingEvent.CreateReleaseDetails.CreateReleaseResult
 import com.google.wireless.android.sdk.stats.PlayPublishingEvent.CreateReleaseDetails.TrackType
@@ -73,22 +75,27 @@ import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import org.jetbrains.jewel.foundation.ExperimentalJewelApi
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.Outline
 import org.jetbrains.jewel.ui.component.CircularProgressIndicator
-import org.jetbrains.jewel.ui.component.Dropdown
 import org.jetbrains.jewel.ui.component.InlineErrorBanner
+import org.jetbrains.jewel.ui.component.InlineInformationBanner
+import org.jetbrains.jewel.ui.component.ListComboBox
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextArea
 import org.jetbrains.jewel.ui.component.TextField
 
 private const val RELEASE_NAME_CHAR_LIMIT = 50
+private const val RELEASE_NOTES_CHAR_LIMIT = 500
+internal const val RELEASE_NOTES_DEBOUNCE_MILLIS = 500L
 private const val INTERNAL_TEST_TRACK_NAME = "internal"
 private const val ALPHA_TRACK_NAME = "alpha"
 private const val BETA_TRACK_NAME = "beta"
 private const val PRODUCTION_TRACK_NAME = "production"
+private const val TEST_TRACK_REQUIREMENTS_DAC_URL = "https://developer.android.com/r/studio-ui/publish/test-track-requirements"
+private const val CREATE_STORE_LISTING_DAC_URL = "https://developer.android.com/r/studio-ui/publish/create-store-listing"
 
 private val trackNameMap =
   mapOf(
@@ -103,42 +110,34 @@ private val WRONG_KEY_REGEX = Regex("The Android App Bundle was signed with the 
 
 private fun String.displayTrackName() = trackNameMap[this] ?: (replaceFirstChar { it.uppercase() } + " Track")
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalJewelApi::class)
 @Composable
-fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
+fun WizardPageScope.CreateReleasePage() {
   val state = getOrCreateState<PlayPublishingWizardState> { error("State not initialized") }
   val project = LocalProject.current ?: error("Project cannot be null")
 
   val releaseNameState = rememberTextFieldState(state.releaseName ?: "")
   val releaseNotesState = rememberTextFieldState(state.releaseNotes ?: "")
-  var extractedTags: Map<String, String>? by remember { mutableStateOf(null) }
-  var releaseNotesValidationError: String? by remember { mutableStateOf(null) }
-
-  LaunchedEffect(releaseNotesState.text) {
-    // Debounce the validation to avoid performing regex matching and UI state updates on every keystroke.
-    delay(releaseNotesDebounceMillis.milliseconds)
-    val text = releaseNotesState.text.toString().trim()
-    when (val validationResult = extractAndValidateTags(text)) {
-      is TagValidationResult.InvalidFormat -> {
-        extractedTags = null
-        releaseNotesValidationError = "Invalid format. Release notes must be enclosed in language tags, e.g., <en-US>Release notes</en-US>"
-      }
-      is TagValidationResult.DuplicateTags -> {
-        extractedTags = null
-        releaseNotesValidationError = "Duplicate language tag(s): ${validationResult.duplicates.joinToString(", ")}"
-      }
-      is TagValidationResult.Success -> {
-        val tags = validationResult.tags
-        val unsupported = tags.keys.filter { it.lowercase(Locale.US) !in playStoreLanguageNamesLower }
-        if (unsupported.isNotEmpty()) {
-          extractedTags = null
-          releaseNotesValidationError = "Unsupported language tag(s): ${unsupported.joinToString(", ")}"
-        } else {
-          extractedTags = tags
-          releaseNotesValidationError = null
-        }
-      }
+  val currentReleaseNotesValidation by
+    remember(releaseNotesState) {
+      derivedStateOf { validateReleaseNotes(releaseNotesState.text.toString().trim()) }
     }
+  var displayedReleaseNotesError: String? by
+    remember(releaseNotesState) {
+      mutableStateOf((currentReleaseNotesValidation as? ReleaseNotesValidation.Invalid)?.error)
+    }
+
+  LaunchedEffect(releaseNotesState) {
+    // Observe only text content via snapshotFlow so cursor/selection changes don't reset the debounce or recompose the page.
+    snapshotFlow { releaseNotesState.text.toString() }
+      .collectLatest {
+        // Debounce surfacing errors in the UI so users aren't interrupted mid-edit while typing tags.
+        // Valid states apply immediately to clear active errors.
+        val error = (currentReleaseNotesValidation as? ReleaseNotesValidation.Invalid)?.error
+        if (error != null) {
+          delay(RELEASE_NOTES_DEBOUNCE_MILLIS.milliseconds)
+        }
+        displayedReleaseNotesError = error
+      }
   }
 
   var errorMessage: String? by remember { mutableStateOf(null) }
@@ -180,14 +179,16 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
     }
   }
 
-  LaunchedEffect(releaseNameState.text) { state.releaseName = releaseNameState.text.toString() }
-  LaunchedEffect(releaseNotesState.text) { state.releaseNotes = releaseNotesState.text.toString() }
+  LaunchedEffect(releaseNameState) { snapshotFlow { releaseNameState.text.toString() }.collect { state.releaseName = it } }
+  LaunchedEffect(releaseNotesState) { snapshotFlow { releaseNotesState.text.toString() }.collect { state.releaseNotes = it } }
 
   Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
       PlayPublishingWizardHeader(subtitle = "Create release")
 
       Column(modifier = Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState())) {
+        val showTrackRequirementsBanner = selectedTrack != null && selectedTrack != INTERNAL_TEST_TRACK_NAME
+
         // Form fields
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
           FormField(label = "Publish to:") {
@@ -200,17 +201,25 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
             } else if (tracks.isEmpty()) {
               Text("No tracks found.", color = JewelTheme.globalColors.text.disabled, modifier = Modifier.padding(top = 8.dp))
             } else {
-              Dropdown(
-                modifier = Modifier.fillMaxWidth(),
-                menuContent = {
-                  tracks.forEach { track ->
-                    selectableItem(selected = (track.track == selectedTrack), onClick = { selectedTrack = track.track }) {
-                      Text(track.track.displayTrackName())
+              val trackLabels = remember(tracks) { tracks.map { it.track.displayTrackName() } }
+              val selectedTrackIndex = remember(tracks, selectedTrack) { tracks.indexOfFirst { it.track == selectedTrack } }
+              Column {
+                ListComboBox(
+                  items = trackLabels,
+                  selectedIndex = selectedTrackIndex,
+                  onSelectedItemChange = { index -> selectedTrack = tracks[index].track },
+                  modifier = Modifier.fillMaxWidth(),
+                  itemKeys = { index, _ -> tracks[index].track },
+                )
+                if (showTrackRequirementsBanner) {
+                  Spacer(modifier = Modifier.height(8.dp))
+                  InlineInformationBanner(modifier = Modifier.fillMaxWidth()) {
+                    TextWithExternalLinks {
+                      append("Publishing to this track requires a store listing and completed app setup in Play Console. ")
+                      appendExternalLink("Learn more", TEST_TRACK_REQUIREMENTS_DAC_URL)
                     }
                   }
-                },
-              ) {
-                selectedTrack?.let { Text(it.displayTrackName()) }
+                }
               }
             }
           }
@@ -235,22 +244,22 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
           // Release Notes
           FormField(label = "Release notes:") {
             Column {
-              val showError = releaseNotesValidationError != null
+              val validationError = displayedReleaseNotesError
               TextArea(
                 state = releaseNotesState,
                 modifier = Modifier.fillMaxWidth().height(200.dp),
                 placeholder = { Text(DEFAULT_RELEASE_NOTES) },
-                outline = if (showError) Outline.Error else Outline.None,
+                outline = if (validationError != null) Outline.Error else Outline.None,
               )
               Spacer(modifier = Modifier.height(4.dp))
-              if (showError) {
+              if (validationError != null) {
                 Text(
-                  text = releaseNotesValidationError ?: "",
+                  text = validationError,
                   style = JewelTheme.defaultTextStyle.copy(fontSize = 12.sp, color = JewelTheme.globalColors.text.error),
                 )
               } else {
                 Text(
-                  text = "Enter release notes for each language within the tags.",
+                  text = "Enter release notes for each language within the tags. Up to $RELEASE_NOTES_CHAR_LIMIT characters per language.",
                   style = JewelTheme.defaultTextStyle.copy(fontSize = 12.sp, color = Color.Gray),
                 )
               }
@@ -265,7 +274,7 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
     }
   }
 
-  fun shouldDisableNextAction() = isLoadingTracks || tracks.isEmpty() || extractedTags == null || selectedTrack == null
+  fun shouldDisableNextAction() = isLoadingTracks || tracks.isEmpty() || displayedReleaseNotesError != null || selectedTrack == null
 
   // If the app is created in this dialog, we shouldn't go back. Coming back to this page will call
   // the create app API again and fail since the package name will already exist.
@@ -280,7 +289,17 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
         val editId = appEdit?.id ?: return@WizardAction
         val artifactPath = state.bundlePath ?: return@WizardAction
         val selectedTrackId = selectedTrack ?: return@WizardAction
-        val tags = extractedTags ?: emptyMap()
+        val tags =
+          when (val currentValidation = currentReleaseNotesValidation) {
+            is ReleaseNotesValidation.Valid -> {
+              displayedReleaseNotesError = null
+              currentValidation.tags
+            }
+            is ReleaseNotesValidation.Invalid -> {
+              displayedReleaseNotesError = currentValidation.error
+              return@WizardAction
+            }
+          }
         val releaseName = releaseNameState.text.toString()
         val appName = state.appName
 
@@ -309,7 +328,7 @@ fun WizardPageScope.CreateReleasePage(releaseNotesDebounceMillis: Long = 500) {
               showUploadSuccessfulNotification(project, releaseName, selectedTrackId, appName, packageName)
             } catch (e: PlayPublishingException) {
               val message = e.message ?: "Unknown error"
-              showUploadFailedNotification(project, message)
+              showUploadFailedNotification(project, message, showCreateListingAction = e is NoAppListingException)
             } catch (e: CancellationException) {
               throw e
             } catch (e: Exception) {
@@ -350,11 +369,17 @@ private fun showUploadSuccessfulNotification(
   notification.notify(project)
 }
 
-private fun showUploadFailedNotification(project: Project, errorMessage: String) {
-  NotificationGroupManager.getInstance()
-    .getNotificationGroup("Play Publishing")
-    .createNotification("Publishing failed", errorMessage, NotificationType.ERROR)
-    .notify(project)
+private fun showUploadFailedNotification(project: Project, errorMessage: String, showCreateListingAction: Boolean = false) {
+  val notification =
+    NotificationGroupManager.getInstance()
+      .getNotificationGroup("Play Publishing")
+      .createNotification("Publishing failed", errorMessage, NotificationType.ERROR)
+
+  if (showCreateListingAction) {
+    notification.addAction(NotificationAction.createSimple("Learn more \u2197") { BrowserUtil.browse(CREATE_STORE_LISTING_DAC_URL) })
+  }
+
+  notification.notify(project)
 }
 
 /** Navigate to play console via the account chooser link. This will direct the user to the right */
@@ -365,6 +390,34 @@ fun playConsoleViaAccountChooserUrl(email: String, continuationUrl: String): Str
 }
 
 private val TAG_REGEX = "<([a-zA-Z0-9_.-]+)>(.*?)</\\1>".toRegex(RegexOption.DOT_MATCHES_ALL)
+
+private sealed interface ReleaseNotesValidation {
+  data class Valid(val tags: Map<String, String>) : ReleaseNotesValidation
+
+  data class Invalid(val error: String) : ReleaseNotesValidation
+}
+
+private fun validateReleaseNotes(text: String): ReleaseNotesValidation {
+  return when (val validationResult = extractAndValidateTags(text)) {
+    is TagValidationResult.InvalidFormat ->
+      ReleaseNotesValidation.Invalid("Invalid format. Release notes must be enclosed in language tags, e.g., <en-US>Release notes</en-US>")
+    is TagValidationResult.DuplicateTags ->
+      ReleaseNotesValidation.Invalid("Duplicate language tag(s): ${validationResult.duplicates.joinToString(", ")}")
+    is TagValidationResult.Success -> {
+      val tags = validationResult.tags
+      val unsupported = tags.keys.filter { it.lowercase(Locale.US) !in playStoreLanguageNamesLower }
+      if (unsupported.isNotEmpty()) {
+        return ReleaseNotesValidation.Invalid("Unsupported language tag(s): ${unsupported.joinToString(", ")}")
+      }
+      val overLimit = tags.entries.filter { (_, note) -> note.length > RELEASE_NOTES_CHAR_LIMIT }
+      if (overLimit.isNotEmpty()) {
+        val details = overLimit.joinToString(", ") { (tag, note) -> "$tag (${note.length}/$RELEASE_NOTES_CHAR_LIMIT)" }
+        return ReleaseNotesValidation.Invalid("Release notes exceed $RELEASE_NOTES_CHAR_LIMIT characters for: $details")
+      }
+      ReleaseNotesValidation.Valid(tags)
+    }
+  }
+}
 
 private sealed class TagValidationResult {
   data class Success(val tags: Map<String, String>) : TagValidationResult()
@@ -468,7 +521,17 @@ private suspend fun createReleaseStep(
   trackType: TrackType,
   uploadTimeMs: Int,
 ) {
-  runPublishingStep(trackType, uploadTimeMs, mapException = { _ -> CreateReleaseResult.FAILED_TO_CREATE_RELEASE }) {
+  runPublishingStep(
+    trackType,
+    uploadTimeMs,
+    mapException = { e ->
+      if (e is NoAppListingException) {
+        CreateReleaseResult.FAILED_RELEASE_NOT_ALLOWED_ON_TRACK
+      } else {
+        CreateReleaseResult.FAILED_TO_CREATE_RELEASE
+      }
+    },
+  ) {
     PlayPublishingClient.getInstance().createRelease(packageName, editId, releaseName, tags, versionCode, selectedTrackId)
   }
 }
@@ -478,8 +541,7 @@ private suspend fun commitEditStep(packageName: String, editId: String, trackTyp
     trackType,
     uploadTimeMs,
     mapException = { e ->
-      val msg = e.message ?: ""
-      if (e is PlayPublishingException && msg.contains(NO_APP_LISTING_CORRECTION_MESSAGE)) {
+      if (e is NoAppListingException) {
         CreateReleaseResult.FAILED_RELEASE_NOT_ALLOWED_ON_TRACK
       } else {
         CreateReleaseResult.FAILED_TO_COMMIT_RELEASE

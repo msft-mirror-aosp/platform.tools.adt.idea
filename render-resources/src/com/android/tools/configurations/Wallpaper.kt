@@ -15,6 +15,12 @@
  */
 package com.android.tools.configurations
 
+/**
+ * Dynamic theming wallpaper presets.
+ *
+ * Constant names are passed to layoutlib via `FLAG_KEY_WALLPAPER_PATH` and must match
+ * `DynamicRenderResources.WallpaperDominantColor`.
+ */
 enum class Wallpaper(val resourcePath: String) {
   RED("/wallpapers/red.png"),
   GREEN("/wallpapers/green.png"),

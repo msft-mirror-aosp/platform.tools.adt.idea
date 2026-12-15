@@ -21,19 +21,17 @@ import com.android.tools.idea.findings.model.FindingSeverity
 import com.android.tools.idea.insights.InsightsProvider
 import com.android.tools.idea.insights.LoadingState
 import com.android.tools.idea.insights.Selection
-import com.android.tools.idea.insights.analytics.TestAppInsightsTracker
-import com.android.tools.idea.insights.experiments.InsightFeedback
 import com.android.tools.idea.insights.model.common.WithCount
 import com.android.tools.idea.insights.model.connection.Connection
 import com.android.tools.idea.insights.ui.AppInsightsToolbar
 import com.android.tools.idea.insights.ui.actions.AppInsightsToggleAction
 import com.android.tools.idea.play.findings.PlayFindingsInsightsProvider
+import com.android.tools.idea.testing.AndroidProjectRule
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
-import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.util.ui.UIUtil
@@ -55,7 +53,7 @@ import org.junit.rules.RuleChain
 @RunsInEdt
 class FindingsTabTest {
 
-  private val projectRule = ProjectRule()
+  private val projectRule = AndroidProjectRule.inMemory()
   private val disposableRule = DisposableRule()
 
   @get:Rule val ruleChain: RuleChain = RuleChain.outerRule(projectRule).around(EdtRule()).around(disposableRule)
@@ -92,7 +90,6 @@ class FindingsTabTest {
       FindingsTab(
         controller = controller,
         project = projectRule.project,
-        tracker = TestAppInsightsTracker,
         clock = Clock.fixed(Instant.parse("2026-10-01T00:00:00Z"), ZoneOffset.UTC),
         mainContext = Dispatchers.Unconfined,
       )
@@ -113,6 +110,7 @@ class FindingsTabTest {
     assertThat(controller.state.value.selectedFinding).isEqualTo(findingEdgeToEdge)
     assertThat(table.getColumnName(0)).isEqualTo("Finding")
     assertThat(table.getColumnName(1)).isEqualTo("Category")
+    assertThat(tab.detailsPanel.header.preferredSize.height).isEqualTo(table.tableHeader.preferredSize.height)
     assertThat(table.getValueAt(0, 0)).isEqualTo(findingEdgeToEdge)
     assertThat(table.getValueAt(0, 1)).isEqualTo(FindingCategory.USER_EXPERIENCE.displayName)
     assertThat(table.prepareRenderer(table.getCellRenderer(0, 0), 0, 0)).isNotNull()
@@ -342,7 +340,6 @@ private class TestFindingsController(project: Project) : FindingsProjectLevelCon
 
   override val provider: InsightsProvider = PlayFindingsInsightsProvider
   override val connections: StateFlow<Selection<Connection>> = MutableStateFlow(Selection.emptySelection())
-  override val aiInsightToolkit: FindingsInsightToolkit = FindingsInsightToolkit(project)
 
   override fun refresh() {
     refreshCount++
@@ -351,8 +348,4 @@ private class TestFindingsController(project: Project) : FindingsProjectLevelCon
   override fun selectFinding(finding: AppFinding?) {
     mutableState.value = mutableState.value.copy(selectedFinding = finding)
   }
-
-  override fun refreshInsight(forceGenerateNewInsight: Boolean) = Unit
-
-  override fun submitInsightFeedback(feedback: InsightFeedback) = Unit
 }

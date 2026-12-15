@@ -41,26 +41,22 @@ data object ThrowingIdeDependencies : IdeDependenciesCoreImpl {
   private fun readResolve(): Any = ThrowingIdeDependencies
 }
 
-data class IdeDependenciesCoreDirect(
-  override val dependencies: List<IdeDependencyCoreImpl>,
-  private val hashCode: Int = computeHashCode(dependencies),
-) : IdeDependenciesCoreImpl, Serializable {
+data class IdeDependenciesCoreDirect(override val dependencies: List<IdeDependencyCoreImpl>) : IdeDependenciesCoreImpl, Serializable {
+  // Transient and lazily computed so hash codes derived from JVM-specific enum identity hashes are never serialized across JVMs.
+  @Transient private var cachedHashCode: Int = 0
 
-  @Suppress("unused") // Used by equality unit tests
-  private fun computeHashCode() = computeHashCode(dependencies)
+  private fun computeHashCode() = dependencies.hashCode()
 
   override fun lookup(ref: Int): IdeDependencyCoreImpl = dependencies[ref]
 
-  override fun equals(other: Any?): Boolean {
-    if (this === other) return true
-    if (javaClass != other?.javaClass) return false
-
-    other as IdeDependenciesCoreDirect
-
-    return hashCode == other.hashCode && dependencies == other.dependencies
+  override fun hashCode(): Int {
+    var result = cachedHashCode
+    if (result == 0) {
+      result = computeHashCode()
+      cachedHashCode = result
+    }
+    return result
   }
-
-  override fun hashCode() = hashCode
 }
 
 fun IdeDependenciesCore.lookupAll(indexes: List<Int>?): List<IdeDependencyCoreImpl>? {
@@ -71,11 +67,12 @@ data class IdeDependenciesCoreRef(
   val referee: IdeDependenciesCoreDirect,
   val index: Int,
   override val dependencies: List<IdeDependencyCoreImpl> = transitiveClosure(referee.lookup(index), referee),
-  // Just use dependencies as the other two fields are used to derive it
-  private val hashCode: Int = computeHashCode(dependencies),
 ) : IdeDependenciesCoreImpl, Serializable {
-  @Suppress("unused") // Used by equality unit tests
-  private fun computeHashCode() = computeHashCode(dependencies)
+  // Transient and lazily computed so hash codes derived from JVM-specific enum identity hashes are never serialized across JVMs.
+  @Transient private var cachedHashCode: Int = 0
+
+  // Just use dependencies as the other two fields are used to derive it
+  private fun computeHashCode() = dependencies.hashCode()
 
   override fun lookup(ref: Int): IdeDependencyCoreImpl = referee.lookup(ref)
 
@@ -85,10 +82,17 @@ data class IdeDependenciesCoreRef(
 
     other as IdeDependenciesCoreRef
 
-    return hashCode == other.hashCode && dependencies == other.dependencies
+    return dependencies == other.dependencies
   }
 
-  override fun hashCode() = hashCode
+  override fun hashCode(): Int {
+    var result = cachedHashCode
+    if (result == 0) {
+      result = computeHashCode()
+      cachedHashCode = result
+    }
+    return result
+  }
 }
 
 fun transitiveClosure(rootDependency: IdeDependencyCore, classpath: IdeDependenciesCoreDirect): List<IdeDependencyCoreImpl> {
@@ -107,5 +111,3 @@ fun transitiveClosure(rootDependency: IdeDependencyCore, classpath: IdeDependenc
 fun throwingIdeDependencies(): IdeDependenciesCoreImpl {
   return ThrowingIdeDependencies
 }
-
-private fun computeHashCode(dependencies: List<IdeDependencyCoreImpl>) = dependencies.hashCode()

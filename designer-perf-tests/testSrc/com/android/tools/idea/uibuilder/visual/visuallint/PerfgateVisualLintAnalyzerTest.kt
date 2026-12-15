@@ -29,16 +29,16 @@ import com.android.tools.idea.uibuilder.model.NlComponentRegistrar
 import com.android.tools.perflogger.Metric
 import com.android.tools.rendering.RenderResult
 import com.android.tools.rendering.RenderTask
-import com.android.tools.visuallint.VisualLintAnalyzer
-import com.android.tools.visuallint.VisualLintBaseConfigIssues
-import com.android.tools.visuallint.analyzers.BottomAppBarAnalyzer
-import com.android.tools.visuallint.analyzers.BottomNavAnalyzer
-import com.android.tools.visuallint.analyzers.BoundsAnalyzer
-import com.android.tools.visuallint.analyzers.ButtonSizeAnalyzer
-import com.android.tools.visuallint.analyzers.LocaleAnalyzer
-import com.android.tools.visuallint.analyzers.LongTextAnalyzer
-import com.android.tools.visuallint.analyzers.OverlapAnalyzer
-import com.android.tools.visuallint.analyzers.TextFieldSizeAnalyzer
+import com.android.tools.uicheck.studio.StudioUiCheckAnalyzer
+import com.android.tools.uicheck.studio.UiCheckBaseConfigIssues
+import com.android.tools.uicheck.studio.analyzers.BottomAppBarAnalyzer
+import com.android.tools.uicheck.studio.analyzers.BottomNavAnalyzer
+import com.android.tools.uicheck.studio.analyzers.BoundsAnalyzer
+import com.android.tools.uicheck.studio.analyzers.ButtonSizeAnalyzer
+import com.android.tools.uicheck.studio.analyzers.LocaleAnalyzer
+import com.android.tools.uicheck.studio.analyzers.LongTextAnalyzer
+import com.android.tools.uicheck.studio.analyzers.OverlapAnalyzer
+import com.android.tools.uicheck.studio.analyzers.TextFieldSizeAnalyzer
 import com.intellij.psi.xml.XmlFile
 import org.junit.Before
 import org.junit.Test
@@ -83,7 +83,7 @@ class PerfgateVisualLintAnalyzerTest : ComposeRenderTestBase(VISUAL_LINT_APPLICA
 
   @Test
   fun localeAnalyzerRun() {
-    visualLintAnalyzerRun(LocaleAnalyzer(VisualLintBaseConfigIssues()))
+    visualLintAnalyzerRun(LocaleAnalyzer(UiCheckBaseConfigIssues()))
   }
 
   @Test
@@ -101,7 +101,7 @@ class PerfgateVisualLintAnalyzerTest : ComposeRenderTestBase(VISUAL_LINT_APPLICA
     visualLintAnalyzerRun(TextFieldSizeAnalyzer)
   }
 
-  private fun visualLintAnalyzerRun(analyzer: VisualLintAnalyzer) {
+  private fun visualLintAnalyzerRun(analyzer: StudioUiCheckAnalyzer) {
     val module = projectRule.getModule("app")
     val facet = projectRule.mainAndroidFacet(":app")
     val activityLayout = projectRule.project.baseDir.findFileByRelativePath("app/src/main/res/layout/activity_main.xml")!!

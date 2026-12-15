@@ -124,9 +124,11 @@ private val MAX_CATEGORY_DISPLAY_NAME = FindingCategory.entries.maxBy { it.displ
 private fun createFindingsTableModel(): ListTableModel<AppFinding> =
   ListTableModel(
     object : ColumnInfo<AppFinding, AppFinding>("Finding") {
+      private val renderer = FindingCellRenderer()
+
       override fun valueOf(item: AppFinding) = item
 
-      override fun getRenderer(item: AppFinding) = FindingCellRenderer
+      override fun getRenderer(item: AppFinding) = renderer
     },
     object : ColumnInfo<AppFinding, String>("Category") {
       override fun valueOf(item: AppFinding) = item.category.displayName
@@ -139,12 +141,12 @@ private fun createFindingsTableModel(): ListTableModel<AppFinding> =
     },
   )
 
-private object FindingCellRenderer : TableCellRenderer {
-  private val cellComponent =
-    SimpleColoredComponent().apply {
-      isOpaque = true
-      border = JBUI.Borders.empty(2, 4)
-    }
+private class FindingCellRenderer : SimpleColoredComponent(), TableCellRenderer {
+  init {
+    isOpaque = true
+    border = JBUI.Borders.empty(2, 4)
+    setFocusBorderAroundIcon(true)
+  }
 
   override fun getTableCellRendererComponent(
     table: JTable,
@@ -155,22 +157,22 @@ private object FindingCellRenderer : TableCellRenderer {
     column: Int,
   ): Component {
     val finding = value as AppFinding
-    cellComponent.clear()
+    clear()
 
     val rawIcon = finding.severity.icon
-    cellComponent.icon =
+    icon =
       if (isSelected && !NewUI.isEnabled()) {
         ColoredIconGenerator.generateColoredIcon(rawIcon, table.selectionForeground)
       } else {
         rawIcon
       }
-    cellComponent.append(finding.displayName, SimpleTextAttributes.REGULAR_ATTRIBUTES)
+    append(finding.displayName, SimpleTextAttributes.REGULAR_ATTRIBUTES)
 
-    cellComponent.toolTipText = finding.displayName
-    cellComponent.background = if (isSelected) table.selectionBackground else table.background
-    cellComponent.foreground = if (isSelected) table.selectionForeground else table.foreground
+    toolTipText = finding.displayName
+    background = if (isSelected) table.selectionBackground else table.background
+    foreground = if (isSelected) table.selectionForeground else table.foreground
 
-    return cellComponent
+    return this
   }
 }
 

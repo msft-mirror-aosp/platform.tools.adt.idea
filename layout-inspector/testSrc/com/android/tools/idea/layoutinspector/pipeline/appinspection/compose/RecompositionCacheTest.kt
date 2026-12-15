@@ -68,7 +68,14 @@ class RecompositionCacheTest {
     model.recompositionModel.observeAll()
     waitForCondition(10.seconds) { lastCommand?.specializedCase == Command.SpecializedCase.UPDATE_SETTINGS_COMMAND }
     assertThat(lastCommand!!.updateSettingsCommand.stateReadSettings)
-      .isEqualTo(StateReadSettings.newBuilder().apply { allBuilder.maxStateReads = 5000 }.build())
+      .isEqualTo(
+        StateReadSettings.newBuilder()
+          .apply {
+            allBuilder.maxStateReads = 5000
+            allBuilder.includeParameterChanges = true
+          }
+          .build()
+      )
     lastCommand = null
 
     model.recompositionModel.observeNone()
@@ -82,5 +89,6 @@ class RecompositionCacheTest {
     waitForCondition(10.seconds) { lastCommand?.specializedCase == Command.SpecializedCase.UPDATE_SETTINGS_COMMAND }
     assertThat(lastCommand!!.updateSettingsCommand.stateReadSettings.byId.composableToObserveList).containsExactly(103, 104)
     assertThat(lastCommand!!.updateSettingsCommand.stateReadSettings.byId.maxStateReads).isEqualTo(5000)
+    assertThat(lastCommand!!.updateSettingsCommand.stateReadSettings.byId.includeParameterChanges).isTrue()
   }
 }

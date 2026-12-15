@@ -39,6 +39,7 @@ private val LOG = Logger.getInstance(LOG_CATEGORY)
 
 class R8FullModeDefaultRefactoringProcessor : AgpUpgradeComponentRefactoringProcessor {
 
+  @Volatile
   var noPropertyPresentAction = NoPropertyPresentAction.INSERT_OLD_DEFAULT
     set(value) {
       LOG.info("setting noPropertyPresentAction to ${value.name}")

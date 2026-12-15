@@ -16,6 +16,7 @@
 package com.android.tools.profilers.memory
 
 import com.android.tools.idea.protobuf.ByteString
+import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
 import com.android.tools.profiler.perfetto.proto.TraceProcessor
 import com.android.tools.profiler.proto.Common
 import com.android.tools.profiler.proto.Memory
@@ -32,10 +33,12 @@ import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.junit.Rule
 import org.junit.Test
 
 /** Tests for [TraceProcessorBitmapDuplicationAnalyzer] validating duplicate bitmap detection in Trace Processor heap dumps. */
 class TraceProcessorBitmapDuplicationAnalyzerTest {
+  @get:Rule val grpcChannel = FakeGrpcChannel("TraceProcessorBitmapDuplicationAnalyzerTestChannel")
 
   /** Tests bitmap duplication identification based on pixel buffer byte array contents and dimensions. */
   @Test
@@ -149,7 +152,7 @@ class TraceProcessorBitmapDuplicationAnalyzerTest {
         override val traceProcessorService = traceProcessorService
       }
 
-    val client = ProfilerClient("localhost")
+    val client = ProfilerClient(grpcChannel.channel)
     val session = Common.Session.newBuilder().setSessionId(1L).build()
     val dumpInfo = Memory.HeapDumpInfo.newBuilder().setStartTime(0L).setEndTime(1L).build()
 
@@ -273,7 +276,7 @@ class TraceProcessorBitmapDuplicationAnalyzerTest {
         override val traceProcessorService = traceProcessorService
       }
 
-    val client = ProfilerClient("localhost")
+    val client = ProfilerClient(grpcChannel.channel)
     val session = Common.Session.newBuilder().setSessionId(1L).build()
     val dumpInfo = Memory.HeapDumpInfo.newBuilder().setStartTime(0L).setEndTime(1L).build()
     val capture =

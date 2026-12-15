@@ -77,8 +77,18 @@ public final class BlazeCommandGenericRunConfigurationRunner
     implements BlazeCommandRunConfigurationRunner {
 
   @Override
-  public RunProfileState getRunProfileState(Executor executor, ExecutionEnvironment environment) {
+  public RunProfileState getRunProfileState(Executor executor, ExecutionEnvironment environment)
+      throws ExecutionException {
+    Project project = environment.getProject();
+    if (!Blaze.isBlazeProject(project) || WorkspaceRoot.fromProjectSafe(project) == null) {
+      throw new ExecutionException(nonBlazeProjectErrorMessage(project));
+    }
     return new BlazeCommandRunProfileState(environment);
+  }
+
+  private static String nonBlazeProjectErrorMessage(Project project) {
+    return String.format(
+        "This run configuration requires a %s project.", Blaze.buildSystemName(project));
   }
 
   @Override
@@ -92,21 +102,12 @@ public final class BlazeCommandGenericRunConfigurationRunner
     private static final int BLAZE_BUILD_INTERRUPTED = 8;
     private final BlazeCommandRunConfiguration configuration;
     private final BlazeCommandRunConfigurationCommonState handlerState;
-    private final ImmutableList<Filter> consoleFilters;
 
     public BlazeCommandRunProfileState(ExecutionEnvironment environment) {
       super(environment);
       this.configuration = getConfiguration(environment);
       this.handlerState =
           (BlazeCommandRunConfigurationCommonState) configuration.getHandler().getState();
-      Project project = environment.getProject();
-      this.consoleFilters =
-          ImmutableList.of(
-              new UrlFilter(),
-              ToolWindowTaskIssueOutputFilter.createWithDefaultParsers(
-                  project,
-                  WorkspaceRoot.fromProject(project),
-                  BlazeInvocationContext.ContextType.RunConfiguration));
     }
 
     private static BlazeCommandRunConfiguration getConfiguration(ExecutionEnvironment environment) {
@@ -123,10 +124,20 @@ public final class BlazeCommandGenericRunConfigurationRunner
     @Override
     protected ProcessHandler startProcess() throws ExecutionException {
       Project project = configuration.getProject();
-      assert Blaze.isBlazeProject(project);
+      WorkspaceRoot workspaceRoot = WorkspaceRoot.fromProjectSafe(project);
+      if (!Blaze.isBlazeProject(project) || workspaceRoot == null) {
+        throw new ExecutionException(nonBlazeProjectErrorMessage(project));
+      }
 
       ProjectViewSet projectViewSet = ProjectViewManager.getInstance(project).getProjectViewSet();
-      assert projectViewSet != null;
+      if (projectViewSet == null) {
+        throw new ExecutionException("Could not load project view. Please resync project.");
+      }
+      ImmutableList<Filter> consoleFilters =
+          ImmutableList.of(
+              new UrlFilter(),
+              ToolWindowTaskIssueOutputFilter.createWithDefaultParsers(
+                  project, workspaceRoot, BlazeInvocationContext.ContextType.RunConfiguration));
       BlazeContext context = BlazeContext.create();
       BuildInvoker invoker =
           Blaze.getBuildSystemProvider(project).getBuildSystem().getBuildInvoker(project);
@@ -136,8 +147,8 @@ public final class BlazeCommandGenericRunConfigurationRunner
               ExecutorType.fromExecutor(getEnvironment().getExecutor()),
               ImmutableList.of());
       return isTest()
-          ? getProcessHandlerForTests(project, invoker, blazeCommand, context)
-          : getProcessHandlerForNonTests(project, invoker, blazeCommand, context);
+          ? getProcessHandlerForTests(project, invoker, blazeCommand, context, consoleFilters)
+          : getProcessHandlerForNonTests(project, invoker, blazeCommand, context, consoleFilters);
     }
 
     private ProcessHandler getGenericProcessHandler() {
@@ -169,7 +180,8 @@ public final class BlazeCommandGenericRunConfigurationRunner
         Project project,
         BuildInvoker invoker,
         BlazeCommand.Builder blazeCommandBuilder,
-        BlazeContext context)
+        BlazeContext context,
+        ImmutableList<Filter> consoleFilters)
         throws ExecutionException {
       if (invoker.getCapabilities().contains(BuildInvoker.Capability.RETURN_PROCESS_HANDLER)) {
         try {
@@ -238,7 +250,8 @@ public final class BlazeCommandGenericRunConfigurationRunner
         Project project,
         BuildInvoker invoker,
         BlazeCommand.Builder blazeCommandBuilder,
-        BlazeContext context) {
+        BlazeContext context,
+        ImmutableList<Filter> consoleFilters) {
       BlazeTestResultFetcher testResultFinderStrategy = null;
       if (BlazeTestEventsHandler.targetsSupported(project, configuration.getTargetPatterns())) {
         testResultFinderStrategy = new BlazeTestResultFetcher();

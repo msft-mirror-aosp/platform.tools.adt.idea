@@ -86,6 +86,22 @@ public class ProjectCleanupTest {
     verify(myStep2, times(1)).cleanUpProject(project, myModelsProvider, myIndicator);
   }
 
+  @Test
+  public void testCleanUpProjectWithActivePartialFailureForRoot() {
+    when(mySyncState.lastSyncFailed()).thenReturn(false);
+    when(mySyncState.hasActivePartialFailure("/rootB")).thenReturn(true);
+    when(mySyncState.hasActivePartialFailure("/rootA")).thenReturn(false);
+
+    Project project = getProject();
+    myProjectCleanup.cleanUpProject(project, myModelsProvider, myIndicator, "/rootB");
+    verify(myStep1, never()).cleanUpProject(project, myModelsProvider, myIndicator);
+    verify(myStep2, never()).cleanUpProject(project, myModelsProvider, myIndicator);
+
+    myProjectCleanup.cleanUpProject(project, myModelsProvider, myIndicator, "/rootA");
+    verify(myStep1, times(1)).cleanUpProject(project, myModelsProvider, myIndicator);
+    verify(myStep2, times(1)).cleanUpProject(project, myModelsProvider, myIndicator);
+  }
+
   private Project getProject() {
     return projectRule.getProject();
   }

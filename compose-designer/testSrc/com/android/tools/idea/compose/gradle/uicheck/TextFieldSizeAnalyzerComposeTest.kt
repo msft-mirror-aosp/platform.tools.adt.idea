@@ -28,7 +28,7 @@ import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintRenderResu
 import com.android.tools.preview.PreviewConfiguration
 import com.android.tools.preview.SingleComposePreviewElementInstance
 import com.android.tools.preview.config.REFERENCE_TABLET_SPEC
-import com.android.tools.visuallint.analyzers.TextFieldSizeAnalyzer
+import com.android.tools.uicheck.studio.analyzers.TextFieldSizeAnalyzer
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test

@@ -8,3 +8,4 @@ csinco@google.com
 # Secondary
 dancortez@google.com
 nehbit@google.com
+include platform/tools/base:/owners/android_studio_OWNERS

@@ -15,9 +15,11 @@
  */
 package com.android.tools.idea.gradle.project.sync
 
-import com.android.annotations.concurrency.GuardedBy
+import com.android.builder.model.v2.ide.AndroidLibraryData
+import com.android.builder.model.v2.ide.Edge
 import com.android.builder.model.v2.ide.Library
-import com.android.builder.model.v2.ide.LibraryType
+import com.android.builder.model.v2.ide.LibraryInfo
+import com.android.builder.model.v2.ide.ProjectInfo
 import com.android.tools.idea.gradle.model.ClasspathType
 import com.android.tools.idea.gradle.model.IdeAndroidLibrary
 import com.android.tools.idea.gradle.model.IdeAndroidLibraryImpl
@@ -30,9 +32,14 @@ import com.android.tools.idea.gradle.model.LibraryReference
 import com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreDirect
 import com.android.tools.idea.gradle.model.impl.IdeModuleSourceSet
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
+import com.google.common.cache.Cache
+import com.google.common.cache.CacheBuilder
+import com.google.common.cache.CacheLoader
+import com.google.common.cache.LoadingCache
 import java.io.File
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 import org.jetbrains.annotations.VisibleForTesting
 
@@ -43,6 +50,20 @@ internal data class ClasspathIdentifier(
   val artifact: IdeModuleSourceSet,
   val classpathType: ClasspathType,
 )
+
+/**
+ * Wraps a Tooling API model proxy so it can be used as a cache key using reference identity (`===`) and [System.identityHashCode], avoiding
+ * reflective proxy `equals`/`hashCode` invocations and synchronizing per proxy instance in Guava's [LoadingCache].
+ */
+internal class IdentityKey<out T : Any>(val value: T) {
+  override fun equals(other: Any?): Boolean = other is IdentityKey<*> && value === other.value
+
+  override fun hashCode(): Int = System.identityHashCode(value)
+}
+
+private fun <K : Any, V : Any> LoadingCache<IdentityKey<K>, V>.getByIdentity(proxy: K): V = get(IdentityKey(proxy))
+
+private fun <K : Any, V : Any> Cache<IdentityKey<K>, V>.getByIdentity(proxy: K, loader: () -> V): V = get(IdentityKey(proxy), loader)
 
 data class LibraryIdentity private constructor(val key: Any) {
   companion object {
@@ -56,176 +77,178 @@ data class LibraryIdentity private constructor(val key: Any) {
         }
       )
 
+    internal fun fromLibrary(library: CachedAgpModels.Library): LibraryIdentity =
+      LibraryIdentity(
+        library.libraryInfo?.let { "${it.group}:${it.name}:${it.version}${library.artifact?.absolutePath ?: ""}" }
+          ?: library.projectInfo?.displayName
+          ?: error("Use IDE model as key for project dependencies")
+      )
+
     internal fun fromFile(file: File) = LibraryIdentity(file.path.toString())
 
     @VisibleForTesting fun fromIdeModel(library: IdeUnresolvedLibrary) = LibraryIdentity(library)
   }
-
-  /**
-   * In some cases (explained in the methods below), we prefer one library identity over another to ensure deterministic behavior across
-   * multiple syncs. This class tracks which identity belongs to which library to be able to later compare them and sort them according to a
-   * pre-defined order.
-   */
-  class LibraryIdentityProvider {
-    private val identityToLibrary = mutableMapOf<LibraryIdentity, Library>()
-
-    private val comparator =
-      compareBy<LibraryIdentity, List<String>>(sortedListComparator) { identityToLibrary[it]?.libraryInfo?.capabilities.orEmpty().sorted() }
-        .thenBy(sortedMapEntries) { identityToLibrary[it]?.libraryInfo?.attributes?.entries.orEmpty().sortedBy { it.key } }
-
-    /**
-     * For Android libraries, when the build script classpath is different for each project/build, we might end up running the same
-     * transform for the same artifact multiple times, and the only signal for that we have on this side is the AAR extraction folder. Here
-     * when multiple of those are collapsed together this makes sure we always pick a consistent one across multiple syncs.
-     *
-     * Function returns identity alongside whether the library is updated to make sure the resulting IDE model can be updated too.
-     */
-    internal fun associate(library: Library): Pair<LibraryIdentity, Boolean> =
-      if (library.type == LibraryType.ANDROID_LIBRARY) {
-        associateWithV2AndroidLibrary(library)
-      } else {
-        fromLibrary(library).also { identityToLibrary[it] = library } to false // no need to update non-android libraries
-      }
-
-    private fun associateWithV2AndroidLibrary(library: Library): Pair<LibraryIdentity, Boolean> {
-      var updated = false
-      val identity = fromLibrary(library)
-      identityToLibrary.computeIfPresent(identity) { _, oldLibrary ->
-        val oldFolder = oldLibrary.toExtractedFolder()
-        val newFolder = library.toExtractedFolder()
-        if (oldFolder != null && newFolder != null && newFolder < oldFolder) {
-          updated = true
-          library
-        } else {
-          oldLibrary
-        }
-      } ?: identityToLibrary.put(identity, library)
-      return identity to updated
-    }
-
-    private fun Library.toExtractedFolder() = androidLibraryData?.resFolder?.parentFile?.path?.toString()
-
-    /**
-     * In some cases, artifacts with different set of gradle attributes can end up matching the same artifact, so they end up having the
-     * same identity, and we can use any of them. However, we still want to make sure we pick one consistently across multiple syncs. This
-     * function is used to sort the library table entries in a deterministic order by comparing their attribute and capability sets.
-     */
-    fun compare(identity1: LibraryIdentity, identity2: LibraryIdentity): Int = comparator.compare(identity1, identity2)
-
-    companion object {
-      private val sortedListComparator =
-        Comparator<List<String>> { list1, list2 ->
-          for (i in 0 until min(list1.size, list2.size)) {
-            // Comparing the length first makes sure test fixtures come after a main library, purely for "cosmetic" reasons.
-            compareBy<String> { it.length }.thenBy { it }.compare(list1[i], list2[i]).let { if (it != 0) return@Comparator it }
-          }
-          return@Comparator list1.size - list2.size
-        }
-
-      private val sortedMapEntries =
-        Comparator<List<Map.Entry<String, String>>> { entries1, entries2 ->
-          for (i in 0 until min(entries1.size, entries2.size)) {
-            compareBy<Map.Entry<String, String>> { it.key }
-              .thenBy { it.value }
-              .compare(entries1[i], entries2[i])
-              .let { if (it != 0) return@Comparator it }
-          }
-          return@Comparator entries1.size - entries2.size
-        }
-    }
-  }
 }
 
 class InternedModels(private val buildRootDirectory: File?) {
-  private val lock = ReentrantLock()
-  private val libraryIdentityProvider = LibraryIdentity.LibraryIdentityProvider()
+  private class LibraryEntry(
+    val reference: LibraryReference,
+    @Volatile var model: IdeUnresolvedLibrary,
+    @Volatile var sourceLibrary: CachedAgpModels.Library? = null,
+  )
 
-  @GuardedBy("lock") private val strings: MutableMap<String, String> = HashMap()
-  @GuardedBy("lock") private val libraries: MutableList<IdeUnresolvedLibrary> = mutableListOf()
+  private val nextLibraryIndex = AtomicInteger()
 
-  // Map from a [LibraryIdentity] to an indexed reference in the library table.
-  @GuardedBy("lock") private val keyToLibraryReference = mutableMapOf<LibraryIdentity, LibraryReference>()
+  private val strings = ConcurrentHashMap<String, String>()
+  private val librariesByReference = ConcurrentHashMap<LibraryReference, LibraryEntry>()
+  // Map from a [LibraryIdentity] to its library table entry (reference, IDE model, and source AGP model for deterministic
+  // naming/tie-breaking).
+  private val librariesByIdentity = ConcurrentHashMap<LibraryIdentity, LibraryEntry>()
+
+  private val edgesByProxy: LoadingCache<IdentityKey<Edge>, CachedAgpModels.Edge> =
+    CacheBuilder.newBuilder().build(CacheLoader.from { key -> CachedAgpModels.Edge.createFromProxy(key.value) })
+
+  private val projectInfosByProxy: LoadingCache<IdentityKey<ProjectInfo>, CachedAgpModels.ProjectInfo> =
+    CacheBuilder.newBuilder().build(CacheLoader.from { key -> CachedAgpModels.ProjectInfo.createFromProxy(key.value) })
+
+  private val libraryInfosByProxy: LoadingCache<IdentityKey<LibraryInfo>, CachedAgpModels.LibraryInfo> =
+    CacheBuilder.newBuilder().build(CacheLoader.from { key -> CachedAgpModels.LibraryInfo.createFromProxy(key.value) })
+
+  private val androidLibraryDataByProxy: LoadingCache<IdentityKey<AndroidLibraryData>, CachedAgpModels.AndroidLibraryData> =
+    CacheBuilder.newBuilder().build(CacheLoader.from { key -> CachedAgpModels.AndroidLibraryData.createFromProxy(key.value) })
+
+  private val libraryDataByProxy: Cache<IdentityKey<Library>, CachedAgpModels.Library> = CacheBuilder.newBuilder().build()
+  // CachedAgpModels.Library uses reference identity for equals/hashCode, so it can key ConcurrentHashMap directly without IdentityKey.
+  private val libraryReferencesByLibrary = ConcurrentHashMap<CachedAgpModels.Library, LibraryReference>()
+  private val moduleLibraryIdentitiesByLibrary = ConcurrentHashMap<CachedAgpModels.Library, Optional<LibraryIdentity>>()
 
   var artifactToLibraryReferenceMap: Map<File, LibraryReference>? = null
     private set
 
-  @GuardedBy("lock")
-  internal val projectReferenceToArtifactClasspathMap: MutableMap<ClasspathIdentifier, Pair<IdeDependenciesCoreDirect, Int>> = HashMap()
+  internal val projectReferenceToArtifactClasspathMap = ConcurrentHashMap<ClasspathIdentifier, Pair<IdeDependenciesCoreDirect, Int>>()
 
-  // Locked because sync actions running in parallel look up libraries while others add them.
-  fun lookup(reference: LibraryReference): IdeUnresolvedLibrary = lock.withLock { libraries[reference.libraryIndex] }
+  fun lookup(reference: LibraryReference): IdeUnresolvedLibrary = librariesByReference.getValue(reference).model
 
-  fun intern(string: String) = lock.withLock { strings.getOrPut(string) { string } }
+  fun intern(string: String) = strings.getOrPut(string) { string }
 
   fun internAndroidLibrary(key: IdeUnresolvedLibrary, factory: () -> IdeAndroidLibraryImpl) =
-    createOrGetLibrary(LibraryIdentity.fromIdeModel(key), factory)
+    createOrGetLibrary(LibraryIdentity.fromIdeModel(key), modelFactory = factory)
 
+  internal fun internAndroidLibraryV2(v2Library: CachedAgpModels.Library, factory: () -> IdeAndroidLibraryImpl): LibraryReference =
+    libraryReferencesByLibrary.computeIfAbsent(v2Library) {
+      val identity = LibraryIdentity.fromLibrary(v2Library)
+      librariesByIdentity
+        .compute(identity) { _, existing ->
+          if (existing == null) {
+            createEntry(factory(), v2Library)
+          } else {
+            // For Android libraries, when the build script classpath differs across projects/builds, the same artifact transform can run
+            // multiple times into different AAR extraction folders. Always keep the lexicographically smallest folder for determinism.
+            val oldFolder = existing.sourceLibrary?.androidLibraryData?.extractedFolder
+            val newFolder = v2Library.androidLibraryData?.extractedFolder
+            if (oldFolder != null && newFolder != null && newFolder < oldFolder) {
+              val newModel = factory()
+              existing.sourceLibrary = v2Library
+              existing.model = newModel
+            }
+            existing
+          }
+        }!!
+        .reference
+    }
+
+  @VisibleForTesting
   fun internAndroidLibraryV2(v2Library: Library, factory: () -> IdeAndroidLibraryImpl): LibraryReference =
-    lock.withLock {
-      val (identity, isLibraryHigherPriority) = libraryIdentityProvider.associate(v2Library)
-      return keyToLibraryReference.computeIfPresent(identity) { _, existingReference ->
-        if (isLibraryHigherPriority) {
-          libraries[existingReference.libraryIndex] = factory()
-        }
-        existingReference
-      } ?: createOrGetLibrary(identity, factory)
+    internAndroidLibraryV2(getOrCreateLibraryData(v2Library, hasSourcesAndJavadoc = false), factory)
+
+  fun internJavaLibrary(key: LibraryIdentity, factory: () -> IdeJavaLibraryImpl) = createOrGetLibrary(key, modelFactory = factory)
+
+  internal fun internJavaLibraryV2(library: CachedAgpModels.Library, factory: () -> IdeJavaLibraryImpl): LibraryReference =
+    internV2Library(library, factory)
+
+  @VisibleForTesting
+  fun internJavaLibraryV2(library: Library, factory: () -> IdeJavaLibraryImpl): LibraryReference =
+    internJavaLibraryV2(getOrCreateLibraryData(library, hasSourcesAndJavadoc = false), factory)
+
+  fun internModuleLibrary(key: LibraryIdentity, factory: () -> IdeUnresolvedLibrary) = createOrGetLibrary(key, modelFactory = factory)
+
+  internal fun internModuleLibraryV2(library: CachedAgpModels.Library, factory: () -> IdeUnresolvedLibrary?): LibraryIdentity? =
+    moduleLibraryIdentitiesByLibrary
+      .computeIfAbsent(library) {
+        val ideModel = factory() ?: return@computeIfAbsent Optional.empty()
+        val identity = LibraryIdentity.fromIdeModel(ideModel)
+        internModuleLibrary(identity) { ideModel }
+        Optional.of(identity)
+      }
+      .orElse(null)
+
+  internal fun internUnknownLibraryV2(library: CachedAgpModels.Library, factory: () -> IdeUnresolvedUnknownLibrary): LibraryReference =
+    internV2Library(library, factory)
+
+  @VisibleForTesting
+  fun internUnknownLibraryV2(library: Library, factory: () -> IdeUnresolvedUnknownLibrary): LibraryReference =
+    internUnknownLibraryV2(getOrCreateLibraryData(library, hasSourcesAndJavadoc = false), factory)
+
+  internal fun getOrCreateEdge(edge: Edge): CachedAgpModels.Edge = edgesByProxy.getByIdentity(edge)
+
+  internal fun getOrCreateProjectInfo(projectInfo: ProjectInfo): CachedAgpModels.ProjectInfo =
+    projectInfosByProxy.getByIdentity(projectInfo)
+
+  internal fun getOrCreateLibraryInfo(libraryInfo: LibraryInfo): CachedAgpModels.LibraryInfo =
+    libraryInfosByProxy.getByIdentity(libraryInfo)
+
+  internal fun getOrCreateAndroidLibraryData(data: AndroidLibraryData): CachedAgpModels.AndroidLibraryData =
+    androidLibraryDataByProxy.getByIdentity(data)
+
+  internal fun getOrCreateLibraryData(library: Library, hasSourcesAndJavadoc: Boolean): CachedAgpModels.Library =
+    libraryDataByProxy.getByIdentity(library) {
+      CachedAgpModels.Library.createFromProxy(
+        proxy = library,
+        hasSourcesAndJavadoc = hasSourcesAndJavadoc,
+        getLibraryInfo = ::getOrCreateLibraryInfo,
+        getProjectInfo = ::getOrCreateProjectInfo,
+        getAndroidLibraryData = ::getOrCreateAndroidLibraryData,
+      )
     }
 
-  fun internJavaLibrary(key: LibraryIdentity, factory: () -> IdeJavaLibraryImpl) = createOrGetLibrary(key, factory)
-
-  fun internJavaLibraryV2(library: Library, factory: () -> IdeJavaLibraryImpl) =
-    lock.withLock {
-      val (identity, _) = libraryIdentityProvider.associate(library)
-      createOrGetLibrary(identity, factory)
-    }
-
-  fun internModuleLibrary(key: LibraryIdentity, factory: () -> IdeUnresolvedLibrary) = createOrGetLibrary(key, factory)
-
-  fun internUnknownLibraryV2(library: Library, factory: () -> IdeUnresolvedUnknownLibrary) =
-    lock.withLock {
-      val (identity, _) = libraryIdentityProvider.associate(library)
-      createOrGetLibrary(identity, factory)
-    }
+  private fun internV2Library(library: CachedAgpModels.Library, factory: () -> IdeUnresolvedLibrary): LibraryReference =
+    libraryReferencesByLibrary.computeIfAbsent(library) { createOrGetLibrary(LibraryIdentity.fromLibrary(library), library, factory) }
 
   /**
    * Finds an existing or creates a new library instance that match [key]. When creating a new library generates a unique library name based
    * on its artifact address.
    */
-  private fun createOrGetLibrary(key: LibraryIdentity, modelFactory: () -> IdeUnresolvedLibrary): LibraryReference {
-    return lock.withLock {
-      keyToLibraryReference.computeIfAbsent(key) { LibraryReference(libraries.size).also { libraries.add(modelFactory()) } }
-    }
+  private fun createOrGetLibrary(
+    key: LibraryIdentity,
+    sourceLibrary: CachedAgpModels.Library? = null,
+    modelFactory: () -> IdeUnresolvedLibrary,
+  ): LibraryReference = librariesByIdentity.computeIfAbsent(key) { createEntry(modelFactory(), sourceLibrary) }.reference
+
+  private fun createEntry(model: IdeUnresolvedLibrary, sourceLibrary: CachedAgpModels.Library?): LibraryEntry {
+    val reference = LibraryReference(nextLibraryIndex.getAndIncrement())
+    return LibraryEntry(reference, model, sourceLibrary).also { librariesByReference[reference] = it }
   }
 
   // Note: Naming mechanism is going to change in the future when dependencies and libraries are separated. We will try to assign more
   // meaningful names to libraries representing different artifact variants under the same Gradle coordinates.
   private fun nameLibraries() {
-    data class IdeModelAndReferenceAndIdentity(
-      val ideModel: IdeArtifactLibrary,
-      val reference: LibraryReference,
-      val identity: LibraryIdentity,
-    ) : Comparable<IdeModelAndReferenceAndIdentity> {
-      override fun compareTo(other: IdeModelAndReferenceAndIdentity) = libraryIdentityProvider.compare(this.identity, other.identity)
-    }
-
-    keyToLibraryReference.entries
-      .distinctBy { it.value }
-      .mapNotNull { (key, reference) ->
-        (lookup(reference) as? IdeArtifactLibrary)?.let { IdeModelAndReferenceAndIdentity(it, reference, key) }
-      }
-      .groupBy { convertToLibraryName(it.ideModel.artifactAddress, buildRootDirectory) }
+    (0 until librariesByReference.size)
+      .asSequence()
+      .map { librariesByReference.getValue(LibraryReference(it)) }
+      .filter { it.model is IdeArtifactLibrary }
+      .groupBy { convertToLibraryName((it.model as IdeArtifactLibrary).artifactAddress, buildRootDirectory) }
       .forEach { (libraryName, unnamedLibrariesWithSameName) ->
         var counter = 0
-        unnamedLibrariesWithSameName.sorted().forEach { (library, reference) ->
+        unnamedLibrariesWithSameName.sortedWith(libraryEntryComparator).forEach { entry ->
           val name = if (counter > 0) "$libraryName ($counter)" else libraryName
           val namedLibrary =
-            when (library) {
+            when (val library = entry.model) {
               is IdeAndroidLibraryImpl -> library.copy(name = name)
               is IdeJavaLibraryImpl -> library.copy(name = name)
               else -> null
             }
           if (namedLibrary != null) {
-            libraries[reference.libraryIndex] = namedLibrary
+            entry.model = namedLibrary
             counter++
           }
         }
@@ -235,7 +258,7 @@ class InternedModels(private val buildRootDirectory: File?) {
   // This will be initialized at the end, at which point we also name the libraries if there are any duplicates
   fun createLibraryTable(): IdeUnresolvedLibraryTableImpl {
     nameLibraries()
-    return IdeUnresolvedLibraryTableImpl(libraries.toList())
+    return IdeUnresolvedLibraryTableImpl(List(librariesByReference.size) { librariesByReference.getValue(LibraryReference(it)).model })
   }
 
   /** Prepares [ModelCache] for running any post-processors previously returned in [IdeModelWithPostProcessor] instances. */
@@ -258,11 +281,39 @@ class InternedModels(private val buildRootDirectory: File?) {
   }
 
   internal fun addProjectReferenceToArtifactClasspath(id: ClasspathIdentifier, pair: Pair<IdeDependenciesCoreDirect, Int>) {
-    lock.withLock { projectReferenceToArtifactClasspathMap.putIfAbsent(id, pair) }
+    projectReferenceToArtifactClasspathMap.putIfAbsent(id, pair)
   }
 
   internal fun getProjectReferenceToArtifactClasspath(classpathId: ClasspathIdentifier) =
-    lock.withLock { projectReferenceToArtifactClasspathMap[classpathId] }
+    projectReferenceToArtifactClasspathMap[classpathId]
 
-  @VisibleForTesting fun getLibraryByKey(libraryIdentity: LibraryIdentity) = lock.withLock { keyToLibraryReference[libraryIdentity] }
+  @VisibleForTesting fun getLibraryByKey(libraryIdentity: LibraryIdentity) = librariesByIdentity[libraryIdentity]?.reference
+
+  companion object {
+    private fun <T> lexicographicalComparator(elementComparator: Comparator<T>): Comparator<List<T>> = Comparator { list1, list2 ->
+      for (i in 0 until min(list1.size, list2.size)) {
+        val comparison = elementComparator.compare(list1[i], list2[i])
+        if (comparison != 0) return@Comparator comparison
+      }
+      list1.size - list2.size
+    }
+
+    // Comparing length first makes sure test fixtures come after a main library, purely for "cosmetic" reasons.
+    private val sortedCapabilitiesComparator = lexicographicalComparator(compareBy<String> { it.length }.thenBy { it })
+
+    private val sortedAttributesComparator = lexicographicalComparator(compareBy<Map.Entry<String, String>> { it.key }.thenBy { it.value })
+
+    /**
+     * Sorts library entries sharing a display name deterministically across syncs by their sorted capabilities, sorted attributes, and
+     * artifact path.
+     */
+    private val libraryEntryComparator: Comparator<LibraryEntry> =
+      compareBy<LibraryEntry, List<String>>(sortedCapabilitiesComparator) {
+          it.sourceLibrary?.libraryInfo?.sortedCapabilities.orEmpty()
+        }
+        .thenBy(sortedAttributesComparator) {
+          it.sourceLibrary?.libraryInfo?.sortedAttributes.orEmpty()
+        }
+        .thenBy { it.sourceLibrary?.artifact?.absolutePath.orEmpty() }
+  }
 }

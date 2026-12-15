@@ -1,0 +1,7 @@
+# Bug component: 148145
+set noparent
+rpaquay@google.com
+namratapal@google.com
+iayushj@google.com
+rosej@google.com
+include platform/tools/base:/owners/android_studio_OWNERS

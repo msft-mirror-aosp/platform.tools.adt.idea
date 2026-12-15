@@ -394,6 +394,218 @@ class GradlePluginsRefactoringProcessorTest : UpgradeGradleFileModelTestCase() {
     verifyFileContents(buildFile, TestFileName("GradlePlugins/AndroidXRoomVersionInDslExpected"))
   }
 
+  @Test
+  fun testSharedPluginVersionCatalogRefIsDeduplicated() {
+    runWriteAction {
+      VfsUtil.saveText(
+        versionCatalogFile,
+        """
+        [versions]
+        kotlin = "1.5.0"
+
+        [plugins]
+        kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+        kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+        """
+          .trimIndent() + "\n",
+      )
+      VfsUtil.saveText(
+        buildFile,
+        if (isGroovy) {
+          """
+          plugins {
+            alias libs.plugins.kotlin.android apply false
+            alias libs.plugins.kotlin.compose apply false
+          }
+          """
+            .trimIndent()
+        } else {
+          """
+          plugins {
+            alias(libs.plugins.kotlin.android) apply false
+            alias(libs.plugins.kotlin.compose) apply false
+          }
+          """
+            .trimIndent()
+        },
+      )
+    }
+    val processor = GradlePluginsRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("7.4.0"))
+    val usages = processor.findUsages()
+    Assert.assertEquals(1, usages.size)
+    Assert.assertEquals("libs.versions.toml", usages[0].element?.containingFile?.name)
+    processor.run()
+    Assert.assertTrue(VfsUtilCore.loadText(versionCatalogFile).contains("kotlin = \"1.6.21\""))
+  }
+
+  @Test
+  fun testSharedPluginVersionUsesHighestMinimumVersion() {
+    runWriteAction {
+      VfsUtil.saveText(
+        versionCatalogFile,
+        """
+        [versions]
+        shared = "1.5.0"
+
+        [plugins]
+        kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "shared" }
+        safeargs = { id = "androidx.navigation.safeargs", version.ref = "shared" }
+        """
+          .trimIndent() + "\n",
+      )
+      VfsUtil.saveText(
+        buildFile,
+        if (isGroovy) {
+          """
+          plugins {
+            alias libs.plugins.kotlin.android apply false
+            alias libs.plugins.safeargs apply false
+          }
+          """
+            .trimIndent()
+        } else {
+          """
+          plugins {
+            alias(libs.plugins.kotlin.android) apply false
+            alias(libs.plugins.safeargs) apply false
+          }
+          """
+            .trimIndent()
+        },
+      )
+    }
+    val processor = GradlePluginsRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("7.4.0"))
+    val usages = processor.findUsages()
+    Assert.assertEquals(1, usages.size)
+    processor.run()
+    Assert.assertTrue(VfsUtilCore.loadText(versionCatalogFile).contains("shared = \"2.4.1\""))
+  }
+
+  @Test
+  fun testSharedPluginVersionKeepsHigherMinimumVersionFirst() {
+    runWriteAction {
+      VfsUtil.saveText(
+        versionCatalogFile,
+        """
+        [versions]
+        shared = "1.5.0"
+
+        [plugins]
+        safeargs = { id = "androidx.navigation.safeargs", version.ref = "shared" }
+        kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "shared" }
+        """
+          .trimIndent() + "\n",
+      )
+      VfsUtil.saveText(
+        buildFile,
+        if (isGroovy) {
+          """
+          plugins {
+            alias libs.plugins.safeargs apply false
+            alias libs.plugins.kotlin.android apply false
+          }
+          """
+            .trimIndent()
+        } else {
+          """
+          plugins {
+            alias(libs.plugins.safeargs) apply false
+            alias(libs.plugins.kotlin.android) apply false
+          }
+          """
+            .trimIndent()
+        },
+      )
+    }
+    val processor = GradlePluginsRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("7.4.0"))
+    val usages = processor.findUsages()
+    Assert.assertEquals(1, usages.size)
+    processor.run()
+    Assert.assertTrue(VfsUtilCore.loadText(versionCatalogFile).contains("shared = \"2.4.1\""))
+  }
+
+  @Test
+  fun testSharedInlineCatalogPluginVersionAcrossModulesIsDeduplicated() {
+    val moduleBuild =
+      if (isGroovy) {
+        """
+        plugins {
+          alias libs.plugins.kotlin.android
+        }
+        """
+          .trimIndent()
+      } else {
+        """
+        plugins {
+          alias(libs.plugins.kotlin.android)
+        }
+        """
+          .trimIndent()
+      }
+    runWriteAction {
+      VfsUtil.saveText(
+        versionCatalogFile,
+        """
+        [plugins]
+        kotlin-android = { id = "org.jetbrains.kotlin.android", version = "1.5.0" }
+        """
+          .trimIndent() + "\n",
+      )
+      VfsUtil.saveText(settingsFile, "include(\":lib1\", \":lib2\")\n")
+      for (dir in listOf("lib1", "lib2")) {
+        val file = projectRule.fixture.tempDirFixture.createFile(FileUtils.toSystemDependentPath("$dir/$buildFileName"))
+        VfsUtil.saveText(file, moduleBuild)
+      }
+    }
+    val processor = GradlePluginsRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("7.4.0"))
+    val usages = processor.findUsages()
+    Assert.assertEquals(1, usages.size)
+    Assert.assertEquals("libs.versions.toml", usages[0].element?.containingFile?.name)
+    processor.run()
+    Assert.assertTrue(VfsUtilCore.loadText(versionCatalogFile).contains("version = \"1.6.21\""))
+  }
+
+  @Test
+  fun testSharedCompactCatalogPluginVersionAcrossModulesIsDeduplicated() {
+    val moduleBuild =
+      if (isGroovy) {
+        """
+        plugins {
+          alias libs.plugins.kotlin.android
+        }
+        """
+          .trimIndent()
+      } else {
+        """
+        plugins {
+          alias(libs.plugins.kotlin.android)
+        }
+        """
+          .trimIndent()
+      }
+    runWriteAction {
+      VfsUtil.saveText(
+        versionCatalogFile,
+        """
+        [plugins]
+        kotlin-android = "org.jetbrains.kotlin.android:1.5.0"
+        """
+          .trimIndent() + "\n",
+      )
+      VfsUtil.saveText(settingsFile, "include(\":lib1\", \":lib2\")\n")
+      for (dir in listOf("lib1", "lib2")) {
+        val file = projectRule.fixture.tempDirFixture.createFile(FileUtils.toSystemDependentPath("$dir/$buildFileName"))
+        VfsUtil.saveText(file, moduleBuild)
+      }
+    }
+    val processor = GradlePluginsRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("7.4.0"))
+    val usages = processor.findUsages()
+    Assert.assertEquals(1, usages.size)
+    Assert.assertEquals("libs.versions.toml", usages[0].element?.containingFile?.name)
+    processor.run()
+    Assert.assertTrue(VfsUtilCore.loadText(versionCatalogFile).contains("org.jetbrains.kotlin.android:1.6.21"))
+  }
+
   private fun writeToVersionCatalogFile(fileName: TestFileName) {
     val testFile = fileName.toFile(testDataPath, ".toml")
     Assert.assertTrue(testFile.exists())

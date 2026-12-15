@@ -30,7 +30,9 @@ public:
   JObjectArray NewPointerPropertiesArray(int32_t length);
   JObject NewPointerProperties();
   void SetPointerToolType(const JObject& pointer_properties, int32_t tool_type);
+  int32_t GetPointerToolType(const JObject& pointer_properties) const;
   void SetPointerId(const JObject& pointer_properties, int32_t id);
+  int32_t GetPointerId(const JObject& pointer_properties) const;
 
   JObjectArray NewPointerCoordsArray(int32_t length);
   JObject NewPointerCoords();

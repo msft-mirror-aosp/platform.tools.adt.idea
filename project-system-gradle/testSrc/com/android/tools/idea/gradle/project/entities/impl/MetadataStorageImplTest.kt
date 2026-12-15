@@ -17,9 +17,13 @@ package com.android.tools.idea.gradle.project.entities.impl
 
 import com.google.common.truth.Expect
 import com.google.common.truth.Truth.assertThat
+import com.intellij.platform.workspace.storage.WorkspaceEntityInternalApi
 import com.intellij.platform.workspace.storage.metadata.impl.MetadataStorageBase
+import com.intellij.platform.workspace.storage.metadata.model.EntityMetadata
+import com.intellij.platform.workspace.storage.metadata.model.ExtPropertyMetadata
 import com.intellij.platform.workspace.storage.metadata.model.ExtendableClassMetadata
 import com.intellij.platform.workspace.storage.metadata.model.FinalClassMetadata
+import com.intellij.platform.workspace.storage.metadata.model.OwnPropertyMetadata
 import com.intellij.platform.workspace.storage.metadata.model.StorageTypeMetadata
 import com.intellij.platform.workspace.storage.metadata.model.ValueTypeMetadata
 import kotlin.reflect.KClass
@@ -36,9 +40,9 @@ import org.junit.runners.model.Statement
  * Verifies via reflection that all classes and properties recorded in `MetadataStorageImpl` stay in sync with their runtime class
  * declarations.
  *
- * If this test fails after modifying an entity or model class reachable from `GradleAndroidModelEntity`, `GradleModuleModelEntity`, or
- * `GradleProjectPathEntity`, regenerate the Workspace Model implementation files under `tools/adt/idea/project-system-gradle/gen/` using
- * the `"Generate Workspace Model Implementation"` action in IntelliJ IDEA.
+ * If this test fails after modifying an entity or model class reachable from `GradleAndroidModelEntity`, `GradleModuleModelEntity`,
+ * `GradleProjectPathEntity`, or `NdkModuleModelEntity`, regenerate the Workspace Model implementation files under
+ * `tools/adt/idea/project-system-gradle/gen/` using the `"Generate Workspace Model Implementation"` action in IntelliJ IDEA.
  */
 @RunWith(JUnit4::class)
 class MetadataStorageImplTest {
@@ -124,7 +128,73 @@ class MetadataStorageImplTest {
       }
     }
   }
+
+  @Test
+  fun metadataHashesMatchMetadata() {
+    val storage =
+      Class.forName("com.android.tools.idea.gradle.project.entities.impl.MetadataStorageImpl").getDeclaredField("INSTANCE").get(null)
+        as MetadataStorageBase
+    storage.getMetadataByTypeFqnOrNull("")
+    val field =
+      MetadataStorageBase::class.java.getDeclaredField("metadataByTypeFqn").apply {
+        isAccessible = true
+      }
+    @Suppress("UNCHECKED_CAST") val metadataByTypeFqn = field.get(storage) as Map<String, StorageTypeMetadata>
+    assertThat(metadataByTypeFqn).isNotEmpty()
+
+    for ((fqName, metadata) in metadataByTypeFqn.entries.sortedBy { it.key }) {
+      val expectedHash = metadata.toCodegenConstructorString().hashCode()
+      expect
+        .withMessage("$fqName metadataHash in MetadataStorageImpl")
+        .that(storage.getMetadataHashByTypeFqnOrNull(fqName))
+        .isEqualTo(expectedHash)
+    }
+  }
 }
+
+private const val METAMODEL_PKG = "com.intellij.platform.workspace.storage.metadata.model"
+private const val STORAGE_PKG = "com.intellij.platform.workspace.storage"
+
+private fun codegenFqn(pkg: String, name: String): String = "#uC03o#$pkg@@${name.substringBefore('.')}#$name"
+
+private fun String.quoteForCodegen(): String = "\"${replace("$", "\\$")}\""
+
+private fun List<String>.toCodegenList(): String = "listOf(${joinToString(",")})"
+
+private fun StorageTypeMetadata.toCodegenConstructorString(): String =
+  when (this) {
+    is EntityMetadata ->
+      "${codegenFqn(METAMODEL_PKG, "EntityMetadata")}(fqName = ${fqName.quoteForCodegen()}, entityDataFqName = ${entityDataFqName.quoteForCodegen()}, supertypes = ${supertypes.map { it.quoteForCodegen() }.toCodegenList()}, properties = ${properties.map { it.toCodegenConstructorString() }.toCodegenList()}, extProperties = ${extProperties.map { it.toCodegenConstructorString() }.toCodegenList()}, isAbstract = $isAbstract)"
+    is FinalClassMetadata.ClassMetadata ->
+      "${codegenFqn(METAMODEL_PKG, "FinalClassMetadata.ClassMetadata")}(fqName = ${fqName.quoteForCodegen()}, properties = ${properties.map { it.toCodegenConstructorString() }.toCodegenList()}, supertypes = ${supertypes.map { it.quoteForCodegen() }.toCodegenList()})"
+    is FinalClassMetadata.ObjectMetadata ->
+      "${codegenFqn(METAMODEL_PKG, "FinalClassMetadata.ObjectMetadata")}(fqName = ${fqName.quoteForCodegen()}, properties = ${properties.map { it.toCodegenConstructorString() }.toCodegenList()}, supertypes = ${supertypes.map { it.quoteForCodegen() }.toCodegenList()})"
+    is FinalClassMetadata.EnumClassMetadata ->
+      "${codegenFqn(METAMODEL_PKG, "FinalClassMetadata.EnumClassMetadata")}(fqName = ${fqName.quoteForCodegen()}, properties = ${properties.map { it.toCodegenConstructorString() }.toCodegenList()}, supertypes = ${supertypes.map { it.quoteForCodegen() }.toCodegenList()}, values = ${values.map { it.quoteForCodegen() }.toCodegenList()})"
+    is FinalClassMetadata.KnownClass ->
+      "${codegenFqn(METAMODEL_PKG, "FinalClassMetadata.KnownClass")}(fqName = ${fqName.quoteForCodegen()})"
+    is ExtendableClassMetadata.AbstractClassMetadata ->
+      "${codegenFqn(METAMODEL_PKG, "ExtendableClassMetadata.AbstractClassMetadata")}(fqName = ${fqName.quoteForCodegen()}, subclasses = ${subclasses.map { it.toCodegenConstructorString() }.toCodegenList()}, supertypes = ${supertypes.map { it.quoteForCodegen() }.toCodegenList()})"
+  }
+
+private fun OwnPropertyMetadata.toCodegenConstructorString(): String =
+  "${codegenFqn(METAMODEL_PKG, "OwnPropertyMetadata")}(isComputable = $isComputable, isKey = $isKey, isOpen = $isOpen, name = ${name.quoteForCodegen()}, valueType = ${valueType.toCodegenConstructorString()}, withDefault = $withDefault)"
+
+private fun ExtPropertyMetadata.toCodegenConstructorString(): String =
+  "${codegenFqn(METAMODEL_PKG, "ExtPropertyMetadata")}(isComputable = $isComputable, isOpen = $isOpen, name = ${name.quoteForCodegen()}, receiverFqn = ${receiverFqn.quoteForCodegen()}, valueType = ${valueType.toCodegenConstructorString()}, withDefault = $withDefault)"
+
+@OptIn(WorkspaceEntityInternalApi::class)
+private fun ValueTypeMetadata.toCodegenConstructorString(): String =
+  when (this) {
+    is ValueTypeMetadata.ParameterizedType ->
+      "${codegenFqn(METAMODEL_PKG, "ValueTypeMetadata.ParameterizedType")}(generics = ${generics.map { it.toCodegenConstructorString() }.toCodegenList()}, primitive = ${primitive.toCodegenConstructorString()})"
+    is ValueTypeMetadata.SimpleType.PrimitiveType ->
+      "primitiveType$type${if (isNullable) "Nullable" else "NotNullable"}"
+    is ValueTypeMetadata.SimpleType.CustomType ->
+      "${codegenFqn(METAMODEL_PKG, "ValueTypeMetadata.SimpleType.CustomType")}(isNullable = $isNullable, typeMetadata = ${typeMetadata.toCodegenConstructorString()})"
+    is ValueTypeMetadata.EntityReference ->
+      "${codegenFqn(METAMODEL_PKG, "ValueTypeMetadata.EntityReference")}(connectionType = ${codegenFqn(STORAGE_PKG, "ConnectionId.ConnectionType")}.${connectionType.name}, entityFqName = ${entityFqName.quoteForCodegen()}, isChild = $isChild, isNullable = $isNullable)"
+  }
 
 private fun KClass<*>.leafSealedSubclasses(): List<KClass<*>> = sealedSubclasses.flatMap {
   if (it.isSealed) it.leafSealedSubclasses() else listOf(it)
@@ -171,8 +241,9 @@ private val REMEDIATION_MESSAGE =
 
   Why this failed:
     A class reachable from the Workspace Model entities in `intellij.android.projectSystem.gradle`
-    (`GradleAndroidModelEntity`, `GradleModuleModelEntity`, or `GradleProjectPathEntity`) changed its
-    Kotlin properties, sealed subclasses, or enum constants without updating
+    (`GradleAndroidModelEntity`, `GradleModuleModelEntity`, `GradleProjectPathEntity`, or
+    `NdkModuleModelEntity`) changed its Kotlin properties, sealed subclasses, or enum constants
+    without updating
     `tools/adt/idea/project-system-gradle/gen/com/android/tools/idea/gradle/project/entities/impl/MetadataStorageImpl.kt`.
     Stale metadata in `MetadataStorageImpl.kt` causes runtime errors when the IDE serializes or
     deserializes cached Workspace Model entities (see b/532118189).

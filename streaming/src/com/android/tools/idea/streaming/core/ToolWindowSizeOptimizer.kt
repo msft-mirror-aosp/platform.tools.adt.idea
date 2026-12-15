@@ -20,15 +20,12 @@ import com.intellij.ide.DataManager
 import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.ui.Splitter
 import com.intellij.openapi.wm.ex.ToolWindowEx
-import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
-import java.awt.Rectangle
 import javax.swing.JScrollPane
 import javax.swing.JViewport
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /** Optimizes the size of the tool window and/or split panes to remove or minimize empty space around a [ZoomablePanel]. */
 internal class ToolWindowSizeOptimizer(displayView: ZoomablePanel) : ToolWindowResizer(displayView) {
@@ -57,80 +54,42 @@ internal class ToolWindowSizeOptimizer(displayView: ZoomablePanel) : ToolWindowR
 
     val rootContainer = findRootContainer()
     val isDetached = toolWindow.isDetached
-    val canResizeToolWindowWidth = isDetached || !toolWindow.anchor.isHorizontal
-    val canResizeToolWindowHeight = isDetached || toolWindow.anchor.isHorizontal
+    val canExpandToolWindowWidth = isDetached || !toolWindow.anchor.isHorizontal
+    val canShrinkToolWindowWidth = canExpandToolWindowWidth && (isDetached || !isWidthTiedToAnotherToolWindow(rootContainer))
+    val canExpandToolWindowHeight = isDetached || toolWindow.anchor.isHorizontal
+    val canShrinkToolWindowHeight = canExpandToolWindowHeight && (isDetached || !isHeightTiedToAnotherToolWindow(rootContainer))
+    val toolWindowCapabilities =
+      ResizeCapabilities(
+        canExpandWidth = canExpandToolWindowWidth,
+        canExpandHeight = canExpandToolWindowHeight,
+        canShrinkWidth = canShrinkToolWindowWidth,
+        canShrinkHeight = canShrinkToolWindowHeight,
+      )
     val hasHorizontalSplitter = hasSplitterAncestor(viewport, rootContainer, isVertical = false)
     val hasVerticalSplitter = hasSplitterAncestor(viewport, rootContainer, isVertical = true)
-    val canAdjustWidth = canResizeToolWindowWidth || hasHorizontalSplitter
-    val canAdjustHeight = canResizeToolWindowHeight || hasVerticalSplitter
-
-    var desiredSize =
-      computeDesiredSizeForHeight(
+    val canShrinkWidth = canShrinkToolWindowWidth || hasHorizontalSplitter
+    val canShrinkHeight = canShrinkToolWindowHeight || hasVerticalSplitter
+    val maxWidth =
+      computeMaxComponentSizes(viewport, rootContainer, canExpandToolWindowWidth, isVertical = false)
+        .getValue(viewport)
+        .coerceAtLeast(availableWidth)
+    val maxHeight =
+      computeMaxComponentSizes(viewport, rootContainer, canExpandToolWindowHeight, isVertical = true)
+        .getValue(viewport)
+        .coerceAtLeast(availableHeight)
+    val desiredSize =
+      computeDesiredSize(
         scrollPane,
         actualSize,
         currentScale,
         availableWidth,
         availableHeight,
-        availableHeight,
-        canAdjustWidth,
-        canAdjustHeight,
+        maxWidth,
+        maxHeight,
+        canShrinkWidth,
+        canShrinkHeight,
       )
-    val initialImageHeight = desiredSize.height
-    val devicePanel = displayView.findAncestor<AbstractDevicePanel<*>>()
-    val toolbarPanel = (devicePanel?.layout as? BorderLayout)?.getLayoutComponent(BorderLayout.NORTH)
-    val originalToolbarBounds = toolbarPanel?.bounds?.let { Rectangle(it) }
-    val originalToolbarHeight = toolbarPanel?.height ?: 0
-    var toolbarHeightDelta = 0
-    if (canAdjustWidth) {
-      toolbarHeightDelta =
-        updateToolbarHeightForWidth(
-          viewport,
-          desiredSize.width,
-          originalToolbarHeight,
-          originalToolbarBounds,
-          canResizeToolWindowWidth,
-          canResizeToolWindowHeight,
-        )
-      if (!canResizeToolWindowHeight && toolbarHeightDelta != 0 && devicePanel != null) {
-        val shareRatio = if (canAdjustHeight) computeVerticalShareRatio(viewport, devicePanel) else 1.0
-        for (i in 0 until 5) {
-          val effectiveHeight = (availableHeight - (toolbarHeightDelta * shareRatio).roundToInt()).coerceAtLeast(1)
-          if (canAdjustHeight && initialImageHeight <= effectiveHeight) {
-            break
-          }
-          desiredSize =
-            computeDesiredSizeForHeight(
-              scrollPane,
-              actualSize,
-              currentScale,
-              availableWidth,
-              availableHeight,
-              effectiveHeight,
-              canAdjustWidth,
-              canAdjustHeight,
-            )
-          val newToolbarHeightDelta =
-            updateToolbarHeightForWidth(
-              viewport,
-              desiredSize.width,
-              originalToolbarHeight,
-              originalToolbarBounds,
-              canResizeToolWindowWidth,
-              canResizeToolWindowHeight,
-            )
-          if (newToolbarHeightDelta == toolbarHeightDelta) {
-            break
-          }
-          toolbarHeightDelta = newToolbarHeightDelta
-        }
-      }
-    }
-
-    if (desiredSize.width == availableWidth && desiredSize.height == availableHeight && toolbarHeightDelta == 0) {
-      if (toolbarPanel != null && originalToolbarBounds != null) {
-        toolbarPanel.bounds = Rectangle(originalToolbarBounds)
-        layoutToolbarPanel(toolbarPanel)
-      }
+    if (desiredSize.width == availableWidth && desiredSize.height == availableHeight) {
       return
     }
 
@@ -139,10 +98,29 @@ internal class ToolWindowSizeOptimizer(displayView: ZoomablePanel) : ToolWindowR
       viewport = viewport,
       rootContainer = rootContainer,
       desiredSize = desiredSize,
-      toolbarHeightDelta = toolbarHeightDelta,
       isDetached = isDetached,
-      canResizeToolWindowWidth = canResizeToolWindowWidth,
-      canResizeToolWindowHeight = canResizeToolWindowHeight,
+      capabilities = toolWindowCapabilities,
+      recomputeDesiredHeight =
+        // Horizontal clamping can only change desired height when expanding a zoomed-in view forces a horizontal scrollbar.
+        if (currentScale > 1.0 && desiredSize.width > availableWidth) {
+          { actualViewportWidth ->
+            val effectiveMaxWidth = min(maxWidth, actualViewportWidth.coerceAtLeast(availableWidth))
+            computeDesiredSize(
+                scrollPane,
+                actualSize,
+                currentScale,
+                availableWidth,
+                availableHeight,
+                effectiveMaxWidth,
+                maxHeight,
+                canShrinkWidth,
+                canShrinkHeight,
+              )
+              .height
+          }
+        } else {
+          null
+        },
     )
     restoreScaleIfNeeded(actualSize, currentScale, scrollPane)
     toolWindow.component.revalidate()
@@ -160,52 +138,111 @@ internal class ToolWindowSizeOptimizer(displayView: ZoomablePanel) : ToolWindowR
     }
   }
 
-  private fun computeDesiredSizeForHeight(
+  private fun computeDesiredSize(
     scrollPane: JScrollPane?,
     actualSize: Dimension,
     currentScale: Double,
     availableWidth: Int,
     availableHeight: Int,
-    targetAvailableHeight: Int,
-    canAdjustWidth: Boolean,
-    canAdjustHeight: Boolean,
+    maxWidth: Int,
+    maxHeight: Int,
+    canShrinkWidth: Boolean,
+    canShrinkHeight: Boolean,
   ): Dimension {
     if (currentScale > 1.0) {
       val imageWidth = computeLogicalSizeForScale(actualSize.width, currentScale)
       val imageHeight = computeLogicalSizeForScale(actualSize.height, currentScale)
-      val verticalScrollBarWidth =
-        if (!canAdjustHeight && targetAvailableHeight < imageHeight) scrollPane?.verticalScrollBar?.preferredSize?.width ?: 0 else 0
-      val horizontalScrollBarHeight =
-        if (!canAdjustWidth && availableWidth < imageWidth) scrollPane?.horizontalScrollBar?.preferredSize?.height ?: 0 else 0
-      val width = if (canAdjustWidth) imageWidth + verticalScrollBarWidth else availableWidth
-      val height = if (canAdjustHeight) imageHeight + horizontalScrollBarHeight else availableHeight
+      val hBarPrefHeight = scrollPane?.horizontalScrollBar?.preferredSize?.height ?: 0
+      val vBarPrefWidth = scrollPane?.verticalScrollBar?.preferredSize?.width ?: 0
+      var needHBar = imageWidth > maxWidth
+      var needVBar = imageHeight + (if (needHBar) hBarPrefHeight else 0) > maxHeight
+      if (needVBar && !needHBar && imageWidth + vBarPrefWidth > maxWidth) {
+        needHBar = true
+        needVBar = imageHeight + hBarPrefHeight > maxHeight
+      }
+      val desiredWidth = imageWidth + (if (needVBar) vBarPrefWidth else 0)
+      val width =
+        when {
+          desiredWidth > availableWidth -> desiredWidth.coerceAtMost(maxWidth)
+          desiredWidth < availableWidth -> if (canShrinkWidth) desiredWidth else availableWidth
+          else -> availableWidth
+        }
+      val desiredHeight = imageHeight + (if (needHBar) hBarPrefHeight else 0)
+      val height =
+        when {
+          desiredHeight > availableHeight -> desiredHeight.coerceAtMost(maxHeight).coerceAtLeast(availableHeight)
+          desiredHeight < availableHeight -> if (canShrinkHeight) desiredHeight else availableHeight
+          else -> availableHeight
+        }
       return Dimension(width, height)
     }
     val screenScalingFactor = displayView.screenScalingFactor
     val availablePhysicalWidth = availableWidth.scaled(screenScalingFactor)
     val maxScaleX = roundDownToNaturalNumberOrNearestSmallFraction(availablePhysicalWidth.toDouble() / actualSize.width)
-    val physicalHeight = targetAvailableHeight.scaled(screenScalingFactor)
+    val physicalHeight = availableHeight.scaled(screenScalingFactor)
     val maxScaleY = roundDownToNaturalNumberOrNearestSmallFraction(physicalHeight.toDouble() / actualSize.height)
     val fitScale = min(maxScaleX, maxScaleY)
     val imageWidth =
       if (fitScale < 1.0 && maxScaleX <= maxScaleY) availableWidth
       else computeLogicalSizeForScale(actualSize.width, fitScale).coerceAtMost(availableWidth)
     val imageHeight =
-      if (fitScale < 1.0 && maxScaleY <= maxScaleX) targetAvailableHeight
-      else computeLogicalSizeForScale(actualSize.height, fitScale).coerceAtMost(targetAvailableHeight)
+      if (fitScale < 1.0 && maxScaleY <= maxScaleX) availableHeight
+      else computeLogicalSizeForScale(actualSize.height, fitScale).coerceAtMost(availableHeight)
     val width =
       when {
-        !canAdjustWidth -> availableWidth
-        canAdjustHeight || imageWidth < availableWidth -> imageWidth
-        else -> computeLogicalSizeForScale(actualSize.width, maxScaleY)
+        !canShrinkHeight ->
+          computeExpandedDimensionOrNull(actualSize.width, maxScaleY, fitScale, availableWidth, maxWidth)
+            ?: if (canShrinkWidth && imageWidth < availableWidth) imageWidth else availableWidth
+        canShrinkWidth && imageWidth < availableWidth -> imageWidth
+        else -> availableWidth
       }
     val height =
       when {
-        !canAdjustHeight -> availableHeight
-        canAdjustWidth || imageHeight < targetAvailableHeight -> imageHeight
-        else -> computeLogicalSizeForScale(actualSize.height, maxScaleX)
+        !canShrinkWidth ->
+          computeExpandedDimensionOrNull(actualSize.height, maxScaleX, fitScale, availableHeight, maxHeight)
+            ?: if (canShrinkHeight && imageHeight < availableHeight) imageHeight else availableHeight
+        canShrinkHeight && imageHeight < availableHeight -> imageHeight
+        else -> availableHeight
       }
     return Dimension(width, height)
+  }
+
+  private fun computeExpandedDimensionOrNull(
+    actualDim: Int,
+    orthogonalMaxScale: Double,
+    currentFitScale: Double,
+    minDim: Int,
+    maxDim: Int,
+  ): Int? {
+    if (maxDim <= minDim || orthogonalMaxScale <= currentFitScale) {
+      return null
+    }
+    if (maxDim == Int.MAX_VALUE) {
+      return computeLogicalSizeForScale(actualDim, orthogonalMaxScale).coerceAtLeast(minDim)
+    }
+    val achievableScale =
+      roundDownToNaturalNumberOrNearestSmallFraction(maxDim.scaled(displayView.screenScalingFactor).toDouble() / actualDim)
+    val targetScale = min(orthogonalMaxScale, achievableScale)
+    if (targetScale <= currentFitScale) {
+      return null
+    }
+    return if (targetScale < 1.0 && achievableScale < orthogonalMaxScale) {
+      maxDim
+    } else {
+      computeLogicalSizeForScale(actualDim, targetScale).coerceIn(minDim, maxDim)
+    }
+  }
+
+  private fun isWidthTiedToAnotherToolWindow(rootContainer: Component): Boolean {
+    val splitter = rootContainer.parent as? Splitter ?: return false
+    val other = if (rootContainer === splitter.firstComponent) splitter.secondComponent else splitter.firstComponent
+    return other != null && other.isVisible && splitter.isVertical
+  }
+
+  private fun isHeightTiedToAnotherToolWindow(rootContainer: Component): Boolean {
+    val splitter = rootContainer.parent as? Splitter ?: return false
+    val other = if (rootContainer === splitter.firstComponent) splitter.secondComponent else splitter.firstComponent
+    return other != null && other.isVisible && !splitter.isVertical
   }
 
   private fun computeTargetWidth(
@@ -230,8 +267,8 @@ internal class ToolWindowSizeOptimizer(displayView: ZoomablePanel) : ToolWindowR
           component,
           child === component.firstComponent,
           childWidth,
-          canResizeSplitter,
           updateSplitter = true,
+          canExpandRoot = canResizeSplitter,
         )
       } else {
         childWidth + (component.width - child.width)
@@ -254,86 +291,10 @@ internal class ToolWindowSizeOptimizer(displayView: ZoomablePanel) : ToolWindowR
     }
   }
 
-  private fun computeToolbarHeightDeltas(
-    rootContainer: Component,
-    allocatedWidth: Int,
-    activeChildren: Map<Component, List<Component>>,
-    canResizeToolWindowWidth: Boolean,
-  ): Map<AbstractDevicePanel<*>, Int> {
-    val toolbarHeightDeltas = HashMap<AbstractDevicePanel<*>, Int>()
-    allocateWidth(rootContainer, allocatedWidth, rootContainer, activeChildren, canResizeToolWindowWidth, toolbarHeightDeltas)
-    return toolbarHeightDeltas
-  }
-
-  private fun allocateWidth(
-    c: Component,
-    allocatedWidth: Int,
-    rootContainer: Component,
-    activeChildren: Map<Component, List<Component>>,
-    canResizeToolWindowWidth: Boolean,
-    toolbarHeightDeltas: MutableMap<AbstractDevicePanel<*>, Int>,
-  ) {
-    if (c is AbstractDevicePanel<*>) {
-      val toolbarPanel = (c.layout as? BorderLayout)?.getLayoutComponent(BorderLayout.NORTH)
-      if (toolbarPanel != null) {
-        val originalBounds = Rectangle(toolbarPanel.bounds)
-        val canAdjustPanelWidth = canResizeToolWindowWidth || hasSplitterAncestor(c, rootContainer, isVertical = false)
-        if (canAdjustPanelWidth) {
-          toolbarHeightDeltas[c] = updateDevicePanelToolbarHeightForWidth(c, allocatedWidth, toolbarPanel.height, originalBounds)
-        }
-      }
-    }
-    val children = activeChildren[c] ?: return
-    if (c is Splitter) {
-      if (c.isVertical) {
-        for (child in children) {
-          allocateWidth(child, allocatedWidth, rootContainer, activeChildren, canResizeToolWindowWidth, toolbarHeightDeltas)
-        }
-      } else {
-        val total = (allocatedWidth - c.dividerWidth).coerceAtLeast(0)
-        val first = c.firstComponent
-        val second = c.secondComponent
-        val minFirst = if (c.isHonorMinimumSize && first != null) first.minimumSize.width else 0
-        val minSecond = if (c.isHonorMinimumSize && second != null) second.minimumSize.width else 0
-        var firstWidth = (total * c.proportion.toDouble()).roundToInt()
-        var secondWidth = total - firstWidth
-        if (firstWidth < minFirst) {
-          firstWidth = minFirst.coerceAtMost(total)
-          secondWidth = (total - firstWidth).coerceAtLeast(0)
-        } else if (secondWidth < minSecond) {
-          secondWidth = minSecond.coerceAtMost(total)
-          firstWidth = (total - secondWidth).coerceAtLeast(0)
-        }
-        for (child in children) {
-          allocateWidth(
-            child,
-            if (child === first) firstWidth else secondWidth,
-            rootContainer,
-            activeChildren,
-            canResizeToolWindowWidth,
-            toolbarHeightDeltas,
-          )
-        }
-      }
-    } else {
-      for (child in children) {
-        allocateWidth(
-          child,
-          allocatedWidth - (c.width - child.width),
-          rootContainer,
-          activeChildren,
-          canResizeToolWindowWidth,
-          toolbarHeightDeltas,
-        )
-      }
-    }
-  }
-
   private fun computeTargetHeight(
     rootContainer: Component,
     targetsByViewport: Map<Component, ViewTarget>,
     activeChildren: Map<Component, List<Component>>,
-    toolbarHeightDeltas: Map<AbstractDevicePanel<*>, Int>,
     canResizeToolWindowHeight: Boolean,
     c: Component = rootContainer,
   ): Int {
@@ -341,47 +302,39 @@ internal class ToolWindowSizeOptimizer(displayView: ZoomablePanel) : ToolWindowR
       return target.desiredSize.height
     }
     val children = activeChildren[c] ?: return c.height
-    var height =
-      if (children.size == 1) {
-        val child = children[0]
-        val childHeight =
-          computeTargetHeight(rootContainer, targetsByViewport, activeChildren, toolbarHeightDeltas, canResizeToolWindowHeight, child)
-        if (childHeight == child.height) {
+    return if (children.size == 1) {
+      val child = children[0]
+      val childHeight = computeTargetHeight(rootContainer, targetsByViewport, activeChildren, canResizeToolWindowHeight, child)
+      if (childHeight == child.height) {
+        c.height
+      } else if (c is Splitter && c.isVertical) {
+        val canResizeSplitter = canResizeToolWindowHeight || hasSplitterAncestor(c, rootContainer, isVertical = true)
+        computeSplitterSizeAndUpdateProportion(
+          c,
+          child === c.firstComponent,
+          childHeight,
+          updateSplitter = true,
+          canExpandRoot = canResizeSplitter,
+        )
+      } else {
+        childHeight + (c.height - child.height)
+      }
+    } else {
+      val first = children[0]
+      val second = children[1]
+      val h1 = computeTargetHeight(rootContainer, targetsByViewport, activeChildren, canResizeToolWindowHeight, first)
+      val h2 = computeTargetHeight(rootContainer, targetsByViewport, activeChildren, canResizeToolWindowHeight, second)
+      if (c is Splitter && c.isVertical) {
+        if (h1 == first.height && h2 == second.height) {
           c.height
-        } else if (c is Splitter && c.isVertical) {
-          val canResizeSplitter = canResizeToolWindowHeight || hasSplitterAncestor(c, rootContainer, isVertical = true)
-          computeSplitterSizeAndUpdateProportion(
-            c,
-            child === c.firstComponent,
-            childHeight,
-            canResizeSplitter,
-            updateSplitter = true,
-          )
         } else {
-          childHeight + (c.height - child.height)
+          val canResizeSplitter = canResizeToolWindowHeight || hasSplitterAncestor(c, rootContainer, isVertical = true)
+          computeTwoChildSplitterSizeAndUpdateProportion(c, h1, h2, canResizeSplitter)
         }
       } else {
-        val first = children[0]
-        val second = children[1]
-        val h1 =
-          computeTargetHeight(rootContainer, targetsByViewport, activeChildren, toolbarHeightDeltas, canResizeToolWindowHeight, first)
-        val h2 =
-          computeTargetHeight(rootContainer, targetsByViewport, activeChildren, toolbarHeightDeltas, canResizeToolWindowHeight, second)
-        if (c is Splitter && c.isVertical) {
-          if (h1 == first.height && h2 == second.height) {
-            c.height
-          } else {
-            val canResizeSplitter = canResizeToolWindowHeight || hasSplitterAncestor(c, rootContainer, isVertical = true)
-            computeTwoChildSplitterSizeAndUpdateProportion(c, h1, h2, canResizeSplitter)
-          }
-        } else {
-          max(h1, h2)
-        }
+        max(h1, h2)
       }
-    if (c is AbstractDevicePanel<*>) {
-      height += toolbarHeightDeltas[c] ?: 0
     }
-    return height
   }
 
   private class ViewTarget(
@@ -448,17 +401,7 @@ internal class ToolWindowSizeOptimizer(displayView: ZoomablePanel) : ToolWindowR
       val activeChildren = collectActiveChildren(targets, rootContainer)
 
       val targetRootWidth = firstOptimizer.computeTargetWidth(rootContainer, targetsByViewport, activeChildren, canResizeToolWindowWidth)
-      val allocatedRootWidth = if (canResizeToolWindowWidth) targetRootWidth else rootContainer.width
-      val toolbarHeightDeltas =
-        firstOptimizer.computeToolbarHeightDeltas(rootContainer, allocatedRootWidth, activeChildren, canResizeToolWindowWidth)
-      val targetRootHeight =
-        firstOptimizer.computeTargetHeight(
-          rootContainer,
-          targetsByViewport,
-          activeChildren,
-          toolbarHeightDeltas,
-          canResizeToolWindowHeight,
-        )
+      val targetRootHeight = firstOptimizer.computeTargetHeight(rootContainer, targetsByViewport, activeChildren, canResizeToolWindowHeight)
 
       firstOptimizer.applyTargetRootSize(toolWindow, rootContainer, Dimension(targetRootWidth, targetRootHeight), isDetached)
       for (target in targets) {
@@ -493,18 +436,19 @@ internal class ToolWindowSizeOptimizer(displayView: ZoomablePanel) : ToolWindowR
         if (actualSize.width <= 0 || actualSize.height <= 0) {
           continue
         }
-        val canAdjustWidth = canResizeToolWindowWidth || optimizer.hasSplitterAncestor(viewport, rootContainer, isVertical = false)
-        val canAdjustHeight = canResizeToolWindowHeight || optimizer.hasSplitterAncestor(viewport, rootContainer, isVertical = true)
+        val hasHorizontalSplitter = optimizer.hasSplitterAncestor(viewport, rootContainer, isVertical = false)
+        val hasVerticalSplitter = optimizer.hasSplitterAncestor(viewport, rootContainer, isVertical = true)
         val desiredSize =
-          optimizer.computeDesiredSizeForHeight(
+          optimizer.computeDesiredSize(
             scrollPane,
             actualSize,
             currentScale,
             availableWidth,
             availableHeight,
-            availableHeight,
-            canAdjustWidth,
-            canAdjustHeight,
+            maxWidth = if (canResizeToolWindowWidth) Int.MAX_VALUE else availableWidth,
+            maxHeight = if (canResizeToolWindowHeight) Int.MAX_VALUE else availableHeight,
+            canShrinkWidth = canResizeToolWindowWidth || hasHorizontalSplitter,
+            canShrinkHeight = canResizeToolWindowHeight || hasVerticalSplitter,
           )
         targets.add(ViewTarget(optimizer, scrollPane, viewport, actualSize, currentScale, desiredSize))
       }

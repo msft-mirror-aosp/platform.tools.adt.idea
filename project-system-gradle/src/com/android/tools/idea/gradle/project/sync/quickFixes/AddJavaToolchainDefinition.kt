@@ -15,12 +15,13 @@
  */
 package com.android.tools.idea.gradle.project.sync.quickFixes
 
-import com.android.tools.idea.gradle.dependencies.PluginsHelper
 import com.android.tools.idea.gradle.dsl.api.GradleBuildModel
+import com.android.tools.idea.gradle.dsl.api.GradleSettingsModel
 import com.android.tools.idea.gradle.dsl.api.ProjectBuildModel
 import com.android.tools.idea.gradle.dsl.api.ext.ResolvedPropertyModel
 import com.android.tools.idea.gradle.dsl.api.java.JavaLanguageVersionPropertyModel
 import com.android.tools.idea.gradle.project.sync.GradleSyncStateHolder
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.TextRange
@@ -43,9 +44,10 @@ class AddJavaToolchainDefinition(
   private val versionToSet: Int,
   private val modules: List<Module>,
 ) : BaseRefactoringProcessor(project) {
-  private val projectBuildModel = ProjectBuildModel.get(myProject)
+  @Volatile private var projectBuildModel: ProjectBuildModel? = null
 
   override fun findUsages(): Array<UsageInfo> {
+    val projectBuildModel = ProjectBuildModel.get(myProject).also { this.projectBuildModel = it }
 
     val usages = ArrayList<UsageInfo>()
     usages.addAll(modules.flatMap { projectBuildModel.getModuleBuildModel(it)?.findJavaToolchainVersionUsages() ?: emptyList() })
@@ -89,10 +91,27 @@ class AddJavaToolchainDefinition(
       val pluginFound = settingsModel.plugins().plugins().any { plugin -> plugin.name().toString() == FOOJAY_RESOLVER_CONVENTION_NAME }
 
       if (!pluginFound) {
+        val gradleVersion = getGradleVersion()
+        if (gradleVersion == null) {
+          LOG.warn(
+            "Skipping $FOOJAY_RESOLVER_CONVENTION_NAME plugin insertion because the project's Gradle version could not be determined"
+          )
+          return null
+        }
         listOf(settingsModel.plugins(), settingsModel)
           .firstNotNullOfOrNull { it.psiElement }
-          ?.let { psiElement -> AddPluginUsageInfo(psiElement, this@AddJavaToolchainDefinition.projectBuildModel, gradleRootPath) }
+          ?.let { psiElement -> AddPluginUsageInfo(psiElement, settingsModel, getFoojayPluginVersion(gradleVersion)) }
       } else null
+    }
+  }
+
+  private fun getGradleVersion(): GradleVersion? {
+    val syncedVersion = GradleSyncStateHolder.getInstance(myProject).lastSyncedGradleVersion
+    if (syncedVersion != null) return syncedVersion
+
+    return gradleRootPath?.let { path ->
+      val settings = GradleSettings.getInstance(myProject).getLinkedProjectSettings(path)
+      settings?.let { GradleInstallationManager.guessGradleVersion(it) }
     }
   }
 
@@ -105,7 +124,7 @@ class AddJavaToolchainDefinition(
       }
     }
 
-    projectBuildModel.applyChanges()
+    projectBuildModel?.applyChanges()
   }
 
   override fun getCommandName(): String = "Set Java Toolchain to $versionToSet"
@@ -140,25 +159,15 @@ class AddJavaToolchainDefinition(
 
   private class AddPluginUsageInfo(
     psiElement: PsiElement,
-    val projectBuildModel: ProjectBuildModel,
-    private val gradleRootPath: @SystemIndependent String?,
+    private val settingsModel: GradleSettingsModel,
+    private val pluginVersion: String,
   ) : UsageInfo(psiElement, TextRange.EMPTY_RANGE, false) {
     fun perform() {
-      PluginsHelper.withModel(projectBuildModel)
-        .applySettingsPlugin(FOOJAY_RESOLVER_CONVENTION_NAME, getFoojayPluginVersion(getGradleVersion()))
+      settingsModel.plugins().applyPlugin(FOOJAY_RESOLVER_CONVENTION_NAME, pluginVersion)
     }
+  }
 
-    private fun getGradleVersion(): GradleVersion {
-      val syncedVersion = GradleSyncStateHolder.getInstance(project).lastSyncedGradleVersion
-      if (syncedVersion != null) return syncedVersion
-
-      val guessedGradleVersion = gradleRootPath?.let { path ->
-        val settings = GradleSettings.getInstance(project).getLinkedProjectSettings(path)
-        settings?.let { GradleInstallationManager.guessGradleVersion(it) }
-      }
-      if (guessedGradleVersion != null) return guessedGradleVersion
-
-      return GradleVersion.current()
-    }
+  companion object {
+    private val LOG = Logger.getInstance(AddJavaToolchainDefinition::class.java)
   }
 }

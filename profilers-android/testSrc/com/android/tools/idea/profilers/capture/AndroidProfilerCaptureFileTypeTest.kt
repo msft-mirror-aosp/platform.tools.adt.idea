@@ -23,8 +23,6 @@ import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import org.junit.After
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito.anyBoolean
@@ -70,7 +68,7 @@ class AndroidProfilerCaptureFileTypeTest {
   }
 
   @Test
-  fun openFile_whenLegacyProviderAccepts_returnsTrue() {
+  fun prepareOpening_whenLegacyProviderAccepts_createsLegacyEditorWhenRun() {
     // Arrange: Unified provider rejects, but legacy provider accepts.
     StudioFlags.PROFILER_SYSTEM_TRACE_IN_EDITOR.override(false)
     // TODO(b/473757417): Read real files instead of mocking the response
@@ -79,12 +77,10 @@ class AndroidProfilerCaptureFileTypeTest {
 
     doReturn(mock<FileEditor>()).whenever(mockLegacyProvider).createEditor(any(), any())
 
-    // Act: Attempt to open the file.
-    val result =
-      captureFileType.openFileInAssociatedApplication(mockProject, mockFile, mockLegacyProvider, mockUnifiedProvider, mockFileEditorManager)
-
-    // Assert: The method should return true.
-    assertTrue(result)
+    // Act: Choose how to open the file, which only opens it once run.
+    val opening = captureFileType.prepareOpening(mockProject, mockFile, mockLegacyProvider, mockUnifiedProvider, mockFileEditorManager)
+    verify(mockLegacyProvider, never()).createEditor(any(), any())
+    opening.run()
 
     // Verify Unified was checked but rejected
     verify(mockUnifiedProvider).accept(mockProject, mockFile)
@@ -97,19 +93,18 @@ class AndroidProfilerCaptureFileTypeTest {
   }
 
   @Test
-  fun openFile_whenUnifiedProviderAccepts_returnsTrue() {
+  fun prepareOpening_whenUnifiedProviderAccepts_opensFileWhenRun() {
     // Arrange: Legacy provider rejects, but unified provider accepts.
     StudioFlags.PROFILER_SYSTEM_TRACE_IN_EDITOR.override(true)
     // TODO(b/473757417): Read real files instead of mocking the response
     doReturn(true).whenever(mockUnifiedProvider).accept(any(), any())
     doReturn(false).whenever(mockLegacyProvider).accept(any(), any())
 
-    // Act: Attempt to open the file.
-    val result =
-      captureFileType.openFileInAssociatedApplication(mockProject, mockFile, mockLegacyProvider, mockUnifiedProvider, mockFileEditorManager)
+    // Act: Choose how to open the file, which only opens it once run.
+    val opening = captureFileType.prepareOpening(mockProject, mockFile, mockLegacyProvider, mockUnifiedProvider, mockFileEditorManager)
+    verify(mockFileEditorManager, never()).openFile(any(), anyBoolean())
+    opening.run()
 
-    // Assert: The method should return true.
-    assertTrue(result)
     // Verify the unified provider was consulted first.
     verify(mockUnifiedProvider).accept(mockProject, mockFile)
     // Verify the legacy provider's createEditor was NOT called.
@@ -119,17 +114,14 @@ class AndroidProfilerCaptureFileTypeTest {
   }
 
   @Test
-  fun openFile_whenBothProvidersReject_returnsFalse() {
+  fun prepareOpening_whenBothProvidersReject_opensNothing() {
     // Arrange: Both providers will reject the file.
     doReturn(false).whenever(mockUnifiedProvider).accept(any(), any())
     doReturn(false).whenever(mockLegacyProvider).accept(any(), any())
 
-    // Act: Attempt to open the file.
-    val result =
-      captureFileType.openFileInAssociatedApplication(mockProject, mockFile, mockLegacyProvider, mockUnifiedProvider, mockFileEditorManager)
+    // Act: Choose how to open the file, and run it.
+    captureFileType.prepareOpening(mockProject, mockFile, mockLegacyProvider, mockUnifiedProvider, mockFileEditorManager).run()
 
-    // Assert: The method should return false.
-    assertFalse(result)
     // Verify neither provider's editor creation/opening logic was called.
     verify(mockLegacyProvider, never()).createEditor(any(), any())
     verify(mockFileEditorManager, never()).openFile(any(), anyBoolean())

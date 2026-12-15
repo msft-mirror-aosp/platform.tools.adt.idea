@@ -218,14 +218,25 @@ public class ConstraintHelperHandler extends ViewGroupHandler {
     }
   }
 
+  /**
+   * The distinct ids referenced by a constraint helper, in the order they appear.
+   *
+   * The attribute may contain duplicates, e.g. while the user is typing. They would result in equal {@link NlComponentReference}s in the
+   * component tree.
+   */
+  @Nullable
+  private static List<String> getReferencedIds(@NotNull NlComponent component) {
+    String ids = component.getLiveAttribute(SHERPA_URI, CONSTRAINT_REFERENCED_IDS);
+    return ids != null ? Arrays.stream(ids.split(",")).distinct().collect(Collectors.toList()) : null;
+  }
+
   @Override
   public int getComponentTreeChildCount(@NotNull Object element) {
     if (element instanceof NlComponent component) {
       if (NlComponentHelperKt.isOrHasSuperclass(component, CLASS_CONSTRAINT_LAYOUT_HELPER)) {
-        String ids = component.getLiveAttribute(SHERPA_URI, CONSTRAINT_REFERENCED_IDS);
+        List<String> ids = getReferencedIds(component);
         if (ids != null) {
-          String[] list = ids.split(",");
-          return list.length;
+          return ids.size();
         }
       }
     }
@@ -236,10 +247,9 @@ public class ConstraintHelperHandler extends ViewGroupHandler {
   public Object getComponentTreeChild(@NotNull Object element, int i) {
     if (element instanceof NlComponent component) {
       if (NlComponentHelperKt.isOrHasSuperclass(component, CLASS_CONSTRAINT_LAYOUT_HELPER)) {
-        String ids = component.getLiveAttribute(SHERPA_URI, CONSTRAINT_REFERENCED_IDS);
+        List<String> ids = getReferencedIds(component);
         if (ids != null) {
-          String[] list = ids.split(",");
-          return new NlComponentReference(component, list[i]);
+          return new NlComponentReference(component, ids.get(i));
         }
       }
       return component.getChild(i);
@@ -251,10 +261,9 @@ public class ConstraintHelperHandler extends ViewGroupHandler {
   public List<?> getComponentTreeChildren(@NotNull Object element) {
     if (element instanceof NlComponent component) {
       if (NlComponentHelperKt.isOrHasSuperclass(component, CLASS_CONSTRAINT_LAYOUT_HELPER)) {
-        String ids = component.getLiveAttribute(SHERPA_URI, CONSTRAINT_REFERENCED_IDS);
+        List<String> ids = getReferencedIds(component);
         if (ids != null) {
-          List<String> list = Arrays.asList(ids.split(","));
-          return list.stream().map(id -> new NlComponentReference(component, id)).collect(Collectors.toList());
+          return ids.stream().map(id -> new NlComponentReference(component, id)).collect(Collectors.toList());
         }
       }
       return component.getChildren();

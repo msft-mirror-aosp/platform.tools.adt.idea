@@ -49,6 +49,7 @@ import com.android.tools.idea.gradle.project.sync.PsdModuleModels;
 import com.android.tools.idea.gradle.project.sync.idea.data.service.AndroidProjectKeys;
 import com.android.tools.idea.gradle.project.sync.issues.SyncIssues;
 import com.google.common.collect.ImmutableList;
+import com.google.wireless.android.sdk.stats.GradleSyncStats;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.externalSystem.importing.ImportSpecBuilder;
 import com.intellij.openapi.externalSystem.model.DataNode;
@@ -58,12 +59,14 @@ import com.intellij.openapi.externalSystem.model.project.ProjectData;
 import com.intellij.openapi.externalSystem.model.project.dependencies.ProjectDependencies;
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId;
 import com.intellij.openapi.externalSystem.service.execution.ProgressExecutionMode;
+import com.intellij.openapi.externalSystem.service.internal.ExternalSystemPartialResolutionException;
 import com.intellij.openapi.externalSystem.settings.ExternalProjectSettings;
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.util.containers.ContainerUtil;
+import java.lang.ref.WeakReference;
 import java.util.Collection;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -127,10 +130,23 @@ public class GradleSyncExecutor {
       }
     }
 
+    WeakReference<Project> projectRef = new WeakReference<>(myProject);
     for (String rootPath : androidProjectCandidatesPaths) {
       ProjectSetUpTask setUpTask = new ProjectSetUpTask(myProject, listener);
       ProgressExecutionMode executionMode = request.getProgressExecutionMode();
-      ImportSpecBuilder builder = new ImportSpecBuilder(myProject, GRADLE_SYSTEM_ID).callback(setUpTask).use(executionMode);
+      // Keep shouldImportProjectData = false so ProjectSetUpTask + IdeaSyncPopulateProjectTask own ProjectDataManager.importData()
+      // for both full syncs and resilient ExternalSystemPartialResolutionException partial imports.
+      ImportSpecBuilder builder = new ImportSpecBuilder(myProject, GRADLE_SYSTEM_ID)
+        .withCallback(setUpTask)
+        .withImportProjectData(false)
+        .withRerunAction(() -> {
+          Project project = projectRef.get();
+          if (project != null && !project.isDisposed()) {
+            GradleSyncInvoker.getInstance()
+              .requestProjectSync(project, new GradleSyncInvoker.Request(GradleSyncStats.Trigger.TRIGGER_USER_REQUEST), null);
+          }
+        })
+        .use(executionMode);
       if (request.getDontFocusSyncFailureOutput()) builder.dontReportRefreshErrors();
       setProjectSyncRequest(myProject, rootPath, request);
       builder.withUserData(request.getAdditionalUserData());
@@ -147,6 +163,7 @@ public class GradleSyncExecutor {
    * @param project the current project
    * @return the canonical path to the project that has just been linked if successful, null otherwise.
    */
+  @UiThread
   @Nullable
   public static String attemptToLinkGradleProject(@NotNull Project project) {
     @SystemIndependent String projectBasePath = project.getBasePath();
@@ -189,7 +206,14 @@ public class GradleSyncExecutor {
     settings.putUserData(REQUESTED_PROJECT_RESOLUTION_MODE_KEY,
                          ProjectResolutionMode.FetchAllVariantsMode.INSTANCE);
     GradleProjectResolver projectResolver = new GradleProjectResolver();
-    projectDataNode = projectResolver.resolveProjectInfo(id, projectPath, false, settings, NULL_OBJECT);
+    try {
+      projectDataNode = projectResolver.resolveProjectInfo(id, projectPath, false, settings, NULL_OBJECT);
+    }
+    catch (ExternalSystemPartialResolutionException e) {
+      // Under resilient sync, resolveProjectInfo throws ExternalSystemPartialResolutionException when any
+      // module fails while still returning partial DataNodes for healthy sibling modules.
+      projectDataNode = e.getPartialProjectData();
+    }
     ImmutableList.Builder<GradleModuleModels> builder = ImmutableList.builder();
     @Nullable IdeResolvedLibraryTableImpl libraryTable = null;
     @Nullable KotlinMultiplatformIdeLibraryTable kmpLibraryTable = null;
@@ -212,6 +236,12 @@ public class GradleSyncExecutor {
           continue;
         }
 
+        DataNode<GradleAndroidModelData> androidModelNode = find(moduleNode, ANDROID_MODEL);
+        if (androidModelNode != null && !androidModelNode.getData().hasResolvedDependencies()) {
+          // Skip core-only Android modules (resilient sync) so PSD does not fall back to Java models and duplicate them.
+          continue;
+        }
+
         PsdModuleModels moduleModules = new PsdModuleModels(moduleNode.getData().getExternalName());
         moduleModules.addModel(GradleModuleModel.class, gradleModelNode.getData());
 
@@ -220,7 +250,6 @@ public class GradleSyncExecutor {
           moduleModules.addModel(SyncIssues.class, new SyncIssues(ContainerUtil.map(syncIssueNodes, DataNode::getData)));
         }
 
-        DataNode<GradleAndroidModelData> androidModelNode = find(moduleNode, ANDROID_MODEL);
         if (androidModelNode != null) {
           moduleModules.addModel(GradleAndroidModelData.class, androidModelNode.getData());
 

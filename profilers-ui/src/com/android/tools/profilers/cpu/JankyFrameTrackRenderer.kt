@@ -39,7 +39,6 @@ import com.intellij.util.ui.JBUI
 import java.awt.geom.Rectangle2D
 import java.util.function.BooleanSupplier
 import kotlin.math.min
-import perfetto.protos.FrameTimelineEventOuterClass.FrameTimelineEvent.JankType
 
 class JankyFrameTrackRenderer(private val profilersView: StudioProfilersView, private val vsyncEnabler: BooleanSupplier) :
   TrackRenderer<AndroidFrameTimelineModel> {
@@ -49,10 +48,10 @@ class JankyFrameTrackRenderer(private val profilersView: StudioProfilersView, pr
         addRowIndexChangeListener { trackModel.dataModel.activeSeriesIndex = it }
         addItemClickedListener {
           it?.let {
-            val runInBackground = profilersView.studioProfilers.ideServices.poolExecutor::execute
+            val poolExecutor = profilersView.studioProfilers.ideServices.poolExecutor
             trackModel.dataModel.multiSelectionModel.setSelection(
               it,
-              setOf(JankAnalysisModel(it, trackModel.dataModel.capture, runInBackground)),
+              setOf(JankAnalysisModel(it, trackModel.dataModel.capture, poolExecutor)),
             )
           }
         }
@@ -110,15 +109,15 @@ class JankyFrameTrackRenderer(private val profilersView: StudioProfilersView, pr
 }
 
 fun AndroidFrameTimelineEvent.getActiveColor() =
-  when (appJankType) {
-    JankType.JANK_APP_DEADLINE_MISSED -> missedDeadlineJank
-    JankType.JANK_NONE -> goodFrame
-    else -> otherJank
+  when {
+    isActionableJank -> missedDeadlineJank
+    isJank -> otherJank
+    else -> goodFrame
   }
 
 fun AndroidFrameTimelineEvent.getPassiveColor() =
-  when (appJankType) {
-    JankType.JANK_APP_DEADLINE_MISSED -> fadedMissedDeadlineJank
-    JankType.JANK_NONE -> fadedGoodFrame
-    else -> fadedOtherJank
+  when {
+    isActionableJank -> fadedMissedDeadlineJank
+    isJank -> fadedOtherJank
+    else -> fadedGoodFrame
   }

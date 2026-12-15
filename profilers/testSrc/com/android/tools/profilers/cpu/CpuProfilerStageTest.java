@@ -15,12 +15,9 @@
  */
 package com.android.tools.profilers.cpu;
 
-import static com.android.tools.idea.transport.faketransport.FakeTransportService.FAKE_DEVICE_NAME;
 import static com.android.tools.idea.transport.faketransport.FakeTransportService.FAKE_PROCESS;
-import static com.android.tools.idea.transport.faketransport.FakeTransportService.FAKE_PROCESS_NAME;
 import static com.google.common.truth.Truth.assertThat;
 
-import com.android.sdklib.AndroidVersion;
 import com.android.tools.adtui.model.AspectObserver;
 import com.android.tools.adtui.model.FakeTimer;
 import com.android.tools.adtui.model.Range;
@@ -28,15 +25,19 @@ import com.android.tools.adtui.model.StreamingTimeline;
 import com.android.tools.idea.protobuf.ByteString;
 import com.android.tools.idea.transport.faketransport.FakeGrpcChannel;
 import com.android.tools.idea.transport.faketransport.FakeTransportService;
+import com.android.tools.idea.transport.faketransport.commands.StartTrace;
+import com.android.tools.profiler.proto.Commands;
 import com.android.tools.profiler.proto.Common;
 import com.android.tools.profiler.proto.Cpu;
+import com.android.tools.profiler.proto.ProfilerTaskMetadataProto.ProfilerTaskMetadata;
 import com.android.tools.profiler.proto.Trace;
 import com.android.tools.profilers.FakeFeatureTracker;
 import com.android.tools.profilers.FakeIdeProfilerServices;
+import com.android.tools.profilers.NullMonitorStage;
 import com.android.tools.profilers.ProfilerClient;
 import com.android.tools.profilers.ProfilersTestData;
-import com.android.tools.profilers.StudioMonitorStage;
 import com.android.tools.profilers.StudioProfilers;
+import com.android.tools.profilers.Utils;
 import com.android.tools.profilers.cpu.CpuProfilerStage.CaptureState;
 import com.android.tools.profilers.cpu.config.ArtInstrumentedConfiguration;
 import com.android.tools.profilers.cpu.config.PerfettoSystemTraceConfiguration;
@@ -45,15 +46,18 @@ import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType;
 import com.android.tools.profilers.cpu.config.SimpleperfConfiguration;
 import com.android.tools.profilers.sessions.SessionsManager;
 import com.android.tools.profilers.tasks.analytics.TaskTracker;
+import com.intellij.openapi.util.io.FileUtil;
 import java.io.File;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Ignore;
@@ -79,14 +83,24 @@ public final class CpuProfilerStageTest extends AspectObserver {
 
   @Before
   public void setUp() {
-    myServices.enableTaskBasedUx(false);
     StudioProfilers profilers = new StudioProfilers(new ProfilerClient(myGrpcChannel.getChannel()), myServices, myTimer);
-    // One second must be enough for new devices (and processes) to be picked up
-    profilers.setPreferredProcess(FAKE_DEVICE_NAME, FAKE_PROCESS_NAME, null);
-    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    Utils.startSessionOnFakeProcess(profilers, myTimer);
     myStage = new CpuProfilerStage(profilers);
+    myStage.getProfilerConfigModel().setProfilingConfiguration(FakeIdeProfilerServices.SIMPLEPERF_CONFIG);
     myStage.getStudioProfilers().setStage(myStage);
     ProfilersTestData.populateThreadData(myTransportService, ProfilersTestData.SESSION_DATA.getStreamId());
+  }
+
+  /** Deletes the recording that the test opened in the editor and its metadata file, which are saved in a folder of their own. */
+  @After
+  public void deleteOpenedFile() {
+    File openedFile = myServices.getOpenedFile();
+    if (openedFile != null) {
+      File folder = openedFile.getAbsoluteFile().getParentFile();
+      // Make sure it's the recording's own folder, not a shared one such as the temp directory.
+      assertThat(folder.getName()).startsWith("capture_");
+      FileUtil.delete(folder);
+    }
   }
 
   @Test
@@ -115,34 +129,6 @@ public final class CpuProfilerStageTest extends AspectObserver {
     CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
   }
 
-  @Test
-  public void recordingPanelHasDefaultConfigurations() {
-    assertThat(myStage.getCaptureState()).isEqualTo(CpuProfilerStage.CaptureState.IDLE);
-    // Start a capture using INSTRUMENTED mode
-    List<ProfilingConfiguration> defaultConfigurations = myStage.getProfilerConfigModel().getDefaultProfilingConfigurations();
-    assertThat(myStage.getRecordingModel().getBuiltInOptions()).hasSize(defaultConfigurations.size());
-    for (int i = 0; i < defaultConfigurations.size(); i++) {
-      assertThat(myStage.getRecordingModel().getBuiltInOptions().get(i).getTitle()).isEqualTo(defaultConfigurations.get(i).getName());
-    }
-  }
-
-  @Test
-  public void recordingPanelHasTaskConfigurations() {
-    myServices.enableTaskBasedUx(true);
-    StudioProfilers profilers = new StudioProfilers(new ProfilerClient(myGrpcChannel.getChannel()), myServices, myTimer);
-    profilers.setPreferredProcess(FAKE_DEVICE_NAME, FAKE_PROCESS_NAME, null);
-    myStage = new CpuProfilerStage(profilers);
-    myStage.getStudioProfilers().setStage(myStage);
-    assertThat(myStage.getCaptureState()).isEqualTo(CpuProfilerStage.CaptureState.IDLE);
-    // Get task configurations (configurations for task-based ux).
-    List<ProfilingConfiguration> taskProfilingConfigurations = myStage.getProfilerConfigModel().getTaskProfilingConfigurations();
-    // Check if recording options size is equal to size of task configurations.
-    // 'builtInOptionList' contains task configurations when task-based ux is enabled and default configurations when disabled.
-    assertThat(myStage.getRecordingModel().getBuiltInOptions()).hasSize(taskProfilingConfigurations.size());
-    for (int i = 0; i < taskProfilingConfigurations.size(); i++) {
-      assertThat(myStage.getRecordingModel().getBuiltInOptions().get(i).getTitle()).isEqualTo(taskProfilingConfigurations.get(i).getName());
-    }
-  }
 
   @Test
   public void testStopCapturingFailure() throws InterruptedException {
@@ -198,39 +184,11 @@ public final class CpuProfilerStageTest extends AspectObserver {
   }
 
   @Test
-  public void rangeIntersectionReturnsASingleTraceId() {
-    int traceId1 = 1;
-    int traceId2 = 2;
-
-    addTraceInfoHelper(traceId1, FAKE_PROCESS.getPid(), TimeUnit.MICROSECONDS.toNanos(10),
-                       TimeUnit.MICROSECONDS.toNanos(20), Trace.TraceConfiguration.getDefaultInstance());
-    addTraceInfoHelper(traceId2, FAKE_PROCESS.getPid(), TimeUnit.MICROSECONDS.toNanos(30),
-                       TimeUnit.MICROSECONDS.toNanos(40), Trace.TraceConfiguration.getDefaultInstance());
-
-    // No intersection.
-    CpuTraceInfo traceInfo = myStage.getIntersectingTraceInfo(new Range(0, 5));
-    assertThat(traceInfo).isNull();
-
-    // Intersecting only with trace 1.
-    traceInfo = myStage.getIntersectingTraceInfo(new Range(5, 15));
-    assertThat(traceInfo).isNotNull();
-    assertThat(traceInfo.getTraceId()).isEqualTo(traceId1);
-
-    // Intersecting only with trace 2.
-    traceInfo = myStage.getIntersectingTraceInfo(new Range(25, 35));
-    assertThat(traceInfo).isNotNull();
-    assertThat(traceInfo.getTraceId()).isEqualTo(traceId2);
-
-    // Intersecting with both traces. First trace is returned.
-    traceInfo = myStage.getIntersectingTraceInfo(new Range(0, 50));
-    assertThat(traceInfo).isNotNull();
-    assertThat(traceInfo.getTraceId()).isEqualTo(traceId1);
-  }
-
-  @Test
   public void testUsageTooltip() {
     myStage.enter();
-    myStage.setTooltip(new CpuProfilerStageCpuUsageTooltip(myStage));
+    myStage.setTooltip(new CpuProfilerStageCpuUsageTooltip(
+      new CpuProfilerStage.CpuStageLegends(myStage.getCpuUsage(), myStage.getStudioProfilers().getTimeline().getTooltipRange()),
+      myStage.getRangeSelectionModel(), myStage.getTraceDurations()));
     assertThat(myStage.getTooltip()).isInstanceOf(CpuProfilerStageCpuUsageTooltip.class);
     CpuProfilerStageCpuUsageTooltip tooltip = (CpuProfilerStageCpuUsageTooltip)myStage.getTooltip();
 
@@ -355,8 +313,8 @@ public final class CpuProfilerStageTest extends AspectObserver {
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS * 3);
     assertThat(myStage.getCaptureState()).isEqualTo(CpuProfilerStage.CaptureState.CAPTURING);
 
-    // Go back to monitor stage and go back to a new Cpu profiler stage
-    myStage.getStudioProfilers().setStage(new StudioMonitorStage(myStage.getStudioProfilers()));
+    // Go to another stage and go back to a new Cpu profiler stage
+    myStage.getStudioProfilers().setStage(new NullMonitorStage(myStage.getStudioProfilers()));
     CpuProfilerStage stage = new CpuProfilerStage(myStage.getStudioProfilers());
     myStage.getStudioProfilers().setStage(stage);
     // Trigger an update to kick off the InProgressTraceHandler which syncs the capture state.
@@ -373,25 +331,6 @@ public final class CpuProfilerStageTest extends AspectObserver {
       myStage.getStudioProfilers().getIdeServices().getFeatureConfig().isTraceboxEnabled()).isEqualTo(false);
   }
 
-  @Test
-  public void suggestedProfilingConfigurationIsSimpleperf() {
-    // Make sure simpleperf is supported by setting an O device.
-    addAndSetDevice();
-
-    myServices.setNativeProfilingConfigurationPreferred(false);
-    myStage = new CpuProfilerStage(myStage.getStudioProfilers());
-    myStage.enter();
-    // ART Sampled should be the default configuration when there is no preference for a native config.
-    assertThat(
-      myStage.getProfilerConfigModel().getProfilingConfiguration().getName()).isEqualTo(FakeIdeProfilerServices.FAKE_SIMPLEPERF_NAME);
-
-    myServices.setNativeProfilingConfigurationPreferred(true);
-    myStage = new CpuProfilerStage(myStage.getStudioProfilers());
-    myStage.enter();
-    // Simpleperf should be the default configuration when a native config is preferred.
-    assertThat(
-      myStage.getProfilerConfigModel().getProfilingConfiguration().getName()).isEqualTo(FakeIdeProfilerServices.FAKE_SIMPLEPERF_NAME);
-  }
 
   @Test
   public void exitingStageAndEnteringAgainShouldPreserveCaptureState() throws InterruptedException, IOException {
@@ -401,15 +340,15 @@ public final class CpuProfilerStageTest extends AspectObserver {
       myStage.getProfilerConfigModel().setProfilingConfiguration(FakeIdeProfilerServices.SIMPLEPERF_CONFIG);
       CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
 
-      // Go back to monitor stage and go back to a new Cpu profiler stage
-      myStage.getStudioProfilers().setStage(new StudioMonitorStage(myStage.getStudioProfilers()));
+      // Go to another stage and go back to a new Cpu profiler stage
+      myStage.getStudioProfilers().setStage(new NullMonitorStage(myStage.getStudioProfilers()));
       CpuProfilerStage stage = new CpuProfilerStage(myStage.getStudioProfilers());
       myStage.getStudioProfilers().setStage(stage);
       // Trigger an update to kick off the InProgressTraceHandler which syncs the capture state.
       myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
 
-      // Make sure we're capturing
       assertThat(stage.getCaptureState()).isEqualTo(CpuProfilerStage.CaptureState.CAPTURING);
+      assertThat(stage.getRecordingModel().canStop()).isTrue();
       CpuProfilerTestUtils.stopCapturing(stage, myTransportService, true,
                                          CpuProfilerTestUtils.traceFileToByteString("simpleperf.trace"));
       // Switches to the capture stage.
@@ -432,15 +371,15 @@ public final class CpuProfilerStageTest extends AspectObserver {
     try {
       CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
 
-      // Go back to monitor stage and go back to a new Cpu profiler stage
-      myStage.getStudioProfilers().setStage(new StudioMonitorStage(myStage.getStudioProfilers()));
+      // Go to another stage and go back to a new Cpu profiler stage
+      myStage.getStudioProfilers().setStage(new NullMonitorStage(myStage.getStudioProfilers()));
       CpuProfilerStage stage = new CpuProfilerStage(myStage.getStudioProfilers());
       myStage.getStudioProfilers().setStage(stage);
       // Trigger an update to kick off the InProgressTraceHandler which syncs the capture state.
       myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
 
-      // Make sure we're capturing
       assertThat(stage.getCaptureState()).isEqualTo(CpuProfilerStage.CaptureState.CAPTURING);
+      assertThat(stage.getRecordingModel().canStop()).isTrue();
       CpuProfilerTestUtils.stopCapturing(stage, myTransportService, true,
                                          CpuProfilerTestUtils.traceFileToByteString("simpleperf.trace"));
       // Switches to the capture stage (or stays in CpuProfilerStage and opens editor).
@@ -544,6 +483,7 @@ public final class CpuProfilerStageTest extends AspectObserver {
 
     assertThat(myStage.getStudioProfilers().getStage().getClass()).isAssignableTo(CpuProfilerStage.class);
     assertThat(myServices.getOpenedFile()).isNotNull();
+    assertThat(myServices.getOpenedFile().getName()).matches("method-trace-\\d{8}T\\d{6}\\.trace");
     assertThat(myServices.getClosedTaskTab()).isEqualTo(com.android.tools.profilers.tasks.ProfilerTaskType.JAVA_KOTLIN_METHOD_RECORDING);
   }
 
@@ -557,7 +497,102 @@ public final class CpuProfilerStageTest extends AspectObserver {
 
     assertThat(myStage.getStudioProfilers().getStage().getClass()).isAssignableTo(CpuProfilerStage.class);
     assertThat(myServices.getOpenedFile()).isNotNull();
+    assertThat(myServices.getOpenedFile().getName()).matches("stack-sampling-\\d{8}T\\d{6}\\.trace");
     assertThat(myServices.getClosedTaskTab()).isEqualTo(com.android.tools.profilers.tasks.ProfilerTaskType.CALLSTACK_SAMPLE);
+  }
+
+  @Test
+  public void simpleperfStartCapturingIncludesProguardMappingWhenFlagEnabledAndDeployedByStudio() throws InterruptedException {
+    myServices.enableDeobfuscationForCallstackSample(true);
+    myServices.setAppDeployedByStudio(true);
+    String processName = myStage.getStudioProfilers().getProcess().getName();
+    myServices.setProguardMappings(Map.of(processName, "/path/to/mapping.txt"));
+    myStage.getProfilerConfigModel().setProfilingConfiguration(new SimpleperfConfiguration("My Config"));
+
+    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
+
+    List<Trace.TraceInfo> traces =
+      CpuProfiler.getTraceInfoFromSession(myStage.getStudioProfilers().getClient(), myStage.getStudioProfilers().getSession());
+    assertThat(traces).hasSize(1);
+    assertThat(traces.get(0).getConfiguration().getSimpleperfOptions().getProguardMappingFilesList())
+      .containsExactly("/path/to/mapping.txt");
+    assertThat(myServices.getLastRequestedProguardMappingDeviceSerial()).isEqualTo(myStage.getStudioProfilers().getDevice().getSerial());
+    assertThat(myServices.getLastRequestedProguardMappingPackageName()).isEqualTo(processName);
+  }
+
+  @Test
+  public void simpleperfStartCapturingSkipsProguardMappingWhenFlagDisabled() throws InterruptedException {
+    myServices.enableDeobfuscationForCallstackSample(false);
+    myServices.setAppDeployedByStudio(true);
+    String processName = myStage.getStudioProfilers().getProcess().getName();
+    myServices.setProguardMappings(Map.of(processName, "/path/to/mapping.txt"));
+    myStage.getProfilerConfigModel().setProfilingConfiguration(new SimpleperfConfiguration("My Config"));
+
+    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
+
+    List<Trace.TraceInfo> traces =
+      CpuProfiler.getTraceInfoFromSession(myStage.getStudioProfilers().getClient(), myStage.getStudioProfilers().getSession());
+    assertThat(traces).hasSize(1);
+    assertThat(traces.get(0).getConfiguration().getSimpleperfOptions().getProguardMappingFilesList()).isEmpty();
+    assertThat(myServices.getLastRequestedProguardMappingPackageName()).isNull();
+  }
+
+  @Test
+  public void simpleperfStartCapturingSkipsProguardMappingWhenNotDeployedByStudio() throws InterruptedException {
+    myServices.enableDeobfuscationForCallstackSample(true);
+    myServices.setAppDeployedByStudio(false);
+    String processName = myStage.getStudioProfilers().getProcess().getName();
+    myServices.setProguardMappings(Map.of(processName, "/path/to/mapping.txt"));
+    myStage.getProfilerConfigModel().setProfilingConfiguration(new SimpleperfConfiguration("My Config"));
+
+    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
+
+    List<Trace.TraceInfo> traces =
+      CpuProfiler.getTraceInfoFromSession(myStage.getStudioProfilers().getClient(), myStage.getStudioProfilers().getSession());
+    assertThat(traces).hasSize(1);
+    assertThat(traces.get(0).getConfiguration().getSimpleperfOptions().getProguardMappingFilesList()).isEmpty();
+  }
+
+  @Test
+  public void simpleperfStartCapturingStripsSubprocessSuffixForProguardMappingLookup() throws InterruptedException {
+    Common.Process subprocess = FakeTransportService.FAKE_PROCESS.toBuilder()
+      .setPid(FAKE_PID + 1)
+      .setName("com.example.app:remote")
+      .build();
+    myTransportService.addProcess(FakeTransportService.FAKE_DEVICE, subprocess);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    myStage.getStudioProfilers().setProcess(FakeTransportService.FAKE_DEVICE, subprocess);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    myStage = new CpuProfilerStage(myStage.getStudioProfilers());
+    myStage.getStudioProfilers().setStage(myStage);
+
+    myServices.enableDeobfuscationForCallstackSample(true);
+    myServices.setAppDeployedByStudio(true);
+    myServices.setProguardMappings(Map.of("com.example.app", "/path/to/mapping.txt"));
+    myStage.getProfilerConfigModel().setProfilingConfiguration(new SimpleperfConfiguration("My Config"));
+
+    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
+
+    List<Trace.TraceInfo> traces =
+      CpuProfiler.getTraceInfoFromSession(myStage.getStudioProfilers().getClient(), myStage.getStudioProfilers().getSession());
+    assertThat(traces).hasSize(1);
+    assertThat(traces.get(0).getConfiguration().getSimpleperfOptions().getProguardMappingFilesList())
+      .containsExactly("/path/to/mapping.txt");
+    assertThat(myServices.getLastRequestedProguardMappingPackageName()).isEqualTo("com.example.app");
+  }
+
+  @Test
+  public void nonSimpleperfStartCapturingDoesNotQueryProguardMapping() throws InterruptedException {
+    myServices.enableDeobfuscationForCallstackSample(true);
+    myServices.setAppDeployedByStudio(true);
+    String processName = myStage.getStudioProfilers().getProcess().getName();
+    myServices.setProguardMappings(Map.of(processName, "/path/to/mapping.txt"));
+    myStage.getProfilerConfigModel().setProfilingConfiguration(
+      ArtInstrumentedConfiguration.create("My ART Config", myServices.getFeatureConfig().isMethodTraceInEditorEnabled()));
+
+    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
+
+    assertThat(myServices.getLastRequestedProguardMappingPackageName()).isNull();
   }
 
   @Test
@@ -570,7 +605,22 @@ public final class CpuProfilerStageTest extends AspectObserver {
 
     assertThat(myStage.getStudioProfilers().getStage().getClass()).isAssignableTo(CpuProfilerStage.class);
     assertThat(myServices.getOpenedFile()).isNotNull();
+    assertThat(myServices.getOpenedFile().getName()).matches("system-trace-\\d{8}T\\d{6}\\.trace");
     assertThat(myServices.getClosedTaskTab()).isEqualTo(com.android.tools.profilers.tasks.ProfilerTaskType.SYSTEM_TRACE);
+  }
+
+  @Test
+  public void recordingOpenedInEditorIsDescribedAsNewAfterStoppingEndsItsSession() throws Exception {
+    myServices.setShouldProceedYesNoDialog(true);
+    myServices.setMethodTraceInEditorEnabled(true);
+    myStage.getProfilerConfigModel().setProfilingConfiguration(ArtInstrumentedConfiguration.create("My Config", true));
+    CpuProfilerTestUtils.captureSuccessfully(myStage, myTransportService, CpuProfilerTestUtils.readValidTrace());
+
+    // Stopping the recording also ended its session.
+    assertThat(SessionsManager.isSessionAlive(myStage.getStudioProfilers().getSession())).isFalse();
+    ProfilerTaskMetadata metadata = Utils.readRecordingMetadata(myServices.getOpenedFile());
+    assertThat(metadata.getTaskDataOrigin()).isEqualTo(ProfilerTaskMetadata.TaskDataOrigin.NEW);
+    assertThat(metadata.getTaskAttachmentPoint()).isEqualTo(ProfilerTaskMetadata.TaskAttachmentPoint.EXISTING_PROCESS);
   }
 
   @Test
@@ -637,6 +687,7 @@ public final class CpuProfilerStageTest extends AspectObserver {
 
     // Enter CpuProfilerStage again.
     StudioProfilers profilers = new StudioProfilers(new ProfilerClient(myGrpcChannel.getChannel()), myServices, myTimer);
+    Utils.ensureLiveTaskHandler(profilers);
     CpuProfilerStage newStage = new CpuProfilerStage(profilers);
     newStage.getStudioProfilers().setStage(newStage);
     // Trigger an update to kick off the InProgressTraceHandler which syncs the capture state and configuration.
@@ -649,21 +700,6 @@ public final class CpuProfilerStageTest extends AspectObserver {
       testConfig.getProfilingSamplingIntervalUs());
   }
 
-  @Test
-  public void configurationShouldBeTheLastSelectedOneAfterExitAndEnter() {
-    ProfilingConfiguration testConfig = new SimpleperfConfiguration(FakeIdeProfilerServices.FAKE_SIMPLEPERF_NAME);
-    myStage.getProfilerConfigModel().setProfilingConfiguration(testConfig);
-    assertThat(myStage.getProfilerConfigModel().getProfilingConfiguration()).isEqualTo(testConfig);
-    myStage.exit();
-
-    // Enter CpuProfilerStage again.
-    StudioProfilers profilers = new StudioProfilers(new ProfilerClient(myGrpcChannel.getChannel()), myServices, myTimer);
-    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    CpuProfilerStage newStage = new CpuProfilerStage(profilers);
-    newStage.getStudioProfilers().setStage(newStage);
-
-    assertThat(newStage.getProfilerConfigModel().getProfilingConfiguration()).isEqualTo(testConfig);
-  }
 
   @Test
   public void setCaptureShouldUseTraceType() throws IOException, InterruptedException {
@@ -826,15 +862,6 @@ public final class CpuProfilerStageTest extends AspectObserver {
   }
 
   @Test
-  public void testHasUserUsedCapture() throws InterruptedException {
-    assertThat(myStage.getInstructionsEaseOutModel().getRatioComplete()).isWithin(0).of(0);
-    assertThat(myStage.hasUserUsedCpuCapture()).isFalse();
-    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
-    assertThat(myStage.getInstructionsEaseOutModel().getRatioComplete()).isWithin(0).of(1);
-    assertThat(myStage.hasUserUsedCpuCapture()).isTrue();
-  }
-
-  @Test
   public void startCapturingFailureShowsDefaultErrorBalloon() throws InterruptedException {
     // Start a failing capture
     CpuProfilerTestUtils.startCapturing(myStage, myTransportService, false);
@@ -857,12 +884,6 @@ public final class CpuProfilerStageTest extends AspectObserver {
 
   @Test
   public void startCapturingFailureEndsSessionAndSetsFailedState() throws InterruptedException {
-    // A new stage is needed because the one in setUp is created with Task-Based UX disabled,
-    // so its recordingScreenModel is null.
-    myServices.enableTaskBasedUx(true);
-    myStage = new CpuProfilerStage(myStage.getStudioProfilers());
-    myStage.getStudioProfilers().setStage(myStage);
-
     SessionsManager sessionsManager = myStage.getStudioProfilers().getSessionsManager();
     assertThat(sessionsManager.getProfilingSession()).isNotEqualTo(Common.Session.getDefaultInstance());
 
@@ -897,6 +918,36 @@ public final class CpuProfilerStageTest extends AspectObserver {
     assertThat(myStage.getRecordingModel().isRecording()).isFalse();
     myStage.startCpuRecording();
     assertThat(myStage.getRecordingModel().isRecording()).isTrue();
+  }
+
+  @Test
+  public void startCpuRecordingRecordsConfigurationMissingFromTaskConfigurations() {
+    SimpleperfConfiguration config = new SimpleperfConfiguration("Not a task configuration");
+    config.setProfilingSamplingIntervalUs(1234);
+    myStage.getProfilerConfigModel().setProfilingConfiguration(config);
+    ((StartTrace)myTransportService.getRegisteredCommand(Commands.Command.CommandType.START_TRACE))
+      .setStartStatus(Trace.TraceStartStatus.newBuilder().setStatus(Trace.TraceStartStatus.Status.SUCCESS).build());
+
+    myStage.startCpuRecording();
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+
+    assertThat(myStage.getCaptureState()).isEqualTo(CaptureState.CAPTURING);
+    assertThat(myStage.getRecordingModel().isRecording()).isTrue();
+    SimpleperfConfiguration recordedConfig = (SimpleperfConfiguration)myStage.getProfilerConfigModel().getProfilingConfiguration();
+    assertThat(recordedConfig.getProfilingSamplingIntervalUs()).isEqualTo(1234);
+  }
+
+  @Test
+  public void stopFailureTracksTheStoppedTraceConfiguration() throws InterruptedException {
+    ArtInstrumentedConfiguration config = ArtInstrumentedConfiguration.create("My Config", false);
+    myStage.getProfilerConfigModel().setProfilingConfiguration(config);
+    CpuProfilerTestUtils.startCapturing(myStage, myTransportService, true);
+    myStage.getProfilerConfigModel().setProfilingConfiguration(FakeIdeProfilerServices.SIMPLEPERF_CONFIG);
+
+    CpuProfilerTestUtils.stopCapturing(myStage, myTransportService, false, null);
+
+    CpuCaptureMetadata metadata = ((FakeFeatureTracker)myServices.getFeatureTracker()).getLastCpuCaptureMetadata();
+    assertThat(metadata.getProfilingConfiguration().getTraceType()).isEqualTo(TraceType.ART);
   }
 
   @Test
@@ -980,28 +1031,6 @@ public final class CpuProfilerStageTest extends AspectObserver {
     assertThat(myStage.getRecordingModel().isRecording()).isFalse();
   }
 
-  private void addAndSetDevice() {
-    int deviceId = "Any Serial".hashCode();
-    Common.Device device = Common.Device.newBuilder()
-      .setDeviceId(deviceId)
-      .setFeatureLevel(AndroidVersion.VersionCodes.O)
-      .setSerial("Any Serial")
-      .setState(Common.Device.State.ONLINE).build();
-    Common.Process process = Common.Process.newBuilder()
-      .setPid(FAKE_PID)
-      .setDeviceId(deviceId)
-      .setState(Common.Process.State.ALIVE)
-      .setName("FakeProcess")
-      .build();
-    myTransportService.addDevice(device);
-    // Adds at least one ALIVE process as well. Otherwise, StudioProfilers would prefer selecting a device that has live processes.
-    myTransportService.addProcess(device, process);
-
-    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS); // One second must be enough for new device to be picked up
-    myStage.getStudioProfilers().setProcess(device, process);
-    // Setting the device will change the stage. We need to go back to CpuProfilerStage
-    myStage.getStudioProfilers().setStage(myStage);
-  }
 
   private void addTraceInfoHelper(long traceId,
                                   int pid,

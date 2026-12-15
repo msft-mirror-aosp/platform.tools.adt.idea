@@ -24,9 +24,10 @@ import com.android.tools.apk.analyzer.dex.tree.DexClassNode
 import com.android.tools.apk.analyzer.internal.ArchiveTreeNode
 import com.android.tools.idea.apk.viewer.ApkEditor.Companion.createEditor
 import com.android.tools.idea.apk.viewer.ApkViewPanel.ApkTreeModel
-import com.android.tools.idea.apk.viewer.arsc.ArscViewer
 import com.android.tools.idea.apk.viewer.dex.DexFileViewer
 import com.android.tools.idea.apk.viewer.pagealign.AlignmentWarningViewer
+import com.android.tools.idea.apk.viewer.resources.arsc.ArscViewer
+import com.android.tools.idea.apk.viewer.resources.proto.ProtoResourceTableViewer
 import com.android.tools.idea.apk.viewer.testing.FakeAndroidApplicationInfoProvider
 import com.android.tools.idea.testing.ApplicationServiceRule
 import com.android.tools.idea.testing.WaitForIndexRule
@@ -303,6 +304,17 @@ class ApkEditorTest(val isPageAlignFeatureEnabled: Boolean) {
     val editor = apkEditor.getEditor<ArscViewer>(apkEditor.getNode("/resources.arsc"))
 
     assertThat(editor.file.getAllChunks().count()).isEqualTo(124)
+  }
+
+  @Test
+  fun selectProtoResources_createsProtoResourceTableViewer() {
+    val apkEditor = apkEditor("/android-app-bundle.aab")
+
+    val editor = apkEditor.getEditor<ProtoResourceTableViewer>(apkEditor.getNode("/base/resources.pb"))
+
+    assertThat(editor.resourceTable.packageList).isNotEmpty()
+    val tables = TreeWalker(editor.component).descendants().filterIsInstance<JTable>().toList()
+    assertThat(tables).hasSize(1)
   }
 
   @Test

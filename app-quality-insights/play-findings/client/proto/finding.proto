@@ -1,66 +1,126 @@
 syntax = "proto3";
 
-package google.play.androidpublisher.v3;
+package google.play.developer.findings.v2main;
 
 import "finding_data.proto";
 import "in_app_location.proto";
+import "google/protobuf/struct.proto";
 
-option java_package = "com.google.play.androidpublisher.v3";
 option java_multiple_files = true;
 option java_outer_classname = "FindingProto";
+option java_package = "com.google.play.developer.findings.v2main";
 
 // A finding for an app, representing a problem or suggestion that a
 // developer can, should, or must address depending on its severity.
 message Finding {
   // Unique identifier of the finding.
-  // Format: applications/{package_name}/findings/{finding_id}
+  // Format: `developers/{developer}/apps/{app}/findings/{finding}` in the Play
+  // Developer API, or `applications/{package_name}/findings/{finding_id}` in
+  // the Google Play Android Developer API.
   // Always set.
   string name = 1;
 
   // The type of finding.
   // This enum is not frozen. New values may be added in the future,
   // and clients should handle unknown values gracefully.
-  // (-- Note: Specific types to be added per explicit API launches. --)
   enum Type {
     // Default value. This value is unused.
     TYPE_UNSPECIFIED = 0;
 
-    // This finding identifies that the app is using a deprecated or crashing
-    // version of a Digital Rights Management (DRM) SDK.
+    // Identifies that the app is using a deprecated or crashing version of a
+    // Digital Rights Management (DRM) SDK.
     //
-    // Associated finding data:
-    // [DrmAppCompatFindingData][google.play.androidpublisher.v3.DrmAppCompatFindingData]
+    // `finding_data` fields (best-effort, subject to change):
     //
-    // (-- Note: DRM_APP_COMPAT = 1; --)
+    // * `drmPackageName` (`string`): Unique package identifier of the DRM SDK.
+    // * `drmDisplayName` (`string`): Human-readable name of the DRM product.
+    // * `drmVersion` (`string`): Currently integrated DRM SDK version.
+    // * `recommendedDrmVersion` (`string`, optional): Recommended target
+    //   version of the DRM SDK that fixes compatibility issues.
+    // * `learnMoreUrl` (`string`, optional): Documentation link on updating the
+    //   DRM SDK.
     DRM_APP_COMPAT = 1;
 
-    // This finding identifies that the app does not support Edge-to-Edge
+    // Identifies that the app does not support edge-to-edge
     // display properly.
+    //
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `reviewMessage` (`string`): Details and feedback on the issue affecting
+    //   the app.
     EDGE_TO_EDGE_COMPAT = 2;
 
-    // This finding identifies that the app has anomalous vitals behavior.
+    // Identifies that the app has anomalous vitals behavior.
+    //
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `metricSet` (`string`, optional): Play Developer Reporting API metric
+    //   set containing the anomalous metric (for example,
+    //   `"vitals.crashrate"`).
+    // * `metric` (`string`, optional): Name of the anomalous metric within the
+    //   metric set.
+    // * `dailyDate` (`object`, optional): For daily anomalies, the calendar
+    //   date of the anomaly:
+    //   * `year` (`number`): Calendar year.
+    //   * `month` (`number`): Month of the year, from 1 to 12.
+    //   * `day` (`number`): Day of the month, from 1 to 31.
+    // * `hourlyTime` (`string`, optional): For hourly anomalies, RFC 3339
+    //   timestamp string.
+    // * `metricValue` (`number`, optional): Anomalous metric value detected, in
+    //   `[0, 1]`.
     VITALS_ANOMALY = 3;
 
-    // This finding identifies that the app's vitals metrics exceed an overall
+    // Identifies that the app's vitals metrics exceed an overall
     // bad behavior threshold.
+    //
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `metricSet` (`string`, optional): Play Developer Reporting API metric
+    //   set containing the metric (for example, `"vitals.crashrate"`).
+    // * `metric` (`string`, optional): Name of the metric within the metric
+    //   set.
+    // * `threshold` (`number`): Exceeded bad behavior threshold, in `[0, 1]`.
+    // * `metricValue` (`number`, optional): Actual detected metric value, in
+    //   `[0, 1]`.
     VITALS_BAD_BEHAVIOR = 4;
 
-    // This finding identifies that the app's vitals metrics exceed a
-    // per-device-model bad behavior threshold.
+    // Identifies that the app's vitals metrics exceed a
+    // per device model bad behavior threshold.
+    //
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `metricSet` (`string`, optional): Play Developer Reporting API metric
+    //   set containing the metric (for example, `"vitals.crashrate"`).
+    // * `metric` (`string`, optional): Name of the metric within the metric
+    //   set.
+    // * `threshold` (`number`): Exceeded per-device bad behavior threshold, in
+    //   `[0, 1]`.
+    // * `affectedDeviceModelCount` (`string`): Number of affected device models
+    //   in the relevant period, formatted as a decimal string.
+    // * `badBehaviorType` (`string`, optional): Bad behavior severity type.
+    //   Possible values (not frozen; new values may be added):
+    //   * `"BAD_BEHAVIOR"`: Persistent bad behavior, defined as devices that
+    //     miss the per-device bad behavior threshold over 28 days.
+    //   * `"EMERGING_BAD_BEHAVIOR"`: Emerging bad behavior, defined as devices
+    //     that miss the per-device bad behavior threshold over 7 days.
+    // * `affectedInstallsRatio` (`number`, optional): Fraction of app installs
+    //   affected across these device models, in `[0, 1]`.
     VITALS_DEVICE_BAD_BEHAVIOR = 5;
 
     // This finding identifies that the app is using one or more SDK versions
     // that have a crash annotation.
     //
-    // Associated finding data: None.
+    // `finding_data` fields: None.
     SDK_HAS_CRASH_ANNOTATION = 6;
 
     // Identifies that a new crash cluster was detected in the app when testing
     // the release in the device lab, with no prior telemetry in Android vitals.
     // Fix this issue before it affects users.
     //
-    // Associated finding data:
-    // [LabCrashNoTelemetryFindingData][google.play.androidpublisher.v3.LabCrashNoTelemetryFindingData].
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `errorMessage` (`string`): Error message of the crash cluster,
+    //   typically the exception message from the stack trace.
     LAB_CRASH_NO_TELEMETRY = 7;
 
     // Identifies that a crash cluster was detected on a 16 KB page-size
@@ -70,27 +130,240 @@ message Finding {
     // compatibility and fix any issues.
     // See: https://developer.android.com/guide/practices/page-sizes
     //
-    // Associated finding data:
-    // [LabCrashSixteenKbFindingData][google.play.androidpublisher.v3.LabCrashSixteenKbFindingData].
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `errorMessage` (`string`): Error message of the crash cluster,
+    //   typically the exception message from the stack trace.
     LAB_CRASH_SIXTEEN_KB = 8;
 
-    // Identifies UI layout issues on large screens.
-    LARGE_SCREENS_LAYOUT = 9;
+    // Identifies that the app is not optimized. Enabling an optimization tool,
+    // such as R8, increases the app's performance, reduces its overall memory
+    // usage, and provides users with a smoother experience.
+    // See:
+    // https://developer.android.com/topic/performance/vitals/code-optimization
+    //
+    // `finding_data` fields: None.
+    APP_OPTIMIZATION_NOT_ENABLED = 9;
 
-    // Identifies camera preview stretched issues on large screens.
-    LARGE_SCREENS_CAMERA_STRETCHED = 10;
+    // Identifies that the app's optimization configuration (for example, its R8
+    // configuration) could be causing higher memory usage and lower
+    // performance.
+    // See:
+    // https://developer.android.com/topic/performance/vitals/code-optimization
+    //
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `compatibilityMode` (`boolean`, optional): Set to `true` when R8 is
+    //   running in compatibility mode rather than full mode; omitted when
+    //   `false`.
+    // * `optimizationIssue` (`object`, optional): Issue details for code
+    //   optimization. Contains one of:
+    //   * `notEnabled` (`boolean`): Code optimization is not enabled.
+    //   * `lowScorePercent` (`number`): Code optimization is enabled with a low
+    //     score percentage in `[0, 100]`.
+    // * `obfuscationIssue` (`object`, optional): Issue details for code
+    //   obfuscation. Contains one of:
+    //   * `notEnabled` (`boolean`): Code obfuscation is not enabled.
+    //   * `lowScorePercent` (`number`): Code obfuscation is enabled with a low
+    //     score percentage in `[0, 100]`.
+    // * `shrinkingIssue` (`object`, optional): Issue details for code
+    //   shrinking. Contains one of:
+    //   * `notEnabled` (`boolean`): Code shrinking is not enabled.
+    //   * `lowScorePercent` (`number`): Code shrinking is enabled with a low
+    //     score percentage in `[0, 100]`.
+    // * `resourceShrinkingIssue` (`object`, optional): Issue details for
+    //   resource shrinking. Contains one of:
+    //   * `notEnabled` (`boolean`): Resource shrinking is not enabled.
+    //   * `optimizedShrinkingNotEnabled` (`boolean`): Resource shrinking is
+    //     enabled, but optimized resource shrinking is not enabled.
+    // * `agpUpgradeRecommended` (`boolean`, optional): Set to `true` when
+    //   upgrading the Android Gradle plugin (AGP) is recommended; omitted when
+    //   `false`.
+    APP_OPTIMIZATION_WEAK = 10;
 
-    // Identifies camera preview sideways issues on large screens.
-    LARGE_SCREENS_CAMERA_SIDEWAYS = 11;
+    // Identifies that the app's code optimization, obfuscation, or shrinking
+    // score is below the bad behavior threshold. Scores below the threshold
+    // may impact the app's visibility and publishing capabilities on Google
+    // Play.
+    // See:
+    // https://developer.android.com/topic/performance/vitals/code-optimization
+    //
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `optimizationScorePercent` (`number`, optional): Code optimization
+    //   score percentage in `[0, 100]`, set only if below the 25% threshold.
+    // * `obfuscationScorePercent` (`number`, optional): Code obfuscation score
+    //   percentage in `[0, 100]`, set only if below the 25% threshold.
+    // * `shrinkingScorePercent` (`number`, optional): Code shrinking score
+    //   percentage in `[0, 100]`, set only if below the 25% threshold.
+    APP_OPTIMIZATION_BAD_BEHAVIOR = 11;
 
-    // Identifies large screen continuity issues (e.g. state loss on fold/unfold/resize).
-    LARGE_SCREENS_CONTINUITY = 12;
+    // Identifies a UI layout issue on large screen devices.
+    //
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `layoutIssueType` (`string`, optional): Type of layout issue detected.
+    //   Possible values (not frozen; new values may be added):
+    //   * `"EXCESSIVE_WHITE_SPACE"`: Unnecessary or excessive empty space in
+    //     the screen layout.
+    //   * `"DOES_NOT_USE_ENTIRE_SCREEN"`: App content does not fill the
+    //     available screen area (for example, unwanted letterboxing).
+    //   * `"OVERLAPPING"`: UI components overlap each other, obscuring content
+    //     or controls.
+    //   * `"IMAGES_OR_TEXT_ARE_TOO_LARGE_OR_BLOWN_UP"`: Images or typography
+    //     rendered inappropriately large or scaled up.
+    //   * `"PIXELS_LOOK_BLURRED_OR_STRETCHED"`: Image or text assets appear
+    //     pixelated, blurry, or distorted due to scaling.
+    //   * `"CONTENT_CUT_OFF_ON_SCREEN"`: Content extends beyond visible screen
+    //     boundaries and is truncated.
+    //   * `"BUTTONS_OR_CONTROLS_PLACEMENTS_ARE_NOT_UNIFORM"`: Buttons or
+    //     interactive controls lack consistent sizing, alignment, or spacing.
+    //   * `"IMAGES_OR_TEXT_ARE_STRETCHED"`: Images or typography aspect ratio
+    //     is distorted or stretched.
+    //   * `"SUBNAVS_LOOK_CRUNCHED_OR_SQUISHED"`: Sub-navigation bars, tab bars,
+    //     or menus appear compressed or cramped.
+    //   * `"BUTTONS_OR_CONTROLS_ARE_TOO_BIG"`: Individual interactive controls
+    //     or buttons are excessively sized.
+    //   * `"EDGE_TO_EDGE"`: Content or controls overlap system bars, display
+    //     cutouts, or navigation bars.
+    // * `events` (`array<object>`, optional): Up to 10 occurrences of this
+    //   layout issue across tested devices (at most one per device). Each
+    //   element may contain:
+    //   * `deviceInfo` (`object`, optional): Device the issue was observed on:
+    //     * `deviceBrand` (`string`, optional): Device brand (for example,
+    //       `"samsung"`, `"google"`).
+    //     * `deviceModel` (`string`, optional): Device model (for example,
+    //       `"sm-i610"`).
+    //     * `androidVersion` (`string`, optional): Android platform version
+    //       (for example, `"14"`).
+    //     * `androidSdkVersion` (`number`, optional): Android SDK (API) level
+    //       (for example, `34`).
+    //   * `captures` (`array<object>`, optional): Up to 10 screen captures
+    //     showing the issue on this device. Each element may contain:
+    //     * `screenshotUrl` (`string`, optional): Image URL of the screenshot
+    //       (do not cache or store).
+    //     * `uiHierarchyDownloadUrl` (`string`, optional): Download URL of the
+    //       UI hierarchy dump, valid for 24 hours (do not cache or store).
+    LARGE_SCREENS_LAYOUT = 12;
 
-    // Identifies crash on configuration change on large screens.
-    LARGE_SCREENS_CRASH = 13;
+    // Identifies that the camera preview appears stretched on large screen
+    // devices.
+    //
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `events` (`array<object>`, optional): Up to 10 occurrences of this
+    //   issue across tested devices (at most one per device). Each element may
+    //   contain:
+    //   * `deviceInfo` (`object`, optional): Device the issue was observed on:
+    //     * `deviceBrand` (`string`, optional): Device brand (for example,
+    //       `"samsung"`, `"google"`).
+    //     * `deviceModel` (`string`, optional): Device model (for example,
+    //       `"sm-i610"`).
+    //     * `androidVersion` (`string`, optional): Android platform version
+    //       (for example, `"14"`).
+    //     * `androidSdkVersion` (`number`, optional): Android SDK (API) level
+    //       (for example, `34`).
+    //   * `captures` (`array<object>`, optional): Up to 10 screen captures
+    //     showing the issue on this device. Each element may contain:
+    //     * `screenshotUrl` (`string`, optional): Image URL of the screenshot
+    //       (do not cache or store).
+    //     * `uiHierarchyDownloadUrl` (`string`, optional): Download URL of the
+    //       UI hierarchy dump, valid for 24 hours (do not cache or store).
+    LARGE_SCREENS_CAMERA_STRETCHED = 13;
+
+    // Identifies that the camera preview is rotated sideways on large screen
+    // devices.
+    //
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `events` (`array<object>`, optional): Up to 10 occurrences of this
+    //   issue across tested devices (at most one per device). Each element may
+    //   contain:
+    //   * `deviceInfo` (`object`, optional): Device the issue was observed on:
+    //     * `deviceBrand` (`string`, optional): Device brand (for example,
+    //       `"samsung"`, `"google"`).
+    //     * `deviceModel` (`string`, optional): Device model (for example,
+    //       `"sm-i610"`).
+    //     * `androidVersion` (`string`, optional): Android platform version
+    //       (for example, `"14"`).
+    //     * `androidSdkVersion` (`number`, optional): Android SDK (API) level
+    //       (for example, `34`).
+    //   * `captures` (`array<object>`, optional): Up to 10 screen captures
+    //     showing the issue on this device. Each element may contain:
+    //     * `screenshotUrl` (`string`, optional): Image URL of the screenshot
+    //       (do not cache or store).
+    //     * `uiHierarchyDownloadUrl` (`string`, optional): Download URL of the
+    //       UI hierarchy dump, valid for 24 hours (do not cache or store).
+    LARGE_SCREENS_CAMERA_SIDEWAYS = 14;
+
+    // Identifies that the app loses its state, such as entered text, a
+    // selection, or the scroll or media position, across configuration
+    // changes such as folding, unfolding, rotation or window resizing on large
+    // screen devices.
+    //
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `stateLossType` (`string`, optional): Kind of app state lost. Possible
+    //   values (not frozen; new values may be added):
+    //   * `"TEXT_INPUT"`: Text the user entered is cleared.
+    //   * `"SELECTION"`: A selection (for example, a checkbox, switch, radio
+    //     button, or selected item) is reset.
+    //   * `"SCROLL_POSITION"`: The scroll position is reset.
+    //   * `"MEDIA_POSITION"`: The media playback position or state is reset.
+    //   * `"NAVIGATION"`: The current screen or back stack is lost (for
+    //     example, the app returns to a previous screen).
+    //   * `"APP_RELAUNCHED"`: The app restarts, losing all of its state.
+    // * `events` (`array<object>`, optional): Up to 10 occurrences of this
+    //   issue across tested devices (at most one per device). Each element may
+    //   contain:
+    //   * `deviceInfo` (`object`, optional): Device the issue was observed on:
+    //     * `deviceBrand` (`string`, optional): Device brand (for example,
+    //       `"samsung"`, `"google"`).
+    //     * `deviceModel` (`string`, optional): Device model (for example,
+    //       `"sm-i610"`).
+    //     * `androidVersion` (`string`, optional): Android platform version
+    //       (for example, `"14"`).
+    //     * `androidSdkVersion` (`number`, optional): Android SDK (API) level
+    //       (for example, `34`).
+    //   * `steps` (`array<object>`, optional): Between 2 and 10 ordered
+    //     reproduction steps (the first step is the initial screen before any
+    //     configuration change). Each element may contain:
+    //     * `configChange` (`string`, optional): Configuration change performed
+    //       in this step (omitted on the first step). Possible values (not
+    //       frozen; new values may be added):
+    //       * `"FOLD"`: The device is folded.
+    //       * `"UNFOLD"`: The device is unfolded.
+    //       * `"ROTATE"`: The device is rotated.
+    //       * `"RESIZE"`: The app window is resized (for example, in split
+    //         screen or desktop windowing).
+    //     * `capture` (`object`, optional): Screen capture for this step:
+    //       * `screenshotUrl` (`string`, optional): Image URL of the screenshot
+    //         (do not cache or store).
+    //       * `uiHierarchyDownloadUrl` (`string`, optional): Download URL of
+    //         the UI hierarchy dump, valid for 24 hours (do not cache or
+    //         store).
+    LARGE_SCREENS_CONTINUITY = 15;
+
+    // Identifies that the app crashed during testing on large screen devices.
+    //
+    // `finding_data` fields (best-effort, subject to change):
+    //
+    // * `events` (`array<object>`, optional): Up to 10 crash events observed
+    //   while testing the release. Each element may contain:
+    //   * `deviceInfo` (`object`, optional): Device the crash was observed on:
+    //     * `deviceBrand` (`string`, optional): Device brand (for example,
+    //       `"samsung"`, `"google"`).
+    //     * `deviceModel` (`string`, optional): Device model (for example,
+    //       `"sm-i610"`).
+    //     * `androidVersion` (`string`, optional): Android platform version
+    //       (for example, `"14"`).
+    //     * `androidSdkVersion` (`number`, optional): Android SDK (API) level
+    //       (for example, `34`).
+    //   * `stackTrace` (`string`, optional): Stack trace of the crash.
+    LARGE_SCREENS_CRASH = 16;
   }
 
-  // The type of this finding. Always set.
+  // The type of finding. Always set.
   Type finding_type = 2;
 
   // The severity of finding.
@@ -107,19 +380,36 @@ message Finding {
     // from proceeding.
     SEVERE = 3;
     // A blocking finding that needs to be fixed before developers can
-    // proceed with the action (e.g., sending changes for review).
+    // proceed with the action. For example, sending changes for review.
     BLOCKING = 4;
   }
 
-  // The severity of this finding. Always set.
+  // The severity of the finding. Always set.
   Severity finding_severity = 3;
 
-  // The data associated with the finding that clients need to use findings
+  // Deprecated: Use `finding_data` instead.
+  //
+  // Structured data associated with the finding, enabling clients to process it
   // programmatically. This is only populated for specific finding types
-  // that have structured data. May not be set.
-  FindingData finding_data = 4;
+  // that have structured data.
+  // May not be set.
+  FindingData deprecated_finding_data = 4 [deprecated = true];
 
   // Locations within the app that this finding refers to. This list can be
   // empty if the finding applies to the entire app globally.
   repeated InAppLocation in_app_locations = 5;
+
+  // Additional data associated with the finding.
+  //
+  // Only populated when finding-specific data is present. Values follow
+  // standard ProtoJSON encoding (default proto3 scalar and enum values are
+  // omitted, and 64-bit integers are formatted as strings). Keys and structure
+  // vary by `finding_type` (see
+  // [Finding.Type][google.play.developer.findings.{$api_version}.Finding.Type]
+  // for documented fields) and may evolve over time as detection systems
+  // change; clients should handle missing keys gracefully and rely on
+  // `finding_type`, `finding_severity`, and `in_app_locations` for programmatic
+  // workflows.
+  // May not be set.
+  google.protobuf.Struct finding_data = 6;
 }

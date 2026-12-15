@@ -16,6 +16,8 @@
 package com.android.tools.idea.testing;
 
 import com.android.tools.idea.apk.ApkFacet;
+import com.android.tools.idea.gradle.project.entities.NdkModuleModelEntityId;
+import com.android.tools.idea.gradle.project.entities.NdkModuleModelEntityKt;
 import com.android.tools.idea.gradle.project.facet.gradle.GradleFacet;
 import com.android.tools.idea.gradle.project.facet.ndk.NdkFacet;
 import com.intellij.facet.Facet;
@@ -26,6 +28,11 @@ import com.intellij.facet.FacetTypeId;
 import com.intellij.facet.ModifiableFacetModel;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.module.Module;
+import com.intellij.platform.backend.workspace.WorkspaceModelKt;
+import com.intellij.platform.workspace.jps.entities.ModuleEntity;
+import com.intellij.platform.workspace.jps.entities.ModuleId;
+import com.intellij.platform.workspace.storage.EntityStorage;
+import kotlin.Unit;
 import org.jetbrains.android.facet.AndroidFacet;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -75,6 +82,20 @@ public final class Facets {
 
   public static void deleteNdkFacetIfExists(@NotNull Module module) {
     deleteFacetIfExists(module, NdkFacet.getFacetTypeId(), NdkFacet.getFacetName());
+    ModuleId moduleId = new ModuleId(module.getName());
+    EntityStorage snapshot = WorkspaceModelKt.getWorkspaceModel(module.getProject()).getCurrentSnapshot();
+    ModuleEntity moduleEntity = snapshot.resolve(moduleId);
+    boolean hasEntity =
+      (moduleEntity != null && NdkModuleModelEntityKt.getNdkModuleModel(moduleEntity) != null) ||
+      snapshot.resolve(new NdkModuleModelEntityId(moduleId)) != null;
+    if (hasEntity) {
+      ApplicationManager.getApplication().runWriteAction(() -> {
+        WorkspaceModelKt.getWorkspaceModel(module.getProject()).updateProjectModel("Remove NdkModuleModelEntity for tests", storage -> {
+          NdkModuleModelEntityKt.removeNdkModuleModelFromStorage(storage, module);
+          return Unit.INSTANCE;
+        });
+      });
+    }
   }
 
   @NotNull

@@ -16,20 +16,21 @@
 package com.android.tools.idea.streaming.emulator.dialogs
 
 import com.android.emulation.control.incubating.CarEvent
-import com.android.emulation.control.incubating.EmulatorMessage
-import com.android.emulation.control.incubating.MsgType
-import com.android.emulation.control.incubating.Status
-import com.android.emulation.control.incubating.VehiclePropStatus
-import com.android.emulation.control.incubating.VehiclePropValue
+import com.android.emulation.control.incubating.vhal.EmulatorMessage
+import com.android.emulation.control.incubating.vhal.MsgType
+import com.android.emulation.control.incubating.vhal.Status
+import com.android.emulation.control.incubating.vhal.VehiclePropStatus
+import com.android.emulation.control.incubating.vhal.VehiclePropValue
 import com.android.emulator.control.GpsState
 import com.android.emulator.control.ParameterValue
-import com.android.emulator.control.SensorSession.SensorRecord
-import com.android.emulator.control.SensorSession.SensorRecord.PositionProto
-import com.android.emulator.control.SensorSession.SensorRecord.PositionProto.PositionProvider
-import com.android.emulator.control.SensorSession.SessionMetadata
 import com.android.emulator.control.SensorValue
 import com.android.emulator.control.SensorValue.SensorType
 import com.android.tools.idea.streaming.emulator.EmulatorController
+import com.android.tools.idea.streaming.emulator.dialogs.AbstractExtendedControlsDialog.Companion.callWithRetry
+import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SensorRecord
+import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SensorRecord.PositionProto
+import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SensorRecord.PositionProto.PositionProvider
+import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SessionMetadata
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -94,22 +95,22 @@ internal suspend fun sendSensorRecordToEmulator(emulator: EmulatorController, re
   if (totalCalls == 0) return
   if (totalCalls == 1) {
     when {
-      carEvents.isNotEmpty() -> emulator.sendCarEvent(carEvents[0])
-      gpsState != null -> emulator.setGps(gpsState)
-      else -> emulator.setSensor(sensorValues[0])
+      carEvents.isNotEmpty() -> emulator.callWithRetry { sendCarEvent(carEvents[0]) }
+      gpsState != null -> emulator.callWithRetry { setGps(gpsState) }
+      else -> emulator.callWithRetry { setSensor(sensorValues[0]) }
     }
     return
   }
 
   coroutineScope {
     for (carEvent in carEvents) {
-      launch { emulator.sendCarEvent(carEvent) }
+      launch { emulator.callWithRetry { sendCarEvent(carEvent) } }
     }
     if (gpsState != null) {
-      launch { emulator.setGps(gpsState) }
+      launch { emulator.callWithRetry { setGps(gpsState) } }
     }
     for (sensorValue in sensorValues) {
-      launch { emulator.setSensor(sensorValue) }
+      launch { emulator.callWithRetry { setSensor(sensorValue) } }
     }
   }
 }
@@ -182,4 +183,4 @@ private fun convertCarPropertyValue(propId: Int, valProto: SensorRecord.CarPrope
 }
 
 internal fun PositionProto.hasGpsPoint(): Boolean =
-  (provider == PositionProvider.GPS || provider == PositionProvider.GPS_INJECTED) && hasPoint()
+  hasProvider() && (provider == PositionProvider.GPS || provider == PositionProvider.GPS_INJECTED) && hasPoint()

@@ -1,5 +1,4 @@
 load("@rules_java//java:defs.bzl", "java_import", "java_library")
-load("@rules_jvm_external//private/rules:jvm_import.bzl", "jvm_import")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_import", "kt_jvm_library")
 load("@rules_pkg//pkg:mappings.bzl", "strip_prefix")
 load("@rules_pkg//pkg:pkg.bzl", "pkg_zip")

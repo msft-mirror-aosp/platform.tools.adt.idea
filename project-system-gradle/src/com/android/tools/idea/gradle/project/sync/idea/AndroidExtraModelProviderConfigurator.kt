@@ -31,9 +31,14 @@ import com.android.tools.idea.gradle.project.sync.SyncTestMode
 import com.android.tools.idea.gradle.project.sync.getProjectSyncRequest
 import com.android.tools.idea.gradle.project.sync.idea.ProjectResolutionMode.FetchAllVariantsMode
 import com.android.tools.idea.gradle.project.sync.idea.ProjectResolutionMode.SingleVariantSyncProjectMode
+import com.intellij.gradle.toolingExtension.util.GradleVersionUtil
 import com.intellij.openapi.application.ApplicationInfo
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.registry.Registry
+import com.intellij.openapi.util.registry.RegistryManager
+import org.gradle.util.GradleVersion
 import org.jetbrains.plugins.gradle.service.project.ProjectResolverContext
 import org.jetbrains.plugins.gradle.settings.GradleExecutionSettings
 
@@ -77,8 +82,8 @@ fun ProjectResolverContext.getSyncOptions(project: Project): SyncActionOptions {
       studioFlagSupportFutureAgpVersions = StudioFlags.SUPPORT_FUTURE_AGP_VERSIONS.get(),
       studioFlagFetchKotlinModelsInParallel = StudioFlags.GRADLE_SYNC_FETCH_KOTLIN_MODELS_IN_PARALLEL.get(),
       studioFlagUsedPhasedSyncVariantResolution = StudioFlags.DEPENDENCY_AWARE_VARIANT_RESOLUTION_ENABLED.get(),
-      studioFlagPhasedSyncDependencyResolutionEnabled = StudioFlags.PHASED_SYNC_DEPENDENCY_RESOLUTION_ENABLED.get(),
       studioFlagPhasedSyncEnabled = StudioFlags.PHASED_SYNC_ENABLED.get() && isPhasedSyncEnabled,
+      studioResilientSyncIsEnabled = isResilientSyncEnabled(),
     )
 
   fun getAdditionalArtifactsAction() =
@@ -115,3 +120,26 @@ private fun GradleExecutionSettings?.getRequestedSyncMode(): ProjectResolutionMo
   val projectResolutionMode = this?.getUserData(AndroidGradleProjectResolverKeys.REQUESTED_PROJECT_RESOLUTION_MODE_KEY)
   return projectResolutionMode ?: SingleVariantSyncProjectMode
 }
+
+/**
+ * Unified IDE-side check for whether resilient Gradle model fetching is enabled.
+ *
+ * Reads IntelliJ's Registry as the single source of truth (populated from Studio flags at startup by
+ * `GradleSpecificInitializer.initializePhasedSync()`) rather than re-checking `StudioFlags` directly, avoiding split-brain with
+ * `GradleProjectResolver` and staying compatible with IntelliJ IDEA. Requires `gradle.phased.sync.enabled` because IntelliJ's
+ * `GradleModelFetchActionRunner` only registers `StreamedValueListener` (needed to receive streamed resilient failures) when streaming
+ * model fetching is enabled, plus `gradle.use.resilient.model.fetch` (or `.unstable`) and a non-null compatible Gradle version matching
+ * `GradleProjectResolver`.
+ */
+fun isResilientSyncEnabled(gradleVersion: GradleVersion?): Boolean {
+  if (gradleVersion == null) return false
+  // Prefer RegistryManager when an Application is available so persisted Registry state is guaranteed to be initialized first;
+  // fall back to static Registry.is(key, false) only for headless/unit-test callers without an Application instance.
+  val registryManager = ApplicationManager.getApplication()?.getService(RegistryManager::class.java)
+  @Suppress("UnstableApiUsage") fun registryIs(key: String): Boolean = registryManager?.`is`(key, false) ?: Registry.`is`(key, false)
+  if (!registryIs("gradle.phased.sync.enabled")) return false
+  return (registryIs("gradle.use.resilient.model.fetch") && GradleVersionUtil.isGradleAtLeast(gradleVersion, "9.7")) ||
+    (registryIs("gradle.use.resilient.model.fetch.unstable") && GradleVersionUtil.isGradleAtLeast(gradleVersion, "9.3"))
+}
+
+fun ProjectResolverContext.isResilientSyncEnabled(): Boolean = isResilientSyncEnabled(gradleVersion = gradleVersion)

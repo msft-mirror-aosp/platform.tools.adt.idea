@@ -32,6 +32,7 @@ import com.android.tools.property.panel.impl.model.util.FakeComboBoxUI
 import com.android.tools.property.panel.impl.model.util.FakeEnumSupport
 import com.android.tools.property.panel.impl.model.util.FakePropertyItem
 import com.google.common.truth.Truth.assertThat
+import com.intellij.ide.ui.laf.darcula.ui.DarculaComboBoxUI
 import com.intellij.psi.codeStyle.NameUtil
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.EdtRule
@@ -44,6 +45,7 @@ import java.awt.event.KeyEvent
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JTextField
+import javax.swing.UIManager
 import kotlin.test.assertEquals
 import org.junit.ClassRule
 import org.junit.Rule
@@ -328,6 +330,41 @@ class PropertyComboBoxTest {
         "6.7\" Horizontal Fold-in",
       )
       .inOrder()
+  }
+
+  @RunsInEdt
+  @Test
+  fun testArrowButtonHiddenInTableContexts() {
+    val property = FakePropertyItem(ANDROID_URI, ATTR_VISIBILITY, "visible")
+    val enumSupport = FakeEnumSupport("visible", "invisible", "gone")
+    val previousComboBoxUi = UIManager.get("ComboBoxUI")
+    UIManager.put("ComboBoxUI", DarculaComboBoxUI::class.java.name)
+    try {
+      for (context in listOf(EditorContext.TABLE_RENDERER, EditorContext.TABLE_EDITOR)) {
+        val comboBox = PropertyComboBox(ComboBoxPropertyEditorModel(property, enumSupport, editable = true), context)
+        val wrapped = getWrappedComboBox(comboBox)
+        assertThat((wrapped.ui as DarculaComboBoxUI).isPaintArrowButton).isFalse()
+
+        wrapped.setUI(DarculaComboBoxUI())
+        assertThat((wrapped.ui as DarculaComboBoxUI).isPaintArrowButton).isFalse()
+
+        wrapped.updateUI()
+        assertThat((wrapped.ui as DarculaComboBoxUI).isPaintArrowButton).isFalse()
+      }
+
+      val standalone =
+        PropertyComboBox(ComboBoxPropertyEditorModel(property, enumSupport, editable = true), EditorContext.STAND_ALONE_EDITOR)
+      val wrappedStandalone = getWrappedComboBox(standalone)
+      assertThat((wrappedStandalone.ui as DarculaComboBoxUI).isPaintArrowButton).isTrue()
+
+      wrappedStandalone.setUI(DarculaComboBoxUI())
+      assertThat((wrappedStandalone.ui as DarculaComboBoxUI).isPaintArrowButton).isTrue()
+
+      wrappedStandalone.updateUI()
+      assertThat((wrappedStandalone.ui as DarculaComboBoxUI).isPaintArrowButton).isTrue()
+    } finally {
+      UIManager.put("ComboBoxUI", previousComboBoxUi)
+    }
   }
 
   private fun createFakeUiForComboBoxEditor(comboBox: PropertyComboBox, size: Dimension = Dimension(200, 20)): FakeUi {

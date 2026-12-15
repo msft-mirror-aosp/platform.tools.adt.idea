@@ -18,7 +18,7 @@ load(":version.bzl", "STUDIO_CODENAME", "STUDIO_CONFIG", "STUDIO_MICRO_PATCH", "
 
 package(
     default_package_metadata = [
-        "//build/bazel/licenses:Android-Apache-2.0",
+        "@build_conf//licenses:Android-Apache-2.0",
     ],
 )
 
@@ -85,7 +85,7 @@ studio_plugin(
         "//prebuilts/tools/common/archive-patcher:explainer",
         "//prebuilts/tools/common/archive-patcher:generator",
         "//prebuilts/tools/common/archive-patcher:shared",
-        "//prebuilts/tools/common/m2:brotli-dec-0.1.2",
+        "//prebuilts/tools/common/m2:brotli4j",
         "//prebuilts/tools/common/m2:eclipse-layout-kernel",
         "//prebuilts/tools/common/m2:juniversalchardet",
         "//prebuilts/tools/common/m2:javapoet",
@@ -114,7 +114,6 @@ studio_plugin(
         "//tools/adt/idea/.idea/libraries:google-baksmali",
         "//tools/adt/idea/.idea/libraries:google-dexlib2",
         "//tools/adt/idea/.idea/libraries:gradle-shared-proto",
-        "//tools/adt/idea/.idea/libraries:javax-inject",
         "//tools/adt/idea/.idea/libraries:jetty",
         "//tools/adt/idea/.idea/libraries:kotlin-multiplatform-android-models-proto",
         "//tools/adt/idea/.idea/libraries:kxml2",
@@ -160,7 +159,6 @@ studio_plugin(
         "//tools/base/sdklib:schema-generated",
         "//tools/adt/idea/debuggers:libjava_sites",
         "//tools/base/deploy/deployer:libjava_version",
-        "//tools/vendor/google/game-tools/main:game-tools-protos",
         "//tools/data-binding:compilerCommon.antlr_runtime.shaded",
         "//tools/data-binding:compilerCommon.antlr.shaded",
         "//tools/adt/idea/build-attribution:build-analysis-results-proto",
@@ -359,9 +357,6 @@ studio_plugin(
             "//tools/data-binding:studio.compiler",
             "//tools/data-binding:studio.compilerCommon",
         ],
-        "game-tools.jar": [
-            "//tools/vendor/google/game-tools/main:android.game-tools.main",
-        ],
         "inspectors-common.jar": [
             "//tools/adt/idea/inspectors-common/api:intellij.android.inspectors-common.api",
             "//tools/adt/idea/inspectors-common/api-ide:intellij.android.inspectors-common.api-ide",
@@ -447,6 +442,7 @@ studio_plugin(
     },
     resources = {
         "lib": [
+            "//prebuilts/tools/common/m2:brotli4j-platform-bundle",
             "//prebuilts/tools/common/m2:ffmpeg-platform-bundle",
         ],
         "resources": [
@@ -477,6 +473,7 @@ studio_plugin(
             "//prebuilts/tools/common/trace-processor-daemon:trace-processor-daemon-bundle",
             "//prebuilts/tools/common/traceconv:traceconv-bundle",
             "//prebuilts/tools/sherlock:trace-processor-wrapper-bundle",
+            "//prebuilts/tools/sherlock:trace-processor-shell-bundle",
             "//tools/adt/idea/android-lint:bundled-policy-checks",
             "//tools/adt/idea/android-npw:android-project-templates-bundle",
         ],
@@ -506,7 +503,6 @@ studio_plugin(
         "@intellij//:intellij.java.indexing",
         "@intellij//:intellij.java.uast",
         "@intellij//:intellij.java.ui",
-        "@intellij//:intellij.libraries.asm.tools",
         "@intellij//:intellij.kotlin.base.analysis",
         "@intellij//:intellij.kotlin.base.analysis.utils",
         "@intellij//:intellij.kotlin.base.codeInsight",
@@ -539,6 +535,7 @@ studio_plugin(
         "@intellij//:intellij.kotlin.refactorings.base",
         "@intellij//:intellij.kotlin.references",
         "@intellij//:intellij.kotlin.uast.base",
+        "@intellij//:intellij.libraries.asm.tools",
         "@intellij//:intellij.libraries.compose.foundation.desktop",
         "@intellij//:intellij.libraries.compose.runtime.desktop",
         "@intellij//:intellij.libraries.grpc",
@@ -708,7 +705,8 @@ studio_plugin(
             "//tools/adt/idea/nav/editor:intellij.android.nav.editor.gradle",
             "//tools/adt/idea/preview-designer:intellij.android.preview-designer",
             "//tools/adt/idea/wear-designer:intellij.android.wear-designer",
-            "//tools/base/visual-lint:studio.android.sdktools.visual-lint",
+            "//tools/base/uicheck/common:studio.android.sdktools.uicheck.common",
+            "//tools/base/uicheck/studio-validators:studio.android.sdktools.uicheck.studio-validators",
         ],
     },
     resources = {
@@ -1043,7 +1041,7 @@ studio_plugin(
 
 studio_plugin(
     name = "com.google.tools.ij.aiplugin",
-    directory = "gemini",
+    directory = "aiplugin",
     libs = AIPLUGIN_CORE_LIBS + [
         "//tools/vendor/google/ml/aiplugin/android:agent_log_proto",
         "//tools/vendor/google/ml/aiplugin/rag/lucene:lucene-aiplugin",
@@ -1053,7 +1051,6 @@ studio_plugin(
     modules = {
         "aiplugin.jar": [
             "//tools/vendor/google/ml/aiplugin/android:aiplugin.android",
-            "//tools/vendor/google/ml/aiplugin/android/login:aiplugin.android.login",
             "//tools/vendor/google/ml/aiplugin/android/gradle:aiplugin.android.gradle",
             "//tools/vendor/google/ml/aiplugin/android/enterprise:aiplugin.android.enterprise",
             "//tools/vendor/google/ml/aiplugin/android/onboarding-common:aiplugin.android.onboarding-common",
@@ -1091,18 +1088,34 @@ studio_plugin(
         "@intellij//:intellij.kotlin.base.analysis",
         "@intellij//:intellij.kotlin.base.analysis.utils",
         "@intellij//:intellij.kotlin.base.codeInsight",
+        "@intellij//:intellij.kotlin.base.projectStructure",
+        "@intellij//:intellij.kotlin.base.psi",
         "@intellij//:intellij.kotlin.base.util",
         "@intellij//:intellij.kotlin.completion.impl",
         "@intellij//:intellij.kotlin.highlighting.minimal",
         "@intellij//:intellij.kotlin.references",
         "@intellij//:intellij.libraries.kotlinc.analysis.api",
         "@intellij//:intellij.libraries.kotlinc.symbol.light.classes",
-        "@intellij//:intellij.kotlin.base.projectStructure",
-        "@intellij//:intellij.kotlin.base.psi",
         "@intellij//:kotlin.fir.frontend-independent",
         "@intellij//:org.intellij.groovy",
         "@intellij//:org.jetbrains.kotlin",
     ] + AIPLUGIN_STUDIO_DEPS,
+)
+
+studio_plugin(
+    name = "com.google.tools.ij.gemini",
+    directory = "gemini-google",
+    modules = {
+        "gemini-plugin.jar": [
+            "//tools/vendor/google/ml/aiplugin/gemini-plugin",
+            "//tools/vendor/google/ml/aiplugin/android/login:aiplugin.android.login",
+        ],
+    },
+    visibility = ["//visibility:public"],
+    deps = [
+        ":com.google.tools.ij.aiplugin",
+        ":org.jetbrains.android",
+    ],
 )
 
 studio_plugin(
@@ -1164,6 +1177,7 @@ STUDIO_CORE_PLUGINS = [
     "//tools/adt/idea/studio:com.google.services.git4insights",
     "//tools/adt/idea/studio:com.google.services.firebase",
     "//tools/adt/idea/studio:com.google.tools.ij.aiplugin",
+    "//tools/adt/idea/studio:com.google.tools.ij.gemini",
     "//tools/adt/idea/studio:com.google.gct.directaccess",
     "//tools/adt/idea/studio:com.android.gmdcodecompletion",
     "//tools/adt/idea/studio:com.android.tools.idea.smali",
@@ -1295,7 +1309,7 @@ py_test(
     # Executing the script standalone, pass as data not as unit test library.
     data = [":update_sdk_files"],
     env = {
-        "update_sdk_files": "$(locations :update_sdk_files)",
+        "update_sdk_files": "$(rootpaths :update_sdk_files)",
     },
     tags = [
         "noci:studio-win",
@@ -1321,7 +1335,7 @@ py_test(
     ],
     data = [":update_sherlock_sdk_files"],
     env = {
-        "update_sherlock_sdk_files": "$(locations :update_sherlock_sdk_files)",
+        "update_sherlock_sdk_files": "$(rootpaths :update_sherlock_sdk_files)",
     },
     tags = [
         "noci:studio-win",
@@ -1347,7 +1361,7 @@ py_test(
     # Executing the script standalone, pass as data not as unit test library.
     data = [":mkspec_files"],
     env = {
-        "mkspec_files": "$(locations :mkspec_files)",
+        "mkspec_files": "$(rootpaths :mkspec_files)",
     },
     visibility = ["//visibility:public"],
 )
@@ -1408,7 +1422,7 @@ genrule(
     name = "required_jvm_args",
     srcs = ["@intellij//:product-info"],
     outs = ["required_jvm_args.txt"],
-    cmd = "$(location :jvm_args_extractor) $< $@",
+    cmd = "$(execpath :jvm_args_extractor) $< $@",
     tools = [":jvm_args_extractor"],
     visibility = ["//visibility:public"],
 )
@@ -1457,6 +1471,7 @@ iml_module(
         "//tools/vendor/google/targetsdkversion-upgrade-assistant",
         "//tools/adt/idea/gmd-code-completion:intellij.android.gmd-code-completion",
         "//tools/vendor/google/ml/aiplugin/android-plugin:aiplugin.android-plugin",
+        "//tools/vendor/google/ml/aiplugin/gemini-plugin",
         "//tools/vendor/google/ml/aiplugin/experimental:aiplugin.experimental",
         "//tools/adt/idea/studio:studio-sdk-all-plugins",
         "//tools/adt/idea/gradle-dsl-plugin:intellij.android.gradle.dsl.plugin",
@@ -1513,7 +1528,6 @@ iml_module(
     # do not sort: must match IML order
     test_deps = [
         "//tools/adt/idea/.idea/libraries:junit4",
-        "//prebuilts/tools/common/m2:junit-4.12",
         "//tools/adt/idea/as-driver:as-driver.utils",
         "//tools/base/common:studio.android.sdktools.common",
         "//tools/base/testutils:studio.android.sdktools.testutils",

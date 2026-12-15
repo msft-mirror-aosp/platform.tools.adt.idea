@@ -769,7 +769,6 @@ MODULE                        : MultiFlavor.app
             BaselineProfileDirectories    : <ROOT>/app/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -790,7 +789,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -810,7 +808,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -845,7 +842,6 @@ MODULE                        : MultiFlavor.app
             BaselineProfileDirectories    : <ROOT>/app/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -866,7 +862,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -887,7 +882,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -922,7 +916,6 @@ MODULE                        : MultiFlavor.app
             BaselineProfileDirectories    : <ROOT>/app/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -943,7 +936,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testRelease/baselineProfiles [-]
                     ApiConfigurationName          : testReleaseApi
                     CompileOnlyConfigurationName  : testReleaseCompileOnly
-                    CompileOnlyApiConfigurationName         : testReleaseApi
                     ImplementationConfigurationName         : testReleaseImplementation
                     RuntimeOnlyConfigurationName  : testReleaseRuntimeOnly
                     AnnotationProcessorConfigurationName    : testReleaseAnnotationProcessor
@@ -974,7 +966,6 @@ MODULE                        : MultiFlavor.app
             BaselineProfileDirectories    : <ROOT>/app/src/firstAbc/baselineProfiles [-]
             ApiConfigurationName          : firstAbcApi
             CompileOnlyConfigurationName  : firstAbcCompileOnly
-            CompileOnlyApiConfigurationName         : firstAbcApi
             ImplementationConfigurationName         : firstAbcImplementation
             RuntimeOnlyConfigurationName  : firstAbcRuntimeOnly
             AnnotationProcessorConfigurationName    : firstAbcAnnotationProcessor
@@ -995,7 +986,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestFirstAbc/baselineProfiles [-]
                     ApiConfigurationName          : androidTestFirstAbcApi
                     CompileOnlyConfigurationName  : androidTestFirstAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestFirstAbcApi
                     ImplementationConfigurationName         : androidTestFirstAbcImplementation
                     RuntimeOnlyConfigurationName  : androidTestFirstAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestFirstAbcAnnotationProcessor
@@ -1015,7 +1005,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testFirstAbc/baselineProfiles [-]
                     ApiConfigurationName          : testFirstAbcApi
                     CompileOnlyConfigurationName  : testFirstAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : testFirstAbcApi
                     ImplementationConfigurationName         : testFirstAbcImplementation
                     RuntimeOnlyConfigurationName  : testFirstAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : testFirstAbcAnnotationProcessor
@@ -1037,7 +1026,6 @@ MODULE                        : MultiFlavor.app
             BaselineProfileDirectories    : <ROOT>/app/src/firstXyz/baselineProfiles [-]
             ApiConfigurationName          : firstXyzApi
             CompileOnlyConfigurationName  : firstXyzCompileOnly
-            CompileOnlyApiConfigurationName         : firstXyzApi
             ImplementationConfigurationName         : firstXyzImplementation
             RuntimeOnlyConfigurationName  : firstXyzRuntimeOnly
             AnnotationProcessorConfigurationName    : firstXyzAnnotationProcessor
@@ -1058,7 +1046,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestFirstXyz/baselineProfiles [-]
                     ApiConfigurationName          : androidTestFirstXyzApi
                     CompileOnlyConfigurationName  : androidTestFirstXyzCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestFirstXyzApi
                     ImplementationConfigurationName         : androidTestFirstXyzImplementation
                     RuntimeOnlyConfigurationName  : androidTestFirstXyzRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestFirstXyzAnnotationProcessor
@@ -1078,7 +1065,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testFirstXyz/baselineProfiles [-]
                     ApiConfigurationName          : testFirstXyzApi
                     CompileOnlyConfigurationName  : testFirstXyzCompileOnly
-                    CompileOnlyApiConfigurationName         : testFirstXyzApi
                     ImplementationConfigurationName         : testFirstXyzImplementation
                     RuntimeOnlyConfigurationName  : testFirstXyzRuntimeOnly
                     AnnotationProcessorConfigurationName    : testFirstXyzAnnotationProcessor
@@ -1113,7 +1099,6 @@ MODULE                        : MultiFlavor.app
             BaselineProfileDirectories    : <ROOT>/app/src/secondAbc/baselineProfiles [-]
             ApiConfigurationName          : secondAbcApi
             CompileOnlyConfigurationName  : secondAbcCompileOnly
-            CompileOnlyApiConfigurationName         : secondAbcApi
             ImplementationConfigurationName         : secondAbcImplementation
             RuntimeOnlyConfigurationName  : secondAbcRuntimeOnly
             AnnotationProcessorConfigurationName    : secondAbcAnnotationProcessor
@@ -1134,7 +1119,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestSecondAbc/baselineProfiles [-]
                     ApiConfigurationName          : androidTestSecondAbcApi
                     CompileOnlyConfigurationName  : androidTestSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestSecondAbcApi
                     ImplementationConfigurationName         : androidTestSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : androidTestSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestSecondAbcAnnotationProcessor
@@ -1154,7 +1138,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testSecondAbc/baselineProfiles [-]
                     ApiConfigurationName          : testSecondAbcApi
                     CompileOnlyConfigurationName  : testSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : testSecondAbcApi
                     ImplementationConfigurationName         : testSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : testSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : testSecondAbcAnnotationProcessor
@@ -1184,7 +1167,6 @@ MODULE                        : MultiFlavor.app
             BaselineProfileDirectories    : <ROOT>/app/src/secondXyz/baselineProfiles [-]
             ApiConfigurationName          : secondXyzApi
             CompileOnlyConfigurationName  : secondXyzCompileOnly
-            CompileOnlyApiConfigurationName         : secondXyzApi
             ImplementationConfigurationName         : secondXyzImplementation
             RuntimeOnlyConfigurationName  : secondXyzRuntimeOnly
             AnnotationProcessorConfigurationName    : secondXyzAnnotationProcessor
@@ -1205,7 +1187,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestSecondXyz/baselineProfiles [-]
                     ApiConfigurationName          : androidTestSecondXyzApi
                     CompileOnlyConfigurationName  : androidTestSecondXyzCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestSecondXyzApi
                     ImplementationConfigurationName         : androidTestSecondXyzImplementation
                     RuntimeOnlyConfigurationName  : androidTestSecondXyzRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestSecondXyzAnnotationProcessor
@@ -1225,7 +1206,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testSecondXyz/baselineProfiles [-]
                     ApiConfigurationName          : testSecondXyzApi
                     CompileOnlyConfigurationName  : testSecondXyzCompileOnly
-                    CompileOnlyApiConfigurationName         : testSecondXyzApi
                     ImplementationConfigurationName         : testSecondXyzImplementation
                     RuntimeOnlyConfigurationName  : testSecondXyzRuntimeOnly
                     AnnotationProcessorConfigurationName    : testSecondXyzAnnotationProcessor
@@ -1360,7 +1340,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/firstAbcSecondAbcDebug/baselineProfiles [-]
                     ApiConfigurationName          : firstAbcSecondAbcDebugApi
                     CompileOnlyConfigurationName  : firstAbcSecondAbcDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : firstAbcSecondAbcDebugApi
                     ImplementationConfigurationName         : firstAbcSecondAbcDebugImplementation
                     RuntimeOnlyConfigurationName  : firstAbcSecondAbcDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : firstAbcSecondAbcDebugAnnotationProcessor
@@ -1379,7 +1358,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/firstAbcSecondAbc/baselineProfiles [-]
                     ApiConfigurationName          : firstAbcSecondAbcApi
                     CompileOnlyConfigurationName  : firstAbcSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : firstAbcSecondAbcApi
                     ImplementationConfigurationName         : firstAbcSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : firstAbcSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : firstAbcSecondAbcAnnotationProcessor
@@ -1612,7 +1590,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestFirstAbcSecondAbcDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestFirstAbcSecondAbcDebugApi
                     CompileOnlyConfigurationName  : androidTestFirstAbcSecondAbcDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestFirstAbcSecondAbcDebugApi
                     ImplementationConfigurationName         : androidTestFirstAbcSecondAbcDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestFirstAbcSecondAbcDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestFirstAbcSecondAbcDebugAnnotationProcessor
@@ -1630,7 +1607,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestFirstAbcSecondAbc/baselineProfiles [-]
                     ApiConfigurationName          : androidTestFirstAbcSecondAbcApi
                     CompileOnlyConfigurationName  : androidTestFirstAbcSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestFirstAbcSecondAbcApi
                     ImplementationConfigurationName         : androidTestFirstAbcSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : androidTestFirstAbcSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestFirstAbcSecondAbcAnnotationProcessor
@@ -1868,7 +1844,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testFirstAbcSecondAbcDebug/baselineProfiles [-]
                     ApiConfigurationName          : testFirstAbcSecondAbcDebugApi
                     CompileOnlyConfigurationName  : testFirstAbcSecondAbcDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testFirstAbcSecondAbcDebugApi
                     ImplementationConfigurationName         : testFirstAbcSecondAbcDebugImplementation
                     RuntimeOnlyConfigurationName  : testFirstAbcSecondAbcDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testFirstAbcSecondAbcDebugAnnotationProcessor
@@ -1886,7 +1861,6 @@ MODULE                        : MultiFlavor.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testFirstAbcSecondAbc/baselineProfiles [-]
                     ApiConfigurationName          : testFirstAbcSecondAbcApi
                     CompileOnlyConfigurationName  : testFirstAbcSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : testFirstAbcSecondAbcApi
                     ImplementationConfigurationName         : testFirstAbcSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : testFirstAbcSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : testFirstAbcSecondAbcAnnotationProcessor

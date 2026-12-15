@@ -20,7 +20,6 @@ import com.android.tools.idea.transport.poller.TransportEventListener
 import com.android.tools.profiler.proto.Commands
 import com.android.tools.profiler.proto.Commands.StartLeakCanaryTaskData
 import com.android.tools.profiler.proto.Common
-import com.android.tools.profiler.proto.Common.Process.ExposureLevel
 import com.android.tools.profiler.proto.Transport
 import com.android.tools.profilers.Notification
 import com.android.tools.profilers.StudioProfilers
@@ -31,16 +30,15 @@ import com.android.tools.profilers.sessions.SessionsManager
 import com.android.tools.profilers.taskbased.home.StartTaskSelectionError
 import com.android.tools.profilers.taskbased.home.StartTaskSelectionError.StartTaskSelectionErrorCode
 import com.android.tools.profilers.tasks.ProfilerTaskType
+import com.android.tools.profilers.tasks.analytics.LeakCanaryPreStartCheckResult
 import com.android.tools.profilers.tasks.analytics.LeakCanaryStartErrorCode
-import com.android.tools.profilers.tasks.analytics.TaskAttachmentPoint
-import com.android.tools.profilers.tasks.analytics.TaskDataOrigin
-import com.android.tools.profilers.tasks.analytics.TaskMetadata
-import com.android.tools.profilers.tasks.analytics.TaskPreflightTracker
 import com.android.tools.profilers.tasks.analytics.TaskStartFailedMetadata
+import com.android.tools.profilers.tasks.analytics.TaskTracker
 import com.android.tools.profilers.tasks.args.TaskArgs
 import com.android.tools.profilers.tasks.args.singleartifact.leakcanary.LeakCanaryTaskArgs
 import com.android.tools.profilers.tasks.taskhandlers.TaskHandlerUtils
 import com.android.tools.profilers.tasks.taskhandlers.singleartifact.SingleArtifactTaskHandler
+import com.google.common.annotations.VisibleForTesting
 import fleet.util.logging.logger
 import java.util.Timer
 import java.util.TimerTask
@@ -53,6 +51,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 private val logger = logger<LeakCanaryTaskHandler>()
+
+/**
+ * Returns true if [processName] belongs to the app of the selected run configuration, whose package is [preferredProcessName]. The part
+ * after ':' is ignored, so 'com.app:leakcanary' matches 'com.app'.
+ */
+internal fun isProjectProcess(preferredProcessName: String?, processName: String): Boolean =
+  !preferredProcessName.isNullOrEmpty() && preferredProcessName.split(':').first() == processName.split(':').first()
 
 class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : SingleArtifactTaskHandler<LeakCanaryModel>(sessionsManager) {
 
@@ -81,18 +86,15 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
 
   private var pendingArgs: LeakCanaryTaskArgs? = null
 
-  private fun createPreFlightTracker(): TaskPreflightTracker {
-    return TaskPreflightTracker(
-      profilers,
-      TaskMetadata(
-        ProfilerTaskType.LEAKCANARY,
-        0L, // Task ID/Session ID is 0 because the session hasn't started yet
-        TaskDataOrigin.NEW,
-        TaskAttachmentPoint.EXISTING_PROCESS,
-        ExposureLevel.UNKNOWN, // Let it be unknown for pre-flight
-        null,
-      ),
-    )
+  /**
+   * Sends the result of the check that runs when a process is selected, at most once per check. Telemetry only.
+   *
+   * @param resultSent set once the result of this check was sent.
+   */
+  private fun trackPreStartCheck(resultSent: AtomicBoolean, result: LeakCanaryPreStartCheckResult) {
+    if (resultSent.compareAndSet(false, true)) {
+      profilers.ideServices.featureTracker.trackLeakCanaryPreStartCheck(result)
+    }
   }
 
   override fun setupStage() {
@@ -109,9 +111,10 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
    * Fetches the LeakCanary retained visible threshold from the device. This is a blocking call that waits up to 7 seconds for the app to
    * respond with the threshold via the LEAKCANARY_THRESHOLD event.
    *
+   * @param failureForTelemetry set to the cause when 0 is returned because of a timeout or a send error. Telemetry only.
    * @return the threshold value (> 0 on success, -1 on reflection failure, 0 on timeout/not found).
    */
-  private fun fetchThresholdAndWait(): Int {
+  private fun fetchThresholdAndWait(failureForTelemetry: AtomicReference<LeakCanaryStartErrorCode?>): Int {
     val fetchThresholdCommand =
       Commands.Command.newBuilder()
         .setStreamId(profilers.session.streamId)
@@ -139,6 +142,7 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
             profilers.ideServices.mainExecutor.execute {
               profilers.ideServices.temporaryProfilerPreferences.setInt("LEAKCANARY_THRESHOLD", threshold)
               logger.info("Stored LeakCanary threshold $threshold in preferences.")
+              saveLibraryVersion(profilers.session.streamId, profilers.session.pid, event)
             }
           } else if (threshold == REFLECTION_FAILED_THRESHOLD) {
             logger.info("Studio_leakCanary library present but reflection failed.")
@@ -160,11 +164,13 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
       // Block the background thread until the listener catches the event or we hit the 7-second timeout.
       return thresholdFetchedFuture.get(THRESHOLD_FETCH_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
     } catch (e: TimeoutException) {
+      failureForTelemetry.set(LeakCanaryStartErrorCode.TRANSPORT_TIMEOUT)
       logger.warn(
         "Timed out waiting for LEAKCANARY_THRESHOLD response after $THRESHOLD_FETCH_TIMEOUT_MS ms. streamId: ${fetchThresholdCommand.streamId}, pid: ${fetchThresholdCommand.pid}, sessionId: ${fetchThresholdCommand.sessionId}"
       )
       return 0
     } catch (e: Exception) {
+      failureForTelemetry.set(LeakCanaryStartErrorCode.COMMAND_SEND_FAILED)
       logger.warn(
         e,
         "Failed to send GET_LEAKCANARY_THRESHOLD command. streamId: ${fetchThresholdCommand.streamId}, pid: ${fetchThresholdCommand.pid}, sessionId: ${fetchThresholdCommand.sessionId}",
@@ -181,40 +187,57 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
    * background thread to prevent IDE freezes or NetworkOnMainThread exceptions. Its guaranteed that the agent is attached, and the
    * threshold is fetched before we transition the UI to the active task state.
    */
-  private fun attachAgentAndFetchThresholdAsync(streamId: Long, process: Common.Process, onComplete: () -> Unit) {
+  private fun attachAgentAndFetchThresholdAsync(
+    streamId: Long,
+    process: Common.Process,
+    startupFailure: StartupFailureTelemetry,
+    onComplete: () -> Unit,
+  ) {
     profilers.ideServices.poolExecutor.execute {
       // Clear the temporary preference before attaching so that old values don't leak into the next session
       profilers.ideServices.temporaryProfilerPreferences.setInt("LEAKCANARY_THRESHOLD", -1)
-      val tracker = createPreFlightTracker()
 
       val isAttached = attachAgentAndWait(profilers, streamId, process)
       if (isAttached) {
-        val fetchedThreshold = fetchThresholdAndWait()
+        val thresholdFailure = AtomicReference<LeakCanaryStartErrorCode?>(null)
+        val fetchedThreshold = fetchThresholdAndWait(thresholdFailure)
         if (fetchedThreshold > 0) {
           profilers.ideServices.mainExecutor.execute { onComplete() }
         } else if (fetchedThreshold == REFLECTION_FAILED_THRESHOLD) {
           handleStartupFailure(
-            tracker,
-            LeakCanaryStartErrorCode.UNKNOWN_ERROR,
+            startupFailure,
+            LeakCanaryStartErrorCode.LIBRARY_REFLECTION_FAILED,
             "Studio's LeakCanary integration library failed to attach. Required internal APIs are missing from the compiled app.",
           )
         } else {
           handleStartupFailure(
-            tracker,
-            LeakCanaryStartErrorCode.LIBRARY_NOT_INSTALLED_TIMEOUT,
+            startupFailure,
+            thresholdFailure.get() ?: LeakCanaryStartErrorCode.LIBRARY_NOT_INSTALLED_TIMEOUT,
             "Failed to detect LeakCanary library in the app.",
           )
         }
       } else {
-        handleStartupFailure(tracker, LeakCanaryStartErrorCode.AGENT_ATTACH_FAILED, "Profiler agent failed to attach to the process.")
+        handleStartupFailure(
+          startupFailure,
+          LeakCanaryStartErrorCode.AGENT_ATTACH_FAILED,
+          "Profiler agent failed to attach to the process.",
+        )
       }
     }
   }
 
+  /**
+   * What is needed to send the telemetry of a failed Process start. It is made in [enter] on the calling thread, so the task metadata and
+   * the tabs count match the moment the task started.
+   */
+  private class StartupFailureTelemetry(val tracker: TaskTracker, val profilerTabsCount: Int)
+
   /** Helper method to abort the broken task UI, log telemetry, present an error balloon, and cleanly terminate the session. */
-  private fun handleStartupFailure(tracker: TaskPreflightTracker, errorCode: LeakCanaryStartErrorCode, errorMessage: String) {
+  private fun handleStartupFailure(startupFailure: StartupFailureTelemetry, errorCode: LeakCanaryStartErrorCode, errorMessage: String) {
     logger.error(errorMessage)
-    tracker.trackPreflightCheckFailed(TaskStartFailedMetadata(leakCanaryStartStatus = errorCode))
+    // The task never entered, so send its entry first. Then the failure has a matching entry, like in other tasks.
+    startupFailure.tracker.trackTaskEntered(startupFailure.profilerTabsCount)
+    startupFailure.tracker.trackStartTaskFailed(TaskStartFailedMetadata(leakCanaryStartStatus = errorCode))
     profilers.ideServices.showNotification(Notification(Notification.Severity.ERROR, "LeakCanary Task Failed", errorMessage, null))
     profilers.ideServices.mainExecutor.execute {
       profilers.sessionsManager.endCurrentSession()
@@ -246,7 +269,8 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
       // If this is a live ongoing task from startup, ensure we have a valid target process to attach the agent to.
       // We must attach the agent and fetch the threshold before the task starts.
       if (process != null && process != Common.Process.getDefaultInstance()) {
-        attachAgentAndFetchThresholdAsync(streamId, process) { enterStage(args) }
+        val startupFailure = StartupFailureTelemetry(TaskTracker.createTaskTracker(profilers), computeProfilerTabsCount(args))
+        attachAgentAndFetchThresholdAsync(streamId, process, startupFailure) { enterStage(args) }
         return true
       } else {
         logger.warn("Cannot start LeakCanary task: Valid process not found for startup task.")
@@ -282,7 +306,9 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
 
   override fun stopCapture(stage: LeakCanaryModel) {
     logger.info("Stopping active LeakCanary capture.")
-    stage.stopListening()
+    // Tab closed, another task started, or the Profiler window removed. If the app or device is already gone, the session has ended.
+    val reason = if (sessionsManager.isSessionAlive) LeakCanaryModel.StopReason.EXTERNAL else LeakCanaryModel.StopReason.SESSION_ENDED
+    stage.stopListening(reason)
   }
 
   override fun loadTask(args: TaskArgs): Boolean {
@@ -367,7 +393,7 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
   }
 
   /** Called when the verification process successfully finishes. Updates the UI state with the result. */
-  private fun updateStateToCompleted(processId: String, threshold: Int, tracker: TaskPreflightTracker) {
+  private fun updateStateToCompleted(processId: String, threshold: Int, resultSent: AtomicBoolean) {
     profilers.ideServices.mainExecutor.execute {
       val found = threshold > 0
 
@@ -375,6 +401,15 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
       if (found) {
         successfullyCheckedProcessIds.add(processId)
       }
+      // Sent even if the user navigated away, so every check that ran reports exactly one result.
+      trackPreStartCheck(
+        resultSent,
+        when {
+          found -> LeakCanaryPreStartCheckResult.PASSED
+          threshold == REFLECTION_FAILED_THRESHOLD -> LeakCanaryPreStartCheckResult.LIBRARY_REFLECTION_FAILED
+          else -> LeakCanaryPreStartCheckResult.LIBRARY_NOT_INSTALLED_TIMEOUT
+        },
+      )
 
       if (isProcessLastChecked(processId)) {
         isPresent.set(found)
@@ -387,13 +422,6 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
             else -> LeakCanaryCheckState.NOT_PRESENT
           }
 
-        if (!found) {
-          val errorCode =
-            if (threshold == REFLECTION_FAILED_THRESHOLD) LeakCanaryStartErrorCode.UNKNOWN_ERROR
-            else LeakCanaryStartErrorCode.LIBRARY_NOT_INSTALLED_TIMEOUT
-          tracker.trackPreflightCheckFailed(TaskStartFailedMetadata(leakCanaryStartStatus = errorCode))
-        }
-
         logger.info("PROFILER: Check finished for $processId. State: ${_checkState.value}")
       }
     }
@@ -405,6 +433,18 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
    */
   private fun isProcessLastChecked(processId: String): Boolean {
     return lastCheckedProcessId.get() == processId
+  }
+
+  /**
+   * Saves the studio-leakcanary version from the threshold event, so the LeakCanary task can check it. Only with the occurrences flag on.
+   */
+  @VisibleForTesting
+  fun saveLibraryVersion(streamId: Long, pid: Int, event: Common.Event) {
+    if (profilers.ideServices.featureConfig.isLeakCanaryOccurrencesEnabled) {
+      val version = event.leakcanaryThreshold.studioLeakcanaryVersion
+      saveStudioLeakCanaryVersion(profilers.ideServices.temporaryProfilerPreferences, streamId, pid, version)
+      logger.info("Stored studio-leakcanary version \"$version\" for pid $pid.")
+    }
   }
 
   /**
@@ -482,7 +522,7 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
       // To determine if the user is trying to profile an external APK vs their currently opened project,
       // we compare the selected process against the IDE's preferredProcessName.
       // We split by ':' to safely handle multi-process applications (e.g., matching 'com.app:leakcanary' to 'com.app').
-      val isProjectMatch = !preferredProcess.isNullOrEmpty() && preferredProcess.split(':').first() == selectedProcess.split(':').first()
+      val isProjectMatch = isProjectProcess(preferredProcess, selectedProcess)
 
       if (!isProjectMatch) {
         return StartTaskSelectionError(StartTaskSelectionErrorCode.LEAKCANARY_NOT_FOUND_EXTERNAL_PROCESS)
@@ -514,25 +554,25 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
     logger.info("PROFILER: Starting LeakCanary check for $processId")
 
     updateStateToChecking(processId)
-    val tracker = createPreFlightTracker()
+    val resultSent = AtomicBoolean(false)
 
     // This is a local variable, meaning each UI click creates a completely separate,
     // independent reference. If the user clicks 3 apps rapidly, 3 separate timers will individually
     // clean up their own specific abandoned listeners without interfering with each other.
     val listenerRef = AtomicReference<TransportEventListener?>(null)
-    val timer = startSafetyTimer(processId, listenerRef, tracker)
+    val timer = startSafetyTimer(processId, listenerRef, resultSent)
 
     // Offload the blocking attachment and network calls to a background thread
     profilers.ideServices.poolExecutor.execute {
       if (!attachAgentAndWait(profilers, streamId, process)) {
         logger.warn("PROFILER: Agent attachment failed or timed out for $processId")
         updateStateToTimeout(processId)
-        tracker.trackPreflightCheckFailed(TaskStartFailedMetadata(leakCanaryStartStatus = LeakCanaryStartErrorCode.AGENT_ATTACH_FAILED))
+        trackPreStartCheck(resultSent, LeakCanaryPreStartCheckResult.AGENT_ATTACH_FAILED)
         timer.cancel()
         return@execute
       }
 
-      sendThresholdCommandAndListen(process, streamId, processId, timer, listenerRef, tracker)
+      sendThresholdCommandAndListen(process, streamId, processId, timer, listenerRef, resultSent)
     }
   }
 
@@ -543,16 +583,17 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
   private fun startSafetyTimer(
     processId: String,
     listenerRef: AtomicReference<TransportEventListener?>,
-    tracker: TaskPreflightTracker,
+    resultSent: AtomicBoolean,
   ): Timer {
     val timer = Timer()
     timer.schedule(
       object : TimerTask() {
         override fun run() {
+          // Sent even if the user navigated away. Skipped if this check already sent its result.
+          trackPreStartCheck(resultSent, LeakCanaryPreStartCheckResult.TRANSPORT_TIMEOUT)
           if (isProcessLastChecked(processId) && isCheckInProgress.get()) {
             logger.info("PROFILER: Safety timeout for $processId. Failing check.")
             updateStateToTimeout(processId)
-            tracker.trackPreflightCheckFailed(TaskStartFailedMetadata(leakCanaryStartStatus = LeakCanaryStartErrorCode.TRANSPORT_TIMEOUT))
           }
           listenerRef.get()?.let { profilers.transportPoller.unregisterListener(it) }
           timer.cancel()
@@ -570,7 +611,7 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
     processId: String,
     timer: Timer,
     listenerRef: AtomicReference<TransportEventListener?>,
-    tracker: TaskPreflightTracker,
+    resultSent: AtomicBoolean,
   ) {
     val command =
       Commands.Command.newBuilder()
@@ -601,12 +642,13 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
             if (found) {
               profilers.ideServices.temporaryProfilerPreferences.setInt("LEAKCANARY_THRESHOLD", threshold)
               logger.info("Stored LeakCanary threshold $threshold in preferences.")
+              saveLibraryVersion(streamId, process.pid, event)
             } else if (threshold == REFLECTION_FAILED_THRESHOLD) {
               logger.info("Stuio_leakCanary library present but reflection failed for $processId")
             } else {
               logger.info("Stuio_leakCanary library not detected in app for $processId")
             }
-            updateStateToCompleted(processId, threshold, tracker)
+            updateStateToCompleted(processId, threshold, resultSent)
             true // Match found, unregister listener.
           } else {
             false // Match not found (e.g. stale event), keep listening.
@@ -631,6 +673,7 @@ class LeakCanaryTaskHandler(private val sessionsManager: SessionsManager) : Sing
       // If the gRPC network call fails, we must manually clean up the listener to prevent a memory leak.
       profilers.transportPoller.unregisterListener(listener)
       updateStateToTimeout(processId)
+      trackPreStartCheck(resultSent, LeakCanaryPreStartCheckResult.COMMAND_SEND_FAILED)
     }
   }
 

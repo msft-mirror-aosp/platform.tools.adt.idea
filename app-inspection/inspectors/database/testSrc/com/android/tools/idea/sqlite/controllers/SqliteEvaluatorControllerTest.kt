@@ -60,8 +60,8 @@ import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory
 import com.intellij.testFramework.registerServiceInstance
 import com.intellij.testFramework.runInEdtAndWait
-import com.intellij.util.concurrency.EdtExecutorService
 import java.util.concurrent.Executor
+import javax.swing.SwingUtilities
 import org.jetbrains.ide.PooledThreadExecutor
 import org.junit.After
 import org.junit.Before
@@ -101,9 +101,10 @@ class SqliteEvaluatorControllerTest {
   private val sqliteEvaluatorView = viewFactory.sqliteEvaluatorView
   private val mockDatabaseConnection = mock(DatabaseConnection::class.java)
   // SqliteEvaluatorController and the TableController it creates are @UiThread, so their callbacks must run on the real EDT. Since the
-  // tests also run on the EDT, futures returned by the controller must be awaited with `pumpEventsAndWaitForFuture` (which keeps
-  // dispatching EDT events) rather than `get()` (which would block the EDT and deadlock).
-  private val edtExecutor = EdtExecutorService.getInstance()
+  // tests also run on the EDT (@RunsInEdt, which holds a Write-Intent Read Action), we post via SwingUtilities.invokeLater rather than
+  // EdtExecutorService.getInstance(): EdtExecutorService routes through NonBlockingFlushQueue's write-intent queue, which refuses to flush
+  // while a background write action (e.g. startup indexing) is pending, deadlocking pumpEventsAndWaitForFuture.
+  private val edtExecutor = Executor { SwingUtilities.invokeLater(it) }
   private val taskExecutor = MoreExecutors.directExecutor()
   private val databaseId = SqliteDatabaseId.fromLiveDatabase("db", 1)
   // The model is @UiThread, so it is created lazily from setUp() on the EDT rather than when JUnit instantiates the test class.

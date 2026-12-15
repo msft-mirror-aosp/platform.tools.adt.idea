@@ -17,6 +17,7 @@ package com.android.tools.preview
 
 import com.android.annotations.TestOnly
 import com.android.ide.common.resources.Locale
+import com.android.resources.NightMode
 import com.android.resources.ScreenOrientation
 import com.android.resources.UiMode
 import com.android.sdklib.AndroidDpCoordinate
@@ -217,9 +218,12 @@ private fun PreviewConfiguration.applyTo(
 
   if (uiMode != UNSET_UI_MODE_VALUE || device == null) {
     renderConfiguration.uiModeFlagValue = uiMode
-  } else {
+  }
+  if (device != null && (uiMode and Configuration.UI_MODE_TYPE_MASK) == 0) {
+    // A uiMode without type bits (unset, or night only like UI_MODE_NIGHT_YES) keeps the UI mode type of the device.
     renderConfiguration.uiMode = getUiModeForDevice(device)
   }
+  getDefaultNightMode(renderConfiguration.uiMode, uiMode)?.let { renderConfiguration.nightMode = it }
 
   customSize?.let {
     // When the device frame is not being displayed and the user has given us some specific sizes,
@@ -281,6 +285,22 @@ fun ConfigurablePreviewElement<*>.applyConfigurationForTest(
 
 /** Value used to indicate that the UI mode has not been set. */
 const val UNSET_UI_MODE_VALUE = 0
+
+/** Mask of the night bits of a UI mode, `UI_MODE_NIGHT_MASK` in `android.content.res.Configuration`. */
+private const val UI_MODE_NIGHT_MASK = Configuration.UI_MODE_NIGHT_YES or Configuration.UI_MODE_NIGHT_NO
+
+/** Whether the `uiMode` value [uiMode] of a preview sets night bits, i.e. `UI_MODE_NIGHT_YES` or `UI_MODE_NIGHT_NO`. */
+fun hasNightBits(uiMode: Int): Boolean = (uiMode and UI_MODE_NIGHT_MASK) != 0
+
+/**
+ * Returns the night mode a preview with the `uiMode` value [previewUiMode] is rendered with when its UI mode type is [uiModeType], or null
+ * when the night mode of the configuration is kept.
+ *
+ * TVs use the dark theme by default (Google TV reports `UI_MODE_NIGHT_YES`), so a preview with the TELEVISION UI mode type, from a TV
+ * device or an explicit `UI_MODE_TYPE_TELEVISION`, is rendered at night unless [previewUiMode] sets night bits.
+ */
+fun getDefaultNightMode(uiModeType: UiMode?, previewUiMode: Int): NightMode? =
+  if (uiModeType == UiMode.TELEVISION && !hasNightBits(previewUiMode)) NightMode.NIGHT else null
 
 /**
  * Determines the appropriate UiMode for a given Device.

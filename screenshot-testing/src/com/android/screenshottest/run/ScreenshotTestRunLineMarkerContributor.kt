@@ -16,7 +16,6 @@
 package com.android.screenshottest.run
 
 import com.android.tools.idea.flags.StudioFlags
-import com.android.tools.idea.projectsystem.getModuleSystem
 import com.android.tools.idea.projectsystem.isScreenshotTestFile
 import com.intellij.execution.lineMarker.ExecutorAction
 import com.intellij.execution.lineMarker.RunLineMarkerContributor
@@ -46,8 +45,7 @@ class ScreenshotTestRunLineMarkerContributor : RunLineMarkerContributor() {
     if (!StudioFlags.ENABLE_SCREENSHOT_TESTING.get() || !isScreenshotTestFile(element.project, virtualFile)) return null
 
     val module = ModuleUtilCore.findModuleForPsiElement(element) ?: return null
-    // TODO: Enable screenshot tests for release variants as well.
-    if (!module.getModuleSystem().isDebuggable) return null
+    if (!ScreenshotTestRunnabilityProvider.isScreenshotTestRunnable(module)) return null
 
     val declaration = element.getStrictParentOfType<KtNamedDeclaration>()?.takeIf { it.nameIdentifier == element } ?: return null
     val isClass = isValidKtTestClassIdentifier(declaration)

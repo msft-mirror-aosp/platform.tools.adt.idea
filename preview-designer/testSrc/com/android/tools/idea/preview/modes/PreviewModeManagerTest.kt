@@ -17,13 +17,17 @@ package com.android.tools.idea.preview.modes
 
 import com.android.tools.idea.preview.TestBasePreviewElement
 import com.android.tools.idea.preview.TestPreviewElement
+import com.android.tools.idea.uibuilder.scene.RealTimeSessionClock
+import com.android.tools.idea.uibuilder.scene.SteppingSessionClock
 import com.android.tools.preview.PreviewDisplaySettings
+import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.project.Project
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import org.junit.Test
 import org.mockito.kotlin.mock
 
@@ -141,5 +145,26 @@ class PreviewModeManagerTest {
     assertFalse(defaultMode.expectResizeOnEnter(PreviewMode.Interactive(mock()), project))
     assertFalse(defaultMode.expectResizeOnEnter(PreviewMode.Default(), project))
     assertFalse(defaultMode.expectResizeOnEnter(null, project))
+  }
+
+  @Test
+  fun createSessionClockByPreviewMode() {
+    val element = TestPreviewElement("Preview")
+    val steppingModes =
+      listOf(
+        PreviewMode.Default(),
+        PreviewMode.Focus(element),
+        PreviewMode.UiCheck(UiCheckInstance(element, isWearPreview = false)),
+      )
+    steppingModes.forEach { mode ->
+      val clock = mode.createSessionClock()
+      assertThat(clock).isInstanceOf(SteppingSessionClock::class.java)
+      assertEquals(500.milliseconds.inWholeNanoseconds, clock.getTimeNanos())
+    }
+
+    val realTimeModes = listOf(PreviewMode.Interactive(element), PreviewMode.AnimationInspection(element))
+    realTimeModes.forEach { mode ->
+      assertThat(mode.createSessionClock()).isInstanceOf(RealTimeSessionClock::class.java)
+    }
   }
 }

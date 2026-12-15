@@ -23,6 +23,7 @@ import com.android.tools.idea.gradle.dsl.model.android.android
 import com.android.tools.idea.gradle.project.sync.GradleSyncInvoker
 import com.android.tools.idea.gradle.project.sync.GradleSyncListener
 import com.android.tools.idea.gradle.project.sync.GradleSyncState
+import com.android.tools.idea.gradle.project.sync.errors.UpdateCompileSdkQuickFix
 import com.android.tools.idea.gradle.project.sync.issues.processor.UpdateCompileSdkProcessor
 import com.android.tools.idea.gradle.project.sync.requestProjectSync
 import com.android.tools.idea.gradle.util.GradleProjectSystemUtil
@@ -33,6 +34,8 @@ import com.android.tools.idea.testing.findAppModule
 import com.android.tools.idea.testing.withCompileSdk
 import com.google.common.truth.Truth.assertThat
 import com.google.wireless.android.sdk.stats.GradleSyncStats.Trigger.TRIGGER_QF_MIN_COMPILE_SDK_UPDATED
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -41,6 +44,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.EdtRule
+import com.intellij.testFramework.PlatformTestUtil
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -161,6 +165,49 @@ class UpdateCompileSdkProcessorTest {
       )
       .isEqualTo(newCompileSdkVersion)
     assertThat(synced).isTrue()
+  }
+
+  @Test
+  fun testRunInvokesOnCompleteOnceAfterRefactoring() {
+    val newCompileSdkVersion = currentCompileSdkVersion + 1
+    val completions = mutableListOf<Throwable?>()
+    val processor = UpdateCompileSdkProcessor(project, mapOf(buildFile to newCompileSdkVersion)) { completions.add(it) }
+    processor.setPreviewUsages(true)
+
+    ApplicationManager.getApplication().invokeAndWait { processor.run() }
+
+    assertThat(completions).hasSize(1)
+    assertThat(completions.single()).isNull()
+    assertThat(readCompileSdkVersion()).isEqualTo(newCompileSdkVersion)
+  }
+
+  @Test
+  fun testRunInvokesOnCompleteOnceWhenNothingToUpdate() {
+    val completions = mutableListOf<Throwable?>()
+    val processor = UpdateCompileSdkProcessor(project, mapOf(buildFile to currentCompileSdkVersion)) { completions.add(it) }
+    processor.setPreviewUsages(true)
+
+    ApplicationManager.getApplication().invokeAndWait { processor.run() }
+
+    assertThat(completions).hasSize(1)
+    assertThat(completions.single()).isNull()
+    assertThat(readCompileSdkVersion()).isEqualTo(currentCompileSdkVersion)
+  }
+
+  @Test
+  fun testQuickFixFutureCompletesAfterRefactoring() {
+    val newCompileSdkVersion = currentCompileSdkVersion + 1
+    val quickFix = UpdateCompileSdkQuickFix(mapOf(":app" to newCompileSdkVersion))
+
+    val future = quickFix.runQuickFix(project, SimpleDataContext.getProjectContext(project))
+    PlatformTestUtil.waitForFuture(future)
+
+    assertThat(future.isCompletedExceptionally).isFalse()
+    assertThat(readCompileSdkVersion()).isEqualTo(newCompileSdkVersion)
+  }
+
+  private fun readCompileSdkVersion(): Int? = runReadAction {
+    ProjectBuildModel.get(project).getModuleBuildModel(buildFile).android().compileSdkVersion().getValue(GradlePropertyModel.INTEGER_TYPE)
   }
 
   @Test

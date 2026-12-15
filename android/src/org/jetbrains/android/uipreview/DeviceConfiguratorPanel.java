@@ -49,7 +49,9 @@ import com.intellij.icons.AllIcons;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.VerticalFlowLayout;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.CollectionListModel;
+import com.intellij.ui.ComboboxSpeedSearch;
 import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.EnumComboBoxModel;
 import com.intellij.ui.SimpleListCellRenderer;
@@ -80,6 +82,7 @@ import java.util.Map;
 import java.util.Objects;
 import javax.swing.AbstractListModel;
 import javax.swing.ComboBoxModel;
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -90,13 +93,101 @@ import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import javax.swing.event.ListSelectionListener;
 import org.jetbrains.android.util.AndroidBundle;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 public abstract class DeviceConfiguratorPanel extends JPanel {
   private static final Logger LOG = Logger.getInstance(DeviceConfiguratorPanel.class);
+
+  /** Sentinel value when the module's {@code minSdkVersion} is unavailable. */
+  public static final int UNKNOWN_MIN_SDK = -1;
+  /** Minimum API level supporting BCP 47 3-letter language and 3-digit region qualifiers. */
+  static final int BCP_47_MIN_API = 21;
+  /** Minimum API level supporting full BCP 47 script-based resource matching. */
+  static final int SCRIPT_MATCHING_MIN_API = 24;
+
+  /**
+   * Swing-free descriptor for BCP 47 / {@code minSdkVersion} warnings and informational hints
+   * displayed in the Locale qualifier editor.
+   */
+  public record LocaleWarning(@NotNull Kind kind, @NotNull String message) {
+    public enum Kind {
+      NONE,
+      WARNING,
+      INFO
+    }
+
+    public static final LocaleWarning NONE = new LocaleWarning(Kind.NONE, "");
+  }
+
+  private static boolean isPresent(@Nullable String subtag) {
+    return subtag != null && !subtag.isEmpty() && !FAKE_VALUE.equals(subtag);
+  }
+
+  /**
+   * Computes the non-blocking {@code minSdkVersion}-aware BCP 47 warning or hint for the selected
+   * locale subtags.
+   */
+  @NotNull
+  static LocaleWarning computeLocaleWarning(
+      @Nullable String language,
+      @Nullable String script,
+      @Nullable String region,
+      int minSdk) {
+    if (!isPresent(language)) {
+      return LocaleWarning.NONE;
+    }
+    boolean hasScript = isPresent(script);
+    boolean has3LetterLang = language.length() > 2;
+    boolean has3CharRegion = isPresent(region) && region.length() > 2;
+    if (has3LetterLang || has3CharRegion || hasScript) {
+      if (minSdk <= 0) {
+        return new LocaleWarning(
+          LocaleWarning.Kind.WARNING,
+          AndroidBundle.message(
+            "android.layout.preview.edit.configuration.locale.bcp47.unknown.minsdk.warning",
+            BCP_47_MIN_API,
+            SCRIPT_MATCHING_MIN_API));
+      }
+      if (minSdk < BCP_47_MIN_API) {
+        String message = hasScript
+                         ? AndroidBundle.message(
+                           "android.layout.preview.edit.configuration.locale.bcp47.script.low.api.warning",
+                           SCRIPT_MATCHING_MIN_API,
+                           BCP_47_MIN_API,
+                           minSdk)
+                         : AndroidBundle.message(
+                           "android.layout.preview.edit.configuration.locale.bcp47.low.api.warning",
+                           BCP_47_MIN_API,
+                           minSdk);
+        return new LocaleWarning(LocaleWarning.Kind.WARNING, message);
+      }
+      if (hasScript && minSdk < SCRIPT_MATCHING_MIN_API) {
+        return new LocaleWarning(
+          LocaleWarning.Kind.WARNING,
+          AndroidBundle.message(
+            "android.layout.preview.edit.configuration.locale.bcp47.script.mid.api.warning",
+            SCRIPT_MATCHING_MIN_API,
+            minSdk));
+      }
+      return LocaleWarning.NONE;
+    }
+    if ("zh".equals(language)
+        && !isPresent(region)
+        && (minSdk <= 0 || minSdk >= SCRIPT_MATCHING_MIN_API)) {
+      return new LocaleWarning(
+        LocaleWarning.Kind.INFO,
+        AndroidBundle.message(
+          "android.layout.preview.edit.configuration.locale.zh.script.tip",
+          SCRIPT_MATCHING_MIN_API));
+    }
+    return LocaleWarning.NONE;
+  }
+
+  private int myMinSdk = UNKNOWN_MIN_SDK;
+  private @Nullable MyLocaleEditor myLocaleEditor;
 
   private JBList<ResourceQualifier> myAvailableQualifiersList;
   private JButton myAddQualifierButton;
@@ -116,7 +207,6 @@ public abstract class DeviceConfiguratorPanel extends JPanel {
       applyEditors();
     }
   };
-  public final ListSelectionListener myUpdatingListListener = listSelectionEvent -> applyEditors();
 
   @SuppressWarnings("unchecked")
   public DeviceConfiguratorPanel() {
@@ -174,7 +264,8 @@ public abstract class DeviceConfiguratorPanel extends JPanel {
         myEditors.put(name, new MyUiModeEditor());
       }
       else if (qualifier instanceof LocaleQualifier) {
-        myEditors.put(name, new MyLocaleEditor());
+        myLocaleEditor = new MyLocaleEditor();
+        myEditors.put(name, myLocaleEditor);
       }
       else if (qualifier instanceof SmallestScreenWidthQualifier) {
         myEditors.put(name, new MySmallestScreenWidthEditor());
@@ -284,6 +375,67 @@ public abstract class DeviceConfiguratorPanel extends JPanel {
   @Nullable
   private static Icon getResourceIcon(ResourceQualifier qualifier) {
     return OUR_ICONS.get(qualifier.getName());
+  }
+
+  public void setMinSdk(int minSdk) {
+    myMinSdk = minSdk;
+    if (myLocaleEditor != null) {
+      myLocaleEditor.updateWarningLabel();
+    }
+  }
+
+  @TestOnly
+  public int getMinSdk() {
+    return myMinSdk;
+  }
+
+  @TestOnly
+  public void selectLocaleScript(@Nullable String script) {
+    if (myLocaleEditor != null) {
+      myLocaleEditor.myScriptCombo.setSelectedItem(script != null ? script : FAKE_VALUE);
+    }
+  }
+
+  @TestOnly
+  @NotNull
+  public LocaleWarning getDisplayedLocaleWarning() {
+    return myLocaleEditor != null ? myLocaleEditor.getDisplayedWarning() : LocaleWarning.NONE;
+  }
+
+  @TestOnly
+  @Nullable
+  JBList<String> getLocaleLanguageList() {
+    return myLocaleEditor != null ? myLocaleEditor.myLanguageList : null;
+  }
+
+  @TestOnly
+  @Nullable
+  ComboBox<String> getLocaleScriptCombo() {
+    return myLocaleEditor != null ? myLocaleEditor.myScriptCombo : null;
+  }
+
+  @TestOnly
+  @Nullable
+  JBList<String> getLocaleRegionList() {
+    return myLocaleEditor != null ? myLocaleEditor.myRegionList : null;
+  }
+
+  @TestOnly
+  @Nullable
+  JBCheckBox getLocaleShowAllScriptsCheckBox() {
+    return myLocaleEditor != null ? myLocaleEditor.myShowAllScripts : null;
+  }
+
+  @TestOnly
+  @Nullable
+  JBCheckBox getLocaleShowAllRegionsCheckBox() {
+    return myLocaleEditor != null ? myLocaleEditor.myShowAllRegions : null;
+  }
+
+  @TestOnly
+  @Nullable
+  JBLabel getLocaleWarningsLabel() {
+    return myLocaleEditor != null ? myLocaleEditor.myWarningsLabel : null;
   }
 
   public void init(@NotNull FolderConfiguration config) {
@@ -603,21 +755,8 @@ public abstract class DeviceConfiguratorPanel extends JPanel {
   }
 
   private abstract class MyEnumBasedEditor<T extends ResourceQualifier, U extends Enum<U> & ResourceEnum> extends MyComboBoxEditor<T, U> {
-    private final ComboBox<U> myComboBox = new ComboBox<>();
-
     protected MyEnumBasedEditor(@NotNull Class<U> enumClass) {
       super(new EnumComboBoxModel<>(enumClass));
-    }
-
-    @Override
-    void reset(@NotNull T qualifier) {
-      final U value = getValue(qualifier);
-      if (value != null) {
-        myComboBox.setSelectedItem(value);
-      }
-      else if (myComboBox.getItemCount() > 0) {
-        myComboBox.setSelectedIndex(0);
-      }
     }
   }
 
@@ -1113,9 +1252,14 @@ public abstract class DeviceConfiguratorPanel extends JPanel {
 
   private class MyLocaleEditor extends MyQualifierEditor<LocaleQualifier> {
     private final JBList<String> myLanguageList = new JBList<>();
+    private final ComboBox<String> myScriptCombo = new ComboBox<>();
     private final JBList<String> myRegionList = new JBList<>();
+    private @Nullable ListWithFilter<?> myLanguagePane;
+    private JBCheckBox myShowAllScripts;
     private JBCheckBox myShowAllRegions;
     private JBLabel myWarningsLabel;
+    private @NotNull LocaleWarning myDisplayedWarning = LocaleWarning.NONE;
+    private boolean myIsUpdating;
 
     // Special language comparator: We want to prefer 2-letter language codes.
     private static final Comparator<String> LOCALE_COMPARATOR =
@@ -1127,12 +1271,15 @@ public abstract class DeviceConfiguratorPanel extends JPanel {
       JPanel pane = new JPanel(new GridBagLayout());
       pane.setBorder(JBUI.Borders.emptyLeft(20)); // pad 20 pixels on the left hand side to space out the two views
 
+      myShowAllScripts = new JBCheckBox(
+        AndroidBundle.message("android.layout.preview.edit.configuration.locale.show.all.scripts"), false);
       myShowAllRegions = new JBCheckBox("Show All Regions", false);
-      myWarningsLabel = new JBLabel("BCP 47 tags (3-letter languages or regions) will only match on API 21");
+      myWarningsLabel = new JBLabel();
       myWarningsLabel.setIcon(AllIcons.General.BalloonWarning);
       myWarningsLabel.setVisible(false);
       JBLabel languageLabel = new JBLabel("Language:");
       JBLabel languageTip = new JBLabel("Tip: Type in list to filter");
+      JBLabel scriptLabel = new JBLabel(AndroidBundle.message("android.layout.preview.edit.configuration.locale.script.label"));
       JBLabel regionLabel = new JBLabel("Specific Region Only:");
 
       SortedListModel<String> languageModel = new SortedListModel<>(LOCALE_COMPARATOR);
@@ -1142,60 +1289,193 @@ public abstract class DeviceConfiguratorPanel extends JPanel {
       myLanguageList.setCellRenderer(FlagManager.get().getLanguageCodeCellRenderer());
       JBScrollPane scroll = new JBScrollPane(myLanguageList);
       JComponent languagePane = ListWithFilter.wrap(myLanguageList, scroll, FlagManager.getLanguageNameMapper());
+      if (languagePane instanceof ListWithFilter<?> listWithFilter) {
+        myLanguagePane = listWithFilter;
+      }
       languageLabel.setLabelFor(myLanguageList);
       languageTip.setFont(JBUI.Fonts.miniFont());
 
+      myScriptCombo.setRenderer(FlagManager.get().getScriptCodeCellRenderer());
+      ComboboxSpeedSearch.installSpeedSearch(myScriptCombo, FlagManager.getScriptNameMapper()::fun);
+      scriptLabel.setLabelFor(myScriptCombo);
+      updateScriptCombo(null, false);
+
       myRegionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
       myRegionList.setCellRenderer(FlagManager.get().getRegionCodeCellRenderer());
-      updateRegionList(null);
+      regionLabel.setLabelFor(myRegionList);
+      updateRegionList(null, false);
       // We can't enable filter lists on the region mode, since fast search doesn't seem to
       // work on models that can change after creation.
       JComponent regionPane = new JBScrollPane(myRegionList);
 
-      Insets insets = JBUI.insetsLeft(20);
+      Insets rightColumnInsets = JBUI.insetsLeft(20);
+      Insets regionLabelInsets = JBUI.insets(8, 20, 0, 0);
+
+      // Left column: Language label, list (spans right-column script + region rows), filter tip.
       gridBagConstraints = new GridBagConstraints();
+      gridBagConstraints.gridx = 0;
+      gridBagConstraints.gridy = 0;
       gridBagConstraints.anchor = GridBagConstraints.NORTHWEST;
       pane.add(languageLabel, gridBagConstraints);
+
       gridBagConstraints = new GridBagConstraints();
-      gridBagConstraints.gridwidth = GridBagConstraints.REMAINDER;
-      gridBagConstraints.anchor = GridBagConstraints.LINE_START;
-      gridBagConstraints.insets = insets;
-      pane.add(regionLabel, gridBagConstraints);
-      gridBagConstraints = new GridBagConstraints();
+      gridBagConstraints.gridx = 0;
+      gridBagConstraints.gridy = 1;
+      gridBagConstraints.gridheight = 4;
       gridBagConstraints.fill = GridBagConstraints.BOTH;
       gridBagConstraints.weightx = 1;
       gridBagConstraints.weighty = 1;
       pane.add(languagePane, gridBagConstraints);
+
       gridBagConstraints = new GridBagConstraints();
-      gridBagConstraints.gridwidth = GridBagConstraints.REMAINDER;
+      gridBagConstraints.gridx = 0;
+      gridBagConstraints.gridy = 5;
+      gridBagConstraints.anchor = GridBagConstraints.EAST;
+      pane.add(languageTip, gridBagConstraints);
+
+      // Right column: Script selector + Show All Scripts on top, Region list + Show All Regions below.
+      gridBagConstraints = new GridBagConstraints();
+      gridBagConstraints.gridx = 1;
+      gridBagConstraints.gridy = 0;
+      gridBagConstraints.anchor = GridBagConstraints.LINE_START;
+      gridBagConstraints.insets = rightColumnInsets;
+      pane.add(scriptLabel, gridBagConstraints);
+
+      gridBagConstraints = new GridBagConstraints();
+      gridBagConstraints.gridx = 1;
+      gridBagConstraints.gridy = 1;
+      gridBagConstraints.fill = GridBagConstraints.HORIZONTAL;
+      gridBagConstraints.weightx = 1;
+      gridBagConstraints.weighty = 0;
+      gridBagConstraints.insets = rightColumnInsets;
+      pane.add(myScriptCombo, gridBagConstraints);
+
+      gridBagConstraints = new GridBagConstraints();
+      gridBagConstraints.gridx = 1;
+      gridBagConstraints.gridy = 2;
+      gridBagConstraints.anchor = GridBagConstraints.LINE_START;
+      gridBagConstraints.insets = rightColumnInsets;
+      pane.add(myShowAllScripts, gridBagConstraints);
+
+      gridBagConstraints = new GridBagConstraints();
+      gridBagConstraints.gridx = 1;
+      gridBagConstraints.gridy = 3;
+      gridBagConstraints.anchor = GridBagConstraints.LINE_START;
+      gridBagConstraints.insets = regionLabelInsets;
+      pane.add(regionLabel, gridBagConstraints);
+
+      gridBagConstraints = new GridBagConstraints();
+      gridBagConstraints.gridx = 1;
+      gridBagConstraints.gridy = 4;
       gridBagConstraints.fill = GridBagConstraints.BOTH;
       gridBagConstraints.weightx = 1;
       gridBagConstraints.weighty = 1;
-      gridBagConstraints.insets = insets;
+      gridBagConstraints.insets = rightColumnInsets;
       pane.add(regionPane, gridBagConstraints);
+
       gridBagConstraints = new GridBagConstraints();
-      gridBagConstraints.anchor = GridBagConstraints.EAST;
-      pane.add(languageTip, gridBagConstraints);
-      gridBagConstraints = new GridBagConstraints();
-      gridBagConstraints.gridwidth = GridBagConstraints.REMAINDER;
+      gridBagConstraints.gridx = 1;
+      gridBagConstraints.gridy = 5;
       gridBagConstraints.anchor = GridBagConstraints.LINE_START;
-      gridBagConstraints.insets = insets;
+      gridBagConstraints.insets = rightColumnInsets;
       pane.add(myShowAllRegions, gridBagConstraints);
+
+      // Full-width bottom row: minSdk-aware BCP 47 warnings & hints.
       gridBagConstraints = new GridBagConstraints();
-      gridBagConstraints.gridwidth = GridBagConstraints.REMAINDER;
+      gridBagConstraints.gridx = 0;
+      gridBagConstraints.gridy = 6;
+      gridBagConstraints.gridwidth = 2;
+      gridBagConstraints.fill = GridBagConstraints.HORIZONTAL;
+      gridBagConstraints.weightx = 1;
       gridBagConstraints.anchor = GridBagConstraints.LINE_START;
+      gridBagConstraints.insets = JBUI.insetsTop(4);
       pane.add(myWarningsLabel, gridBagConstraints);
 
-      myLanguageList.addListSelectionListener(myUpdatingListListener);
-      myRegionList.addListSelectionListener(myUpdatingListListener);
-      // If selecting languages, attempt to pick relevant regions, if applicable
-      myLanguageList.addListSelectionListener(listSelectionEvent -> updateRegionList(myLanguageList.getSelectedValue()));
-      myShowAllRegions.addItemListener(e -> updateRegionList(myLanguageList.getSelectedValue()));
+      // Update script & region models before triggering applyEditors() to avoid listener-ordering races.
+      myLanguageList.addListSelectionListener(e -> onLanguageChanged());
+      myScriptCombo.addActionListener(e -> onUserSelectionChanged());
+      myRegionList.addListSelectionListener(e -> onUserSelectionChanged());
+      myShowAllScripts.addItemListener(e -> onShowAllToggle(() -> updateScriptCombo(myLanguageList.getSelectedValue(), true)));
+      myShowAllRegions.addItemListener(e -> onShowAllToggle(() -> updateRegionList(myLanguageList.getSelectedValue(), true)));
       return pane;
     }
 
-    /** Populate the region list based on an optional language selection */
-    private void updateRegionList(@Nullable String languageCode) {
+    private void runWithoutEvents(@NotNull Runnable action) {
+      boolean wasUpdating = myIsUpdating;
+      myIsUpdating = true;
+      try {
+        action.run();
+      }
+      finally {
+        myIsUpdating = wasUpdating;
+      }
+    }
+
+    private void onUserSelectionChanged() {
+      if (!myIsUpdating) {
+        updateWarningLabel();
+        applyEditors();
+      }
+    }
+
+    private void onShowAllToggle(@NotNull Runnable modelRefresher) {
+      if (myIsUpdating) {
+        return;
+      }
+      runWithoutEvents(modelRefresher);
+      updateWarningLabel();
+      applyEditors();
+    }
+
+    private void onLanguageChanged() {
+      if (myIsUpdating) {
+        return;
+      }
+      String languageCode = myLanguageList.getSelectedValue();
+      runWithoutEvents(() -> {
+        updateScriptCombo(languageCode, false);
+        updateRegionList(languageCode, false);
+      });
+      updateWarningLabel();
+      applyEditors();
+    }
+
+    private static int indexOf(@NotNull ListModel<String> model, @NotNull String target) {
+      for (int i = 0, n = model.getSize(); i < n; i++) {
+        if (target.equals(model.getElementAt(i))) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    /** Populate the script combo box based on an optional language selection. */
+    @NotNull
+    private DefaultComboBoxModel<String> updateScriptCombo(@Nullable String languageCode, boolean preserveSelection) {
+      String previousSelection = preserveSelection ? (String)myScriptCombo.getSelectedItem() : null;
+      List<String> scripts = !myShowAllScripts.isSelected() && languageCode != null
+                             ? LocaleManager.getRelevantScripts(languageCode)
+                             : LocaleManager.getScriptCodes();
+
+      DefaultComboBoxModel<String> scriptModel = new DefaultComboBoxModel<>();
+      scriptModel.addElement(FAKE_VALUE);
+      for (String script : scripts) {
+        scriptModel.addElement(script);
+      }
+      myScriptCombo.setModel(scriptModel);
+      if (previousSelection != null && scriptModel.getIndexOf(previousSelection) >= 0) {
+        myScriptCombo.setSelectedItem(previousSelection);
+      }
+      else {
+        myScriptCombo.setSelectedItem(FAKE_VALUE);
+      }
+      return scriptModel;
+    }
+
+    /** Populate the region list based on an optional language selection. */
+    @NotNull
+    private SortedListModel<String> updateRegionList(@Nullable String languageCode, boolean preserveSelection) {
+      String previousSelection = preserveSelection ? myRegionList.getSelectedValue() : null;
       SortedListModel<String> regionModel = new SortedListModel<>(
         // First FAKE_VALUE, but for boolean-valued comparators, false is first.
         Comparator.<String, Boolean>comparing(FAKE_VALUE::equals).reversed()
@@ -1203,56 +1483,151 @@ public abstract class DeviceConfiguratorPanel extends JPanel {
       regionModel.add(FAKE_VALUE);
       if (!myShowAllRegions.isSelected() && languageCode != null) {
         regionModel.addAll(LocaleManager.getRelevantRegions(languageCode));
-      } else {
+      }
+      else {
         regionModel.addAll(LocaleManager.getRegionCodes(true));
       }
       myRegionList.setModel(regionModel);
+      if (previousSelection != null && selectRegionInList(previousSelection)) {
+        return regionModel;
+      }
       if (languageCode != null && regionModel.getSize() > 0) {
         myRegionList.setSelectedIndex(0);
+      }
+      else {
+        myRegionList.clearSelection();
+      }
+      return regionModel;
+    }
+
+    private boolean selectScriptInCombo(@NotNull String script) {
+      int index = indexOf(myScriptCombo.getModel(), script);
+      if (index >= 0) {
+        myScriptCombo.setSelectedIndex(index);
+        return true;
+      }
+      return false;
+    }
+
+    private boolean selectRegionInList(@NotNull String region) {
+      int index = indexOf(myRegionList.getModel(), region);
+      if (index >= 0) {
+        myRegionList.setSelectedIndex(index);
+        myRegionList.ensureIndexIsVisible(index);
+        return true;
+      }
+      return false;
+    }
+
+    @NotNull
+    LocaleWarning getDisplayedWarning() {
+      return myDisplayedWarning;
+    }
+
+    void updateWarningLabel() {
+      if (myWarningsLabel == null) {
+        return;
+      }
+      String selectedLanguage = myLanguageList.getSelectedValue();
+      String selectedScript = (String)myScriptCombo.getSelectedItem();
+      String selectedRegion = myRegionList.getSelectedValue();
+      LocaleWarning warning = computeLocaleWarning(selectedLanguage, selectedScript, selectedRegion, myMinSdk);
+      myDisplayedWarning = warning;
+      if (warning.kind() == LocaleWarning.Kind.NONE) {
+        myWarningsLabel.setVisible(false);
+        myWarningsLabel.setText("");
+        myWarningsLabel.setToolTipText(null);
+      }
+      else {
+        myWarningsLabel.setIcon(
+          warning.kind() == LocaleWarning.Kind.WARNING ? AllIcons.General.BalloonWarning : AllIcons.General.BalloonInformation);
+        myWarningsLabel.setText("<html>" + StringUtil.escapeXmlEntities(warning.message()) + "</html>");
+        myWarningsLabel.setToolTipText(warning.message());
+        myWarningsLabel.setVisible(true);
+      }
+    }
+
+    private void restoreLanguage(@Nullable String language) {
+      if (language == null) {
+        myLanguageList.clearSelection();
+        return;
+      }
+      int languageIndex = indexOf(myLanguageList.getModel(), language);
+      if (languageIndex < 0 && myLanguagePane != null && myLanguagePane.getSpeedSearch().isHoldingFilter()) {
+        myLanguagePane.getSpeedSearch().reset();
+        languageIndex = indexOf(myLanguageList.getModel(), language);
+      }
+      if (languageIndex >= 0) {
+        myLanguageList.setSelectedIndex(languageIndex);
+        myLanguageList.ensureIndexIsVisible(languageIndex);
+      }
+      else {
+        myLanguageList.clearSelection();
+      }
+    }
+
+    private void restoreScript(@Nullable String selectedLanguage, @Nullable String script) {
+      DefaultComboBoxModel<String> comboModel = updateScriptCombo(selectedLanguage, false);
+      if (script == null) {
+        myScriptCombo.setSelectedItem(FAKE_VALUE);
+        return;
+      }
+      if (!selectScriptInCombo(script)) {
+        if (!myShowAllScripts.isSelected()) {
+          myShowAllScripts.setSelected(true);
+          comboModel = updateScriptCombo(selectedLanguage, false);
+        }
+        if (!selectScriptInCombo(script)) {
+          // Dynamically retain unrecognized but syntactically valid 4-letter scripts.
+          comboModel.addElement(script);
+          myScriptCombo.setSelectedItem(script);
+        }
+      }
+    }
+
+    private void restoreRegion(@Nullable String selectedLanguage, @Nullable String region) {
+      SortedListModel<String> regionModel = updateRegionList(selectedLanguage, false);
+      if (!LocaleManager.isValidRegionSyntax(region)) {
+        if (selectedLanguage != null && myRegionList.getModel().getSize() > 0) {
+          myRegionList.setSelectedIndex(0);
+        }
+        else {
+          myRegionList.clearSelection();
+        }
+        return;
+      }
+      if (!selectRegionInList(region)) {
+        if (!myShowAllRegions.isSelected()) {
+          myShowAllRegions.setSelected(true);
+          regionModel = updateRegionList(selectedLanguage, false);
+        }
+        if (!selectRegionInList(region)) {
+          // Dynamically retain unrecognized but syntactically valid regions (e.g., UN M.49 or user-assigned).
+          regionModel.add(region);
+          selectRegionInList(region);
+        }
       }
     }
 
     @Override
     void reset(@NotNull LocaleQualifier qualifier) {
-      if (qualifier.isValid() && !qualifier.hasFakeValue()) {
-        String language = qualifier.getLanguage();
-        String region = qualifier.getRegion();
-        ListModel<String> languageModel = myLanguageList.getModel();
-        ListModel<String> regionModel = myRegionList.getModel();
-
-        if (language != null) {
-          for (int i = 0, n = languageModel.getSize(); i < n; i++) {
-            if (language.equals(languageModel.getElementAt(i))) {
-              myLanguageList.setSelectedIndex(i);
-              break;
-            }
-          }
+      runWithoutEvents(() -> {
+        myShowAllScripts.setSelected(false);
+        myShowAllRegions.setSelected(false);
+        if (qualifier.isValid() && !qualifier.hasFakeValue()) {
+          restoreLanguage(qualifier.getLanguage());
+          String selectedLanguage = myLanguageList.getSelectedValue();
+          restoreScript(selectedLanguage, qualifier.hasScript() ? qualifier.getScript() : null);
+          restoreRegion(selectedLanguage, qualifier.hasRegion() ? qualifier.getRegion() : null);
         }
-        if (region != null) {
-          boolean found = false;
-          for (int i = 0, n = regionModel.getSize(); i < n; i++) {
-            if (region.equals(regionModel.getElementAt(i))) {
-              myRegionList.setSelectedIndex(i);
-              found = true;
-              break;
-            }
-          }
-          if (!found && !myShowAllRegions.isSelected()) {
-            myShowAllRegions.setSelected(true);
-            for (int i = 0, n = regionModel.getSize(); i < n; i++) {
-              if (region.equals(regionModel.getElementAt(i))) {
-                myRegionList.setSelectedIndex(i);
-                break;
-              }
-            }
-          }
-        } else {
-          myRegionList.setSelectedIndex(-1);
+        else {
+          myLanguageList.clearSelection();
+          updateScriptCombo(null, false);
+          updateRegionList(null, false);
+          myRegionList.clearSelection();
         }
-      } else {
-        myLanguageList.setSelectedIndex(-1);
-        myRegionList.setSelectedIndex(-1);
-      }
+      });
+      updateWarningLabel();
     }
 
     @NotNull
@@ -1262,12 +1637,15 @@ public abstract class DeviceConfiguratorPanel extends JPanel {
       if (selectedLanguage == null) {
         throw new InvalidOptionValueException("Select a language tag");
       }
+      String selectedScript = (String)myScriptCombo.getSelectedItem();
+      if (selectedScript == null || FAKE_VALUE.equals(selectedScript)) {
+        selectedScript = null;
+      }
       String selectedRegion = myRegionList.getSelectedValue();
       if (FAKE_VALUE.equals(selectedRegion)) {
         selectedRegion = null;
       }
-      myWarningsLabel.setVisible(selectedLanguage.length() > 2 || selectedRegion != null && selectedRegion.length() > 2);
-      return new LocaleQualifier(null, selectedLanguage, selectedRegion, null);
+      return new LocaleQualifier(null, selectedLanguage, selectedRegion, selectedScript);
     }
   }
 

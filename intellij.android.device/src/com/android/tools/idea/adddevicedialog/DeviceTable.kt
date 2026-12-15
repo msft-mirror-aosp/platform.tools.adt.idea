@@ -65,7 +65,12 @@ import org.jetbrains.jewel.ui.component.Tooltip
 import org.jetbrains.jewel.ui.component.rememberSplitLayoutState
 import org.jetbrains.jewel.ui.icons.AllIconsKeys
 
-/** A table of [DeviceProfile]s, along with filters, a search box, and device details pane. */
+/**
+ * A table of [DeviceProfile]s, along with filters, a search box, and device details pane.
+ *
+ * @param searchEnabled whether the search box can be edited; when false, it keeps its text but is disabled
+ * @param banner content shown between the search box and the table, e.g. to explain the current view
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun <DeviceT : DeviceProfile> DeviceTable(
@@ -79,6 +84,8 @@ fun <DeviceT : DeviceProfile> DeviceTable(
   tableSelectionState: TableSelectionState<DeviceT> = remember { TableSelectionState() },
   filterState: DeviceFilterState<DeviceT> = remember { DeviceFilterState() },
   onRowSecondaryClick: (DeviceT, Offset) -> Unit = { _, _ -> },
+  searchEnabled: Boolean = true,
+  banner: @Composable () -> Unit = {},
 ) {
   val textState = rememberTextFieldState(filterState.textFilter.searchText)
   LaunchedEffect(Unit) { snapshotFlow { textState.text.toString() }.collect { filterState.textFilter.searchText = it } }
@@ -100,8 +107,9 @@ fun <DeviceT : DeviceProfile> DeviceTable(
                     Modifier.clickable(onClick = { textState.setTextAndPlaceCursorAtEnd("") }).pointerHoverIcon(PointerIcon.Default),
                   )
                 })
-                .takeIf { textState.text.isNotEmpty() },
+                .takeIf { searchEnabled && textState.text.isNotEmpty() },
             placeholder = { Text(filterState.textFilter.description, fontWeight = FontWeight.Light) },
+            enabled = searchEnabled,
             modifier = Modifier.weight(1f).padding(2.dp).focusRequester(searchFieldFocusRequester),
           )
           Tooltip(tooltip = { Text("Show device details") }) {
@@ -114,6 +122,7 @@ fun <DeviceT : DeviceProfile> DeviceTable(
             }
           }
         }
+        banner()
         Row {
           val filteredDevices = devices.filter(filterState::apply)
           if (filteredDevices.isEmpty()) {

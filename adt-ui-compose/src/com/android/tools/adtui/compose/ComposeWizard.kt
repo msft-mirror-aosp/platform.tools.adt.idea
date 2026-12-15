@@ -28,14 +28,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.intellij.openapi.Disposable
@@ -152,21 +155,44 @@ class ComposeWizard(
 
 @Composable
 internal fun WizardPageScope.WizardPageScaffold(wizardDialogScope: WizardDialogScope, content: @Composable WizardPageScope.() -> Unit) {
+  val unhandledKeyDowns = remember(this) { mutableSetOf<Key>() }
   Column(
-    Modifier.onKeyEvent { event ->
-      if (event.type != KeyEventType.KeyUp) return@onKeyEvent false
-      when (event.key) {
-        Key.Enter -> {
-          nextAction.action?.let { with(wizardDialogScope) { it() } }
-          true
+    Modifier.onFocusChanged { focusState ->
+        if (!focusState.hasFocus) {
+          unhandledKeyDowns.clear()
         }
-        Key.Escape if cancelButtonEnabled -> {
-          wizardDialogScope.cancel()
-          true
-        }
-        else -> false
       }
-    }
+      .onPreviewKeyEvent { event ->
+        if (event.type == KeyEventType.KeyDown) {
+          unhandledKeyDowns.remove(event.key)
+        }
+        false
+      }
+      .onKeyEvent { event ->
+        when (event.type) {
+          KeyEventType.KeyDown -> {
+            if (event.key == Key.Enter || event.key == Key.Escape) {
+              unhandledKeyDowns.add(event.key)
+            }
+            false
+          }
+          KeyEventType.KeyUp -> {
+            if (!unhandledKeyDowns.remove(event.key)) return@onKeyEvent false
+            when (event.key) {
+              Key.Enter -> {
+                nextAction.action?.let { with(wizardDialogScope) { it() } }
+                true
+              }
+              Key.Escape if cancelButtonEnabled -> {
+                wizardDialogScope.cancel()
+                true
+              }
+              else -> false
+            }
+          }
+          else -> false
+        }
+      }
   ) {
     Box(Modifier.weight(1f)) { content() }
     Divider(Orientation.Horizontal, Modifier.fillMaxWidth())

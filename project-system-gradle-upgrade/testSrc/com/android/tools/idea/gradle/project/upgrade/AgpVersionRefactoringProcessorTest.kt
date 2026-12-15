@@ -23,6 +23,7 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.UsefulTestCase.assertSize
 import java.io.IOException
@@ -437,6 +438,222 @@ class AgpVersionRefactoringProcessorTest : UpgradeGradleFileModelTestCase() {
     val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("8.1.0"), AgpVersion.parse("9.0.0"))
     assertFalse(processor.isBlocked)
     assertSize(0, processor.blockProcessorReasons())
+  }
+
+  @Test
+  fun testAgpVersionNotFoundRefreshedAcrossFindUsages() {
+    writeToBuildFile(TestFileName("AgpVersion/NoVersionInLiteral"))
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("3.5.0"), AgpVersion.parse("4.1.0"))
+    assertTrue(processor.isBlocked)
+
+    writeToBuildFile(TestFileName("AgpVersion/VersionInLiteral"))
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    processor.findUsages()
+    assertFalse(processor.isAlwaysNoOpForProject)
+    assertFalse(processor.isBlocked)
+  }
+
+  @Test
+  fun testPre80MavenPublishRefreshedAcrossFindUsages() {
+    writeToBuildFile(TestFileName("AgpVersion/Pre80MavenPublish"))
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("7.1.0"), AgpVersion.parse("8.0.0"))
+    assertTrue(processor.isBlocked)
+
+    writeToGradlePropertiesFile("android.disableAutomaticComponentCreation=true\n")
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    processor.findUsages()
+    assertFalse(processor.isBlocked)
+  }
+
+  @Test
+  fun testUncompressedNativeLibsDisabledRefreshedAcrossFindUsages() {
+    writeToBuildFile(TestFileName("AgpVersion/UncompressedNativeLibsDisabled"))
+    writeToGradlePropertiesFile("android.bundle.enableUncompressedNativeLibs=false\n")
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("7.1.0"), AgpVersion.parse("8.1.0"))
+    assertTrue(processor.isBlocked)
+
+    writeToGradlePropertiesFile("android.bundle.enableUncompressedNativeLibs=true\n")
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    processor.findUsages()
+    assertFalse(processor.isBlocked)
+  }
+
+  @Test
+  fun testJcenterUsageRefreshedAcrossFindUsages() {
+    writeToBuildFile(TestFileName("AgpVersion/JcenterUsage"))
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("8.1.0"), AgpVersion.parse("9.0.0"))
+    assertTrue(processor.isBlocked)
+
+    writeToBuildFile(TestFileName("AgpVersion/MavenCentralUsage"))
+    PsiDocumentManager.getInstance(project).commitAllDocuments()
+    processor.findUsages()
+    assertFalse(processor.isBlocked)
+  }
+
+  @Test
+  fun testSharedVersionCatalogRefAcrossPluginsIsDeduplicated() {
+    runWriteAction {
+      VfsUtil.saveText(
+        versionCatalogFile,
+        """
+        [versions]
+        agp = "7.2.0"
+
+        [plugins]
+        android-application = { id = "com.android.application", version.ref = "agp" }
+        android-library = { id = "com.android.library", version.ref = "agp" }
+        """
+          .trimIndent() + "\n",
+      )
+      VfsUtil.saveText(
+        buildFile,
+        if (isGroovy) {
+          """
+          plugins {
+            alias libs.plugins.android.application apply false
+            alias libs.plugins.android.library apply false
+          }
+          """
+            .trimIndent()
+        } else {
+          """
+          plugins {
+            alias(libs.plugins.android.application) apply false
+            alias(libs.plugins.android.library) apply false
+          }
+          """
+            .trimIndent()
+        },
+      )
+    }
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("7.2.0"), AgpVersion.parse("8.0.0"))
+    val usages = processor.findUsages()
+    assertSize(1, usages)
+    assertEquals("libs.versions.toml", usages[0].element?.containingFile?.name)
+    processor.run()
+    assertTrue(VfsUtilCore.loadText(versionCatalogFile).contains("agp = \"8.0.0\""))
+  }
+
+  @Test
+  fun testChainedInterpolatedVariableResolvesToLeaf() {
+    runWriteAction {
+      VfsUtil.saveText(
+        buildFile,
+        if (isGroovy) {
+          """
+          ext {
+            baseAgp = '7.2.0'
+            agpVer = baseAgp
+          }
+          plugins {
+            id 'com.android.application' version "${'$'}agpVer" apply false
+            id 'com.android.library' version "${'$'}agpVer" apply false
+          }
+          """
+            .trimIndent()
+        } else {
+          """
+          val baseAgp by extra("7.2.0")
+          val agpVer by extra(baseAgp)
+          plugins {
+            id("com.android.application") version "${'$'}agpVer" apply false
+            id("com.android.library") version "${'$'}agpVer" apply false
+          }
+          """
+            .trimIndent()
+        },
+      )
+    }
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("7.2.0"), AgpVersion.parse("8.0.0"))
+    val usages = processor.findUsages()
+    assertSize(1, usages)
+    processor.run()
+    val updated = VfsUtilCore.loadText(buildFile)
+    assertTrue(updated.contains("8.0.0"))
+    assertFalse(updated.contains("7.2.0"))
+    assertTrue(updated.contains("baseAgp"))
+  }
+
+  @Test
+  fun testSharedInlineCatalogPluginVersionAcrossModulesIsDeduplicated() {
+    val moduleBuild =
+      if (isGroovy) {
+        """
+        plugins {
+          alias libs.plugins.android.library
+        }
+        """
+          .trimIndent()
+      } else {
+        """
+        plugins {
+          alias(libs.plugins.android.library)
+        }
+        """
+          .trimIndent()
+      }
+    runWriteAction {
+      VfsUtil.saveText(
+        versionCatalogFile,
+        """
+        [plugins]
+        android-library = { id = "com.android.library", version = "7.2.0" }
+        """
+          .trimIndent() + "\n",
+      )
+      VfsUtil.saveText(settingsFile, "include(\":lib1\", \":lib2\")\n")
+      for (dir in listOf("lib1", "lib2")) {
+        val file = projectRule.fixture.tempDirFixture.createFile(FileUtils.toSystemDependentPath("$dir/$buildFileName"))
+        VfsUtil.saveText(file, moduleBuild)
+      }
+    }
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("7.2.0"), AgpVersion.parse("8.0.0"))
+    val usages = processor.findUsages()
+    assertSize(1, usages)
+    assertEquals("libs.versions.toml", usages[0].element?.containingFile?.name)
+    processor.run()
+    assertTrue(VfsUtilCore.loadText(versionCatalogFile).contains("version = \"8.0.0\""))
+  }
+
+  @Test
+  fun testSharedCompactCatalogPluginVersionAcrossModulesIsDeduplicated() {
+    val moduleBuild =
+      if (isGroovy) {
+        """
+        plugins {
+          alias libs.plugins.android.library
+        }
+        """
+          .trimIndent()
+      } else {
+        """
+        plugins {
+          alias(libs.plugins.android.library)
+        }
+        """
+          .trimIndent()
+      }
+    runWriteAction {
+      VfsUtil.saveText(
+        versionCatalogFile,
+        """
+        [plugins]
+        android-library = "com.android.library:7.2.0"
+        """
+          .trimIndent() + "\n",
+      )
+      VfsUtil.saveText(settingsFile, "include(\":lib1\", \":lib2\")\n")
+      for (dir in listOf("lib1", "lib2")) {
+        val file = projectRule.fixture.tempDirFixture.createFile(FileUtils.toSystemDependentPath("$dir/$buildFileName"))
+        VfsUtil.saveText(file, moduleBuild)
+      }
+    }
+    val processor = AgpVersionRefactoringProcessor(project, AgpVersion.parse("7.2.0"), AgpVersion.parse("8.0.0"))
+    val usages = processor.findUsages()
+    assertSize(1, usages)
+    assertEquals("libs.versions.toml", usages[0].element?.containingFile?.name)
+    processor.run()
+    assertTrue(VfsUtilCore.loadText(versionCatalogFile).contains("com.android.library:8.0.0"))
   }
 
   private fun writeToGradlePropertiesFile(text: String) {

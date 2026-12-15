@@ -18,7 +18,7 @@ package com.android.tools.idea.uibuilder.visual.visuallint
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.common.model.NlModel
 import com.android.tools.idea.testing.AndroidProjectRule
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.android.utils.HtmlBuilder
 import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.openapi.vfs.VirtualFile
@@ -49,7 +49,7 @@ class VisualLintIssuesTest {
         .contentDescriptionProvider { HtmlBuilder() }
         .model(mockModel)
         .components(mutableListOf(mockComponent))
-        .type(VisualLintErrorType.BOUNDS)
+        .type(UiCheckErrorType.BOUNDS)
         .build()
 
     val issues = VisualLintIssues()
@@ -83,7 +83,7 @@ class VisualLintIssuesTest {
         .contentDescriptionProvider { HtmlBuilder() }
         .model(mockModel)
         .components(mutableListOf(mockComponent))
-        .type(VisualLintErrorType.BOUNDS)
+        .type(UiCheckErrorType.BOUNDS)
         .build()
 
     // First freeze

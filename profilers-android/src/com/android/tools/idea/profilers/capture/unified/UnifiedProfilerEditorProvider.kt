@@ -18,7 +18,6 @@ package com.android.tools.idea.profilers.capture.unified
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.profilers.capture.CpuCaptureFileType
 import com.android.tools.idea.profilers.capture.PerfettoCaptureFileType
-import com.android.tools.idea.profilers.capture.unified.UnifiedProfilerEditorProvider.Companion.isSupportedByPerfettoEditor
 import com.android.tools.profilers.ProfilerFormat
 import com.android.tools.sherlock.common.system.editor.PerfettoEditorStateManager
 import com.android.tools.sherlock.common.system.editor.PerfettoFileEditorState
@@ -30,6 +29,7 @@ import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.JDOMUtil
 import com.intellij.openapi.vfs.VirtualFile
 import org.jdom.Element
 
@@ -46,27 +46,33 @@ class UnifiedProfilerEditorProvider : FileEditorProvider, DumbAware {
   }
 
   override fun readState(sourceElement: Element, project: Project, file: VirtualFile): FileEditorState {
-    if (isSupportedByPerfettoEditor(file)) {
-      return project.getService(PerfettoEditorStateManager::class.java).readState(sourceElement, file)
+    // Only the Perfetto editor saves a state, so a saved state is one of its states. Telling from the file would read it, at startup for
+    // each capture in the Recent Files history.
+    if (JDOMUtil.isEmpty(sourceElement)) {
+      return FileEditorState.INSTANCE
     }
-    return FileEditorState.INSTANCE
+    return project.getService(PerfettoEditorStateManager::class.java).readState(sourceElement, file)
   }
+
+  // accept() only checks the file's metadata and reads the file directly from disk, without PSI or indexes, so it needs no read lock.
+  // Holding one while it reads a large file would delay write actions.
+  override fun acceptRequiresReadAction(): Boolean = false
 
   override fun accept(project: Project, file: VirtualFile): Boolean {
     if (!TrustedProjects.isProjectTrusted(project)) return false
+
+    if (!file.isValid || (!file.isInLocalFileSystem && file !is ProfilerVirtualFile)) {
+      return false
+    }
 
     // Fail fast if extension is not supported
     val isProfilerCaptureFile =
       (file is ProfilerVirtualFile ||
         file.fileType is CpuCaptureFileType ||
-        PerfettoCaptureFileType.EXTENSIONS.contains(file.extension) ||
-        ProfilerFormat.isMemoryFormat(ProfilerFormat.find(file.extension, getLazyTraceType(file))))
+        PerfettoCaptureFileType.EXTENSIONS.contains(file.extension?.lowercase()) ||
+        ProfilerFormat.isMemoryFormat(ProfilerFormat.find(file.extension, getLazyFileInfo(file))))
 
     if (!isProfilerCaptureFile) return false
-
-    if (!file.isValid || (!file.isInLocalFileSystem && file !is ProfilerVirtualFile)) {
-      return false
-    }
 
     return canViewInUnifiedEditor(file)
   }
@@ -103,10 +109,10 @@ class UnifiedProfilerEditorProvider : FileEditorProvider, DumbAware {
         return false
       }
 
-      val lazyTraceType = getLazyTraceType(file)
+      val info = getLazyFileInfo(file)
 
       try {
-        return formats.any { it.matches(file.extension, lazyTraceType) }
+        return formats.any { it.matches(file.extension, info) }
       } catch (e: Exception) {
         // Fallback to false if file cannot be read (e.g. FileNotFoundException)
         log.warn("Error checking file support: ${file.path}", e)
@@ -133,6 +139,7 @@ class UnifiedProfilerEditorProvider : FileEditorProvider, DumbAware {
       }
       if (StudioFlags.PROFILER_HEAP_DUMP_TRACE_IN_EDITOR.get()) {
         formats.add(ProfilerFormat.Hprof)
+        formats.add(ProfilerFormat.PerfettoHeapDump)
       }
       if (StudioFlags.PROFILER_NATIVE_ALLOCATIONS_TRACE_IN_EDITOR.get()) {
         formats.add(ProfilerFormat.NativeAllocations)
@@ -145,10 +152,10 @@ class UnifiedProfilerEditorProvider : FileEditorProvider, DumbAware {
         return false
       }
 
-      val lazyTraceType = getLazyTraceType(file)
+      val info = getLazyFileInfo(file)
 
       return try {
-        formats.any { it.matches(file.extension, lazyTraceType) }
+        formats.any { it.matches(file.extension, info) }
       } catch (e: Exception) {
         // Fallback to false if file cannot be read (e.g. FileNotFoundException)
         log.warn("Error checking file support: ${file.path}", e)

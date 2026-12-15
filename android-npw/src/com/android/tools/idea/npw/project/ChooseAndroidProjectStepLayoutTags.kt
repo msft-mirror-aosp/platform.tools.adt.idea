@@ -31,5 +31,6 @@ object ChooseAndroidProjectStepLayoutTags {
     const val geminiTextArea = "$base.geminiTextArea"
     const val geminiLogin = "$base.geminiLogin"
     const val onboardingRequired = "$base.onboardingRequired"
+    const val noAgentSetUp = "$base.noAgentSetUp"
   }
 }

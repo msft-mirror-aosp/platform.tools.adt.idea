@@ -26,11 +26,14 @@ import com.google.wireless.android.sdk.stats.AndroidStudioEvent
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent.GradleSyncFailure.ANDROID_BUILD_ISSUE_CREATED_UNKNOWN_FAILURE
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent.GradleSyncFailure.CLASS_NOT_FOUND
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent.GradleSyncFailure.CONNECTION_DENIED
+import com.google.wireless.android.sdk.stats.AndroidStudioEvent.GradleSyncFailure.UNKNOWN_GRADLE_FAILURE
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent.GradleSyncFailure.UNSUPPORTED_GRADLE_VERSION
 import com.google.wireless.android.sdk.stats.GradleFailureDetails
 import com.intellij.build.BuildProgressListener
 import com.intellij.build.SyncViewManager
 import com.intellij.build.events.BuildEvent
+import com.intellij.build.events.MessageEvent
+import com.intellij.build.events.impl.BuildIssueEventImpl
 import com.intellij.build.events.impl.FailureResultImpl
 import com.intellij.build.events.impl.FinishBuildEventImpl
 import com.intellij.build.events.impl.SuccessResultImpl
@@ -298,6 +301,203 @@ class SyncFailureUsageReporterTest {
     sendEventToListeners(buildId, FinishBuildEventImpl(buildId, null, System.currentTimeMillis(), "failed", FailureResultImpl()))
     Truth.assertThat(syncViewListeners).hasSize(1)
     Truth.assertThat(syncViewListeners).doesNotContain(firstListener)
+  }
+
+  @Test
+  fun setResilientSyncEnabledUpdatesActiveListener() {
+    val projectPath = projectRule.project.basePath!!
+    val reporter = SyncFailureUsageReporter.getInstance()
+    reporter.onSyncStart(buildId, projectRule.project, projectPath)
+    // ProjectResolverContext updates isResilientSync before Gradle streams BuildIssueEvents.
+    reporter.setResilientSyncEnabled(buildId, true)
+
+    val streamedIssue = BuildIssueComposer("Streamed resilient issue").composeBuildIssue()
+    sendEventToListeners(buildId, BuildIssueEventImpl(buildId, streamedIssue, MessageEvent.Kind.ERROR))
+
+    val exception = ExternalSystemException("Partial failure")
+    reporter.collectProcessedError(buildId, projectRule.project, projectPath, exception)
+    sendBuildFinishedEvent(exception)
+
+    val event = usageTracker.usages.single { it.studioEvent.kind == AndroidStudioEvent.EventKind.GRADLE_SYNC_FAILURE_DETAILS }
+    Truth.assertThat(event.studioEvent.buildOutputWindowStats.buildErrorMessagesList).isEmpty()
+  }
+
+  @Test
+  fun setResilientSyncEnabledFalseRecordsBuildIssueEvents() {
+    val projectPath = projectRule.project.basePath!!
+    val reporter = SyncFailureUsageReporter.getInstance()
+    reporter.onSyncStart(buildId, projectRule.project, projectPath)
+    reporter.setResilientSyncEnabled(buildId, true)
+    reporter.setResilientSyncEnabled(buildId, false)
+
+    val issue = BuildIssueComposer("Non-resilient issue").composeBuildIssue()
+    sendEventToListeners(buildId, BuildIssueEventImpl(buildId, issue, MessageEvent.Kind.ERROR))
+
+    val exception = ExternalSystemException("Sync failure")
+    reporter.collectProcessedError(buildId, projectRule.project, projectPath, exception)
+    sendBuildFinishedEvent(exception)
+
+    val event = usageTracker.usages.single { it.studioEvent.kind == AndroidStudioEvent.EventKind.GRADLE_SYNC_FAILURE_DETAILS }
+    Truth.assertThat(event.studioEvent.buildOutputWindowStats.buildErrorMessagesList).hasSize(1)
+  }
+
+  @Test
+  fun collectFailureIgnoredOutsideActiveSync() {
+    val projectPath = projectRule.project.basePath!!
+    val reporter = SyncFailureUsageReporter.getInstance()
+
+    // Simulate a non-sync EXECUTE_TASK failure invoking GradleIssueCheckers while no sync is active.
+    reporter.collectFailure(projectPath, CLASS_NOT_FOUND)
+    reporter.collectUnprocessedGradleError(projectPath, RuntimeException("Build task failure"))
+    Truth.assertThat(reporter.hasCollectedFailureTypes(projectPath)).isFalse()
+    Truth.assertThat(reporter.hasCollectedFailureDetails(projectPath)).isFalse()
+
+    // Start and finish a sync, then verify subsequent non-sync calls are also ignored.
+    reporter.onSyncStart(buildId, projectRule.project, projectPath)
+    sendEventToListeners(buildId, FinishBuildEventImpl(buildId, null, System.currentTimeMillis(), "finished", SuccessResultImpl()))
+    reporter.collectFailure(projectPath, CONNECTION_DENIED)
+    reporter.collectUnprocessedGradleError(projectPath, RuntimeException("Post-sync build task failure"))
+    Truth.assertThat(reporter.hasCollectedFailureTypes(projectPath)).isFalse()
+    Truth.assertThat(reporter.hasCollectedFailureDetails(projectPath)).isFalse()
+  }
+
+  @Test
+  fun overlappingOnSyncStartPreservesInFlightFailures() {
+    val projectPath = projectRule.project.basePath!!
+    val reporter = SyncFailureUsageReporter.getInstance()
+    val otherBuildId = ExternalSystemTaskId.create(GradleConstants.SYSTEM_ID, ExternalSystemTaskType.RESOLVE_PROJECT, projectRule.project)
+
+    reporter.onSyncStart(buildId, projectRule.project, projectPath)
+    reporter.collectFailure(projectPath, CLASS_NOT_FOUND)
+    reporter.collectUnprocessedGradleError(projectPath, RuntimeException("In-flight failure"))
+
+    // Starting an overlapping sync for the same path must not wipe the in-flight sync's collected failures.
+    reporter.onSyncStart(otherBuildId, projectRule.project, projectPath)
+    Truth.assertThat(reporter.hasCollectedFailureTypes(projectPath)).isTrue()
+    Truth.assertThat(reporter.hasCollectedFailureDetails(projectPath)).isTrue()
+
+    val exception = BuildIssueException(BuildIssueComposer("Test error").composeBuildIssue())
+    reporter.collectProcessedError(buildId, projectRule.project, projectPath, exception)
+    sendEventToListeners(buildId, FinishBuildEventImpl(buildId, null, System.currentTimeMillis(), "failed", FailureResultImpl()))
+    sendEventToListeners(
+      otherBuildId,
+      FinishBuildEventImpl(otherBuildId, null, System.currentTimeMillis(), "finished", SuccessResultImpl()),
+    )
+
+    val event = usageTracker.usages.single { it.studioEvent.kind == AndroidStudioEvent.EventKind.GRADLE_SYNC_FAILURE_DETAILS }
+    Truth.assertThat(event.studioEvent.gradleFailureDetails.detectedGradleSyncFailuresList).containsExactly(CLASS_NOT_FOUND)
+    Truth.assertThat(syncViewListeners).isEmpty()
+  }
+
+  @Test
+  fun collectProcessedErrorAfterCleanupDoesNotLeak() {
+    val projectPath = projectRule.project.basePath!!
+    val reporter = SyncFailureUsageReporter.getInstance()
+
+    reporter.onSyncStart(buildId, projectRule.project, projectPath)
+    sendEventToListeners(buildId, FinishBuildEventImpl(buildId, null, System.currentTimeMillis(), "failed", FailureResultImpl()))
+
+    // Calling collectProcessedError after the listener has already been cleaned up must not leak pending details.
+    reporter.collectProcessedError(buildId, projectRule.project, projectPath, ExternalSystemException("Late failure"))
+    Truth.assertThat(reporter.hasPendingFailureDetails(buildId)).isFalse()
+  }
+
+  @Test
+  fun collectFailureMapsGradleBuildSrcToActiveRoot() {
+    val projectPath = projectRule.project.basePath!!
+    val reporter = SyncFailureUsageReporter.getInstance()
+
+    reporter.onSyncStart(buildId, projectRule.project, projectPath)
+    reporter.collectFailure("$projectPath/buildSrc", CLASS_NOT_FOUND)
+    reporter.collectFailure("$projectPath/included/buildSrc", CONNECTION_DENIED)
+    reporter.collectUnprocessedGradleError("$projectPath/buildSrc", IllegalStateException("buildSrc failure"))
+    // Unrelated project's buildSrc must still be ignored.
+    reporter.collectFailure("$projectPath-other/buildSrc", UNSUPPORTED_GRADLE_VERSION)
+
+    val exception = ExternalSystemException("Sync failed")
+    reporter.collectProcessedError(buildId, projectRule.project, projectPath, exception)
+    sendBuildFinishedEvent(exception)
+
+    val event = usageTracker.usages.single { it.studioEvent.kind == AndroidStudioEvent.EventKind.GRADLE_SYNC_FAILURE_DETAILS }
+    Truth.assertThat(event.studioEvent.gradleFailureDetails.detectedGradleSyncFailuresList)
+      .containsExactly(CLASS_NOT_FOUND, CONNECTION_DENIED)
+      .inOrder()
+    val exceptionClasses = event.studioEvent.gradleFailureDetails.errorsList.flatMap { it.exceptionsList }.map { it.exceptionClassName }
+    Truth.assertThat(exceptionClasses).contains(IllegalStateException::class.java.name)
+  }
+
+  @Test
+  fun fallbackFailureSuppressedWhenPrimaryFailureCollected() {
+    val projectPath = projectRule.project.basePath!!
+    val reporter = SyncFailureUsageReporter.getInstance()
+
+    reporter.onSyncStart(buildId, projectRule.project, projectPath)
+    // Fallback collected both before and after primary failure must not be reported when any primary failure exists.
+    reporter.collectFallbackFailure(projectPath, CONNECTION_DENIED)
+    reporter.collectFailure(projectPath, CLASS_NOT_FOUND)
+    reporter.collectFallbackFailure(projectPath, UNSUPPORTED_GRADLE_VERSION)
+
+    val exception = BuildIssueException(BuildIssueComposer("Test error").composeBuildIssue())
+    reporter.collectProcessedError(buildId, projectRule.project, projectPath, exception)
+    sendBuildFinishedEvent(exception)
+
+    val event = usageTracker.usages.single { it.studioEvent.kind == AndroidStudioEvent.EventKind.GRADLE_SYNC_FAILURE_DETAILS }
+    Truth.assertThat(event.studioEvent.gradleFailureDetails.detectedGradleSyncFailuresList).containsExactly(CLASS_NOT_FOUND)
+  }
+
+  @Test
+  fun lateCollectProcessedErrorDoesNotClearOverlappingSyncFailures() {
+    val projectPath = projectRule.project.basePath!!
+    val reporter = SyncFailureUsageReporter.getInstance()
+    val otherBuildId = ExternalSystemTaskId.create(GradleConstants.SYSTEM_ID, ExternalSystemTaskType.RESOLVE_PROJECT, projectRule.project)
+
+    reporter.onSyncStart(buildId, projectRule.project, projectPath)
+    reporter.onSyncStart(otherBuildId, projectRule.project, projectPath)
+    // First sync finishes and cleans up while the overlapping sync is still collecting failures.
+    sendEventToListeners(buildId, FinishBuildEventImpl(buildId, null, System.currentTimeMillis(), "failed", FailureResultImpl()))
+
+    reporter.collectFailure(projectPath, CLASS_NOT_FOUND)
+    reporter.collectUnprocessedGradleError(projectPath, IllegalStateException("Overlapping sync failure"))
+
+    // A late collectProcessedError for the already-cleaned-up buildId must not remove the active overlapping sync's state.
+    reporter.collectProcessedError(buildId, projectRule.project, projectPath, ExternalSystemException("Late error"))
+    Truth.assertThat(reporter.hasPendingFailureDetails(buildId)).isFalse()
+    Truth.assertThat(reporter.hasCollectedFailureTypes(projectPath)).isTrue()
+    Truth.assertThat(reporter.hasCollectedFailureDetails(projectPath)).isTrue()
+
+    val exception = ExternalSystemException("Overlapping sync failed")
+    reporter.collectProcessedError(otherBuildId, projectRule.project, projectPath, exception)
+    sendEventToListeners(otherBuildId, FinishBuildEventImpl(otherBuildId, null, System.currentTimeMillis(), "failed", FailureResultImpl()))
+
+    val event = usageTracker.usages.single { it.studioEvent.kind == AndroidStudioEvent.EventKind.GRADLE_SYNC_FAILURE_DETAILS }
+    Truth.assertThat(event.studioEvent.gradleFailureDetails.detectedGradleSyncFailuresList).containsExactly(CLASS_NOT_FOUND)
+    val exceptionClasses = event.studioEvent.gradleFailureDetails.errorsList.flatMap { it.exceptionsList }.map { it.exceptionClassName }
+    Truth.assertThat(exceptionClasses).contains(IllegalStateException::class.java.name)
+  }
+
+  @Test
+  fun consecutiveSyncDoesNotInheritPreviousSyncFailures() {
+    val projectPath = projectRule.project.basePath!!
+    val reporter = SyncFailureUsageReporter.getInstance()
+    val nextBuildId = ExternalSystemTaskId.create(GradleConstants.SYSTEM_ID, ExternalSystemTaskType.RESOLVE_PROJECT, projectRule.project)
+
+    // First sync collects failures and ends without collectProcessedError (e.g., cancelled/succeeded) before FinishBuildEvent fires.
+    reporter.onSyncStart(buildId, projectRule.project, projectPath)
+    reporter.collectFailure(projectPath, CLASS_NOT_FOUND)
+    reporter.collectUnprocessedGradleError(projectPath, IllegalStateException("First sync failure"))
+
+    // Next sync starts on the same root before buildId's FinishBuildEvent cleans up.
+    reporter.onSyncStart(nextBuildId, projectRule.project, projectPath)
+    sendEventToListeners(buildId, FinishBuildEventImpl(buildId, null, System.currentTimeMillis(), "cancelled", FailureResultImpl()))
+
+    // Next sync fails with its own error and must not inherit buildId's failure type or details.
+    reporter.collectProcessedError(nextBuildId, projectRule.project, projectPath, ExternalSystemException("Next sync failed"))
+    sendEventToListeners(nextBuildId, FinishBuildEventImpl(nextBuildId, null, System.currentTimeMillis(), "failed", FailureResultImpl()))
+
+    val event = usageTracker.usages.single { it.studioEvent.kind == AndroidStudioEvent.EventKind.GRADLE_SYNC_FAILURE_DETAILS }
+    Truth.assertThat(event.studioEvent.gradleFailureDetails.detectedGradleSyncFailuresList).containsExactly(UNKNOWN_GRADLE_FAILURE)
+    val exceptionClasses = event.studioEvent.gradleFailureDetails.errorsList.flatMap { it.exceptionsList }.map { it.exceptionClassName }
+    Truth.assertThat(exceptionClasses).doesNotContain(IllegalStateException::class.java.name)
   }
 
   private fun sendBuildFinishedEvent(exception: Throwable) {

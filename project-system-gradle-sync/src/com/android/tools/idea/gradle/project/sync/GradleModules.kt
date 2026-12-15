@@ -19,10 +19,12 @@ import com.android.builder.model.v2.models.AndroidDsl
 import com.android.builder.model.v2.models.AndroidProject as AndroidProjectV2
 import com.android.builder.model.v2.models.BasicAndroidProject
 import com.android.builder.model.v2.models.ProjectSyncIssues as ProjectSyncIssuesV2
+import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDependencySelection
 import com.android.ide.gradle.model.ArtifactIdentifier
 import com.android.ide.gradle.model.ArtifactIdentifierImpl
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginProperties
 import com.android.ide.gradle.model.artifacts.AdditionalClassifierArtifactsModel
+import com.android.ide.gradle.model.builder.ProjectMavenCoordinates
 import com.android.ide.gradle.model.dependencies.DeclaredDependencies
 import com.android.tools.idea.gradle.model.IdeAndroidProjectType
 import com.android.tools.idea.gradle.model.IdeArtifactLibrary
@@ -33,6 +35,7 @@ import com.android.tools.idea.gradle.model.IdeSyncIssue
 import com.android.tools.idea.gradle.model.IdeUnresolvedDependency
 import com.android.tools.idea.gradle.model.IdeUnresolvedLibrary
 import com.android.tools.idea.gradle.model.LibraryReference
+import com.android.tools.idea.gradle.model.allArtifacts
 import com.android.tools.idea.gradle.model.impl.FileImpl
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.android.tools.idea.gradle.model.impl.IdeSyncIssueImpl
@@ -83,7 +86,11 @@ sealed class GradleModule(
   }
 
   /** Prepares the final collection of models for delivery to the IDE. */
-  abstract fun prepare(indexedModels: IndexedModels): DeliverableGradleModule
+  abstract fun prepare(
+    indexedModels: IndexedModels,
+    controller: BuildController,
+    isResilientSyncEnabled: Boolean = false,
+  ): DeliverableGradleModule
 
   abstract fun getFetchSyncIssuesAction(): ActionToRun<Unit>?
 }
@@ -94,11 +101,40 @@ class JavaModule(
   private val kotlinGradleModel: KotlinGradleModel?,
   private val kaptGradleModel: KaptGradleModel?,
   hasKotlinMultiPlatform: Boolean = false,
+  val kmpAndroidDependencySelection: KotlinMultiplatformAndroidDependencySelection? = null,
+  val legacyAndroidGradlePluginProperties: LegacyAndroidGradlePluginProperties? = null,
+  val declaredDependencies: DeclaredDependencies? = null,
+  val mavenCoordinates: ProjectMavenCoordinates? = null,
+  private val fetchV2SyncIssues: Boolean = false,
 ) : GradleModule(gradleProject, hasKotlinMultiPlatform) {
-  override fun getFetchSyncIssuesAction(): ActionToRun<Unit>? = null
+  override fun getFetchSyncIssuesAction(): ActionToRun<Unit>? =
+    if (!fetchV2SyncIssues) {
+      null
+    } else {
+      ActionToRun(
+        fun(controller: BuildController) {
+          // ProjectSyncIssues is an optional diagnostic model; fetch it even for degraded V2 fallback modules.
+          val syncIssues =
+            controller.fetchOptionalModel(this.findModelRoot, ProjectSyncIssuesV2::class.java)?.syncIssues?.toV2SyncIssueData() ?: listOf()
+          this.setSyncIssues(syncIssues)
+        },
+        fetchesV2Models = true,
+        fetchesKotlinModels = false,
+      )
+    }
 
-  override fun prepare(indexedModels: IndexedModels): DeliverableGradleModule {
-    return DeliverableJavaModule(gradleProject, projectSyncIssues, exceptions, kotlinGradleModel, kaptGradleModel)
+  override fun prepare(
+    indexedModels: IndexedModels,
+    controller: BuildController,
+    isResilientSyncEnabled: Boolean,
+  ): DeliverableGradleModule {
+    return DeliverableJavaModule(
+      gradleProject,
+      projectSyncIssues + legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues(),
+      exceptions,
+      kotlinGradleModel,
+      kaptGradleModel,
+    )
   }
 }
 
@@ -127,6 +163,7 @@ constructor(
   val basicAndroidProject: BasicAndroidProject? = null,
   val androidProjectV2: AndroidProjectV2? = null,
   val declaredDependencies: DeclaredDependencies?,
+  val mavenCoordinates: ProjectMavenCoordinates? = null,
   hasKotlinMultiPlatform: Boolean = false,
 ) : GradleModule(gradleProject, hasKotlinMultiPlatform), ResolvedAndroidProjectPath {
   val projectType: IdeAndroidProjectType
@@ -157,6 +194,7 @@ constructor(
   var kaptGradleModel: KaptGradleModel? = null
 
   var unresolvedDependencies: List<IdeUnresolvedDependency> = emptyList()
+  var variantResolutionSyncIssues: List<IdeSyncIssue> = emptyList()
 
   /**
    * Returns the list of all libraries this currently selected variant depends on (and temporarily maybe some libraries other variants
@@ -181,6 +219,7 @@ constructor(
     androidProjectV2: AndroidProjectV2? = null,
     androidDsl: AndroidDsl,
     declaredDependencies: DeclaredDependencies? = null,
+    mavenCoordinates: ProjectMavenCoordinates? = null,
     hasKotlinMultiPlatform: Boolean = false,
   ) :
     AndroidModule(
@@ -198,13 +237,15 @@ constructor(
       basicAndroidProject = basicAndroidProject,
       androidProjectV2 = androidProjectV2,
       declaredDependencies = declaredDependencies,
+      mavenCoordinates = mavenCoordinates,
       hasKotlinMultiPlatform = hasKotlinMultiPlatform,
     ) {
     override fun getFetchSyncIssuesAction(): ActionToRun<Unit> {
       return ActionToRun(
         fun(controller: BuildController) {
+          // ProjectSyncIssues is an optional diagnostic model.
           val syncIssues =
-            controller.findModel(this.findModelRoot, ProjectSyncIssuesV2::class.java)?.syncIssues?.toV2SyncIssueData() ?: listOf()
+            controller.fetchOptionalModel(this.findModelRoot, ProjectSyncIssuesV2::class.java)?.syncIssues?.toV2SyncIssueData() ?: listOf()
           val legacyModelProblems = this.legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues()
           // For V2: we do not populate SyncIssues with Unresolved dependencies because we pass them through builder models.
           val v2UnresolvedDependenciesIssues =
@@ -217,7 +258,7 @@ constructor(
                 type = if (it.name.isBlank()) IdeSyncIssue.TYPE_EXCEPTION else IdeSyncIssue.TYPE_UNRESOLVED_DEPENDENCY,
               )
             }
-          this.setSyncIssues(syncIssues + v2UnresolvedDependenciesIssues + legacyModelProblems)
+          this.setSyncIssues(syncIssues + v2UnresolvedDependenciesIssues + variantResolutionSyncIssues + legacyModelProblems)
         },
         fetchesV2Models = true,
         fetchesKotlinModels = false,
@@ -225,7 +266,11 @@ constructor(
     }
   }
 
-  override fun prepare(indexedModels: IndexedModels): DeliverableGradleModule {
+  override fun prepare(
+    indexedModels: IndexedModels,
+    controller: BuildController,
+    isResilientSyncEnabled: Boolean,
+  ): DeliverableGradleModule {
     fun IdeAndroidProjectImpl.populateBaseFeature(): IdeAndroidProjectImpl {
       return if (this.projectType != IdeAndroidProjectType.PROJECT_TYPE_DYNAMIC_FEATURE) this
       else copy(baseFeature = indexedModels.dynamicFeatureToBaseFeatureMap[moduleId]?.gradlePath)
@@ -236,7 +281,16 @@ constructor(
     val selectedVariantName =
       syncedVariant?.name
         ?: allVariants?.map { it.name }?.getDefaultOrFirstItem("debug")
-        ?: throw createNoVariantsFoundSyncException(gradleProject, projectSyncIssues)
+        ?: if (isResilientSyncEnabled) {
+          // In resilient sync, either the module genuinely has no variants (stream per-project failure so siblings keep syncing)
+          // or VariantDependencies failed (already streamed as a Build Issue). Still deliver this module's sync issues/exceptions.
+          if (allVariantNames.isNullOrEmpty()) {
+            controller.reportResilientFailure(gradleProject, createNoVariantsFoundSyncException(gradleProject, projectSyncIssues))
+          }
+          return DeliverableJavaModule(gradleProject, projectSyncIssues, exceptions, kotlinGradleModel = null, kaptGradleModel = null)
+        } else {
+          throw createNoVariantsFoundSyncException(gradleProject, projectSyncIssues)
+        }
     return DeliverableAndroidModule(
       gradleProject = gradleProject,
       projectSyncIssues = projectSyncIssues,
@@ -290,6 +344,7 @@ fun IdeVariantCoreImpl.patchForKapt(kaptModel: KaptGradleModel): IdeVariantCoreI
       },
     testFixturesArtifact =
       testFixturesArtifact?.maybePatch("TestFixtures") { copy(generatedSourceFolders = generatedSourceFoldersPatchedForKapt(it)) },
+    // TODO(b/580562534): Patch test suite artifacts once AGP supports KAPT for test suites.
   )
 }
 
@@ -306,7 +361,7 @@ data class ModuleConfiguration(
 fun Collection<String>.getDefaultOrFirstItem(defaultValue: String): String? =
   if (contains(defaultValue)) defaultValue else minByOrNull { it }
 
-private fun collectIdentifiers(
+internal fun collectIdentifiers(
   variants: Collection<IdeVariantCoreImpl>,
   libraryResolver: (LibraryReference) -> IdeUnresolvedLibrary,
 ): List<ArtifactIdentifier> {
@@ -317,7 +372,8 @@ private fun collectIdentifiers(
         sequenceOf(it.mainArtifact.compileClasspathCore) +
           it.deviceTestArtifacts.find { v -> v.name == IdeArtifactName.ANDROID_TEST }?.compileClasspathCore +
           it.hostTestArtifacts.map { v -> v.compileClasspathCore } +
-          it.testFixturesArtifact?.compileClasspathCore
+          it.testFixturesArtifact?.compileClasspathCore +
+          it.testSuiteComponents.asSequence().flatMap { c -> c.allArtifacts.asSequence() }.map { a -> a.compileClasspathCore }
 
       sequence.filterNotNull()
     }

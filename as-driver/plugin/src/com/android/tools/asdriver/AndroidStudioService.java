@@ -32,6 +32,7 @@ import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl;
 import com.intellij.codeInsight.daemon.impl.HighlightInfo;
 import com.intellij.ide.DataManager;
+import com.intellij.ide.IdeEventQueue;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.ActionPlaces;
 import com.intellij.openapi.actionSystem.ActionUiKind;
@@ -382,6 +383,14 @@ public class AndroidStudioService extends AndroidStudioGrpc.AndroidStudioImplBas
       }
     });
     responseObserver.onNext(builder.build());
+    responseObserver.onCompleted();
+  }
+
+  @Override
+  public void closeAllPopups(ASDriver.CloseAllPopupsRequest request, StreamObserver<ASDriver.CloseAllPopupsResponse> responseObserver) {
+    // Only popups that are already showing are closed; a popup that is created but not shown yet is not tracked by the popup manager.
+    ApplicationManager.getApplication().invokeAndWait(() -> IdeEventQueue.getInstance().getPopupManager().closeAllPopups(false));
+    responseObserver.onNext(ASDriver.CloseAllPopupsResponse.newBuilder().build());
     responseObserver.onCompleted();
   }
 

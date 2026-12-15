@@ -1046,7 +1046,7 @@ MODULE                        : project.app
     ProjectType                   : PROJECT_TYPE_APP
     CompileTarget                 : android-36
     BuildFolder                   : <ROOT>/app/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : true
     GroupId                       : project
     Namespace                     : com.example.projectwithappandlib.app
@@ -1172,7 +1172,7 @@ MODULE                        : project.app
             BaselineProfileDirectories    : <ROOT>/app/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -1193,7 +1193,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -1213,7 +1213,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -1241,7 +1241,7 @@ MODULE                        : project.app
             BaselineProfileDirectories    : <ROOT>/app/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -1262,7 +1262,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -1283,7 +1283,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -1315,7 +1315,7 @@ MODULE                        : project.app
             BaselineProfileDirectories    : <ROOT>/app/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -1344,7 +1344,7 @@ MODULE                        : project.app
             BaselineProfileDirectories    : <ROOT>/app/src/specialRelease/baselineProfiles [-]
             ApiConfigurationName          : specialReleaseApi
             CompileOnlyConfigurationName  : specialReleaseCompileOnly
-            CompileOnlyApiConfigurationName         : specialReleaseApi
+            CompileOnlyApiConfigurationName         : specialReleaseCompileOnlyApi
             ImplementationConfigurationName         : specialReleaseImplementation
             RuntimeOnlyConfigurationName  : specialReleaseRuntimeOnly
             AnnotationProcessorConfigurationName    : specialReleaseAnnotationProcessor
@@ -1368,7 +1368,7 @@ MODULE                        : project.app
             BaselineProfileDirectories    : <ROOT>/app/src/basic/baselineProfiles [-]
             ApiConfigurationName          : basicApi
             CompileOnlyConfigurationName  : basicCompileOnly
-            CompileOnlyApiConfigurationName         : basicApi
+            CompileOnlyApiConfigurationName         : basicCompileOnlyApi
             ImplementationConfigurationName         : basicImplementation
             RuntimeOnlyConfigurationName  : basicRuntimeOnly
             AnnotationProcessorConfigurationName    : basicAnnotationProcessor
@@ -1389,7 +1389,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestBasic/baselineProfiles [-]
                     ApiConfigurationName          : androidTestBasicApi
                     CompileOnlyConfigurationName  : androidTestBasicCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestBasicApi
+                    CompileOnlyApiConfigurationName         : androidTestBasicCompileOnlyApi
                     ImplementationConfigurationName         : androidTestBasicImplementation
                     RuntimeOnlyConfigurationName  : androidTestBasicRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestBasicAnnotationProcessor
@@ -1409,7 +1409,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testBasic/baselineProfiles [-]
                     ApiConfigurationName          : testBasicApi
                     CompileOnlyConfigurationName  : testBasicCompileOnly
-                    CompileOnlyApiConfigurationName         : testBasicApi
+                    CompileOnlyApiConfigurationName         : testBasicCompileOnlyApi
                     ImplementationConfigurationName         : testBasicImplementation
                     RuntimeOnlyConfigurationName  : testBasicRuntimeOnly
                     AnnotationProcessorConfigurationName    : testBasicAnnotationProcessor
@@ -1449,7 +1449,7 @@ MODULE                        : project.app
             BaselineProfileDirectories    : <ROOT>/app/src/paid/baselineProfiles [-]
             ApiConfigurationName          : paidApi
             CompileOnlyConfigurationName  : paidCompileOnly
-            CompileOnlyApiConfigurationName         : paidApi
+            CompileOnlyApiConfigurationName         : paidCompileOnlyApi
             ImplementationConfigurationName         : paidImplementation
             RuntimeOnlyConfigurationName  : paidRuntimeOnly
             AnnotationProcessorConfigurationName    : paidAnnotationProcessor
@@ -1470,7 +1470,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestPaid/baselineProfiles [-]
                     ApiConfigurationName          : androidTestPaidApi
                     CompileOnlyConfigurationName  : androidTestPaidCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestPaidApi
+                    CompileOnlyApiConfigurationName         : androidTestPaidCompileOnlyApi
                     ImplementationConfigurationName         : androidTestPaidImplementation
                     RuntimeOnlyConfigurationName  : androidTestPaidRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestPaidAnnotationProcessor
@@ -1490,7 +1490,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testPaid/baselineProfiles [-]
                     ApiConfigurationName          : testPaidApi
                     CompileOnlyConfigurationName  : testPaidCompileOnly
-                    CompileOnlyApiConfigurationName         : testPaidApi
+                    CompileOnlyApiConfigurationName         : testPaidCompileOnlyApi
                     ImplementationConfigurationName         : testPaidImplementation
                     RuntimeOnlyConfigurationName  : testPaidRuntimeOnly
                     AnnotationProcessorConfigurationName    : testPaidAnnotationProcessor
@@ -1513,7 +1513,7 @@ MODULE                        : project.app
             BaselineProfileDirectories    : <ROOT>/app/src/bar/baselineProfiles [-]
             ApiConfigurationName          : barApi
             CompileOnlyConfigurationName  : barCompileOnly
-            CompileOnlyApiConfigurationName         : barApi
+            CompileOnlyApiConfigurationName         : barCompileOnlyApi
             ImplementationConfigurationName         : barImplementation
             RuntimeOnlyConfigurationName  : barRuntimeOnly
             AnnotationProcessorConfigurationName    : barAnnotationProcessor
@@ -1534,7 +1534,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestBar/baselineProfiles [-]
                     ApiConfigurationName          : androidTestBarApi
                     CompileOnlyConfigurationName  : androidTestBarCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestBarApi
+                    CompileOnlyApiConfigurationName         : androidTestBarCompileOnlyApi
                     ImplementationConfigurationName         : androidTestBarImplementation
                     RuntimeOnlyConfigurationName  : androidTestBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestBarAnnotationProcessor
@@ -1554,7 +1554,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testBar/baselineProfiles [-]
                     ApiConfigurationName          : testBarApi
                     CompileOnlyConfigurationName  : testBarCompileOnly
-                    CompileOnlyApiConfigurationName         : testBarApi
+                    CompileOnlyApiConfigurationName         : testBarCompileOnlyApi
                     ImplementationConfigurationName         : testBarImplementation
                     RuntimeOnlyConfigurationName  : testBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : testBarAnnotationProcessor
@@ -1582,7 +1582,7 @@ MODULE                        : project.app
             BaselineProfileDirectories    : <ROOT>/app/src/otherBar/baselineProfiles [-]
             ApiConfigurationName          : otherBarApi
             CompileOnlyConfigurationName  : otherBarCompileOnly
-            CompileOnlyApiConfigurationName         : otherBarApi
+            CompileOnlyApiConfigurationName         : otherBarCompileOnlyApi
             ImplementationConfigurationName         : otherBarImplementation
             RuntimeOnlyConfigurationName  : otherBarRuntimeOnly
             AnnotationProcessorConfigurationName    : otherBarAnnotationProcessor
@@ -1603,7 +1603,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestOtherBar/baselineProfiles [-]
                     ApiConfigurationName          : androidTestOtherBarApi
                     CompileOnlyConfigurationName  : androidTestOtherBarCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestOtherBarApi
+                    CompileOnlyApiConfigurationName         : androidTestOtherBarCompileOnlyApi
                     ImplementationConfigurationName         : androidTestOtherBarImplementation
                     RuntimeOnlyConfigurationName  : androidTestOtherBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestOtherBarAnnotationProcessor
@@ -1623,7 +1623,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testOtherBar/baselineProfiles [-]
                     ApiConfigurationName          : testOtherBarApi
                     CompileOnlyConfigurationName  : testOtherBarCompileOnly
-                    CompileOnlyApiConfigurationName         : testOtherBarApi
+                    CompileOnlyApiConfigurationName         : testOtherBarCompileOnlyApi
                     ImplementationConfigurationName         : testOtherBarImplementation
                     RuntimeOnlyConfigurationName  : testOtherBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : testOtherBarAnnotationProcessor
@@ -1795,7 +1795,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/basicBarDebug/baselineProfiles [-]
                     ApiConfigurationName          : basicBarDebugApi
                     CompileOnlyConfigurationName  : basicBarDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : basicBarDebugApi
+                    CompileOnlyApiConfigurationName         : basicBarDebugCompileOnlyApi
                     ImplementationConfigurationName         : basicBarDebugImplementation
                     RuntimeOnlyConfigurationName  : basicBarDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : basicBarDebugAnnotationProcessor
@@ -1813,7 +1813,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/basicBar/baselineProfiles [-]
                     ApiConfigurationName          : basicBarApi
                     CompileOnlyConfigurationName  : basicBarCompileOnly
-                    CompileOnlyApiConfigurationName         : basicBarApi
+                    CompileOnlyApiConfigurationName         : basicBarCompileOnlyApi
                     ImplementationConfigurationName         : basicBarImplementation
                     RuntimeOnlyConfigurationName  : basicBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : basicBarAnnotationProcessor
@@ -2122,7 +2122,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestBasicBarDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestBasicBarDebugApi
                     CompileOnlyConfigurationName  : androidTestBasicBarDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestBasicBarDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestBasicBarDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestBasicBarDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestBasicBarDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestBasicBarDebugAnnotationProcessor
@@ -2140,7 +2140,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/androidTestBasicBar/baselineProfiles [-]
                     ApiConfigurationName          : androidTestBasicBarApi
                     CompileOnlyConfigurationName  : androidTestBasicBarCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestBasicBarApi
+                    CompileOnlyApiConfigurationName         : androidTestBasicBarCompileOnlyApi
                     ImplementationConfigurationName         : androidTestBasicBarImplementation
                     RuntimeOnlyConfigurationName  : androidTestBasicBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestBasicBarAnnotationProcessor
@@ -2404,7 +2404,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testBasicBarDebug/baselineProfiles [-]
                     ApiConfigurationName          : testBasicBarDebugApi
                     CompileOnlyConfigurationName  : testBasicBarDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testBasicBarDebugApi
+                    CompileOnlyApiConfigurationName         : testBasicBarDebugCompileOnlyApi
                     ImplementationConfigurationName         : testBasicBarDebugImplementation
                     RuntimeOnlyConfigurationName  : testBasicBarDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testBasicBarDebugAnnotationProcessor
@@ -2422,7 +2422,7 @@ MODULE                        : project.app
                     BaselineProfileDirectories    : <ROOT>/app/src/testBasicBar/baselineProfiles [-]
                     ApiConfigurationName          : testBasicBarApi
                     CompileOnlyConfigurationName  : testBasicBarCompileOnly
-                    CompileOnlyApiConfigurationName         : testBasicBarApi
+                    CompileOnlyApiConfigurationName         : testBasicBarCompileOnlyApi
                     ImplementationConfigurationName         : testBasicBarImplementation
                     RuntimeOnlyConfigurationName  : testBasicBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : testBasicBarAnnotationProcessor
@@ -2800,7 +2800,7 @@ MODULE                        : project.dyn_feature
     ProjectType                   : PROJECT_TYPE_DYNAMIC_FEATURE
     CompileTarget                 : android-36
     BuildFolder                   : <ROOT>/dyn_feature/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : false
     GroupId                       : project
     Namespace                     : com.example.dyn_feature
@@ -2893,7 +2893,7 @@ MODULE                        : project.dyn_feature
             BaselineProfileDirectories    : <ROOT>/dyn_feature/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -2914,7 +2914,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -2934,7 +2934,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -2962,7 +2962,7 @@ MODULE                        : project.dyn_feature
             BaselineProfileDirectories    : <ROOT>/dyn_feature/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -2983,7 +2983,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -3004,7 +3004,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -3031,7 +3031,7 @@ MODULE                        : project.dyn_feature
             BaselineProfileDirectories    : <ROOT>/dyn_feature/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -3058,7 +3058,7 @@ MODULE                        : project.dyn_feature
             BaselineProfileDirectories    : <ROOT>/dyn_feature/src/specialRelease/baselineProfiles [-]
             ApiConfigurationName          : specialReleaseApi
             CompileOnlyConfigurationName  : specialReleaseCompileOnly
-            CompileOnlyApiConfigurationName         : specialReleaseApi
+            CompileOnlyApiConfigurationName         : specialReleaseCompileOnlyApi
             ImplementationConfigurationName         : specialReleaseImplementation
             RuntimeOnlyConfigurationName  : specialReleaseRuntimeOnly
             AnnotationProcessorConfigurationName    : specialReleaseAnnotationProcessor
@@ -3081,7 +3081,7 @@ MODULE                        : project.dyn_feature
             BaselineProfileDirectories    : <ROOT>/dyn_feature/src/basic/baselineProfiles [-]
             ApiConfigurationName          : basicApi
             CompileOnlyConfigurationName  : basicCompileOnly
-            CompileOnlyApiConfigurationName         : basicApi
+            CompileOnlyApiConfigurationName         : basicCompileOnlyApi
             ImplementationConfigurationName         : basicImplementation
             RuntimeOnlyConfigurationName  : basicRuntimeOnly
             AnnotationProcessorConfigurationName    : basicAnnotationProcessor
@@ -3102,7 +3102,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/androidTestBasic/baselineProfiles [-]
                     ApiConfigurationName          : androidTestBasicApi
                     CompileOnlyConfigurationName  : androidTestBasicCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestBasicApi
+                    CompileOnlyApiConfigurationName         : androidTestBasicCompileOnlyApi
                     ImplementationConfigurationName         : androidTestBasicImplementation
                     RuntimeOnlyConfigurationName  : androidTestBasicRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestBasicAnnotationProcessor
@@ -3122,7 +3122,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/testBasic/baselineProfiles [-]
                     ApiConfigurationName          : testBasicApi
                     CompileOnlyConfigurationName  : testBasicCompileOnly
-                    CompileOnlyApiConfigurationName         : testBasicApi
+                    CompileOnlyApiConfigurationName         : testBasicCompileOnlyApi
                     ImplementationConfigurationName         : testBasicImplementation
                     RuntimeOnlyConfigurationName  : testBasicRuntimeOnly
                     AnnotationProcessorConfigurationName    : testBasicAnnotationProcessor
@@ -3144,7 +3144,7 @@ MODULE                        : project.dyn_feature
             BaselineProfileDirectories    : <ROOT>/dyn_feature/src/paid/baselineProfiles [-]
             ApiConfigurationName          : paidApi
             CompileOnlyConfigurationName  : paidCompileOnly
-            CompileOnlyApiConfigurationName         : paidApi
+            CompileOnlyApiConfigurationName         : paidCompileOnlyApi
             ImplementationConfigurationName         : paidImplementation
             RuntimeOnlyConfigurationName  : paidRuntimeOnly
             AnnotationProcessorConfigurationName    : paidAnnotationProcessor
@@ -3165,7 +3165,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/androidTestPaid/baselineProfiles [-]
                     ApiConfigurationName          : androidTestPaidApi
                     CompileOnlyConfigurationName  : androidTestPaidCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestPaidApi
+                    CompileOnlyApiConfigurationName         : androidTestPaidCompileOnlyApi
                     ImplementationConfigurationName         : androidTestPaidImplementation
                     RuntimeOnlyConfigurationName  : androidTestPaidRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestPaidAnnotationProcessor
@@ -3185,7 +3185,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/testPaid/baselineProfiles [-]
                     ApiConfigurationName          : testPaidApi
                     CompileOnlyConfigurationName  : testPaidCompileOnly
-                    CompileOnlyApiConfigurationName         : testPaidApi
+                    CompileOnlyApiConfigurationName         : testPaidCompileOnlyApi
                     ImplementationConfigurationName         : testPaidImplementation
                     RuntimeOnlyConfigurationName  : testPaidRuntimeOnly
                     AnnotationProcessorConfigurationName    : testPaidAnnotationProcessor
@@ -3207,7 +3207,7 @@ MODULE                        : project.dyn_feature
             BaselineProfileDirectories    : <ROOT>/dyn_feature/src/bar/baselineProfiles [-]
             ApiConfigurationName          : barApi
             CompileOnlyConfigurationName  : barCompileOnly
-            CompileOnlyApiConfigurationName         : barApi
+            CompileOnlyApiConfigurationName         : barCompileOnlyApi
             ImplementationConfigurationName         : barImplementation
             RuntimeOnlyConfigurationName  : barRuntimeOnly
             AnnotationProcessorConfigurationName    : barAnnotationProcessor
@@ -3228,7 +3228,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/androidTestBar/baselineProfiles [-]
                     ApiConfigurationName          : androidTestBarApi
                     CompileOnlyConfigurationName  : androidTestBarCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestBarApi
+                    CompileOnlyApiConfigurationName         : androidTestBarCompileOnlyApi
                     ImplementationConfigurationName         : androidTestBarImplementation
                     RuntimeOnlyConfigurationName  : androidTestBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestBarAnnotationProcessor
@@ -3248,7 +3248,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/testBar/baselineProfiles [-]
                     ApiConfigurationName          : testBarApi
                     CompileOnlyConfigurationName  : testBarCompileOnly
-                    CompileOnlyApiConfigurationName         : testBarApi
+                    CompileOnlyApiConfigurationName         : testBarCompileOnlyApi
                     ImplementationConfigurationName         : testBarImplementation
                     RuntimeOnlyConfigurationName  : testBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : testBarAnnotationProcessor
@@ -3270,7 +3270,7 @@ MODULE                        : project.dyn_feature
             BaselineProfileDirectories    : <ROOT>/dyn_feature/src/otherBar/baselineProfiles [-]
             ApiConfigurationName          : otherBarApi
             CompileOnlyConfigurationName  : otherBarCompileOnly
-            CompileOnlyApiConfigurationName         : otherBarApi
+            CompileOnlyApiConfigurationName         : otherBarCompileOnlyApi
             ImplementationConfigurationName         : otherBarImplementation
             RuntimeOnlyConfigurationName  : otherBarRuntimeOnly
             AnnotationProcessorConfigurationName    : otherBarAnnotationProcessor
@@ -3291,7 +3291,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/androidTestOtherBar/baselineProfiles [-]
                     ApiConfigurationName          : androidTestOtherBarApi
                     CompileOnlyConfigurationName  : androidTestOtherBarCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestOtherBarApi
+                    CompileOnlyApiConfigurationName         : androidTestOtherBarCompileOnlyApi
                     ImplementationConfigurationName         : androidTestOtherBarImplementation
                     RuntimeOnlyConfigurationName  : androidTestOtherBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestOtherBarAnnotationProcessor
@@ -3311,7 +3311,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/testOtherBar/baselineProfiles [-]
                     ApiConfigurationName          : testOtherBarApi
                     CompileOnlyConfigurationName  : testOtherBarCompileOnly
-                    CompileOnlyApiConfigurationName         : testOtherBarApi
+                    CompileOnlyApiConfigurationName         : testOtherBarCompileOnlyApi
                     ImplementationConfigurationName         : testOtherBarImplementation
                     RuntimeOnlyConfigurationName  : testOtherBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : testOtherBarAnnotationProcessor
@@ -3419,7 +3419,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/basicBarDebug/baselineProfiles [-]
                     ApiConfigurationName          : basicBarDebugApi
                     CompileOnlyConfigurationName  : basicBarDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : basicBarDebugApi
+                    CompileOnlyApiConfigurationName         : basicBarDebugCompileOnlyApi
                     ImplementationConfigurationName         : basicBarDebugImplementation
                     RuntimeOnlyConfigurationName  : basicBarDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : basicBarDebugAnnotationProcessor
@@ -3437,7 +3437,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/basicBar/baselineProfiles [-]
                     ApiConfigurationName          : basicBarApi
                     CompileOnlyConfigurationName  : basicBarCompileOnly
-                    CompileOnlyApiConfigurationName         : basicBarApi
+                    CompileOnlyApiConfigurationName         : basicBarCompileOnlyApi
                     ImplementationConfigurationName         : basicBarImplementation
                     RuntimeOnlyConfigurationName  : basicBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : basicBarAnnotationProcessor
@@ -3731,7 +3731,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/androidTestBasicBarDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestBasicBarDebugApi
                     CompileOnlyConfigurationName  : androidTestBasicBarDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestBasicBarDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestBasicBarDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestBasicBarDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestBasicBarDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestBasicBarDebugAnnotationProcessor
@@ -3749,7 +3749,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/androidTestBasicBar/baselineProfiles [-]
                     ApiConfigurationName          : androidTestBasicBarApi
                     CompileOnlyConfigurationName  : androidTestBasicBarCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestBasicBarApi
+                    CompileOnlyApiConfigurationName         : androidTestBasicBarCompileOnlyApi
                     ImplementationConfigurationName         : androidTestBasicBarImplementation
                     RuntimeOnlyConfigurationName  : androidTestBasicBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestBasicBarAnnotationProcessor
@@ -3948,7 +3948,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/testBasicBarDebug/baselineProfiles [-]
                     ApiConfigurationName          : testBasicBarDebugApi
                     CompileOnlyConfigurationName  : testBasicBarDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testBasicBarDebugApi
+                    CompileOnlyApiConfigurationName         : testBasicBarDebugCompileOnlyApi
                     ImplementationConfigurationName         : testBasicBarDebugImplementation
                     RuntimeOnlyConfigurationName  : testBasicBarDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testBasicBarDebugAnnotationProcessor
@@ -3966,7 +3966,7 @@ MODULE                        : project.dyn_feature
                     BaselineProfileDirectories    : <ROOT>/dyn_feature/src/testBasicBar/baselineProfiles [-]
                     ApiConfigurationName          : testBasicBarApi
                     CompileOnlyConfigurationName  : testBasicBarCompileOnly
-                    CompileOnlyApiConfigurationName         : testBasicBarApi
+                    CompileOnlyApiConfigurationName         : testBasicBarCompileOnlyApi
                     ImplementationConfigurationName         : testBasicBarImplementation
                     RuntimeOnlyConfigurationName  : testBasicBarRuntimeOnly
                     AnnotationProcessorConfigurationName    : testBasicBarAnnotationProcessor
@@ -4356,7 +4356,7 @@ MODULE                        : project.lib
     ProjectType                   : PROJECT_TYPE_LIBRARY
     CompileTarget                 : android-36
     BuildFolder                   : <ROOT>/lib/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : false
     GroupId                       : project
     Namespace                     : com.example.projectwithappandlib.lib
@@ -4431,7 +4431,7 @@ MODULE                        : project.lib
             BaselineProfileDirectories    : <ROOT>/lib/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -4452,7 +4452,7 @@ MODULE                        : project.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -4472,7 +4472,7 @@ MODULE                        : project.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -4500,7 +4500,7 @@ MODULE                        : project.lib
             BaselineProfileDirectories    : <ROOT>/lib/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -4521,7 +4521,7 @@ MODULE                        : project.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -4542,7 +4542,7 @@ MODULE                        : project.lib
                     BaselineProfileDirectories    : <ROOT>/lib/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -4572,7 +4572,7 @@ MODULE                        : project.lib
             BaselineProfileDirectories    : <ROOT>/lib/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -5505,7 +5505,7 @@ MODULE                        : project.nested1
     ProjectType                   : PROJECT_TYPE_LIBRARY
     CompileTarget                 : android-36
     BuildFolder                   : <ROOT>/nested1/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : false
     GroupId                       : project
     Namespace                     : com.example.nested1
@@ -5572,7 +5572,7 @@ MODULE                        : project.nested1
             BaselineProfileDirectories    : <ROOT>/nested1/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -5593,7 +5593,7 @@ MODULE                        : project.nested1
                     BaselineProfileDirectories    : <ROOT>/nested1/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -5613,7 +5613,7 @@ MODULE                        : project.nested1
                     BaselineProfileDirectories    : <ROOT>/nested1/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -5641,7 +5641,7 @@ MODULE                        : project.nested1
             BaselineProfileDirectories    : <ROOT>/nested1/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -5662,7 +5662,7 @@ MODULE                        : project.nested1
                     BaselineProfileDirectories    : <ROOT>/nested1/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -5683,7 +5683,7 @@ MODULE                        : project.nested1
                     BaselineProfileDirectories    : <ROOT>/nested1/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -5710,7 +5710,7 @@ MODULE                        : project.nested1
             BaselineProfileDirectories    : <ROOT>/nested1/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -5934,7 +5934,7 @@ MODULE                        : project.nested1.deep
     ProjectType                   : PROJECT_TYPE_LIBRARY
     CompileTarget                 : android-36
     BuildFolder                   : <ROOT>/nested1/deep/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : false
     GroupId                       : project.nested1
     Namespace                     : com.example.nested1.deep
@@ -6004,7 +6004,7 @@ MODULE                        : project.nested1.deep
             BaselineProfileDirectories    : <ROOT>/nested1/deep/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -6025,7 +6025,7 @@ MODULE                        : project.nested1.deep
                     BaselineProfileDirectories    : <ROOT>/nested1/deep/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -6045,7 +6045,7 @@ MODULE                        : project.nested1.deep
                     BaselineProfileDirectories    : <ROOT>/nested1/deep/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -6073,7 +6073,7 @@ MODULE                        : project.nested1.deep
             BaselineProfileDirectories    : <ROOT>/nested1/deep/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -6094,7 +6094,7 @@ MODULE                        : project.nested1.deep
                     BaselineProfileDirectories    : <ROOT>/nested1/deep/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -6115,7 +6115,7 @@ MODULE                        : project.nested1.deep
                     BaselineProfileDirectories    : <ROOT>/nested1/deep/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -6142,7 +6142,7 @@ MODULE                        : project.nested1.deep
             BaselineProfileDirectories    : <ROOT>/nested1/deep/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -6375,7 +6375,7 @@ MODULE                        : project.nested2
     ProjectType                   : PROJECT_TYPE_LIBRARY
     CompileTarget                 : android-36
     BuildFolder                   : <ROOT>/nested2/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : false
     GroupId                       : project
     Namespace                     : com.example.nested2
@@ -6448,7 +6448,7 @@ MODULE                        : project.nested2
             BaselineProfileDirectories    : <ROOT>/nested2/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -6469,7 +6469,7 @@ MODULE                        : project.nested2
                     BaselineProfileDirectories    : <ROOT>/nested2/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -6489,7 +6489,7 @@ MODULE                        : project.nested2
                     BaselineProfileDirectories    : <ROOT>/nested2/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -6517,7 +6517,7 @@ MODULE                        : project.nested2
             BaselineProfileDirectories    : <ROOT>/nested2/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -6538,7 +6538,7 @@ MODULE                        : project.nested2
                     BaselineProfileDirectories    : <ROOT>/nested2/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -6559,7 +6559,7 @@ MODULE                        : project.nested2
                     BaselineProfileDirectories    : <ROOT>/nested2/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -6586,7 +6586,7 @@ MODULE                        : project.nested2
             BaselineProfileDirectories    : <ROOT>/nested2/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -6609,7 +6609,7 @@ MODULE                        : project.nested2
             BaselineProfileDirectories    : <ROOT>/nested2/src/basic/baselineProfiles [-]
             ApiConfigurationName          : basicApi
             CompileOnlyConfigurationName  : basicCompileOnly
-            CompileOnlyApiConfigurationName         : basicApi
+            CompileOnlyApiConfigurationName         : basicCompileOnlyApi
             ImplementationConfigurationName         : basicImplementation
             RuntimeOnlyConfigurationName  : basicRuntimeOnly
             AnnotationProcessorConfigurationName    : basicAnnotationProcessor
@@ -6630,7 +6630,7 @@ MODULE                        : project.nested2
                     BaselineProfileDirectories    : <ROOT>/nested2/src/androidTestBasic/baselineProfiles [-]
                     ApiConfigurationName          : androidTestBasicApi
                     CompileOnlyConfigurationName  : androidTestBasicCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestBasicApi
+                    CompileOnlyApiConfigurationName         : androidTestBasicCompileOnlyApi
                     ImplementationConfigurationName         : androidTestBasicImplementation
                     RuntimeOnlyConfigurationName  : androidTestBasicRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestBasicAnnotationProcessor
@@ -6650,7 +6650,7 @@ MODULE                        : project.nested2
                     BaselineProfileDirectories    : <ROOT>/nested2/src/testBasic/baselineProfiles [-]
                     ApiConfigurationName          : testBasicApi
                     CompileOnlyConfigurationName  : testBasicCompileOnly
-                    CompileOnlyApiConfigurationName         : testBasicApi
+                    CompileOnlyApiConfigurationName         : testBasicCompileOnlyApi
                     ImplementationConfigurationName         : testBasicImplementation
                     RuntimeOnlyConfigurationName  : testBasicRuntimeOnly
                     AnnotationProcessorConfigurationName    : testBasicAnnotationProcessor
@@ -6672,7 +6672,7 @@ MODULE                        : project.nested2
             BaselineProfileDirectories    : <ROOT>/nested2/src/paid/baselineProfiles [-]
             ApiConfigurationName          : paidApi
             CompileOnlyConfigurationName  : paidCompileOnly
-            CompileOnlyApiConfigurationName         : paidApi
+            CompileOnlyApiConfigurationName         : paidCompileOnlyApi
             ImplementationConfigurationName         : paidImplementation
             RuntimeOnlyConfigurationName  : paidRuntimeOnly
             AnnotationProcessorConfigurationName    : paidAnnotationProcessor
@@ -6693,7 +6693,7 @@ MODULE                        : project.nested2
                     BaselineProfileDirectories    : <ROOT>/nested2/src/androidTestPaid/baselineProfiles [-]
                     ApiConfigurationName          : androidTestPaidApi
                     CompileOnlyConfigurationName  : androidTestPaidCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestPaidApi
+                    CompileOnlyApiConfigurationName         : androidTestPaidCompileOnlyApi
                     ImplementationConfigurationName         : androidTestPaidImplementation
                     RuntimeOnlyConfigurationName  : androidTestPaidRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestPaidAnnotationProcessor
@@ -6713,7 +6713,7 @@ MODULE                        : project.nested2
                     BaselineProfileDirectories    : <ROOT>/nested2/src/testPaid/baselineProfiles [-]
                     ApiConfigurationName          : testPaidApi
                     CompileOnlyConfigurationName  : testPaidCompileOnly
-                    CompileOnlyApiConfigurationName         : testPaidApi
+                    CompileOnlyApiConfigurationName         : testPaidCompileOnlyApi
                     ImplementationConfigurationName         : testPaidImplementation
                     RuntimeOnlyConfigurationName  : testPaidRuntimeOnly
                     AnnotationProcessorConfigurationName    : testPaidAnnotationProcessor
@@ -6776,7 +6776,7 @@ MODULE                        : project.nested2
                     BaselineProfileDirectories    : <ROOT>/nested2/src/basicDebug/baselineProfiles [-]
                     ApiConfigurationName          : basicDebugApi
                     CompileOnlyConfigurationName  : basicDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : basicDebugApi
+                    CompileOnlyApiConfigurationName         : basicDebugCompileOnlyApi
                     ImplementationConfigurationName         : basicDebugImplementation
                     RuntimeOnlyConfigurationName  : basicDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : basicDebugAnnotationProcessor
@@ -6822,7 +6822,7 @@ MODULE                        : project.nested2
                     BaselineProfileDirectories    : <ROOT>/nested2/src/androidTestBasicDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestBasicDebugApi
                     CompileOnlyConfigurationName  : androidTestBasicDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestBasicDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestBasicDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestBasicDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestBasicDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestBasicDebugAnnotationProcessor
@@ -6878,7 +6878,7 @@ MODULE                        : project.nested2
                     BaselineProfileDirectories    : <ROOT>/nested2/src/testBasicDebug/baselineProfiles [-]
                     ApiConfigurationName          : testBasicDebugApi
                     CompileOnlyConfigurationName  : testBasicDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testBasicDebugApi
+                    CompileOnlyApiConfigurationName         : testBasicDebugCompileOnlyApi
                     ImplementationConfigurationName         : testBasicDebugImplementation
                     RuntimeOnlyConfigurationName  : testBasicDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testBasicDebugAnnotationProcessor
@@ -7000,7 +7000,7 @@ MODULE                        : project.nested2.deep
     ProjectType                   : PROJECT_TYPE_LIBRARY
     CompileTarget                 : android-36
     BuildFolder                   : <ROOT>/nested2/deep/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : false
     GroupId                       : project.nested2
     Namespace                     : com.example.nested2.deep
@@ -7067,7 +7067,7 @@ MODULE                        : project.nested2.deep
             BaselineProfileDirectories    : <ROOT>/nested2/deep/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -7088,7 +7088,7 @@ MODULE                        : project.nested2.deep
                     BaselineProfileDirectories    : <ROOT>/nested2/deep/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -7108,7 +7108,7 @@ MODULE                        : project.nested2.deep
                     BaselineProfileDirectories    : <ROOT>/nested2/deep/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -7136,7 +7136,7 @@ MODULE                        : project.nested2.deep
             BaselineProfileDirectories    : <ROOT>/nested2/deep/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -7157,7 +7157,7 @@ MODULE                        : project.nested2.deep
                     BaselineProfileDirectories    : <ROOT>/nested2/deep/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -7178,7 +7178,7 @@ MODULE                        : project.nested2.deep
                     BaselineProfileDirectories    : <ROOT>/nested2/deep/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -7205,7 +7205,7 @@ MODULE                        : project.nested2.deep
             BaselineProfileDirectories    : <ROOT>/nested2/deep/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -7442,7 +7442,7 @@ MODULE                        : project.nested2.trans.deep2
     ProjectType                   : PROJECT_TYPE_LIBRARY
     CompileTarget                 : android-36
     BuildFolder                   : <ROOT>/nested2/trans/deep2/build
-    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    buildToolsVersion             : 36.0.0
     IsBaseSplit                   : false
     GroupId                       : project.nested2.trans
     Namespace                     : com.example.nested2.trans.deep2
@@ -7509,7 +7509,7 @@ MODULE                        : project.nested2.trans.deep2
             BaselineProfileDirectories    : <ROOT>/nested2/trans/deep2/src/main/baselineProfiles [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
+            CompileOnlyApiConfigurationName         : compileOnlyApi
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -7530,7 +7530,7 @@ MODULE                        : project.nested2.trans.deep2
                     BaselineProfileDirectories    : <ROOT>/nested2/trans/deep2/src/androidTest/baselineProfiles [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
+                    CompileOnlyApiConfigurationName         : androidTestCompileOnlyApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -7550,7 +7550,7 @@ MODULE                        : project.nested2.trans.deep2
                     BaselineProfileDirectories    : <ROOT>/nested2/trans/deep2/src/test/baselineProfiles [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
+                    CompileOnlyApiConfigurationName         : testCompileOnlyApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -7578,7 +7578,7 @@ MODULE                        : project.nested2.trans.deep2
             BaselineProfileDirectories    : <ROOT>/nested2/trans/deep2/src/debug/baselineProfiles [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
+            CompileOnlyApiConfigurationName         : debugCompileOnlyApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -7599,7 +7599,7 @@ MODULE                        : project.nested2.trans.deep2
                     BaselineProfileDirectories    : <ROOT>/nested2/trans/deep2/src/androidTestDebug/baselineProfiles [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
+                    CompileOnlyApiConfigurationName         : androidTestDebugCompileOnlyApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -7620,7 +7620,7 @@ MODULE                        : project.nested2.trans.deep2
                     BaselineProfileDirectories    : <ROOT>/nested2/trans/deep2/src/testDebug/baselineProfiles [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
+                    CompileOnlyApiConfigurationName         : testDebugCompileOnlyApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -7647,7 +7647,7 @@ MODULE                        : project.nested2.trans.deep2
             BaselineProfileDirectories    : <ROOT>/nested2/trans/deep2/src/release/baselineProfiles [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
+            CompileOnlyApiConfigurationName         : releaseCompileOnlyApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor

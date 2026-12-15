@@ -1,0 +1,52 @@
+plugins {
+  id 'com.android.application'
+}
+
+android {
+  compileSdk = 34
+  defaultConfig {
+    minSdk = 24
+    renderscriptTargetApi 21
+    renderscriptSupportModeEnabled true
+    renderscriptSupportModeBlasEnabled false
+    renderscriptNdkModeEnabled false
+  }
+  flavorDimensions = ['tier']
+  productFlavors {
+    demo {
+      dimension = 'tier'
+      renderscriptTargetApi = 21
+      renderscriptSupportModeEnabled = false
+      renderscriptSupportModeBlasEnabled = false
+      renderscriptNdkModeEnabled = true
+    }
+    full {
+      renderscriptTargetApi 24
+    }
+  }
+  buildTypes {
+    debug {
+      renderscriptDebuggable true
+      renderscriptOptimLevel 1
+    }
+    release {
+      minifyEnabled = true
+      renderscriptDebuggable = false
+      renderscriptOptimLevel = 3
+    }
+    staging {
+      renderscriptOptimLevel 2
+    }
+  }
+  buildFeatures {
+    renderScript false
+  }
+  sourceSets {
+    main {
+      renderscript {
+        srcDir 'src/main/rs'
+      }
+    }
+  }
+  sourceSets.debug.renderscript.srcDirs = ['src/debug/rs']
+}

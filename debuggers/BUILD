@@ -83,6 +83,8 @@ iml_module(
         "//tools/base/flags:studio.android.sdktools.flags.tests",
         "//tools/base/repository:studio.android.sdktools.repository.tests",
         "@intellij//:intellij.platform.debugger",
+        "@intellij//:intellij.kotlin.jvm.debugger.core",
+        "//tools/base/kexter:studio.android.sdktools.kexter",
     ],
     test_friends = ["//tools/adt/idea/debuggers:intellij.android.debuggers"],
     test_srcs = ["testSrc"],

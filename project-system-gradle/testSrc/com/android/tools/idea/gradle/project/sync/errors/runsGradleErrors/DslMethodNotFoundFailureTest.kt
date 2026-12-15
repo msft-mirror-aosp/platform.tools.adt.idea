@@ -54,7 +54,10 @@ class DslMethodNotFoundFailureTest : AbstractSyncFailureIntegrationTest() {
           .that(it.buildOutputWindowStats.buildErrorMessagesList.map { it.errorShownType })
           .containsExactly(BuildErrorMessage.ErrorType.UNKNOWN_ERROR_TYPE)
         expect.that(it.gradleSyncStats.printPhases()).isEqualTo(expectedPhases)
-        Truth.assertThat(it.gradleFailureDetails.toTestString()).isEqualTo(expectedFailureDetailsString)
+        // Resilient sync streams Gradle script failures and ends with ExternalSystemPartialResolutionException
+        // instead of throwing the raw BuildActionFailureException chain.
+        val expectedDetails = if (isResilientSyncEnabled) RESILIENT_SYNC_FAILURE_DETAILS else expectedFailureDetailsString
+        Truth.assertThat(it.gradleFailureDetails.toTestString()).isEqualTo(expectedDetails)
       },
     )
 

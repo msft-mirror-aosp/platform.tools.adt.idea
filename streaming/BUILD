@@ -1,4 +1,4 @@
-load("//tools/adt/idea/emulator-snapshots:emulator_test_env.bzl", "emulator_snapshot_data", "emulator_snapshot_jvm_flags")
+load("//tools/adt/idea/emulator-snapshots:emulator_test_env.bzl", "emulator_snapshot_data", "emulator_snapshot_jvm_flags", "emulator_test_jvm_flags")
 load("//tools/base/bazel:bazel.bzl", "iml_module", "iml_test")
 load("//tools/base/bazel:proto.bzl", "android_java_proto_library")
 
@@ -166,22 +166,24 @@ iml_test(
     name = "ScreenSharingAgentTest",
     size = "large",  # Involves starting an emulator, and running multiple tests on that emulator
     data = [
-        "//prebuilts/studio/sdk:emulator",
+        "//prebuilts/studio/sdk:emulator_next",
         "//prebuilts/studio/sdk:platform-tools",
-        "//prebuilts/studio/sdk:system_image_android-30_default",
+        "//prebuilts/studio/sdk:system_image_android-37_default",
         "//tools/adt/idea/streaming/integration/event-logger",
         "//tools/adt/idea/streaming/screen-sharing-agent",
         "//tools/adt/idea/streaming/screen-sharing-agent:native/x86_64/libscreen-sharing-agent.so",
-    ] + emulator_snapshot_data("//prebuilts/studio/sdk:system_image_android-30_default"),
-    jvm_flags = emulator_snapshot_jvm_flags("//prebuilts/studio/sdk:system_image_android-30_default"),
+    ],
+    jvm_flags = emulator_test_jvm_flags(
+        "//prebuilts/studio/sdk:system_image_android-37_default",
+        is_emu_next = True,
+    ),
     module = ":intellij.android.streaming.integration",
     tags = [
-        "ci:studio-linux_very_flaky",  # b/303195243
-        "noci:studio-linux",
         "noci:studio-win",
     ],
     tags_linux = ["block-network"],
-    tags_windows = ["block-network"],
+    tags_mac = ["manual"],
+    tags_windows = ["manual"],
     test_class = "com.android.tools.idea.streaming.device.ScreenSharingAgentTestSuite",
 )
 
@@ -281,10 +283,10 @@ iml_module(
 android_java_proto_library(
     name = "emulator_java_proto",
     srcs = [
-        "proto/VehicleHalProto.proto",
-        "proto/sensor_session.proto",
         "@aemu//protos/services/emulator-controller:emulator_controller.proto",
+        "@aemu//protos/services/incubating/car:VehicleHalProto.proto",
         "@aemu//protos/services/incubating/car:car_service.proto",
+        "@aemu//protos/services/incubating/car:sensor_session.proto",
         "@aemu//protos/services/incubating/modem:modem_service.proto",
         "@aemu//protos/services/incubating/virtualscene:virtual_scene_service.proto",
         "@aemu//protos/services/snapshot:snapshot.proto",

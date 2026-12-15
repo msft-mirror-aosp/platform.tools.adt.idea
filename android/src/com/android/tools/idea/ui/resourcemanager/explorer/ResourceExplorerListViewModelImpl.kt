@@ -46,10 +46,13 @@ import com.android.utils.usLocaleCapitalize
 import com.intellij.codeInsight.navigation.openFileWithPsiElement
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataSink
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiBinaryFile
 import com.intellij.psi.PsiElement
@@ -131,6 +134,19 @@ class ResourceExplorerListViewModelImpl(
                   override fun update(e: AnActionEvent) {
                     super.update(e)
                     e.presentation.putClientProperty(ActionUtil.SHOW_TEXT_IN_TOOLBAR, true)
+                  }
+
+                  override fun actionPerformed(e: AnActionEvent) {
+                    val project = e.project
+                    val file = e.getData(CommonDataKeys.VIRTUAL_FILE)
+                    if (project == null || file == null) {
+                      return
+                    }
+                    val dialog = DialogWrapper.findInstance(e.getData(PlatformCoreDataKeys.CONTEXT_COMPONENT) ?: e.inputEvent?.component)
+                    super.actionPerformed(e)
+                    if (dialog?.isModal == true) {
+                      dialog.close(DialogWrapper.CANCEL_EXIT_CODE)
+                    }
                   }
                 }
               )

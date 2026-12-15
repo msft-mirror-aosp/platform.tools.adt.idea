@@ -68,9 +68,13 @@ interface IdeProfilerServices {
   /**
    * Saves a file to the file system and have IDE internal state reflect this file addition.
    *
+   * The IDE writes the file in the background, so this can return before the file is written. [fileOutputStreamConsumer] may run on a
+   * background thread, so it must not read UI state.
+   *
    * @param file File to save to.
    * @param fileOutputStreamConsumer [Consumer] to write the file contents into the supplied [FileOutputStream].
-   * @param postRunnable A callback for when the system finally finishes writing to and synchronizing the file.
+   * @param postRunnable A callback for when the system finally finishes writing to and synchronizing the file. It runs on the UI thread,
+   *   and only if the file was written. It does not run if the write fails or is cancelled.
    */
   fun saveFile(file: File, fileOutputStreamConsumer: Consumer<FileOutputStream>, postRunnable: Runnable?)
 
@@ -102,17 +106,6 @@ interface IdeProfilerServices {
    * Implementors of this method should be sure to return the same instance each time, not a new instance per call.
    */
   val featureTracker: FeatureTracker
-
-  /**
-   * Either enable advanced profiling or present the user with UI to make enabling it easy.
-   *
-   * By default, advanced profiling features are not turned on, as they require instrumenting the user's code, which at the very least
-   * requires a rebuild. Moreover, this may even potentially interfere with the user's app logic or slow it down.
-   *
-   * If this method is called, it means the user has expressed an intention to enable advanced profiling. It is up to the implementor of
-   * this method to help the user accomplish this request.
-   */
-  fun enableAdvancedProfiling()
 
   val featureConfig: FeatureConfig
 
@@ -162,23 +155,11 @@ interface IdeProfilerServices {
   ): T?
 
   /**
-   * Returns the profiling configurations saved by the user for a project. apiLevel is the Android API level for the selected device, so
-   * that it return only the appropriate configurations that are available to run on a particular device.
-   */
-  fun getUserCpuProfilerConfigs(apiLevel: Int): List<ProfilingConfiguration>
-
-  /**
    * Returns the profiling configurations saved by the user for a project in task-based UX. apiLevel is the Android API level for the
    * selected device, and the apiLevel is used to return only the appropriate configurations that are available to run on a particular
    * device.
    */
   fun getTaskCpuProfilerConfigs(apiLevel: Int): List<ProfilingConfiguration>
-
-  /**
-   * Returns the default profiling configurations. apiLevel is the Android API level for the selected device, so that it return only the
-   * appropriate configurations that are available to run on a particular device.
-   */
-  fun getDefaultCpuProfilerConfigs(apiLevel: Int): List<ProfilingConfiguration>
 
   /** Returns whether the provided task type can be performed on startup. */
   fun isTaskSupportedOnStartup(taskType: ProfilerTaskType): Boolean
@@ -194,12 +175,6 @@ interface IdeProfilerServices {
 
   /** Closes the task tab associated with the given [ProfilerTaskType]. */
   fun closeTaskTab(taskType: ProfilerTaskType)
-
-  /**
-   * Whether a native CPU profiling configuration is preferred over a Java one. Native configurations can be preferred for native projects,
-   * for instance.
-   */
-  val isNativeProfilingConfigurationPreferred: Boolean
 
   /** Get the native allocations memory sampling rate. */
   val nativeAllocationsMemorySamplingRate: Int
@@ -231,6 +206,17 @@ interface IdeProfilerServices {
    */
   fun addDependency(artifact: GoogleMavenArtifactId, dependencyType: DependencyType): CompletableFuture<Boolean> =
     CompletableFuture.completedFuture(false)
+
+  /**
+   * Returns true if the app module of the selected run configuration has a Gradle build file. Reads files, so call it off the main thread.
+   */
+  fun hasStudioLeakCanaryBuildFile(): Boolean = false
+
+  /**
+   * Opens the file where studio-leakcanary is declared, with the cursor on that line. Looks in the app module's build file, then in the
+   * project's version catalog. If neither has it, opens the app module's build file at the top.
+   */
+  fun openStudioLeakCanaryDeclaration() {}
 
   fun isDebuggerAttached(deviceId: String, pid: Int): Boolean
 

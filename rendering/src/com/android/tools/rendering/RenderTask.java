@@ -50,6 +50,7 @@ import com.android.sdklib.IAndroidTarget;
 import com.android.sdklib.devices.Device;
 import com.android.tools.analytics.crash.CrashReporter;
 import com.android.tools.configurations.Configuration;
+import com.android.tools.configurations.Wallpaper;
 import com.android.tools.dom.ActivityAttributesSnapshot;
 import com.android.tools.idea.layoutlib.LayoutLibrary;
 import com.android.tools.idea.layoutlib.LayoutLibraryLoader;
@@ -139,7 +140,7 @@ public class RenderTask {
    * Limit each render image size (width x height) to 2^23 pixels, i.e. 32 MB (4 bytes per pixel
    * due to using type = TYPE_INT_ARGB_PRE in SIMPLE_IMAGE_FACTORY)
    */
-  private static final Long MAX_IMAGE_SIZE = 8L * 1024 * 1024;
+  public static final long MAX_IMAGE_SIZE = 8L * 1024 * 1024;
 
   /**
    * Maximum amount of native memory linked through JNI by layoutlib before triggering a garbage collection.
@@ -492,7 +493,6 @@ public class RenderTask {
     });
   }
 
-  @TestOnly
   @Nullable
   public ClassLoader getClassLoader() {
     return myModuleClassLoaderReference.getClassLoader();
@@ -729,7 +729,7 @@ public class RenderTask {
     params.setFlag(RenderParamsFlags.FLAG_KEY_ADAPTIVE_ICON_MASK_PATH, configuration.getAdaptiveShape().getPathDescription());
     params.setFlag(RenderParamsFlags.FLAG_KEY_USE_THEMED_ICON, configuration.getUseThemedIcon());
     params.setFlag(RenderParamsFlags.FLAG_KEY_FORCE_MONOCHROME_ICON, myForceMonochromeIcon);
-    params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, configuration.getWallpaperPath());
+    params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, getWallpaperColorName(configuration));
     params.setFlag(RenderParamsFlags.FLAG_KEY_USE_GESTURE_NAV, configuration.isGestureNav());
     params.setFlag(RenderParamsFlags.FLAG_KEY_EDGE_TO_EDGE, configuration.isEdgeToEdge());
     params.setFlag(RenderParamsFlags.FLAG_KEY_SHOW_CUTOUT, true);
@@ -839,7 +839,7 @@ public class RenderTask {
       if (oldRenderSession != null) {
         disposeRenderSession(oldRenderSession);
       }
-      RenderResult result = RenderResult.create(context, session, xmlFile, myLogger, toRecyclableImage(session), myLayoutlibCallback.isUsed(), myShowDecorations);
+      RenderResult result = RenderResult.create(context, session, xmlFile, myLogger, toRecyclableImage(session), myLayoutlibCallback.isUsed(), myShowDecorations, myRenderingMode);
       addDiagnostics(result.getRenderResult());
       return result;
     }
@@ -1063,7 +1063,7 @@ public class RenderTask {
       RenderXmlFile xmlFile = getXmlFile();
       return runAsyncRenderAction(() -> {
         myRenderSession.measure();
-        return RenderResult.create(myContext, renderSession, xmlFile, myLogger, RecyclableImage.NULL, myLayoutlibCallback.isUsed(), myShowDecorations);
+        return RenderResult.create(myContext, renderSession, xmlFile, myLogger, RecyclableImage.NULL, myLayoutlibCallback.isUsed(), myShowDecorations, myRenderingMode);
       });
     }
     catch (Exception e) {
@@ -1201,7 +1201,7 @@ public class RenderTask {
           myTestEventListener.onBeforeRender();
           myRenderSession.render(forceMeasure);
           RenderResult result =
-            RenderResult.create(myContext, myRenderSession, xmlFile, myLogger, toRecyclableImage(myRenderSession), myLayoutlibCallback.isUsed(), myShowDecorations);
+            RenderResult.create(myContext, myRenderSession, xmlFile, myLogger, toRecyclableImage(myRenderSession), myLayoutlibCallback.isUsed(), myShowDecorations, myRenderingMode);
           Result renderResult = result.getRenderResult();
           if (renderResult.getException() != null) {
             reportException(renderResult.getException());
@@ -1314,22 +1314,33 @@ public class RenderTask {
    */
   @NotNull
   public CompletableFuture<BufferedImage> renderDrawable(@NotNull ResourceValue drawableResourceValue) {
-    HardwareConfig hardwareConfig = myHardwareConfigHelper.getConfig();
-
     RenderContext context = getContext();
-    Configuration configuration = context.getConfiguration();
-    DrawableParams params =
-      new DrawableParams(drawableResourceValue, context.getModule().getModuleKey(), hardwareConfig, configuration.getResourceResolver(),
-                         myLayoutlibCallback, context.getMinSdkVersion().getApiLevel(), context.getTargetSdkVersion().getApiLevel(),
-                         myLogger);
-    params.setForceNoDecor();
-    params.setAssetRepository(context.getModule().getAssetRepository());
-    params.setFlag(RenderParamsFlags.FLAG_KEY_ADAPTIVE_ICON_MASK_PATH, configuration.getAdaptiveShape().getPathDescription());
-    params.setFlag(RenderParamsFlags.FLAG_KEY_USE_THEMED_ICON, configuration.getUseThemedIcon());
-    params.setFlag(RenderParamsFlags.FLAG_KEY_FORCE_MONOCHROME_ICON, myForceMonochromeIcon);
-    params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, configuration.getWallpaperPath());
+    if (isDisposed.get() || context.getModule().isDisposed()) {
+      return immediateFailedFuture(new IllegalStateException("RenderTask was already disposed"));
+    }
+    HardwareConfig hardwareConfig = myHardwareConfigHelper.getConfig();
+    boolean forceMonochromeIcon = myForceMonochromeIcon;
 
-    return runAsyncRenderAction(() -> myLayoutLib.renderDrawable(params))
+    Configuration configuration = context.getConfiguration();
+
+    return runAsyncRenderAction(() -> {
+      if (isDisposed.get() || context.getModule().isDisposed()) {
+        throw new IllegalStateException("RenderTask was already disposed");
+      }
+      ResourceResolver resourceResolver = configuration.getResourceResolver();
+      DrawableParams params =
+        new DrawableParams(drawableResourceValue, context.getModule().getModuleKey(), hardwareConfig, resourceResolver,
+                           myLayoutlibCallback, context.getMinSdkVersion().getApiLevel(), context.getTargetSdkVersion().getApiLevel(),
+                           myLogger);
+      params.setForceNoDecor();
+      params.setAssetRepository(context.getModule().getAssetRepository());
+      params.setFlag(RenderParamsFlags.FLAG_KEY_ADAPTIVE_ICON_MASK_PATH, configuration.getAdaptiveShape().getPathDescription());
+      params.setFlag(RenderParamsFlags.FLAG_KEY_USE_THEMED_ICON, configuration.getUseThemedIcon());
+      params.setFlag(RenderParamsFlags.FLAG_KEY_FORCE_MONOCHROME_ICON, forceMonochromeIcon);
+      params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, getWallpaperColorName(configuration));
+
+      return myLayoutLib.renderDrawable(params);
+    })
       .thenCompose(result -> {
         if (result != null && result.isSuccess()) {
           Object data = result.getData();
@@ -1339,6 +1350,9 @@ public class RenderTask {
           return CompletableFuture.completedFuture((BufferedImage)data);
         }
         else {
+          if (isDisposed.get() || context.getModule().isDisposed()) {
+            return immediateFailedFuture(new IllegalStateException("RenderTask was already disposed"));
+          }
           if (result != null && result.getStatus() == Result.Status.ERROR_NOT_A_DRAWABLE) {
             LOG.debug("renderDrawable called with a non-drawable resource" + drawableResourceValue);
             return CompletableFuture.completedFuture(null);
@@ -1456,6 +1470,9 @@ public class RenderTask {
   @Nullable
   private RenderSession measure(ILayoutPullParser parser) {
     RenderContext context = getContext();
+    if (isDisposed.get() || context.getModule().isDisposed()) {
+      return null;
+    }
     Configuration configuration = context.getConfiguration();
     ResourceResolver resolver = configuration.getResourceResolver();
 
@@ -1477,7 +1494,7 @@ public class RenderTask {
     params.setAssetRepository(context.getModule().getAssetRepository());
     params.setFlag(RenderParamsFlags.FLAG_KEY_ADAPTIVE_ICON_MASK_PATH, configuration.getAdaptiveShape().getPathDescription());
     params.setFlag(RenderParamsFlags.FLAG_KEY_USE_THEMED_ICON, configuration.getUseThemedIcon());
-    params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, configuration.getWallpaperPath());
+    params.setFlag(RenderParamsFlags.FLAG_KEY_WALLPAPER_PATH, getWallpaperColorName(configuration));
     @Nullable RenderModelManifest manifestInfo = context.getModule().getManifest();
     params.setRtlSupport(manifestInfo != null && manifestInfo.isRtlSupported());
 
@@ -1583,6 +1600,12 @@ public class RenderTask {
     });
     cleanupFuture.whenComplete((result, ex) -> disposeFuture.cancel(false));
     return cleanupFuture;
+  }
+
+  @Nullable
+  private static String getWallpaperColorName(@NotNull Configuration configuration) {
+    Wallpaper wallpaper = configuration.getWallpaper();
+    return wallpaper != null ? wallpaper.name() : null;
   }
 
   @TestOnly

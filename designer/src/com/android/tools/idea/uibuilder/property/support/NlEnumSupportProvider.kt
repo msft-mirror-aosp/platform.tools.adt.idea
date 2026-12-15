@@ -159,8 +159,7 @@ class NlEnumSupportProvider(model: NlPropertiesModel) : EnumSupportProvider<NlPr
   private fun getFontEnumSupport(property: NlPropertyItem): EnumSupport {
     val nlModel = findNlModel(property.components)
     val facet = nlModel.facet
-    val resolver = nlModel.configuration.resourceResolver
-    return FontEnumSupport(facet, resolver)
+    return FontEnumSupport(facet) { nlModel.configuration.resourceResolver }
   }
 
   private fun provideEnumSupportFromAttributeDefinition(definition: AttributeDefinition): EnumSupport? {

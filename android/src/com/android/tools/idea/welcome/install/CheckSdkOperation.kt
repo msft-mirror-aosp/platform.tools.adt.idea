@@ -15,15 +15,17 @@
  */
 package com.android.tools.idea.welcome.install
 
-import com.android.SdkConstants.FD_EMULATOR
+import com.android.SdkConstants
 import com.android.annotations.concurrency.Slow
+import com.android.sdklib.internal.avd.getEmulatorPackage
+import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.tools.idea.avdmanager.HardwareAccelerationCheck
+import com.android.tools.idea.progress.StudioLoggerProgressIndicator
 import com.google.common.base.Joiner
 import com.intellij.execution.ExecutionException
 import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.execution.process.CapturingAnsiEscapesAwareProcessHandler
 import com.intellij.openapi.application.invokeAndWaitIfNeeded
-import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.util.system.CpuArch
@@ -32,19 +34,23 @@ import java.io.File
 /**
  * Checks SDK install to ensure install may proceed.
  *
- * This is done by trying to run the mksdcard executable from the SDK emulator directory (falling back to the older tools directory). This
- * ensures that the tools are installed and that necessary shared libraries are present.
+ * This is done by trying to run the mksdcard executable from the SDK emulator package. This ensures that the tools are installed and that
+ * necessary shared libraries are present.
  */
-class CheckSdkOperation(context: InstallContext) : InstallOperation<File, File>(context, 0.0) {
-  @Throws(WizardException::class, InstallationCancelledException::class)
-  override fun perform(indicator: ProgressIndicator, file: File): File {
+object CheckSdk {
+  @Slow
+  @Throws(WizardException::class)
+  fun check(sdkHandler: AndroidSdkHandler) {
     if (HardwareAccelerationCheck.isChromeOSAndIsNotHWAccelerated()) {
-      return file
+      return
     }
 
-    val tool = File(file, FD_EMULATOR + File.separator + TOOL_NAME)
-    if (!tool.isFile) {
-      throw WizardException(ERROR_NO_EMULATOR_DIR)
+    val emulatorPackage =
+      sdkHandler.getEmulatorPackage(StudioLoggerProgressIndicator(javaClass), useLatestEmulator = true)
+        ?: throw WizardException(ERROR_NO_EMULATOR_DIR)
+    val tool = emulatorPackage.mkSdCardBinary?.toFile()
+    if (tool == null || !tool.isFile) {
+      throw WizardException("Unable to find $TOOL_NAME in ${emulatorPackage.location}")
     }
     if (!checkExecutePermission(tool)) {
       throw WizardException("${tool.absolutePath} file is not a valid executable")
@@ -52,14 +58,11 @@ class CheckSdkOperation(context: InstallContext) : InstallOperation<File, File>(
     if (!checkRuns(tool)) {
       throw WizardException(ERROR_CANT_RUN_TOOL)
     }
-    return file
   }
-
-  override fun cleanup(result: File) {}
 }
 
+private val TOOL_NAME = SdkConstants.mkSdCardCmdName()
 private val MESSAGE_CANT_RUN_TOOL = "<html><p>" + Joiner.on("</p><p>").join(unableToRunMessage) + "</p></html>"
-private val TOOL_NAME = "mksdcard" + (".exe".takeIf { SystemInfo.isWindows } ?: "")
 private val ERROR_CANT_RUN_TOOL =
   "Unable to run $TOOL_NAME SDK tool." +
     ("\nTry installing the latest Visual C++ Runtime from Microsoft.".takeIf { SystemInfo.isWindows } ?: "")

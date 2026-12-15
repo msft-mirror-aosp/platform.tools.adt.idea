@@ -111,6 +111,12 @@ abstract class SyncedProjectTest(selfTest: Boolean = false, agpVersion: AgpVersi
 
   @Test fun testBasicCmakeApp() = testProject(TestProject.BASIC_CMAKE_APP)
 
+  @Test fun testDependentNativeModules() = testProject(TestProject.DEPENDENT_NATIVE_MODULES)
+
+  @Test fun testHelloJni() = testProject(TestProject.HELLO_JNI)
+
+  @Test fun testHelloJni_switchVariant() = testProject(TestProject.HELLO_JNI_SWITCH_VARIANT)
+
   @Test
   fun testPsdSampleGroovy() {
     testProject(TestProject.PSD_SAMPLE_GROOVY)

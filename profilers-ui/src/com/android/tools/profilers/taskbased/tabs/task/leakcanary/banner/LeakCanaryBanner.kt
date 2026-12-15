@@ -16,7 +16,10 @@
 package com.android.tools.profilers.taskbased.tabs.task.leakcanary.banner
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,13 +36,13 @@ import com.android.tools.profilers.taskbased.common.constants.dimensions.TaskBas
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.DONT_SHOW_AGAIN_TITLE
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_BANNER_MESSAGE
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_EDIT_CONFIGURATION
-import com.android.tools.profilers.taskbased.common.text.EllipsisText
 import icons.StudioIconsCompose
 import org.jetbrains.jewel.ui.Orientation
 import org.jetbrains.jewel.ui.component.Divider
 import org.jetbrains.jewel.ui.component.Icon
 import org.jetbrains.jewel.ui.component.IconButton
 import org.jetbrains.jewel.ui.component.Link
+import org.jetbrains.jewel.ui.component.Text
 
 @Composable
 fun LeakCanaryBanner(onBannerClose: () -> Unit, onBannerDoNotAskAgainClick: () -> Unit, onEditConfigurationClick: () -> Unit) {
@@ -51,11 +54,25 @@ fun LeakCanaryBanner(onBannerClose: () -> Unit, onBannerDoNotAskAgainClick: () -
     ) {
       Icon(key = StudioIconsCompose.Common.Info, contentDescription = "Info")
       Spacer(modifier = Modifier.width(8.dp))
-      EllipsisText(text = LEAKCANARY_BANNER_MESSAGE)
-      Spacer(modifier = Modifier.weight(1f))
-      Link(LEAKCANARY_EDIT_CONFIGURATION, onClick = { onEditConfigurationClick() }, overflow = TextOverflow.Ellipsis)
-      Spacer(modifier = Modifier.width(16.dp))
-      Link(DONT_SHOW_AGAIN_TITLE, onClick = { onBannerDoNotAskAgainClick() }, overflow = TextOverflow.Ellipsis)
+      // When the row is too narrow, the text wraps and the links move to the next line, instead of being cut off.
+      FlowRow(
+        modifier = Modifier.weight(1f),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(LEAKCANARY_BANNER_MESSAGE)
+        // Takes the rest of the line, so the links stay on the right. If both links don't fit next to the text, they move below. If they
+        // still don't fit, they wrap. A link is cut off with "..." only if it doesn't fit even on its own line.
+        FlowRow(
+          modifier = Modifier.weight(1f).width(IntrinsicSize.Max),
+          horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Link(LEAKCANARY_EDIT_CONFIGURATION, onClick = { onEditConfigurationClick() }, overflow = TextOverflow.Ellipsis)
+          Link(DONT_SHOW_AGAIN_TITLE, onClick = { onBannerDoNotAskAgainClick() }, overflow = TextOverflow.Ellipsis)
+        }
+      }
       Spacer(modifier = Modifier.width(8.dp))
       IconButton(onClick = { onBannerClose() }) { Icon(key = StudioIconsCompose.Common.Close, contentDescription = "Close") }
     }

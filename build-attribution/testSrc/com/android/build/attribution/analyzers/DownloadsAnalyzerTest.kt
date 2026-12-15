@@ -163,9 +163,9 @@ class DownloadsAnalyzerTest {
         Server2: GET on /example/C/1.0/C-1.0.jar - OK
         Server2: GET on /example/D/1.0/D-1.0.pom - OK
         Server2: GET on /example/D/1.0/D-1.0.jar - OK
-        Server2: HEAD on /example/C/1.0/C-1.0-sources.jar - return error 404
-        Server2: HEAD on /example/C/1.0/C-1.0-javadoc.jar - return error 404
-        Server2: HEAD on /example/D/1.0/D-1.0-sources.jar - return error 404
+        Server2: GET on /example/C/1.0/C-1.0-sources.jar - return error 404
+        Server2: GET on /example/C/1.0/C-1.0-javadoc.jar - return error 404
+        Server2: GET on /example/D/1.0/D-1.0-sources.jar - return error 404
         Server2: HEAD on /example/D/1.0/D-1.0-sources.jar - return error 404
         """
           .trimIndent()
@@ -187,7 +187,7 @@ class DownloadsAnalyzerTest {
     Truth.assertThat(
         syncSetupStartedEvent.downloadsData.repositoriesList.filter {
           // Looking for content expected for Server2
-          it.successRequestsCount == 4 && it.missedRequestsCount == 3 && it.failedRequestsCount == 0
+          it.successRequestsCount == 4 && it.missedRequestsCount == 6 && it.failedRequestsCount == 0
         }
       )
       .hasSize(1)
@@ -221,6 +221,9 @@ class DownloadsAnalyzerTest {
         ${server2.url}/example/C/1.0/C-1.0.jar - OK
         ${server2.url}/example/D/1.0/D-1.0.pom - OK
         ${server2.url}/example/D/1.0/D-1.0.jar - OK
+        ${server2.url}/example/C/1.0/C-1.0-sources.jar - Failed
+        ${server2.url}/example/C/1.0/C-1.0-javadoc.jar - Failed
+        ${server2.url}/example/D/1.0/D-1.0-sources.jar - Failed
       """
           .trimIndent()
           .split("\n")

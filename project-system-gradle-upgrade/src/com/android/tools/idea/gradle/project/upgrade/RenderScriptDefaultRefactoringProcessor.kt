@@ -19,7 +19,6 @@ import com.android.ide.common.repository.AgpVersion
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.BOOLEAN_TYPE
 import com.android.tools.idea.gradle.dsl.model.android.android
-import com.android.tools.idea.projectsystem.SourceProviderManager
 import com.android.tools.idea.projectsystem.gradle.isMainModule
 import com.android.tools.idea.util.androidFacet
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo
@@ -39,6 +38,7 @@ class RenderScriptDefaultRefactoringProcessor : AgpUpgradeComponentRefactoringPr
   override val necessityInfo = PointNecessity(DEFAULT_CHANGED)
 
   override fun findComponentUsages(): Array<out UsageInfo> {
+    if (new >= RemoveRenderScriptDslRefactoringProcessor.REMOVED_VERSION) return UsageInfo.EMPTY_ARRAY
     val usages = mutableListOf<UsageInfo>()
     val explicitProperty =
       projectBuildModel.projectBuildModel?.propertiesModel?.declaredProperties?.any {
@@ -48,11 +48,10 @@ class RenderScriptDefaultRefactoringProcessor : AgpUpgradeComponentRefactoringPr
     val modules = ModuleManager.getInstance(project).modules.filter { it.isMainModule() }
     modules.forEach module@{ module ->
       val facet = module.androidFacet ?: return@module
-      // Note: This only finds the renderScript directories for the main artifact.  This is probably OK.
-      val renderScriptDirectories = SourceProviderManager.getInstance(facet).sources.renderscriptDirectories
       // Note: This test is conservative in that any content (even e.g. empty subdirectories) under the renderscript
       // roots will cause this processor to be active.
-      val isRenderScriptUsed = renderScriptDirectories.any { it.exists() && it.children.isNotEmpty() }
+      val isRenderScriptUsed =
+        facet.mainAndAndroidTestSourceProviders().any { provider -> provider.renderscriptDirectoryUrls.any(::isNonEmptySourceDirectoryUrl) }
       if (!isRenderScriptUsed) return@module
       val buildModel = projectBuildModel.getModuleBuildModel(module) ?: return@module
       val renderScriptModel = buildModel.android().buildFeatures().renderScript()

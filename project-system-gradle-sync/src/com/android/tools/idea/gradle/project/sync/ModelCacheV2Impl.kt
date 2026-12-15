@@ -41,6 +41,8 @@ import com.android.builder.model.v2.ide.SourceProvider
 import com.android.builder.model.v2.ide.SourceSetContainer
 import com.android.builder.model.v2.ide.SyncIssue
 import com.android.builder.model.v2.ide.TestInfo
+import com.android.builder.model.v2.ide.TestSuiteDeviceArtifact
+import com.android.builder.model.v2.ide.TestSuiteHostArtifact
 import com.android.builder.model.v2.ide.TestedTargetVariant
 import com.android.builder.model.v2.ide.UnresolvedDependency
 import com.android.builder.model.v2.ide.Variant
@@ -115,20 +117,23 @@ import com.android.tools.idea.gradle.model.impl.IdeSigningConfigImpl
 import com.android.tools.idea.gradle.model.impl.IdeSourceProviderContainerImpl
 import com.android.tools.idea.gradle.model.impl.IdeSyncIssueImpl
 import com.android.tools.idea.gradle.model.impl.IdeTestOptionsImpl
+import com.android.tools.idea.gradle.model.impl.IdeTestSuiteComponentCoreImpl
+import com.android.tools.idea.gradle.model.impl.IdeTestSuiteDeviceArtifactCoreImpl
+import com.android.tools.idea.gradle.model.impl.IdeTestSuiteHostArtifactCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeTestSuiteImpl
 import com.android.tools.idea.gradle.model.impl.IdeTestSuiteSourceImpl
 import com.android.tools.idea.gradle.model.impl.IdeTestSuiteTargetImpl
-import com.android.tools.idea.gradle.model.impl.IdeTestSuiteVariantTargetImpl
 import com.android.tools.idea.gradle.model.impl.IdeTestedTargetVariantImpl
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedDependencyImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantBuildInformationImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeVectorDrawablesOptionsImpl
 import com.android.tools.idea.gradle.model.impl.IdeViewBindingOptionsImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeAbiImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeModuleImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeVariantImpl
 import com.android.tools.idea.gradle.model.impl.throwingIdeDependencies
+import com.android.tools.idea.gradle.model.impl.toImpl
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeAbi
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeVariant
 import com.android.utils.FileUtils
 import com.google.common.collect.Lists
 import com.intellij.util.containers.addIfNotNull
@@ -144,8 +149,10 @@ fun modelCacheV2Impl(
   modelVersions: ModelVersions,
   syncTestMode: SyncTestMode,
   lenientModuleResolution: Boolean = false,
+  isResilientSyncEnabled: Boolean = false,
 ): ModelCache.V2 {
-  val modelFactory = IdeModelFactoryV2(modelVersions)
+  val modelFactory = IdeModelFactoryV2(modelVersions, isResilientSyncEnabled)
+  val hasSourcesAndJavadoc = modelVersions[ModelFeature.HAS_SOURCES_LIST_AND_JAVADOC_IN_VARIANT_DEPENDENCIES]
   fun String.deduplicate() = internedModels.intern(this)
   fun List<String>.deduplicateStrings(): List<String> = this.map { it.deduplicate() }
   fun Map<String, String>.deduplicateStrings(): Map<String, String> = map { (k, v) -> k.deduplicate() to v.deduplicate() }.toMap()
@@ -236,28 +243,17 @@ fun modelCacheV2Impl(
   ): IdeSourceProvider = sourceProviderFrom(provider, assetContext.buildFolder, legacyAndroidGradlePluginProperties)
 
   fun sourceProviderFrom(source: HostJarTestSuiteSource): IdeSourceProvider {
-    val topLevel: File =
-      if (modelVersions[ModelFeature.HAS_TEST_SUITES_SOURCES]) {
-        source.defaultTopLevel
-      } else {
-        source.kotlin.first().parentFile
-      }
-
+    val topLevel: File = source.defaultTopLevel
     fun File.makeRelativeAndDeduplicate(): String = relativeToOrSelf(topLevel).path.deduplicate()
 
-    val manifestFile: File =
-      if (modelVersions[ModelFeature.HAS_TEST_SUITES_SOURCES]) {
-        source.manifestFile!!
-      } else {
-        File(topLevel, "AndroidManifest.xml")
-      }
+    val manifestFile = source.manifestFile ?: error("Manifest file is null for host jar test suite source '${source.name}'")
     return IdeSourceProvider(
       name = source.name.deduplicate(),
       folder = topLevel,
       manifestFile = manifestFile.makeRelativeAndDeduplicate(),
       javaDirectories = source.java.map { it.makeRelativeAndDeduplicate() },
       kotlinDirectories = source.kotlin.map { it.makeRelativeAndDeduplicate() },
-      resourcesDirectories = emptyList(),
+      resourcesDirectories = source.resources.map { it.makeRelativeAndDeduplicate() },
       aidlDirectories = emptyList(),
       renderscriptDirectories = emptyList(),
       resDirectories = emptyList(),
@@ -694,25 +690,27 @@ fun modelCacheV2Impl(
 
     // The key can be either a v2 library key or a file path in case the library comes from the boot classpath
     val keyToIdentityMap = mutableMapOf<String, LibraryIdentity>()
-    data class LibraryWithDependencies(val library: Library, val dependencies: List<String>)
+    data class LibraryWithDependencies(val library: CachedAgpModels.Library, val dependencies: List<String>)
 
     fun populateProjectDependencies(
       libraries: List<LibraryWithDependencies>,
       seenDependencies: MutableMap<LibraryIdentity, List<String>>,
     ) {
       libraries.forEach { (library, dependencies) ->
-        val ideModel = modelFactory.moduleLibraryFrom(library, androidProjectPathResolver, buildPathMap)
-        if (ideModel == null)
+        val identity =
+          internedModels.internModuleLibraryV2(library) {
+            modelFactory.moduleLibraryFrom(library, androidProjectPathResolver, buildPathMap)
+          }
+        if (identity == null) {
           if (lenientModuleResolution) {
             return@forEach
           } else {
             error("Cannot find project dependency: ${library.projectInfo?.displayName}")
           }
-        val identity = LibraryIdentity.fromIdeModel(ideModel)
+        }
         keyToIdentityMap[library.key] = identity
         if (!seenDependencies.contains(identity)) {
           seenDependencies[identity] = dependencies
-          internedModels.internModuleLibrary(identity) { ideModel }
         }
       }
     }
@@ -794,7 +792,12 @@ fun modelCacheV2Impl(
           queue.addAll(item.dependencies.asReversed().asSequence().filter { !seenGraphItemLibraryKeys.contains(it.key) })
           val library = libraries[item.key]
           if (library != null) {
-            result.add(LibraryWithDependencies(library, item.dependencies.map { it.key }))
+            result.add(
+              LibraryWithDependencies(
+                internedModels.getOrCreateLibraryData(library, hasSourcesAndJavadoc),
+                item.dependencies.map { it.key },
+              )
+            )
           }
         }
       }
@@ -803,18 +806,21 @@ fun modelCacheV2Impl(
 
     fun List<Edge>.toFlatLibraryList(): List<LibraryWithDependencies> {
       val result = LinkedHashMap<String, MutableList<String>>()
-      forEach {
+      forEach { edge ->
+        val (from, to) = internedModels.getOrCreateEdge(edge)
         result
-          .computeIfAbsent(it.from) { mutableListOf() }
+          .computeIfAbsent(from) { mutableListOf() }
           .apply {
             // Self-dependencies are used to denote just the existence of a node.
-            if (it.from != it.to) {
-              add(it.to)
+            if (from != to) {
+              add(to)
             }
           }
       }
 
-      return result.map { LibraryWithDependencies(libraries[it.key]!!, it.value) }
+      return result.map {
+        LibraryWithDependencies(internedModels.getOrCreateLibraryData(libraries[it.key]!!, hasSourcesAndJavadoc), it.value)
+      }
     }
 
     fun populateAndroidLibraries(
@@ -826,7 +832,9 @@ fun modelCacheV2Impl(
         keyToIdentityMap[library.key] = identity
         if (!seenDependencies.contains(identity)) {
           seenDependencies[identity] = dependencies
-          internedModels.internAndroidLibraryV2(library) { modelFactory.androidLibraryFrom(library) { internedModels.intern(this) } }
+          internedModels.internAndroidLibraryV2(library) {
+            modelFactory.androidLibraryFrom(library) { internedModels.intern(this) }
+          }
         }
       }
     }
@@ -900,7 +908,10 @@ fun modelCacheV2Impl(
           is DependencyGraphCompat.GraphItemList -> dependencies.graphItems.toFlatLibraryList()
           is DependencyGraphCompat.FlatList ->
             dependencies.libraryKeys.map {
-              LibraryWithDependencies(libraries[it]!!, emptyList()) // There are no nested dependencies in the flat list model
+              LibraryWithDependencies(
+                internedModels.getOrCreateLibraryData(libraries[it]!!, hasSourcesAndJavadoc),
+                emptyList(),
+              ) // There are no nested dependencies in the flat list model
             }
           null -> emptyList()
         }
@@ -1237,23 +1248,217 @@ fun modelCacheV2Impl(
     }
   }
 
-  fun testSuiteArtifactsFrom(variant: Variant, testSuites: Collection<BasicTestSuite>): Collection<IdeTestSuiteVariantTargetImpl> {
-    return if (modelVersions[ModelFeature.HAS_TEST_SUITES]) {
-      val suitesForThisVariant = testSuites.map { testSuite ->
-        testSuite.targetsByVariant
-          .filter { variantTarget -> variantTarget.targetedVariant == variant.name }
-          .map { target ->
-            IdeTestSuiteVariantTargetImpl(
-              suiteName = testSuite.name,
-              targetedVariantName = target.targetedVariant,
-              targets =
-                target.targets.map { target -> IdeTestSuiteTargetImpl(target.name, target.testTaskName, target.targetedDevices.toList()) },
-            )
-          }
-      }
-      suitesForThisVariant.flatten()
-    } else emptyList()
+  /** Converts a V2 [TestSuiteHostArtifact] and its [sourceSetIdentifier] key in [Variant.testSuiteHostArtifacts] into an IDE model. */
+  fun testSuiteHostArtifactFrom(sourceSetIdentifier: String, artifact: TestSuiteHostArtifact): IdeTestSuiteHostArtifactCoreImpl =
+    IdeTestSuiteHostArtifactCoreImpl(
+      name = IdeTestSuiteArtifactName(artifact.sourceSetName),
+      sourceSetIdentifier = sourceSetIdentifier,
+      compileTaskName = artifact.compileTaskName,
+      assembleTaskName = artifact.assembleTaskName,
+      classesFolder = artifact.classesFolders.toList().toImpl(),
+      // The source folders of a test suite source set are declared once for the project and shared by every variant the suite targets,
+      // and are available from IdeAndroidProjectImpl.testSuites.
+      variantSourceProvider = null,
+      multiFlavorSourceProvider = null,
+      ideSetupTaskNames = artifact.ideSetupTaskNames.deduplicateStrings().toList(),
+      generatedSourceFolders = artifact.generatedSourceFolders.deduplicateFiles().distinct().toImpl(),
+      isTestArtifact = true,
+      compileClasspathCore = throwingIdeDependencies(),
+      runtimeClasspathCore = throwingIdeDependencies(),
+      unresolvedDependencies = emptyList(),
+      generatedClassPaths = artifact.generatedClassPaths.toImpl(),
+      bytecodeTransforms = artifact.bytecodeTransformations.toIdeModels().toList(),
+    )
+
+  /** Converts a V2 [TestSuiteDeviceArtifact] and its [sourceSetIdentifier] key in [Variant.testSuiteDeviceArtifacts] into an IDE model. */
+  fun testSuiteDeviceArtifactFrom(sourceSetIdentifier: String, artifact: TestSuiteDeviceArtifact): IdeTestSuiteDeviceArtifactCoreImpl =
+    IdeTestSuiteDeviceArtifactCoreImpl(
+      name = IdeTestSuiteArtifactName(artifact.sourceSetName),
+      sourceSetIdentifier = sourceSetIdentifier,
+      compileTaskName = artifact.compileTaskName,
+      assembleTaskName = artifact.assembleTaskName,
+      classesFolder = artifact.classesFolders.toList().toImpl(),
+      // The source folders of a test suite source set are declared once for the project and shared by every variant the suite targets,
+      // and are available from IdeAndroidProjectImpl.testSuites.
+      variantSourceProvider = null,
+      multiFlavorSourceProvider = null,
+      ideSetupTaskNames = artifact.ideSetupTaskNames.deduplicateStrings().toList(),
+      generatedSourceFolders = artifact.generatedSourceFolders.deduplicateFiles().distinct().toImpl(),
+      isTestArtifact = true,
+      compileClasspathCore = throwingIdeDependencies(),
+      runtimeClasspathCore = throwingIdeDependencies(),
+      unresolvedDependencies = emptyList(),
+      generatedClassPaths = artifact.generatedClassPaths.toImpl(),
+      bytecodeTransforms = artifact.bytecodeTransformations.toIdeModels().toList(),
+      applicationId = artifact.applicationId,
+      minSdkVersion = apiVersionFrom(artifact.minSdkVersion),
+      isSigned = artifact.isSigned,
+      signingConfigName = artifact.signingConfigName?.deduplicate(),
+      assembleTaskOutputListingFile = artifact.assembleTaskOutputListingFile?.toImpl(),
+    )
+
+  /**
+   * Builds the [IdeTestSuiteComponentCoreImpl] of each test suite applied to the variant: the targets come from the Phase 1
+   * [BasicVariant.testSuiteVariantTargets] and the host and device artifacts from the Phase 2 [Variant] model. Each artifact keeps the key
+   * AGP uses for it in [Variant.testSuiteHostArtifacts] / [Variant.testSuiteDeviceArtifacts] as its source set identifier.
+   */
+  fun testSuiteComponentsFrom(basicVariant: BasicVariant, variant: Variant): List<IdeTestSuiteComponentCoreImpl> {
+    val hostArtifactsBySuite = variant.testSuiteHostArtifacts.entries.groupBy { it.value.testSuiteName }
+    val deviceArtifactsBySuite = variant.testSuiteDeviceArtifacts.entries.groupBy { it.value.testSuiteName }
+    return basicVariant.testSuiteVariantTargets.values.map { variantTarget ->
+      val suiteName = variantTarget.testSuiteName
+      IdeTestSuiteComponentCoreImpl(
+        suiteName = suiteName,
+        targets =
+          variantTarget.targets.map { target -> IdeTestSuiteTargetImpl(target.name, target.testTaskName, target.targetedDevices.toList()) },
+        hostTestSuiteArtifacts =
+          hostArtifactsBySuite[suiteName].orEmpty().map { (key, artifact) -> testSuiteHostArtifactFrom(key, artifact) },
+        deviceTestSuiteArtifacts =
+          deviceArtifactsBySuite[suiteName].orEmpty().map { (key, artifact) -> testSuiteDeviceArtifactFrom(key, artifact) },
+      )
+    }
   }
+
+  /**
+   * Attaches the compile, runtime, and unresolved dependencies from [artifactDependencies] to a test suite artifact via
+   * [copyWithDependencies].
+   *
+   * When [artifactDependencies] is `null`, the artifact is kept with an empty compile classpath and a runtime classpath that throws before
+   * [IdeModelWithPostProcessor.postProcess] and resolves to an empty classpath after post-processing.
+   */
+  fun <T> testSuiteArtifactWithDependenciesFrom(
+    buildId: BuildId,
+    projectPath: String,
+    artifactName: IdeModuleSourceSet,
+    artifactDependencies: ArtifactDependenciesCompat?,
+    libraries: Map<String, Library>,
+    bootClasspath: Collection<String>,
+    androidProjectPathResolver: AndroidProjectPathResolver,
+    buildPathMap: Map<String, BuildId>,
+    copyWithDependencies:
+      (
+        compileClasspathCore: IdeDependenciesCoreImpl,
+        runtimeClasspathCore: IdeDependenciesCoreImpl,
+        unresolvedDependencies: List<IdeUnresolvedDependencyImpl>,
+      ) -> T,
+  ): ModelResult<IdeModelWithPostProcessor<T>> {
+    if (artifactDependencies == null) {
+      return ModelResult.create {
+        IdeModelWithPostProcessor(
+          copyWithDependencies(IdeDependenciesCoreDirect(emptyList()), throwingIdeDependencies(), emptyList()),
+          postProcessor = {
+            copyWithDependencies(IdeDependenciesCoreDirect(emptyList()), IdeDependenciesCoreDirect(emptyList()), emptyList())
+          },
+        )
+      }
+    }
+    return ModelResult.create {
+      val compileClasspathCore =
+        dependenciesFrom(
+            ClasspathIdentifier(buildId, projectPath, artifactName, ClasspathType.COMPILE),
+            artifactDependencies.compileDependencies,
+            libraries,
+            bootClasspath,
+            androidProjectPathResolver,
+            buildPathMap,
+          )
+          .recordAndGet()
+
+      val runtimeClasspathCore =
+        dependenciesFrom(
+            ClasspathIdentifier(buildId, projectPath, artifactName, ClasspathType.RUNTIME),
+            artifactDependencies.runtimeDependencies,
+            libraries,
+            bootClasspath,
+            androidProjectPathResolver,
+            buildPathMap,
+          )
+          .recordAndGet()
+
+      val unresolvedDependencies = artifactDependencies.unresolvedDependencies.unresolvedDependenciesFrom()
+
+      IdeModelWithPostProcessor(
+        copyWithDependencies(
+          compileClasspathCore?.model ?: IdeDependenciesCoreDirect(emptyList()),
+          throwingIdeDependencies(),
+          unresolvedDependencies,
+        ),
+        postProcessor = {
+          copyWithDependencies(
+            compileClasspathCore?.postProcess() ?: IdeDependenciesCoreDirect(emptyList()),
+            runtimeClasspathCore?.postProcess() ?: IdeDependenciesCoreDirect(emptyList()),
+            unresolvedDependencies,
+          )
+        },
+      )
+    }
+  }
+
+  /**
+   * Attaches the compile, runtime, and unresolved dependencies from [artifactDependencies] to [artifact].
+   *
+   * When [artifactDependencies] is `null`, the artifact is kept with an empty compile classpath and a runtime classpath that throws before
+   * [IdeModelWithPostProcessor.postProcess] and resolves to an empty classpath after post-processing.
+   */
+  fun testSuiteHostArtifactWithDependenciesFrom(
+    buildId: BuildId,
+    projectPath: String,
+    artifact: IdeTestSuiteHostArtifactCoreImpl,
+    artifactDependencies: ArtifactDependenciesCompat?,
+    libraries: Map<String, Library>,
+    bootClasspath: Collection<String>,
+    androidProjectPathResolver: AndroidProjectPathResolver,
+    buildPathMap: Map<String, BuildId>,
+  ): ModelResult<IdeModelWithPostProcessor<IdeTestSuiteHostArtifactCoreImpl>> =
+    testSuiteArtifactWithDependenciesFrom(
+      buildId = buildId,
+      projectPath = projectPath,
+      artifactName = artifact.name.toSourceSet(),
+      artifactDependencies = artifactDependencies,
+      libraries = libraries,
+      bootClasspath = bootClasspath,
+      androidProjectPathResolver = androidProjectPathResolver,
+      buildPathMap = buildPathMap,
+    ) { compileClasspathCore, runtimeClasspathCore, unresolvedDependencies ->
+      artifact.copy(
+        compileClasspathCore = compileClasspathCore,
+        runtimeClasspathCore = runtimeClasspathCore,
+        unresolvedDependencies = unresolvedDependencies,
+      )
+    }
+
+  /**
+   * Attaches the compile, runtime, and unresolved dependencies from [artifactDependencies] to [artifact].
+   *
+   * When [artifactDependencies] is `null`, the artifact is kept with an empty compile classpath and a runtime classpath that throws before
+   * [IdeModelWithPostProcessor.postProcess] and resolves to an empty classpath after post-processing.
+   */
+  fun testSuiteDeviceArtifactWithDependenciesFrom(
+    buildId: BuildId,
+    projectPath: String,
+    artifact: IdeTestSuiteDeviceArtifactCoreImpl,
+    artifactDependencies: ArtifactDependenciesCompat?,
+    libraries: Map<String, Library>,
+    bootClasspath: Collection<String>,
+    androidProjectPathResolver: AndroidProjectPathResolver,
+    buildPathMap: Map<String, BuildId>,
+  ): ModelResult<IdeModelWithPostProcessor<IdeTestSuiteDeviceArtifactCoreImpl>> =
+    testSuiteArtifactWithDependenciesFrom(
+      buildId = buildId,
+      projectPath = projectPath,
+      artifactName = artifact.name.toSourceSet(),
+      artifactDependencies = artifactDependencies,
+      libraries = libraries,
+      bootClasspath = bootClasspath,
+      androidProjectPathResolver = androidProjectPathResolver,
+      buildPathMap = buildPathMap,
+    ) { compileClasspathCore, runtimeClasspathCore, unresolvedDependencies ->
+      artifact.copy(
+        compileClasspathCore = compileClasspathCore,
+        runtimeClasspathCore = runtimeClasspathCore,
+        unresolvedDependencies = unresolvedDependencies,
+      )
+    }
 
   fun deviceTestArtifactsFrom(
     variant: Variant,
@@ -1298,7 +1503,6 @@ fun modelCacheV2Impl(
     basicVariant: BasicVariant,
     variant: Variant,
     legacyAndroidGradlePluginProperties: LegacyAndroidGradlePluginProperties?,
-    testSuites: Collection<BasicTestSuite>,
     assetContext: VariantAssetSourceProviderContext,
   ): IdeVariantCoreImpl {
     // To get merged flavors for V2, we merge flavors from default config and all the flavors.
@@ -1350,7 +1554,8 @@ fun modelCacheV2Impl(
           legacyAndroidGradlePluginProperties,
           assetContext,
         ),
-      testSuiteArtifacts = testSuiteArtifactsFrom(variant, testSuites).toList(),
+      testSuiteComponents =
+        if (modelVersions[ModelFeature.HAS_TEST_SUITES]) testSuiteComponentsFrom(basicVariant, variant) else emptyList(),
       testFixturesArtifact =
         variant.testFixturesArtifact?.let { it: AndroidArtifact ->
           androidArtifactFrom(
@@ -1363,7 +1568,7 @@ fun modelCacheV2Impl(
             assetContext,
           )
         },
-      buildType = basicVariant.buildType?.deduplicate() ?: "",
+      buildType = basicVariant.buildType?.deduplicate(),
       productFlavors = basicVariant.productFlavors.deduplicateStrings().toList(),
       minSdkVersion = apiVersionFrom(variant.mainArtifact.minSdkVersion),
       targetSdkVersion = variant.mainArtifact.targetSdkVersionOverride?.let { it: ApiVersion -> apiVersionFrom(it) },
@@ -1470,12 +1675,59 @@ fun modelCacheV2Impl(
             .recordAndGet()
         }
 
+      // AGP names the dependencies of each test suite source with the same source set identifier it uses as the key of the artifact.
+      val testSuiteComponents =
+        variant.testSuiteComponents.map { component ->
+          val suiteDependencies = variantDependencies.testSuiteArtifacts[component.suiteName].orEmpty()
+          val hostTestSuiteArtifacts =
+            component.hostTestSuiteArtifacts.mapNotNull { artifact ->
+              testSuiteHostArtifactWithDependenciesFrom(
+                  buildId = ownerBuildId,
+                  projectPath = ownerProjectPath,
+                  artifact = artifact,
+                  artifactDependencies = suiteDependencies[artifact.sourceSetIdentifier],
+                  libraries = variantDependencies.libraries,
+                  bootClasspath = bootClasspath,
+                  androidProjectPathResolver = androidProjectPathResolver,
+                  buildPathMap = buildPathMap,
+                )
+                .recordAndGet()
+            }
+          val deviceTestSuiteArtifacts =
+            component.deviceTestSuiteArtifacts.mapNotNull { artifact ->
+              testSuiteDeviceArtifactWithDependenciesFrom(
+                  buildId = ownerBuildId,
+                  projectPath = ownerProjectPath,
+                  artifact = artifact,
+                  artifactDependencies = suiteDependencies[artifact.sourceSetIdentifier],
+                  libraries = variantDependencies.libraries,
+                  bootClasspath = bootClasspath,
+                  androidProjectPathResolver = androidProjectPathResolver,
+                  buildPathMap = buildPathMap,
+                )
+                .recordAndGet()
+            }
+          IdeModelWithPostProcessor(
+            component.copy(
+              hostTestSuiteArtifacts = hostTestSuiteArtifacts.map { it.model },
+              deviceTestSuiteArtifacts = deviceTestSuiteArtifacts.map { it.model },
+            ),
+            postProcessor = {
+              component.copy(
+                hostTestSuiteArtifacts = hostTestSuiteArtifacts.map { it.postProcess() },
+                deviceTestSuiteArtifacts = deviceTestSuiteArtifacts.map { it.postProcess() },
+              )
+            },
+          )
+        }
+
       IdeVariantWithPostProcessor(
         variant.copy(
           mainArtifact = mainArtifact?.model ?: error("Failed to fetch models of the main artifact of $ownerProjectPath ($ownerBuildId)"),
           deviceTestArtifacts = deviceTestArtifacts.filterNotNull().map { it.model },
           hostTestArtifacts = hostTestArtifacts.filterNotNull().map { it.model },
           testFixturesArtifact = testFixturesArtifact?.model,
+          testSuiteComponents = testSuiteComponents.map { it.model },
         ),
         postProcessor =
           fun(): IdeVariantCoreImpl {
@@ -1484,14 +1736,15 @@ fun modelCacheV2Impl(
               deviceTestArtifacts = deviceTestArtifacts.map { it!!.postProcess() },
               hostTestArtifacts = hostTestArtifacts.map { it!!.postProcess() },
               testFixturesArtifact = testFixturesArtifact?.postProcess(),
+              testSuiteComponents = testSuiteComponents.map { it.postProcess() },
             )
           },
       )
     }
   }
 
-  fun nativeAbiFrom(nativeAbi: NativeAbi): IdeNativeAbiImpl {
-    return IdeNativeAbiImpl(
+  fun nativeAbiFrom(nativeAbi: NativeAbi): IdeNativeAbi {
+    return IdeNativeAbi(
       name = nativeAbi.name.deduplicate(),
       sourceFlagsFile = nativeAbi.sourceFlagsFile.deduplicateFile(),
       symbolFolderIndexFile = nativeAbi.symbolFolderIndexFile.deduplicateFile(),
@@ -1500,12 +1753,12 @@ fun modelCacheV2Impl(
     )
   }
 
-  fun nativeVariantFrom(nativeVariant: NativeVariant): IdeNativeVariantImpl {
-    return IdeNativeVariantImpl(name = nativeVariant.name.deduplicate(), abis = nativeVariant.abis.map { nativeAbiFrom(it) })
+  fun nativeVariantFrom(nativeVariant: NativeVariant): IdeNativeVariant {
+    return IdeNativeVariant(name = nativeVariant.name.deduplicate(), abis = nativeVariant.abis.map { nativeAbiFrom(it) })
   }
 
-  fun nativeModuleFrom(nativeModule: NativeModule): IdeNativeModuleImpl {
-    return IdeNativeModuleImpl(
+  fun nativeModuleFrom(nativeModule: NativeModule): IdeNativeModule {
+    return IdeNativeModule(
       name = nativeModule.name.deduplicate(),
       variants = nativeModule.variants.map { nativeVariantFrom(it) },
       nativeBuildSystem =
@@ -1777,14 +2030,9 @@ fun modelCacheV2Impl(
             name = basicTestSuite.name,
             sources = sources,
             junitEngineInfo = IdeJUnitEngineInfoImpl(testSuite.junitEngineInfo.includedEngines),
-            targetedVariants = basicTestSuite.targetsByVariant.map { it.targetedVariant },
+            targetedVariants = basicProject.variants.filter { it.testSuiteVariantTargets.containsKey(basicTestSuite.name) }.map { it.name },
           )
         }
-      } else emptyList()
-
-    val basicTestSuites =
-      if (modelVersions[ModelFeature.HAS_TEST_SUITES]) {
-        basicProject.testSuites
       } else emptyList()
 
     val coreVariantsCopy =
@@ -1796,7 +2044,6 @@ fun modelCacheV2Impl(
           basicVariant,
           variantModel,
           legacyAndroidGradlePluginProperties,
-          basicTestSuites,
           assetContext,
         )
       }
@@ -1873,7 +2120,6 @@ fun modelCacheV2Impl(
       basicVariant: BasicVariant,
       variant: Variant,
       legacyAndroidGradlePluginProperties: LegacyAndroidGradlePluginProperties?,
-      testSuites: Collection<BasicTestSuite>,
       androidDsl: AndroidDsl,
       basicProject: BasicAndroidProject,
     ): ModelResult<IdeVariantCoreImpl> = ModelResult.create {
@@ -1886,7 +2132,6 @@ fun modelCacheV2Impl(
         basicVariant,
         variant,
         legacyAndroidGradlePluginProperties,
-        testSuites,
         assetContext,
       )
     }
@@ -1933,7 +2178,7 @@ fun modelCacheV2Impl(
         defaultVariantName,
       )
 
-    override fun nativeModuleFrom(nativeModule: NativeModule): IdeNativeModuleImpl = nativeModuleFrom(nativeModule)
+    override fun nativeModuleFrom(nativeModule: NativeModule): IdeNativeModule = nativeModuleFrom(nativeModule)
   }
 }
 

@@ -24,7 +24,12 @@ import com.google.common.truth.Truth
 import com.intellij.build.events.MessageEvent
 import com.intellij.build.events.impl.FileMessageEventImpl
 import com.intellij.build.events.impl.MessageEventImpl
+import com.intellij.build.output.BuildOutputInstantReader
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import org.jetbrains.plugins.gradle.execution.build.output.GradleOutputDispatcherFactory.TaskNameId
 import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
@@ -430,9 +435,6 @@ class ClangOutputParserTest {
            ^
           """
             .trimIndent(),
-        "[:app Debug armeabi-v7a]" to "",
-        "[:app Debug x86]" to "",
-        "[:app Debug x86_64]" to "",
         "[:app Debug arm64-v8a]" to
           """
           /Users/jomof/projects/repro/as-bad-error-context-repro/app/src/main/cpp/app.cpp:6:3: error: no matching function for call to 'bar'
@@ -444,7 +446,10 @@ class ClangOutputParserTest {
           """
             .trimIndent(),
         "[:app Debug armeabi-v7a]" to "",
+        "[:app Debug armeabi-v7a]" to "",
         "[:app Debug x86]" to "",
+        "[:app Debug x86]" to "",
+        "[:app Debug x86_64]" to "",
         "[:app Debug x86_64]" to "",
       )
     }
@@ -1446,6 +1451,485 @@ class ClangOutputParserTest {
       """
         .trimIndent()
     ) {}
+  }
+
+  @Test
+  fun `non-native task lines are not consumed while native task parser is active`() {
+    val parser = ClangOutputParser()
+    val consumer = TestMessageEventConsumer()
+    val nativeReader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :app:buildCMakeDebug",
+          "C/C++: /usr/local/home/jeff/hello-world/src/app.cpp:1:1: warning: something is suboptimal",
+          "C/C++: 1 warning generated.",
+        ),
+        "nativeTask",
+      )
+    val otherTaskReader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :app:compileDebugJavaWithJavac",
+          "/usr/local/home/jeff/hello-world/src/Main.java:10: error: cannot find symbol",
+        ),
+        "javaTask",
+      )
+
+    Truth.assertThat(parser.parse(nativeReader.readLine()!!, nativeReader, consumer)).isFalse()
+    Truth.assertThat(parser.parse(otherTaskReader.readLine()!!, otherTaskReader, consumer)).isFalse()
+    Truth.assertThat(parser.parse(otherTaskReader.readLine()!!, otherTaskReader, consumer)).isFalse()
+    Truth.assertThat(parser.parse(nativeReader.readLine()!!, nativeReader, consumer)).isTrue()
+    Truth.assertThat(nativeReader.readLine()).isNull()
+    Truth.assertThat(consumer.messageEvents).hasSize(1)
+  }
+
+  @Test
+  fun `root reader build failure lines do not prematurely close active TaskNameId parser`() {
+    val parser = ClangOutputParser()
+    val consumer = TestMessageEventConsumer()
+    val taskId = TaskNameId(":app:buildCMakeDebug[arm64-v8a]")
+    val taskReader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :app:buildCMakeDebug[arm64-v8a] FAILED",
+          "C/C++: ninja: Entering directory `/path/to/app/.cxx/Debug/1a2b/arm64-v8a'",
+          "C/C++: /usr/local/home/jeff/hello-world/src/app.cpp:1:1: warning: first warning",
+          "C/C++: /usr/local/home/jeff/hello-world/src/app.cpp:5:3: error: final buffered error",
+          "C/C++: /usr/local/home/jeff/hello-world/src/app.h:2:1: note: declared here",
+        ),
+        taskId,
+      )
+    val rootReader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "FAILURE: Build failed with an exception.",
+          "BUILD FAILED in 1s",
+        ),
+        "rootBuildId",
+      )
+
+    // Task header
+    Truth.assertThat(parser.parse(taskReader.readLine()!!, taskReader, consumer)).isFalse()
+    // Root reader receives FAILURE: before any body lines of taskReader are processed
+    Truth.assertThat(parser.parse(rootReader.readLine()!!, rootReader, consumer)).isFalse()
+
+    // Entering directory + warning (drains up to error line, pushes error back, emits warning)
+    Truth.assertThat(parser.parse(taskReader.readLine()!!, taskReader, consumer)).isTrue()
+    Truth.assertThat(parser.parse(taskReader.readLine()!!, taskReader, consumer)).isTrue()
+    Truth.assertThat(consumer.messageEvents).hasSize(1)
+
+    // Root reader receives BUILD FAILED before taskReader processes the remaining error + note
+    Truth.assertThat(parser.parse(rootReader.readLine()!!, rootReader, consumer)).isFalse()
+
+    // Final error drains its trailing note line to EOF and flushes under the preserved task context
+    Truth.assertThat(parser.parse(taskReader.readLine()!!, taskReader, consumer)).isTrue()
+    Truth.assertThat(taskReader.readLine()).isNull()
+    Truth.assertThat(consumer.messageEvents).hasSize(2)
+    Truth.assertThat(consumer.messageEvents[0].message).isEqualTo("first warning [arm64-v8a]")
+    Truth.assertThat(consumer.messageEvents[0].parentId).isEqualTo(taskId)
+    Truth.assertThat(consumer.messageEvents[1].message).isEqualTo("final buffered error [arm64-v8a]")
+    Truth.assertThat(consumer.messageEvents[1].parentId).isEqualTo(taskId)
+    Truth.assertThat(consumer.messageEvents[1].description).contains("note: declared here")
+  }
+
+  @Test
+  fun `interleaved native task output with non-native task preserves state across chunks`() {
+    val parser = ClangOutputParser()
+    val consumer = TestMessageEventConsumer()
+    val nativeTaskId = TaskNameId(":app:buildCMakeDebug[arm64-v8a]")
+    val javaTaskId = TaskNameId(":app:compileDebugJavaWithJavac")
+
+    val chunk1Reader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :app:buildCMakeDebug[arm64-v8a]",
+          "C/C++: ninja: Entering directory `/path/to/app/.cxx/Debug/1a2b/arm64-v8a'",
+          "C/C++: /usr/local/home/jeff/hello-world/src/a.cpp:1:2: warning: warning in chunk 1",
+        ),
+        nativeTaskId,
+      )
+    val javaReader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :app:compileDebugJavaWithJavac",
+          "/usr/local/home/jeff/hello-world/src/Main.java:10: error: cannot find symbol",
+        ),
+        javaTaskId,
+      )
+    val chunk2Reader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :app:buildCMakeDebug[arm64-v8a] FAILED",
+          "C/C++: /usr/local/home/jeff/hello-world/src/b.cpp:3:4: error: error in chunk 2",
+        ),
+        nativeTaskId,
+      )
+
+    Truth.assertThat(parser.parse(chunk1Reader.readLine()!!, chunk1Reader, consumer)).isFalse()
+    Truth.assertThat(parser.parse(chunk1Reader.readLine()!!, chunk1Reader, consumer)).isTrue()
+    Truth.assertThat(parser.parse(chunk1Reader.readLine()!!, chunk1Reader, consumer)).isTrue()
+
+    Truth.assertThat(parser.parse(javaReader.readLine()!!, javaReader, consumer)).isFalse()
+    Truth.assertThat(parser.parse(javaReader.readLine()!!, javaReader, consumer)).isFalse()
+
+    Truth.assertThat(parser.parse(chunk2Reader.readLine()!!, chunk2Reader, consumer)).isFalse()
+    Truth.assertThat(parser.parse(chunk2Reader.readLine()!!, chunk2Reader, consumer)).isTrue()
+
+    Truth.assertThat(consumer.messageEvents.map { it.message })
+      .containsExactly("warning in chunk 1 [arm64-v8a]", "error in chunk 2 [arm64-v8a]")
+      .inOrder()
+  }
+
+  @Test
+  fun `skipped and cached native tasks do not call readLine`() {
+    val parser = ClangOutputParser()
+    val consumer = TestMessageEventConsumer()
+    val reader = ThrowingOnReadLineReader("singleReader")
+
+    for (status in listOf("UP-TO-DATE", "NO-SOURCE", "FROM-CACHE", "SKIPPED")) {
+      // Native task headers with any status never read ahead, and a subsequent non-native task clears the context cleanly.
+      Truth.assertThat(parser.parse("> Task :app:buildCMakeDebug[arm64-v8a] $status", reader, consumer)).isFalse()
+      Truth.assertThat(parser.parse("> Task :app:compileDebugJavaWithJavac", reader, consumer)).isFalse()
+      Truth.assertThat(parser.parse("/src/Main.java:10: error: cannot find symbol", reader, consumer)).isFalse()
+    }
+    Truth.assertThat(consumer.messageEvents).isEmpty()
+
+    // An arbitrary or future Gradle status suffix (e.g. RUNNING) still parses diagnostics cleanly.
+    val runningReader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :app:buildCMakeDebug[arm64-v8a] RUNNING",
+          "C/C++: ninja: Entering directory `/path/to/app/.cxx/Debug/1a2b/arm64-v8a'",
+          "C/C++: /src/app.cpp:1:1: warning: warning with status suffix",
+          "C/C++: 1 warning generated.",
+        ),
+        TaskNameId(":app:buildCMakeDebug[arm64-v8a]"),
+      )
+    Truth.assertThat(parser.parse(runningReader.readLine()!!, runningReader, consumer)).isFalse()
+    Truth.assertThat(parser.parse(runningReader.readLine()!!, runningReader, consumer)).isTrue()
+    Truth.assertThat(parser.parse(runningReader.readLine()!!, runningReader, consumer)).isTrue()
+    Truth.assertThat(runningReader.readLine()).isNull()
+    Truth.assertThat(consumer.messageEvents.map { it.message }).containsExactly("warning with status suffix [arm64-v8a]")
+  }
+
+  @Test
+  fun `crlf line endings are parsed consistently`() {
+    val parser = ClangOutputParser()
+    val consumer = TestMessageEventConsumer()
+    val reader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :app:buildCMakeDebug[arm64-v8a]\r",
+          "C/C++: ninja: Entering directory `/path/to/app/.cxx/Debug/1a2b/arm64-v8a'\r",
+          "C/C++: /ndk/bin/clang++ --target=aarch64-none-linux-android21 -Werror=format-security -c app.cpp\r",
+          "C/C++: /src/app.cpp:1:1: warning: unused variable\r",
+          "C/C++:   int x;\r",
+          "C/C++: 1 warning generated.\r",
+          "> Task :app:compileDebugJavaWithJavac\r",
+          "/src/Main.java:10: error: cannot find symbol\r",
+        ),
+        "crlfReader",
+      )
+
+    val unconsumedLines = mutableListOf<String>()
+    while (true) {
+      val line = reader.readLine() ?: break
+      if (!parser.parse(line, reader, consumer)) {
+        unconsumedLines.add(line)
+      }
+    }
+
+    Truth.assertThat(unconsumedLines)
+      .containsExactly(
+        "> Task :app:buildCMakeDebug[arm64-v8a]\r",
+        "> Task :app:compileDebugJavaWithJavac\r",
+        "/src/Main.java:10: error: cannot find symbol\r",
+      )
+      .inOrder()
+    Truth.assertThat(consumer.messageEvents).hasSize(1)
+    val event = consumer.messageEvents.single() as FileMessageEventImpl
+    Truth.assertThat(event.group).isEqualTo("Clang Compiler [:app Debug arm64-v8a]")
+    Truth.assertThat(event.message).isEqualTo("unused variable [arm64-v8a]")
+    Truth.assertThat(event.description)
+      .contains("/ndk/bin/clang++ --target=aarch64-none-linux-android21 -Werror=format-security -c app.cpp")
+    Truth.assertThat(event.description).contains("  int x;")
+    Truth.assertThat(event.description).doesNotContain("\r")
+  }
+
+  @Test
+  fun `non-diagnostic and context lines do not call readLine`() {
+    val parser = ClangOutputParser()
+    val consumer = TestMessageEventConsumer()
+    val taskId = TaskNameId(":app:buildCMakeDebug[arm64-v8a]")
+    val throwingReader = ThrowingOnReadLineReader(taskId)
+
+    Truth.assertThat(parser.parse("> Task :app:buildCMakeDebug[arm64-v8a]", throwingReader, consumer)).isFalse()
+    Truth.assertThat(parser.parse("C/C++: ninja: Entering directory `/path/to/app/.cxx/Debug/1a2b/arm64-v8a'", throwingReader, consumer))
+      .isTrue()
+    Truth.assertThat(parser.parse("C/C++: [x86_64] Compile++ : app <= app.cpp", throwingReader, consumer)).isTrue()
+    Truth.assertThat(
+        parser.parse(
+          "C/C++: /ndk/bin/clang++ --target=x86_64-none-linux-android21 -Werror=format-security -c app.cpp",
+          throwingReader,
+          consumer,
+        )
+      )
+      .isTrue()
+    Truth.assertThat(parser.parse("C/C++: [1/2] Building CXX object CMakeFiles/app.dir/app.cpp.o", throwingReader, consumer)).isTrue()
+    Truth.assertThat(parser.parse("C/C++: 1 warning generated.", throwingReader, consumer)).isTrue()
+    Truth.assertThat(parser.parse("C/C++: ninja: build stopped: subcommand failed.", throwingReader, consumer)).isTrue()
+    Truth.assertThat(consumer.messageEvents).isEmpty()
+
+    // Subsequent diagnostic on the same taskId uses the recorded context (ABI overridden to x86_64 + command line).
+    val diagnosticReader = LinesBuildOutputInstantReader(listOf("C/C++: /src/app.cpp:4:2: error: broken build"), taskId)
+    Truth.assertThat(parser.parse(diagnosticReader.readLine()!!, diagnosticReader, consumer)).isTrue()
+    Truth.assertThat(consumer.messageEvents).hasSize(1)
+    val event = consumer.messageEvents.single() as FileMessageEventImpl
+    Truth.assertThat(event.group).isEqualTo("Clang Compiler [:app Debug x86_64]")
+    Truth.assertThat(event.message).isEqualTo("broken build [x86_64]")
+    Truth.assertThat(event.description).contains("/ndk/bin/clang++ --target=x86_64-none-linux-android21 -Werror=format-security -c app.cpp")
+  }
+
+  @Test
+  fun `single reader switching between native and non-native tasks updates context`() {
+    val parser = ClangOutputParser()
+    val consumer = TestMessageEventConsumer()
+    val reader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :libA:buildCMakeDebug[arm64-v8a]",
+          "C/C++: ninja: Entering directory `/path/to/libA/.cxx/Debug/1a2b/arm64-v8a'",
+          "C/C++: /src/a.cpp:1:1: warning: warning from libA",
+          "> Task :libA:compileDebugJavaWithJavac",
+          "/src/Main.java:10: error: cannot find symbol",
+          "> Task :libB:buildCMakeRelease[x86_64]",
+          "C/C++: ninja: Entering directory `/path/to/libB/.cxx/Release/3c4d/x86_64'",
+          "C/C++: /src/b.cpp:2:2: error: error from libB",
+          "> Task :libC:buildCMakeDebug",
+          "C/C++: /src/c.cpp:3:3: error: error from libC",
+        ),
+        "singleReader",
+      )
+
+    val unconsumedLines = mutableListOf<String>()
+    while (true) {
+      val line = reader.readLine() ?: break
+      if (!parser.parse(line, reader, consumer)) {
+        unconsumedLines.add(line)
+      }
+    }
+
+    Truth.assertThat(unconsumedLines)
+      .containsExactly(
+        "> Task :libA:buildCMakeDebug[arm64-v8a]",
+        "> Task :libA:compileDebugJavaWithJavac",
+        "/src/Main.java:10: error: cannot find symbol",
+        "> Task :libB:buildCMakeRelease[x86_64]",
+        "> Task :libC:buildCMakeDebug",
+      )
+      .inOrder()
+
+    val events = consumer.messageEvents.map { it as MessageEventImpl }
+    Truth.assertThat(events.map { it.group to it.message })
+      .containsExactly(
+        "Clang Compiler [:libA Debug arm64-v8a]" to "warning from libA [arm64-v8a]",
+        "Clang Compiler [:libB Release x86_64]" to "error from libB [x86_64]",
+        "Clang Compiler [:libC Debug]" to "error from libC",
+      )
+      .inOrder()
+  }
+
+  @Test
+  fun `diagnostic followed by AGPBI line flushes diagnostic and preserves AGPBI line`() {
+    val parser = ClangOutputParser()
+    val gradleParser = GradleBuildOutputParser()
+    val consumer = TestMessageEventConsumer()
+    val agpbiLine = """AGPBI: {"kind":"error","text":"AGP error message","sources":[{}]}"""
+    val reader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :app:buildCMakeDebug[arm64-v8a]",
+          "C/C++: /src/app.cpp:1:1: error: undeclared identifier",
+          agpbiLine,
+        ),
+        TaskNameId(":app:buildCMakeDebug[arm64-v8a]"),
+      )
+
+    Truth.assertThat(parser.parse(reader.readLine()!!, reader, consumer)).isFalse()
+    Truth.assertThat(parser.parse(reader.readLine()!!, reader, consumer)).isTrue()
+
+    // Clang diagnostic was flushed and AGPBI line was pushed back intact for GradleBuildOutputParser.
+    Truth.assertThat(consumer.messageEvents.map { it.message }).containsExactly("undeclared identifier")
+    val nextLine = reader.readLine()
+    Truth.assertThat(nextLine).isEqualTo(agpbiLine)
+    Truth.assertThat(parser.parse(nextLine!!, reader, consumer)).isFalse()
+    Truth.assertThat(gradleParser.parse(nextLine, reader, consumer)).isTrue()
+    Truth.assertThat(consumer.messageEvents.map { it.message }).containsExactly("undeclared identifier", "AGP error message").inOrder()
+  }
+
+  @Test
+  fun `diagnostic terminated by warnings generated does not read past terminator`() {
+    val parser = ClangOutputParser()
+    val consumer = TestMessageEventConsumer()
+    val lines =
+      listOf(
+        "> Task :app:buildCMakeDebug[arm64-v8a]",
+        "C/C++: /src/app.cpp:1:1: warning: unused variable",
+        "C/C++:   int x;",
+        "C/C++: 1 warning generated.",
+      )
+    val reader =
+      object : BuildOutputInstantReader {
+        private var index = 0
+
+        override fun getParentEventId(): Any = TaskNameId(":app:buildCMakeDebug[arm64-v8a]")
+
+        override fun readLine(): String {
+          if (index >= lines.size) {
+            throw AssertionError("Called readLine() past terminator")
+          }
+          return lines[index++]
+        }
+
+        override fun pushBack() {
+          index--
+        }
+
+        override fun pushBack(numberOfLines: Int) {
+          index -= numberOfLines
+        }
+      }
+
+    Truth.assertThat(parser.parse(reader.readLine(), reader, consumer)).isFalse()
+    Truth.assertThat(parser.parse(reader.readLine(), reader, consumer)).isTrue()
+    Truth.assertThat(consumer.messageEvents.map { it.message }).containsExactly("unused variable")
+  }
+
+  @Test
+  fun `in file included from combines with main error and orphan pushes back non-diagnostic line`() {
+    val parser = ClangOutputParser()
+    val consumer = TestMessageEventConsumer()
+    val taskId = TaskNameId(":app:buildCMakeDebug[arm64-v8a]")
+
+    // Combined case: In file included from -> main error -> terminator.
+    val combinedReader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :app:buildCMakeDebug[arm64-v8a]",
+          "C/C++: In file included from /src/app.cpp:3:",
+          "C/C++: In file included from /src/a.h:7:",
+          "C/C++: /src/b.h:10:1: error: unknown type name 'foo'",
+          "C/C++: 1 error generated.",
+        ),
+        taskId,
+      )
+    Truth.assertThat(parser.parse(combinedReader.readLine()!!, combinedReader, consumer)).isFalse()
+    Truth.assertThat(parser.parse(combinedReader.readLine()!!, combinedReader, consumer)).isTrue()
+    Truth.assertThat(combinedReader.readLine()).isNull()
+    Truth.assertThat(consumer.messageEvents).hasSize(1)
+    val event = consumer.messageEvents.single() as FileMessageEventImpl
+    Truth.assertThat(event.message).isEqualTo("unknown type name 'foo'")
+    Truth.assertThat(event.description).contains("In file included from /src/app.cpp:3:")
+    Truth.assertThat(event.description).contains("In file included from /src/a.h:7:")
+
+    // Orphan case: In file included from followed by a non-diagnostic line pushes back that line and emits nothing.
+    val orphanConsumer = TestMessageEventConsumer()
+    val orphanReader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "C/C++: In file included from /src/orphan.cpp:5:",
+          "C/C++: [1/2] Building CXX object CMakeFiles/app.dir/other.cpp.o",
+        ),
+        taskId,
+      )
+    Truth.assertThat(parser.parse(orphanReader.readLine()!!, orphanReader, orphanConsumer)).isTrue()
+    Truth.assertThat(orphanConsumer.messageEvents).isEmpty()
+    Truth.assertThat(orphanReader.readLine()).isEqualTo("C/C++: [1/2] Building CXX object CMakeFiles/app.dir/other.cpp.o")
+  }
+
+  @Test
+  fun `concurrent multi-chunk parsing on same parentEventId does not deadlock or cross-talk consumers`() {
+    val parser = ClangOutputParser()
+    val taskId = TaskNameId(":app:buildCMakeDebug[arm64-v8a]")
+    val setupConsumer = TestMessageEventConsumer()
+    val setupReader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :app:buildCMakeDebug[arm64-v8a]",
+          "C/C++: ninja: Entering directory `/path/to/app/.cxx/Debug/1a2b/arm64-v8a'",
+        ),
+        taskId,
+      )
+    Truth.assertThat(parser.parse(setupReader.readLine()!!, setupReader, setupConsumer)).isFalse()
+    Truth.assertThat(parser.parse(setupReader.readLine()!!, setupReader, setupConsumer)).isTrue()
+
+    val chunk1EnteredReadLine = CountDownLatch(1)
+    val allowChunk1ToFinish = CountDownLatch(1)
+    val consumer1 = TestMessageEventConsumer()
+    val consumer2 = TestMessageEventConsumer()
+    val thread1Failure = AtomicReference<Throwable?>()
+
+    val blockingChunk1Reader =
+      object : BuildOutputInstantReader {
+        override fun getParentEventId(): Any = taskId
+
+        override fun readLine(): String? {
+          chunk1EnteredReadLine.countDown()
+          if (!allowChunk1ToFinish.await(5, TimeUnit.SECONDS)) {
+            throw AssertionError("Timed out waiting to unblock chunk 1 reader")
+          }
+          return null
+        }
+
+        override fun pushBack() {}
+
+        override fun pushBack(numberOfLines: Int) {}
+      }
+
+    val thread1 = Thread {
+      try {
+        Truth.assertThat(parser.parse("C/C++: /src/a.cpp:1:1: warning: warning from chunk 1", blockingChunk1Reader, consumer1)).isTrue()
+      } catch (t: Throwable) {
+        thread1Failure.set(t)
+      }
+    }
+    thread1.start()
+
+    // Wait until thread 1 is blocked inside blockingChunk1Reader.readLine().
+    Truth.assertThat(chunk1EnteredReadLine.await(5, TimeUnit.SECONDS)).isTrue()
+
+    // While chunk 1 is blocked inside readLine(), chunk 2 on the same parentEventId runs concurrently with consumer2.
+    val chunk2Reader =
+      LinesBuildOutputInstantReader(
+        listOf(
+          "> Task :app:buildCMakeDebug[arm64-v8a]",
+          "C/C++: /src/b.cpp:2:2: error: error from chunk 2",
+          "C/C++: 1 error generated.",
+        ),
+        taskId,
+      )
+    Truth.assertThat(parser.parse(chunk2Reader.readLine()!!, chunk2Reader, consumer2)).isFalse()
+    Truth.assertThat(parser.parse(chunk2Reader.readLine()!!, chunk2Reader, consumer2)).isTrue()
+    Truth.assertThat(consumer2.messageEvents.map { it.message }).containsExactly("error from chunk 2 [arm64-v8a]")
+    Truth.assertThat(consumer1.messageEvents).isEmpty()
+
+    allowChunk1ToFinish.countDown()
+    thread1.join(5_000)
+    Truth.assertThat(thread1.isAlive).isFalse()
+    thread1Failure.get()?.let { throw it }
+
+    Truth.assertThat(consumer1.messageEvents.map { it.message }).containsExactly("warning from chunk 1 [arm64-v8a]")
+    Truth.assertThat(consumer2.messageEvents.map { it.message }).containsExactly("error from chunk 2 [arm64-v8a]")
+  }
+
+  private class ThrowingOnReadLineReader(private val parentId: Any) : BuildOutputInstantReader {
+    override fun getParentEventId(): Any = parentId
+
+    override fun readLine(): String? = throw AssertionError("Unexpected readLine() call")
+
+    override fun pushBack() = throw AssertionError("Unexpected pushBack() call")
+
+    override fun pushBack(numberOfLines: Int) = throw AssertionError("Unexpected pushBack($numberOfLines) call")
   }
 
   private fun checkInterleavedParse(rawLines: String, block: List<MessageEventImpl>.() -> Unit) {

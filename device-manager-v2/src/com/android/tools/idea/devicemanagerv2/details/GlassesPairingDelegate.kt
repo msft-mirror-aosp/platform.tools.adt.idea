@@ -26,6 +26,9 @@ import com.android.tools.idea.flags.StudioFlags
 import com.intellij.openapi.project.Project
 import java.awt.Component
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 
 class GlassesPairingDelegate(private val project: Project?, private val devicesFlow: Flow<List<DeviceHandle>>) : PairingDelegate {
   override val addMenuItemTitle: String
@@ -36,15 +39,16 @@ class GlassesPairingDelegate(private val project: Project?, private val devicesF
   override fun isDelegateForDevice(handle: DeviceHandle, pairedDevice: DeviceHandle): Boolean =
     handle.state.properties.deviceType == DeviceType.AI_GLASSES || pairedDevice.state.properties.deviceType == DeviceType.AI_GLASSES
 
-  override fun isPairDeviceWizardSupported(handle: DeviceHandle): Boolean {
-    val properties = handle.state.properties
-    return when (properties.deviceType) {
-      DeviceType.AI_GLASSES -> handle is GlassesInteractivePairableDeviceHandle && handle.isPairGlassesEnabled()
-      DeviceType.HANDHELD ->
-        StudioFlags.AI_GLASSES_PHONE_EMULATOR_PAIRING_WIZARD_ENABLED.get() &&
-          (handle as? GlassesInteractivePairableDeviceHandle)?.isPairGlassesEnabled() == true
-      else -> false
-    }
+  override fun isPairDeviceWizardSupported(handle: DeviceHandle): Flow<Boolean> {
+    if (handle !is GlassesInteractivePairableDeviceHandle) return flowOf(false)
+    return combine(handle.stateFlow, handle.isPairGlassesEnabled) { state, isEnabled ->
+        when (state.properties.deviceType) {
+          DeviceType.AI_GLASSES -> isEnabled
+          DeviceType.HANDHELD -> StudioFlags.AI_GLASSES_PHONE_EMULATOR_PAIRING_WIZARD_ENABLED.get() && isEnabled
+          else -> false
+        }
+      }
+      .distinctUntilChanged()
   }
 
   override suspend fun showPairDeviceWizard(parent: Component, handle: DeviceHandle) {
@@ -52,18 +56,22 @@ class GlassesPairingDelegate(private val project: Project?, private val devicesF
     interactiveHandle.pairGlasses(parent, project)
   }
 
-  override fun getRemovePresentation(handle: DeviceHandle, pairedDevice: DeviceHandle): RemovePresentation {
-    val glassesHandle = getGlassesHandle(handle, pairedDevice)
-    val isEnabled = glassesHandle?.isUnpairGlassesEnabled() == true
+  override fun removePresentation(handle: DeviceHandle, pairedDevice: DeviceHandle): Flow<RemovePresentation> {
     val (glasses, phone) = getGlassesAndPhone(handle, pairedDevice)
-    val title = DeviceManagerBundle.message("glasses.pairing.unpair.confirmation.title", glasses.state.properties.title)
-    val message =
-      DeviceManagerBundle.message(
-        "glasses.pairing.unpair.confirmation.message",
-        glasses.state.properties.title,
-        phone.state.properties.title,
-      )
-    return RemovePresentation(isEnabled = isEnabled, confirmationTitle = title, confirmationMessage = message)
+    val isUnpairEnabledFlow = (glasses as? GlassesInteractivePairableDeviceHandle)?.isUnpairGlassesEnabled ?: flowOf(false)
+    return combine(glasses.stateFlow, phone.stateFlow, isUnpairEnabledFlow) { glassesState, phoneState, isEnabled ->
+        RemovePresentation(
+          isEnabled = isEnabled,
+          confirmationTitle = DeviceManagerBundle.message("glasses.pairing.unpair.confirmation.title", glassesState.properties.title),
+          confirmationMessage =
+            DeviceManagerBundle.message(
+              "glasses.pairing.unpair.confirmation.message",
+              glassesState.properties.title,
+              phoneState.properties.title,
+            ),
+        )
+      }
+      .distinctUntilChanged()
   }
 
   override suspend fun removeDevice(parent: Component?, handle: DeviceHandle, pairedDevice: DeviceHandle) {

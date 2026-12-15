@@ -16,17 +16,30 @@
 package com.android.tools.idea.model
 
 import com.android.ide.common.xml.XmlPrettyPrinter
+import com.android.manifmerger.MergingReport
+import com.google.common.collect.ImmutableList
 import com.intellij.openapi.module.Module
 import org.w3c.dom.Document
 
-internal sealed class MergedManifestException(mergedManifestInfo: MergedManifestInfo?, message: String, cause: Throwable? = null) :
-  RuntimeException(mergedManifestInfo?.errorMessage(message) ?: message, cause) {
+internal sealed class MergedManifestException(
+  info: MergedManifestInfo?,
+  message: String,
+  cause: Throwable? = null,
+) : RuntimeException(info?.errorMessage(message) ?: message, cause) {
+
+  /**
+   * The manifest merger's logging records if the merge completed but its result could not be turned into a valid [MergedManifestSnapshot],
+   * or an empty list if the merge itself failed. Kept so that the merger's errors can still be reported to the user. Only the records,
+   * which are plain values, are kept rather than the [MergedManifestInfo], so that this exception does not retain the merged DOM, the facet
+   * or PSI for as long as it is referenced (e.g. by a cached [MergedManifestSnapshot]).
+   */
+  @Transient val loggingRecords: ImmutableList<MergingReport.Record> = info?.loggingRecords ?: ImmutableList.of()
 
   class MergingError(module: Module, cause: Throwable) :
     MergedManifestException(null, "Manifest merger encountered an error processing module ${module.name}", cause)
 
-  class MissingAttribute(val element: String, val namespace: String?, val attribute: String, info: MergedManifestInfo) :
-    MergedManifestException(info, "Element \"$element\" missing attribute \"${attribute.prependNamespace(namespace)}\"")
+  class MissingAttribute(val element: String, val attribute: String, info: MergedManifestInfo) :
+    MergedManifestException(info, "Element \"$element\" missing attribute \"$attribute\"")
 
   class MissingElement(val element: String, info: MergedManifestInfo) : MergedManifestException(info, "Missing element \"$element\"")
 
@@ -36,9 +49,9 @@ internal sealed class MergedManifestException(mergedManifestInfo: MergedManifest
 }
 
 private fun MergedManifestInfo.errorMessage(reason: String): String {
-  return "Error parsing the merged manifest for module \"${facet.module.name}\": $reason\n${xmlDocument?.toXmlString()}"
+  val header = "Error parsing the merged manifest for module \"${facet.module.name}\": $reason"
+  val xml = xmlDocument?.toXmlString() ?: return header
+  return "$header\n$xml"
 }
-
-private fun String.prependNamespace(namespace: String?) = if (namespace == null) this else "$namespace:this"
 
 private fun Document.toXmlString() = XmlPrettyPrinter.prettyPrint(this, true)

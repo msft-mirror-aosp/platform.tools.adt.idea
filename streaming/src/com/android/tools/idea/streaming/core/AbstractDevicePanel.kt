@@ -29,6 +29,7 @@ import com.android.tools.idea.streaming.emulator.EmulatorView
 import com.android.tools.idea.ui.DISPLAY_INFO_PROVIDER_KEY
 import com.android.tools.idea.ui.DisplayInfoProvider
 import com.intellij.codeInsight.hint.HintUtil
+import com.intellij.ide.ActivityTracker
 import com.intellij.ide.ui.customization.CustomActionsSchema
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
@@ -39,7 +40,6 @@ import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.actionSystem.toolbarLayout.ToolbarLayoutStrategy
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.thisLogger
-import com.intellij.openapi.ui.getParentOfType
 import com.intellij.openapi.ui.popup.Balloon
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
@@ -53,14 +53,12 @@ import com.intellij.util.ui.PositionTracker
 import com.intellij.util.ui.components.BorderLayoutPanel
 import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap
 import java.awt.BorderLayout
-import java.awt.Component
 import java.awt.Dimension
 import java.awt.EventQueue
 import java.awt.Point
-import java.awt.event.ComponentEvent
-import java.awt.event.ComponentListener
 import java.awt.event.ContainerEvent
 import java.awt.event.ContainerListener
+import java.awt.event.HierarchyEvent
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -99,19 +97,7 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
 
   internal val mainToolbar: ActionToolbar
   internal val secondaryToolbar: ActionToolbar
-  internal val toolbarPanel =
-    object : BorderLayoutPanel() {
-      override fun getPreferredSize(): Dimension {
-        if (width > 0 && toolbarPlacement == ToolbarPlacement.HORIZONTAL) {
-          // When AbstractDevicePanel's BorderLayout lays out this panel, it calls setSize(newWidth, oldHeight)
-          // followed immediately by getPreferredSize(). Without calling doLayout() here, mainToolbar.component.width
-          // would still hold its previous width, causing WrapLayoutStrategy.calcPreferredSize to compute the toolbar
-          // height for the stale width and leaving the toolbar at the wrong height after resizing.
-          doLayout()
-        }
-        return super.getPreferredSize()
-      }
-    }
+  internal val toolbarPanel = BorderLayoutPanel()
   protected val centerPanel = BorderLayoutPanel()
   protected val notificationHolderPanel = NotificationHolderPanel(centerPanel)
 
@@ -121,10 +107,17 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
    * [NotificationHolderPanel] places [centerPanel] inside an internal `BorderLayoutPanel` child, so when Layout Inspector is inactive,
    * `centerPanel.parent.parent` is [notificationHolderPanel]. When the embedded Layout Inspector is enabled on this tab, it retrieves
    * [centerPanel] via [STREAMING_CONTENT_PANEL_KEY] and wraps it inside its own container (`LayoutInspectorRootPanel`) within that parent
-   * panel, restoring [centerPanel] to its original parent when disabled or disposed.
+   * panel, restoring [centerPanel] to its original parent when disabled or disposed. The side panels added by [addTopPanel] and
+   * [addBottomPanel] are hidden while Layout Inspector is active.
    */
   internal val isLayoutInspectorActive: Boolean
     get() = centerPanel.parent?.parent !== notificationHolderPanel
+
+  /** Panels added by [addTopPanel] and [addBottomPanel]. They are hidden while the embedded Layout Inspector is active. */
+  private val sidePanels = mutableListOf<JComponent>()
+
+  /** Side panels explicitly closed by the user. */
+  private val closedSidePanels = hashSetOf<JComponent>()
 
   private val displayPanelsMap = Int2ObjectRBTreeMap<T>()
   internal val displayPanels: Collection<T>
@@ -151,15 +144,41 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
 
   init {
     background = primaryPanelBackground
-    val layoutStrategy =
-      if (StudioFlags.RUNNING_DEVICES_WRAP_TOOLBAR.get()) ToolbarLayoutStrategy.WRAP_STRATEGY else ToolbarLayoutStrategy.AUTOLAYOUT_STRATEGY
-    mainToolbar = createToolbar(mainToolbarId, layoutStrategy, initialToolbarPlacement)
+    mainToolbar = createToolbar(mainToolbarId, ToolbarLayoutStrategy.AUTOLAYOUT_STRATEGY, initialToolbarPlacement)
     secondaryToolbar = createToolbar(STREAMING_SECONDARY_TOOLBAR_ID, ToolbarLayoutStrategy.NOWRAP_STRATEGY, initialToolbarPlacement)
     secondaryToolbar.isReservePlaceAutoPopupIcon = false
 
     addToCenter(notificationHolderPanel)
 
+    // The embedded Layout Inspector is activated and deactivated by reparenting centerPanel.
+    centerPanel.addHierarchyListener { event ->
+      if (event.changeFlags and HierarchyEvent.PARENT_CHANGED.toLong() != 0L) {
+        updateSidePanelVisibility()
+      }
+    }
+
     updateToolbar()
+  }
+
+  /** Hides the side panels when the embedded Layout Inspector is active and shows them when it is not. */
+  private fun updateSidePanelVisibility() {
+    val visible = !isLayoutInspectorActive
+    for (sidePanel in sidePanels) {
+      sidePanel.isVisible = visible && sidePanel !in closedSidePanels
+    }
+  }
+
+  /** Shows or hides a side panel added by [addTopPanel] or [addBottomPanel], remembering the user-closed state. */
+  protected fun setSidePanelVisible(sidePanel: JComponent, visible: Boolean) {
+    if (visible) {
+      closedSidePanels.remove(sidePanel)
+    } else {
+      closedSidePanels.add(sidePanel)
+    }
+    sidePanel.isVisible = visible && !isLayoutInspectorActive
+    revalidate()
+    repaint()
+    ActivityTracker.getInstance().inc()
   }
 
   private fun updateToolbar() {
@@ -167,11 +186,8 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
     toolbarPanel.removeAll()
     when (toolbarPlacement) {
       ToolbarPlacement.HORIZONTAL -> {
-        mainToolbar.setOrientation(SwingConstants.HORIZONTAL)
-        mainToolbar.layoutStrategy =
-          if (StudioFlags.RUNNING_DEVICES_WRAP_TOOLBAR.get()) ToolbarLayoutStrategy.WRAP_STRATEGY
-          else ToolbarLayoutStrategy.AUTOLAYOUT_STRATEGY
-        secondaryToolbar.setOrientation(SwingConstants.HORIZONTAL)
+        mainToolbar.orientation = SwingConstants.HORIZONTAL
+        secondaryToolbar.orientation = SwingConstants.HORIZONTAL
         toolbarPanel.add(mainToolbar.component, BorderLayout.CENTER)
         toolbarPanel.add(secondaryToolbar.component, BorderLayout.EAST)
         toolbarPanel.border = IdeBorderFactory.createBorder(JBColor.border(), SideBorder.BOTTOM)
@@ -179,9 +195,8 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
         addToTop(toolbarPanel)
       }
       ToolbarPlacement.VERTICAL -> {
-        mainToolbar.setOrientation(SwingConstants.VERTICAL)
-        mainToolbar.layoutStrategy = ToolbarLayoutStrategy.AUTOLAYOUT_STRATEGY
-        secondaryToolbar.setOrientation(SwingConstants.VERTICAL)
+        mainToolbar.orientation = SwingConstants.VERTICAL
+        secondaryToolbar.orientation = SwingConstants.VERTICAL
         toolbarPanel.add(mainToolbar.component, BorderLayout.CENTER)
         toolbarPanel.add(secondaryToolbar.component, BorderLayout.SOUTH)
         toolbarPanel.border = IdeBorderFactory.createBorder(JBColor.border(), SideBorder.RIGHT)
@@ -202,6 +217,7 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
     panel.addToTop(topPanel)
     panel.addToCenter(notificationHolderPanel)
     addToCenter(panel)
+    addSidePanel(topPanel)
   }
 
   /** Adds the given panel below the central content panel. */
@@ -210,14 +226,20 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
     panel.addToCenter(notificationHolderPanel)
     panel.addToBottom(bottomPanel)
     addToCenter(panel)
+    addSidePanel(bottomPanel)
+  }
+
+  private fun addSidePanel(sidePanel: JComponent) {
+    sidePanels.add(sidePanel)
+    sidePanel.isVisible = !isLayoutInspectorActive
   }
 
   override fun addNotification(notificationPanel: EditorNotificationPanel) {
-    findNotificationHolderPanel()?.addNotification(notificationPanel)
+    notificationHolderPanel.addNotification(notificationPanel)
   }
 
   override fun removeNotification(notificationPanel: EditorNotificationPanel) {
-    findNotificationHolderPanel()?.removeNotification(notificationPanel)
+    notificationHolderPanel.removeNotification(notificationPanel)
   }
 
   override fun addDeviceDisplayListener(listener: DeviceDisplayListener) {
@@ -321,49 +343,47 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
         .createBalloon()
 
     val positionTracker =
-      object : PositionTracker<Balloon>(toolbarComponent), ComponentListener, ContainerListener {
-        private var lastToolbarButton: Component? = null
-
-        init {
-          toolbarComponent.addContainerListener(this)
-          Disposer.register(this) {
-            lastToolbarButton?.removeComponentListener(this)
-            toolbarComponent.removeContainerListener(this)
-          }
-        }
+      object : PositionTracker<Balloon>(toolbarComponent), ContainerListener {
+        private var initialized = false
 
         override fun recalculateLocation(balloon: Balloon): RelativePoint {
-          val button = toolbarComponent.components.findLast { it.isVisible && it.width != 0 }
-          if (button !== lastToolbarButton) {
-            lastToolbarButton?.removeComponentListener(this)
-            button?.addComponentListener(this)
-            lastToolbarButton = button
+          if (!initialized) {
+            initialized = true
+            toolbarComponent.addContainerListener(this)
+            for (child in toolbarComponent.components) {
+              child.addComponentListener(this)
+            }
+            Disposer.register(this) {
+              toolbarComponent.removeContainerListener(this)
+              for (child in toolbarComponent.components) {
+                child.removeComponentListener(this)
+              }
+            }
           }
-          val p = button?.let { Point(it.x + it.width, it.y + it.height) } ?: Point()
+          val button =
+            toolbarComponent.components.findLast {
+              it.isVisible &&
+                it.width > 0 &&
+                it.height > 0 &&
+                it.x in 0 until toolbarComponent.width &&
+                it.y in 0 until toolbarComponent.height
+            }
+          val p =
+            when {
+              button != null -> Point(button.x + button.width, button.y + button.height)
+              toolbarComponent.components.any { it.isVisible && it.width > 0 } -> Point(toolbarComponent.width, toolbarComponent.height)
+              else -> Point()
+            }
           return RelativePoint(component, p)
         }
 
-        override fun componentResized(e: ComponentEvent) {
-          revalidate()
-        }
-
-        override fun componentMoved(e: ComponentEvent) {
-          revalidate()
-        }
-
-        override fun componentShown(e: ComponentEvent) {
-          revalidate()
-        }
-
-        override fun componentHidden(e: ComponentEvent) {
-          revalidate()
-        }
-
         override fun componentAdded(event: ContainerEvent) {
+          event.child.addComponentListener(this)
           revalidate()
         }
 
         override fun componentRemoved(event: ContainerEvent) {
+          event.child.removeComponentListener(this)
           revalidate()
         }
       }
@@ -385,8 +405,6 @@ internal abstract class AbstractDevicePanel<T : AbstractDisplayPanel<*>>(
     ActionToolbarUtil.makeToolbarNavigable(toolbar)
     return toolbar
   }
-
-  private fun findNotificationHolderPanel() = primaryDisplayView?.getParentOfType<NotificationHolderPanel>()
 
   internal interface UiState
 }

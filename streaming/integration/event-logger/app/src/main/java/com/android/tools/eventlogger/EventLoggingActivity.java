@@ -20,6 +20,7 @@ import static android.view.View.VISIBLE;
 
 import android.app.ActionBar;
 import android.app.Activity;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -27,23 +28,46 @@ import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.window.OnBackInvokedDispatcher;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 
 public class EventLoggingActivity extends Activity {
 
   private static final String TAG = "EventLogger";
+  // Optional intent extra specifying a loopback TCP port (forwarded to the host via `adb reverse`)
+  // to stream events to. Used by integration tests for reliable, lossless event delivery since
+  // logd/adb logcat can drop lines under load.
+  private static final String EXTRA_PORT = "port";
+  private static final String END_OF_STREAM = "\0";
   private static final long POINTER_HIDE_DELAY_MILLIS = 5000;
   private final Runnable pointerHider = () -> this.crosshair.setVisibility(INVISIBLE);
   private FrameLayout layout;
   private ImageView crosshair;
   private Handler scheduler;
+  private volatile BlockingQueue<String> eventQueue;
 
   @Override
   public void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
     scheduler = new Handler(Looper.getMainLooper());
     getWindow().requestFeature(Window.FEATURE_ACTION_BAR);
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      WindowManager.LayoutParams lp = getWindow().getAttributes();
+      lp.layoutInDisplayCutoutMode =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+          ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+          : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+      getWindow().setAttributes(lp);
+    }
     ActionBar actionBar = getActionBar();
     if (actionBar != null) {
       actionBar.hide();
@@ -55,53 +79,124 @@ public class EventLoggingActivity extends Activity {
     crosshair.setScaleType(ImageView.ScaleType.CENTER);
     crosshair.setVisibility(INVISIBLE);
     layout.addView(crosshair);
+
+    // Apps targeting recent API levels don't receive key events for the Back button.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> logEvent("BACK INVOKED"));
+    }
+
+    // If launched with `--ei port <port>`, stream events over a loopback TCP socket in addition to
+    // logcat. Events are queued from the UI thread so they are buffered until the socket connects
+    // without blocking the main thread.
+    int port = getIntent().getIntExtra(EXTRA_PORT, -1);
+    if (port > 0 && port <= 65535) {
+      eventQueue = new LinkedBlockingQueue<>();
+      Thread senderThread = new Thread(() -> sendEvents(port), "EventLoggerSender");
+      senderThread.setDaemon(true);
+      senderThread.start();
+    } else if (port != -1) {
+      Log.e(TAG, "Ignoring invalid port: " + port);
+    }
+  }
+
+  @Override
+  protected void onDestroy() {
+    BlockingQueue<String> queue = eventQueue;
+    if (queue != null) {
+      queue.offer(END_OF_STREAM);
+    }
+    super.onDestroy();
+  }
+
+  /**
+   * Connects to the host test's forwarded loopback TCP socket and writes each queued event as a
+   * newline-delimited {@code "EventLogger: <message>"} line until {@link #END_OF_STREAM} is seen.
+   */
+  private void sendEvents(int port) {
+    BlockingQueue<String> queue = eventQueue;
+    try (Socket socket = new Socket("127.0.0.1", port);
+         BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
+      while (true) {
+        String event = queue.take();
+        if (END_OF_STREAM.equals(event)) {
+          break;
+        }
+        writer.write(TAG);
+        writer.write(": ");
+        writer.write(event);
+        writer.newLine();
+        writer.flush();
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (IOException e) {
+      Log.e(TAG, "Failed to send events to port " + port, e);
+    } finally {
+      eventQueue = null;
+    }
+  }
+
+  private void logEvent(String message) {
+    Log.i(TAG, message);
+    BlockingQueue<String> queue = eventQueue;
+    if (queue != null) {
+      queue.offer(message);
+    }
   }
 
   @Override
   public void onResume() {
     super.onResume();
-    Log.i(TAG, "RESUMED");
+    logEvent("RESUMED");
+  }
+
+  @Override
+  public void onWindowFocusChanged(boolean hasFocus) {
+    super.onWindowFocusChanged(hasFocus);
+    if (hasFocus) {
+      logEvent("FOCUSED");
+    }
   }
 
   @Override
   public boolean onKeyDown(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
-    Log.i(TAG, "KEY DOWN: " + keyCode);
+    logEvent("KEY DOWN: " + keyCode);
     return true;
   }
 
   @Override
   public boolean onKeyLongPress(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
-    Log.i(TAG, "KEY LONG PRESS: " + keyCode);
+    logEvent("KEY LONG PRESS: " + keyCode);
     return true;
   }
 
   @Override
   public boolean onKeyMultiple(int keyCode, int count, KeyEvent event) {
     Log.d(TAG, event.toString());
-    Log.i(TAG, "KEY MULTIPLE: " + keyCode + " (count=" + count + ")");
+    logEvent("KEY MULTIPLE: " + keyCode + " (count=" + count + ")");
     return true;
   }
 
   @Override
   public boolean onKeyShortcut(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
-    Log.i(TAG, "KEY SHORTCUT: " + keyCode);
+    logEvent("KEY SHORTCUT: " + keyCode);
     return true;
   }
 
   @Override
   public boolean onKeyUp(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
-    Log.i(TAG, "KEY UP: " + keyCode);
+    logEvent("KEY UP: " + keyCode);
     return true;
   }
 
   @Override
   public boolean onTouchEvent(MotionEvent event) {
     Log.d(TAG, event.toString());
-    Log.i(TAG, "TOUCH EVENT: " + MotionEvent.actionToString(event.getAction()) + pointersToString(event));
+    logEvent("TOUCH EVENT: " + MotionEvent.actionToString(event.getAction()) + pointersToString(event));
     if (event.getAction() == MotionEvent.ACTION_DOWN) {
       crosshair.setImageResource(R.drawable.crosshair_filled);
     }
@@ -125,7 +220,7 @@ public class EventLoggingActivity extends Activity {
       buf.append(pointersToString(event));
       showPointer(event.getX(0), event.getY(0));
     }
-    Log.i(TAG, buf.toString());
+    logEvent(buf.toString());
     return true;
   }
 
@@ -133,7 +228,7 @@ public class EventLoggingActivity extends Activity {
     for (int i = 0; i < event.getPointerCount(); ++i) {
       buf
         // Coordinates of the pointer at the time of the scrolling.
-        .append(" (").append(event.getX(i)).append(",").append(event.getY(i)).append(")")
+        .append(" (").append(getDisplayX(event, i)).append(",").append(getDisplayY(event, i)).append(")")
         // Vertical scroll component.
         .append(" v=").append(event.getAxisValue(MotionEvent.AXIS_VSCROLL, i))
         // Horizontal scroll component.
@@ -144,9 +239,17 @@ public class EventLoggingActivity extends Activity {
   private String pointersToString(MotionEvent event) {
     StringBuilder result = new StringBuilder();
     for (int i = 0; i < event.getPointerCount(); ++i) {
-      result.append(" (").append(event.getX(i)).append(",").append(event.getY(i)).append(")");
+      result.append(" (").append(getDisplayX(event, i)).append(",").append(getDisplayY(event, i)).append(") p=").append(event.getPressure(i));
     }
     return result.toString();
+  }
+
+  private static float getDisplayX(MotionEvent event, int pointerIndex) {
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? event.getRawX(pointerIndex) : event.getX(pointerIndex);
+  }
+
+  private static float getDisplayY(MotionEvent event, int pointerIndex) {
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? event.getRawY(pointerIndex) : event.getY(pointerIndex);
   }
 
   private void showPointer(float x, float y) {

@@ -1,0 +1,36 @@
+Workspace model changed #1, phase: ADDITIONAL_MODEL_PHASE
+    Roots changed
+    Replaced: JavaProjectSettingsEntity for the IDE project
+    With:     JavaProjectSettingsEntity for the IDE project
+Workspace model changed #2, phase: N/A
+Workspace model changed #3, phase: N/A
+    Replaced: ModuleEntity for ModuleId(name=p)
+    With:     ModuleEntity for ModuleId(name=p)
+    Replaced: ModuleEntity for ModuleId(name=p.app)
+    With:     ModuleEntity for ModuleId(name=p.app)
+    Replaced: ContentRootEntity url: <empty>
+    With:     ContentRootEntity url: <empty>
+    Replaced: ContentRootEntity url: app
+    With:     ContentRootEntity url: app
+    Added ExcludeUrlEntity url: .gradle
+    Added ExcludeUrlEntity url: app/.gradle
+    Added ExcludeUrlEntity url: app/build
+    Added ExcludeUrlEntity url: build
+    Removed ExcludeUrlEntity url: .gradle
+    Removed ExcludeUrlEntity url: app/.gradle
+    Removed ExcludeUrlEntity url: app/build
+    Removed ExcludeUrlEntity url: build
+    Replaced: LibraryEntity: Gradle: org.jetbrains.kotlin:kotlin-stdlib:<AGP_BUILT_IN_KOTLIN_VERSION>
+    With:     LibraryEntity: Gradle: org.jetbrains.kotlin:kotlin-stdlib:<AGP_BUILT_IN_KOTLIN_VERSION>
+    Replaced: LibraryEntity: Gradle: org.jetbrains:annotations:13.0
+    With:     LibraryEntity: Gradle: org.jetbrains:annotations:13.0
+    Replaced: FacetEntity for FacetId(name=Android-Gradle, type=FacetEntityTypeId(name=android-gradle), parentId=ModuleId(name=p.app))
+    With:     FacetEntity for FacetId(name=Android-Gradle, type=FacetEntityTypeId(name=android-gradle), parentId=ModuleId(name=p.app))
+    Added LibraryMavenCoordinateEntity for Gradle: org.jetbrains.kotlin:kotlin-stdlib:<AGP_BUILT_IN_KOTLIN_VERSION>
+    Added LibraryMavenCoordinateEntity for Gradle: org.jetbrains:annotations:13.0
+    Removed LibraryMavenCoordinateEntity for Gradle: org.jetbrains.kotlin:kotlin-stdlib:<AGP_BUILT_IN_KOTLIN_VERSION>
+    Removed LibraryMavenCoordinateEntity for Gradle: org.jetbrains:annotations:13.0
+    Added(newEntity=GradleModuleEntity-:-2)
+    Added(newEntity=GradleModuleEntity-:-3)
+    Removed(oldEntity=GradleModuleEntity-:-0)
+    Removed(oldEntity=GradleModuleEntity-:-1)

@@ -17,6 +17,7 @@ package com.android.tools.rendering;
 
 import static com.android.SdkConstants.ANDROID_LAYOUT_RESOURCE_PREFIX;
 import static com.android.SdkConstants.ANDROID_PKG_PREFIX;
+import static com.android.SdkConstants.ANDROID_SUPPORT_PKG_PREFIX;
 import static com.android.SdkConstants.EXPANDABLE_LIST_VIEW;
 import static com.android.SdkConstants.FQCN_GRID_VIEW;
 import static com.android.SdkConstants.FQCN_SPINNER;
@@ -159,8 +160,10 @@ public class LayoutMetadata {
 
 
   /**
-   * For the given class, finds and returns the nearest super class which is a ListView
-   * or an ExpandableListView or a GridView (which uses a list adapter), or returns null.
+   * For the given class, finds and returns the nearest super class which is a ListView,
+   * ExpandableListView, GridView, or Spinner (which uses a list adapter), or returns null.
+   * Support library classes ({@code android.support.*}) are walked like app classes rather
+   * than stopping at the {@code android.} framework prefix.
    *
    * @param clz the class of the view object
    * @return the fully qualified class name of the list ancestor, or null if there
@@ -173,7 +176,10 @@ public class LayoutMetadata {
         || fqcn.equals(FQCN_GRID_VIEW) || fqcn.equals(FQCN_SPINNER)) {
       return fqcn;
     }
-    else if (fqcn.startsWith(ANDROID_PKG_PREFIX)) {
+    else if (fqcn.startsWith(ANDROID_PKG_PREFIX) && !fqcn.startsWith(ANDROID_SUPPORT_PKG_PREFIX)) {
+      // A framework class that isn't an adapter view. Support library classes, such as
+      // android.support.v7.widget.AppCompatSpinner, also start with "android." but extend
+      // framework adapter views, so keep walking their hierarchy.
       return null;
     }
     Class<?> superClass = clz.getSuperclass();

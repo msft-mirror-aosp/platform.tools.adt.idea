@@ -28,10 +28,10 @@ import org.jetbrains.kotlin.util.capitalizeDecapitalize.capitalizeAsciiOnly
 
 // This Gradle version is exclusively used for the Sync Comparison Benchmarks and gets updated
 // frequently. Please do not use for other purposes
-const val GRADLE_SNAPSHOT_VERSION = "9.10.0-20261108003312+0000"
+const val GRADLE_SNAPSHOT_VERSION = "10.0.0-20261206002027+0000"
 // For available versions:
 // https://maven.pkg.jetbrains.space/kotlin/p/kotlin/dev/org/jetbrains/kotlin/kotlin-compiler/maven-metadata.xml
-const val KOTLIN_SNAPSHOT_VERSION = "2.5.20-dev-3466"
+const val KOTLIN_SNAPSHOT_VERSION = "2.5.20-dev-7326"
 
 /** An AGP Version definition to be used in AGP integration tests. */
 enum class AgpVersionSoftwareEnvironmentDescriptor(
@@ -212,6 +212,7 @@ class SnapshotContext(
   projectName: String,
   agpVersion: AgpVersionSoftwareEnvironmentDescriptor,
   override val snapshotDirectoryWorkspaceRelativePath: String,
+  override val kgpSnapshotSuffix: SnapshotSuffix? = null,
 ) : SnapshotComparisonTest {
 
   private val name: String =
@@ -287,10 +288,11 @@ private fun AgpVersionSoftwareEnvironmentDescriptor.gradleSuffix(): String {
   return gradleVersion?.let { "Gradle_${it}_" }.orEmpty()
 }
 
-/** Returns the built-in Kotlin version associated with the AGP version. */
-fun AgpVersionSoftwareEnvironmentDescriptor.getBuiltInKotlinVersion(): String? {
+/** Returns the built-in Kotlin version associated with the AGP software environment. */
+fun AgpVersionSoftwareEnvironment.getBuiltInKotlinVersion(): String? {
+  val version = agpVersion
   return when {
-    agpVersion == null -> AGP_BUILT_IN_KOTLIN_VERSION
-    else -> AgpVersion.parse(agpVersion).getKotlinVersion()
+    version == null -> if (explicitKotlinGradlePlugin) kotlinVersion ?: AGP_BUILT_IN_KOTLIN_VERSION else AGP_BUILT_IN_KOTLIN_VERSION
+    else -> AgpVersion.parse(version).getKotlinVersion()
   }
 }

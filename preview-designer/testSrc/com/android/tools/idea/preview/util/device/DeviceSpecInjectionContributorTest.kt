@@ -18,10 +18,13 @@ package com.android.tools.idea.preview.util.device
 import com.android.tools.idea.kotlin.fqNameMatches
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.caret
+import com.google.common.truth.Truth.assertThat
 import com.intellij.ide.highlighter.JavaFileType
 import com.intellij.lang.injection.general.LanguageInjectionContributor
+import com.intellij.lang.injection.general.SimpleInjection
 import com.intellij.lang.java.JavaLanguage
 import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.util.Disposer
 import com.intellij.psi.PsiAnnotation
 import com.intellij.psi.PsiElement
 import com.intellij.psi.util.parentOfType
@@ -29,8 +32,8 @@ import com.intellij.testFramework.fixtures.InjectionTestFixture
 import org.jetbrains.kotlin.idea.KotlinFileType
 import org.jetbrains.kotlin.idea.KotlinLanguage
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Rule
@@ -152,21 +155,21 @@ internal class DeviceSpecInjectionContributorTest {
         .trimIndent(),
     )
     val injectedElementsAndTexts = runReadAction { injectionFixture.getAllInjections().map { Pair(it.first.text, it.second.text) } }
-    assertEquals(3, injectedElementsAndTexts.size)
-    // Assert the text of the elements marked for Injection
-    assertEquals(""""spec:width=673.5dp,"""", injectedElementsAndTexts[0].first)
-    assertEquals(""""width=10dp,height="""", injectedElementsAndTexts[1].first)
-    assertEquals(""""spec:width=1080px,"""", injectedElementsAndTexts[2].first)
-
-    // Assert the contents of the Injected file, should reflect the resolved text in the `device`
-    // parameter
-    assertEquals("spec:width=673.5dp,height=841dp,chinSize=11dp", injectedElementsAndTexts[0].second)
-    assertEquals("spec:width=10dp,height=841dp", injectedElementsAndTexts[1].second)
-    assertEquals("spec:width=1080px,height=1900px", injectedElementsAndTexts[2].second)
+    assertThat(injectedElementsAndTexts)
+      .containsExactly(
+        """"spec:width=673.5dp,"""" to "spec:width=673.5dp,height=841dp,chinSize=11dp",
+        """"height="""" to "spec:width=673.5dp,height=841dp,chinSize=11dp",
+        "\"\"" to "spec:width=673.5dp,height=841dp,chinSize=11dp",
+        """""${'"'},chinSize=11dp""${'"'}""" to "spec:width=673.5dp,height=841dp,chinSize=11dp",
+        """"width=10dp,height="""" to "spec:width=10dp,height=841dp",
+        """"spec:width=1080px,"""" to "spec:width=1080px,height=1900px",
+        """"height="""" to "spec:width=1080px,height=1900px",
+      )
+      .inOrder()
   }
 
   @Test
-  fun onlyOneExpressionInjectedInConcatenatedDeviceSpec() {
+  fun allExpressionsInjectedInConcatenatedDeviceSpec() {
     rule.fixture.configureByText(
       KotlinFileType.INSTANCE,
       // language=kotlin
@@ -195,7 +198,7 @@ internal class DeviceSpecInjectionContributorTest {
       """
         .trimIndent(),
     )
-    runReadAction { assertThrows(Throwable::class.java) { injectionFixture.assertInjectedLangAtCaret(DeviceSpecLanguage.id) } }
+    runReadAction { injectionFixture.assertInjectedLangAtCaret(DeviceSpecLanguage.id) }
   }
 
   @Test
@@ -293,6 +296,156 @@ internal class DeviceSpecInjectionContributorTest {
         .trimIndent(),
     )
     runReadAction { assertThrows(Throwable::class.java) { injectionFixture.assertInjectedLangAtCaret(DeviceSpecLanguage.id) } }
+  }
+
+  @Test
+  fun nonDeviceSpecInjectionPreservedInValueArgument() {
+    val javaContributor = LanguageInjectionContributor { context ->
+      if (context is KtStringTemplateExpression) SimpleInjection(JavaLanguage.INSTANCE, "class A { ", " }", null) else null
+    }
+    LanguageInjectionContributor.INJECTOR_EXTENSION.addExplicitExtension(KotlinLanguage.INSTANCE, javaContributor)
+    Disposer.register(fixture.testRootDisposable) {
+      LanguageInjectionContributor.INJECTOR_EXTENSION.removeExplicitExtension(KotlinLanguage.INSTANCE, javaContributor)
+    }
+
+    rule.fixture.configureByText(
+      KotlinFileType.INSTANCE,
+      // language=kotlin
+      """
+      fun acceptJava(code: String) {}
+
+      fun test() {
+        acceptJava("int x = 1;$caret")
+      }
+      """
+        .trimIndent(),
+    )
+    runReadAction {
+      injectionFixture.assertInjectedLangAtCaret(JavaLanguage.INSTANCE.id)
+      injectionFixture.assertInjectedContent("class A { int x = 1; }")
+    }
+  }
+
+  @Test
+  fun injectedInInterpolatedExpressionForDeviceParameter() {
+    rule.fixture.configureByText(
+      KotlinFileType.INSTANCE,
+      // language=kotlin
+      """
+      import test.Preview
+
+      const val specPref = "spec:"
+      const val baseSpec = "width=1080px"
+      const val widthDp = 411
+
+      @Preview(device = "spec:${'$'}baseSpec,height=1920px")
+      @Preview(device = "spec:width=${'$'}{widthDp}dp,height=891dp")
+      @Preview(device = "spec:${'$'}baseSpec," + "orientation=portrait")
+      @Preview(device = ("spec:width=" + (1000 + 80)) + "px,height=1920px")
+      @Preview(device = specPref + baseSpec + ",height=1920px")
+      @Preview(device = specPref + "")
+      @Preview(device = specPref + "${'$'}baseSpec")
+      fun preview1() {}
+      """
+        .trimIndent(),
+    )
+    val injectedElementsAndTexts = runReadAction { injectionFixture.getAllInjections().map { it.first.text to it.second.text } }
+    assertThat(injectedElementsAndTexts)
+      .containsExactly(
+        """"spec:${'$'}baseSpec,height=1920px"""" to "spec:width=1080px,height=1920px",
+        """"spec:width=${'$'}{widthDp}dp,height=891dp"""" to "spec:width=411dp,height=891dp",
+        """"spec:${'$'}baseSpec,"""" to "spec:width=1080px,orientation=portrait",
+        """"orientation=portrait"""" to "spec:width=1080px,orientation=portrait",
+        """"spec:width="""" to "spec:width=1080px,height=1920px",
+        """"px,height=1920px"""" to "spec:width=1080px,height=1920px",
+        """",height=1920px"""" to "spec:width=1080px,height=1920px",
+        "\"\"" to "spec:",
+        """"${'$'}baseSpec"""" to "spec:width=1080px",
+      )
+      .inOrder()
+
+    rule.fixture.configureByText(
+      KotlinFileType.INSTANCE,
+      // language=kotlin
+      """
+      import test.Preview
+
+      const val specPref = "spec:"
+
+      @Preview(device = specPref + "$caret")
+      fun previewEmptyWithPrefix() {}
+      """
+        .trimIndent(),
+    )
+    runReadAction {
+      injectionFixture.assertInjectedLangAtCaret(DeviceSpecLanguage.id)
+      injectionFixture.assertInjectedContent("spec:")
+    }
+
+    rule.fixture.configureByText(
+      KotlinFileType.INSTANCE,
+      // language=kotlin
+      """
+      import test.Preview
+
+      @Preview(device = "spec:width=1080px," + "$caret")
+      fun previewTrailingEmptySegment() {}
+      """
+        .trimIndent(),
+    )
+    runReadAction {
+      injectionFixture.assertInjectedLangAtCaret(DeviceSpecLanguage.id)
+      injectionFixture.assertInjectedContent("spec:width=1080px,")
+    }
+
+    rule.fixture.configureByText(
+      KotlinFileType.INSTANCE,
+      // language=kotlin
+      """
+      import test.Preview
+
+      const val baseSpec = "width=1080px,"
+
+      @Preview(device = "spec:${'$'}{baseSpec}$caret")
+      fun previewTrailingInterpolation() {}
+      """
+        .trimIndent(),
+    )
+    runReadAction {
+      injectionFixture.assertInjectedLangAtCaret(DeviceSpecLanguage.id)
+      injectionFixture.assertInjectedContent("spec:width=1080px,")
+    }
+  }
+
+  @Test
+  fun explicitDeviceSpecInjectionDoesNotBleedToSiblingArguments() {
+    val explicitDeviceSpecContributor = LanguageInjectionContributor { context ->
+      if (context is KtStringTemplateExpression && context.text.contains("spec:")) {
+        SimpleInjection(DeviceSpecLanguage, "", "", null)
+      } else {
+        null
+      }
+    }
+    LanguageInjectionContributor.INJECTOR_EXTENSION.addExplicitExtension(KotlinLanguage.INSTANCE, explicitDeviceSpecContributor)
+    Disposer.register(fixture.testRootDisposable) {
+      LanguageInjectionContributor.INJECTOR_EXTENSION.removeExplicitExtension(KotlinLanguage.INSTANCE, explicitDeviceSpecContributor)
+    }
+
+    rule.fixture.configureByText(
+      KotlinFileType.INSTANCE,
+      // language=kotlin
+      """
+      annotation class Holder(val items: Array<String>)
+
+      @Holder(items = ["spec:width=1080px", "unrelated$caret"])
+      fun held() {}
+      """
+        .trimIndent(),
+    )
+    runReadAction {
+      injectionFixture.assertInjectedLangAtCaret(null)
+      injectionFixture.assertInjectedContent("spec:width=1080px")
+    }
   }
 
   private fun assertFailsOnPreviewParameter(parameterName: String) {

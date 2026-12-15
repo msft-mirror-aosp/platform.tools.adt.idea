@@ -51,6 +51,9 @@ import javax.swing.JPanel
 class VisibilityBadgeColumn(private val badgeUpdated: () -> Unit) : IconColumn("Visibility") {
   private val unsetIcon = ColoredIconGenerator.generateDeEmphasizedIcon(StudioIcons.LayoutEditor.Properties.VISIBLE)
 
+  // The visibility is read from the XML attributes:
+  override val requiresReadLock = true
+
   override fun getIcon(item: Any): Icon? = (item as? NlComponent)?.combinedVisibility?.icon
 
   override fun getHoverIcon(item: Any): Icon? = if ((item as? NlComponent)?.combinedVisibility == Visibility.NONE) unsetIcon else null

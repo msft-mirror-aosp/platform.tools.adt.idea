@@ -34,7 +34,7 @@ class UseAndroidXDefaultRefactoringProcessor : AbstractBooleanPropertyDefaultRef
   override val insertPropertyText = AgpUpgradeBundle.message("useAndroidXDefaultRefactoringProcessor.enable.usageType")
   override val tooltip = AgpUpgradeBundle.message("useAndroidXDefaultRefactoringProcessor.tooltipText")
   override val usageViewHeader = AgpUpgradeBundle.message("useAndroidXDefaultRefactoringProcessor.usageView.header")
-  override val necessityInfo = PointNecessity(AgpVersion.parse("9.0.0-alpha01"))
+  override val necessityInfo = PointNecessity(DEFAULT_CHANGED)
   override val readMoreUrlRedirect = ReadMoreUrlRedirect("use-androidx-default")
 
   override fun getRefactoringId() = "com.android.tools.agp.upgrade.useAndroidX"
@@ -42,4 +42,8 @@ class UseAndroidXDefaultRefactoringProcessor : AbstractBooleanPropertyDefaultRef
   override fun getCommandName() = AgpUpgradeBundle.message("useAndroidXDefaultRefactoringProcessor.commandName")
 
   override fun getShortDescription() = AgpUpgradeBundle.message("useAndroidXDefaultRefactoringProcessor.shortDescription")
+
+  companion object {
+    val DEFAULT_CHANGED = AgpVersion.parse("9.0.0-alpha01")
+  }
 }

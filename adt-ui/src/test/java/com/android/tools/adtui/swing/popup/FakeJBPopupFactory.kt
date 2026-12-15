@@ -21,6 +21,7 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.actionSystem.impl.PresentationFactory
@@ -280,6 +281,9 @@ class FakeJBPopupFactory(val disposable: Disposable) : JBPopupFactory() {
   }
 
   override fun guessBestPopupLocation(component: JComponent): RelativePoint = RelativePoint(component, Point(0, 0))
+
+  override fun guessBestPopupLocation(action: AnAction, event: AnActionEvent): RelativePoint =
+    (event.inputEvent?.component as? JComponent)?.let(::guessBestPopupLocation) ?: guessBestPopupLocation(event.dataContext)
 
   override fun guessBestPopupLocation(dataContext: DataContext): RelativePoint =
     guessBestPopupLocation(PlatformCoreDataKeys.CONTEXT_COMPONENT.getData(dataContext) as JComponent)

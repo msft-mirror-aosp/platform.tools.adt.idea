@@ -15,13 +15,15 @@
  */
 package com.android.tools.idea.gradle.model.ndk.v2
 
+import com.android.tools.idea.gradle.model.impl.FileImpl
+import com.android.tools.idea.gradle.model.impl.toImpl
 import java.io.File
+import java.io.Serializable
 
 /** Response returned by Gradle to Android Studio containing information about a native ABI under a module and variant. */
-interface IdeNativeAbi {
+data class IdeNativeAbi(
   /** The ABI name. This value aligns with [com.android.build.gradle.internal.core.Abi.tag]. For example, "x86_64", "arm64-v8a". */
-  val name: String
-
+  val name: String,
   /**
    * File containing compiler flags.
    *
@@ -30,15 +32,13 @@ interface IdeNativeAbi {
    *
    * This file is generated if requested in `NativeModelBuilderParameter`.
    */
-  val sourceFlagsFile: File
-
+  val sourceFlagsFile: FileImpl,
   /**
    * Text file containing a list of folders that contains shared libraries used by the APK.
    *
    * This file is generated if requested in `NativeModelBuilderParameter`.
    */
-  val symbolFolderIndexFile: File
-
+  val symbolFolderIndexFile: FileImpl,
   /**
    * Text file containing a list of build files for the native build system used by this projects.
    *
@@ -46,8 +46,7 @@ interface IdeNativeAbi {
    *
    * This file is generated if requested in `NativeModelBuilderParameter`.
    */
-  val buildFileIndexFile: File
-
+  val buildFileIndexFile: FileImpl,
   /**
    * Text file containing a list of additional project files that are known to the build system.
    *
@@ -55,5 +54,19 @@ interface IdeNativeAbi {
    *
    * This file is generated if requested in `NativeModelBuilderParameter`.
    */
-  val additionalProjectFilesIndexFile: File?
+  val additionalProjectFilesIndexFile: FileImpl?,
+) : Serializable {
+  constructor(
+    name: String,
+    sourceFlagsFile: File,
+    symbolFolderIndexFile: File,
+    buildFileIndexFile: File,
+    additionalProjectFilesIndexFile: File?,
+  ) : this(
+    name,
+    sourceFlagsFile.toImpl(),
+    symbolFolderIndexFile.toImpl(),
+    buildFileIndexFile.toImpl(),
+    additionalProjectFilesIndexFile?.toImpl(),
+  )
 }

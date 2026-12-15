@@ -26,8 +26,10 @@ import com.android.tools.adtui.model.StreamingTimeline;
 import com.android.tools.adtui.model.updater.Updater;
 import com.android.tools.adtui.swing.FakeKeyboard;
 import com.android.tools.adtui.swing.FakeUi;
+import com.intellij.openapi.client.ClientSystemInfo;
 import java.awt.BorderLayout;
 import java.awt.Graphics;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseWheelEvent;
 import java.awt.image.BufferedImage;
@@ -165,7 +167,8 @@ public class TimelineScrollbarTest {
 
   @Test
   public void testPan() {
-    double delta = myTimeline.getPanWheelDelta();
+    double panScale = ClientSystemInfo.isMac() ? 1.0 : TimelineScrollbar.NON_MAC_STREAMING_PAN_MULTIPLIER;
+    double delta = myTimeline.getPanWheelDelta() * panScale;
     myUi.keyboard.press(KeyEvent.VK_SHIFT); // Shift+wheel == pan
     myUi.mouse.wheel(50, 50, 1);
     // Advance the timer so that the StreamingTimeline update method is called, handling the stored scroll wheel events.
@@ -369,5 +372,79 @@ public class TimelineScrollbarTest {
     myTimer.tick(TimeUnit.SECONDS.toNanos(5));
     assertEquals(0, myTimeline.getViewRange().getMin(), EPSILON);
     assertEquals(5000, myTimeline.getViewRange().getMax(), EPSILON);
+  }
+
+  private static MouseWheelEvent horizontalWheelEvent(
+    JPanel source, int scrollType, int scrollAmount, int wheelRotation, double preciseWheelRotation) {
+    return new MouseWheelEvent(
+      source, MouseWheelEvent.MOUSE_WHEEL, 0, InputEvent.SHIFT_DOWN_MASK, 50, 50, 0, 0, 0, false,
+      scrollType, scrollAmount, wheelRotation, preciseWheelRotation);
+  }
+
+  @Test
+  public void testPanOnNonMacScalesStreamingTimelineWithScrollAmount() {
+    JPanel panel = new JPanel();
+    panel.setSize(100, 100);
+    new TimelineScrollbar(myTimeline, panel, /* isMac= */ false);
+    double delta = myTimeline.getPanWheelDelta();
+
+    panel.dispatchEvent(horizontalWheelEvent(panel, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 1, 1.0));
+    myTimer.tick(TimeUnit.SECONDS.toNanos(5));
+
+    double expectedShift = delta * 3 * TimelineScrollbar.NON_MAC_STREAMING_PAN_MULTIPLIER;
+    assertEquals(expectedShift, myTimeline.getViewRange().getMin(), EPSILON);
+    assertEquals(5000 + expectedShift, myTimeline.getViewRange().getMax(), EPSILON);
+
+    // Fractional preciseWheelRotation (e.g. smooth touchpad with wheelRotation == 0) is preserved.
+    panel.dispatchEvent(horizontalWheelEvent(panel, MouseWheelEvent.WHEEL_UNIT_SCROLL, 1, 0, 0.25));
+    myTimer.tick(TimeUnit.SECONDS.toNanos(5));
+
+    expectedShift += delta * 0.25 * TimelineScrollbar.NON_MAC_STREAMING_PAN_MULTIPLIER;
+    assertEquals(expectedShift, myTimeline.getViewRange().getMin(), EPSILON);
+    assertEquals(5000 + expectedShift, myTimeline.getViewRange().getMax(), EPSILON);
+
+    // scrollAmount is ignored when scrollType is not WHEEL_UNIT_SCROLL.
+    panel.dispatchEvent(horizontalWheelEvent(panel, MouseWheelEvent.WHEEL_BLOCK_SCROLL, 3, 1, 1.0));
+    myTimer.tick(TimeUnit.SECONDS.toNanos(5));
+
+    expectedShift += delta * TimelineScrollbar.NON_MAC_STREAMING_PAN_MULTIPLIER;
+    assertEquals(expectedShift, myTimeline.getViewRange().getMin(), EPSILON);
+    assertEquals(5000 + expectedShift, myTimeline.getViewRange().getMax(), EPSILON);
+
+    // Non-positive scrollAmount is clamped to 1 so panning never becomes a no-op.
+    panel.dispatchEvent(horizontalWheelEvent(panel, MouseWheelEvent.WHEEL_UNIT_SCROLL, 0, 1, 1.0));
+    myTimer.tick(TimeUnit.SECONDS.toNanos(5));
+
+    expectedShift += delta * TimelineScrollbar.NON_MAC_STREAMING_PAN_MULTIPLIER;
+    assertEquals(expectedShift, myTimeline.getViewRange().getMin(), EPSILON);
+    assertEquals(5000 + expectedShift, myTimeline.getViewRange().getMax(), EPSILON);
+  }
+
+  @Test
+  public void testPanOnMacDoesNotScaleStreamingTimeline() {
+    JPanel panel = new JPanel();
+    panel.setSize(100, 100);
+    new TimelineScrollbar(myTimeline, panel, /* isMac= */ true);
+    double delta = myTimeline.getPanWheelDelta();
+
+    panel.dispatchEvent(horizontalWheelEvent(panel, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 1, 1.0));
+    myTimer.tick(TimeUnit.SECONDS.toNanos(5));
+
+    assertEquals(delta, myTimeline.getViewRange().getMin(), EPSILON);
+    assertEquals(5000 + delta, myTimeline.getViewRange().getMax(), EPSILON);
+  }
+
+  @Test
+  public void testPanOnNonMacDoesNotScaleDefaultTimeline() {
+    JPanel panel = new JPanel();
+    panel.setSize(100, 100);
+    DefaultTimeline timeline = new DefaultTimeline();
+    timeline.getViewRange().set(0, 500);
+    timeline.getDataRange().set(0, 5000);
+    new TimelineScrollbar(timeline, panel, /* isMac= */ false);
+
+    panel.dispatchEvent(horizontalWheelEvent(panel, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 1, 1.0));
+
+    assertTrue(timeline.getViewRange().isSameAs(new Range(500.0, 1000.0)));
   }
 }

@@ -15,6 +15,7 @@
   ~ limitations under the License.
   -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.android.tools.eventlogger">
+  <uses-permission android:name="android.permission.INTERNET" />
   <application android:label="EventLogger">
     <activity android:name="EventLoggingActivity" android:exported="true">
       <intent-filter>

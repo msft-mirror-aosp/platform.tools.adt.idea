@@ -67,6 +67,6 @@ data class GradleSyncStudioFlags(
   val studioFlagSupportFutureAgpVersions: Boolean,
   val studioFlagFetchKotlinModelsInParallel: Boolean,
   val studioFlagUsedPhasedSyncVariantResolution: Boolean,
-  val studioFlagPhasedSyncDependencyResolutionEnabled: Boolean,
   val studioFlagPhasedSyncEnabled: Boolean = false,
+  val studioResilientSyncIsEnabled: Boolean = false,
 ) : Serializable

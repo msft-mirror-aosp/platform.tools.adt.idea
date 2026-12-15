@@ -20,7 +20,7 @@ import com.android.tools.idea.common.fixtures.ComponentDescriptor
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.uibuilder.NlModelBuilderUtil
 import com.android.tools.idea.uibuilder.visual.visuallint.ViewVisualLintIssueProvider
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.UsefulTestCase.assertEmpty
 import com.intellij.testFramework.runInEdtAndGet
@@ -137,7 +137,7 @@ class DesignerCommonIssueProviderTest {
             .withBounds(0, 0, 1000, 1000)
             .matchParentWidth()
             .matchParentHeight()
-            .withAttribute(SdkConstants.TOOLS_URI, SdkConstants.ATTR_IGNORE, VisualLintErrorType.BOUNDS.ignoredAttributeValue),
+            .withAttribute(SdkConstants.TOOLS_URI, SdkConstants.ATTR_IGNORE, UiCheckErrorType.BOUNDS.ignoredAttributeValue),
         )
         .build()
     }
@@ -145,8 +145,8 @@ class DesignerCommonIssueProviderTest {
     val filter = NotSuppressedFilter
 
     val issueProvider = ViewVisualLintIssueProvider(projectRule.testRootDisposable)
-    val visualLintIssue1 = createTestVisualLintRenderIssue(VisualLintErrorType.BOUNDS, model1.treeReader.components, issueProvider, "")
-    val visualLintIssue2 = createTestVisualLintRenderIssue(VisualLintErrorType.BOUNDS, model2.treeReader.components, issueProvider, "")
+    val visualLintIssue1 = createTestVisualLintRenderIssue(UiCheckErrorType.BOUNDS, model1.treeReader.components, issueProvider, "")
+    val visualLintIssue2 = createTestVisualLintRenderIssue(UiCheckErrorType.BOUNDS, model2.treeReader.components, issueProvider, "")
     assertTrue(filter.invoke(visualLintIssue1))
     assertFalse(filter.invoke(visualLintIssue2))
   }
@@ -176,8 +176,8 @@ class DesignerCommonIssueProviderTest {
 
     val filter = SelectedEditorFilter(projectRule.project)
     val issueProvider = ViewVisualLintIssueProvider(projectRule.testRootDisposable)
-    val visualLintIssue1 = createTestVisualLintRenderIssue(VisualLintErrorType.BOUNDS, model1.treeReader.components, issueProvider, "")
-    val visualLintIssue2 = createTestVisualLintRenderIssue(VisualLintErrorType.BOUNDS, model2.treeReader.components, issueProvider, "")
+    val visualLintIssue1 = createTestVisualLintRenderIssue(UiCheckErrorType.BOUNDS, model1.treeReader.components, issueProvider, "")
+    val visualLintIssue2 = createTestVisualLintRenderIssue(UiCheckErrorType.BOUNDS, model2.treeReader.components, issueProvider, "")
 
     runInEdtAndWait { projectRule.fixture.openFileInEditor(model1.virtualFile) }
     assertTrue(filter.invoke(visualLintIssue1))

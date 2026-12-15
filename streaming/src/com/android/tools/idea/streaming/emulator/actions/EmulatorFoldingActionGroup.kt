@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.streaming.emulator.actions
 
+import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.streaming.core.findComponentForAction
 import com.android.tools.idea.streaming.emulator.EMULATOR_MAIN_TOOLBAR_ID
 import com.android.tools.idea.streaming.emulator.NotificationTracker
@@ -40,7 +41,7 @@ internal class EmulatorFoldingActionGroup : DefaultActionGroup(), DumbAware {
     val emulator = getEmulatorController(event) ?: return
     val currentPosture = NotificationTracker.forEmulator(emulator).currentPosture.value
     if (currentPosture == null) {
-      ActionManager.getInstance().getAction(EmulatorShowVirtualSensorsAction.ID).actionPerformed(event)
+      ActionManager.getInstance().getAction(getDevicePoseActionId()).actionPerformed(event)
     } else {
       val popup =
         JBPopupFactory.getInstance()
@@ -78,8 +79,16 @@ internal class EmulatorFoldingActionGroup : DefaultActionGroup(), DumbAware {
         children.add(Separator.getInstance())
       }
     }
-    children.add(ActionManager.getInstance().getAction(EmulatorShowVirtualSensorsAction.ID))
+    children.add(ActionManager.getInstance().getAction(getDevicePoseActionId()))
     return children.toTypedArray()
+  }
+
+  private fun getDevicePoseActionId(): String {
+    return if (StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) {
+      "android.emulator.device.pose"
+    } else {
+      EmulatorShowVirtualSensorsAction.ID
+    }
   }
 
   override fun update(event: AnActionEvent) {

@@ -97,8 +97,8 @@ class LayoutlibSceneRenderConfiguration(
       }
     }
 
-  /** If true, [SessionParams.RenderingMode.SHRINK] will be used when rendering. */
-  var useShrinkRendering = false
+  /** The [SessionParams.RenderingMode] to use when rendering, or null to use the default one. */
+  var renderingMode: SessionParams.RenderingMode? = null
     set(value) {
       if (field != value) {
         field = value
@@ -106,7 +106,13 @@ class LayoutlibSceneRenderConfiguration(
       }
     }
 
-  /** If true, system decorations (status and navigation bards) will be painted when rendering. */
+  /**
+   * Called with every [RenderTask] created for the [model], before it is inflated, and with the [RenderLogger] of that task. It can be used
+   * to adjust the task based on information that is only available once the task exists, like its class loader.
+   */
+  var onRenderTaskCreated: ((RenderTask, RenderLogger) -> Unit)? = null
+
+  /** If true, system decorations (status and navigation bars) will be painted when rendering. */
   var showDecorations = false
     set(value) {
       if (field != value) {
@@ -209,7 +215,7 @@ class LayoutlibSceneRenderConfiguration(
         .setUseLoadViewFallbacks(useLoadViewFallbacks)
     if (quality < 1f) taskBuilder.withQuality(quality)
     if (!showDecorations) taskBuilder.disableDecorations()
-    if (useShrinkRendering) taskBuilder.withRenderingMode(SessionParams.RenderingMode.SHRINK)
+    renderingMode?.let { taskBuilder.withRenderingMode(it) }
     if (useTransparentRendering) taskBuilder.useTransparentBackground()
     if (usePrivateClassLoader) taskBuilder.usePrivateClassLoader()
     if (classesToPreload.isNotEmpty()) taskBuilder.preloadClasses(classesToPreload)
@@ -225,6 +231,13 @@ class LayoutlibSceneRenderConfiguration(
     // Register a disposal callback that will be executed when the coroutine scope completes
     // (normally or due to cancellation)
     currentCoroutineContext().job.invokeOnCompletion { Disposer.dispose(disposable) }
-    return wrapRenderTaskBuilder(taskBuilder).build(disposable).await()
+    return wrapRenderTaskBuilder(taskBuilder).build(disposable).await()?.also { task ->
+      try {
+        onRenderTaskCreated?.invoke(task, logger)
+      } catch (t: Throwable) {
+        task.disposeAsync()
+        throw t
+      }
+    }
   }
 }

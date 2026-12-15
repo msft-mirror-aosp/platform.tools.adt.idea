@@ -29,6 +29,8 @@
     <orderEntry type="module" module-name="android.sdktools.flags.tests" scope="TEST" />
     <orderEntry type="module" module-name="android.sdktools.repository.tests" scope="TEST" />
     <orderEntry type="library" scope="TEST" name="studio-plugin-intellij.platform.debugger" level="project" />
+    <orderEntry type="library" scope="TEST" name="studio-plugin-intellij.kotlin.jvm.debugger.core" level="project" />
+    <orderEntry type="module" module-name="android.sdktools.kexter" scope="TEST" />
   </component>
   <component name="TestModuleProperties" production-module="intellij.android.debuggers" />
 </module>

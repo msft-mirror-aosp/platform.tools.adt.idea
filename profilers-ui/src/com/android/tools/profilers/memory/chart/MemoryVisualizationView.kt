@@ -26,6 +26,7 @@ import com.android.tools.adtui.model.axis.AxisComponentModel
 import com.android.tools.adtui.model.axis.ResizingAxisComponentModel
 import com.android.tools.adtui.model.formatter.BaseAxisFormatter
 import com.android.tools.idea.codenavigation.CodeLocation
+import com.android.tools.profilers.PinchZoomPanel
 import com.android.tools.profilers.ProfilerColors
 import com.android.tools.profilers.ProfilerDropDownComponent
 import com.android.tools.profilers.ProfilerFlows
@@ -42,18 +43,23 @@ import com.android.tools.profilers.memory.chart.MemoryVisualizationModel.XAxisFi
 import com.android.tools.profilers.selectionOf
 import com.google.common.annotations.VisibleForTesting
 import com.google.common.base.Strings
+import com.intellij.ide.IdeEventQueue
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
+import java.awt.EventQueue
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
+import java.awt.event.KeyEvent
 import java.util.concurrent.TimeUnit
 import javax.swing.Box
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -71,6 +77,8 @@ internal constructor(
   private val axisFilterFlow: MutableStateFlow<Selection<XAxisFilter>> = ProfilerFlows.createMutableStateFlow(selectionOf(model.axisFilter))
   private val axisFilterDropDown: JComponent
   private var initialClassGrouping: ClassGrouping? = null
+  private var isSelected = false
+  private var chart: HTreeChart<ClassifierSetHNode>? = null
 
   constructor(
     selection: MemoryCaptureSelection,
@@ -108,6 +116,7 @@ internal constructor(
     }
 
   override fun onSelectionChanged(selected: Boolean) {
+    isSelected = selected
     if (selected) {
       selection.aspect.addDependency(this).onChange(CaptureSelectionAspect.CURRENT_FILTER) { rebuildUI() }
       initialClassGrouping = selection.selectedHeapSet?.classGrouping ?: return
@@ -116,7 +125,18 @@ internal constructor(
       // After the heap is setup properly and our UI elements are created select the current heap to apply
       // any filters previously set from other tabs.
       selection.filterHandler.refreshFilterContent()
+      // Move focus to the chart after tab layout completes so WASD shortcuts work immediately, unless the
+      // tab was switched via keyboard navigation (so arrow keys can keep moving across tabs).
+      if (!isKeyEventDispatching()) {
+        SwingUtilities.invokeLater {
+          val activeChart = chart
+          if (isSelected && activeChart != null && activeChart.isShowing) {
+            activeChart.requestFocusInWindow()
+          }
+        }
+      }
     } else {
+      chart = null
       selection.aspect.removeDependencies(this)
       selection.selectedHeapSet?.classGrouping = initialClassGrouping ?: return
       // After the heap is setup properly back to its initial state select the heap to apply filters previously set from this tab.
@@ -133,6 +153,11 @@ internal constructor(
       else ClassGrouping.ARRANGE_BY_CALLSTACK
     panel.removeAll()
     panel.add(createChartPanel(), BorderLayout.CENTER)
+    // Revalidate immediately so RepaintManager lays out the new chart before any deferred
+    // focus request runs (CapturePanel's ChangeListener runs before BasicTabbedPaneUI's),
+    // and so filter / "View by" rebuilds update layout and repaint cleanly.
+    panel.revalidate()
+    panel.repaint()
   }
 
   override val component: JComponent
@@ -140,7 +165,10 @@ internal constructor(
 
   private fun createChartPanel(): JPanel {
     // If we don't have a heap selected return an empty panel.
-    selection.selectedHeapSet ?: return JPanel()
+    if (selection.selectedHeapSet == null) {
+      chart = null
+      return JPanel()
+    }
 
     // The root is hidden, so start it one level up: its children then fill the chart's first row instead of leaving it empty.
     val selected = ClassifierSetHNode(model, selection.selectedHeapSet!!, -1)
@@ -154,12 +182,13 @@ internal constructor(
     horizontalScrollBar.preferredSize = Dimension(horizontalScrollBar.preferredSize.width, 10)
     val axis = createAxis(model.formatter(), captureRange)
     val chart = createChart(selected, captureRange, globalRange)
+    this.chart = chart
     chart.addMouseMotionListener(
       MemoryVisualizationTooltipView(chart, profilersView.component, VisualizationTooltipModel(captureRange, model))
     )
     // The axis labels get a header row of their own, so that the chart rows can't scroll over them. The axis also spans the
     // chart row, where its markers act as grid lines.
-    val panel = JPanel(TabularLayout("*,Fit", "Fit,*,Fit"))
+    val panel = PinchZoomPanel.forHTreeChart(TabularLayout("*,Fit", "Fit,*,Fit"), chart)
     panel.add(axis, TabularLayout.Constraint(0, 0, 2, 1))
     panel.add(Box.createVerticalStrut(axis.getFontMetrics(axis.font).height), TabularLayout.Constraint(0, 0))
     panel.add(chart, TabularLayout.Constraint(1, 0))
@@ -214,5 +243,10 @@ internal constructor(
         font = ProfilerFonts.STANDARD_FONT
         isDrawDebugInfo = profilersView.studioProfilers.ideServices.featureConfig.isPerformanceMonitoringEnabled
       }
+  }
+
+  private fun isKeyEventDispatching(): Boolean {
+    return EventQueue.getCurrentEvent() is KeyEvent ||
+      (ApplicationManager.getApplication() != null && IdeEventQueue.getInstance().trueCurrentEvent is KeyEvent)
   }
 }

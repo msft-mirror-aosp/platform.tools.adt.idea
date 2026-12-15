@@ -28,10 +28,9 @@ import com.android.adblib.ConnectedDevice;
 import com.android.adblib.DeviceSelector;
 import com.android.adblib.testing.FakeAdbSession;
 import com.android.ddmlib.IDevice;
-import com.android.flags.junit.FlagRule;
+import com.android.tools.deployer.common.DeviceHolder;
 import com.android.tools.deployer.model.App;
 import com.android.tools.idea.execution.common.stats.RunStats;
-import com.android.tools.idea.flags.StudioFlags;
 import com.android.tools.idea.run.ValidationError;
 import com.android.tools.idea.run.activity.SpecificActivityLocator;
 import com.android.tools.idea.run.editor.NoApksProvider;
@@ -51,8 +50,6 @@ public class SpecificActivityLaunchTest {
   public EdtRule edt = new EdtRule();
   @Rule
   public AndroidProjectRule myProjectRule = AndroidProjectRule.inMemory();
-  @Rule
-  public FlagRule<Boolean> flagRule = new FlagRule<>(StudioFlags.DEPLOYER_USE_CONNECTED_DEVICE, true);
 
   private final FakeAdbSession fakeSession = new FakeAdbSession();
 
@@ -105,7 +102,7 @@ public class SpecificActivityLaunchTest {
     App app =
         createApp("com.example.app", Collections.emptyList(), new ArrayList<>(Collections.singleton("com.example.app.MyActivity")));
 
-    state.launch(device, connectedDevice, app, new NoApksProvider(), false, "", new EmptyTestConsoleView(), new RunStats(myProjectRule.getProject()));
+    state.launch(device, new DeviceHolder(connectedDevice), app, new NoApksProvider(), false, "", new EmptyTestConsoleView(), new RunStats(myProjectRule.getProject()));
     assertEquals(List.of(command), fakeSession.getDeviceServices().getShellRequests().stream().map(r -> r.getCommand()).toList());
   }
 }

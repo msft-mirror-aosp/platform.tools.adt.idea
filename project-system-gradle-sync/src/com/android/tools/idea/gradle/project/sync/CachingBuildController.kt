@@ -19,11 +19,16 @@ import com.android.builder.model.v2.models.ModelBuilderParameter
 import com.android.builder.model.v2.models.ProjectSyncIssues
 import com.android.builder.model.v2.models.ndk.NativeModelBuilderParameter
 import com.android.ide.gradle.model.AdditionalClassifierArtifactsModelParameter
+import com.android.ide.gradle.model.ArtifactIdentifier
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginPropertiesModelParameters
+import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailureResult
+import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailureState
 import java.io.File
 import org.gradle.api.Action
 import org.gradle.tooling.BuildAction
 import org.gradle.tooling.BuildController
+import org.gradle.tooling.Failure
+import org.gradle.tooling.FetchModelResult
 import org.gradle.tooling.model.Model
 import org.gradle.tooling.model.ProjectModel
 import org.jetbrains.plugins.gradle.tooling.ModelBuilderService
@@ -33,8 +38,15 @@ import org.jetbrains.plugins.gradle.tooling.ModelBuilderService
  * requests them again during the same sync, e.g. [AndroidExtraModelProvider] re-requesting the models already fetched by
  * [PhasedSyncProjectModelProvider].
  */
-internal fun BuildController.toCachingController(cachedData: ModelProviderCachedData): BuildController =
-  if (this is CachingBuildController && this.cachedData === cachedData) this else CachingBuildController(this, cachedData)
+internal fun BuildController.toCachingController(
+  cachedData: ModelProviderCachedData,
+  isResilientSyncEnabled: Boolean = false,
+): BuildController =
+  if (this is CachingBuildController && this.cachedData === cachedData && this.isResilientSyncEnabled == isResilientSyncEnabled) {
+    this
+  } else {
+    CachingBuildController(this, cachedData, isResilientSyncEnabled)
+  }
 
 /**
  * Key of a model cached in [ModelProviderCachedData.modelCache].
@@ -68,8 +80,11 @@ internal data class ModelCacheKey(
  * `null` results of `findModel` are cached as well, but never returned for `getModel` requests, which are delegated again instead so that
  * they fail exactly like they would without the cache.
  */
-private class CachingBuildController(private val delegate: BuildController, val cachedData: ModelProviderCachedData) :
-  BuildController by delegate {
+private class CachingBuildController(
+  private val delegate: BuildController,
+  val cachedData: ModelProviderCachedData,
+  override val isResilientSyncEnabled: Boolean,
+) : BuildController by delegate, ResilientSyncBuildController {
 
   override fun <T> getModel(target: Model?, modelType: Class<T>): T =
     getOrCompute(target.cacheKey(modelType), allowNull = false) { delegate.getModel(target, modelType) }
@@ -92,11 +107,55 @@ private class CachingBuildController(private val delegate: BuildController, val 
       delegate.findModel(target, modelType, parameterType, parameterInitializer)
     }
 
+  @Suppress("UnstableApiUsage")
+  override fun <M : Any> fetch(target: Model?, modelType: Class<M>): FetchModelResult<M> =
+    getOrFetch(target.cacheKey(modelType)) { delegate.fetch(target, modelType) }
+
+  @Suppress("UnstableApiUsage")
+  override fun <M : Any, P : Any> fetch(
+    target: Model?,
+    modelType: Class<M>,
+    parameterType: Class<P>?,
+    parameterInitializer: Action<in P>?,
+  ): FetchModelResult<M> {
+    if (parameterType == null && parameterInitializer != null) {
+      return delegate.fetch(target, modelType, null, parameterInitializer)
+    }
+    val key =
+      if (parameterType != null) {
+        target.cacheKey(modelType, parameterType, parameterInitializer ?: Action {})
+      } else {
+        target.cacheKey(modelType)
+      }
+    return getOrFetch(key) { delegate.fetch(target, modelType, parameterType, parameterInitializer) }
+  }
+
+  override fun send(value: Any) {
+    check(isResilientSyncEnabled) { "BuildController.send is only expected during resilient model fetch" }
+    check(value is GradleModelFetchFailureState) { "Unexpected streamed value: ${value::class.java.name}" }
+    // Only send each unique failure per target once across all sync phases.
+    val targetPath = value.failureResult.targetPath
+    val newFailures =
+      value.failureResult.failures.filter { failure ->
+        cachedData.reportedFailures.add(ReportedModelFetchFailureKey(targetPath, failure))
+      }
+    if (newFailures.isEmpty()) return
+    if (newFailures.size == value.failureResult.failures.size) {
+      delegate.send(value)
+    } else {
+      delegate.send(GradleModelFetchFailureState(GradleModelFetchFailureResult(targetPath, newFailures)))
+    }
+  }
+
   /** Nested build actions receive their own [BuildController], which needs to be wrapped as well to share the same cache. */
   @Suppress("UnstableApiUsage")
   override fun <T : Any?> run(actions: Collection<out BuildAction<out T>>?): List<T> {
     if (actions == null) return delegate.run(null)
-    return delegate.run(actions.map { action -> BuildAction { controller -> action.execute(controller.toCachingController(cachedData)) } })
+    return delegate.run(
+      actions.map { action ->
+        BuildAction { controller -> action.execute(controller.toCachingController(cachedData, isResilientSyncEnabled)) }
+      }
+    )
   }
 
   /**
@@ -106,14 +165,65 @@ private class CachingBuildController(private val delegate: BuildController, val 
   @Suppress("UNCHECKED_CAST")
   private fun <T> getOrCompute(key: ModelCacheKey?, allowNull: Boolean, compute: () -> T): T {
     if (key == null) return compute()
-    val cached = cachedData.modelCache[key]
-    if (cached === NULL_MODEL && allowNull) return null as T
-    if (cached != null && cached !== NULL_MODEL) return cached as T
-    return compute().also { cachedData.modelCache.putIfAbsent(key, it ?: NULL_MODEL) }
+    when (val cached = cachedData.modelCache[key]) {
+      null -> Unit
+      NULL_MODEL -> if (allowNull) return null as T
+      is CachedFetchEntry -> {
+        if (cached.model != null && cached.failures.isEmpty()) return cached.model as T
+        // In resilient mode: fetch() reports an unregistered optional model as a null model with an UnknownModelException
+        // failure; return null for findModel (allowNull = true) while still re-delegating real failures.
+        if (allowNull && cached.failures.all { it.isUnknownModelFailure() }) return cached.model as T
+      }
+      else -> return cached as T
+    }
+    return try {
+      compute().also { cachedData.modelCache.putIfAbsent(key, it ?: NULL_MODEL) }
+    } catch (t: Throwable) {
+      // Cache results even if null so we can avoid doing it later. This will be helpful for heavy Ops.
+      cachedData.modelCache.putIfAbsent(key, NULL_MODEL)
+      throw t
+    }
+  }
+
+  @Suppress("UNCHECKED_CAST", "UnstableApiUsage")
+  private fun <M : Any> getOrFetch(key: ModelCacheKey?, compute: () -> FetchModelResult<M>): FetchModelResult<M> {
+    if (key == null) return compute()
+    when (val cached = cachedData.modelCache[key]) {
+      null,
+      // A prior findModel(null) didn't record Failure objects, so delegate fetch once to get them.
+      NULL_MODEL -> Unit
+      is CachedFetchEntry -> return CachedFetchModelResult(cached.model as M?, cached.failures)
+      else -> return CachedFetchModelResult(cached as M, emptyList())
+    }
+    return compute().also { res ->
+      val entry =
+        if (res.model != null && res.failures.isEmpty()) {
+          res.model!!
+        } else {
+          CachedFetchEntry(res.model, res.failures.toList())
+        }
+      if (!cachedData.modelCache.replace(key, NULL_MODEL, entry)) {
+        cachedData.modelCache.putIfAbsent(key, entry)
+      }
+    }
   }
 }
 
 private val NULL_MODEL = Any()
+
+// Holds a fetch() result that had a null model or non-empty failures so later fetch() hits keep
+// the same failure semantics without re-running Gradle.
+private class CachedFetchEntry(val model: Any?, val failures: List<Failure>)
+
+@Suppress("UnstableApiUsage")
+private class CachedFetchModelResult<M : Any>(
+  private val model: M?,
+  private val failures: Collection<Failure>,
+) : FetchModelResult<M> {
+  override fun getModel(): M? = model
+
+  override fun getFailures(): Collection<Failure> = failures
+}
 
 private fun Model?.cacheKey(modelType: Class<*>, parameters: Any? = null): ModelCacheKey? {
   if (this !is ProjectModel || modelType == ProjectSyncIssues::class.java) return null
@@ -131,14 +241,11 @@ private fun <P : Any> Model?.cacheKey(modelType: Class<*>, parameterType: Class<
  */
 private val UNCACHED_PARAMETER_TYPES: Set<Class<*>> =
   setOf(
-    // Used for the `NativeModule` model (see [findNativeModuleModel] and [findNativeVariantAbiModel]). Phased sync also requests it, but
-    // only
-    // to check whether a project has native models; for the projects it supports, that null result could not be reused for the getModel
-    // request of AndroidExtraModelProvider anyway.
-    NativeModelBuilderParameter::class.java,
-    // Used for the `AdditionalClassifierArtifactsModel` model, which only AndroidExtraModelProvider requests (see
-    // [getAdditionalClassifierArtifactsModel]).
-    AdditionalClassifierArtifactsModelParameter::class.java,
+    // Used for the `NativeModule` model (see [findNativeModuleModel], [findNativeVariantAbiModel], [PhasedSyncProjectModelProvider], and
+    // [PhasedSyncAdditionalModelProvider]). Phased sync fetches lightweight metadata (empty variant/ABI lists) in Phase 1 and triggers the
+    // side-effecting CMake/ndk-build configure call for the resolved variant/ABI in ADDITIONAL_MODEL_PHASE; neither parameter set is
+    // requested twice per sync, and keeping it uncached ensures the metadata fetch can never mask the side-effecting configure call.
+    NativeModelBuilderParameter::class.java
   )
 
 /**
@@ -153,6 +260,7 @@ internal fun <P : Any> recordParameters(parameterType: Class<P>, parameterInitia
       ModelBuilderParameter::class.java -> RecordedModelBuilderParameter()
       ModelBuilderService.Parameter::class.java -> RecordedModelBuilderServiceParameter()
       LegacyAndroidGradlePluginPropertiesModelParameters::class.java -> RecordedLegacyAndroidGradlePluginPropertiesModelParameters()
+      AdditionalClassifierArtifactsModelParameter::class.java -> RecordedAdditionalClassifierArtifactsModelParameter()
       else ->
         error(
           "Unexpected parameter type ${parameterType.name}: add a recorder for it to cache its requests, or add it to UNCACHED_PARAMETER_TYPES."
@@ -179,7 +287,7 @@ private data class RecordedModelBuilderParameter(
 
 /**
  * Records a [ModelBuilderService.Parameter], used for the `KotlinGradleModel` and `KaptGradleModel` models (see
- * [findKotlinModelsForAndroidProject] and [fetchModel]).
+ * [findKotlinModelsForAndroidProject], [fetchKotlinGradleModel] and [fetchKaptGradleModel]).
  */
 private data class RecordedModelBuilderServiceParameter(var recordedValue: String? = null) : ModelBuilderService.Parameter {
   override fun getValue(): String? = recordedValue
@@ -201,4 +309,18 @@ private data class RecordedLegacyAndroidGradlePluginPropertiesModelParameters(
   override var matchingFallbacks: Boolean = false,
   override var missingDimensionStrategies: Boolean = false,
   override var sourceProvidersConfigurationNames: Boolean = false,
+  override var kmpAndroidDependencySelection: Boolean = false,
 ) : LegacyAndroidGradlePluginPropertiesModelParameters
+
+/**
+ * Records an [AdditionalClassifierArtifactsModelParameter], used for the `AdditionalClassifierArtifactsModel` model (see
+ * [fetchAdditionalClassifierArtifactsModel]). Keyed as a [Set] because the model builder resolves the unordered set of artifacts.
+ */
+private data class RecordedAdditionalClassifierArtifactsModelParameter(var recordedIdentifiers: Set<ArtifactIdentifier> = emptySet()) :
+  AdditionalClassifierArtifactsModelParameter {
+  override fun getArtifactIdentifiers(): Collection<ArtifactIdentifier> = recordedIdentifiers
+
+  override fun setArtifactIdentifiers(ids: Collection<ArtifactIdentifier>) {
+    recordedIdentifiers = ids.toSet()
+  }
+}

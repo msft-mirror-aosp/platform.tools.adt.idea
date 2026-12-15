@@ -40,12 +40,12 @@ import com.android.tools.idea.uibuilder.visual.visuallint.toVisualLintRenderResu
 import com.android.tools.perflogger.Metric
 import com.android.tools.preview.SingleComposePreviewElementInstance
 import com.android.tools.rendering.RenderResult
-import com.android.tools.visuallint.VisualLintAnalyzer
-import com.android.tools.visuallint.analyzers.BoundsAnalyzer
-import com.android.tools.visuallint.analyzers.ButtonSizeAnalyzer
-import com.android.tools.visuallint.analyzers.LongTextAnalyzer
-import com.android.tools.visuallint.analyzers.OverlapAnalyzer
-import com.android.tools.visuallint.analyzers.TextFieldSizeAnalyzer
+import com.android.tools.uicheck.studio.StudioUiCheckAnalyzer
+import com.android.tools.uicheck.studio.analyzers.BoundsAnalyzer
+import com.android.tools.uicheck.studio.analyzers.ButtonSizeAnalyzer
+import com.android.tools.uicheck.studio.analyzers.LongTextAnalyzer
+import com.android.tools.uicheck.studio.analyzers.OverlapAnalyzer
+import com.android.tools.uicheck.studio.analyzers.TextFieldSizeAnalyzer
 import org.junit.Before
 import org.junit.Test
 
@@ -92,7 +92,7 @@ class PerfgateComposeVisualLintAnalyzerTest : ComposeRenderTestBase() {
     visualLintAnalyzerRun(TextFieldSizeAnalyzer)
   }
 
-  private fun visualLintAnalyzerRun(analyzer: VisualLintAnalyzer) {
+  private fun visualLintAnalyzerRun(analyzer: StudioUiCheckAnalyzer) {
     val facet = projectRule.mainAndroidFacet(":app")
     val uiCheckPreviewFile = facet.virtualFile("src/main/java/google/simpleapplication/UiCheckPreview.kt")
     val resultToModelMap = mutableMapOf<RenderResult, NlModel>()

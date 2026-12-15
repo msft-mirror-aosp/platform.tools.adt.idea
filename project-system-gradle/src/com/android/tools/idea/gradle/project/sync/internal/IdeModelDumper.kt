@@ -46,9 +46,10 @@ import com.android.tools.idea.gradle.model.IdeSourceProvider
 import com.android.tools.idea.gradle.model.IdeSourceProviderContainer
 import com.android.tools.idea.gradle.model.IdeTestOptions
 import com.android.tools.idea.gradle.model.IdeTestSuite
+import com.android.tools.idea.gradle.model.IdeTestSuiteComponentCore
+import com.android.tools.idea.gradle.model.IdeTestSuiteDeviceArtifactCore
 import com.android.tools.idea.gradle.model.IdeTestSuiteSource
 import com.android.tools.idea.gradle.model.IdeTestSuiteTarget
-import com.android.tools.idea.gradle.model.IdeTestSuiteVariantTarget
 import com.android.tools.idea.gradle.model.IdeTestedTargetVariant
 import com.android.tools.idea.gradle.model.IdeUnknownLibrary
 import com.android.tools.idea.gradle.model.IdeVariantBuildInformation
@@ -205,7 +206,7 @@ private val jbModelDumpers =
         // kotlinGradlePluginVersion also has properties such as `major`, `minor`, `patch`, but we
         // don't want to print them as it would make updating snapshots difficult (see b/414371674)
         // and that info is already captured by the `versionString` property below.
-        prop("versionString", kotlinGradlePluginVersion.versionString.replaceBuiltInKotlinVersion())
+        prop("versionString", kotlinGradlePluginVersion.versionString.replaceKotlinVersionForTests().replaceBuiltInKotlinVersion())
       }
     },
     SpecializedDumper(property = CommonCompilerArguments::configurator),
@@ -256,7 +257,7 @@ private val jbModelDumpers =
     },
     SpecializedDumper(property = KotlinMPPGradleModel::kotlinGradlePluginVersion) { _, kgpVersion ->
       head(propertyName)
-      nest { prop("versionString", kgpVersion.versionString.replaceKotlinVersionForTests()) }
+      nest { prop("versionString", kgpVersion.versionString.replaceKotlinVersionForTests().replaceBuiltInKotlinVersion()) }
     },
   )
 
@@ -266,7 +267,7 @@ private val jbModelDumpers =
  * Note: Other tests in the IDE (e.g., templates, editor, UI tools, deployment) should not use this constant as they don't need to test
  * against the latest preview version of Kotlin.
  */
-const val KOTLIN_VERSION_FOR_TESTS = "2.5.0-Beta2"
+const val KOTLIN_VERSION_FOR_TESTS = "2.5.0-RC2"
 
 fun String.replaceKotlinVersionForTests(): String = replace(KOTLIN_VERSION_FOR_TESTS, "<KOTLIN_VERSION_FOR_TESTS>")
 
@@ -432,8 +433,8 @@ private fun ideModelDumper(projectDumper: ProjectDumper) =
             head("TestedTargetVariants")
             nest { dump(it) }
           }
-          ideVariant.testSuiteArtifacts.forEach {
-            head("${it.suiteName}TestSuiteArtifact")
+          ideVariant.testSuiteComponents.forEach {
+            head("${it.suiteName}TestSuiteComponent")
             nest { dump(it) }
           }
         }
@@ -495,12 +496,44 @@ private fun ideModelDumper(projectDumper: ProjectDumper) =
         ideAndroidArtifact.abiFilters.sorted().forEach { prop("AbiFilters") { it } }
       }
 
-      private fun dump(ideTestSuiteVariantTarget: IdeTestSuiteVariantTarget) {
-        prop("TargetedVariantName") { ideTestSuiteVariantTarget.targetedVariantName }
-        if (ideTestSuiteVariantTarget.targets.isNotEmpty()) {
+      private fun dump(ideTestSuiteComponent: IdeTestSuiteComponentCore) {
+        if (ideTestSuiteComponent.targets.isNotEmpty()) {
           head("Targets")
-          nest { ideTestSuiteVariantTarget.targets.forEach { dump(it) } }
+          nest { ideTestSuiteComponent.targets.forEach { dump(it) } }
         }
+        if (ideTestSuiteComponent.hostTestSuiteArtifacts.isNotEmpty()) {
+          head("HostTestSuiteArtifacts")
+          nest {
+            ideTestSuiteComponent.hostTestSuiteArtifacts.forEach { artifact ->
+              head(artifact.name.name)
+              nest {
+                prop("SourceSetIdentifier") { artifact.sourceSetIdentifier }
+                dump(artifact as IdeBaseArtifactCore)
+              }
+            }
+          }
+        }
+        if (ideTestSuiteComponent.deviceTestSuiteArtifacts.isNotEmpty()) {
+          head("DeviceTestSuiteArtifacts")
+          nest {
+            ideTestSuiteComponent.deviceTestSuiteArtifacts.forEach { artifact ->
+              head(artifact.name.name)
+              nest {
+                prop("SourceSetIdentifier") { artifact.sourceSetIdentifier }
+                dump(artifact)
+              }
+            }
+          }
+        }
+      }
+
+      private fun dump(ideTestSuiteDeviceArtifact: IdeTestSuiteDeviceArtifactCore) {
+        dump(ideTestSuiteDeviceArtifact as IdeBaseArtifactCore) // dump the IdeBaseArtifact part first.
+        prop("ApplicationId") { ideTestSuiteDeviceArtifact.applicationId }
+        ideTestSuiteDeviceArtifact.minSdkVersion.dump("MinSdkVersion")
+        prop("IsSigned") { ideTestSuiteDeviceArtifact.isSigned.toString() }
+        prop("SigningConfigName") { ideTestSuiteDeviceArtifact.signingConfigName }
+        prop("AssembleTaskOutputListingFile") { ideTestSuiteDeviceArtifact.assembleTaskOutputListingFile?.path?.toPrintablePath() }
       }
 
       private fun dump(ideTestSuiteTarget: IdeTestSuiteTarget) {

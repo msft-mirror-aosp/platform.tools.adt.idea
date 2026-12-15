@@ -47,10 +47,8 @@ open class NlFlagsPropertyItem(
   libraryName: String,
   model: NlPropertiesModel,
   components: List<NlComponent>,
-  optionalValue1: Any? = null,
-  optionalValue2: Any? = null,
 ) :
-  NlPropertyItem(namespace, name, type, attrDefinition, componentName, libraryName, model, components, optionalValue1, optionalValue2),
+  NlPropertyItem(namespace, name, type, attrDefinition, componentName, libraryName, model, components),
   FlagsPropertyItem<NlFlagPropertyItem> {
   private val _flags = mutableListOf<NlFlagPropertyItem>()
   private val _lastValues = mutableSetOf<String>()
@@ -200,10 +198,8 @@ class NlFlagsPropertyGroupItem(
   libraryName: String,
   model: NlPropertiesModel,
   components: List<NlComponent>,
-  optionalValue1: Any? = null,
-  optionalValue2: Any? = null,
 ) :
-  NlFlagsPropertyItem(namespace, name, type, attrDefinition, componentName, libraryName, model, components, optionalValue1, optionalValue2),
+  NlFlagsPropertyItem(namespace, name, type, attrDefinition, componentName, libraryName, model, components),
   FlagsPropertyGroupItem<NlFlagPropertyItem>
 
 /**
@@ -221,8 +217,6 @@ class NlFlagPropertyItem(override val flags: NlFlagsPropertyItem, name: String, 
     "",
     flags.model,
     flags.components,
-    flags.optionalValue1,
-    flags.optionalValue2,
   ),
   FlagPropertyItem {
 

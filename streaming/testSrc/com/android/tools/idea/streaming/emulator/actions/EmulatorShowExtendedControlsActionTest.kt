@@ -48,6 +48,7 @@ class EmulatorShowExtendedControlsActionTest {
 
   @Test
   fun testShowExtendedControls() {
+    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.overrideForTest(false, emulatorViewRule.disposable)
     val mockUIThemeLookAndFeelInfo = mock<UIThemeLookAndFeelInfoImpl>()
     whenever(mockUIThemeLookAndFeelInfo.name).thenReturn("High contrast")
     val mockLafManager = mock<LafManager>()
@@ -67,10 +68,9 @@ class EmulatorShowExtendedControlsActionTest {
 
   @Test
   fun testFlagEnabledHidesAndDisablesAction() {
+    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.overrideForTest(false, emulatorViewRule.disposable)
     val view = emulatorViewRule.newEmulatorView()
     val actionId = "android.emulator.show.extended.controls"
-
-    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.overrideForTest(false, emulatorViewRule.disposable)
     val presentationDisabled = updateAndGetActionPresentation(actionId, view, emulatorViewRule.project, ActionPlaces.TOOLBAR)
     assertThat(presentationDisabled.isVisible).isTrue()
     assertThat(presentationDisabled.isEnabled).isTrue()

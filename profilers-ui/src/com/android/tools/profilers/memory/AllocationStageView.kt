@@ -21,13 +21,13 @@ import com.android.tools.profilers.StudioProfilersView
 import com.android.tools.profilers.memory.BaseStreamingMemoryProfilerStage.LiveAllocationSamplingMode.FULL
 import com.android.tools.profilers.memory.BaseStreamingMemoryProfilerStage.LiveAllocationSamplingMode.NONE
 import com.android.tools.profilers.memory.BaseStreamingMemoryProfilerStage.LiveAllocationSamplingMode.SAMPLED
+import com.android.tools.profilers.memory.adapters.classifiers.ClassSet
 import com.android.tools.profilers.sessions.SessionAspect
 import com.android.tools.profilers.stacktrace.LoadingPanel
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings
 import com.android.tools.profilers.taskbased.task.interim.RecordingScreenModel
 import com.google.common.annotations.VisibleForTesting
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
-import com.intellij.openapi.util.IconLoader
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.JBSplitter
 import com.intellij.ui.components.JBLabel
@@ -75,25 +75,15 @@ class AllocationStageView(profilersView: StudioProfilersView, stage: AllocationS
 
   @VisibleForTesting
   val stopButton =
-    if (profilersView.studioProfilers.ideServices.featureConfig.isTaskBasedUxEnabled) {
-        JButton(TaskBasedUxStrings.ACTION_BAR_STOP_RECORDING).apply {
-          putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true)
-          font = font.deriveFont(font.style)
-        }
-      } else {
-        CommonButton(StudioIcons.Profiler.Toolbar.STOP_RECORDING).apply { disabledIcon = IconLoader.getDisabledIcon(icon) }
+    JButton(TaskBasedUxStrings.ACTION_BAR_STOP_RECORDING).apply {
+      putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true)
+      font = font.deriveFont(font.style)
+      toolTipText = "Stop recording Java / Kotlin allocations"
+      addActionListener {
+        stage.stopTask.invoke()
+        hideLiveButtons()
       }
-      .apply {
-        toolTipText = "Stop recording Java / Kotlin allocations"
-        addActionListener {
-          if (getStage().studioProfilers.ideServices.featureConfig.isTaskBasedUxEnabled) {
-            stage.stopTask.invoke()
-          } else {
-            stage.stopTracking()
-          }
-          hideLiveButtons()
-        }
-      }
+    }
 
   @VisibleForTesting
   val forceGcButton = garbageCollectionComponent.makeGarbageCollectionButton(stage.memoryDataProvider, profilersView.studioProfilers)
@@ -140,14 +130,16 @@ class AllocationStageView(profilersView: StudioProfilersView, stage: AllocationS
   private val mainPanel = JPanel(mainPanelLayout).apply { add(trackingPanel, CARD_TRACKING) }
 
   init {
-    fun updateInstanceDetailsSplitter() =
-      when (val cs = stage.captureSelection.selectedClassSet) {
-        null -> instanceDetailsWrapper.isVisible = false
-        else -> {
-          titleLabel.text = "Instance List - ${cs.name}"
-          instanceDetailsWrapper.isVisible = true
-        }
+    fun updateInstanceDetailsSplitter() {
+      val cs = stage.captureSelection.selectedClassSet
+      if (cs == null || cs === ClassSet.EMPTY_SET) {
+        titleLabel.text = ""
+        instanceDetailsWrapper.isVisible = false
+      } else {
+        titleLabel.text = "Instance List - ${cs.name}"
+        instanceDetailsWrapper.isVisible = true
       }
+    }
 
     fun updateLabel() {
       if (stage.hasEndedTracking || stage.isStatic) {

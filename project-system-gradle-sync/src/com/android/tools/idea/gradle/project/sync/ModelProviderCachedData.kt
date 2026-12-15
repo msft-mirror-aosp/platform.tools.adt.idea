@@ -18,17 +18,23 @@ package com.android.tools.idea.gradle.project.sync
 import com.android.builder.model.v2.models.Versions
 import com.android.tools.idea.gradle.model.IdeAndroidProject
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
+import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
+import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailure
+import java.io.File
 import java.io.Serializable
 import java.util.concurrent.ConcurrentHashMap
 import org.gradle.tooling.model.gradle.BasicGradleProject
 import org.jetbrains.kotlin.idea.gradleTooling.model.kapt.KaptGradleModel
 
 /** Class for storing per Gradle-project data between multiple model providers. */
-class ModelProviderCachedData(private val disableLegacyModelProvidersForSupportedProjects: Boolean) : Serializable {
+class ModelProviderCachedData : Serializable {
   internal val versions = ConcurrentHashMap<BasicGradleProject, Versions>()
   internal val data = ConcurrentHashMap<BasicGradleProject, CachedAndroidProjectData>()
+  internal val kmpOutgoingProjectDependencies = ConcurrentHashMap<BasicGradleProject, List<String>>()
   internal val fetchedVariants = ConcurrentHashMap<BasicGradleProject, List<IdeVariantCoreImpl>>()
+  internal var libraryTable: IdeUnresolvedLibraryTableImpl? = null
 
   internal val kaptGradleModel = ConcurrentHashMap<BasicGradleProject, KaptGradleModel>()
 
@@ -37,12 +43,24 @@ class ModelProviderCachedData(private val disableLegacyModelProvidersForSupporte
   /** Models requested through [toCachingController], shared by all model providers of a sync. See [CachingBuildController]. */
   internal val modelCache = ConcurrentHashMap<ModelCacheKey, Any>()
 
-  internal var hasSyncError: Boolean = false
+  // Tracks failures already streamed to the IDE so querying multiple models on the same broken
+  // project across sync phases doesn't report duplicate Build Issues.
+  internal val reportedFailures: MutableSet<ReportedModelFetchFailureKey> = ConcurrentHashMap.newKeySet()
+
+  private var hasSyncError: Boolean = false
 
   private var allProjectsSupportedByPhasedSync: Boolean = false
 
   fun markAllProjectsSupportedByPhasedSync() {
     allProjectsSupportedByPhasedSync = true
+  }
+
+  fun markBuildWithSyncErrors() {
+    hasSyncError = true
+  }
+
+  fun hasSyncError(): Boolean {
+    return hasSyncError
   }
 
   fun setKaptGradleModel(gradleProject: BasicGradleProject, kaptModel: KaptGradleModel) {
@@ -54,13 +72,13 @@ class ModelProviderCachedData(private val disableLegacyModelProvidersForSupporte
   }
 
   /**
-   * If the flag is on to do so, only run legacy providers when there are Gradle subprojects that are not supported.
+   * Only run legacy providers when there are Gradle subprojects that are not supported.
    *
    * Phased sync model providers always run (when enabled) and populate [modelCache], while legacy model providers run last and only when
    * this property is true.
    */
   val shouldRunLegacyModelProviders: Boolean
-    get() = !hasSyncError && (!disableLegacyModelProvidersForSupportedProjects || !allProjectsSupportedByPhasedSync)
+    get() = !allProjectsSupportedByPhasedSync
 
   /**
    * This class exists to share data between model providers, and the last one to execute should call this method to drop all shared state.
@@ -72,17 +90,28 @@ class ModelProviderCachedData(private val disableLegacyModelProvidersForSupporte
   fun clear() {
     versions.clear()
     data.clear()
+    kmpOutgoingProjectDependencies.clear()
     fetchedVariants.clear()
+    libraryTable = null
     kaptGradleModel.clear()
     exceptionsAndSyncIssues.clear()
     modelCache.clear()
+    reportedFailures.clear()
   }
 }
+
+internal data class ReportedModelFetchFailureKey(
+  val targetPath: File?,
+  val failure: GradleModelFetchFailure,
+) : Serializable
 
 internal data class CachedAndroidProjectData(
   val modelVersions: ModelVersions,
   val selectedVariantName: String,
   val ideAndroidProject: IdeAndroidProject,
   val shouldSkipRuntimeClassPathForLibraries: Boolean,
+  /** Unique module IDs ([Modules.createUniqueModuleId]) of all outgoing project dependencies across same-build and cross-build edges. */
   val allOutgoingProjectDependencies: List<String>,
+  val selectedAbiName: String? = null,
+  val ideNativeModule: IdeNativeModule? = null,
 )

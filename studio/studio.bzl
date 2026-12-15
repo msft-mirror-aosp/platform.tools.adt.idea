@@ -1,9 +1,9 @@
 """This file contains Bazel build rules for the Android Studio release distribution"""
 
+load("@build_conf//rules/gathering:prebuilt_package_metadata.bzl", "prebuilt_package_metadata")
+load("@build_conf//rules/gathering:write_package_metadata.bzl", "write_package_metadata")
 load("@rules_java//java:defs.bzl", "JavaInfo", "java_binary")
 load("@rules_python//python:defs.bzl", "py_binary", "py_test")
-load("//build/bazel/rules/gathering:prebuilt_package_metadata.bzl", "prebuilt_package_metadata")
-load("//build/bazel/rules/gathering:write_package_metadata.bzl", "write_package_metadata")
 load("//tools/adt/idea/studio/rules:app-icon.bzl", "AppIconInfo", "replace_app_icon")
 load("//tools/base/bazel:bazel.bzl", "ImlModuleInfo")
 load("//tools/base/bazel:expand_template.bzl", "expand_template_ex")
@@ -808,10 +808,11 @@ def _get_external_attributes(all_files):
         "plugins/android/resources/trace_processor_daemon/trace_processor_daemon",
         "plugins/android/resources/traceconv/traceconv",
         "plugins/android/resources/trace_processor_server/trace-processor",
-        "plugins/gemini/resources/llamacpp/llama-server",
-        "plugins/gemini/resources/llamacpp/libggml*",
-        "plugins/gemini/resources/llamacpp/libllama*",
-        "plugins/gemini/resources/llamacpp/libmtmd*",
+        "plugins/android/resources/trace_processor_server/trace_processor_shell",
+        "plugins/aiplugin/resources/llamacpp/llama-server",
+        "plugins/aiplugin/resources/llamacpp/libggml*",
+        "plugins/aiplugin/resources/llamacpp/libllama*",
+        "plugins/aiplugin/resources/llamacpp/libmtmd*",
         "plugins/android/resources/native/libimage_converter.dylib",
         "bin/format.sh",
         "bin/fsnotifier",

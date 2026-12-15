@@ -16,7 +16,6 @@
 package com.android.tools.idea.gradle.adtimport.actions;
 
 import static com.android.tools.idea.gradle.util.GradleProjects.canImportAsGradleProject;
-import static com.intellij.ide.impl.NewProjectUtil.createFromWizard;
 
 import com.android.tools.adtui.validation.Validator;
 import com.android.tools.idea.actions.OpenProjectFileChooserDescriptorWithAsyncIcon;
@@ -28,6 +27,7 @@ import com.intellij.ide.impl.ProjectUtil;
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.ide.util.newProjectWizard.AddModuleWizard;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.diagnostic.Logger;
@@ -43,6 +43,7 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.projectImport.ProjectImportProvider;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 import javax.swing.Icon;
 import org.jetbrains.annotations.NonNls;
@@ -74,16 +75,38 @@ public class AndroidImportProjectAction extends AnAction {
   }
 
   @Override
+  public @NotNull ActionUpdateThread getActionUpdateThread() {
+    return ActionUpdateThread.BGT;
+  }
+
+  @Override
+  public void update(@NotNull AnActionEvent e) {
+    e.getPresentation().setEnabled(!AndroidImportProjectAsync.isWizardImportInProgress());
+  }
+
+  @Override
   public void actionPerformed(@NotNull AnActionEvent e) {
+    if (AndroidImportProjectAsync.isWizardImportInProgress()) {
+      LOG.warn("Previous project import hasn't finished yet");
+      return;
+    }
     Disposable wizardDisposable = Disposer.newDisposable();
     try {
       AddModuleWizard wizard = selectFileAndCreateWizard(wizardDisposable, e.getProject());
       if (wizard != null) {
-        if (wizard.getStepCount() > 0) {
-          if (!wizard.showAndGet()) {
-            return;
+        boolean launched = false;
+        try {
+          if (wizard.getStepCount() > 0) {
+            if (!wizard.showAndGet()) {
+              return;
+            }
+            launched = AndroidImportProjectAsync.createProjectFromWizardAsync(wizard) != null;
           }
-          createFromWizard(wizard, null);
+        }
+        finally {
+          if (!launched) {
+            Disposer.dispose(wizard.getDisposable());
+          }
         }
       }
     }
@@ -161,8 +184,9 @@ public class AndroidImportProjectAction extends AnAction {
     VirtualFile targetDir = target.isDirectory() ? target : target.getParent();
 
     if (canImportAsGradleProject(target)) {
-      if (ProjectUtil.findAndFocusExistingProjectForPath(targetDir.toNioPath()) == null) {
-        ProjectUtil.openOrImport(target.getPath(), null, true);
+      Path projectDir = targetDir.toNioPath();
+      if (ProjectUtil.findAndFocusExistingProjectForPath(projectDir) == null) {
+        AndroidImportProjectAsync.openOrImportProjectAsync(target.toNioPath(), projectDir);
       }
     }
     else {

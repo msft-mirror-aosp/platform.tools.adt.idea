@@ -334,10 +334,21 @@ public final class StreamingTimeline extends AspectModel<StreamingTimeline.Aspec
   @VisibleForTesting
   public void zoom(double deltaUs, double ratio) {
     myZoomHelper.zoom(deltaUs, ratio);
-    if (deltaUs < 0.0) {
-      if (ratio < 1.0 && myViewRangeUs.getMin() >= myDataRangeUs.getMin()) {
-        setStreaming(false);
-      }
+    stopStreamingIfZoomingIn(deltaUs, ratio);
+  }
+
+  /** Immediately zooms without lerp animation, for continuous gestures such as trackpad pinch-to-zoom. */
+  public void zoomImmediately(double deltaUs, double ratio) {
+    if (myZoomHelper.zoomImmediately(deltaUs, ratio)) {
+      myTargetRangeMaxUs = -1;
+      myJumpFactor = 0.0f;
+      stopStreamingIfZoomingIn(deltaUs, ratio);
+    }
+  }
+
+  private void stopStreamingIfZoomingIn(double deltaUs, double ratio) {
+    if (deltaUs < 0.0 && ratio < 1.0 && myViewRangeUs.getMin() >= myDataRangeUs.getMin()) {
+      setStreaming(false);
     }
   }
 

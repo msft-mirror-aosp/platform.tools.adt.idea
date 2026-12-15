@@ -18,6 +18,7 @@ package com.android.tools.idea.avd.glassespairing
 import com.android.adblib.AdbSession
 import com.android.adblib.tools.aiglasses.AiGlassesPairing
 import com.android.sdklib.deviceprovisioner.DeviceHandle
+import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.tools.idea.adblib.AdbLibService
 import com.android.tools.idea.avd.StudioLocalEmulatorDeviceHandle
@@ -142,185 +143,201 @@ internal constructor(
 
   internal suspend fun reconcileState(): Boolean =
     withContext(ioDispatcher) {
-      var anyChanges = false
       val provisioner = project.service<DeviceProvisionerService>()?.deviceProvisioner ?: return@withContext false
-      val devices = provisioner.devices.value
+      val emulatorDevices = provisioner.devices.value.filterIsInstance<StudioLocalEmulatorDeviceHandle>()
+      val devicesById = emulatorDevices.associateBy { it.id }
 
-      val emulatorDevices = devices.filterIsInstance<StudioLocalEmulatorDeviceHandle>()
-
-      // Filter handles by type at the start
-      val runningGlasses = emulatorDevices.filter { it.state.isReady && it.state.properties.deviceType == DeviceType.AI_GLASSES }
+      val runningGlasses = emulatorDevices.filter {
+        it.state.isReady && !it.isBusy() && it.state.properties.deviceType == DeviceType.AI_GLASSES
+      }
       val runningPhones = emulatorDevices.filter { it.state.isReady && it.state.properties.deviceType == DeviceType.HANDHELD }
 
-      // Phase 1: Identify "Orphan" Glasses (Running glasses not linked to any phone tracker)
-      val allPairedGlassesIds = runningPhones.flatMap { it.state.properties.pairedGlassesInfos }.map { it.id }.toSet()
+      // Phase 1 & 2: Identify orphan glasses and probe running phones to auto-import active bonds
+      val allPairedGlassesIds = runningPhones.flatMapTo(mutableSetOf()) { phone -> phone.state.properties.pairedGlassesInfos.map { it.id } }
       val orphanGlasses = runningGlasses.filter { it.id !in allPairedGlassesIds }
-
-      // Phase 2: Probe running phones for active Bluetooth bonds with orphans to auto-import linkage
-      if (orphanGlasses.isNotEmpty()) {
-        for (glasses in orphanGlasses) {
-          val glassesBondCount =
-            try {
-              withTimeoutOrNull(2000L) { adbProber.getPairedDeviceCount(glasses) }
-            } catch (e: Exception) {
-              e.throwIfCancellation()
-              null
-            }
-          if (glassesBondCount == 0) {
-            logger.debug("Orphan glasses ${glasses.id} has 0 bonds, skipping auto-import.")
-            continue
-          }
-          val mac =
-            try {
-              withTimeoutOrNull(2000L) { adbProber.getBluetoothAddress(glasses) }
-            } catch (e: Exception) {
-              e.throwIfCancellation()
-              logger.warn("Failed to fetch address for orphan glasses ${glasses.id}", e)
-              continue
-            } ?: continue
-
-          for (phone in runningPhones) {
-            try {
-              val bondState = withTimeoutOrNull(2000L) { adbProber.checkBondState(phone, mac) } ?: DeviceTrulyBonded.UNKNOWN
-              if (bondState == DeviceTrulyBonded.TRULY_BONDED) {
-                logger.debug("Auto-importing linkage: phone=${phone.id}, glasses=${glasses.id}")
-                phone.addPairedGlasses(glasses.id, mac)
-                glasses.updatePairedPhone(phone)
-                logger.info("Auto-imported linkage between phone ${phone.id} and glasses ${glasses.id} (MAC: $mac)")
-                GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.RECONCILIATION_BOND_DISCOVERED)
-                anyChanges = true
-                return@withContext true
-              }
-            } catch (e: Exception) {
-              e.throwIfCancellation()
-              logger.warn("Auto-import linkage probe failed for ${glasses.id} on ${phone.id}", e)
-            }
-          }
-        }
+      if (reconcileOrphanGlasses(orphanGlasses, runningPhones)) {
+        return@withContext true
       }
 
-      // Phase 3a: Validate existing recorded bonds on phones and prune dead entries
-      for (handle in runningPhones) {
-        val properties = handle.state.properties
-
-        for (glassesInfo in properties.pairedGlassesInfos) {
-          val mac = glassesInfo.mac
-          val targetGlasses = emulatorDevices.find { it.id == glassesInfo.id }
-          if (targetGlasses != null && targetGlasses.state.isReady) {
-            val glassesBondCount =
-              try {
-                withTimeoutOrNull(2000L) { adbProber.getPairedDeviceCount(targetGlasses) }
-              } catch (e: Exception) {
-                e.throwIfCancellation()
-                null
-              }
-            if (glassesBondCount == 0) {
-              logger.info("Target glasses ${targetGlasses.id} has 0 bonds, pruning stale linkage on phone ${handle.id}.")
-              try {
-                handle.removePairedGlasses(glassesInfo.id)
-                if (targetGlasses.state.properties.pairedPhoneId == handle.id) {
-                  targetGlasses.updatePairedPhone(null)
-                }
-                anyChanges = true
-              } catch (e: Exception) {
-                e.throwIfCancellation()
-                logger.warn("Failed to prune stale linkage for glasses ${glassesInfo.id} on phone ${handle.id}", e)
-              }
-              continue
-            }
-          }
-          if (targetGlasses == null) {
-            // Target glasses AVD was deleted or missing, prune it
-            try {
-              handle.removePairedGlasses(glassesInfo.id)
-              logger.info("Pruned references to deleted glasses ${glassesInfo.id} from phone ${handle.id}")
-              GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.ORPHANED_PAIRING_PURGED)
-              anyChanges = true
-            } catch (e: Exception) {
-              e.throwIfCancellation()
-              logger.warn("Failed to prune references to deleted glasses ${glassesInfo.id} from phone ${handle.id}", e)
-            }
-          } else if (mac == null) {
-            if (targetGlasses.state.isReady) {
-              val bondCount =
-                try {
-                  withTimeoutOrNull(2000L) { adbProber.getPairedDeviceCount(targetGlasses) }
-                } catch (e: Exception) {
-                  e.throwIfCancellation()
-                  logger.warn("Failed to get paired device count", e)
-                  null
-                }
-              when (bondCount) {
-                0 -> {
-                  try {
-                    handle.removePairedGlasses(glassesInfo.id)
-                    logger.info("Glasses ${glassesInfo.id} has no paired devices on ADB, clearing local state.")
-                    anyChanges = true
-                  } catch (e: Exception) {
-                    e.throwIfCancellation()
-                    logger.warn("Failed to remove paired glasses reference from phone ${handle.id}", e)
-                  }
-                }
-                null -> {
-                  /* Skip if we couldn't fetch bond count due to error */
-                }
-                else -> {
-                  try {
-                    val newMac = withTimeoutOrNull(2000L) { adbProber.getBluetoothAddress(targetGlasses) }
-                    if (newMac != null) {
-                      handle.addPairedGlasses(glassesInfo.id, newMac)
-                      targetGlasses.updatePairedPhone(handle)
-                      logger.info("Updated MAC address for glasses ${glassesInfo.id} to $newMac on phone ${handle.id}")
-                      anyChanges = true
-                    }
-                  } catch (e: Exception) {
-                    e.throwIfCancellation()
-                    logger.warn("Failed to fetch address for glasses ${glassesInfo.id}", e)
-                  }
-                }
-              }
-            }
-          } else {
-            try {
-              val bondState = withTimeoutOrNull(2000L) { adbProber.checkBondState(handle, mac) } ?: DeviceTrulyBonded.UNKNOWN
-              if (bondState == DeviceTrulyBonded.NOT_TRULY_BONDED) {
-                handle.removePairedGlasses(glassesInfo.id)
-                if (targetGlasses.state.properties.pairedPhoneId == handle.id) {
-                  targetGlasses.updatePairedPhone(null)
-                }
-                logger.info("Unpaired glasses ${glassesInfo.id} from phone ${handle.id} due to broken bond state.")
-                GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.RECONCILIATION_BOND_REMOVED)
-                anyChanges = true
-              }
-            } catch (e: Exception) {
-              e.throwIfCancellation()
-              logger.warn("Check bond state failed for ${glassesInfo.id}", e)
-            }
-          }
-        }
-      }
-
-      // Phase 3b: Prune stale references to phones on glasses
-      for (handle in runningGlasses) {
-        val pairedPhoneId = handle.state.properties.pairedPhoneId
-        if (pairedPhoneId != null) {
-          val targetPhone = emulatorDevices.find { it.id == pairedPhoneId }
-          if (targetPhone != null && targetPhone.state.isTransitioning) continue
-          if (targetPhone == null || targetPhone.state.properties.pairedGlassesInfos.none { it.id == handle.id }) {
-            // Target phone was deleted or wiped (no longer lists this glasses), prune it
-            try {
-              handle.updatePairedPhone(null)
-              logger.info("Pruned references to deleted/wiped phone $pairedPhoneId from glasses ${handle.id}")
-              anyChanges = true
-            } catch (e: Exception) {
-              e.throwIfCancellation()
-              logger.warn("Failed to prune references to deleted/wiped phone $pairedPhoneId from glasses ${handle.id}", e)
-            }
-          }
-        }
-      }
-      anyChanges
+      // Phase 3a & 3b: Validate recorded phone bonds and prune stale references
+      val phoneChanges = reconcilePhonePairings(runningPhones, devicesById)
+      val glassesChanges = reconcileGlassesPairings(runningGlasses, devicesById)
+      phoneChanges || glassesChanges
     }
+
+  private suspend fun reconcileOrphanGlasses(
+    orphanGlasses: List<StudioLocalEmulatorDeviceHandle>,
+    runningPhones: List<StudioLocalEmulatorDeviceHandle>,
+  ): Boolean {
+    for (glasses in orphanGlasses) {
+      if (probeAdb(glasses) { adbProber.getPairedDeviceCount(glasses) } == 0) {
+        logger.debug("Orphan glasses ${glasses.id} has 0 bonds, skipping auto-import.")
+        continue
+      }
+      val mac =
+        probeAdb(glasses, "Failed to fetch address for orphan glasses ${glasses.id}") { adbProber.getBluetoothAddress(glasses) } ?: continue
+
+      for (phone in runningPhones) {
+        val bondState =
+          probeAdb(glasses, "Auto-import linkage probe failed for ${glasses.id} on ${phone.id}") { adbProber.checkBondState(phone, mac) }
+        if (bondState == DeviceTrulyBonded.TRULY_BONDED && linkDevices(phone, glasses, mac, "Auto-import linkage")) {
+          logger.info("Auto-imported linkage between phone ${phone.id} and glasses ${glasses.id} (MAC: $mac)")
+          GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.RECONCILIATION_BOND_DISCOVERED)
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  private suspend fun reconcilePhonePairings(
+    runningPhones: List<StudioLocalEmulatorDeviceHandle>,
+    devicesById: Map<DeviceId, StudioLocalEmulatorDeviceHandle>,
+  ): Boolean {
+    var anyChanges = false
+    for (handle in runningPhones) {
+      for (glassesInfo in handle.state.properties.pairedGlassesInfos) {
+        val targetGlasses = devicesById[glassesInfo.id]
+        if (targetGlasses == null) {
+          // Target glasses AVD was deleted or missing, prune it
+          if (pruneDeletedGlasses(handle, glassesInfo.id)) anyChanges = true
+          continue
+        }
+        if (targetGlasses.isBusy()) continue
+
+        val glassesBondCount =
+          if (targetGlasses.state.isReady) {
+            probeAdb(targetGlasses) { adbProber.getPairedDeviceCount(targetGlasses) }
+          } else {
+            null
+          }
+        if (glassesBondCount == 0) {
+          logger.info("Target glasses ${targetGlasses.id} has 0 bonds, pruning stale linkage on phone ${handle.id}.")
+          if (prunePhoneLinkage(handle, glassesInfo.id, targetGlasses)) anyChanges = true
+          continue
+        }
+
+        val mac = glassesInfo.mac
+        if (mac == null) {
+          if (targetGlasses.state.isReady && glassesBondCount != null) {
+            val newMac =
+              probeAdb(targetGlasses, "Failed to fetch address for glasses ${glassesInfo.id}") {
+                adbProber.getBluetoothAddress(targetGlasses)
+              }
+            if (newMac != null && linkDevices(handle, targetGlasses, newMac, "Update MAC address")) {
+              logger.info("Updated MAC address for glasses ${glassesInfo.id} to $newMac on phone ${handle.id}")
+              anyChanges = true
+            }
+          }
+        } else {
+          val bondState = probeAdb(targetGlasses, "Check bond state failed for ${glassesInfo.id}") { adbProber.checkBondState(handle, mac) }
+          if (bondState == DeviceTrulyBonded.NOT_TRULY_BONDED && prunePhoneLinkage(handle, glassesInfo.id, targetGlasses)) {
+            logger.info("Unpaired glasses ${glassesInfo.id} from phone ${handle.id} due to broken bond state.")
+            GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.RECONCILIATION_BOND_REMOVED)
+            anyChanges = true
+          }
+        }
+      }
+    }
+    return anyChanges
+  }
+
+  private fun linkDevices(
+    phone: StudioLocalEmulatorDeviceHandle,
+    glasses: StudioLocalEmulatorDeviceHandle,
+    mac: String,
+    action: String,
+  ): Boolean {
+    if (glasses.isBusy()) return false
+    return try {
+      logger.debug("$action: phone=${phone.id}, glasses=${glasses.id}")
+      phone.addPairedGlasses(glasses.id, mac)
+      if (!glasses.isBusy()) {
+        glasses.updatePairedPhone(phone)
+      }
+      true
+    } catch (e: Exception) {
+      e.throwIfCancellation()
+      logger.warn("$action failed for ${glasses.id} on ${phone.id}", e)
+      false
+    }
+  }
+
+  private fun prunePhoneLinkage(
+    phone: StudioLocalEmulatorDeviceHandle,
+    glassesId: DeviceId,
+    targetGlasses: StudioLocalEmulatorDeviceHandle,
+  ): Boolean {
+    if (targetGlasses.isBusy()) return false
+    return try {
+      phone.removePairedGlasses(glassesId)
+      if (!targetGlasses.isBusy() && targetGlasses.state.properties.pairedPhoneId == phone.id) {
+        targetGlasses.updatePairedPhone(null)
+      }
+      true
+    } catch (e: Exception) {
+      e.throwIfCancellation()
+      logger.warn("Failed to prune stale linkage for glasses $glassesId on phone ${phone.id}", e)
+      false
+    }
+  }
+
+  private fun pruneDeletedGlasses(phone: StudioLocalEmulatorDeviceHandle, glassesId: DeviceId): Boolean =
+    try {
+      phone.removePairedGlasses(glassesId)
+      logger.info("Pruned references to deleted glasses $glassesId from phone ${phone.id}")
+      GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.ORPHANED_PAIRING_PURGED)
+      true
+    } catch (e: Exception) {
+      e.throwIfCancellation()
+      logger.warn("Failed to prune references to deleted glasses $glassesId from phone ${phone.id}", e)
+      false
+    }
+
+  private fun reconcileGlassesPairings(
+    runningGlasses: List<StudioLocalEmulatorDeviceHandle>,
+    devicesById: Map<DeviceId, StudioLocalEmulatorDeviceHandle>,
+  ): Boolean {
+    var anyChanges = false
+    for (handle in runningGlasses) {
+      if (handle.isBusy()) continue
+      val pairedPhoneId = handle.state.properties.pairedPhoneId ?: continue
+      val targetPhone = devicesById[pairedPhoneId]
+      if (targetPhone != null && targetPhone.state.isTransitioning) continue
+      if (targetPhone == null || targetPhone.state.properties.pairedGlassesInfos.none { it.id == handle.id }) {
+        // Target phone was deleted or wiped (no longer lists this glasses), prune it
+        try {
+          handle.updatePairedPhone(null)
+          logger.info("Pruned references to deleted/wiped phone $pairedPhoneId from glasses ${handle.id}")
+          anyChanges = true
+        } catch (e: Exception) {
+          e.throwIfCancellation()
+          logger.warn("Failed to prune references to deleted/wiped phone $pairedPhoneId from glasses ${handle.id}", e)
+        }
+      }
+    }
+    return anyChanges
+  }
+
+  private suspend fun <T> probeAdb(
+    glasses: StudioLocalEmulatorDeviceHandle,
+    failureMessage: String? = null,
+    block: suspend () -> T,
+  ): T? {
+    if (glasses.isBusy()) return null
+    val result =
+      try {
+        withTimeoutOrNull(2000L) { block() }
+      } catch (e: Exception) {
+        e.throwIfCancellation()
+        if (failureMessage != null) logger.warn(failureMessage, e)
+        null
+      }
+    return result?.takeUnless { glasses.isBusy() }
+  }
+
+  private fun StudioLocalEmulatorDeviceHandle.isBusy(): Boolean =
+    state.isTransitioning || service<GlassesPairingLockService>().isUnpairing(id)
 
   fun triggerReconcile() {
     triggerChannel.trySend(Unit)

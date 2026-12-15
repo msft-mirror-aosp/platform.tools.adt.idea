@@ -27,9 +27,12 @@ import com.android.tools.adtui.compose.utils.StudioComposeTestRule.Companion.cre
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.npw.platform.AndroidVersionsInfo
 import com.android.tools.idea.npw.project.AndroidProjectEntryProvider
+import com.android.tools.idea.npw.templateengine.WizardConstants
 import com.android.tools.idea.npw.templateengine.services.TemplateRegistryService
 import com.android.tools.idea.npw.templateengine.viewmodel.ChooseProjectViewModel
 import com.android.tools.idea.npw.templateengine.viewmodel.ConfigureProjectViewModel
+import com.android.tools.idea.wizard.template.CppStandardType
+import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
@@ -39,6 +42,7 @@ import com.intellij.testFramework.replaceService
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.deleteRecursively
+import org.jetbrains.android.util.AndroidBundle
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -97,7 +101,13 @@ class TemplateEngineWizardUITest {
         whenever(this.versionName).thenReturn("Android 14")
       }
     val stubVersionsInfo = AndroidVersionsInfo { arrayOf(mockTarget) }
-    val configureVM = ConfigureProjectViewModel(testFolder, stubVersionsInfo)
+    val configureVM =
+      ConfigureProjectViewModel(
+        testFolder,
+        listOf(dummyTemplate),
+        versionsInfo = stubVersionsInfo,
+        allSteps = listOf(ProjectConfigurationStep()),
+      )
 
     val wizard = TestComposeWizard {
       getOrCreateState { chooseVM }
@@ -156,7 +166,13 @@ class TemplateEngineWizardUITest {
         whenever(this.versionName).thenReturn("Android 14")
       }
     val stubVersionsInfo = AndroidVersionsInfo { arrayOf(mockTarget) }
-    val configureVM = ConfigureProjectViewModel(testFolder, stubVersionsInfo)
+    val configureVM =
+      ConfigureProjectViewModel(
+        testFolder,
+        listOf(dummyTemplate),
+        versionsInfo = stubVersionsInfo,
+        allSteps = listOf(ProjectConfigurationStep()),
+      )
 
     val wizard = TestComposeWizard {
       getOrCreateState { chooseVM }
@@ -173,6 +189,66 @@ class TemplateEngineWizardUITest {
     composeTestRule.onNodeWithText("Dummy Template", useUnmergedTree = true).assertIsDisplayed()
 
     // Verify Next action is now enabled
+    assert(wizard.nextAction.enabled)
+  }
+
+  @Test
+  fun testCppStandardStepFlow() {
+    val cppTemplate =
+      TemplateEngineTestUtils.createTestTemplateDefinition(
+        name = "Native C++",
+        shortName = "cpp-empty-activity",
+        tags = listOf("project"),
+        additionalArguments = mapOf(WizardConstants.KEY_CPP_FLAGS to ""),
+      )
+    whenever(registry.getTemplateDefinitions()).thenReturn(listOf(cppTemplate))
+    val chooseVM = ChooseProjectViewModel(registry)
+
+    val mockTarget =
+      mock<IAndroidTarget>().apply {
+        whenever(this.isPlatform).thenReturn(true)
+        whenever(this.version).thenReturn(AndroidVersion(34))
+        whenever(this.versionName).thenReturn("Android 14")
+      }
+    val cppStep = CppStandardConfigurationStep()
+    val configureVM =
+      ConfigureProjectViewModel(
+        testFolder,
+        listOf(cppTemplate),
+        versionsInfo = AndroidVersionsInfo { arrayOf(mockTarget) },
+        allSteps = listOf(ProjectConfigurationStep(), cppStep),
+      )
+
+    val wizard = TestComposeWizard {
+      getOrCreateState { chooseVM }
+      getOrCreateState { configureVM }
+      TemplateEngineChooseProjectPage(null)
+    }
+
+    composeTestRule.setContent { wizard.Content() }
+    composeTestRule.waitForIdle()
+
+    // 1. Choose Step -> Configure Step
+    composeTestRule.onNodeWithText("Native C++", useUnmergedTree = true).performClick()
+    composeTestRule.runOnUiThread { wizard.performAction(wizard.nextAction) }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Package name").assertIsDisplayed()
+
+    // 2. Configure Step -> C++ Standard Step
+    assert(wizard.nextAction.enabled)
+    composeTestRule.runOnUiThread { wizard.performAction(wizard.nextAction) }
+    composeTestRule.waitForIdle()
+    assertThat(wizard.pageStackSize()).isEqualTo(3)
+    composeTestRule.onNodeWithText(AndroidBundle.message("android.wizard.cppStandard.label")).assertIsDisplayed()
+    composeTestRule.onNodeWithText(AndroidBundle.message("android.wizard.cppStandard.ndk.support")).assertIsDisplayed()
+    composeTestRule.onNodeWithText("Toolchain Default", useUnmergedTree = true).assertIsDisplayed()
+    assertThat(configureVM.stepArguments).containsExactly(WizardConstants.KEY_CPP_FLAGS, "")
+
+    // The selected C++ standard is shown and passed to the template
+    composeTestRule.runOnUiThread { cppStep.updateCppStandard(CppStandardType.`C++17`) }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("C++17", useUnmergedTree = true).assertIsDisplayed()
+    assertThat(configureVM.stepArguments).containsExactly(WizardConstants.KEY_CPP_FLAGS, "-std=c++17")
     assert(wizard.nextAction.enabled)
   }
 }

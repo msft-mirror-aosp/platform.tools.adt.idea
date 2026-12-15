@@ -1,3 +1,5 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("//tools/adt/idea/studio:studio.bzl", "studio_data")
 
 studio_data(

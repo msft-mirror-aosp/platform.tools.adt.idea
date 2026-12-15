@@ -15,6 +15,9 @@
  */
 package com.android.tools.idea.streaming.emulator.actions
 
+import com.android.sdklib.deviceprovisioner.DeviceType.DESKTOP
+import com.android.sdklib.deviceprovisioner.DeviceType.HANDHELD
+import com.android.sdklib.deviceprovisioner.DeviceType.WEAR
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.streaming.emulator.dialogs.AbstractExtendedControlsDialog.Companion.showDialog
 import com.android.tools.idea.streaming.emulator.dialogs.CellularDialog
@@ -22,7 +25,8 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 
 /** Opens the cellular settings dialog. */
-internal class EmulatorCellularAction : AbstractEmulatorAction() {
+internal class EmulatorCellularAction :
+  AbstractEmulatorAction(configFilter = { it.deviceType == HANDHELD || it.deviceType == WEAR || it.deviceType == DESKTOP }) {
 
   override fun update(event: AnActionEvent) {
     if (!StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()) {

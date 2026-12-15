@@ -85,7 +85,7 @@ class InspectorTestUtil(projectRule: AndroidProjectRule, vararg tags: String, pa
 
   fun loadProperties() {
     val provider = NlPropertiesProvider(model.facet)
-    for (propertyItem in provider.getProperties(model, null, components).values) {
+    for (propertyItem in provider.getProperties(model, components).values) {
       _properties.put(propertyItem.namespace, propertyItem.name, propertyItem)
     }
     model.setPropertiesInTest(properties)

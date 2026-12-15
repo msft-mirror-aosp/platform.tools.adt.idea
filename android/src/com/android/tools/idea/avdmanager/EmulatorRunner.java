@@ -16,8 +16,10 @@
 package com.android.tools.idea.avdmanager;
 
 import static com.android.tools.idea.avdmanager.AvdManagerConnection.isFoldable;
+import static com.android.tools.idea.avdmanager.EmulatorRunnerUtils.isCommandOfEmbeddedEmulator;
 
 import com.android.sdklib.SystemImageTags;
+import com.android.sdklib.deviceprovisioner.RunningAvd.RunType;
 import com.android.sdklib.internal.avd.AvdInfo;
 import com.android.sdklib.repository.IdDisplay;
 import com.android.tools.analytics.CommonMetricsData;
@@ -29,7 +31,6 @@ import com.google.wireless.android.sdk.stats.AvdLaunchEvent.LaunchType;
 import com.google.wireless.android.sdk.stats.DeviceInfo;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
-import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.process.ProcessListener;
 import java.util.ArrayList;
 import java.util.List;
@@ -39,20 +40,23 @@ import org.jetbrains.annotations.Nullable;
 public class EmulatorRunner {
   private final GeneralCommandLine myCommandLine;
   private final AvdInfo myAvdInfo;
+  private final RunType myRunType;
 
-  private ProcessHandler myProcessHandler;
+  private EmulatorProcessHandler myProcessHandler;
   private final List<ProcessListener> myExtraListeners = new ArrayList<>();
 
   public EmulatorRunner(@NotNull GeneralCommandLine commandLine, @Nullable AvdInfo avdInfo) {
     myCommandLine = commandLine;
     myAvdInfo = avdInfo;
+    boolean isEmbedded = isCommandOfEmbeddedEmulator(commandLine.getParametersList().getParameters());
+    myRunType = isEmbedded ? RunType.EMBEDDED : RunType.STANDALONE;
 
     AndroidStudioEvent.Builder event = AndroidStudioEvent.newBuilder()
       .setCategory(AndroidStudioEvent.EventCategory.DEPLOYMENT)
       .setKind(AndroidStudioEvent.EventKind.DEPLOYMENT_TO_EMULATOR);
 
     event.setAvdLaunchEvent(AvdLaunchEvent.newBuilder()
-                              .setLaunchType(getLaunchType(commandLine))
+                              .setLaunchType(isEmbedded ? LaunchType.IN_TOOL_WINDOW : LaunchType.STANDALONE)
                               .setAvdClass(getAvdClass(avdInfo)));
 
     if (avdInfo != null) {
@@ -66,9 +70,9 @@ public class EmulatorRunner {
     UsageTracker.log(event);
   }
 
-  public ProcessHandler start() throws ExecutionException {
+  public EmulatorProcessHandler start() throws ExecutionException {
     Process process = myCommandLine.createProcess();
-    myProcessHandler = new EmulatorProcessHandler(process, myCommandLine.getCommandLineString(), myAvdInfo);
+    myProcessHandler = new EmulatorProcessHandler(process, myCommandLine.getCommandLineString(), myAvdInfo, myRunType);
     myExtraListeners.forEach(myProcessHandler::addProcessListener);
     myProcessHandler.startNotify();
     return myProcessHandler;
@@ -84,12 +88,6 @@ public class EmulatorRunner {
     else {
       myExtraListeners.add(listener);
     }
-  }
-
-  @NotNull
-  private static LaunchType getLaunchType(@NotNull GeneralCommandLine commandLine) {
-    return commandLine.getParametersList().getParameters().contains("-qt-hide-window") ?
-           LaunchType.IN_TOOL_WINDOW : LaunchType.STANDALONE;
   }
 
   @NotNull

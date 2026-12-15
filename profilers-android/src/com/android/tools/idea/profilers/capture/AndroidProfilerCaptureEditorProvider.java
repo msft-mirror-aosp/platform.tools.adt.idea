@@ -24,6 +24,7 @@ import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.fileTypes.FileTypeManager;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import org.jetbrains.annotations.NotNull;
 
@@ -32,6 +33,16 @@ import org.jetbrains.annotations.NotNull;
  * artifacts in Android Profiler.
  */
 public class AndroidProfilerCaptureEditorProvider implements FileEditorProvider, DumbAware {
+
+  /**
+   * accept() only checks the file's metadata and, through {@link UnifiedProfilerEditorProvider#canViewInUnifiedEditor}, reads the file
+   * directly from disk, without PSI or indexes, so it needs no read lock. Holding one while it reads a large file would delay write
+   * actions.
+   */
+  @Override
+  public boolean acceptRequiresReadAction() {
+    return false;
+  }
 
   @Override
   public boolean accept(@NotNull Project project, @NotNull VirtualFile file) {
@@ -45,7 +56,7 @@ public class AndroidProfilerCaptureEditorProvider implements FileEditorProvider,
             fileType instanceof MemoryCaptureFileType ||
             fileType instanceof HeapProfdMemoryCaptureFileType ||
             fileType instanceof ProfilerDatabaseFileType ||
-            PerfettoCaptureFileType.EXTENSIONS.contains(extension));
+            PerfettoCaptureFileType.EXTENSIONS.contains(StringUtil.toLowerCase(extension)));
 
     if (!isProfilerCaptureFile) return false;
 

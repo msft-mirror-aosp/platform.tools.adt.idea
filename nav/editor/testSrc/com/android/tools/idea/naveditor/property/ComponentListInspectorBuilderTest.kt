@@ -116,7 +116,7 @@ class ComponentListInspectorBuilderTest : NavTestCase() {
     expected: List<NlComponent>,
   ) {
     val provider = NlPropertiesProvider(myFacet)
-    val propertiesTable = provider.getProperties(propertiesModel, null, listOf(component))
+    val propertiesTable = provider.getProperties(propertiesModel, listOf(component))
     val panel = FakeInspectorPanel()
 
     builder.attachToInspector(panel, propertiesTable)
@@ -150,7 +150,7 @@ class ComponentListInspectorBuilderTest : NavTestCase() {
 
     val propertiesModel = NlPropertiesModel(myRootDisposable, myFacet)
     val provider = NlPropertiesProvider(myFacet)
-    val propertiesTable = provider.getProperties(propertiesModel, null, listOf(fragment1))
+    val propertiesTable = provider.getProperties(propertiesModel, listOf(fragment1))
     val panel = FakeInspectorPanel()
     val builder = ActionListInspectorBuilder(propertiesModel)
     builder.attachToInspector(panel, propertiesTable)
@@ -185,7 +185,7 @@ class ComponentListInspectorBuilderTest : NavTestCase() {
 
     val propertiesModel = NlPropertiesModel(myRootDisposable, myFacet)
     val provider = NlPropertiesProvider(myFacet)
-    val propertiesTable = provider.getProperties(propertiesModel, null, listOf(fragment1))
+    val propertiesTable = provider.getProperties(propertiesModel, listOf(fragment1))
     val panel = FakeInspectorPanel()
     val builder = ActionListInspectorBuilder(propertiesModel)
     builder.attachToInspector(panel, propertiesTable)

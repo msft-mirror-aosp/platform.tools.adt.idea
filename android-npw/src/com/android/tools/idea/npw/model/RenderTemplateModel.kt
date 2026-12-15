@@ -255,6 +255,7 @@ private constructor(
           bytecodeLevel = (moduleModelData as? NewAndroidModuleModel)?.bytecodeLevel?.valueOrNull,
           dslLanguage = dslLanguage.get(),
           useAppCompat = false,
+          templateRendererStrategy = templateRendererStrategy.valueOrNull,
         )
 
       @Suppress("UNCHECKED_CAST")

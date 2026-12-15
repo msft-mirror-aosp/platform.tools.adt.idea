@@ -20,6 +20,9 @@ import com.android.resources.ResourceType
 import com.android.tools.adtui.swing.createModalDialogAndInteractWithIt
 import com.android.tools.adtui.swing.enableHeadlessDialogs
 import com.android.tools.adtui.swing.laf.HeadlessListUI
+import com.android.tools.idea.actions.OpenStringResourceEditorAction
+import com.android.tools.idea.editors.strings.StringResourceEditorProvider
+import com.android.tools.idea.editors.strings.StringsVirtualFile
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.loadNewFile
 import com.android.tools.idea.ui.resourcemanager.explorer.AssetListView
@@ -28,9 +31,16 @@ import com.android.tools.idea.ui.resourcemanager.explorer.ResourceExplorerView
 import com.android.tools.idea.ui.resourcemanager.widget.OverflowingTabbedPaneWrapper
 import com.google.common.truth.Truth.assertThat
 import com.intellij.configurationStore.runInAllowSaveMode
+import com.intellij.ide.impl.HeadlessDataManager
+import com.intellij.openapi.actionSystem.impl.ActionButton
+import com.intellij.openapi.actionSystem.impl.ActionToolbarImpl
 import com.intellij.openapi.application.runWriteAction
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileEditorProvider
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.EdtRule
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.util.WaitFor
@@ -236,6 +246,66 @@ class ResourcePickerDialogTest {
         // Should now be auto selected
         assertEquals("@drawable/add", pickerDialog.resourceName)
       }
+    }
+  }
+
+  @Test
+  fun openTranslationsEditorClosesModalDialog() {
+    val project = projectRule.project
+    runInAllowSaveMode { project.save() }
+    @Suppress("UnstableApiUsage") HeadlessDataManager.fallbackToProductionDataManager(projectRule.testRootDisposable)
+    // Ensure the active editor in TestEditorManagerImpl is not strings.xml so VIRTUAL_FILE comes
+    // from the ResourcePickerDialog selection rather than the background editor.
+    projectRule.fixture.openFileInEditor(projectRule.fixture.findFileInTempDir(FN_ANDROID_MANIFEST_XML))
+
+    val stringsVirtualFile = StringsVirtualFile.getStringsVirtualFile(projectRule.module)!!
+    stringsVirtualFile.putUserData(FileEditorProvider.KEY, StringResourceEditorProvider())
+    val fileEditorManager = FileEditorManager.getInstance(project)
+    assertThat(fileEditorManager.openFiles).asList().doesNotContain(stringsVirtualFile)
+
+    pickerDialog = createResourcePickerDialog(false, null, setOf(ResourceType.STRING), ResourceType.STRING)
+    Disposer.register(projectRule.testRootDisposable, pickerDialog.disposable)
+
+    var dialogResult: Boolean? = null
+    try {
+      createModalDialogAndInteractWithIt({ dialogResult = pickerDialog.showAndGet() }) { dialogWrapper ->
+        val explorerView = UIUtil.findComponentOfType(dialogWrapper.rootPane, ResourceExplorerView::class.java)!!
+        waitAndAssert<AssetListView>(explorerView) {
+          UIUtil.dispatchAllInvocationEvents()
+          it != null && it.model.size > 0
+        }
+
+        val list = UIUtil.findComponentOfType(explorerView, AssetListView::class.java)!!
+        list.setUI(HeadlessListUI())
+        val appNameIndex = (0 until list.model.size).first { list.model.getElementAt(it).name == "app_name" }
+        simulateMouseClick(list, list.indexToLocation(appNameIndex), 1)
+        assertThat(pickerDialog.resourceName).isEqualTo("@string/app_name")
+
+        UIUtil.findComponentsOfType(explorerView, ActionToolbarImpl::class.java).forEach {
+          it.updateActionsAsync()
+        }
+
+        var openTranslationsButton: ActionButton? = null
+        waitAndAssert<ActionButton>(explorerView) {
+          openTranslationsButton =
+            UIUtil.findComponentsOfType(explorerView, ActionButton::class.java).firstOrNull { button ->
+              button.action is OpenStringResourceEditorAction && button.isVisible && button.isEnabled
+            }
+          openTranslationsButton != null
+        }
+
+        openTranslationsButton!!.click()
+
+        assertThat(dialogWrapper.isShowing).isFalse()
+        assertThat(dialogWrapper.exitCode).isEqualTo(DialogWrapper.CANCEL_EXIT_CODE)
+      }
+
+      assertThat(dialogResult).isFalse()
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      assertThat(fileEditorManager.openFiles).asList().contains(stringsVirtualFile)
+    } finally {
+      fileEditorManager.closeFile(stringsVirtualFile)
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
     }
   }
 

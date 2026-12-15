@@ -24,6 +24,8 @@ import com.intellij.testFramework.LightPlatformTestCase
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.fields.ExtendableTextField
 import com.intellij.util.Consumer
+import com.intellij.util.ui.JBUI
+import java.awt.Dimension
 import kotlin.io.path.Path
 import org.jetbrains.android.util.AndroidBundle
 import org.mockito.kotlin.KArgumentCaptor
@@ -119,5 +121,11 @@ class GradleJdkPathEditComboBoxTest : LightPlatformTestCase() {
         assertEquals("/selected/jdk/path", jdkComboBox.selectedJdkPath)
       }
     }
+  }
+
+  fun `test Given comboBox When getPreferredSize Then returns scaled minimum width and layout preferred height`() {
+    val jdkComboBox = GradleJdkPathEditComboBox(emptyList(), null, "")
+    val layoutSize = jdkComboBox.layout.preferredLayoutSize(jdkComboBox)
+    assertEquals(Dimension(JBUI.scale(300), layoutSize.height), jdkComboBox.preferredSize)
   }
 }

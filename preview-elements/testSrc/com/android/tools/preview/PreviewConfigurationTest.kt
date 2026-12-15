@@ -19,6 +19,7 @@ import com.android.ide.common.repository.GoogleMavenArtifactId
 import com.android.ide.common.resources.Locale
 import com.android.ide.common.resources.configuration.FolderConfiguration
 import com.android.resources.Density
+import com.android.resources.NightMode
 import com.android.resources.ScreenOrientation
 import com.android.resources.ScreenRatio
 import com.android.resources.ScreenRound
@@ -183,6 +184,88 @@ class PreviewConfigurationTest {
     // Test with null device
     PreviewConfiguration.cleanAndGet(device = null).applyConfigurationForTest(configuration, { null }, { emptyList() }, { deviceNull })
     Assert.assertEquals(UiMode.NORMAL, configuration.uiMode)
+  }
+
+  @Test
+  fun testUiModeWithOnlyNightBitsKeepsTheUiModeTypeOfTheDevice() {
+    val deviceTv = createDevice(tagId = "android-tv")
+    val deviceWear = createDevice(tagId = "android-wear")
+    val devicePhone = createDevice(tagId = null)
+    val configuration = Configuration.create(TestConfigurationSettingsImpl(), FolderConfiguration.createDefault())
+
+    // Only night bits: the type comes from the device.
+    PreviewConfiguration.cleanAndGet(uiMode = UiModeState.UI_MODE_NIGHT_YES, device = deviceTv.id)
+      .applyConfigurationForTest(configuration, { null }, { listOf(deviceTv) }, { deviceTv })
+    assertThat(configuration.uiMode).isEqualTo(UiMode.TELEVISION)
+    assertThat(configuration.nightMode).isEqualTo(NightMode.NIGHT)
+    assertThat(configuration.uiModeFlagValue).isEqualTo(UiModeState.UI_MODE_TYPE_TELEVISION or UiModeState.UI_MODE_NIGHT_YES)
+
+    PreviewConfiguration.cleanAndGet(uiMode = UiModeState.UI_MODE_NIGHT_NO, device = deviceWear.id)
+      .applyConfigurationForTest(configuration, { null }, { listOf(deviceWear) }, { deviceWear })
+    assertThat(configuration.uiMode).isEqualTo(UiMode.WATCH)
+    assertThat(configuration.nightMode).isEqualTo(NightMode.NOTNIGHT)
+
+    PreviewConfiguration.cleanAndGet(uiMode = UiModeState.UI_MODE_NIGHT_YES, device = devicePhone.id)
+      .applyConfigurationForTest(configuration, { null }, { listOf(devicePhone) }, { devicePhone })
+    // UiModeState maps type 0 to NORMAL, so phones are unchanged: the flags keep type 0 (UNDEFINED).
+    assertThat(configuration.uiMode).isEqualTo(UiMode.NORMAL)
+    assertThat(configuration.uiModeFlagValue).isEqualTo(UiModeState.UI_MODE_NIGHT_YES)
+
+    // An explicit type still wins over the device.
+    PreviewConfiguration.cleanAndGet(uiMode = UiModeState.UI_MODE_TYPE_NORMAL or UiModeState.UI_MODE_NIGHT_YES, device = deviceTv.id)
+      .applyConfigurationForTest(configuration, { null }, { listOf(deviceTv) }, { deviceTv })
+    assertThat(configuration.uiMode).isEqualTo(UiMode.NORMAL)
+    assertThat(configuration.nightMode).isEqualTo(NightMode.NIGHT)
+
+    // Without a device, the flags are used as they are.
+    PreviewConfiguration.cleanAndGet(uiMode = UiModeState.UI_MODE_NIGHT_YES, device = null)
+      .applyConfigurationForTest(configuration, { null }, { emptyList() }, { null })
+    assertThat(configuration.uiModeFlagValue).isEqualTo(UiModeState.UI_MODE_NIGHT_YES)
+  }
+
+  @Test
+  fun testTvDevicesUseNightModeByDefault() {
+    val deviceTv = createDevice(tagId = "android-tv")
+    val devicePhone = createDevice(tagId = null)
+    fun applied(uiMode: Int, device: Device): Configuration =
+      Configuration.create(TestConfigurationSettingsImpl(), FolderConfiguration.createDefault()).also { configuration ->
+        PreviewConfiguration.cleanAndGet(uiMode = uiMode, device = device.id)
+          .applyConfigurationForTest(configuration, { null }, { listOf(device) }, { device })
+      }
+
+    applied(UNSET_UI_MODE_VALUE, deviceTv).let {
+      assertThat(it.uiMode).isEqualTo(UiMode.TELEVISION)
+      assertThat(it.nightMode).isEqualTo(NightMode.NIGHT)
+      assertThat(it.uiModeFlagValue).isEqualTo(UiModeState.UI_MODE_TYPE_TELEVISION or UiModeState.UI_MODE_NIGHT_YES)
+    }
+    // The TELEVISION type without night bits gets the TV default, also on a device that isn't a TV.
+    assertThat(applied(UiModeState.UI_MODE_TYPE_TELEVISION, deviceTv).nightMode).isEqualTo(NightMode.NIGHT)
+    assertThat(applied(UiModeState.UI_MODE_TYPE_TELEVISION, devicePhone).nightMode).isEqualTo(NightMode.NIGHT)
+    // Explicit night bits win.
+    applied(UiModeState.UI_MODE_NIGHT_NO, deviceTv).let {
+      assertThat(it.uiMode).isEqualTo(UiMode.TELEVISION)
+      assertThat(it.nightMode).isEqualTo(NightMode.NOTNIGHT)
+      assertThat(it.uiModeFlagValue).isEqualTo(UiModeState.UI_MODE_TYPE_TELEVISION or UiModeState.UI_MODE_NIGHT_NO)
+    }
+    applied(UiModeState.UI_MODE_TYPE_TELEVISION or UiModeState.UI_MODE_NIGHT_NO, devicePhone).let {
+      assertThat(it.uiMode).isEqualTo(UiMode.TELEVISION)
+      assertThat(it.nightMode).isEqualTo(NightMode.NOTNIGHT)
+    }
+    // Other UI mode types are unchanged, also on a TV device.
+    assertThat(applied(UiModeState.UI_MODE_TYPE_NORMAL, deviceTv).nightMode).isEqualTo(NightMode.NOTNIGHT)
+    assertThat(applied(UNSET_UI_MODE_VALUE, devicePhone).nightMode).isEqualTo(NightMode.NOTNIGHT)
+  }
+
+  @Test
+  fun testDefaultNightMode() {
+    assertThat(getDefaultNightMode(UiMode.TELEVISION, UNSET_UI_MODE_VALUE)).isEqualTo(NightMode.NIGHT)
+    assertThat(getDefaultNightMode(UiMode.TELEVISION, UiModeState.UI_MODE_TYPE_TELEVISION)).isEqualTo(NightMode.NIGHT)
+    assertThat(getDefaultNightMode(UiMode.TELEVISION, UiModeState.UI_MODE_NIGHT_NO)).isNull()
+    assertThat(getDefaultNightMode(UiMode.TELEVISION, UiModeState.UI_MODE_NIGHT_YES)).isNull()
+    assertThat(getDefaultNightMode(UiMode.NORMAL, UNSET_UI_MODE_VALUE)).isNull()
+    assertThat(getDefaultNightMode(null, UNSET_UI_MODE_VALUE)).isNull()
+    assertThat(hasNightBits(UiModeState.UI_MODE_NIGHT_YES or UiModeState.UI_MODE_TYPE_TELEVISION)).isTrue()
+    assertThat(hasNightBits(UiModeState.UI_MODE_TYPE_TELEVISION)).isFalse()
   }
 
   @Test

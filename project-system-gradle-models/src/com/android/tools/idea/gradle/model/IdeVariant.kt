@@ -39,7 +39,13 @@ interface IdeBasicVariant {
 
 interface IdeVariantHeader {
   val name: String
-  val buildType: String
+
+  /**
+   * The name of the build type that contributed to this variant.
+   *
+   * Null if there are no build types, such as for the single-variant KMP, or if there's something broken about the project structure.
+   */
+  val buildType: String?
   val productFlavors: List<String>
   val displayName: String
 }
@@ -49,7 +55,7 @@ interface IdeVariantCore : IdeVariantHeader {
   val deviceTestArtifacts: List<IdeAndroidArtifactCore>
   val testFixturesArtifact: IdeAndroidArtifactCore?
   val hostTestArtifacts: List<IdeJavaArtifactCore>
-  val testSuiteArtifacts: Collection<IdeTestSuiteVariantTarget>
+  val testSuiteComponents: Collection<IdeTestSuiteComponentCore>
 
   val minSdkVersion: IdeApiVersion
 
@@ -116,5 +122,5 @@ interface IdeVariant : IdeVariantCore {
   override val deviceTestArtifacts: List<IdeAndroidArtifact>
   override val testFixturesArtifact: IdeAndroidArtifact?
   override val hostTestArtifacts: List<IdeJavaArtifact>
-  override val testSuiteArtifacts: List<IdeTestSuiteVariantTarget>
+  override val testSuiteComponents: List<IdeTestSuiteComponent>
 }

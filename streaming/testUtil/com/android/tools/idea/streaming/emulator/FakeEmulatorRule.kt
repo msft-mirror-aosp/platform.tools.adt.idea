@@ -15,11 +15,14 @@
  */
 package com.android.tools.idea.streaming.emulator
 
+import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.sdklib.internal.avd.BootMode
 import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.testutils.ProcessHandleProviderRule
 import com.android.tools.idea.avdmanager.AvdManagerConnection
+import com.android.tools.idea.avdmanager.AvdScannerService
+import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.io.grpc.CallOptions
 import com.android.tools.idea.io.grpc.Channel
 import com.android.tools.idea.io.grpc.ClientCall
@@ -87,6 +90,12 @@ class FakeEmulatorRule : TestRule {
         emulatorCatalog.overrideRegistrationDirectory(registrationDirectory)
         AvdManagerConnection.setConnectionFactory { sdkHandler, _ -> TestAvdManagerConnection(sdkHandler, avdRoot) }
         ApplicationManager.getApplication()?.registerOrReplaceServiceInstance(AndroidSdks::class.java, TestAndroidSdks(avdRoot), disposable)
+        ApplicationManager.getApplication()
+          ?.registerOrReplaceServiceInstance(
+            AvdScannerService::class.java,
+            AvdScannerService(disposable.createCoroutineScope()),
+            disposable,
+          )
       }
 
       override fun after() {
@@ -157,7 +166,13 @@ class FakeEmulatorRule : TestRule {
     override suspend fun startAvd(project: Project?, avd: AvdInfo, forceLaunchInToolWindow: Boolean, bootMode: BootMode) {
       val emulator =
         emulators.firstOrNull { it.avdFolder == avd.dataFolderPath } ?: throw IllegalArgumentException("Unknown AVD: ${avd.id}")
-      emulator.start(standalone = !forceLaunchInToolWindow)
+      emulator.start(standalone = !forceLaunchInToolWindow, bootMode = bootMode)
+      if (emulator.deviceType == DeviceType.AI_GLASSES) {
+        val paired = emulator.pairedDevice
+        if (paired != null && !paired.isRunning) {
+          paired.start(standalone = !forceLaunchInToolWindow)
+        }
+      }
     }
   }
 

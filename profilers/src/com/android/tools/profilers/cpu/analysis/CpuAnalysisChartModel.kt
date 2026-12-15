@@ -27,6 +27,7 @@ import com.android.tools.profilers.cpu.CaptureNode
 import com.android.tools.profilers.cpu.CpuCapture
 import com.android.tools.profilers.cpu.capturedetails.CaptureDetails
 import com.google.common.annotations.VisibleForTesting
+import java.util.concurrent.Executor
 
 /**
  * This class is the base model for any [CpuAnalysisTabModel]'s that are backed by a [CaptureDetails]. The title is used as both the tab
@@ -37,7 +38,7 @@ class CpuAnalysisChartModel<T>(
   private val selectionRange: Range,
   private val capture: CpuCapture,
   private val extractNodes: (T) -> Collection<CaptureNode>,
-  private val runModelUpdate: (Runnable) -> Unit,
+  private val backgroundExecutor: Executor,
 ) : CpuAnalysisTabModel<T>(tabType) {
   private val observer = AspectObserver()
   val aspectModel = AspectModel<Aspect>()
@@ -97,7 +98,10 @@ class CpuAnalysisChartModel<T>(
   fun applyFilterAndCreateDetails(filter: Filter): CaptureDetailsWithFilterResult =
     collectCaptureNodes().let { nodes ->
       val combinedResult = nodes.fold(FilterResult.EMPTY_RESULT) { res, node -> res.combine(node.applyFilter(filter)) }
-      CaptureDetailsWithFilterResult(detailsType.build(clockType, captureConvertedRange, nodes, capture, runModelUpdate), combinedResult)
+      CaptureDetailsWithFilterResult(
+        detailsType.build(clockType, captureConvertedRange, nodes, capture, backgroundExecutor),
+        combinedResult,
+      )
     }
 
   /**

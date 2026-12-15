@@ -45,6 +45,9 @@ public abstract class Ide implements AutoCloseable{
 
   private VideoStitcher videoStitcher = null;
 
+  /** How long {@link #openFileAndWaitForCodeAnalysis} waits for the first code analysis pass before the command fails. */
+  private static final long OPEN_FILE_TIMEOUT_SECONDS = 300;
+
   /**
    * This constructor implementation is for IntelliJ {@link com.android.tools.asdriver.tests.base.IntelliJ}
    */
@@ -180,6 +183,40 @@ public abstract class Ide implements AutoCloseable{
   }
 
   /**
+   * Opens file in the editor and waits until its editors are fully loaded and the first code analysis pass of the file has finished.
+   * <p>
+   * Unlike {@link #openFile(String, String, boolean, boolean)}, the path is passed through the {@code -file} option. OpenFileCommand
+   * only parses its options when that option is present; without it the command returns without waiting, whatever the value of
+   * {@code disableCodeAnalysis}.
+   * </p>
+   * The implementation of the command can be found here: com.jetbrains.performancePlugin.commands.OpenFileCommand
+   * @param filePath path to the file to be opened
+   * @param isWarmup should the metric entries describing this call be marked as warmup
+   */
+  public void openFileAndWaitForCodeAnalysis(@Nullable String project, @NotNull final String filePath, boolean isWarmup) {
+    executeCommand("%openFile -file " + filePath + " -timeout " + OPEN_FILE_TIMEOUT_SECONDS + (isWarmup ? " WARMUP" : ""), project);
+  }
+
+  /**
+   * Opens file in the editor, waits until its editors are fully loaded and the first code analysis pass of the file has finished, and
+   * then goes to a specific line and column in the selected text editor.
+   *
+   * @param filePath path to the file to be opened
+   * @param line     0-indexed line number.
+   * @param column   0-indexed column number.
+   * @param isWarmup should the metric entries describing this call be marked as warmup
+   * @see #openFileAndWaitForCodeAnalysis(String, String, boolean)
+   */
+  public void openFileAndWaitForCodeAnalysis(@Nullable String project,
+                                             @NotNull final String filePath,
+                                             int line,
+                                             int column,
+                                             boolean isWarmup) {
+    openFileAndWaitForCodeAnalysis(project, filePath, isWarmup);
+    goTo(line, column);
+  }
+
+  /**
    * Moves the caret of the Editor to a specified position.
    * The implementation of the command can be found here: com.jetbrains.performancePlugin.commands.GoToCommand
    * @param line where the caret will be moved (0-indexed)
@@ -228,6 +265,14 @@ public abstract class Ide implements AutoCloseable{
    */
   public void closeAllEditorTabs() {
     executeCommand("%closeAllTabs", null);
+  }
+
+  /**
+   * Closes the popups that are currently showing, e.g. the "Show Usages" popup left open by {@link #findUsages(boolean)}.
+   * Popups that have been created but are not showing yet are not affected.
+   */
+  public void closeAllPopups() {
+    ASDriver.CloseAllPopupsResponse ignore = ide.closeAllPopups(ASDriver.CloseAllPopupsRequest.newBuilder().build());
   }
 
   public void altEnter(@NotNull final String intention, boolean invoke) {

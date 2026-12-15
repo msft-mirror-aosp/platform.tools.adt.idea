@@ -536,4 +536,45 @@ class PreviewRefreshManagerTest {
       TestPreviewRefreshRequest.log.toString().trimIndent(),
     )
   }
+
+  @Test
+  fun testAddPreviewRenderDetailsLogsDeviceSpecRenderInfo() {
+    val deviceSpecInfo =
+      PreviewRefreshEvent.SinglePreviewRender.DeviceSpecRenderInfo.newBuilder()
+        .setExpandAxis(PreviewRefreshEvent.SinglePreviewRender.DeviceSpecRenderInfo.ExpandAxis.VERTICAL)
+        .setHasCustomMaxSize(true)
+        .setScrollTo(PreviewRefreshEvent.SinglePreviewRender.DeviceSpecRenderInfo.ScrollTo.END)
+        .setHitExpandSizeCap(true)
+        .setHitMaxImageSizeLimit(false)
+        .setUnsupportedUiToolingFallback(true)
+        .build()
+
+    val builder = PreviewRefreshEventBuilder(testPreviewType, refreshTracker)
+    builder.onRequestEnqueued()
+    builder.onRefreshStarted()
+    builder.addPreviewRenderDetails(
+      renderError = false,
+      inflate = true,
+      renderQuality = 1f,
+      renderTimeMillis = 25,
+      renderExceptionSimpleName = null,
+      deviceSpecRenderInfo = deviceSpecInfo,
+    )
+    builder.addPreviewRenderDetails(
+      renderError = false,
+      inflate = false,
+      renderQuality = 1f,
+      renderTimeMillis = 10,
+      renderExceptionSimpleName = null,
+      deviceSpecRenderInfo = null,
+    )
+    builder.onRefreshCompleted(PreviewRefreshEvent.RefreshResult.SUCCESS)
+
+    assertEquals(1, logList.size)
+    val renders = logList.single().previewRendersList
+    assertEquals(2, renders.size)
+    assertTrue(renders[0].hasDeviceSpecRenderInfo())
+    assertEquals(deviceSpecInfo, renders[0].deviceSpecRenderInfo)
+    assertTrue(!renders[1].hasDeviceSpecRenderInfo())
+  }
 }

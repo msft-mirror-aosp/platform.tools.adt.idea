@@ -39,8 +39,6 @@ enum class InspectorSection(val title: String) {
   FAVORITES("Favorite Attributes"),
   COMMON("Common Attributes"),
   TRANSFORMS("Transforms"),
-  TRANSITION("View Transition"), // MotionPropertyEditor only
-  TRANSITION_MODIFIERS("Transition Modifiers"), // MotionPropertyEditor only
   REFERENCES("Referenced Views"),
   ALL("All Attributes");
 

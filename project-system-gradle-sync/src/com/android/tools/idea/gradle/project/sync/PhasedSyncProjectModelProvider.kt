@@ -23,24 +23,25 @@ import com.android.builder.model.v2.models.AndroidProject
 import com.android.builder.model.v2.models.BasicAndroidProject
 import com.android.builder.model.v2.models.ProjectSyncIssues
 import com.android.builder.model.v2.models.Versions
+import com.android.builder.model.v2.models.kmp.KotlinMultiplatformAndroidDependencySelection
 import com.android.builder.model.v2.models.ndk.NativeModelBuilderParameter
 import com.android.builder.model.v2.models.ndk.NativeModule
 import com.android.ide.common.repository.AgpVersion
 import com.android.ide.gradle.model.GradlePluginModel
 import com.android.ide.gradle.model.GradlePropertiesModel
+import com.android.ide.gradle.model.LegacyAndroidGradlePluginProperties
+import com.android.ide.gradle.model.LegacyV1AgpVersionModel
+import com.android.ide.gradle.model.builder.ProjectMavenCoordinates
 import com.android.ide.gradle.model.dependencies.DeclaredDependencies
 import com.android.tools.idea.gradle.model.IdeAndroidProject
 import com.android.tools.idea.gradle.model.IdeAndroidProjectType
-import com.android.tools.idea.gradle.model.IdeSyncIssue
-import com.android.tools.idea.gradle.model.IdeSyncIssue.Companion.SEVERITY_WARNING
-import com.android.tools.idea.gradle.model.IdeSyncIssue.Companion.TYPE_GENERIC
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
-import com.android.tools.idea.gradle.model.impl.IdeSyncIssueImpl
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
 import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.ignoreExceptionsAndGet
-import com.android.utils.appendCapitalized
 import com.intellij.gradle.toolingExtension.modelAction.GradleModelFetchPhase
 import com.intellij.openapi.diagnostic.logger
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.collections.all
 import kotlin.collections.component1
 import kotlin.collections.component2
@@ -53,7 +54,6 @@ import org.gradle.tooling.model.gradle.GradleBuild
 import org.jetbrains.kotlin.idea.gradleTooling.model.kapt.KaptGradleModel
 import org.jetbrains.plugins.gradle.model.GradleTaskModel
 import org.jetbrains.plugins.gradle.model.ProjectImportModelProvider
-import org.jetbrains.plugins.gradle.tooling.ModelBuilderService
 
 class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cachedModels: ModelProviderCachedData) :
   ProjectImportModelProvider {
@@ -70,9 +70,12 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
     buildModels: MutableCollection<out GradleBuild>,
     modelConsumer: ProjectImportModelProvider.GradleModelConsumer,
   ) {
+    if (buildModels.isEmpty()) return
     recordCheckpointData(MeasurementCheckpoint.ANDROID_STARTED, syncOptions)
+    // No need to worry about BuildSrc here for Gradle < 8.0 as JetBrains itself disabled PhasedSync for BuildSrc projects.
     // Cache the requested models so that the model providers running after this one don't need to request them again.
-    @Suppress("NAME_SHADOWING") val controller = controller.toCachingController(cachedModels)
+    @Suppress("NAME_SHADOWING")
+    val controller = controller.toCachingController(cachedModels, syncOptions.flags.studioResilientSyncIsEnabled)
     // Synchronized because the nested actions below add to it in parallel.
     val exceptionsPerProject: MutableList<Pair<BasicGradleProject, Throwable>> = Collections.synchronizedList(mutableListOf())
     // .first call seems a bit silly, but it's what we do on the other side too
@@ -81,25 +84,29 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
     // Apart from that, we use interned models only to intern strings.
     val buildRootDirectory = null
     val internedModels = InternedModels(buildRootDirectory)
+    val kmpNonAndroidProjects = ConcurrentHashMap.newKeySet<BasicGradleProject>()
     // Run a check for all subprojects in parallel to check if they are all supported.
     val allSubProjectsSupported =
       controller.all(
         buildModels.flatMap { buildModel ->
           buildModel.projects.mapNotNull { gradleProject ->
-            BuildAction {
-              val versions =
-                controller
-                  .findModel(gradleProject, Versions::class.java)
-                  // TODO(b/384022658): Reconsider this check if we implement a cache between model providers to avoid fetching the models
-                  // twice
-                  ?.takeIf { it.isAtLeastAgp8() }
-
+            BuildAction { innerController ->
+              // Versions is an optional probe: non-Android subprojects won't have it.
+              val versions = innerController.fetchOptionalModel(gradleProject, Versions::class.java)
               val supported =
-                // sub-projects without any android models are considered supported by the platform
-                (versions?.hasV2Modules() ?: return@BuildAction true) &&
-                  !gradleProject.hasKotlinMultiplatformPlugin(controller) &&
-                  !gradleProject.hasNativeModels(controller)
-              if (supported) {
+                if (versions == null) {
+                  // Non-Android subprojects are imported by the platform (incl. rootProject) and new KMP libraries
+                  // (com.android.kotlin.multiplatform.library) are supported on AGP 9.0+, whereas V1 requires legacy providers.
+                  val hasLegacyV1 = innerController.fetchOptionalModel(gradleProject, LegacyV1AgpVersionModel::class.java) != null
+                  if (!hasLegacyV1 && gradleProject.hasKotlinMultiplatformPlugin(innerController)) {
+                    kmpNonAndroidProjects += gradleProject
+                  }
+                  !hasLegacyV1
+                } else {
+                  versions.hasV2Modules() && !gradleProject.hasKotlinMultiplatformPlugin(innerController)
+                }
+              if (supported && versions != null) {
+                // We only set the versions for projects that we actually support with Phased sync and we can fetch.
                 cachedModels.versions[gradleProject] = versions
               }
               supported
@@ -107,15 +114,31 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
           }
         }
       )
-    if (allSubProjectsSupported) {
+
+    // Pre-9.0 KMP projects (where com.android.kotlin.multiplatform.library wasn't stable) fall back to legacy providers.
+    val hasUnsupportedKmp = kmpNonAndroidProjects.isNotEmpty() && cachedModels.versions.values.any { it.convert().agp < AgpVersion(9, 0) }
+
+    if (allSubProjectsSupported && !hasUnsupportedKmp) {
+      // Marking projects as fully supported by phased Sync means we don't need to run the legacy providers and when Phased Sync model
+      // providers would have finished fetching, we would have all the information needed to finish importing the project.
       cachedModels.markAllProjectsSupportedByPhasedSync()
+    } else {
+      // No need to run Phased Sync for any project here and we should run legacy Providers only. Keep the cached models but clear Versions
+      // models.
+      cachedModels.versions.clear()
+      return
     }
 
     try {
       cachedModels.versions.values.forEach {
         it.convert().checkAgpVersionCompatibility(syncOptions.flags)
       }
-      verifyIncompatibleAgpVersionsAreNotUsedOrFailSync(cachedModels)
+      verifyIncompatibleAgpVersionsAreNotUsedOrFailSync(
+        cachedModels,
+        controller,
+        buildModels,
+        syncOptions.flags.studioResilientSyncIsEnabled,
+      )
     } catch (e: AndroidSyncException) {
       reportSyncExceptionAndClearCachedModels(e, buildModels, modelConsumer)
       return
@@ -126,15 +149,54 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
         .run(
           buildModels.flatMap { buildModel ->
             buildModel.projects.mapNotNull { gradleProject ->
-              BuildAction {
+              BuildAction { innerController ->
+                var legacyAndroidGradlePluginProperties: LegacyAndroidGradlePluginProperties? = null
+                var legacyIssuesRecorded = false
+                fun recordLegacySyncIssues() {
+                  if (legacyIssuesRecorded) return
+                  legacyIssuesRecorded = true
+                  val legacyIssues = legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues()
+                  if (legacyIssues.isNotEmpty()) {
+                    val existing = cachedModels.exceptionsAndSyncIssues[gradleProject]
+                    cachedModels.exceptionsAndSyncIssues[gradleProject] =
+                      IdeAndroidSyncIssuesAndExceptions(
+                        syncIssues = existing?.syncIssues.orEmpty() + legacyIssues,
+                        exceptions = existing?.exceptions.orEmpty(),
+                      )
+                  }
+                }
                 runCatching {
                   val versions = cachedModels.versions[gradleProject] ?: return@BuildAction null
                   val modelVersions = versions.convert()
-                  val basicAndroidProject = controller.findModel(gradleProject, BasicAndroidProject::class.java)!!
-                  val androidProject = controller.findModel(gradleProject, AndroidProject::class.java)!!
-                  val androidDsl = controller.findModel(gradleProject, AndroidDsl::class.java)!!
-                  val gradlePropertiesModel = controller.findModel(gradleProject, GradlePropertiesModel::class.java)!!
-                  val legacyAndroidGradlePluginProperties = getLegacyAndroidGradlePluginProperties(controller, gradleProject, modelVersions)
+                  // Versions confirmed this is an AGP V2 project, so these models are required.
+                  // fetchRequiredModel throws when resilient sync is off (preserving !!), and only returns null
+                  // in resilient mode after streaming a Build Issue so healthy sibling modules can still sync.
+                  val basicAndroidProject =
+                    innerController.fetchRequiredModel(gradleProject, BasicAndroidProject::class.java) ?: return@BuildAction null
+                  val androidProject =
+                    innerController.fetchRequiredModel(gradleProject, AndroidProject::class.java) ?: return@BuildAction null
+                  val androidDsl = innerController.fetchRequiredModel(gradleProject, AndroidDsl::class.java) ?: return@BuildAction null
+                  val gradlePropertiesModel =
+                    innerController.fetchRequiredModel(gradleProject, GradlePropertiesModel::class.java) ?: return@BuildAction null
+                  legacyAndroidGradlePluginProperties =
+                    getLegacyAndroidGradlePluginProperties(innerController, gradleProject, modelVersions)
+
+                  // Fetch lightweight native metadata (empty variant/ABI lists, no CMake/ndk-build invocation) so Phase 1 can perform
+                  // ABI-aware variant selection and propagation. Expensive native build configuration runs later in ADDITIONAL_MODEL_PHASE.
+                  // NativeModule is only present on C++/NDK projects, so treat it as optional here.
+                  val nativeModule =
+                    innerController.fetchOptionalModel(gradleProject, NativeModule::class.java, NativeModelBuilderParameter::class.java) {
+                      it.variantsToGenerateBuildInformation = emptyList()
+                      it.abisToGenerateBuildInformation = emptyList()
+                    }
+                  val modelCache =
+                    modelCacheV2Impl(
+                      internedModels,
+                      modelVersions,
+                      syncTestMode = syncOptions.syncTestMode,
+                      isResilientSyncEnabled = syncOptions.flags.studioResilientSyncIsEnabled,
+                    )
+                  val ideNativeModule = nativeModule?.let(modelCache::nativeModuleFrom)
 
                   val defaultVariantName =
                     basicAndroidProject.variants.toList().getDefaultVariant(androidDsl.buildTypes, androidDsl.productFlavors)
@@ -142,19 +204,37 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
                   // IdeVariantCore are read exclusively by the WorkspaceModel sync contributors to configure the IDE's single active
                   // variant. When syncing all variants, fall back to defaultVariantName here so the sync contributors and IdeAndroidModels
                   // receive a valid active variant while all variants are fetched and delivered via IdeAndroidModels.
-                  val selectedVariantName =
+                  val (selectedVariantName, selectedAbiName) =
                     when (syncOptions) {
                       is SingleVariantSyncActionOptions ->
-                        computeVariantNameToBeSynced(syncOptions, gradleProject.moduleId(), basicAndroidProject, defaultVariantName)
-                      is AllVariantsSyncActionOptions -> defaultVariantName
+                        computeVariantAndAbiToBeSynced(
+                          syncOptions,
+                          gradleProject.moduleId(),
+                          basicAndroidProject,
+                          defaultVariantName,
+                          ideNativeModule,
+                        )
+                      is AllVariantsSyncActionOptions -> defaultVariantName to null
                     }
-                      ?: throw createNoVariantsFoundSyncException(
-                        gradleProject,
-                        controller.findModel(gradleProject, ProjectSyncIssues::class.java)?.syncIssues?.toV2SyncIssueData().orEmpty() +
-                          legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues(),
-                      )
+                  if (selectedVariantName == null) {
+                    if (syncOptions.flags.studioResilientSyncIsEnabled) {
+                      // Stream per-project failure instead of aborting sibling modules; PhasedSyncAdditionalModelProvider
+                      // will still fetch ProjectSyncIssues for this project since cachedModels.versions contains it.
+                      recordLegacySyncIssues()
+                      innerController.reportResilientFailure(gradleProject, createNoVariantsFoundSyncException(gradleProject))
+                      return@BuildAction null
+                    }
+                    throw createNoVariantsFoundSyncException(
+                      gradleProject,
+                      // ProjectSyncIssues is an optional diagnostic collector.
+                      innerController
+                        .fetchOptionalModel(gradleProject, ProjectSyncIssues::class.java)
+                        ?.syncIssues
+                        ?.toV2SyncIssueData()
+                        .orEmpty() + legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues(),
+                    )
+                  }
 
-                  val modelCache = modelCacheV2Impl(internedModels, modelVersions, syncTestMode = syncOptions.syncTestMode)
                   val ideAndroidProject =
                     modelCache
                       .androidProjectFrom(
@@ -169,6 +249,25 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
                         defaultVariantName,
                       )
                       .let { it.exceptions.takeIf { it.isNotEmpty() }?.first()?.let { throw it } ?: it.ignoreExceptionsAndGet()!! }
+                  // Studio tooling models and IJ task model are registered for every Gradle project.
+                  val declaredDependencies =
+                    innerController.fetchRequiredModel(gradleProject, DeclaredDependencies::class.java)
+                      ?: run {
+                        recordLegacySyncIssues()
+                        return@BuildAction null
+                      }
+                  val gradlePluginModel =
+                    innerController.fetchRequiredModel(gradleProject, GradlePluginModel::class.java)
+                      ?: run {
+                        recordLegacySyncIssues()
+                        return@BuildAction null
+                      }
+                  val gradleTaskModel =
+                    innerController.fetchRequiredModel(gradleProject, GradleTaskModel::class.java)
+                      ?: run {
+                        recordLegacySyncIssues()
+                        return@BuildAction null
+                      }
                   gradleProject to
                     AndroidProjectData(
                       versions,
@@ -176,17 +275,23 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
                       basicAndroidProject,
                       androidProject,
                       androidDsl,
-                      controller.findModel(gradleProject, DeclaredDependencies::class.java)!!,
-                      controller.findModel(gradleProject, GradlePluginModel::class.java)!!,
-                      controller.findModel(gradleProject, GradleTaskModel::class.java)!!,
+                      declaredDependencies,
+                      gradlePluginModel,
+                      gradleTaskModel,
                       ideAndroidProject,
                       selectedVariantName,
                       syncOptions.flags.studioFlagSkipRuntimeClasspathForLibraries &&
                         shouldSkipRuntimeClasspathForLibraries(androidProject.flags, gradlePropertiesModel),
                       legacyAndroidGradlePluginProperties,
+                      innerController.fetchOptionalModel(gradleProject, ProjectMavenCoordinates::class.java),
+                      ideNativeModule,
+                      selectedAbiName,
                     )
                 }
-                  .onFailure { exceptionsPerProject += gradleProject to it }
+                  .onFailure {
+                    recordLegacySyncIssues()
+                    exceptionsPerProject += gradleProject to it
+                  }
                   .getOrNull()
               }
             }
@@ -224,9 +329,93 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
       gradleProject to data.copy(ideAndroidProject = data.ideAndroidProject.populateBaseFeature(gradleProject))
     }
 
-    // Consume the required models.
+    val kmpProjectsData =
+      if (syncOptions is SingleVariantSyncActionOptions && updatedResults.isNotEmpty() && kmpNonAndroidProjects.isNotEmpty()) {
+        controller
+          .run(
+            buildModels.flatMap { buildModel ->
+              buildModel.projects
+                .filter { it in kmpNonAndroidProjects }
+                .map { gradleProject ->
+                  BuildAction { innerController ->
+                    runCatching {
+                      val kmpAndroidDependencySelection =
+                        innerController.fetchOptionalModel(gradleProject, KotlinMultiplatformAndroidDependencySelection::class.java)
+                      val legacyProperties =
+                        if (kmpAndroidDependencySelection == null) {
+                          getLegacyKmpAndroidGradlePluginProperties(innerController, gradleProject)
+                        } else null
+                      if (kmpAndroidDependencySelection != null || legacyProperties != null) {
+                        gradleProject to
+                          KmpAndroidProjectData(
+                            dependencySelection = kmpAndroidDependencySelection,
+                            declaredDependencies = innerController.fetchOptionalModel(gradleProject, DeclaredDependencies::class.java),
+                            mavenCoordinates = innerController.fetchOptionalModel(gradleProject, ProjectMavenCoordinates::class.java),
+                            legacyAndroidGradlePluginProperties = legacyProperties,
+                          )
+                      } else null
+                    }
+                      .onFailure { exceptionsPerProject += gradleProject to it }
+                      .getOrNull()
+                  }
+                }
+            }
+          )
+          .filterNotNull()
+      } else emptyList()
+
+    // Store the list of issues from the variant resolution if any.
+    val variantsResolutionIssues = mutableMapOf<BasicGradleProject, Throwable>()
+    try {
+      if (syncOptions is SingleVariantSyncActionOptions) {
+        val androidBuildIds =
+          (updatedResults.map { it.first } + kmpProjectsData.map { it.first }).mapTo(mutableSetOf()) {
+            BuildId(it.projectIdentifier.buildIdentifier.rootDir)
+          }
+        val includedBuildSubstitutions =
+          fetchIncludedBuildSubstitutions(buildModels, rootBuildId.asFile, androidBuildIds) { builds, fetch ->
+            controller.run(builds.map { buildModel -> BuildAction { actionController -> fetch(buildModel, actionController) } })
+          }
+        setupProjectsVariantsAndConsume(
+          updatedResults,
+          syncOptions,
+          modelConsumer,
+          cachedModels,
+          variantsResolutionIssues,
+          kmpProjectsData,
+          includedBuildSubstitutions,
+        )
+      } else {
+        // Resolve the selected variant's ABI for every project before consuming any models so a fatal NO_VALID_NATIVE_ABI_FOUND aborts
+        // cleanly without partial model emission. Non-selected variant ABI failures are isolated per variant in
+        // PhasedSyncAdditionalModelProvider, matching VariantDiscovery.syncAllVariants().
+        val resolvedAbisByProject = updatedResults.associate { (gradleProject, data) ->
+          gradleProject to chooseAbiToRequest(data.ideNativeModule, data.selectedVariantName, null)
+        }
+        updatedResults.forEach { (gradleProject, data) ->
+          cacheAndroidDataAndConsumeProjectVariant(
+            gradleProject,
+            data.selectedVariantName,
+            modelConsumer,
+            cachedModels,
+            data.modelVersions,
+            data.ideAndroidProject,
+            data.shouldSkipRuntimeClassPathForLibraries,
+            // Outgoing project dependencies are only used to skip library runtime classpaths during SingleVariantSyncActionOptions.
+            emptyList(),
+            resolvedAbisByProject[gradleProject],
+            data.ideNativeModule,
+          )
+        }
+      }
+    } catch (e: AndroidSyncException) {
+      reportSyncExceptionAndClearCachedModels(e, buildModels, modelConsumer)
+      return
+    }
+
+    // Consume the required models only after variant and ABI resolution succeed so a fatal AndroidSyncException never leaves partial
+    // models (e.g. Versions without GradleProject/IdeBasicVariantName) in the consumer.
     updatedResults.forEach { (gradleProject, data) ->
-      // Required models
       modelConsumer.consumeProjectModel(gradleProject, data.versions, Versions::class.java)
       modelConsumer.consumeProjectModel(gradleProject, data.basicAndroidProject, BasicAndroidProject::class.java)
       modelConsumer.consumeProjectModel(gradleProject, data.androidProject, AndroidProject::class.java)
@@ -237,34 +426,21 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
       modelConsumer.consumeProjectModel(gradleProject, data.ideAndroidProject, IdeAndroidProject::class.java)
     }
 
-    // Store the list of issues from the variant resolution if any.
-    val variantsResolutionIssues = mutableMapOf<BasicGradleProject, Throwable>()
-    if (syncOptions is SingleVariantSyncActionOptions && syncOptions.flags.studioFlagUsedPhasedSyncVariantResolution) {
-      setupProjectsVariantsAndConsume(updatedResults, syncOptions, modelConsumer, cachedModels, variantsResolutionIssues)
-    } else {
-      updatedResults.forEach { (gradleProject, data) ->
-        cacheAndroidDataAndConsumeProjectVariant(
-          gradleProject,
-          data.selectedVariantName,
-          modelConsumer,
-          cachedModels,
-          data.modelVersions,
-          data.ideAndroidProject,
-          data.shouldSkipRuntimeClassPathForLibraries,
-          data.declaredDependencies.allOutgoingProjectsDependenciesToConfigurations.keys.toList(),
-        )
-      }
-    }
-
     // Fetch the KAPT models here now that we have the correct selected variant value for all the projects.
     controller
       .run(
         buildModels.flatMap { buildModel ->
           buildModel.projects.mapNotNull { gradleProject ->
-            BuildAction {
+            BuildAction { innerController ->
               // If this is not a project that we support , then we should not fetch the KAPT model in this case.
               val data = cachedModels.data[gradleProject] ?: return@BuildAction null
-              val kaptModel = controller.fetchModel<KaptGradleModel>(gradleProject, syncOptions, data.selectedVariantName)
+              val selectedVariantName =
+                when (syncOptions) {
+                  is SingleVariantSyncActionOptions -> data.selectedVariantName
+                  // Without a selected variant name, the KAPT model is requested for all variants.
+                  is AllVariantsSyncActionOptions -> null
+                }
+              val kaptModel = innerController.fetchKaptGradleModel(gradleProject, selectedVariantName)
               kaptModel?.let { gradleProject to it }
             }
           }
@@ -278,9 +454,13 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
 
     populateGradleProjectModel(controller, buildModels, modelConsumer, exceptionsPerProject)
 
-    val legacyProblems = updatedResults.associate { (gradleProject, data) ->
-      gradleProject to data.legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues()
-    }
+    val legacyProblems =
+      updatedResults.associate { (gradleProject, data) ->
+        gradleProject to data.legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues()
+      } +
+        kmpProjectsData.associate { (gradleProject, data) ->
+          gradleProject to data.legacyAndroidGradlePluginProperties.getProblemsAsSyncIssues()
+        }
     // Cache the exceptions and sync issues caught till this stage.
     val exceptionsPerProjectMap =
       exceptionsPerProject.groupBy({ it.first }) { it.second }.filter { (_, exceptions) -> exceptions.isNotEmpty() }
@@ -290,7 +470,8 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
         cachedModels.exceptionsAndSyncIssues[gradleProject] =
           IdeAndroidSyncIssuesAndExceptions(
             syncIssues =
-              variantsResolutionIssues[gradleProject]?.let { listOf(it.toIdeSyncIssue()) }.orEmpty() +
+              cachedModels.exceptionsAndSyncIssues[gradleProject]?.syncIssues.orEmpty() +
+                variantsResolutionIssues[gradleProject]?.let { listOf(it.toIdeSyncIssue()) }.orEmpty() +
                 legacyProblems[gradleProject].orEmpty(),
             exceptions = exceptionsPerProjectMap[gradleProject] ?: emptyList(),
           )
@@ -316,26 +497,34 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
       IdeAndroidSyncError::class.java,
     )
     cachedModels.clear() // Clear versions so later phased sync providers don't process modules
-    cachedModels.hasSyncError = true
+    cachedModels.markBuildWithSyncErrors()
   }
 }
 
-private fun verifyIncompatibleAgpVersionsAreNotUsedOrFailSync(cachedModels: ModelProviderCachedData) {
-  // Map to : as Phased Sync only considers projects with no included builds. Technically we should have one version of AGP across the build
-  val agpVersionsAndGradleBuilds = cachedModels.versions.values.map { it.agp to ":" }
+private fun verifyIncompatibleAgpVersionsAreNotUsedOrFailSync(
+  cachedModels: ModelProviderCachedData,
+  controller: BuildController,
+  buildModels: Collection<GradleBuild>,
+  isResilientSyncEnabled: Boolean,
+) {
   // Fail Sync if we do not use the same AGP version across all the android projects.
-  if (agpVersionsAndGradleBuilds.isNotEmpty() && agpVersionsAndGradleBuilds.map { it.first }.distinct().singleOrNull() == null)
+  if (cachedModels.versions.values.map { it.agp }.distinct().size > 1) {
+    val buildIdMap = buildBuildPathMap(controller, buildModels).entries.associate { (buildPath, buildId) -> buildId to buildPath }
+    val agpVersionsAndGradleBuilds =
+      cachedModels.versions.map { (gradleProject, versions) ->
+        // Both buildIdMap (via buildBuildPathMap) and gradleProject use Gradle's BuildIdentifier.rootDir directly.
+        val buildId = BuildId(gradleProject.projectIdentifier.buildIdentifier.rootDir)
+        val buildPath =
+          buildIdMap[buildId]
+            ?: if (isResilientSyncEnabled) {
+              buildId.asString
+            } else {
+              error("Build not found: $buildId \n available builds $buildIdMap")
+            }
+        versions.agp to buildPath
+      }
     throw AgpVersionsMismatch(agpVersionsAndGradleBuilds)
-}
-
-private fun Throwable.toIdeSyncIssue(): IdeSyncIssue {
-  return IdeSyncIssueImpl(
-    message = this.localizedMessage,
-    data = this.localizedMessage,
-    multiLineMessage = this.stackTraceAsMultiLineMessage(),
-    severity = SEVERITY_WARNING,
-    type = TYPE_GENERIC,
-  )
+  }
 }
 
 private fun populateGradleProjectModel(
@@ -345,16 +534,21 @@ private fun populateGradleProjectModel(
   exceptionsPerProject: MutableList<Pair<BasicGradleProject, Throwable>>,
 ) {
   buildModels
-    .map { it.rootProject }
+    .mapNotNull { it.rootProject }
     .distinct()
     .forEach { projectModel ->
       runCatching {
         val basicModelsMap = projectModel.getAllChildren { it.children.toList() }.associateBy { it.path }
 
-        controller.findModel(projectModel, GradleProject::class.java)?.let {
+        // GradleProject is a built-in Gradle model that should always exist for the root project.
+        controller.fetchRequiredModel(projectModel, GradleProject::class.java)?.let {
           it
             .getAllChildren { it.children.toList() }
-            .forEach { modelConsumer.consumeProjectModel(basicModelsMap[it.path]!!, it, GradleProject::class.java) }
+            .forEach { gradleProject ->
+              basicModelsMap[gradleProject.path]?.let { basicProject ->
+                modelConsumer.consumeProjectModel(basicProject, gradleProject, GradleProject::class.java)
+              }
+            }
         }
       }
         .onFailure { exceptionsPerProject += projectModel to it }
@@ -364,54 +558,54 @@ private fun populateGradleProjectModel(
 private val LOG = logger<PhasedSyncProjectModelProvider>()
 
 /** Use [Modules.createUniqueModuleId] to provide module id. */
-private fun computeVariantNameToBeSynced(
+internal fun computeVariantAndAbiToBeSynced(
   syncOptions: SingleVariantSyncActionOptions,
   moduleId: String,
   basicAndroidProject: BasicAndroidProject,
   defaultVariantName: String?,
-): String? {
+  ideNativeModule: IdeNativeModule?,
+): Pair<String?, String?> {
   if (basicAndroidProject.variants.isEmpty()) {
-    return null
+    return null to null
   }
-  // newly user-selected variant
-  return syncOptions.switchVariantRequest
-    .takeIf { it?.moduleId == moduleId }
-    ?.variantName
-    ?.also { LOG.debug("Picked user-selected variant $it for $moduleId") }
-    // variants selected by the last sync, only if it still exists
-    ?: syncOptions.selectedVariants
+  val allVariantNames = basicAndroidProject.variants.map { it.name }
+  // Variant selected by the last sync if it still exists, otherwise the default variant specified by the build script.
+  val baseVariantName =
+    syncOptions.selectedVariants
       .getSelectedVariant(moduleId)
-      .takeIf { basicAndroidProject.variants.map { it.name }.contains(it) }
+      .takeIf { allVariantNames.contains(it) }
       ?.also { LOG.debug("Picked selected variant from last sync $it for $moduleId") }
-    // default variant as specified by the build script (computation could still end up being null)
-    ?: defaultVariantName.also { LOG.debug("Picked the default variant $it for $moduleId") }
-}
+      ?: defaultVariantName.also { LOG.debug("Picked the default variant $it for $moduleId") }
+      ?: return null to null
+  val baseAbi = syncOptions.selectedVariants.getSelectedAbi(moduleId)
 
-private fun Versions.isAtLeastAgp8() = AgpVersion.parse(agp).isAtLeast(8, 0, 0)
+  val switchVariantRequest = syncOptions.switchVariantRequest
+  if (switchVariantRequest?.moduleId != moduleId) {
+    return baseVariantName to baseAbi
+  }
+
+  fun variantContainsAbi(variantName: String, abi: String): Boolean = ideNativeModule.getVariantAbiNames(variantName)?.contains(abi) == true
+
+  fun firstVariantContainingAbi(abi: String): String? =
+    (setOfNotNull(defaultVariantName) + allVariantNames).firstOrNull { variantContainsAbi(it, abi) }
+
+  val requestedAbi = switchVariantRequest.abi
+  val selectedVariantName =
+    when (requestedAbi) {
+      null -> switchVariantRequest.variantName
+      else ->
+        if (variantContainsAbi(switchVariantRequest.variantName ?: baseVariantName, requestedAbi)) {
+          switchVariantRequest.variantName
+        } else {
+          firstVariantContainingAbi(requestedAbi)
+        }
+    }?.also { LOG.debug("Picked user-selected variant $it for $moduleId") } ?: baseVariantName
+  val selectedAbi = requestedAbi?.takeIf { variantContainsAbi(selectedVariantName, it) } ?: baseAbi
+  return selectedVariantName to selectedAbi
+}
 
 /** Cache the current variant's buildTypes + fallbacks, and flavors + fallbacks. */
 fun BasicGradleProject.moduleId() = Modules.createUniqueModuleId(projectIdentifier.buildIdentifier.rootDir, path)
-
-internal inline fun <reified T> BuildController.fetchModel(
-  gradleProject: BasicGradleProject,
-  syncOptions: SyncActionOptions,
-  selectedVariantName: String,
-): T? =
-  when (syncOptions) {
-    is SingleVariantSyncActionOptions ->
-      findModel(
-        gradleProject,
-        T::class.java,
-        ModelBuilderService.Parameter::class.java,
-        {
-          it.value =
-            androidArtifactSuffixes.joinToString(separator = ",") { artifactSuffix ->
-              selectedVariantName.appendCapitalized(artifactSuffix)
-            }
-        },
-      )
-    is AllVariantsSyncActionOptions -> findModel(gradleProject, T::class.java)
-  }
 
 fun <T> T.getAllChildren(childrenFunction: (T) -> List<out T>): List<T> {
   val result = mutableListOf<T>(this)
@@ -435,14 +629,9 @@ private fun shouldSkipRuntimeClasspathForLibraries(flags: AndroidGradlePluginPro
       gradlePropertiesModel.excludeLibraryComponentsFromConstraints,
     )
 
+// GradlePluginModel is registered on all projects by AndroidStudioToolingPlugin.
 private fun BasicGradleProject.hasKotlinMultiplatformPlugin(controller: BuildController) =
-  controller.findModel(this, GradlePluginModel::class.java)?.hasKotlinMultiPlatform() == true
-
-private fun BasicGradleProject.hasNativeModels(controller: BuildController) =
-  controller.findModel(this, NativeModule::class.java, NativeModelBuilderParameter::class.java) {
-    it.variantsToGenerateBuildInformation = emptyList()
-    it.abisToGenerateBuildInformation = emptyList()
-  } != null
+  controller.fetchRequiredModel(this, GradlePluginModel::class.java)?.hasKotlinMultiPlatform() == true
 
 private fun Versions.hasV2Modules() = this.convert()[ModelFeature.HAS_V2_MODELS] == true
 

@@ -46,8 +46,6 @@ class InputTypePropertyItem(
   libraryName: String,
   model: NlPropertiesModel,
   components: List<NlComponent>,
-  optionalValue1: Any? = null,
-  optionalValue2: Any? = null,
 ) :
   NlFlagsPropertyItem(
     namespace,
@@ -58,8 +56,6 @@ class InputTypePropertyItem(
     libraryName,
     model,
     components,
-    optionalValue1,
-    optionalValue2,
   ) {
 
   override val colorButton: ActionIconButton =

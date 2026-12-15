@@ -217,12 +217,19 @@ class ProfilingConfigurationTest {
     val configBuilder = TraceConfiguration.getDefaultInstance().toBuilder()
     val simpleperfConfiguration = SimpleperfConfiguration("MyConfiguration").apply { profilingSamplingIntervalUs = 1234 }
 
-    simpleperfConfiguration.addOptions(configBuilder, mapOf(AdditionalOptions.SYMBOL_DIRS to listOf("foo", "bar")))
+    simpleperfConfiguration.addOptions(
+      configBuilder,
+      mapOf(
+        AdditionalOptions.SYMBOL_DIRS to listOf("foo", "bar"),
+        AdditionalOptions.PROGUARD_MAPPING_FILES to listOf("/path/to/mapping.txt"),
+      ),
+    )
     val config = configBuilder.build()
 
     assertThat(config.hasSimpleperfOptions()).isTrue()
     assertThat(config.simpleperfOptions.samplingIntervalUs).isEqualTo(1234)
     assertThat(config.simpleperfOptions.symbolDirsList).isEqualTo(listOf("foo", "bar"))
+    assertThat(config.simpleperfOptions.proguardMappingFilesList).isEqualTo(listOf("/path/to/mapping.txt"))
   }
 
   @Test

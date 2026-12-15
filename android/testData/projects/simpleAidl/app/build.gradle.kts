@@ -3,12 +3,6 @@ plugins {
     alias(libs.plugins.androidApplication)
 }
 
-kotlin {
-  compilerOptions {
-    jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
-  }
-}
-
 android {
     namespace = "com.example"
     compileSdk = 34
@@ -35,4 +29,10 @@ android {
     buildFeatures {
         aidl = true
     }
+}
+
+kotlin {
+  compilerOptions {
+    jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
+  }
 }

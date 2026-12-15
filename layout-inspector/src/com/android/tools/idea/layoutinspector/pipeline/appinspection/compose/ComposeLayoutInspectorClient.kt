@@ -563,12 +563,12 @@ class ComposeLayoutInspectorClient(
                 is None -> noneBuilder
                 is All -> {
                   allBuilder.maxStateReads = maxStateReads
-                  allBuilder.includeParameterChanges = StudioFlags.DYNAMIC_LAYOUT_INSPECTOR_ENABLE_PARAMETER_CHANGES.get()
+                  allBuilder.includeParameterChanges = true
                 }
                 is Some -> {
                   byIdBuilder.addAllComposableToObserve(observations.nodeAnchors)
                   byIdBuilder.maxStateReads = maxStateReads
-                  byIdBuilder.includeParameterChanges = StudioFlags.DYNAMIC_LAYOUT_INSPECTOR_ENABLE_PARAMETER_CHANGES.get()
+                  byIdBuilder.includeParameterChanges = true
                 }
               }
             }

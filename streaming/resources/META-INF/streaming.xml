@@ -284,42 +284,54 @@
               icon="StudioIcons.Emulator.Toolbar.HARDWARE_INPUT"
               text="Hardware Input" description="Enable transparent forwarding of keyboard and mouse events to the device"/>
       <action id="android.streaming.ui.settings" class="com.android.tools.idea.streaming.uisettings.actions.StreamingUiSettingsAction"
-              icon="StudioIcons.Emulator.Toolbar.DEVICE_SETTINGS" text="Device UI Shortcuts" description="Shortcuts to common Android settings"/>
+              icon="AllIcons.Actions.Properties" text="Device UI Shortcuts" description="Shortcuts to common Android settings"/>
       <action id="android.emulator.show.extended.controls" class="com.android.tools.idea.streaming.emulator.actions.EmulatorShowExtendedControlsAction"
               icon="AllIcons.Actions.More" text="Extended Controls" description="Show emulator extended controls"/>
       <group id="android.emulator.extended.controls" class="com.android.tools.idea.streaming.emulator.actions.EmulatorExtendedControlsActionGroup"
-             icon="AllIcons.Actions.More" text="Extended Controls" description="Extended emulator controls" popup="true">
-        <action id="android.emulator.location" class="com.android.tools.idea.streaming.emulator.actions.EmulatorLocationAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.LOCATION" text="Location" description="Open location controls"/>
-        <action id="android.emulator.displays" class="com.android.tools.idea.streaming.emulator.actions.EmulatorDisplaysAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.DISPLAYS" text="Displays" description="Configure Displays"/>
-        <action id="android.emulator.cellular" class="com.android.tools.idea.streaming.emulator.actions.EmulatorCellularAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.CELLULAR" text="Cellular" description="Open cellular settings"/>
-        <action id="android.emulator.battery" class="com.android.tools.idea.streaming.emulator.actions.EmulatorBatteryAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.BATTERY" text="Battery" description="Open battery settings"/>
-        <action id="android.emulator.camera" class="com.android.tools.idea.streaming.emulator.actions.EmulatorCameraAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.CAMERA" text="Camera" description="Open camera settings"/>
-        <action id="android.emulator.phone" class="com.android.tools.idea.streaming.emulator.actions.EmulatorPhoneAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.PHONE" text="Phone" description="Open phone controls"/>
-        <action id="android.emulator.device.pose" class="com.android.tools.idea.streaming.emulator.actions.EmulatorDevicePoseAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.DEVICE_POSE" text="Device Pose" description="Open device pose controls"/>
-        <action id="android.emulator.sensors" class="com.android.tools.idea.streaming.emulator.actions.EmulatorSensorsAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.SENSORS" text="Sensors" description="Open virtual sensors controls"/>
-        <action id="android.emulator.fingerprint" class="com.android.tools.idea.streaming.emulator.actions.EmulatorFingerprintAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.FINGERPRINT" text="Fingerprint" description="Open fingerprint controls"/>
-        <action id="android.emulator.microphone" class="com.android.tools.idea.streaming.emulator.actions.EmulatorMicrophoneAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.MICROPHONE" text="Microphone" description="Open microphone controls"/>
+             icon="com.android.tools.idea.streaming.StagingIcons.EXTENDED_CONTROLS" text="Extended Controls" description="Extended emulator controls" popup="true">
         <action id="android.emulator.car.data" class="com.android.tools.idea.streaming.emulator.actions.EmulatorCarDataAction"
                 icon="com.android.tools.idea.streaming.StagingIcons.CAR_DATA" text="Car Data" description="Open car data controls"/>
         <action id="android.emulator.sensor.replay" class="com.android.tools.idea.streaming.emulator.actions.EmulatorSensorReplayAction"
                 icon="com.android.tools.idea.streaming.StagingIcons.SENSOR_REPLAY" text="Sensor Replay" description="Open sensor replay controls"/>
         <action id="android.emulator.car.rotary" class="com.android.tools.idea.streaming.emulator.actions.EmulatorCarRotaryAction"
-                icon="com.android.tools.idea.streaming.StagingIcons.CAR_ROTARY" text="Car Rotary" description="Open car rotary controls"/>
+                icon="com.android.tools.idea.streaming.StagingIcons.DIRECTIONAL_PAD" text="Car Rotary" description="Open car rotary controls"/>
+        <action id="android.emulator.rotary.input" class="com.android.tools.idea.streaming.emulator.actions.EmulatorRotaryInputAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.ROTARY_INPUT" text="Rotary Input"
+                description="Open rotary input controls"/>
+        <action id="android.emulator.tv.remote" class="com.android.tools.idea.streaming.emulator.actions.EmulatorTvRemoteAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.DIRECTIONAL_PAD" text="TV Remote"
+                description="Open TV remote controls"/>
         <action id="android.emulator.google.assistant" class="com.android.tools.idea.streaming.emulator.actions.EmulatorGoogleAssistantAction"
                 icon="com.android.tools.idea.streaming.StagingIcons.GOOGLE_ASSISTANT" text="Google Assistant"
                 description="Open Google Assistant controls"/>
+        <action id="android.emulator.displays" class="com.android.tools.idea.streaming.emulator.actions.EmulatorDisplaysAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.DISPLAYS" text="Displays" description="Configure displays"/>
+        <action id="android.emulator.keyboard" class="com.android.tools.idea.streaming.emulator.actions.EmulatorKeyboardAction"
+                icon="StudioIcons.DeviceConfiguration.KEYBOARD" text="Keyboard" description="Open keyboard controls"/>
+        <action id="android.emulator.cellular" class="com.android.tools.idea.streaming.emulator.actions.EmulatorCellularAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.CELLULAR" text="Cellular" description="Open cellular settings"/>
+        <action id="android.emulator.phone" class="com.android.tools.idea.streaming.emulator.actions.EmulatorPhoneAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.PHONE" text="Phone" description="Open phone controls"/>
+        <action id="android.emulator.location" class="com.android.tools.idea.streaming.emulator.actions.EmulatorLocationAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.LOCATION" text="Location" description="Open location controls"/>
+        <action id="android.emulator.battery" class="com.android.tools.idea.streaming.emulator.actions.EmulatorBatteryAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.BATTERY" text="Battery" description="Open battery settings"/>
+        <action id="android.emulator.fingerprint" class="com.android.tools.idea.streaming.emulator.actions.EmulatorFingerprintAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.FINGERPRINT" text="Fingerprint" description="Open fingerprint controls"/>
+        <action id="android.emulator.microphone" class="com.android.tools.idea.streaming.emulator.actions.EmulatorMicrophoneAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.MICROPHONE" text="Microphone" description="Open microphone controls"/>
+        <action id="android.emulator.device.pose" class="com.android.tools.idea.streaming.emulator.actions.EmulatorDevicePoseAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.DEVICE_POSE" text="Device Pose" description="Open device pose controls"/>
+        <action id="android.emulator.sensors" class="com.android.tools.idea.streaming.emulator.actions.EmulatorSensorsAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.SENSORS" text="Sensors" description="Open virtual sensors controls"/>
+        <action id="android.emulator.camera" class="com.android.tools.idea.streaming.emulator.actions.EmulatorCameraAction"
+                icon="com.android.tools.idea.streaming.StagingIcons.CAMERA" text="Camera" description="Open camera settings"/>
+        <reference ref="android.emulator.snapshots"/>
       </group>
     </group>
+
+    <action id="android.streaming.pan" class="com.android.tools.idea.streaming.actions.PanAction"
+            icon="StudioIcons.LayoutEditor.Toolbar.PAN_TOOL" text="Pan" description="Click and drag to pan"/>
 
     <group id="android.streaming.zoom">
       <action id="android.streaming.zoom.in"
@@ -415,12 +427,19 @@
       <reference ref="android.streaming.glasses.camera.button"/>
     </group>
 
-    <group id="ContextMenuOnlyVirtualDevice">
+    <!-- Ordering of the end part of emulator toolbar when StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO is enabled. -->
+    <group id="ContextMenuOnlyVirtualDevice" class="com.android.tools.idea.streaming.actions.EmulatorToolbarTailOrdering">
+      <reference ref="android.emulator.extended.controls"/>
+      <separator/>
+      <reference ref="android.streaming.backup"/>
+    </group>
+
+    <!-- Ordering of the end part of emulator toolbar when StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO is disabled. -->
+    <group id="ContextMenuOnlyVirtualDeviceLegacy" class="com.android.tools.idea.streaming.actions.EmulatorToolbarTailOrderingLegacy">
       <reference ref="android.streaming.backup"/>
       <separator/>
       <reference ref="android.emulator.snapshots"/>
       <reference ref="android.emulator.show.extended.controls"/>
-      <reference ref="android.emulator.extended.controls"/>
     </group>
 
     <group id="ContextMenuOnlyPhysicalDevice">
@@ -432,6 +451,7 @@
       <reference ref="android.device.screen.record"/>
       <separator/>
       <reference ref="ContextMenuOnlyVirtualDevice"/>
+      <reference ref="ContextMenuOnlyVirtualDeviceLegacy"/>
     </group>
 
     <group id="StreamingContextMenuPhysicalDevice" class="com.android.tools.idea.streaming.actions.StreamingContextMenuEnabledActionGroup">
@@ -481,6 +501,7 @@
       <group id="InToolbarContextMenuVirtualDevice" class="com.android.tools.idea.streaming.actions.StreamingContextMenuDisabledActionGroup">
         <separator/>
         <reference ref="ContextMenuOnlyVirtualDevice"/>
+        <reference ref="ContextMenuOnlyVirtualDeviceLegacy"/>
       </group>
     </group>
 

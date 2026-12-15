@@ -33,6 +33,7 @@ import com.android.tools.idea.gradle.project.entities.setGradleAndroidModelFromD
 import com.android.tools.idea.gradle.project.model.GradleAndroidModel
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelData
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl
+import com.android.tools.idea.gradle.project.sync.GradleSyncState
 import com.android.tools.idea.gradle.project.sync.getProjectSyncRequest
 import com.android.tools.idea.gradle.project.sync.idea.ModuleUtil.linkAndroidModuleGroup
 import com.android.tools.idea.gradle.project.sync.idea.ModuleUtil.unlinkAndroidModuleGroup
@@ -82,9 +83,7 @@ import org.jetbrains.android.facet.AndroidFacet
 import org.jetbrains.plugins.gradle.util.GradleConstants.SYSTEM_ID
 
 /** Service that sets an Android SDK and facets to the modules of a project that has been imported from an Android-Gradle project. */
-class AndroidModuleDataService
-@VisibleForTesting
-internal constructor(private val myModuleValidatorFactory: AndroidModuleValidator.Factory) :
+class AndroidModuleDataService @VisibleForTesting constructor(private val myModuleValidatorFactory: AndroidModuleValidator.Factory) :
   ModuleModelDataService<GradleAndroidModelData>() {
 
   // This constructor is called by the IDE. See this module's plugin.xml file, implementation of extension 'externalProjectDataService'.
@@ -108,7 +107,7 @@ internal constructor(private val myModuleValidatorFactory: AndroidModuleValidato
     fun importAndroidModel(
       nodeToImport: DataNode<GradleAndroidModelData>,
       mainModuleDataNode: DataNode<ModuleData>,
-      resolver: IdeLibraryModelResolverImpl,
+      resolver: IdeLibraryModelResolverImpl?,
       modelFactory: (GradleAndroidModelData) -> GradleAndroidModelImpl,
     ) {
       val storage = (modelsProvider as IdeModifiableModelsProviderImpl).actualStorageBuilder
@@ -151,9 +150,10 @@ internal constructor(private val myModuleValidatorFactory: AndroidModuleValidato
       }
       .groupBy { it.first }
       .forEach { (projectNode, nodes) ->
-        val libraryResolver = createLibraryResolverFor(projectNode)
+        val libraryResolver = if (nodes.any { it.third.data.hasResolvedDependencies() }) createLibraryResolverFor(projectNode) else null
         nodes.forEach { (_, moduleNode, modelNode) ->
-          importAndroidModel(modelNode, moduleNode, libraryResolver) { GradleAndroidModelImpl(it) }
+          val resolver = if (modelNode.data.hasResolvedDependencies()) libraryResolver else null
+          importAndroidModel(modelNode, moduleNode, resolver) { GradleAndroidModelImpl(it) }
         }
       }
     if (modelsByModuleName.isNotEmpty()) {
@@ -219,7 +219,9 @@ internal constructor(private val myModuleValidatorFactory: AndroidModuleValidato
 
     SupportedModuleChecker.getInstance().checkForSupportedModules(project)
 
-    ProjectSetup(project).setUpProject(false /* sync successful */)
+    val syncState = GradleSyncState.getInstance(project)
+    val syncFailed = syncState.lastSyncFailed() || syncState.hasActivePartialFailure(projectData?.linkedExternalProjectPath)
+    ProjectSetup(project).setUpProject(syncFailed)
 
     ProjectStructure.getInstance(project).analyzeProjectStructure()
 

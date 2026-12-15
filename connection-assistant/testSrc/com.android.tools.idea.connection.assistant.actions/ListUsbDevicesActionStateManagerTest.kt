@@ -83,4 +83,25 @@ class ListUsbDevicesActionStateManagerTest : AndroidTestCase() {
     IdeEventQueue.getInstance().flushQueue()
     TestCase.assertEquals(DefaultActionState.ERROR_RETRY, myStateManager.getState(project, emptyActionData))
   }
+
+  @Test
+  fun testUsbExceptionStillShowsAdbDevices() {
+    val exceptionFuture = CompletableFuture<List<UsbDevice>>()
+    exceptionFuture.completeExceptionally(IOException("USB enumeration failed"))
+    whenever(testUsbDeviceCollector.listUsbDevices()).thenReturn(exceptionFuture)
+    rawDevices = CompletableFuture.completedFuture(listOf(AdbDevice("emulator-5554", IDevice.DeviceState.ONLINE)))
+    myStateManager.refresh()
+    IdeEventQueue.getInstance().flushQueue()
+    TestCase.assertEquals(CustomSuccessState, myStateManager.getState(project, emptyActionData))
+  }
+
+  @Test
+  fun testRawAdbExceptionStillShowsUsbDevices() {
+    whenever(testUsbDeviceCollector.listUsbDevices())
+      .thenReturn(CompletableFuture.completedFuture(listOf(UsbDevice("Pixel", "0x18D1", "0x4EE4"))))
+    rawDevices = CompletableFuture<List<AdbDevice>>().apply { completeExceptionally(IOException("ADB failed")) }
+    myStateManager.refresh()
+    IdeEventQueue.getInstance().flushQueue()
+    TestCase.assertEquals(CustomSuccessState, myStateManager.getState(project, emptyActionData))
+  }
 }

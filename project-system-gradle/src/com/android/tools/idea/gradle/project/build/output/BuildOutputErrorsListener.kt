@@ -18,6 +18,8 @@ package com.android.tools.idea.gradle.project.build.output
 import com.android.SdkConstants
 import com.android.ide.common.blame.parser.aapt.AbstractAaptOutputParser
 import com.android.ide.common.resources.MergingException
+import com.android.tools.idea.gradle.project.build.events.AndroidSyncIssueEvent
+import com.android.tools.idea.gradle.project.build.events.WrappedBuildOutputIssueEvent
 import com.android.tools.idea.gradle.project.sync.idea.issues.ErrorMessageAwareBuildIssue
 import com.android.tools.idea.projectsystem.FilenameConstants
 import com.android.utils.FileUtils
@@ -34,23 +36,37 @@ import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId
 import com.intellij.openapi.util.Disposer
 import java.io.File
 import java.nio.file.Path
+import org.jetbrains.plugins.gradle.issue.UnresolvedDependencyIssue
 
 class BuildOutputErrorsListener(
   private val externalSystemTaskId: ExternalSystemTaskId,
   private val listenerDisposable: Disposable,
+  // BuildOutputErrorsListener is shared by Gradle Sync (RESOLVE_PROJECT, via SyncFailureUsageReporter)
+  // and Gradle Build (EXECUTE_TASK, via BuildOutputParserManager). Sync callers pass and/or update
+  // isResilientSync once ProjectResolverContext resolves the Gradle version and phased-sync state.
+  isResilientSync: Boolean = false,
   private val onFailureFinishBuildEvent: (List<BuildErrorMessage>) -> Unit,
 ) : BuildProgressListener {
+  @Volatile
+  var isResilientSync: Boolean = isResilientSync
+    internal set
+
   private val buildErrorMessages = ArrayList<BuildErrorMessage>()
 
   override fun onEvent(buildId: Any, event: BuildEvent) {
     if (buildId != externalSystemTaskId) return
-    toBuildErrorMessage(event)?.let { buildErrorMessages.add(it) }
+    toBuildErrorMessage(event, isResilientSync)?.let {
+      synchronized(buildErrorMessages) {
+        buildErrorMessages.add(it)
+      }
+    }
     if (event is FinishBuildEvent) {
       try {
+        val messages = synchronized(buildErrorMessages) { buildErrorMessages.toList() }
         // When running tests, this result is 'successful' even if build failed with e.g. compilation failure.
         // So if we collected anything report anyway.
-        if (event.result is FailureResult || buildErrorMessages.isNotEmpty()) {
-          onFailureFinishBuildEvent(buildErrorMessages)
+        if (event.result is FailureResult || messages.isNotEmpty()) {
+          onFailureFinishBuildEvent(messages)
         }
       } finally {
         Disposer.dispose(listenerDisposable)
@@ -59,7 +75,7 @@ class BuildOutputErrorsListener(
   }
 }
 
-fun toBuildErrorMessage(buildEvent: BuildEvent): BuildErrorMessage? {
+fun toBuildErrorMessage(buildEvent: BuildEvent, isResilientSync: Boolean = false): BuildErrorMessage? {
   if (buildEvent !is MessageEvent || buildEvent.kind != MessageEvent.Kind.ERROR) {
     return null
   }
@@ -69,6 +85,24 @@ fun toBuildErrorMessage(buildEvent: BuildEvent): BuildErrorMessage? {
     // If the build issue is already error message aware, use this error message.
     if (issue is ErrorMessageAwareBuildIssue) {
       return issue.buildErrorMessage
+    }
+    // Under resilient sync, GradleIssueChecker issues are streamed as BuildIssueEvents instead of being
+    // attached to FinishBuildEvent. Ignore those streamed issue-checker events here (they are already
+    // tracked in detectedGradleSyncFailures) while keeping non-checker BuildIssueEvents:
+    // - WrappedBuildOutputIssueEvent: implemented by FileMessageBuildIssueEvent, MessageBuildIssueEvent,
+    //   and BuildIssueEventImpl.copyWithQuickFix (used by BuildOutputParserWrapper / KotlincWithQuickFixesParser).
+    //   Checked via interface so JDK proxies created by GradleOutputDispatcherFactory preserve it.
+    // - AndroidSyncIssueEvent (including AndroidSyncIssueFileEvent): emitted by GradleSyncMessages.report(...),
+    //   not by streamed resilient model fetch failures.
+    // - UnresolvedDependencyIssue: emitted directly by GradleBuildScriptErrorParser when not wrapped with a
+    //   quick fix.
+    if (
+      isResilientSync &&
+        buildEvent !is WrappedBuildOutputIssueEvent &&
+        buildEvent !is AndroidSyncIssueEvent &&
+        issue !is UnresolvedDependencyIssue
+    ) {
+      return null
     }
   }
 

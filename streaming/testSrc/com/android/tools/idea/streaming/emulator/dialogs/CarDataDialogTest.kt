@@ -17,13 +17,20 @@ package com.android.tools.idea.streaming.emulator.dialogs
 
 import com.android.adblib.DeviceSelector
 import com.android.adblib.testing.FakeAdbDeviceServices
-import com.android.emulation.control.incubating.VehiclePropValue
+import com.android.emulation.control.incubating.CarEvent
+import com.android.emulation.control.incubating.CarServiceGrpc
+import com.android.emulation.control.incubating.vhal.EmulatorMessage
+import com.android.emulation.control.incubating.vhal.MsgType
+import com.android.emulation.control.incubating.vhal.Status as VhalStatus
+import com.android.emulation.control.incubating.vhal.VehiclePropStatus
+import com.android.emulation.control.incubating.vhal.VehiclePropValue
 import com.android.testutils.waitForCondition
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.adtui.swing.HeadlessDialogRule
 import com.android.tools.adtui.swing.PortableUiFontRule
 import com.android.tools.idea.adblib.AdbLibService
 import com.android.tools.idea.adblib.testing.FakeAdbSessionRule
+import com.android.tools.idea.io.grpc.Status
 import com.android.tools.idea.streaming.core.ClipboardSynchronizationDisablementRule
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.tools.idea.streaming.emulator.FakeEmulator
@@ -45,7 +52,9 @@ import com.android.tools.idea.streaming.emulator.dialogs.VhalPropertyConstants.V
 import com.android.tools.idea.streaming.emulator.dialogs.VhalPropertyConstants.VehicleOilLevel
 import com.android.tools.idea.streaming.emulator.dialogs.VhalPropertyConstants.VehicleProperty
 import com.google.common.truth.Truth.assertThat
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.ProjectRule
@@ -65,13 +74,21 @@ import java.awt.event.KeyEvent.VK_KP_UP
 import java.awt.event.KeyEvent.VK_UP
 import java.nio.file.Files
 import java.nio.file.Path
+import java.text.Collator
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JSlider
+import javax.swing.RowSorter
+import javax.swing.SortOrder
 import javax.swing.SwingUtilities
 import kotlin.math.abs
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
@@ -96,6 +113,16 @@ class CarDataDialogTest {
 
   private val adb: FakeAdbDeviceServices
     get() = AdbLibService.getSession(projectRule.project).deviceServices as FakeAdbDeviceServices
+
+  @Before
+  fun setUp() {
+    PropertiesComponent.getInstance().unsetValue(VhalPropertiesTab.SORT_ORDER_STORAGE_KEY)
+  }
+
+  @After
+  fun tearDown() {
+    PropertiesComponent.getInstance().unsetValue(VhalPropertiesTab.SORT_ORDER_STORAGE_KEY)
+  }
 
   private fun createAndStartAutomotiveEmulator(customizeAvd: (Path) -> Unit = {}): Pair<FakeEmulator, EmulatorController> {
     val testAvdFolder = FakeEmulator.createAutomotiveAvd(emulatorRule.avdRoot)
@@ -308,7 +335,7 @@ class CarDataDialogTest {
         fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0) == 0
     }
 
-    // Verify live streaming updates originating on the guest device update UI controls.
+    // Verify live-streaming updates originating on the guest device update UI controls.
     fakeEmulator.setVehiclePropertyOnDevice(
       VehiclePropValue.newBuilder().setProp(VehicleProperty.GEAR_SELECTION).addInt32Values(VehicleGear.GEAR_REVERSE).build()
     )
@@ -460,7 +487,7 @@ class CarDataDialogTest {
     searchField.text = "Target temperature set"
     PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
     assertThat(table.rowCount).isEqualTo(2)
-    val row1RightIndex = table.items.indexOfFirst { it.areaId == VehicleAreaSeat.ROW_1_RIGHT }
+    val row1RightIndex = (0 until table.rowCount).indexOfFirst { table.getRow(it).areaId == VehicleAreaSeat.ROW_1_RIGHT }
     table.selectionModel.setSelectionInterval(row1RightIndex, row1RightIndex)
     PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
     assertThat(areaField.text).isEqualTo("Seat: Row 1 R")
@@ -639,5 +666,807 @@ class CarDataDialogTest {
 
     ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
     assertThat(dialog.isShowing).isFalse()
+  }
+
+  @Test
+  fun testVhalPropertiesTableSortingAndPersistence() {
+    val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator()
+    // Add properties with 2-digit and 10-digit IDs so numeric vs lexicographic ID sorting is distinguishable.
+    fakeEmulator.setVehiclePropertyOnDevice(
+      VehiclePropValue.newBuilder().setProp(99).setStatus(VehiclePropStatus.AVAILABLE).addInt32Values(1).build()
+    )
+    fakeEmulator.setVehiclePropertyOnDevice(
+      VehiclePropValue.newBuilder().setProp(1_000_000_000).setStatus(VehiclePropStatus.AVAILABLE).addInt32Values(2).build()
+    )
+
+    val dialog1 = CarDataDialog(emulatorController).show(projectRule.project)
+    val ui1 = FakeUi(dialog1.rootPane)
+    ui1.getComponent<JBTabbedPane> { it.name == "carDataTabbedPane" }.selectedIndex = 1
+    ui1.layoutAndDispatchEvents()
+
+    @Suppress("UNCHECKED_CAST") val table1 = ui1.getComponent<TableView<VhalPropertyEntry>> { it.name == "vhalPropertiesTable" }
+    val propNameField1 = ui1.getComponent<JBTextField> { it.name == "vhalPropertyNameField" }
+
+    waitForCondition(5.seconds) {
+      table1.items.any { it.propId == 99 } &&
+        table1.items.any { it.propId == 1_000_000_000 } &&
+        table1.items.any { it.propId == VehicleProperty.INFO_MAKE }
+    }
+    ui1.layoutAndDispatchEvents()
+
+    // Default sort order is Property ascending, with multi-area tie-breaking by areaId and view row 0 selected.
+    assertThat(table1.rowSorter.sortKeys).containsExactly(RowSorter.SortKey(0, SortOrder.ASCENDING))
+    assertThat(table1.selectedRow).isEqualTo(0)
+    assertThat(propNameField1.text).isEqualTo(table1.getRow(0).label)
+    val defaultOrderKeys = (0 until table1.rowCount).map { table1.getRow(it).key }
+    val hvacAreasInDefaultOrder =
+      (0 until table1.rowCount).map { table1.getRow(it) }.filter { it.propId == VehicleProperty.HVAC_TEMPERATURE_SET }.map { it.areaId }
+    assertThat(hvacAreasInDefaultOrder).containsExactly(VehicleAreaSeat.ROW_1_LEFT, VehicleAreaSeat.ROW_1_RIGHT).inOrder()
+
+    // Select "Manufacturer" and verify selection is preserved across column header clicks.
+    val makeViewRow = (0 until table1.rowCount).indexOfFirst { table1.getRow(it).propId == VehicleProperty.INFO_MAKE }
+    table1.selectionModel.setSelectionInterval(makeViewRow, makeViewRow)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(propNameField1.text).isEqualTo("Manufacturer")
+
+    // Click Property header -> descending, then click again -> ascending.
+    clickTableHeader(ui1, table1, 0)
+    assertThat(table1.rowSorter.sortKeys).containsExactly(RowSorter.SortKey(0, SortOrder.DESCENDING))
+    assertThat((0 until table1.rowCount).map { table1.getRow(it).key }).isEqualTo(defaultOrderKeys.asReversed())
+    assertThat(table1.selectedObject?.propId).isEqualTo(VehicleProperty.INFO_MAKE)
+    assertThat(propNameField1.text).isEqualTo("Manufacturer")
+
+    clickTableHeader(ui1, table1, 0)
+    assertThat(table1.rowSorter.sortKeys).containsExactly(RowSorter.SortKey(0, SortOrder.ASCENDING))
+    assertThat((0 until table1.rowCount).map { table1.getRow(it).key }).isEqualTo(defaultOrderKeys)
+
+    // Click Area header -> ascending ("Door: Row 1 L" < "Global" < "Seat: Row 1 L" < "Seat: Row 1 R"), then click again -> descending.
+    val sampleAreas = setOf("Door: Row 1 L", "Global", "Seat: Row 1 L", "Seat: Row 1 R")
+    clickTableHeader(ui1, table1, 1)
+    assertThat(table1.rowSorter.sortKeys).containsExactly(RowSorter.SortKey(1, SortOrder.ASCENDING))
+    val areaAscList = (0 until table1.rowCount).map { table1.getRow(it).areaText }
+    for ((a, b) in areaAscList.zipWithNext()) {
+      assertThat(Collator.getInstance().compare(a, b)).isAtMost(0)
+    }
+    assertThat(areaAscList.distinct().filter { it in sampleAreas })
+      .containsExactly("Door: Row 1 L", "Global", "Seat: Row 1 L", "Seat: Row 1 R")
+      .inOrder()
+    assertThat(table1.selectedObject?.propId).isEqualTo(VehicleProperty.INFO_MAKE)
+
+    clickTableHeader(ui1, table1, 1)
+    assertThat(table1.rowSorter.sortKeys).containsExactly(RowSorter.SortKey(1, SortOrder.DESCENDING))
+    val areaDescList = (0 until table1.rowCount).map { table1.getRow(it).areaText }
+    for ((a, b) in areaDescList.zipWithNext()) {
+      assertThat(Collator.getInstance().compare(a, b)).isAtLeast(0)
+    }
+    assertThat(areaDescList.distinct().filter { it in sampleAreas })
+      .containsExactly("Seat: Row 1 R", "Seat: Row 1 L", "Global", "Door: Row 1 L")
+      .inOrder()
+
+    // Click ID header -> numeric ascending (99 first, 1000000000 last), then click again -> numeric descending.
+    clickTableHeader(ui1, table1, 2)
+    assertThat(table1.rowSorter.sortKeys).containsExactly(RowSorter.SortKey(2, SortOrder.ASCENDING))
+    val idAscEntries = (0 until table1.rowCount).map { table1.getRow(it) }
+    assertThat(idAscEntries.first().propId).isEqualTo(99)
+    assertThat(idAscEntries.last().propId).isEqualTo(1_000_000_000)
+    for ((a, b) in idAscEntries.zipWithNext()) {
+      assertThat(a.propId < b.propId || (a.propId == b.propId && a.areaId <= b.areaId)).isTrue()
+    }
+
+    clickTableHeader(ui1, table1, 2)
+    assertThat(table1.rowSorter.sortKeys).containsExactly(RowSorter.SortKey(2, SortOrder.DESCENDING))
+    val idDescEntries = (0 until table1.rowCount).map { table1.getRow(it) }
+    assertThat(idDescEntries.first().propId).isEqualTo(1_000_000_000)
+    assertThat(idDescEntries.last().propId).isEqualTo(99)
+    for ((a, b) in idDescEntries.zipWithNext()) {
+      assertThat(a.propId > b.propId || (a.propId == b.propId && a.areaId >= b.areaId)).isTrue()
+    }
+
+    dialog1.close(DialogWrapper.CLOSE_EXIT_CODE)
+
+    // Verify sort order is stored in application-level PropertiesComponent and restored when opening a new dialog.
+    val properties = PropertiesComponent.getInstance()
+    assertThat(properties.getValue(VhalPropertiesTab.SORT_ORDER_STORAGE_KEY)).isEqualTo("2:DESCENDING")
+
+    val dialog2 = CarDataDialog(emulatorController).show(projectRule.project)
+    val ui2 = FakeUi(dialog2.rootPane)
+    ui2.getComponent<JBTabbedPane> { it.name == "carDataTabbedPane" }.selectedIndex = 1
+    ui2.layoutAndDispatchEvents()
+
+    @Suppress("UNCHECKED_CAST") val table2 = ui2.getComponent<TableView<VhalPropertyEntry>> { it.name == "vhalPropertiesTable" }
+    val propIdField2 = ui2.getComponent<JBTextField> { it.name == "vhalPropertyIdField" }
+    waitForCondition(5.seconds) { table2.items.any { it.propId == 1_000_000_000 } }
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+    assertThat(table2.rowSorter.sortKeys).containsExactly(RowSorter.SortKey(2, SortOrder.DESCENDING))
+    val restoredEntries = (0 until table2.rowCount).map { table2.getRow(it) }
+    assertThat(restoredEntries.first().propId).isEqualTo(1_000_000_000)
+    assertThat(restoredEntries.last().propId).isEqualTo(99)
+    for ((a, b) in restoredEntries.zipWithNext()) {
+      assertThat(a.propId > b.propId || (a.propId == b.propId && a.areaId >= b.areaId)).isTrue()
+    }
+    // Initial selection is the first visible row under the restored sort order.
+    assertThat(table2.selectedRow).isEqualTo(0)
+    assertThat(propIdField2.text).isEqualTo("1000000000")
+
+    dialog2.close(DialogWrapper.CLOSE_EXIT_CODE)
+
+    // Corrupted persisted sort value falls back cleanly to Property ascending.
+    properties.setValue(VhalPropertiesTab.SORT_ORDER_STORAGE_KEY, "99:INVALID")
+    val dialog3 = CarDataDialog(emulatorController).show(projectRule.project)
+    val ui3 = FakeUi(dialog3.rootPane)
+    ui3.getComponent<JBTabbedPane> { it.name == "carDataTabbedPane" }.selectedIndex = 1
+    ui3.layoutAndDispatchEvents()
+    @Suppress("UNCHECKED_CAST") val table3 = ui3.getComponent<TableView<VhalPropertyEntry>> { it.name == "vhalPropertiesTable" }
+    assertThat(table3.rowSorter.sortKeys).containsExactly(RowSorter.SortKey(0, SortOrder.ASCENDING))
+    dialog3.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  @Test
+  fun testReceiveCarEventsRetriesOnRetryException() {
+    val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator()
+    val calls = AtomicInteger()
+    fakeEmulator.setGrpcCallHandler(CarServiceGrpc.getReceiveCarEventsMethod()) {
+      calls.incrementAndGet()
+      Status.OK
+    }
+    val failSendCarEvent = AtomicBoolean(true)
+    fakeEmulator.setGrpcCallHandler(CarServiceGrpc.getSendCarEventMethod()) {
+      if (failSendCarEvent.get()) {
+        Status.INTERNAL
+      } else {
+        Status.OK
+      }
+    }
+
+    val carDataDialog = CarDataDialog(emulatorController)
+    val dialog = carDataDialog.show(projectRule.project)
+    val ui = FakeUi(dialog.rootPane)
+    val gearCombo = ui.getComponent<ComboBox<GearOption>> { it.name == "gearComboBox" }
+    ui.getComponent<JBTabbedPane> { it.name == "carDataTabbedPane" }.selectedIndex = 1
+    ui.layoutAndDispatchEvents()
+    @Suppress("UNCHECKED_CAST") val table = ui.getComponent<TableView<VhalPropertyEntry>> { it.name == "vhalPropertiesTable" }
+
+    // Initial refresh fails with INTERNAL while ADB fallback returns empty output, producing a fallback error banner.
+    waitForCondition(5.seconds) {
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      fakeEmulator.hasCarEventStream && calls.get() == 1 && carDataDialog.errorMessage != null
+    }
+
+    // Fail receiveCarEvents with RESOURCE_EXHAUSTED, triggering channel recreation and RetryException.
+    // The dialog must resubscribe, populate VHAL properties, clear the prior fallback error, and continue receiving live updates.
+    failSendCarEvent.set(false)
+    fakeEmulator.failCarEventStream(Status.RESOURCE_EXHAUSTED)
+    waitForCondition(5.seconds) {
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      calls.get() == 2 && table.items.isNotEmpty()
+    }
+    assertThat(carDataDialog.errorMessage).isNull()
+
+    fakeEmulator.setVehiclePropertyOnDevice(
+      VehiclePropValue.newBuilder().setProp(VehicleProperty.GEAR_SELECTION).addInt32Values(VehicleGear.GEAR_REVERSE).build()
+    )
+    waitForCondition(5.seconds) { gearCombo.selectedItem == GearOption.REVERSE }
+
+    dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  @Test
+  fun testSentUpdatesQueueDrainsBeforeResumingAfterResubscription() {
+    val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator()
+    val dialog = CarDataDialog(emulatorController).show(projectRule.project)
+    val ui = FakeUi(dialog.rootPane)
+    val gearCombo = ui.getComponent<ComboBox<GearOption>> { it.name == "gearComboBox" }
+    val parkingBrakeCheckBox = ui.getComponent<JBCheckBox> { it.name == "parkingBrakeCheckBox" }
+    val nightModeCheckBox = ui.getComponent<JBCheckBox> { it.name == "nightModeCheckBox" }
+    waitForCondition(5.seconds) { gearCombo.isEnabled && parkingBrakeCheckBox.isEnabled && nightModeCheckBox.isEnabled }
+    assertThat(parkingBrakeCheckBox.isSelected).isTrue()
+    assertThat(nightModeCheckBox.isSelected).isFalse()
+
+    val writeAReceived = AtomicBoolean(false)
+    val interceptResubscribeRefresh = AtomicBoolean(false)
+    val firstResubscribeRefreshReceived = AtomicBoolean(false)
+    val holdFenceResponse = AtomicBoolean(true)
+    val fenceCmdReceived = AtomicBoolean(false)
+    val failWriteC = AtomicBoolean(false)
+    fakeEmulator.carEventMessageHandler = { msg ->
+      when (msg.msgType) {
+        MsgType.SET_PROPERTY_CMD -> {
+          when {
+            msg.valueList.any { it.prop == VehicleProperty.GEAR_SELECTION } -> {
+              // Defer SET_PROPERTY_RESP for command A until after resubscription.
+              writeAReceived.set(true)
+              true
+            }
+            failWriteC.get() && msg.valueList.any { it.prop == VehicleProperty.NIGHT_MODE } -> {
+              fakeEmulator.emitCarEventMessage(
+                EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+              )
+              true
+            }
+            else -> false
+          }
+        }
+        MsgType.GET_CONFIG_ALL_CMD -> interceptResubscribeRefresh.get()
+        MsgType.GET_PROPERTY_ALL_CMD -> {
+          if (interceptResubscribeRefresh.get()) {
+            // Hold the initial post-resubscribe snapshot until command B is queued.
+            firstResubscribeRefreshReceived.set(true)
+            true
+          } else {
+            false
+          }
+        }
+        MsgType.GET_CONFIG_CMD -> {
+          fenceCmdReceived.set(true)
+          holdFenceResponse.get()
+        }
+        else -> false
+      }
+    }
+
+    // Send command A without a response so it stays unacknowledged in sentUpdatesQueue.
+    gearCombo.selectedItem = GearOption.DRIVE
+    waitForCondition(5.seconds) { writeAReceived.get() }
+
+    interceptResubscribeRefresh.set(true)
+    fakeEmulator.failCarEventStream(Status.RESOURCE_EXHAUSTED)
+    waitForCondition(5.seconds) { fakeEmulator.hasCarEventStream && firstResubscribeRefreshReceived.get() }
+
+    // Enqueue command B while resubscribing, before the new stream has drained delayed RESP(A).
+    parkingBrakeCheckBox.doClick()
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0)).isEqualTo(1)
+
+    // Deliver initial snapshot (GET_CONFIG_ALL_RESP + GET_PROPERTY_ALL_RESP) AND an extra GET_PROPERTY_ALL_RESP
+    // (as happens when both the server subscribe snapshot and onSubscribed's refreshVhalProperties() respond)
+    // before delayed RESP(A) arrives.
+    val snapshotValues =
+      EmulatorMessage.newBuilder()
+        .setMsgType(MsgType.GET_PROPERTY_ALL_RESP)
+        .setStatus(VhalStatus.RESULT_OK)
+        .addValue(fakeEmulator.getVehicleProperty(VehicleProperty.GEAR_SELECTION))
+        .addValue(fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON))
+        .addValue(fakeEmulator.getVehicleProperty(VehicleProperty.NIGHT_MODE))
+        .build()
+    fakeEmulator.emitCarEventMessage(
+      EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_RESP).setStatus(VhalStatus.RESULT_OK).build()
+    )
+    fakeEmulator.emitCarEventMessage(snapshotValues)
+    fakeEmulator.emitCarEventMessage(snapshotValues)
+
+    // First received event triggers the GET_CONFIG_CMD fence, but neither GET_PROPERTY_ALL_RESP releases sendGate early.
+    waitForCondition(5.seconds) { fenceCmdReceived.get() }
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0)).isEqualTo(1)
+
+    // Now deliver delayed RESP(A) failure followed by the fence GET_CONFIG_RESP.
+    fakeEmulator.emitCarEventMessage(
+      EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+    )
+    holdFenceResponse.set(false)
+    fakeEmulator.emitCarEventMessage(
+      EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_RESP).setStatus(VhalStatus.ERROR_INVALID_PROPERTY).build()
+    )
+
+    // B must only be sent after the fence drains RESP(A), so A's error is not attributed to B.
+    waitForCondition(5.seconds) { fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0) == 0 }
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+
+    // Subsequent failing write C must still correlate cleanly with its own error response.
+    failWriteC.set(true)
+    nightModeCheckBox.doClick()
+    assertThat(nightModeCheckBox.isSelected).isTrue()
+    waitForCondition(5.seconds) { !nightModeCheckBox.isSelected }
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+
+    dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  @Test
+  fun testResubscribeWithUnackedWritesDoesNotDeadlockWithoutPropertyAllResp() {
+    val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator()
+    val dialog = CarDataDialog(emulatorController).show(projectRule.project)
+    val ui = FakeUi(dialog.rootPane)
+    val gearCombo = ui.getComponent<ComboBox<GearOption>> { it.name == "gearComboBox" }
+    val parkingBrakeCheckBox = ui.getComponent<JBCheckBox> { it.name == "parkingBrakeCheckBox" }
+    val nightModeCheckBox = ui.getComponent<JBCheckBox> { it.name == "nightModeCheckBox" }
+    waitForCondition(5.seconds) { gearCombo.isEnabled && parkingBrakeCheckBox.isEnabled && nightModeCheckBox.isEnabled }
+    assertThat(parkingBrakeCheckBox.isSelected).isTrue()
+    assertThat(nightModeCheckBox.isSelected).isFalse()
+
+    val writeAReceived = AtomicBoolean(false)
+    val refreshCmdsDuringReconnect = AtomicInteger(0)
+    val fenceCmdReceived = AtomicBoolean(false)
+    val failWriteC = AtomicBoolean(false)
+    fakeEmulator.carEventMessageHandler = { msg ->
+      when (msg.msgType) {
+        MsgType.SET_PROPERTY_CMD -> {
+          when {
+            msg.valueList.any { it.prop == VehicleProperty.GEAR_SELECTION } -> {
+              writeAReceived.set(true)
+              true
+            }
+            failWriteC.get() && msg.valueList.any { it.prop == VehicleProperty.NIGHT_MODE } -> {
+              fakeEmulator.emitCarEventMessage(
+                EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+              )
+              true
+            }
+            else -> false
+          }
+        }
+        MsgType.GET_PROPERTY_ALL_CMD -> {
+          refreshCmdsDuringReconnect.incrementAndGet()
+          false
+        }
+        MsgType.GET_CONFIG_CMD -> {
+          fenceCmdReceived.set(true)
+          false
+        }
+        else -> false
+      }
+    }
+
+    // Leave write A unacknowledged before the stream fails.
+    gearCombo.selectedItem = GearOption.DRIVE
+    waitForCondition(5.seconds) { writeAReceived.get() }
+
+    // Defer server registration of the resubscribed stream so onSubscribed's GET_PROPERTY_ALL_CMD response is lost.
+    val resubscribeEnteredServer = AtomicBoolean(false)
+    fakeEmulator.deferCarEventStreamRegistration = true
+    fakeEmulator.setGrpcCallHandler(CarServiceGrpc.getReceiveCarEventsMethod()) {
+      resubscribeEnteredServer.set(true)
+      Status.OK
+    }
+
+    fakeEmulator.failCarEventStream(Status.RESOURCE_EXHAUSTED)
+    waitForCondition(5.seconds) { resubscribeEnteredServer.get() && refreshCmdsDuringReconnect.get() >= 1 }
+
+    // Queue write B while stream registration is still deferred.
+    parkingBrakeCheckBox.doClick()
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0)).isEqualTo(1)
+
+    // Complete server registration and emit a non-GET_PROPERTY_ALL_RESP event (SET_PROPERTY_ASYNC).
+    fakeEmulator.deferCarEventStreamRegistration = false
+    fakeEmulator.completePendingCarEventStreamRegistration()
+    waitForCondition(5.seconds) { fakeEmulator.hasCarEventStream }
+    fakeEmulator.setVehiclePropertyOnDevice(
+      VehiclePropValue.newBuilder().setProp(VehicleProperty.GEAR_SELECTION).addInt32Values(VehicleGear.GEAR_DRIVE).build()
+    )
+
+    // The fence must trigger on SET_PROPERTY_ASYNC and release sendGate without ever receiving GET_PROPERTY_ALL_RESP.
+    waitForCondition(5.seconds) {
+      fenceCmdReceived.get() && fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0) == 0
+    }
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+
+    // Subsequent failing write C must still correlate cleanly.
+    failWriteC.set(true)
+    nightModeCheckBox.doClick()
+    assertThat(nightModeCheckBox.isSelected).isTrue()
+    waitForCondition(5.seconds) { !nightModeCheckBox.isSelected }
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+
+    dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  @Test
+  fun testResubscribeWithUnackedWritesRecoversWhenRefreshFailsOnSilentStream() {
+    val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator()
+    val dialog =
+      CarDataDialog(emulatorController)
+        .apply { setStreamResumeDelaysForTest(probeDelay = 100.milliseconds, timeout = 3.seconds) }
+        .show(projectRule.project)
+    val ui = FakeUi(dialog.rootPane)
+    val gearCombo = ui.getComponent<ComboBox<GearOption>> { it.name == "gearComboBox" }
+    val parkingBrakeCheckBox = ui.getComponent<JBCheckBox> { it.name == "parkingBrakeCheckBox" }
+    waitForCondition(5.seconds) { gearCombo.isEnabled && parkingBrakeCheckBox.isEnabled }
+    assertThat(parkingBrakeCheckBox.isSelected).isTrue()
+
+    val writeAReceived = AtomicBoolean(false)
+    val fenceCmdReceived = AtomicBoolean(false)
+    fakeEmulator.carEventMessageHandler = { msg ->
+      when (msg.msgType) {
+        MsgType.SET_PROPERTY_CMD -> {
+          if (msg.valueList.any { it.prop == VehicleProperty.GEAR_SELECTION }) {
+            writeAReceived.set(true)
+            true
+          } else {
+            false
+          }
+        }
+        MsgType.GET_CONFIG_CMD -> {
+          fenceCmdReceived.set(true)
+          false
+        }
+        else -> false
+      }
+    }
+
+    gearCombo.selectedItem = GearOption.DRIVE
+    waitForCondition(5.seconds) { writeAReceived.get() }
+
+    // Fail the first sendCarEvent after resubscription (onSubscribed's GET_CONFIG_ALL_CMD) with a non-RetryException error.
+    val failInitialRefresh = AtomicBoolean(true)
+    fakeEmulator.setGrpcCallHandler(CarServiceGrpc.getSendCarEventMethod()) {
+      if (failInitialRefresh.compareAndSet(true, false)) {
+        Status.INTERNAL
+      } else {
+        Status.OK
+      }
+    }
+
+    fakeEmulator.failCarEventStream(Status.RESOURCE_EXHAUSTED)
+    waitForCondition(5.seconds) { !failInitialRefresh.get() }
+
+    // Queue write B; the probe watchdog must re-issue refresh commands, run the fence, and unblock write B.
+    parkingBrakeCheckBox.doClick()
+    waitForCondition(5.seconds) {
+      fenceCmdReceived.get() && fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0) == 0
+    }
+
+    dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  @Test
+  fun testResubscribeTimeoutUnlocksSendGateIfFenceNeverResponds() {
+    val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator()
+    val dialog =
+      CarDataDialog(emulatorController)
+        .apply { setStreamResumeDelaysForTest(probeDelay = 50.milliseconds, timeout = 200.milliseconds) }
+        .show(projectRule.project)
+    val ui = FakeUi(dialog.rootPane)
+    val gearCombo = ui.getComponent<ComboBox<GearOption>> { it.name == "gearComboBox" }
+    val parkingBrakeCheckBox = ui.getComponent<JBCheckBox> { it.name == "parkingBrakeCheckBox" }
+    waitForCondition(5.seconds) { gearCombo.isEnabled && parkingBrakeCheckBox.isEnabled }
+    assertThat(parkingBrakeCheckBox.isSelected).isTrue()
+
+    val writeAReceived = AtomicBoolean(false)
+    val dropAllResumeResponses = AtomicBoolean(false)
+    fakeEmulator.carEventMessageHandler = { msg ->
+      when (msg.msgType) {
+        MsgType.SET_PROPERTY_CMD -> {
+          if (msg.valueList.any { it.prop == VehicleProperty.GEAR_SELECTION }) {
+            writeAReceived.set(true)
+            true
+          } else {
+            false
+          }
+        }
+        MsgType.GET_CONFIG_ALL_CMD,
+        MsgType.GET_PROPERTY_ALL_CMD,
+        MsgType.GET_CONFIG_CMD -> dropAllResumeResponses.get()
+        else -> false
+      }
+    }
+
+    gearCombo.selectedItem = GearOption.DRIVE
+    waitForCondition(5.seconds) { writeAReceived.get() }
+
+    dropAllResumeResponses.set(true)
+    fakeEmulator.failCarEventStream(Status.RESOURCE_EXHAUSTED)
+
+    // Queue write B; even though no refresh or fence response ever arrives, the timeout must unlock sendGate.
+    parkingBrakeCheckBox.doClick()
+    waitForCondition(5.seconds) { fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0) == 0 }
+
+    dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  @Test
+  fun testWriteQueuedBeforeResubscribedStreamRegistersDoesNotDesyncQueue() {
+    val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator()
+    val dialog = CarDataDialog(emulatorController).show(projectRule.project)
+    val ui = FakeUi(dialog.rootPane)
+    val parkingBrakeCheckBox = ui.getComponent<JBCheckBox> { it.name == "parkingBrakeCheckBox" }
+    val nightModeCheckBox = ui.getComponent<JBCheckBox> { it.name == "nightModeCheckBox" }
+    waitForCondition(5.seconds) { parkingBrakeCheckBox.isEnabled && nightModeCheckBox.isEnabled }
+    assertThat(parkingBrakeCheckBox.isSelected).isTrue()
+    assertThat(nightModeCheckBox.isSelected).isFalse()
+
+    val failWriteD = AtomicBoolean(false)
+    val refreshCmdsDuringReconnect = AtomicInteger(0)
+    fakeEmulator.carEventMessageHandler = { msg ->
+      when (msg.msgType) {
+        MsgType.GET_PROPERTY_ALL_CMD -> {
+          refreshCmdsDuringReconnect.incrementAndGet()
+          false
+        }
+        MsgType.SET_PROPERTY_CMD -> {
+          if (failWriteD.get() && msg.valueList.any { it.prop == VehicleProperty.NIGHT_MODE }) {
+            fakeEmulator.emitCarEventMessage(
+              EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+            )
+            true
+          } else {
+            false
+          }
+        }
+        else -> false
+      }
+    }
+
+    val resubscribeEnteredServer = AtomicBoolean(false)
+    fakeEmulator.deferCarEventStreamRegistration = true
+    fakeEmulator.setGrpcCallHandler(CarServiceGrpc.getReceiveCarEventsMethod()) {
+      resubscribeEnteredServer.set(true)
+      Status.OK
+    }
+
+    fakeEmulator.failCarEventStream(Status.RESOURCE_EXHAUSTED)
+    waitForCondition(5.seconds) { resubscribeEnteredServer.get() && refreshCmdsDuringReconnect.get() >= 1 }
+
+    // Enqueue command C after onSubscribed has already run, while server registration of the new stream is still deferred.
+    parkingBrakeCheckBox.doClick()
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    // C must stay queued until the new stream is confirmed active on the server.
+    assertThat(fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0)).isEqualTo(1)
+
+    // Complete server registration and emit an event (as CarVhalEventBridge does on subscribe) to confirm stream readiness.
+    fakeEmulator.deferCarEventStreamRegistration = false
+    fakeEmulator.completePendingCarEventStreamRegistration()
+    waitForCondition(5.seconds) { fakeEmulator.hasCarEventStream }
+    fakeEmulator.emitCarEventMessage(
+      EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_RESP).setStatus(VhalStatus.RESULT_OK).build()
+    )
+
+    // Now C is sent and acknowledged on the registered stream.
+    waitForCondition(5.seconds) { fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0) == 0 }
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+
+    // Subsequent failing write D must be attributed to D (not C), proving sentUpdatesQueue is not off by one.
+    failWriteD.set(true)
+    nightModeCheckBox.doClick()
+    assertThat(nightModeCheckBox.isSelected).isTrue()
+    waitForCondition(5.seconds) { !nightModeCheckBox.isSelected }
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+
+    // A device-side update for C's property must also not be suppressed as stale.
+    fakeEmulator.setVehiclePropertyOnDevice(
+      VehiclePropValue.newBuilder().setProp(VehicleProperty.PARKING_BRAKE_ON).addInt32Values(1).build()
+    )
+    waitForCondition(5.seconds) { parkingBrakeCheckBox.isSelected }
+
+    dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  @Test
+  fun testSetPropertyRetriesCleanlyOnRetryException() {
+    val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator()
+    val carDataDialog = CarDataDialog(emulatorController)
+    val dialog = carDataDialog.show(projectRule.project)
+    val ui = FakeUi(dialog.rootPane)
+    val parkingBrakeCheckBox = ui.getComponent<JBCheckBox> { it.name == "parkingBrakeCheckBox" }
+    val nightModeCheckBox = ui.getComponent<JBCheckBox> { it.name == "nightModeCheckBox" }
+    waitForCondition(5.seconds) { parkingBrakeCheckBox.isEnabled && nightModeCheckBox.isEnabled }
+    assertThat(parkingBrakeCheckBox.isSelected).isTrue()
+    assertThat(nightModeCheckBox.isSelected).isFalse()
+
+    val failFirstSetProperty = AtomicBoolean(true)
+    val failNightModeWrite = AtomicBoolean(false)
+    fakeEmulator.setGrpcCallHandler(CarServiceGrpc.getSendCarEventMethod()) { request ->
+      val msg = (request as? CarEvent)?.let { EmulatorMessage.parseFrom(it.data) }
+      if (msg?.msgType == MsgType.SET_PROPERTY_CMD && failFirstSetProperty.compareAndSet(true, false)) {
+        Status.RESOURCE_EXHAUSTED
+      } else {
+        Status.OK
+      }
+    }
+    fakeEmulator.carEventMessageHandler = { msg ->
+      if (
+        msg.msgType == MsgType.SET_PROPERTY_CMD && failNightModeWrite.get() && msg.valueList.any { it.prop == VehicleProperty.NIGHT_MODE }
+      ) {
+        fakeEmulator.emitCarEventMessage(
+          EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+        )
+        true
+      } else {
+        false
+      }
+    }
+
+    // First SET_PROPERTY_CMD fails with RESOURCE_EXHAUSTED, triggering channel recreation and RetryException.
+    // The write must be re-queued and delivered cleanly on the new channel without surfacing a spurious error.
+    parkingBrakeCheckBox.doClick()
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+    waitForCondition(5.seconds) {
+      !failFirstSetProperty.get() && fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0) == 0
+    }
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(carDataDialog.errorMessage).isNull()
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+
+    // Subsequent failing write must still correlate with its own property in sentUpdatesQueue.
+    failNightModeWrite.set(true)
+    nightModeCheckBox.doClick()
+    assertThat(nightModeCheckBox.isSelected).isTrue()
+    waitForCondition(5.seconds) { !nightModeCheckBox.isSelected }
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+
+    dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  @Test
+  fun testFailedDuplicateWriteRemovesTailEntryWithoutShiftingQueue() {
+    val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator()
+    val carDataDialog = CarDataDialog(emulatorController)
+    val dialog = carDataDialog.show(projectRule.project)
+    val ui = FakeUi(dialog.rootPane)
+    val parkingBrakeCheckBox = ui.getComponent<JBCheckBox> { it.name == "parkingBrakeCheckBox" }
+    val nightModeCheckBox = ui.getComponent<JBCheckBox> { it.name == "nightModeCheckBox" }
+    waitForCondition(5.seconds) { parkingBrakeCheckBox.isEnabled && nightModeCheckBox.isEnabled }
+    assertThat(parkingBrakeCheckBox.isSelected).isTrue()
+    assertThat(nightModeCheckBox.isSelected).isFalse()
+
+    val receivedSetCommands = AtomicInteger(0)
+    fakeEmulator.carEventMessageHandler = { msg ->
+      if (msg.msgType == MsgType.SET_PROPERTY_CMD) {
+        // Defer all SET_PROPERTY_RESP messages so writes stay unacknowledged in sentUpdatesQueue.
+        receivedSetCommands.incrementAndGet()
+        true
+      } else {
+        false
+      }
+    }
+
+    val failNextSetProperty = AtomicBoolean(false)
+    fakeEmulator.setGrpcCallHandler(CarServiceGrpc.getSendCarEventMethod()) { request ->
+      val msg = (request as? CarEvent)?.let { EmulatorMessage.parseFrom(it.data) }
+      if (msg?.msgType == MsgType.SET_PROPERTY_CMD && failNextSetProperty.compareAndSet(true, false)) {
+        Status.INTERNAL
+      } else {
+        Status.OK
+      }
+    }
+
+    // Queue three unacknowledged writes: PB=false, NM=true, PB=true.
+    parkingBrakeCheckBox.doClick()
+    waitForCondition(5.seconds) { receivedSetCommands.get() == 1 }
+    nightModeCheckBox.doClick()
+    waitForCondition(5.seconds) { receivedSetCommands.get() == 2 }
+    parkingBrakeCheckBox.doClick()
+    waitForCondition(5.seconds) { receivedSetCommands.get() == 3 }
+
+    // Toggle PB back to false (same VehiclePropValue as the first unacknowledged write) and fail sendCarEvent.
+    failNextSetProperty.set(true)
+    parkingBrakeCheckBox.doClick()
+    waitForCondition(5.seconds) {
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      !failNextSetProperty.get() && carDataDialog.errorMessage != null
+    }
+    assertThat(receivedSetCommands.get()).isEqualTo(3)
+    assertThat(nightModeCheckBox.isSelected).isTrue()
+
+    // Deliver FIFO responses for the three writes that reached the emulator: PB=false OK, NM=true ERROR, PB=true OK.
+    // The failed tail entry must have been removed so NM=true's error still correlates with NIGHT_MODE and reverts it.
+    fakeEmulator.emitCarEventMessage(
+      EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.RESULT_OK).build()
+    )
+    fakeEmulator.emitCarEventMessage(
+      EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+    )
+    fakeEmulator.emitCarEventMessage(
+      EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.RESULT_OK).build()
+    )
+
+    waitForCondition(5.seconds) { !nightModeCheckBox.isSelected }
+    assertThat(carDataDialog.errorMessage).isEqualTo(VhalStatus.ERROR_INVALID_OPERATION.name)
+
+    dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  @Test
+  fun testConsecutiveRetryExceptionsKeepWritesGatedAndResumeCleanly() {
+    val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator()
+    val dialog = CarDataDialog(emulatorController).show(projectRule.project)
+    val ui = FakeUi(dialog.rootPane)
+    val gearCombo = ui.getComponent<ComboBox<GearOption>> { it.name == "gearComboBox" }
+    val parkingBrakeCheckBox = ui.getComponent<JBCheckBox> { it.name == "parkingBrakeCheckBox" }
+    val nightModeCheckBox = ui.getComponent<JBCheckBox> { it.name == "nightModeCheckBox" }
+    waitForCondition(5.seconds) { gearCombo.isEnabled && parkingBrakeCheckBox.isEnabled && nightModeCheckBox.isEnabled }
+    assertThat(parkingBrakeCheckBox.isSelected).isTrue()
+    assertThat(nightModeCheckBox.isSelected).isFalse()
+
+    val writeAReceived = AtomicBoolean(false)
+    val refreshCmdsDuringReconnect = AtomicInteger(0)
+    val fenceCmdReceived = AtomicBoolean(false)
+    val failNightModeWrite = AtomicBoolean(false)
+    fakeEmulator.carEventMessageHandler = { msg ->
+      when (msg.msgType) {
+        MsgType.SET_PROPERTY_CMD -> {
+          when {
+            msg.valueList.any { it.prop == VehicleProperty.GEAR_SELECTION } -> {
+              writeAReceived.set(true)
+              true
+            }
+            failNightModeWrite.get() && msg.valueList.any { it.prop == VehicleProperty.NIGHT_MODE } -> {
+              fakeEmulator.emitCarEventMessage(
+                EmulatorMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_RESP).setStatus(VhalStatus.ERROR_INVALID_OPERATION).build()
+              )
+              true
+            }
+            else -> false
+          }
+        }
+        MsgType.GET_PROPERTY_ALL_CMD -> {
+          refreshCmdsDuringReconnect.incrementAndGet()
+          false
+        }
+        MsgType.GET_CONFIG_CMD -> {
+          fenceCmdReceived.set(true)
+          false
+        }
+        else -> false
+      }
+    }
+
+    // Leave write A unacknowledged before the first stream failure.
+    gearCombo.selectedItem = GearOption.DRIVE
+    waitForCondition(5.seconds) { writeAReceived.get() }
+
+    val resubscribeCalls = AtomicInteger(0)
+    fakeEmulator.deferCarEventStreamRegistration = true
+    fakeEmulator.setGrpcCallHandler(CarServiceGrpc.getReceiveCarEventsMethod()) {
+      resubscribeCalls.incrementAndGet()
+      Status.OK
+    }
+
+    // First RetryException arms sendGate and starts resubscription #1 (deferred).
+    fakeEmulator.failCarEventStream(Status.RESOURCE_EXHAUSTED)
+    waitForCondition(5.seconds) { resubscribeCalls.get() == 1 && refreshCmdsDuringReconnect.get() >= 1 }
+
+    // Queue write B while sendGate is armed so the sender suspends on the first gate.
+    parkingBrakeCheckBox.doClick()
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0)).isEqualTo(1)
+
+    // Register resubscription #1 and immediately fail it with a second RetryException before any stream event arrives.
+    fakeEmulator.completePendingCarEventStreamRegistration()
+    waitForCondition(5.seconds) { fakeEmulator.hasCarEventStream }
+    fakeEmulator.failCarEventStream(Status.RESOURCE_EXHAUSTED)
+    waitForCondition(5.seconds) { resubscribeCalls.get() == 2 }
+
+    // Write B must still stay gated while resubscription #2 is deferred (no leak across gate replacement).
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0)).isEqualTo(1)
+
+    // Complete resubscription #2 and emit an event to trigger the resume fence and unlock the new gate.
+    fakeEmulator.deferCarEventStreamRegistration = false
+    fakeEmulator.completePendingCarEventStreamRegistration()
+    waitForCondition(5.seconds) { fakeEmulator.hasCarEventStream }
+    fakeEmulator.emitCarEventMessage(
+      EmulatorMessage.newBuilder().setMsgType(MsgType.GET_CONFIG_ALL_RESP).setStatus(VhalStatus.RESULT_OK).build()
+    )
+
+    // Write B must resume cleanly (not deadlock on the replaced gate) after the fence completes.
+    waitForCondition(5.seconds) {
+      fenceCmdReceived.get() && fakeEmulator.getVehicleProperty(VehicleProperty.PARKING_BRAKE_ON)?.getInt32Values(0) == 0
+    }
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+
+    // Subsequent failing write must still correlate cleanly.
+    failNightModeWrite.set(true)
+    nightModeCheckBox.doClick()
+    assertThat(nightModeCheckBox.isSelected).isTrue()
+    waitForCondition(5.seconds) { !nightModeCheckBox.isSelected }
+    assertThat(parkingBrakeCheckBox.isSelected).isFalse()
+
+    dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
+  }
+
+  private fun clickTableHeader(ui: FakeUi, table: TableView<*>, column: Int) {
+    val header = table.tableHeader
+    val rect = header.getHeaderRect(column)
+    ui.mouse.click(ui.getPosition(header).x + rect.centerX.toInt(), ui.getPosition(header).y + rect.centerY.toInt())
   }
 }

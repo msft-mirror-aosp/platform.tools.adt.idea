@@ -24,16 +24,13 @@ import com.android.tools.profiler.proto.Memory;
 import com.android.tools.profilers.analytics.FeatureTracker;
 import com.android.tools.profilers.cpu.FakeTracePreProcessor;
 import com.android.tools.profilers.cpu.TracePreProcessor;
-import com.android.tools.profilers.cpu.config.ArtInstrumentedConfiguration;
 import com.android.tools.profilers.cpu.config.ArtInstrumentedConfigurationLegacy;
 import com.android.tools.profilers.cpu.config.ArtSampledConfigurationLegacy;
 import com.android.tools.profilers.cpu.config.AtraceConfiguration;
 import com.android.tools.profilers.cpu.config.PerfettoNativeAllocationsConfiguration;
 import com.android.tools.profilers.cpu.config.PerfettoSystemTraceConfiguration;
 import com.android.tools.profilers.cpu.config.ProfilingConfiguration;
-import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType;
 import com.android.tools.profilers.cpu.config.SimpleperfConfiguration;
-import com.android.tools.profilers.cpu.config.UnspecifiedConfiguration;
 import com.android.tools.profilers.perfetto.traceprocessor.TraceProcessorService;
 import com.android.tools.profilers.stacktrace.NativeFrameSymbolizer;
 import com.android.tools.profilers.taskbased.home.selections.deviceprocesses.ProcessListModel;
@@ -44,7 +41,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -106,20 +102,10 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
   };
 
   /**
-   * Whether a native CPU profiling configuration is preferred over a Java one.
-   */
-  private boolean myNativeProfilingConfigurationPreferred = false;
-
-  /**
    * Whether long trace files should be parsed.
    */
   private boolean myShouldProceedYesNoDialog = false;
   private boolean myShouldProceedOkCancelDialog = true;
-
-  /**
-   * Whether the task-based UX should be visible.
-   */
-  private boolean myTaskBasedUxEnabled = true;
 
   private boolean myLeakCanaryStudioBotEnabled = true;
 
@@ -133,7 +119,7 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
    */
   private boolean myLeakCanaryEnabled = true;
 
-  private boolean myLeakCanaryOccurrencesEnabled = false;
+  private boolean myLeakCanaryOccurrencesEnabled = true;
 
   private boolean myUseTraceProcessorForHprofEnabled = true;
 
@@ -192,10 +178,26 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
   }
 
   private boolean myProfilerHomeTabV2Enabled = true;
+  private boolean myDeobfuscationForCallstackSampleEnabled = false;
   private boolean myDeobfuscationForNativeAllocationsEnabled = true;
+  private boolean myDeobfuscationForHeapDumpsEnabled = true;
+
+  public void enableDeobfuscationForCallstackSample(boolean enabled) {
+    myDeobfuscationForCallstackSampleEnabled = enabled;
+  }
 
   public void enableDeobfuscationForNativeAllocations(boolean enabled) {
     myDeobfuscationForNativeAllocationsEnabled = enabled;
+  }
+
+  public void enableDeobfuscationForHeapDumps(boolean enabled) {
+    myDeobfuscationForHeapDumpsEnabled = enabled;
+  }
+
+  private boolean myRecordPerfettoHeapDumpEnabled = true;
+
+  public void setRecordPerfettoHeapDumpEnabled(boolean enabled) {
+    myRecordPerfettoHeapDumpEnabled = enabled;
   }
 
   private String myLastLeakRawTrace;
@@ -206,11 +208,6 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
    * which graph display style will be used for the power and battery tracks.
    */
   private PowerProfilerDisplayMode mySystemTracePowerProfilerDisplayMode = PowerProfilerDisplayMode.DELTA;
-
-  /**
-   * List of custom CPU profiling configurations.
-   */
-  private final List<ProfilingConfiguration> myCustomProfilingConfigurations = new ArrayList<>();
 
   @NotNull private final ProfilerPreferences myPersistentPreferences;
   @NotNull private final ProfilerPreferences myTemporaryPreferences;
@@ -302,11 +299,6 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
     return myFakeFeatureTracker;
   }
 
-  @Override
-  public void enableAdvancedProfiling() {
-    // No-op.
-  }
-
   @NotNull
   @Override
   public FeatureConfig getFeatureConfig() {
@@ -328,6 +320,16 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
       }
 
       @Override
+      public boolean isDeobfuscationForCallstackSampleEnabled() {
+        return myDeobfuscationForCallstackSampleEnabled;
+      }
+
+      @Override
+      public boolean isDeobfuscationForHeapDumpsEnabled() {
+        return myDeobfuscationForHeapDumpsEnabled;
+      }
+
+      @Override
       public boolean isDeobfuscationForNativeAllocationsEnabled() {
         return myDeobfuscationForNativeAllocationsEnabled;
       }
@@ -340,11 +342,6 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
       @Override
       public PowerProfilerDisplayMode getSystemTracePowerProfilerDisplayMode() {
         return mySystemTracePowerProfilerDisplayMode;
-      }
-
-      @Override
-      public boolean isTaskBasedUxEnabled() {
-        return myTaskBasedUxEnabled;
       }
 
       @Override
@@ -380,6 +377,11 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
       @Override
       public boolean isProfilerHomeTabV2Enabled() {
         return myProfilerHomeTabV2Enabled;
+      }
+
+      @Override
+      public boolean isRecordPerfettoHeapDumpEnabled() {
+        return myRecordPerfettoHeapDumpEnabled;
       }
 
       @Override
@@ -489,31 +491,6 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
     myShouldProceedOkCancelDialog = shouldProceedOkCancelDialog;
   }
 
-  public void addCustomProfilingConfiguration(String name, TraceType type) {
-    ProfilingConfiguration config;
-    if (type == TraceType.ART) {
-      config = ArtInstrumentedConfiguration.create(name, getFeatureConfig().isMethodTraceInEditorEnabled());
-    }
-    else if (type == TraceType.SIMPLEPERF) {
-      config = new SimpleperfConfiguration(name);
-    }
-    else if (type == TraceType.PERFETTO) {
-      config = new PerfettoSystemTraceConfiguration(name, getFeatureConfig().isTraceboxEnabled());
-    }
-    else if (type == TraceType.ATRACE) {
-      config = new AtraceConfiguration(name);
-    }
-    else {
-      config = new UnspecifiedConfiguration(name);
-    }
-    myCustomProfilingConfigurations.add(config);
-  }
-
-  @Override
-  public List<ProfilingConfiguration> getUserCpuProfilerConfigs(int apiLevel) {
-    return myCustomProfilingConfigurations;
-  }
-
   @Override
   public List<ProfilingConfiguration> getTaskCpuProfilerConfigs(int apiLevel) {
     if (apiLevel >= AndroidVersion.VersionCodes.P) {
@@ -523,17 +500,6 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
     else {
       return ImmutableList.of(ART_INSTRUMENTED_CONFIG, SIMPLEPERF_CONFIG, PERFETTO_NATIVE_ALLOCATIONS_CONFIG,
                               ATRACE_CONFIG);
-    }
-  }
-
-  @Override
-  public List<ProfilingConfiguration> getDefaultCpuProfilerConfigs(int apiLevel) {
-    ProfilingConfiguration instrumented = ArtInstrumentedConfiguration.create(FAKE_ART_INSTRUMENTED_NAME, getFeatureConfig().isMethodTraceInEditorEnabled());
-    if (apiLevel >= AndroidVersion.VersionCodes.P) {
-      return ImmutableList.of(instrumented, SIMPLEPERF_CONFIG, PERFETTO_SYSTEM_TRACE_CONFIG);
-    }
-    else {
-      return ImmutableList.of(instrumented, SIMPLEPERF_CONFIG, ATRACE_CONFIG);
     }
   }
 
@@ -553,11 +519,6 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
   @Override
   public void clearStartupTaskConfigs() {
     // No-op.
-  }
-
-  @Override
-  public boolean isNativeProfilingConfigurationPreferred() {
-    return myNativeProfilingConfigurationPreferred;
   }
 
   @Override
@@ -619,6 +580,28 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
     return myIsPccApp;
   }
 
+  private boolean myHasStudioLeakCanaryBuildFile = false;
+  private int myOpenStudioLeakCanaryDeclarationCount = 0;
+
+  public void setHasStudioLeakCanaryBuildFile(boolean hasBuildFile) {
+    myHasStudioLeakCanaryBuildFile = hasBuildFile;
+  }
+
+  @Override
+  public boolean hasStudioLeakCanaryBuildFile() {
+    return myHasStudioLeakCanaryBuildFile;
+  }
+
+  @Override
+  public void openStudioLeakCanaryDeclaration() {
+    myOpenStudioLeakCanaryDeclarationCount++;
+  }
+
+  /** How many times the studio-leakcanary declaration was opened. */
+  public int getOpenStudioLeakCanaryDeclarationCount() {
+    return myOpenStudioLeakCanaryDeclarationCount;
+  }
+
   @Override
   public void buildAndLaunchAction(boolean profileableMode, ProcessListModel.@NotNull ProfilerDeviceSelection device) { }
 
@@ -627,16 +610,8 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
     return myNotification;
   }
 
-  public void setNativeProfilingConfigurationPreferred(boolean nativeProfilingConfigurationPreferred) {
-    myNativeProfilingConfigurationPreferred = nativeProfilingConfigurationPreferred;
-  }
-
   public void setSystemTracePowerProfilerDisplayMode(PowerProfilerDisplayMode mode) {
     mySystemTracePowerProfilerDisplayMode = mode;
-  }
-
-  public void enableTaskBasedUx(boolean enabled) {
-    myTaskBasedUxEnabled = enabled;
   }
 
   public void enableLeakCanary(boolean enabled) {
@@ -726,6 +701,7 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
   @Nullable private String myLastRequestedProguardMappingDeviceSerial = null;
   @Nullable private String myLastRequestedProguardMappingPackageName = null;
   @NotNull private Map<String, String> myLastBundledProguardMaps = Collections.emptyMap();
+  @NotNull private List<String> myLastBundledSymbolDirs = Collections.emptyList();
 
   public void setSymbolizeAndDeobfuscateFails(boolean fails) {
     mySymbolizeAndDeobfuscateFails = fails;
@@ -761,6 +737,11 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
     return myLastBundledProguardMaps;
   }
 
+  @NotNull
+  public List<String> getLastBundledSymbolDirs() {
+    return myLastBundledSymbolDirs;
+  }
+
   @Nullable
   @Override
   public File symbolizeAndDeobfuscateTrace(@NotNull File traceFile,
@@ -768,6 +749,7 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
                                           @NotNull Map<String, String> proguardMaps) {
     myTraceSymbolizedAndDeobfuscated = true;
     myLastBundledProguardMaps = proguardMaps;
+    myLastBundledSymbolDirs = symbolDirs;
     if (mySymbolizeAndDeobfuscateFails) {
       return null;
     }

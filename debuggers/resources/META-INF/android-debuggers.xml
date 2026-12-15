@@ -34,6 +34,7 @@
     <debugger.nodeRenderer implementation="com.android.tools.idea.debug.AndroidxSupportArrayMapRenderer" />
     <debugger.nodeRenderer implementation="com.android.tools.idea.debug.MeasureSpecRenderer" />
     <debugger.fieldVisibilityProvider implementation="com.android.tools.idea.debug.AndroidFieldVisibilityProvider"/>
+    <debugger.extraSteppingFilter implementation="com.android.tools.idea.debug.AndroidClinitSteppingFilter" order="first"/>
     <debugger.dexBytecodeInspector implementation="com.android.tools.idea.debug.DexBytecodeInspectorImpl"/>
     <debugger.bytecodeInspector implementation="com.android.tools.idea.debug.DexBytecodeInspectorImpl"/>
     <debugger.jdiHelperClassLoader implementation="com.android.tools.idea.debug.AndroidJdiHelperClassLoader"/>

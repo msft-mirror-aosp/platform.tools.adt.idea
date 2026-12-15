@@ -22,7 +22,6 @@ import com.android.emulator.control.DisplayConfigurations
 import com.android.emulator.control.ExtendedControlsStatus
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.util.ProcessHandleProvider
-import com.android.tools.idea.avdmanager.AvdManagerConnection
 import com.android.tools.idea.avdmanager.EmulatorLogListener
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.flags.StudioFlags
@@ -40,19 +39,18 @@ import com.android.tools.idea.streaming.core.ToolbarPlacement
 import com.android.tools.idea.streaming.core.ZoomablePanel
 import com.android.tools.idea.streaming.core.computeBestLayout
 import com.android.tools.idea.streaming.core.htmlColored
-import com.android.tools.idea.streaming.core.icon
 import com.android.tools.idea.streaming.core.installFileDropHandler
 import com.android.tools.idea.streaming.core.sizeWithoutInsets
+import com.android.tools.idea.streaming.core.virtualDeviceIcon
 import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionState
 import com.android.tools.idea.streaming.emulator.EmulatorController.ConnectionStateListener
-import com.android.tools.idea.streaming.emulator.actions.findManageSnapshotDialog
 import com.android.tools.idea.streaming.emulator.actions.showExtendedControls
-import com.android.tools.idea.streaming.emulator.actions.showManageSnapshotsDialog
 import com.android.tools.idea.streaming.emulator.dialogs.AbstractExtendedControlsDialog
 import com.android.tools.idea.ui.screenrecording.ScreenRecordingParameters
 import com.android.utils.HashCodes
 import com.intellij.execution.runners.ExecutionUtil
 import com.intellij.ide.ActivityTracker
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.DataSink
@@ -64,14 +62,12 @@ import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.xmlb.XmlSerializerUtil
 import com.intellij.util.xmlb.annotations.Property
-import icons.StudioIcons
 import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap
 import java.awt.Dimension
 import java.awt.EventQueue
@@ -121,11 +117,7 @@ internal class EmulatorToolWindowPanel(
     get() = "$title ${"(${emulatorId.serialNumber})".htmlColored(JBColor.GRAY)}"
 
   override val icon: Icon
-    get() {
-      val avd = AvdManagerConnection.getDefaultAvdManagerConnection().findAvdWithFolder(emulatorId.avdFolder)
-      val icon = avd?.icon ?: StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_PHONE
-      return ExecutionUtil.getLiveIndicator(icon)
-    }
+    get() = ExecutionUtil.getLiveIndicator(deviceType.virtualDeviceIcon)
 
   override val deviceType: DeviceType
     get() = emulator.emulatorConfig.deviceType
@@ -144,20 +136,52 @@ internal class EmulatorToolWindowPanel(
   private val connected
     get() = emulator.connectionState == ConnectionState.CONNECTED
 
+  private var bottomPanel: JComponent? = null
+  private var bottomPanelVisibilityProperty: String? = null
+
+  internal val isBottomPanelVisible: Boolean
+    get() = bottomPanel?.isVisible == true
+
   @get:TestOnly var lastUiState: EmulatorUiState? = null
 
   init {
     Disposer.register(disposableParent, this)
 
+    val closeable = StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get()
     when (deviceType) {
       DeviceType.AI_GLASSES -> addTopPanel(EmulatorGlassesInputPanel(emulator, this))
-      DeviceType.TV -> addBottomPanel(TvRemotePanel(emulator, project, this))
-      DeviceType.WEAR -> addBottomPanel(RotaryInputPanel(emulator))
+      DeviceType.TV -> {
+        val panel = TvRemotePanel(emulator, project, this, onClose = if (closeable) ::closeBottomPanel else null)
+        addCloseableBottomPanel(panel, if (closeable) TV_REMOTE_VISIBLE_PROPERTY else null)
+      }
+      DeviceType.WEAR -> {
+        val panel = RotaryInputPanel(emulator, onClose = if (closeable) ::closeBottomPanel else null)
+        addCloseableBottomPanel(panel, if (closeable) ROTARY_INPUT_VISIBLE_PROPERTY else null)
+      }
       else -> {}
     }
 
     // Start Adb ready service for context menu actions.
     project.service<EmulatorAdbReadyService>()
+  }
+
+  private fun addCloseableBottomPanel(panel: JComponent, visibilityProperty: String?) {
+    bottomPanel = panel
+    bottomPanelVisibilityProperty = visibilityProperty
+    addBottomPanel(panel)
+    if (visibilityProperty != null && !PropertiesComponent.getInstance().getBoolean(visibilityProperty, true)) {
+      setSidePanelVisible(panel, false)
+    }
+  }
+
+  internal fun showBottomPanel() {
+    bottomPanelVisibilityProperty?.let { PropertiesComponent.getInstance().setValue(it, true, true) }
+    bottomPanel?.let { setSidePanelVisible(it, true) }
+  }
+
+  private fun closeBottomPanel() {
+    bottomPanelVisibilityProperty?.let { PropertiesComponent.getInstance().setValue(it, false, true) }
+    bottomPanel?.let { setSidePanelVisible(it, false) }
   }
 
   override fun setDeviceFrameVisible(visible: Boolean) {
@@ -234,9 +258,6 @@ internal class EmulatorToolWindowPanel(
     if (connected) {
       displayConfigurator.refreshDisplayConfiguration()
 
-      if (uiState.manageSnapshotsDialogShown) {
-        showManageSnapshotsDialog(emulatorView, project)
-      }
       if (uiState.extendedControlsShown) {
         showExtendedControls(emulator, project)
       }
@@ -257,14 +278,9 @@ internal class EmulatorToolWindowPanel(
       uiState.zoomScrollState[panel.displayId] = panel.displayView.zoomScrollState
     }
 
-    val manageSnapshotsDialog = primaryDisplayView?.let { findManageSnapshotDialog(it) }
-    uiState.manageSnapshotsDialogShown = manageSnapshotsDialog != null
-    manageSnapshotsDialog?.close(DialogWrapper.CLOSE_EXIT_CODE)
-
     val extendedControlsDialog = AbstractExtendedControlsDialog.findOpenDialog(emulator)?.takeIf { it.project == project }
     if (extendedControlsDialog != null) {
-      val dialogConstructor = extendedControlsDialog::class.java.getDeclaredConstructor(EmulatorController::class.java)
-      uiState.extendedControlsDialogRestorer = { dialogConstructor.newInstance(emulator).show(project) }
+      uiState.extendedControlsDialogRestorer = extendedControlsDialog.createRestorer()
       extendedControlsDialog.close()
     }
 
@@ -296,6 +312,7 @@ internal class EmulatorToolWindowPanel(
     super.uiDataSnapshot(sink)
     sink[EMULATOR_CONTROLLER_KEY] = emulator
     sink[EMULATOR_VIEW_KEY] = primaryDisplayView
+    sink[EMULATOR_TOOL_WINDOW_PANEL_KEY] = this
     sink[NUMBER_OF_DISPLAYS_KEY] = displayPanels.size
     sink[ScreenRecordingParameters.DATA_KEY] = getScreenRecorderParameters()
   }
@@ -446,7 +463,6 @@ internal class EmulatorToolWindowPanel(
   }
 
   class EmulatorUiState : UiState {
-    var manageSnapshotsDialogShown = false
     var extendedControlsShown = false
     var extendedControlsDialogRestorer: (() -> Unit)? = null
     val zoomScrollState = Int2ObjectRBTreeMap<ZoomablePanel.ZoomScrollState>()
@@ -564,3 +580,6 @@ internal class EmulatorToolWindowPanel(
 }
 
 private fun DisplayConfiguration.toDisplayDescriptor(): DisplayDescriptor = DisplayDescriptor(display, Dimension(width, height))
+
+private const val TV_REMOTE_VISIBLE_PROPERTY = "com.android.tools.idea.streaming.tv.remote.visible"
+private const val ROTARY_INPUT_VISIBLE_PROPERTY = "com.android.tools.idea.streaming.rotary.input.visible"

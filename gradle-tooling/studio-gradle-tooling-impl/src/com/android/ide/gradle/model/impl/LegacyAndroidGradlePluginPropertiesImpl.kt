@@ -29,4 +29,6 @@ data class LegacyAndroidGradlePluginPropertiesImpl(
   override val productFlavorsMatchingFallbacks: Map<String, List<String>>,
   override val missingDimensionStrategies: Map<String, Map<String, List<String>>>,
   override val sourceProvidersConfigurationNames: Map<String, Map<String, String?>>,
+  override val kmpSelectBuildTypeFrom: List<String> = emptyList(),
+  override val kmpProductFlavorSelection: Map<String, List<String>> = emptyMap(),
 ) : LegacyAndroidGradlePluginProperties

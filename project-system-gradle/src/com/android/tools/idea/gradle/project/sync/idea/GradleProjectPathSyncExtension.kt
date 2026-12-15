@@ -85,7 +85,7 @@ class GradleProjectPathSyncExtension : GradleSyncExtension {
       val allContexts =
         context.allBuilds.flatMap { buildModel ->
           buildModel.projects.mapNotNull { projectModel ->
-            SyncContributorProjectContext(context, context.project, buildModel, projectModel)
+            SyncContributorProjectContext.create(context, context.project, buildModel, projectModel)
           }
         }
 
@@ -137,7 +137,9 @@ private fun buildGppMapForJavaProjects(storage: EntityStorage, context: ProjectR
   context.allBuilds
     .flatMap { buildModel ->
       buildModel.projects.mapNotNull { projectModel ->
-        with(SyncContributorProjectContext(context, context.project, buildModel, projectModel)) {
+        val projectContext =
+          SyncContributorProjectContext.create(context, context.project, buildModel, projectModel) ?: return@mapNotNull null
+        with(projectContext) {
           val entity = storage.resolve(ModuleId(resolveHolderModuleName())) ?: return@mapNotNull null
           val linkedProjectId = entity.exModuleOptions?.linkedProjectId ?: return@mapNotNull null
           linkedProjectId to

@@ -17,6 +17,7 @@ package com.android.tools.idea.gradle.project.sync.runsIndexingWithGradlePhasedS
 
 import com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntity
 import com.android.tools.idea.gradle.project.entities.GradleModuleModelEntity
+import com.android.tools.idea.gradle.project.entities.NdkModuleModelEntity
 import com.android.tools.idea.gradle.project.sync.snapshots.PreparedTestProject.Companion.openTestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProject
 import com.android.tools.idea.gradle.util.AGP_BUILT_IN_KOTLIN_VERSION
@@ -57,6 +58,7 @@ import org.jetbrains.plugins.gradle.service.project.ProjectResolverContext
 import org.jetbrains.plugins.gradle.service.syncAction.GradleSyncExtension
 import org.jetbrains.plugins.gradle.service.syncAction.GradleSyncPhase
 import org.jetbrains.plugins.gradle.util.GradleConstants
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -89,6 +91,8 @@ class WorkspaceModelChangesPerPhaseSnapshotTest(val testProject: TestProject) : 
 
   @Test
   fun wsmChangedEventsForResync() {
+    // TODO(b/586570841): Re-enable once GradleAndroidModelEntity no longer flakily changes on re-sync of KOTLIN_KAPT.
+    assumeFalse("Flaky for KOTLIN_KAPT, see b/586570841", testProject == TestProject.KOTLIN_KAPT)
     val workspaceModelChangeEvents = mutableListOf<Pair<Change, GradleSyncPhase?>>()
     projectRule.openTestProject(testProject) { project ->
       setUpPhaseAndWorkspaceModelListener(project.messageBus.connect(), workspaceModelChangeEvents)
@@ -203,6 +207,7 @@ class WorkspaceModelChangesPerPhaseSnapshotTest(val testProject: TestProject) : 
         TestProject.BUILD_CONFIG_AS_BYTECODE_ENABLED,
         TestProject.MULTI_FLAVOR,
         TestProject.COMPOSITE_BUILD,
+        TestProject.BASIC_CMAKE_APP,
       )
 
     private val entityDumpers =
@@ -269,6 +274,7 @@ class WorkspaceModelChangesPerPhaseSnapshotTest(val testProject: TestProject) : 
         EntityChangeDumper(ModuleMavenCoordinateEntity::class.java) { "ModuleMavenCoordinateEntity for ${it.module.name}" },
         EntityChangeDumper(JavaModuleSettingsEntity::class.java) { "JavaModuleSettingsEntity for ${it.module.name}" },
         EntityChangeDumper(GradleModuleModelEntity::class.java) { "GradleModuleModelEntity for ${it.module.name}" },
+        EntityChangeDumper(NdkModuleModelEntity::class.java) { "NdkModuleModelEntity for ${it.module.name}" },
         EntityChangeDumper(LibraryMavenCoordinateEntity::class.java) {
           "LibraryMavenCoordinateEntity for ${it.library.name.normalizeCommonDependencies()}"
         },

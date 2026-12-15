@@ -94,10 +94,19 @@ class ListUsbDevicesActionStateManager : AssistActionStateManager(), Disposable 
   }
 
   fun refresh() {
+    val usbDevicesFuture =
+      usbDeviceCollector.listUsbDevices().exceptionally {
+        Logger.warn(it)
+        Collections.emptyList()
+      }
+    val rawDevicesFuture =
+      rawDeviceFunction().exceptionally {
+        Logger.warn(it)
+        Collections.emptyList()
+      }
     myDevicesFuture =
-      usbDeviceCollector
-        .listUsbDevices()
-        .thenCombine(rawDeviceFunction()) { a, b -> crossReference(a, deviceFunction(), b) }
+      usbDevicesFuture
+        .thenCombine(rawDevicesFuture) { a, b -> crossReference(a, deviceFunction(), b) }
         .exceptionally {
           Logger.warn(it)
           Collections.emptyList()

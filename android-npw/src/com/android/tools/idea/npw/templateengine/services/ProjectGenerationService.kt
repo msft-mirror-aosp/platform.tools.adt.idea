@@ -147,7 +147,19 @@ class ProjectGenerationService(private val coroutineScope: CoroutineScope) {
   }
 }
 
-data class TemplateEngineProjectParameters(val name: String, val packageName: String, val location: String, val minSdk: String)
+/**
+ * The values entered by the user in the New Project Wizard.
+ *
+ * @property extraArguments additional template arguments, provided by the configuration steps of the wizard (e.g. `cppFlags` from the C++
+ *   Standard step). They can't override the arguments built from the other properties.
+ */
+data class TemplateEngineProjectParameters(
+  val name: String,
+  val packageName: String,
+  val location: String,
+  val minSdk: String,
+  val extraArguments: Map<String, String> = emptyMap(),
+)
 
 fun buildPredefinedArguments(): Map<String, String> {
   val sdkPath = IdeSdks.getInstance().androidSdkPath?.absolutePath ?: ""
@@ -157,12 +169,15 @@ fun buildPredefinedArguments(): Map<String, String> {
 fun buildExplicitArguments(userParams: TemplateEngineProjectParameters): Map<String, String> {
   val apiLevel = StudioFlags.NPW_COMPILE_SDK_VERSION.get()
 
-  return mapOf(
-    WizardConstants.KEY_NAME to userParams.name,
-    WizardConstants.KEY_APPLICATION_ID to userParams.packageName,
-    WizardConstants.KEY_NAMESPACE to userParams.packageName,
-    WizardConstants.KEY_MIN_SDK to userParams.minSdk,
-    WizardConstants.KEY_COMPILE_SDK to apiLevel.majorVersion.toString(),
-    WizardConstants.KEY_COMPILE_SDK_MINOR to if (apiLevel.minorVersion > 0) apiLevel.minorVersion.toString() else "",
-  )
+  return buildMap {
+    putAll(userParams.extraArguments)
+    put(WizardConstants.KEY_NAME, userParams.name)
+    put(WizardConstants.KEY_APPLICATION_ID, userParams.packageName)
+    put(WizardConstants.KEY_NAMESPACE, userParams.packageName)
+    put(WizardConstants.KEY_MIN_SDK, userParams.minSdk)
+    // Always pass the major and minor versions together so that the template's default minor version is never combined with a different
+    // major version.
+    put(WizardConstants.KEY_COMPILE_SDK, apiLevel.majorVersion.toString())
+    put(WizardConstants.KEY_COMPILE_SDK_MINOR, apiLevel.minorVersion.toString())
+  }
 }

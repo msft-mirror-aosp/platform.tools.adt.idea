@@ -57,7 +57,7 @@ import com.android.tools.idea.uibuilder.scene.LayoutlibSceneManager
 import com.android.tools.idea.uibuilder.surface.NlScreenViewProvider.Companion.loadPreferredMode
 import com.android.tools.idea.uibuilder.surface.NlScreenViewProvider.Companion.savePreferredMode
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintIssueProvider
-import com.android.tools.visuallint.colorblindmode.ColorBlindMode
+import com.android.tools.uicheck.colorblindmode.ColorBlindMode
 import com.google.common.collect.ImmutableList
 import com.google.common.collect.ImmutableSet
 import com.google.common.collect.Iterables
@@ -285,6 +285,7 @@ internal constructor(
   /** Notifies the design surface that a model being shown in this surface has been rendered (or re-rendered). */
   fun modelRendered() {
     updateErrorDisplay()
+    notifyModelRendered()
 
     // modelRendered might be called in the Layoutlib Render thread and revalidateScrollArea needs
     // to be called on the UI thread.

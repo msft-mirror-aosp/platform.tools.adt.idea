@@ -263,4 +263,27 @@ class MicrophoneDialogTest {
     api23Ui.clickOn(api23Ui.getComponent<JButton> { it.text == "Close" })
     assertThat(api23Dialog.isShowing).isFalse()
   }
+
+  @Test
+  fun testHeadsetAndMicrophoneHiddenOnWearAndXr() {
+    val avdCreators: List<(Path) -> Path> =
+      listOf(
+        { FakeEmulator.createWatchAvd(it) },
+        { FakeEmulator.createAudioGlassesAvd(it) },
+        { FakeEmulator.createDisplayGlassesAvd(it) },
+        { FakeEmulator.createXrHeadsetAvd(it) },
+        { FakeEmulator.createXrGlassesAvd(it) },
+      )
+    for (avdCreator in avdCreators) {
+      val (_, controller) = createAndStartEmulator(avdCreator)
+      val dialog = MicrophoneDialog(controller).show()
+      val ui = FakeUi(dialog.rootPane)
+      assertThat(ui.findComponent<JBCheckBox> { it.name == "headsetInsertedCheckBox" }).isNull()
+      assertThat(ui.findComponent<JBCheckBox> { it.name == "microphoneAttachedCheckBox" }).isNull()
+      assertThat(ui.findComponent<JBCheckBox> { it.name == "hostAudioInputCheckBox" }).isNotNull()
+      assertThat(ui.findComponent<JButton> { it.name == "voiceAssistButton" }).isNotNull()
+      ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
+      assertThat(dialog.isShowing).isFalse()
+    }
+  }
 }

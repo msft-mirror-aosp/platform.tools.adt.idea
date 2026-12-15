@@ -50,6 +50,7 @@ import com.android.ide.common.rendering.api.ResourceReference;
 import com.android.ide.common.rendering.api.ResourceValue;
 import com.android.ide.common.rendering.api.ResourceValueImpl;
 import com.android.manifmerger.Actions;
+import com.android.manifmerger.MergingReport;
 import com.android.resources.ResourceType;
 import com.android.resources.ResourceUrl;
 import com.android.sdklib.AndroidVersion;
@@ -152,12 +153,20 @@ public class MergedManifestSnapshotFactory {
     @Nullable AndroidFacet facet,
     @Nullable Exception exception
   ) {
+    MergedManifestInfo mergedManifestInfo = null;
+    if (facet != null) {
+      // If the merge completed but its result was invalid (e.g. a missing package), keep the merger's logging records so
+      // that its errors can still be shown in the Merged Manifest editor.
+      ImmutableList<MergingReport.Record> loggingRecords =
+        exception instanceof MergedManifestException mergedManifestException ? mergedManifestException.getLoggingRecords() : null;
+      mergedManifestInfo = MergedManifestInfo.createEmpty(facet, loggingRecords);
+    }
     return new MergedManifestSnapshot(module,
                                       null,
                                       null,
                                       null,
                                       ImmutableMap.of(),
-                                      (facet != null) ? MergedManifestInfo.createEmpty(facet) : null,
+                                      mergedManifestInfo,
                                       AndroidVersion.DEFAULT,
                                       AndroidVersion.DEFAULT,
                                       null,
@@ -195,7 +204,7 @@ public class MergedManifestSnapshotFactory {
       final String moduleSystemPackageName = ProjectSystemUtil.getModuleSystem(facet).getPackageName();
       final String packageName = moduleSystemPackageName != null ? moduleSystemPackageName : manifestPackageName;
       if (packageName == null) {
-        throw new MergedManifestException.MissingAttribute(TAG_MANIFEST, null, ATTRIBUTE_PACKAGE, mergedManifestInfo);
+        throw new MergedManifestException.MissingAttribute(TAG_MANIFEST, ATTRIBUTE_PACKAGE, mergedManifestInfo);
       }
 
       String versionCodeStr = getAttributeValue(root, ANDROID_URI, ATTR_VERSION_CODE);
@@ -240,8 +249,12 @@ public class MergedManifestSnapshotFactory {
                 if (NODE_ACTIVITY.equals(childNodeName)) {
                   Element element = (Element)child;
                   ActivityAttributesSnapshot attributes = createActivityAttributesSnapshot(element, packageName);
-                  activityAttributesMap.put(attributes.getName(), attributes);
-                  activities.add(element);
+                  // An activity without a name is reported by the manifest merger as an error; skip it instead of
+                  // failing the entire snapshot so the partial merged manifest and errors can be shown.
+                  if (attributes != null) {
+                    activityAttributesMap.put(attributes.getName(), attributes);
+                    activities.add(element);
+                  }
                 }
                 else if (NODE_SERVICE.equals(childNodeName)) {
                   services.add((Element)child);
@@ -313,13 +326,17 @@ public class MergedManifestSnapshotFactory {
     }
   }
 
-  @NotNull
+  /**
+   * Returns the attributes of the given {@code <activity>} element, or {@code null} if the activity has a missing or empty
+   * {@code android:name}.
+   */
+  @Nullable
   private static ActivityAttributesSnapshot createActivityAttributesSnapshot(@NotNull Element activity,
                                                                              @Nullable String packageName) {
     // Get activity name.
     String name = getAttributeValue(activity, ANDROID_URI, ATTRIBUTE_NAME);
     if (name == null || name.isEmpty()) {
-      throw new RuntimeException("Activity name cannot be empty.");
+      return null;
     }
     int index = name.indexOf('.');
     if (index <= 0 && packageName != null && !packageName.isEmpty()) {

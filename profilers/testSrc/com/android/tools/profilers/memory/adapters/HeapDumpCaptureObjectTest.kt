@@ -627,13 +627,13 @@ class HeapDumpCaptureObjectTest {
         services.featureTracker,
         services,
         { file },
-        ProfilerFormat.Hprof.PERFETTO_HEAP_GRAPH_EXTENSION,
+        ProfilerFormat.PerfettoHeapDump.DEFAULT_EXTENSION,
       )
 
     capture.load(null, null)
 
     Truth.assertThat(capture.isError).isTrue()
-    Truth.assertThat(capture.getExportableExtension()).isEqualTo(ProfilerFormat.Hprof.PERFETTO_HEAP_GRAPH_EXTENSION)
+    Truth.assertThat(capture.getExportableExtension()).isEqualTo(ProfilerFormat.PerfettoHeapDump.DEFAULT_EXTENSION)
   }
 
   /** A live ART heap dump also arrives as a generic `.tmp` file, and still exports as an HPROF after loading. */

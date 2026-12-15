@@ -78,7 +78,7 @@ private fun GradleAndroidModelData.collectTestFixturesSourceProviders(variant: I
 
 private fun GradleAndroidModelData.collectTestSuiteSourceProviders(variant: IdeVariantCore): Map<String, List<IdeSourceProvider>> {
   val testSuitesDefinitions = this.androidProject.testSuites.associateBy { it.name }
-  return variant.testSuiteArtifacts.associate { testSuite ->
+  return variant.testSuiteComponents.associate { testSuite ->
     testSuite.suiteName to testSuitesDefinitions[testSuite.suiteName]!!.sources.map { it.sourceProvider }
   }
 }
@@ -110,7 +110,7 @@ private fun GradleAndroidModelData.collectCurrentProvidersFor(
       // TODO(solodkyy): Reverse order as the correct application order is from the last dimension to the first.
       addAll(variant.productFlavors.mapNotNull { productFlavors[it]?.selectProvider() })
       addIfNotNull(artifact?.multiFlavorSourceProvider)
-      addIfNotNull(buildTypes[variant.buildType]?.selectProvider())
+      variant.buildType?.let { addIfNotNull(buildTypes[it]?.selectProvider()) }
       addIfNotNull(artifact?.variantSourceProvider)
     }
   }

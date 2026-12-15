@@ -16,10 +16,24 @@
 package com.android.tools.idea.gradle.project.upgrade
 
 import com.android.ide.common.repository.AgpVersion
+import com.android.tools.idea.projectsystem.ScopeType
+import com.android.tools.idea.projectsystem.SourceProviderManager
+import com.android.tools.idea.projectsystem.gradle.isMainModule
 import com.android.tools.idea.testing.AndroidProjectBuilder
 import com.android.tools.idea.testing.AndroidProjectRule
+import com.android.tools.idea.testing.buildDefaultConfigStub
 import com.android.tools.idea.testing.buildMainSourceProviderStub
+import com.android.tools.idea.testing.buildScreenshotTestSourceProviderContainerStub
+import com.android.tools.idea.testing.buildTestFixturesSourceProviderContainerStub
+import com.android.tools.idea.util.androidFacet
+import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.project.guessProjectDir
+import com.intellij.openapi.vfs.VfsUtilCore
+import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.testFramework.RunsInEdt
+import java.nio.file.Files
+import java.nio.file.Path
 import org.jetbrains.kotlin.idea.util.application.runWriteAction
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -28,7 +42,20 @@ import org.junit.Test
 class ShadersDefaultRefactoringProcessorTest : UpgradeGradleFileModelTestCase() {
   override val projectRule =
     AndroidProjectRule.withAndroidModel(
-      AndroidProjectBuilder(includeShadersSources = { true }).withMainSourceProvider { buildMainSourceProviderStub() }
+      AndroidProjectBuilder(includeShadersSources = { true })
+        .withMainSourceProvider { buildMainSourceProviderStub() }
+        .withDefaultConfig {
+          buildDefaultConfigStub()
+            .copy(
+              extraSourceProviders =
+                listOfNotNull(
+                  androidTestSourceProviderContainer,
+                  unitTestSourceProviderContainer,
+                  buildScreenshotTestSourceProviderContainerStub(),
+                  buildTestFixturesSourceProviderContainerStub(),
+                )
+            )
+        }
     )
 
   @Test
@@ -61,6 +88,72 @@ class ShadersDefaultRefactoringProcessorTest : UpgradeGradleFileModelTestCase() 
       projectRule.fixture.tempDirFixture.findOrCreateDir("src/main/shaders")
       projectRule.fixture.tempDirFixture.createFile("src/main/shaders/foo.frag", "foo\n")
     }
+    val processor = ShadersDefaultRefactoringProcessor(project, AgpVersion.parse("8.4.0-alpha09"), AgpVersion.parse("8.4.0-alpha10"))
+    processor.run()
+    verifyFileContents(buildFile, TestFileName("ShadersDefault/ShadersDeclarationAdded"))
+  }
+
+  @Test
+  fun testNonEmptyReleaseShadersDirectory() {
+    writeToBuildFile(TestFileName("ShadersDefault/NoShadersDeclaration"))
+    runWriteAction {
+      projectRule.fixture.tempDirFixture.findOrCreateDir("src/release/shaders")
+      projectRule.fixture.tempDirFixture.createFile("src/release/shaders/foo.frag", "foo\n")
+    }
+    val processor = ShadersDefaultRefactoringProcessor(project, AgpVersion.parse("8.4.0-alpha09"), AgpVersion.parse("8.4.0-alpha10"))
+    processor.run()
+    verifyFileContents(buildFile, TestFileName("ShadersDefault/ShadersDeclarationAdded"))
+  }
+
+  @Test
+  fun testNonEmptyNonCompiledTestAndFixturesShadersDirectoriesIgnored() {
+    writeToBuildFile(TestFileName("ShadersDefault/NoShadersDeclaration"))
+    val facet = ModuleManager.getInstance(project).modules.first { it.isMainModule() }.androidFacet!!
+    assertThat(SourceProviderManager.getInstance(facet).allVariantAllArtifactsSourceProviders.map { it.scopeType })
+      .containsAllOf(
+        ScopeType.MAIN,
+        ScopeType.ANDROID_TEST,
+        ScopeType.UNIT_TEST,
+        ScopeType.SCREENSHOT_TEST,
+        ScopeType.TEST_FIXTURES,
+      )
+    runWriteAction {
+      projectRule.fixture.tempDirFixture.findOrCreateDir("src/test/shaders")
+      projectRule.fixture.tempDirFixture.createFile("src/test/shaders/foo.frag", "foo\n")
+      projectRule.fixture.tempDirFixture.findOrCreateDir("src/screenshotTest/shaders")
+      projectRule.fixture.tempDirFixture.createFile("src/screenshotTest/shaders/foo.frag", "foo\n")
+      projectRule.fixture.tempDirFixture.findOrCreateDir("src/testFixtures/shaders")
+      projectRule.fixture.tempDirFixture.createFile("src/testFixtures/shaders/foo.frag", "foo\n")
+    }
+    val processor = ShadersDefaultRefactoringProcessor(project, AgpVersion.parse("8.4.0-alpha09"), AgpVersion.parse("8.4.0-alpha10"))
+    processor.run()
+    verifyFileContents(buildFile, TestFileName("ShadersDefault/NoShadersDeclaration"))
+  }
+
+  @Test
+  fun testNonEmptyAndroidTestShadersDirectory() {
+    writeToBuildFile(TestFileName("ShadersDefault/NoShadersDeclaration"))
+    runWriteAction {
+      projectRule.fixture.tempDirFixture.findOrCreateDir("src/androidTest/shaders")
+      projectRule.fixture.tempDirFixture.createFile("src/androidTest/shaders/foo.frag", "foo\n")
+    }
+    val processor = ShadersDefaultRefactoringProcessor(project, AgpVersion.parse("8.4.0-alpha09"), AgpVersion.parse("8.4.0-alpha10"))
+    processor.run()
+    verifyFileContents(buildFile, TestFileName("ShadersDefault/ShadersDeclarationAdded"))
+  }
+
+  @Test
+  fun testNonEmptyReleaseShadersDirectoryCreatedOnDiskWithoutVfsRefresh() {
+    writeToBuildFile(TestFileName("ShadersDefault/NoShadersDeclaration"))
+    val srcDir = runWriteAction { projectRule.fixture.tempDirFixture.findOrCreateDir("src") }
+    project.guessProjectDir()!!.children
+    srcDir.children
+
+    val releaseShadersDir = Path.of(project.basePath!!, "src", "release", "shaders")
+    Files.createDirectories(releaseShadersDir)
+    Files.writeString(releaseShadersDir.resolve("foo.frag"), "foo\n")
+    assertThat(VirtualFileManager.getInstance().findFileByUrl(VfsUtilCore.pathToUrl(releaseShadersDir.toString()))).isNull()
+
     val processor = ShadersDefaultRefactoringProcessor(project, AgpVersion.parse("8.4.0-alpha09"), AgpVersion.parse("8.4.0-alpha10"))
     processor.run()
     verifyFileContents(buildFile, TestFileName("ShadersDefault/ShadersDeclarationAdded"))

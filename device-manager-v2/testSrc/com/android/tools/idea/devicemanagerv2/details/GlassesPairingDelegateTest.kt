@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.devicemanagerv2.details
 
+import com.android.sdklib.deviceprovisioner.DeviceActionException
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceProperties
@@ -26,11 +27,19 @@ import com.android.tools.idea.deviceprovisioner.GlassesInteractivePairableDevice
 import com.android.tools.idea.flags.StudioFlags
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.testFramework.ApplicationRule
 import java.awt.Component
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -62,7 +71,11 @@ class GlassesPairingDelegateTest {
     StudioFlags.AI_GLASSES_PHONE_EMULATOR_PAIRING_WIZARD_ENABLED.clearOverride()
   }
 
-  private fun createMockGlassesHandle(pairedPhoneId: DeviceId?, isEnabled: Boolean = true): GlassesInteractivePairableDeviceHandle {
+  private fun createMockGlassesHandle(
+    pairedPhoneId: DeviceId?,
+    isEnabled: Boolean = true,
+    isUnpairEnabled: Boolean = pairedPhoneId != null,
+  ): GlassesInteractivePairableDeviceHandle {
     val handle = mock(GlassesInteractivePairableDeviceHandle::class.java)
     val properties =
       DeviceProperties.buildForTest {
@@ -75,7 +88,8 @@ class GlassesPairingDelegateTest {
     whenever(handle.stateFlow).thenReturn(MutableStateFlow(state))
     whenever(handle.state).thenReturn(state)
     whenever(handle.id).thenReturn(DeviceId("Fake", false, "glasses1"))
-    whenever(handle.isPairGlassesEnabled()).thenReturn(isEnabled)
+    whenever(handle.isPairGlassesEnabled).thenReturn(MutableStateFlow(isEnabled))
+    whenever(handle.isUnpairGlassesEnabled).thenReturn(MutableStateFlow(isUnpairEnabled))
     return handle
   }
 
@@ -91,7 +105,8 @@ class GlassesPairingDelegateTest {
     whenever(handle.stateFlow).thenReturn(MutableStateFlow(state))
     whenever(handle.state).thenReturn(state)
     whenever(handle.id).thenReturn(DeviceId("Fake", false, "phone1"))
-    whenever(handle.isPairGlassesEnabled()).thenReturn(isEnabled)
+    whenever(handle.isPairGlassesEnabled).thenReturn(MutableStateFlow(isEnabled))
+    whenever(handle.isUnpairGlassesEnabled).thenReturn(MutableStateFlow(false))
     return handle
   }
 
@@ -122,38 +137,53 @@ class GlassesPairingDelegateTest {
   }
 
   @Test
-  fun isPairDeviceWizardSupported_glassesHandle_enabled() {
+  fun removeDevice_whenUnpairThrowsDeviceActionException_showsSingleErrorDialog(): Unit = runBlocking {
+    val glasses = createMockGlassesHandle(pairedPhoneId = DeviceId("Fake", false, "phone1"))
+    val phone = createMockPhoneHandle()
+    whenever(glasses.unpairGlasses(parentComponent)).thenAnswer { throw DeviceActionException("Failed to stop glasses") }
+    val shownMessages = CopyOnWriteArrayList<String>()
+    val prevDialog = TestDialogManager.setTestDialog(TestDialog { msg -> shownMessages.add(msg).let { Messages.OK } })
+    try {
+      GlassesPairingDelegate(null, emptyFlow()).removeDevice(parentComponent, glasses, phone)
+      assertThat(shownMessages).containsExactly("Failed to stop glasses")
+    } finally {
+      TestDialogManager.setTestDialog(prevDialog)
+    }
+  }
+
+  @Test
+  fun isPairDeviceWizardSupported_glassesHandle_enabled() = runTest {
     val handle = createMockGlassesHandle(pairedPhoneId = null, isEnabled = true)
-    assertThat(delegate.isPairDeviceWizardSupported(handle)).isTrue()
+    assertThat(delegate.isPairDeviceWizardSupported(handle).first()).isTrue()
   }
 
   @Test
-  fun isPairDeviceWizardSupported_glassesHandle_disabled() {
+  fun isPairDeviceWizardSupported_glassesHandle_disabled() = runTest {
     val handle = createMockGlassesHandle(pairedPhoneId = null, isEnabled = false)
-    assertThat(delegate.isPairDeviceWizardSupported(handle)).isFalse()
+    assertThat(delegate.isPairDeviceWizardSupported(handle).first()).isFalse()
   }
 
   @Test
-  fun isPairDeviceWizardSupported_phoneHandle_enabled() {
+  fun isPairDeviceWizardSupported_phoneHandle_enabled() = runTest {
     val handle = createMockPhoneHandle(isEnabled = true)
-    assertThat(delegate.isPairDeviceWizardSupported(handle)).isTrue()
+    assertThat(delegate.isPairDeviceWizardSupported(handle).first()).isTrue()
   }
 
   @Test
-  fun isPairDeviceWizardSupported_phoneHandle_disabled() {
+  fun isPairDeviceWizardSupported_phoneHandle_disabled() = runTest {
     val handle = createMockPhoneHandle(isEnabled = false)
-    assertThat(delegate.isPairDeviceWizardSupported(handle)).isFalse()
+    assertThat(delegate.isPairDeviceWizardSupported(handle).first()).isFalse()
   }
 
   @Test
-  fun isPairDeviceWizardSupported_phoneHandle_flagDisabled() {
+  fun isPairDeviceWizardSupported_phoneHandle_flagDisabled() = runTest {
     StudioFlags.AI_GLASSES_PHONE_EMULATOR_PAIRING_WIZARD_ENABLED.override(false)
     val handle = createMockPhoneHandle(isEnabled = true)
-    assertThat(delegate.isPairDeviceWizardSupported(handle)).isFalse()
+    assertThat(delegate.isPairDeviceWizardSupported(handle).first()).isFalse()
   }
 
   @Test
-  fun isPairDeviceWizardSupported_nonInteractiveHandle() {
+  fun isPairDeviceWizardSupported_nonInteractiveHandle() = runTest {
     val handle = mock(DeviceHandle::class.java)
     val state =
       DeviceState.Disconnected(
@@ -162,12 +192,13 @@ class GlassesPairingDelegateTest {
           icon = EmptyIcon.DEFAULT
         }
       )
+    whenever(handle.stateFlow).thenReturn(MutableStateFlow(state))
     whenever(handle.state).thenReturn(state)
-    assertThat(delegate.isPairDeviceWizardSupported(handle)).isFalse()
+    assertThat(delegate.isPairDeviceWizardSupported(handle).first()).isFalse()
   }
 
   @Test
-  fun isPairDeviceWizardSupported_otherDeviceType() {
+  fun isPairDeviceWizardSupported_otherDeviceType() = runTest {
     val handle = mock(GlassesInteractivePairableDeviceHandle::class.java)
     val state =
       DeviceState.Disconnected(
@@ -176,8 +207,30 @@ class GlassesPairingDelegateTest {
           icon = EmptyIcon.DEFAULT
         }
       )
+    whenever(handle.stateFlow).thenReturn(MutableStateFlow(state))
     whenever(handle.state).thenReturn(state)
-    assertThat(delegate.isPairDeviceWizardSupported(handle)).isFalse()
+    whenever(handle.isPairGlassesEnabled).thenReturn(MutableStateFlow(true))
+    assertThat(delegate.isPairDeviceWizardSupported(handle).first()).isFalse()
+  }
+
+  @Test
+  fun isPairDeviceWizardSupported_emitsUpdatesWhenAvailabilityChanges() = runTest {
+    val handle = createMockGlassesHandle(pairedPhoneId = null, isEnabled = true)
+    val pairEnabled = MutableStateFlow(true)
+    whenever(handle.isPairGlassesEnabled).thenReturn(pairEnabled)
+
+    val emissions = mutableListOf<Boolean>()
+    val collectJob =
+      backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+        delegate.isPairDeviceWizardSupported(handle).collect { emissions.add(it) }
+      }
+
+    assertThat(emissions).containsExactly(true)
+    pairEnabled.value = false
+    assertThat(emissions).containsExactly(true, false).inOrder()
+    pairEnabled.value = true
+    assertThat(emissions).containsExactly(true, false, true).inOrder()
+    collectJob.cancel()
   }
 
   @Test
@@ -225,5 +278,47 @@ class GlassesPairingDelegateTest {
     whenever(pairedDevice.state).thenReturn(DeviceState.Disconnected(phoneProperties2))
 
     assertThat(delegate.isDelegateForDevice(handle, pairedDevice)).isFalse()
+  }
+
+  @Test
+  fun removePresentation_formatsWipeConfirmationForBothHandleOrders() = runTest {
+    val phone = createMockPhoneHandle()
+    val glasses = createMockGlassesHandle(pairedPhoneId = phone.id)
+    val unpairEnabled = MutableStateFlow(true)
+    whenever(glasses.isUnpairGlassesEnabled).thenReturn(unpairEnabled)
+
+    val fromGlasses = delegate.removePresentation(glasses, phone).first()
+    assertThat(fromGlasses.isEnabled).isTrue()
+    assertThat(fromGlasses.confirmationTitle).isEqualTo("Unpair glasses")
+    assertThat(fromGlasses.confirmationMessage)
+      .isEqualTo("Are you sure you want to unpair glasses from phone? This will also wipe the data on glasses.")
+
+    unpairEnabled.value = false
+    val fromPhone = delegate.removePresentation(phone, glasses).first()
+    assertThat(fromPhone.isEnabled).isFalse()
+    assertThat(fromPhone.confirmationTitle).isEqualTo("Unpair glasses")
+    assertThat(fromPhone.confirmationMessage)
+      .isEqualTo("Are you sure you want to unpair glasses from phone? This will also wipe the data on glasses.")
+  }
+
+  @Test
+  fun removePresentation_emitsUpdatesWhenUnpairAvailabilityChanges() = runTest {
+    val phone = createMockPhoneHandle()
+    val glasses = createMockGlassesHandle(pairedPhoneId = phone.id)
+    val unpairEnabled = MutableStateFlow(true)
+    whenever(glasses.isUnpairGlassesEnabled).thenReturn(unpairEnabled)
+
+    val emissions = mutableListOf<Boolean>()
+    val collectJob =
+      backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+        delegate.removePresentation(phone, glasses).collect { emissions.add(it.isEnabled) }
+      }
+
+    assertThat(emissions).containsExactly(true)
+    unpairEnabled.value = false
+    assertThat(emissions).containsExactly(true, false).inOrder()
+    unpairEnabled.value = true
+    assertThat(emissions).containsExactly(true, false, true).inOrder()
+    collectJob.cancel()
   }
 }

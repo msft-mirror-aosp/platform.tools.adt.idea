@@ -144,4 +144,17 @@ data class QuerySyncProjectSnapshot(
     val buildPackage = projectStructureData.getBuildPackage(workspaceRelativePath) ?: return false
     return !queryData.querySummary().packages.contains(buildPackage.path)
   }
+
+  /**
+   * Returns whether [target] may still exist: it's in a project package that hasn't been queried yet, or that was queried and has it.
+   * Packages are queried when they're needed, so nothing is known yet about the targets of a project package that hasn't been queried. A
+   * package that was queried is judged by its last query, even if that's out of date, e.g. after an upstream revision change or an edit of
+   * its BUILD file, until it's requested again.
+   */
+  fun mayTargetExist(target: Label): Boolean {
+    val packagePath = target.getBuildPackagePath()
+    if (target.workspace.isNotEmpty() || projectStructureData.getBuildPackage(packagePath)?.path != packagePath) return false
+    val queriedPackage = queryData.querySummary().getBuildPackage(target) ?: return true
+    return queriedPackage.rulesMap.containsKey(target)
+  }
 }

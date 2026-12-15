@@ -15,15 +15,16 @@
  */
 package com.android.tools.idea.gradle.config
 
-import com.android.testutils.AssumeUtil
 import com.android.tools.idea.gradle.jdk.GradleDefaultJdkPathStore
 import com.android.tools.idea.gradle.project.sync.utils.JdkTableUtils
 import com.android.tools.idea.gradle.util.GradleConfigProperties
 import com.android.tools.idea.testing.JdkConstants.JDK_21_PATH
 import com.android.tools.idea.testing.JdkConstants.JDK_EMBEDDED_PATH
+import com.android.tools.idea.testing.JdkConstants.JDK_INVALID_PATH
 import com.intellij.openapi.application.runWriteActionAndWait
 import com.intellij.openapi.projectRoots.ProjectJdkTable
 import com.intellij.openapi.roots.ProjectRootManager
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.testFramework.LightPlatformTestCase
 import org.junit.Rule
 import org.junit.Test
@@ -58,7 +59,6 @@ class GradleConfigManagerTest : LightPlatformTestCase() {
 
   @Test
   fun `test Given valid project JDK and valid default JDK When initialize javaHome Then project JDK path was used`() {
-    AssumeUtil.assumeNotWindows() // TODO (b/399625141): fix on windows
     setProjectJdk(JDK_EMBEDDED_PATH)
     GradleDefaultJdkPathStore.jdkPath = JDK_21_PATH
     GradleConfigManager.initializeJavaHome(project, temporaryFolder.root.path)
@@ -69,7 +69,7 @@ class GradleConfigManagerTest : LightPlatformTestCase() {
 
   @Test
   fun `test Given invalid project JDK and valid default JDK When initialize javaHome Then default JDK path was used`() {
-    setProjectJdk("jdk-invalid-path")
+    setProjectJdk(JDK_INVALID_PATH)
     GradleDefaultJdkPathStore.jdkPath = JDK_21_PATH
     GradleConfigManager.initializeJavaHome(project, temporaryFolder.root.path)
 
@@ -79,8 +79,8 @@ class GradleConfigManagerTest : LightPlatformTestCase() {
 
   @Test
   fun `test Given invalid project JDK and invalid default JDK When initialize javaHome Then embedded JDK path was used`() {
-    setProjectJdk("jdk-invalid-path")
-    GradleDefaultJdkPathStore.jdkPath = "jdk-invalid-path"
+    setProjectJdk(JDK_INVALID_PATH)
+    GradleDefaultJdkPathStore.jdkPath = JDK_INVALID_PATH
     GradleConfigManager.initializeJavaHome(project, temporaryFolder.root.path)
 
     val properties = GradleConfigProperties(temporaryFolder.root)
@@ -93,7 +93,7 @@ class GradleConfigManagerTest : LightPlatformTestCase() {
       JdkTableUtils.populateJdkTableWith(JdkTableUtils.Jdk(jdkName, homePath), temporaryFolder.root)
       val jdk = ProjectJdkTable.getInstance().findJdk(jdkName)
       assertNotNull(jdk)
-      assertEquals(jdk?.homePath, homePath)
+      assertEquals(FileUtil.toSystemIndependentName(homePath), jdk?.homePath)
       ProjectRootManager.getInstance(project).projectSdk = jdk
     }
   }

@@ -17,7 +17,9 @@ package com.android.tools.idea.editors.strings.table;
 
 import java.util.List;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import javax.swing.RowSorter;
+import javax.swing.event.RowSorterEvent;
 import javax.swing.event.RowSorterEvent.Type;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -30,24 +32,30 @@ final class SubTableRowSorter<M> extends RowSorter<SubTableModel> {
   private final SubTableModel myModel;
 
   SubTableRowSorter(@NotNull RowSorter<M> delegate, @NotNull SubTableModel model) {
-    delegate.addRowSorterListener(event -> {
-      Type type = event.getType();
-
-      switch (type) {
-        case SORT_ORDER_CHANGED:
-          fireSortOrderChanged();
-          break;
-        case SORTED:
-          fireRowSorterChanged(null);
-          break;
-        default:
-          assert false : type;
-          break;
-      }
-    });
-
     myDelegate = delegate;
     myModel = model;
+  }
+
+  /**
+   * Forwards an event of the delegate to the listeners of this sorter (its sub table), see {@link FrozenColumnTableRowSorter}. For a
+   * {@link Type#SORTED} event this passes the previous view to model mapping, so that the sub table restores its selection by model row.
+   */
+  void forward(@NotNull RowSorterEvent event) {
+    Type type = event.getType();
+
+    switch (type) {
+      case SORT_ORDER_CHANGED:
+        fireSortOrderChanged();
+        break;
+      case SORTED:
+        int previousRowCount = event.getPreviousRowCount();
+        fireRowSorterChanged(
+          previousRowCount == 0 ? null : IntStream.range(0, previousRowCount).map(event::convertPreviousRowIndexToModel).toArray());
+        break;
+      default:
+        assert false : type;
+        break;
+    }
   }
 
   @NotNull

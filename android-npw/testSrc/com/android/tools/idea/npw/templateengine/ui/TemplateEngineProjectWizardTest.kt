@@ -29,6 +29,7 @@ import com.android.tools.idea.npw.template.WizardPluginPromotionTemplateProvider
 import com.android.tools.idea.npw.templateengine.WizardConstants
 import com.android.tools.idea.npw.templateengine.api.ExternalTemplateSpec
 import com.android.tools.idea.npw.templateengine.api.TemplateEngineProjectWizardContributor
+import com.android.tools.idea.npw.templateengine.services.BUNDLED_TEMPLATES_ZIP_WORKSPACE_PATH
 import com.android.tools.idea.npw.templateengine.services.TemplateEngineProjectParameters
 import com.android.tools.idea.npw.templateengine.services.TemplateRegistryService
 import com.android.tools.idea.npw.templateengine.services.buildExplicitArguments
@@ -72,7 +73,7 @@ class TemplateEngineProjectWizardTest {
     ThreadLeakTracker.longRunningThreadCreated(ApplicationManager.getApplication(), "Reference Cleaner")
     originalNewTemplateEngineFlag = StudioFlags.NPW_NEW_TEMPLATE_ENGINE.get()
     StudioFlags.NPW_NEW_TEMPLATE_ENGINE.override(true)
-    val zipFile = TestUtils.resolveWorkspacePath("tools/vendor/google/android-cli/create/templates/android-project-templates.zip")
+    val zipFile = TestUtils.resolveWorkspacePath(BUNDLED_TEMPLATES_ZIP_WORKSPACE_PATH)
     val testRegistry = TemplateRegistryService.createForTest(zipPathProvider = { zipFile })
     ApplicationManager.getApplication().replaceService(TemplateRegistryService::class.java, testRegistry, disposable)
   }
@@ -133,7 +134,8 @@ class TemplateEngineProjectWizardTest {
             "applicationId" to "com.example.mynewproject",
             "namespace" to "com.example.mynewproject",
             "minSdk" to "24",
-            "compileSdk" to "36",
+            "compileSdk" to TemplateEngineTestUtils.COMPILE_SDK_FOR_TEMPLATE_TESTS.substringBefore('.'),
+            "compileSdkMinor" to TemplateEngineTestUtils.COMPILE_SDK_FOR_TEMPLATE_TESTS.substringAfter('.'),
           )
 
         val sdkPath = IdeSdks.getInstance().androidSdkPath?.absolutePath ?: ""
@@ -182,16 +184,32 @@ class TemplateEngineProjectWizardTest {
       StudioFlags.NPW_COMPILE_SDK_VERSION.override(AndroidApiLevel(36, 0))
       val argsMajorOnly = buildExplicitArguments(parameters)
       assertThat(argsMajorOnly[WizardConstants.KEY_COMPILE_SDK]).isEqualTo("36")
-      assertThat(argsMajorOnly[WizardConstants.KEY_COMPILE_SDK_MINOR]).isEqualTo("")
+      assertThat(argsMajorOnly[WizardConstants.KEY_COMPILE_SDK_MINOR]).isEqualTo("0")
 
       // Test with older version (e.g. 35)
       StudioFlags.NPW_COMPILE_SDK_VERSION.override(AndroidApiLevel(35, 0))
       val argsOlder = buildExplicitArguments(parameters)
       assertThat(argsOlder[WizardConstants.KEY_COMPILE_SDK]).isEqualTo("35")
-      assertThat(argsOlder[WizardConstants.KEY_COMPILE_SDK_MINOR]).isEqualTo("")
+      assertThat(argsOlder[WizardConstants.KEY_COMPILE_SDK_MINOR]).isEqualTo("0")
     } finally {
       StudioFlags.NPW_COMPILE_SDK_VERSION.override(originalFlagValue)
     }
+  }
+
+  @Test
+  fun testBuildExplicitArgumentsWithExtraArguments() {
+    val parameters =
+      TemplateEngineProjectParameters(name = "TestApp", packageName = "com.example.test", location = "/tmp/test", minSdk = "24")
+    assertThat(buildExplicitArguments(parameters)).doesNotContainKey(WizardConstants.KEY_CPP_FLAGS)
+
+    // Arguments of the extra configuration steps, e.g. the C++ Standard step
+    val args =
+      buildExplicitArguments(
+        parameters.copy(extraArguments = mapOf(WizardConstants.KEY_CPP_FLAGS to "-std=c++17", WizardConstants.KEY_MIN_SDK to "21"))
+      )
+    assertThat(args).containsEntry(WizardConstants.KEY_CPP_FLAGS, "-std=c++17")
+    // Extra arguments can't override the arguments entered in the Configure step
+    assertThat(args).containsEntry(WizardConstants.KEY_MIN_SDK, "24")
   }
 
   @Test

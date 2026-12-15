@@ -49,6 +49,7 @@ import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.Upgra
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind.R8_FULL_MODE_DEFAULT
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind.REDUNDANT_PROPERTIES
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind.REMOVE_IMPLEMENTATION_PROPERTIES
+import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind.REMOVE_RENDER_SCRIPT_DSL
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind.REMOVE_SOURCE_SET_JNI
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind.RENDER_SCRIPT_DEFAULT
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind.RES_VALUES_DEFAULT
@@ -58,6 +59,7 @@ import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.Upgra
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind.USE_ANDROIDX_DEFAULT
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind.USE_R8_STRICT_FULL_MODE_FOR_KEEP_RULES_DEFAULT
 import com.google.wireless.android.sdk.stats.UpgradeAssistantEventInfo
+import com.google.wireless.android.sdk.stats.UpgradeAssistantEventInfo.UpgradeAssistantEventKind.BLOCKED
 import com.google.wireless.android.sdk.stats.UpgradeAssistantEventInfo.UpgradeAssistantEventKind.EXECUTE
 import com.google.wireless.android.sdk.stats.UpgradeAssistantEventInfo.UpgradeAssistantEventKind.FIND_USAGES
 import com.intellij.openapi.projectRoots.impl.JavaAwareProjectJdkTableImpl
@@ -931,6 +933,91 @@ class ComponentTrackerTest : UpgradeGradleFileModelTestCase() {
         .setNewAgpVersion("9.0.0")
         .setComponentInfo(UpgradeAssistantComponentInfo.newBuilder().setKind(JCENTER_TO_MAVEN_CENTRAL).setIsEnabled(true))
         .setEventInfo(UpgradeAssistantEventInfo.newBuilder().setKind(EXECUTE).setUsages(4).setFiles(2))
+        .build(),
+    )
+  }
+
+  @Test
+  fun testExcludeLibraryComponentsFromConstraintsDefaultUsageTracker() {
+    projectRule.fixture.addFileToProject("gradle.properties", "android.dependency.useConstraints=true\n")
+    val processor =
+      ExcludeLibraryComponentsFromConstraintsRefactoringProcessor(
+        project,
+        AgpVersion.parse("9.0.0"),
+        AgpVersion.parse("10.0.0"),
+      )
+    processor.run()
+
+    checkComponentEvents(
+      UpgradeAssistantComponentEvent.newBuilder()
+        .setUpgradeUuid(processor.uuid)
+        .setCurrentAgpVersion("9.0.0")
+        .setNewAgpVersion("10.0.0")
+        .setComponentInfo(
+          UpgradeAssistantComponentInfo.newBuilder()
+            .setKind(UpgradeAssistantComponentKind.EXCLUDE_LIBRARY_COMPONENTS_FROM_CONSTRAINTS_DEFAULT)
+            .setIsEnabled(true)
+        )
+        .setEventInfo(UpgradeAssistantEventInfo.newBuilder().setKind(FIND_USAGES).setUsages(1).setFiles(3))
+        .build(),
+      UpgradeAssistantComponentEvent.newBuilder()
+        .setUpgradeUuid(processor.uuid)
+        .setCurrentAgpVersion("9.0.0")
+        .setNewAgpVersion("10.0.0")
+        .setComponentInfo(
+          UpgradeAssistantComponentInfo.newBuilder()
+            .setKind(UpgradeAssistantComponentKind.EXCLUDE_LIBRARY_COMPONENTS_FROM_CONSTRAINTS_DEFAULT)
+            .setIsEnabled(true)
+        )
+        .setEventInfo(UpgradeAssistantEventInfo.newBuilder().setKind(EXECUTE).setUsages(1).setFiles(3))
+        .build(),
+    )
+  }
+
+  @Test
+  fun testRemoveRenderScriptDslUsageTracker() {
+    writeToBuildFile(TestFileName("RemoveRenderScriptDsl/AllRenderScriptDslDisabled"))
+    val processor = RemoveRenderScriptDslRefactoringProcessor(project, AgpVersion.parse("9.0.0"), AgpVersion.parse("10.0.0-alpha01"))
+    processor.run()
+
+    checkComponentEvents(
+      UpgradeAssistantComponentEvent.newBuilder()
+        .setUpgradeUuid(processor.uuid)
+        .setCurrentAgpVersion("9.0.0")
+        .setNewAgpVersion("10.0.0-alpha01")
+        .setComponentInfo(UpgradeAssistantComponentInfo.newBuilder().setKind(REMOVE_RENDER_SCRIPT_DSL).setIsEnabled(true))
+        .setEventInfo(UpgradeAssistantEventInfo.newBuilder().setKind(FIND_USAGES).setUsages(17).setFiles(2))
+        .build(),
+      UpgradeAssistantComponentEvent.newBuilder()
+        .setUpgradeUuid(processor.uuid)
+        .setCurrentAgpVersion("9.0.0")
+        .setNewAgpVersion("10.0.0-alpha01")
+        .setComponentInfo(UpgradeAssistantComponentInfo.newBuilder().setKind(REMOVE_RENDER_SCRIPT_DSL).setIsEnabled(true))
+        .setEventInfo(UpgradeAssistantEventInfo.newBuilder().setKind(EXECUTE).setUsages(17).setFiles(2))
+        .build(),
+    )
+  }
+
+  @Test
+  fun testRemoveRenderScriptDslBlockedUsageTracker() {
+    writeToBuildFile(TestFileName("RemoveRenderScriptDsl/RenderScriptEnabledWithOptions"))
+    val processor = RemoveRenderScriptDslRefactoringProcessor(project, AgpVersion.parse("9.0.0"), AgpVersion.parse("10.0.0-alpha01"))
+    processor.run()
+
+    checkComponentEvents(
+      UpgradeAssistantComponentEvent.newBuilder()
+        .setUpgradeUuid(processor.uuid)
+        .setCurrentAgpVersion("9.0.0")
+        .setNewAgpVersion("10.0.0-alpha01")
+        .setComponentInfo(UpgradeAssistantComponentInfo.newBuilder().setKind(REMOVE_RENDER_SCRIPT_DSL).setIsEnabled(true))
+        .setEventInfo(UpgradeAssistantEventInfo.newBuilder().setKind(FIND_USAGES).setUsages(2).setFiles(2))
+        .build(),
+      UpgradeAssistantComponentEvent.newBuilder()
+        .setUpgradeUuid(processor.uuid)
+        .setCurrentAgpVersion("9.0.0")
+        .setNewAgpVersion("10.0.0-alpha01")
+        .setComponentInfo(UpgradeAssistantComponentInfo.newBuilder().setKind(REMOVE_RENDER_SCRIPT_DSL).setIsEnabled(true))
+        .setEventInfo(UpgradeAssistantEventInfo.newBuilder().setKind(BLOCKED).setUsages(2).setFiles(2))
         .build(),
     )
   }

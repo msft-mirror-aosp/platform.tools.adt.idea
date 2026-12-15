@@ -17,9 +17,12 @@ package com.android.tools.idea.npw.templateengine.services
 
 import com.android.template.engine.DependencyInstaller
 import com.android.template.engine.TemplateEngineFactory
+import com.android.template.engine.TemplateMessageSink
 import com.android.testutils.TestUtils
+import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.npw.templateengine.api.ExternalTemplateSpec
 import com.android.tools.idea.npw.templateengine.api.TemplateEngineProjectWizardContributor
+import com.android.tools.idea.npw.templateengine.ui.TemplateEngineTestUtils
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.Disposable
@@ -35,7 +38,9 @@ import kotlin.io.path.readText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import org.junit.After
 import org.junit.Assert.assertThrows
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -46,9 +51,19 @@ class TemplateRegistryServiceTest {
 
   @get:Rule val tempFolder = TemporaryFolder()
 
+  @Before
+  fun setUp() {
+    StudioFlags.LIGHTBUILD_ENABLE.override(false)
+  }
+
+  @After
+  fun tearDown() {
+    StudioFlags.LIGHTBUILD_ENABLE.clearOverride()
+  }
+
   @Test
   fun testTemplatesLoaded() {
-    val zipFile = TestUtils.resolveWorkspacePath("tools/vendor/google/android-cli/create/templates/android-project-templates.zip")
+    val zipFile = TestUtils.resolveWorkspacePath(BUNDLED_TEMPLATES_ZIP_WORKSPACE_PATH)
     val service = TemplateRegistryService.createForTest(zipPathProvider = { zipFile })
     assertThat(service).isNotNull()
     service.loadTemplatesAndResources()
@@ -67,7 +82,7 @@ class TemplateRegistryServiceTest {
       val jsonContent1 = """{"name": "Template 1", "short-name": "template-1", "tags": ["agp-9"]}"""
       val jsonContent2 = """{"name": "Template 2", "short-name": "template-2", "tags": ["gradle"]}"""
       val jsonContent3 = """{"name": "Template 3", "short-name": "template-3", "tags": ["agp-9", "other"]}"""
-      val jsonContent4 = """{"name": "Template 4", "short-name": "template-4", "tags": ["lume"]}"""
+      val jsonContent4 = """{"name": "Template 4", "short-name": "template-4", "tags": ["lightbuild"]}"""
 
       val zipBytes =
         createZipBytes(
@@ -97,7 +112,7 @@ class TemplateRegistryServiceTest {
   @Test
   fun testFailedInitialLoadAndSubsequentSuccessfulReload() {
     var shouldFail = true
-    val zipFile = TestUtils.resolveWorkspacePath("tools/vendor/google/android-cli/create/templates/android-project-templates.zip")
+    val zipFile = TestUtils.resolveWorkspacePath(BUNDLED_TEMPLATES_ZIP_WORKSPACE_PATH)
     val service =
       TemplateRegistryService.createForTest(
         zipPathProvider = {
@@ -236,6 +251,64 @@ class TemplateRegistryServiceTest {
     assertThat(destination.resolve("app/README.md").readText()).isEqualTo("Generated from renderable-template")
   }
 
+  @Test
+  fun testCppTemplatesRenderCppFlagsAndDeclareNativeDependencies() {
+    val zipFile = TestUtils.resolveWorkspacePath(BUNDLED_TEMPLATES_ZIP_WORKSPACE_PATH)
+    val service = TemplateRegistryService.createForTest(coroutineScope = inactiveScope(), zipPathProvider = { zipFile })
+    service.loadTemplatesAndResources()
+
+    for (shortName in listOf("cpp-empty-activity", "cpp-game-activity")) {
+      val template = service.getTemplateDefinitions().single { it.shortName == shortName }
+      for (cppFlags in listOf("", "-std=c++17")) {
+        val destination = tempFolder.root.toPath().resolve("$shortName${cppFlags.ifEmpty { "-default" }}")
+        val installedPackages = mutableListOf<String>()
+        val messageSink = TemplateMessageSink.createDefault(TemplateMessageSink.Severity.Warn)
+        TemplateEngineFactory.createDefault()
+          .createDefaultEngine(
+            messageSink = messageSink,
+            dependencyInstaller =
+              object : DependencyInstaller {
+                override fun installAndroidSdkPackage(packagePath: String) {
+                  installedPackages.add(packagePath)
+                }
+              },
+            destinationPathProvider = { destination },
+          )
+          .processTemplate(
+            template,
+            mapOf("sdkPath" to "/sdk"),
+            mapOf("name" to "My \"Game\"", "namespace" to "com.example.mygame", "compileSdk" to "36", "cppFlags" to cppFlags),
+          )
+
+        assertThat(messageSink.hasErrors()).isFalse()
+        assertThat(installedPackages).containsExactly("platforms/android-36", "ndk/28.2.13676358", "cmake/3.22.1")
+
+        val appBuildGradle = destination.resolve("app/build.gradle.kts").readText()
+        assertThat(appBuildGradle).contains("targetSdk = 36")
+        if (cppFlags.isEmpty()) {
+          // Like the legacy wizard, the "Toolchain Default" C++ standard doesn't add any compiler flag
+          assertThat(appBuildGradle).doesNotContain("cppFlags")
+          assertThat(appBuildGradle).contains("    testInstrumentationRunner = \"androidx.test.runner.AndroidJUnitRunner\"\n  }\n")
+        } else {
+          assertThat(appBuildGradle)
+            .contains(
+              "    testInstrumentationRunner = \"androidx.test.runner.AndroidJUnitRunner\"\n" +
+                "\n" +
+                "    externalNativeBuild {\n" +
+                "      cmake {\n" +
+                "        cppFlags += \"-std=c++17\"\n" +
+                "      }\n" +
+                "    }\n" +
+                "  }\n"
+            )
+        }
+        assertThat(destination.resolve("settings.gradle.kts").readText()).contains("rootProject.name = \"My \\\"Game\\\"\"")
+        assertThat(destination.resolve("app/src/main/kotlin/com/example/mygame/MainActivity.kt").readText())
+          .contains("System.loadLibrary(\"mygame\")")
+      }
+    }
+  }
+
   private fun createServiceWithoutSdkTemplates(): TemplateRegistryService =
     TemplateRegistryService.createForTest(
       coroutineScope = inactiveScope(),
@@ -288,5 +361,20 @@ class TemplateRegistryServiceTest {
       }
     }
     return out.toByteArray()
+  }
+
+  @Test
+  fun testTemplateBuildSystemExtensions() {
+    val agpTemplate = TemplateEngineTestUtils.createTestTemplateDefinition(tags = listOf("compose", "agp-9"))
+    assertThat(agpTemplate.isGradle).isTrue()
+    assertThat(agpTemplate.isLightbuild).isFalse()
+
+    val gradleTemplate = TemplateEngineTestUtils.createTestTemplateDefinition(tags = listOf("gradle"))
+    assertThat(gradleTemplate.isGradle).isTrue()
+    assertThat(gradleTemplate.isLightbuild).isFalse()
+
+    val lightbuildTemplate = TemplateEngineTestUtils.createTestTemplateDefinition(tags = listOf("compose", "lightbuild"))
+    assertThat(lightbuildTemplate.isGradle).isFalse()
+    assertThat(lightbuildTemplate.isLightbuild).isTrue()
   }
 }

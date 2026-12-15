@@ -33,20 +33,6 @@
     </action>
     <action id="Android.ProfileWithCompleteData" class="com.android.tools.idea.profilers.actions.ProfileDebuggableAction">
     </action>
-    <action id="Android.StopProfilingSession" class="com.android.tools.idea.profilers.actions.StopProfilingSessionAction">
-    </action>
-    <action id="Android.StartSystemTrace" class="com.android.tools.idea.profilers.actions.StartSystemTraceAction">
-    </action>
-    <action id="Android.StartCallstackSample" class="com.android.tools.idea.profilers.actions.StartCallstackSampleAction">
-    </action>
-    <action id="Android.StopCpuCapture" class="com.android.tools.idea.profilers.actions.StopCpuCaptureAction">
-    </action>
-    <action id="Android.StartHeapDump" class="com.android.tools.idea.profilers.actions.StartHeapDumpAction">
-    </action>
-    <action id="Android.StartNativeAllocations" class="com.android.tools.idea.profilers.actions.StartNativeAllocationsAction">
-    </action>
-    <action id="Android.StopNativeAllocations" class="com.android.tools.idea.profilers.actions.StopNativeAllocationsAction">
-    </action>
     <action id="Android.ProfilerSelectDevice" class="com.android.tools.idea.profilers.actions.ProfilerSelectDeviceAction">
     </action>
     <action id="Android.ProfilerSelectProcess" class="com.android.tools.idea.profilers.actions.ProfilerSelectProcessAction">
@@ -95,8 +81,10 @@
     <executor implementation="com.android.tools.idea.profilers.ProfileRunExecutor"/>
     <executor implementation="com.android.tools.idea.profilers.ProfileRunExecutorGroup"/>
     <programRunner implementation="com.android.tools.idea.profilers.ProfilerProgramRunner" />
-    <fileEditorProvider implementation="com.android.tools.idea.profilers.capture.unified.UnifiedProfilerEditorProvider" />
-    <fileEditorProvider implementation="com.android.tools.idea.profilers.capture.AndroidProfilerCaptureEditorProvider" />
+    <fileEditorProvider implementation="com.android.tools.idea.profilers.capture.unified.UnifiedProfilerEditorProvider"
+                        allowedInUntrustedFiles="true" />
+    <fileEditorProvider implementation="com.android.tools.idea.profilers.capture.AndroidProfilerCaptureEditorProvider"
+                        allowedInUntrustedFiles="true" />
     <fileType name="AndroidProfilerCpuCapture" implementationClass="com.android.tools.idea.profilers.capture.CpuCaptureFileType"
               extensions="trace"/>
     <fileType name="AndroidProfilerMemoryAllocation" implementationClass="com.android.tools.idea.profilers.capture.MemoryAllocationFileType"
@@ -121,6 +109,8 @@
                     interface="com.android.tools.idea.profilers.ProfilerProgramRunnerToken"/>
     <extensionPoint qualifiedName="com.android.tools.idea.profilers.profilerR8MappingToken"
                     interface="com.android.tools.idea.profilers.ProfilerR8MappingToken"/>
+    <extensionPoint qualifiedName="com.android.tools.idea.profilers.profilerDependencyToken"
+                    interface="com.android.tools.idea.profilers.ProfilerDependencyToken"/>
   </extensionPoints>
   <projectListeners>
     <listener class="com.android.tools.idea.profilers.AndroidProfilerRunWindowRestorerExecutionListener" topic="com.intellij.execution.ExecutionListener" />

@@ -15,6 +15,8 @@
  */
 package com.android.tools.idea
 
+import com.android.tools.analytics.AnalyticsSettings
+import com.android.tools.analytics.AnalyticsSettingsData
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.util.BuildNumber
@@ -67,16 +69,22 @@ class AndroidStudioResourceUrlsTest {
   @Test
   @Suppress("OverrideOnly")
   fun updateMetadataUrl() {
-    val resourceUrls = ExternalProductResourceUrls.getInstance()
-    val updateMetadataUrl = resourceUrls.updateMetadataUrl.toString()
-    assertThat(updateMetadataUrl).startsWith("https://dl.google.com/android/studio/patches/updates.xml")
+    AnalyticsSettings.setInstanceForTest(AnalyticsSettingsData().apply { userId = "test-user-id" })
+    try {
+      val resourceUrls = ExternalProductResourceUrls.getInstance()
+      val updateMetadataUrl = resourceUrls.updateMetadataUrl.toString()
+      assertThat(updateMetadataUrl).startsWith("https://dl.google.com/android/studio/patches/updates.xml")
 
-    val params =
-      updateMetadataUrl.substringAfter('?').split("&").associate {
-        Pair(it.substringBefore('='), URLDecoder.decode(it.substringAfter('='), "UTF-8"))
-      }
-    assertThat(params.keys).containsAllOf("build", "uid", "os")
-    assertThat(params["build"]).isEqualTo(ApplicationInfo.getInstance().build.asString())
+      val params =
+        updateMetadataUrl.substringAfter('?').split("&").associate {
+          Pair(it.substringBefore('='), URLDecoder.decode(it.substringAfter('='), "UTF-8"))
+        }
+      assertThat(params.keys).containsAllOf("build", "uid", "os")
+      assertThat(params["uid"]).isEqualTo("test-user-id")
+      assertThat(params["build"]).isEqualTo(ApplicationInfo.getInstance().build.asString())
+    } finally {
+      AnalyticsSettings.setInstanceForTest(null)
+    }
   }
 
   // Tests for the patch url

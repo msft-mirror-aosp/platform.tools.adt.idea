@@ -480,6 +480,12 @@ abstract class DesignSurface<T : SceneManager>(
     scope.launch { _modelChanged.emit(models) }
   }
 
+  protected fun notifyModelRendered() {
+    for (listener in getSurfaceListeners()) {
+      listener.modelRendered(this)
+    }
+  }
+
   private fun notifySelectionChanged(newSelection: List<NlComponent>) {
     val listeners = getSurfaceListeners()
     for (listener in listeners) {

@@ -22,6 +22,7 @@ import com.android.tools.adtui.model.HNode
 import com.android.tools.adtui.model.Range
 import com.google.common.annotations.VisibleForTesting
 import com.intellij.ide.ui.UISettings
+import com.intellij.openapi.client.ClientSystemInfo
 import com.intellij.util.ui.ImageUtil
 import com.intellij.util.ui.UIUtil
 import java.awt.AlphaComposite
@@ -304,14 +305,28 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
     }
   }
 
-  private fun positionToRange(x: Double) = x / width * xRange.length + xRange.min
-
   fun setHTree(root: N?) {
     this.root = root
     rootChanged()
   }
 
   fun getNodeAt(point: Point): N? = (drawnNodes zip drawnRectangles).find { (_, rect) -> point in rect }?.first
+
+  /** Zooms horizontally around pixel [x] by [zoomFactor] (< 1 zooms in, > 1 zooms out), bounded by [globalXRange]. */
+  fun zoom(x: Double, zoomFactor: Double) {
+    if (!x.isFinite() || !zoomFactor.isFinite() || zoomFactor <= 0.0 || zoomFactor == 1.0 || width <= 0 || xRange.isTrivial) return
+    val currentLength = xRange.length
+    val minLength = min(currentLength, MIN_ZOOM_RANGE_LENGTH)
+    val newLength = (currentLength * zoomFactor).coerceIn(minLength, max(minLength, globalXRange.length))
+    if (!newLength.isFinite()) return
+    val anchor = (x / width).coerceIn(0.0, 1.0)
+    val maxMin = max(globalXRange.min, globalXRange.max - newLength)
+    val newMin = (xRange.min + (currentLength - newLength) * anchor).coerceIn(globalXRange.min, maxMin)
+    val newMax = min(globalXRange.max, newMin + newLength)
+    if (newMin.isFinite() && newMax.isFinite() && newMin < newMax) {
+      xRange.set(newMin, newMax)
+    }
+  }
 
   private fun initializeInputMap() {
     fun bindKey(key: Int, action: String) = inputMap.put(KeyStroke.getKeyStroke(key, 0), action)
@@ -410,14 +425,13 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
           if (isActionKeyDown(e)) {
             // The horizontal part of a trackpad swipe shouldn't zoom the chart.
             if (isHorizontal) return
-            val cursorRange = positionToRange(e.x.toDouble())
-            val leftDelta = (cursorRange - xRange.min) / ZOOM_FACTOR * e.wheelRotation
-            val rightDelta = (xRange.max - cursorRange) / ZOOM_FACTOR * e.wheelRotation
-            xRange.set(max(globalXRange.min, xRange.min - leftDelta), min(globalXRange.max, xRange.max + rightDelta))
+            // Clamp to Double.MIN_VALUE so zoom() clamps large negative rotations to MIN_ZOOM_RANGE_LENGTH rather than ignoring <= 0.
+            val zoomFactor = (1.0 + e.wheelRotation.toDouble() / ZOOM_FACTOR).coerceAtLeast(Double.MIN_VALUE)
+            zoom(e.x.toDouble(), zoomFactor)
           } else if (isHorizontal) {
-            shiftXRange(e.preciseWheelRotation * MOUSE_WHEEL_SCROLL_FACTOR)
+            shiftXRange(wheelScrollDeltaPx(e))
           } else {
-            val deltaY = e.preciseWheelRotation * MOUSE_WHEEL_SCROLL_FACTOR
+            val deltaY = wheelScrollDeltaPx(e)
             shiftYRange(if (orientation == Orientation.TOP_DOWN) deltaY else -deltaY)
           }
         }
@@ -461,7 +475,7 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
     internal var globalXRange = Range(-Double.MAX_VALUE, Double.MAX_VALUE)
     internal var rootVisible = true
     internal var nodeSelectionEnabled = false
-    internal var reducer: HTreeChartReducer<N> = DefaultHTreeChartReducer()
+    internal val reducer: HTreeChartReducer<N> = DefaultHTreeChartReducer()
     internal var customNodeHeightPx = 0
     internal var nodeXPaddingPx = PADDING
     internal var nodeYPaddingPx = PADDING
@@ -476,8 +490,6 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
      * @param globalXRange the bounding range of chart's visible area, if it's not set, it assumes that there is no bounding range of chart.
      */
     fun setGlobalXRange(globalXRange: Range) = this.also { this.globalXRange = globalXRange }
-
-    @VisibleForTesting fun setReducer(reducer: HTreeChartReducer<N>) = this.also { this.reducer = reducer }
 
     fun setCustomNodeHeightPx(customNodeHeightPx: Int) = this.also { this.customNodeHeightPx = customNodeHeightPx }
 
@@ -510,7 +522,20 @@ class HTreeChart<N : HNode<N>> private constructor(builder: Builder<N>) : Animat
     private const val INITIAL_Y_POSITION = 0
 
     @VisibleForTesting const val HEIGHT_PADDING = 15
+    @VisibleForTesting internal const val MIN_ZOOM_RANGE_LENGTH = 1.0
     private const val MOUSE_WHEEL_SCROLL_FACTOR = 8
+    private const val NON_MAC_WHEEL_SCROLL_FACTOR = 10
+
+    @VisibleForTesting
+    internal fun wheelScrollDeltaPx(e: MouseWheelEvent, isMac: Boolean = ClientSystemInfo.isMac()): Double {
+      return if (isMac) {
+        e.preciseWheelRotation * MOUSE_WHEEL_SCROLL_FACTOR
+      } else {
+        // On non-macOS platforms, multiply by scrollAmount (typically 3 for discrete wheels) matching JBScrollBar.
+        val scrollAmount = if (e.scrollType == MouseWheelEvent.WHEEL_UNIT_SCROLL) max(1, e.scrollAmount) else 1
+        e.preciseWheelRotation * scrollAmount * NON_MAC_WHEEL_SCROLL_FACTOR
+      }
+    }
     // private operator fun Rectangle2D.contains(p: Point) = p.getX() in minX..maxX && p.getY() in
     // minY .. maxY
   }

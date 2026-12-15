@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -43,6 +46,7 @@ import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedU
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_CAPTURING_DUMP
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_FORCE_DUMP
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_RETAINED_OBJECT
+import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_TOOLTIP_FORCE_DUMP_ANALYZING
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_TOOLTIP_FORCE_DUMP_EXECUTING
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_TOOLTIP_FORCE_DUMP_STOPPING
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_TOOLTIP_FORCE_DUMP_STOPPING_NO_DUMP
@@ -50,6 +54,7 @@ import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedU
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_TOOLTIP_FORCE_DUMP_WAITING
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings.LEAKCANARY_WAITING_HEAP_DUMP
 import com.android.tools.profilers.taskbased.task.interim.RecordingScreenModel
+import com.google.common.annotations.VisibleForTesting
 import icons.StudioIconsCompose
 import org.jetbrains.jewel.ui.component.DefaultButton
 import org.jetbrains.jewel.ui.component.HorizontalProgressBar
@@ -74,7 +79,15 @@ fun LeakCanaryActionBar(leakCanaryModel: LeakCanaryModel) {
   val retainedObjectThreshold by leakCanaryModel.retainedObjectThreshold.collectAsState()
   val isStopping by leakCanaryModel.isStopping.collectAsState()
   val isForceDumpExecuting by leakCanaryModel.isForceDumpExecuting.collectAsState()
-  val isForceDumpEnabled = objectRetainedCount > 0 && objectRetainedCount < retainedObjectThreshold && !isStopping && !isForceDumpExecuting
+  val analysisProgress by leakCanaryModel.analysisProgress.collectAsState()
+  // With perfa events in ON_DEVICE mode, LeakCanary can start a heap dump by itself. Don't allow a new heap dump while it analyzes one.
+  val isOnDeviceAnalysisRunning = leakCanaryModel.usesOnDeviceEvents && analysisProgress in 1..99
+  val isForceDumpEnabled =
+    objectRetainedCount > 0 &&
+      objectRetainedCount < retainedObjectThreshold &&
+      !isStopping &&
+      !isForceDumpExecuting &&
+      !isOnDeviceAnalysisRunning
 
   val forceDumpTooltipText =
     when {
@@ -82,6 +95,7 @@ fun LeakCanaryActionBar(leakCanaryModel: LeakCanaryModel) {
       isStopping -> LEAKCANARY_TOOLTIP_FORCE_DUMP_STOPPING_NO_DUMP
       objectRetainedCount >= retainedObjectThreshold -> LEAKCANARY_TOOLTIP_FORCE_DUMP_THRESHOLD_REACHED
       isForceDumpExecuting -> LEAKCANARY_TOOLTIP_FORCE_DUMP_EXECUTING
+      isOnDeviceAnalysisRunning -> LEAKCANARY_TOOLTIP_FORCE_DUMP_ANALYZING
       objectRetainedCount == 0 -> LEAKCANARY_TOOLTIP_FORCE_DUMP_WAITING
       else -> null
     }
@@ -154,12 +168,7 @@ fun HeapDumpAndAnalysisStatus(leakCanaryModel: LeakCanaryModel) {
 
   if (analysisProgress > 0 || objectRetainedCount >= requiredRetainedObjectCount) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(
-        LEAKCANARY_ANALYSIS,
-        modifier = Modifier.weight(1f, fill = false),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
+      StatusText(AnnotatedString(LEAKCANARY_ANALYSIS), modifier = Modifier.weight(1f, fill = false))
       HorizontalProgressBar(
         analysisProgress / 100f,
         modifier = Modifier.width(140.dp).height(4.dp).padding(horizontal = 10.dp).testTag("AnalysisProgressBar"),
@@ -167,7 +176,7 @@ fun HeapDumpAndAnalysisStatus(leakCanaryModel: LeakCanaryModel) {
     }
   } else if (isStopping && objectRetainedCount > 0) {
     // Show intermediate status while capturing the heap dump before analysis starts.
-    Text(LEAKCANARY_CAPTURING_DUMP, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    StatusText(AnnotatedString(LEAKCANARY_CAPTURING_DUMP))
   } else {
     val text =
       AnnotatedString.Builder()
@@ -178,8 +187,30 @@ fun HeapDumpAndAnalysisStatus(leakCanaryModel: LeakCanaryModel) {
           append(" $LEAKCANARY_WAITING_HEAP_DUMP $requiredRetainedObjectCount ${objectRetainedText(requiredRetainedObjectCount)}")
         }
         .toAnnotatedString()
-    Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    StatusText(text)
   }
 }
+
+/**
+ * One line of status text. When the panel is too narrow, the text is cut off with "...", and hovering it shows the full text in a tooltip.
+ * The tooltip is off when the whole text fits.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun StatusText(text: AnnotatedString, modifier: Modifier = Modifier) {
+  var isCutOff by remember { mutableStateOf(false) }
+  Tooltip(tooltip = { Text(text) }, modifier = modifier, enabled = isCutOff) {
+    Text(
+      text,
+      modifier = Modifier.testTag(LEAKCANARY_STATUS_TAG),
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      onTextLayout = { isCutOff = it.hasVisualOverflow },
+    )
+  }
+}
+
+/** Test tag of the status text. */
+@VisibleForTesting internal const val LEAKCANARY_STATUS_TAG = "LeakCanaryStatus"
 
 private fun objectRetainedText(objectRetainedCount: Int) = "$LEAKCANARY_RETAINED_OBJECT${if(objectRetainedCount == 1)"" else "s"}."

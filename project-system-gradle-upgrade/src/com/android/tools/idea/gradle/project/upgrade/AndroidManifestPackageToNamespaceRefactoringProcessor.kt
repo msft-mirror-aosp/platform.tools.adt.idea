@@ -25,6 +25,7 @@ import com.android.tools.idea.projectsystem.gradle.isMainModule
 import com.android.tools.idea.util.toVirtualFile
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind.ANDROID_MANIFEST_PACKAGE
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiElement
@@ -38,8 +39,7 @@ import com.intellij.usages.impl.rules.UsageType
 import java.io.File
 
 class AndroidManifestPackageToNamespaceRefactoringProcessor : AgpUpgradeComponentRefactoringProcessor {
-  private var blockedReasons: List<BlockReason>? = null
-  private var cachingLock = Any()
+  @Volatile private var blockedReasons: List<BlockReason>? = null
 
   constructor(project: Project, current: AgpVersion, new: AgpVersion) : super(project, current, new)
 
@@ -90,12 +90,7 @@ class AndroidManifestPackageToNamespaceRefactoringProcessor : AgpUpgradeComponen
     )
 
   override fun blockProcessorReasons(): List<BlockReason> {
-    synchronized(cachingLock) {
-      if (blockedReasons == null) {
-        blockedReasons = getBlockedReasons()
-      }
-      return blockedReasons!!
-    }
+    return blockedReasons ?: runReadAction { getBlockedReasons() }.also { blockedReasons = it }
   }
 
   private fun getBlockedReasons(): List<BlockReason> {
@@ -182,12 +177,8 @@ class AndroidManifestPackageToNamespaceRefactoringProcessor : AgpUpgradeComponen
   }
 
   override fun initializeComponentExtraCaches() {
-    synchronized(cachingLock) {
-      if (blockedReasons == null) {
-        blockedReasons = getBlockedReasons()
-      }
-    }
     super.initializeComponentExtraCaches()
+    blockedReasons = getBlockedReasons()
   }
 
   companion object {

@@ -23,12 +23,12 @@ import com.android.tools.profilers.cpu.ThreadState
 import com.android.tools.profilers.cpu.systemtrace.AndroidFrameTimelineEvent
 import com.android.tools.profilers.cpu.systemtrace.CounterModel
 import com.android.tools.profilers.cpu.systemtrace.CpuCoreModel
+import com.android.tools.profilers.cpu.systemtrace.JankType
+import com.android.tools.profilers.cpu.systemtrace.PresentType
 import com.android.tools.profilers.cpu.systemtrace.SchedulingEventModel
 import com.android.tools.profilers.cpu.systemtrace.TraceEventModel
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
-import perfetto.protos.FrameTimelineEventOuterClass.FrameTimelineEvent.JankType
-import perfetto.protos.FrameTimelineEventOuterClass.FrameTimelineEvent.PresentType
 
 class TraceProcessorModelTest {
 
@@ -510,6 +510,46 @@ class TraceProcessorModelTest {
         ),
       )
       .inOrder()
+  }
+
+  @Test
+  fun addAndroidFrameTimelineEventsPrefersAppJankType() {
+    val jankTypes =
+      listOf(
+        "None",
+        "Unspecified",
+        "SurfaceFlinger Stuffing",
+        "Display not ON, PowerModeChange in progress",
+        "App Resynced Jitter, Buffer Stuffing",
+        "SurfaceFlinger CPU Deadline Missed, App Deadline Missed, Unknown Jank",
+        "Some Future Jank",
+      )
+    val frameTimelineResult = TraceProcessor.AndroidFrameTimelineResult.newBuilder()
+    jankTypes.forEachIndexed { i, jankType ->
+      frameTimelineResult
+        .addExpectedSlice(
+          TraceProcessor.AndroidFrameTimelineResult.ExpectedSlice.newBuilder()
+            .setSurfaceFrameToken(i.toLong())
+            .setTimestampNanoseconds(i * 1000L)
+        )
+        .addActualSlice(
+          TraceProcessor.AndroidFrameTimelineResult.ActualSlice.newBuilder().setSurfaceFrameToken(i.toLong()).setJankType(jankType)
+        )
+    }
+    val model = TraceProcessorModel.Builder().apply { addAndroidFrameTimelineEvents(frameTimelineResult.build()) }.build()
+    val events = model.getAndroidFrameTimelineEvents()
+    assertThat(events.map { it.appJankType })
+      .containsExactly(
+        JankType.JANK_NONE,
+        JankType.JANK_UNSPECIFIED,
+        JankType.JANK_SF_STUFFING,
+        JankType.JANK_DISPLAY_NOT_ON,
+        JankType.JANK_APP_RESYNCED_JITTER,
+        JankType.JANK_APP_DEADLINE_MISSED,
+        JankType.JANK_UNSPECIFIED,
+      )
+      .inOrder()
+    assertThat(events.map { it.isJank }).containsExactly(false, true, true, false, true, true, true).inOrder()
   }
 
   @Test

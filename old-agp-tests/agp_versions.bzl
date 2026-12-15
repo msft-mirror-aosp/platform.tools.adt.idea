@@ -1,5 +1,30 @@
-"""Definitions of dependencies required for old agp tests of different versions and helper macro to set them up."""
+"""Definitions of dependencies required for old agp tests of different versions and helper macro to set them up.
 
+Checklist for adding a new AGP version (X.Y.0) to OldAgpTests:
+  1. tools/base/bazel/maven/data.bzl + maven_fetch.sh: add
+     com.android.built-in-kotlin:com.android.built-in-kotlin.gradle.plugin:pom:X.Y.0
+     (and androidx.databinding artifacts if needed) and run maven_fetch.sh to
+     populate prebuilts/tools and regenerate tools/base/bazel/maven/BUILD.maven.
+  2. tools/base/build-system/previous-versions/BUILD.bazel: ensure :X.Y.0 includes
+     built-in-kotlin and the Kotlin version required by AGP X.Y.0. If a new Gradle
+     version is needed, also add its prebuilt and gradle-distrib-<version> target
+     under tools/base/build-system.
+  3. AgpIntegrationTests.kt: add AGP_X_Y to AgpVersionSoftwareEnvironmentDescriptor
+     (with matching agpVersion, gradleVersion, kotlinVersion, jdkVersion, compileSdk)
+     and add its branch to AgpVersionSoftwareEnvironmentDescriptor.agpSuffix().
+  4. old-agp-tests/agp_versions.bzl: add AGP_X_Y, AGP_MAVEN_REPOS, AGP_DATA,
+     GRADLE_* and GRADLE_DISTRIBUTIONS entries.
+  5. old-agp-tests/BUILD: load the new constants, add the entry to tests_list,
+     and add any kotlin-{stdlib,reflect} version embedded by the new Gradle
+     distribution to test_deps if needed (e.g., for testKotlinGradleDsl).
+  6. SyncedProjectOldAgpTest.kt + OldAgpTests.java: add SyncProject_AGP_X_Y_Test
+     and exclude it in OldAgpTests @ExcludeClasses.
+  7. Regenerate live ideModels snapshots by running the new Bazel target with
+     -DUPDATE_TEST_SNAPSHOTS, delete any orphan snapshots for AGP_CURRENT-only
+     fixtures, and verify the full target passes without -DUPDATE_TEST_SNAPSHOTS.
+"""
+
+load("@rules_java//java:defs.bzl", "java_test")
 load("//tools/adt/idea/adt-testutils:old-agp-test.bzl", "generate_old_agp_tests_from_list")
 
 COMMON_DATA = [
@@ -247,6 +272,21 @@ def _local_old_agp_test_update_kwargs(
     return kwargs
 
 def local_generate_old_agp_tests_from_list(name, tests_list):
+    tests_defined_versions = [
+        test_kwargs["agp_version"] + "@" + test_kwargs["gradle_version"]
+        for test_kwargs in tests_list
+    ]
+    java_test(
+        name = "%s_check-agp-descriptors" % name,
+        runtime_deps = [
+            ":intellij.android.old-agp-tests_testlib",
+        ],
+        jvm_flags = [
+            "-Dagp.gradle.version.pair.targets=%s" % ":".join(tests_defined_versions),
+        ],
+        test_class = "com.android.tools.idea.OldAgpVersionsConsistencyTest",
+    )
+
     generate_old_agp_tests_from_list(
         name = name,
         iml_module = ":intellij.android.old-agp-tests",

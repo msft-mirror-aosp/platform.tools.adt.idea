@@ -991,38 +991,45 @@ public class IdeSdks {
   }
 
   /**
-   * Recreates a project JDK from the ProjectJDKTable and updates it in the ProjectJDKTable if there are differences. Must be run on a
-   * write action.
+   * Recreates a project JDK from the ProjectJDKTable and updates it in the ProjectJDKTable if there are differences.
    * If {@param jdkPath} is not valid, then the JDK is removed from the table.
    * If {@param jdkName} is valid and is not found in the ProjectJDKTable then it is created and added to it.
+   * The JDK roots are scanned outside of a write action and only the table update runs inside one, so this must not be called from a
+   * background thread holding a read lock.
    */
   public void recreateOrAddJdkInTable(@NotNull String jdkPath, @NotNull String jdkName) {
-    // Look if the JDK is in the table
-    ProjectJdkTable jdkTable = ProjectJdkTable.getInstance();
-    Sdk jdkInTable = jdkTable.findJdk(jdkName);
-
-    // Try to recreate it
+    // Try to recreate it outside of the write action as it scans JDK roots on disk.
     Sdk updatedJdk = recreateJdk(jdkPath, jdkName);
-    if (updatedJdk == null) {
-      // Could not recreate it, remove from table
-      if (jdkInTable != null) {
-        jdkTable.removeJdk(jdkInTable);
-      }
-      return;
-    }
+    boolean addedToTable = false;
+    try {
+      addedToTable = Boolean.TRUE.equals(WriteAction.computeAndWait(() -> {
+        ProjectJdkTable jdkTable = ProjectJdkTable.getInstance();
+        Sdk jdkInTable = jdkTable.findJdk(jdkName);
+        if (updatedJdk == null) {
+          // Could not recreate it, remove from table
+          if (jdkInTable != null) {
+            jdkTable.removeJdk(jdkInTable);
+          }
+          return false;
+        }
 
-    if (jdkInTable != null) {
-      // Try to update only if there are differences
-      boolean shouldUpdate = !SdkExtensions.isEqualTo(jdkInTable, updatedJdk);
-      if (shouldUpdate) {
-        ProjectJdkTable.getInstance().updateJdk(jdkInTable, updatedJdk);
-      }
-      if (updatedJdk instanceof Disposable disposableJdk) {
+        if (jdkInTable != null) {
+          // Try to update only if there are differences
+          boolean shouldUpdate = !SdkExtensions.isEqualTo(jdkInTable, updatedJdk);
+          if (shouldUpdate) {
+            jdkTable.updateJdk(jdkInTable, updatedJdk);
+          }
+          return false;
+        } else {
+          // Could not find JDK in JDK table, add as new entry
+          jdkTable.addJdk(updatedJdk);
+          return true;
+        }
+      }));
+    } finally {
+      if (!addedToTable && updatedJdk instanceof Disposable disposableJdk) {
         Disposer.dispose(disposableJdk);
       }
-    } else {
-      // Could not find JDK in JDK table, add as new entry
-      jdkTable.addJdk(updatedJdk);
     }
   }
 

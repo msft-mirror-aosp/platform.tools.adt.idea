@@ -16,17 +16,24 @@
 package com.android.tools.idea.findings.model
 
 import com.google.common.truth.Truth.assertThat
-import com.google.play.androidpublisher.v3.DrmAppCompatFindingData
-import com.google.play.androidpublisher.v3.EdgeToEdgeCompatFindingData
-import com.google.play.androidpublisher.v3.Finding as ProtoFinding
-import com.google.play.androidpublisher.v3.FindingData as ProtoFindingData
-import com.google.play.androidpublisher.v3.LabCrashNoTelemetryFindingData
-import com.google.play.androidpublisher.v3.LabCrashSixteenKbFindingData
-import com.google.play.androidpublisher.v3.LargeScreensCrashFindingData
-import com.google.play.androidpublisher.v3.LargeScreensLayoutFindingData
-import com.google.play.androidpublisher.v3.VitalsAnomalyFindingData
-import com.google.play.androidpublisher.v3.VitalsBadBehaviorFindingData
-import com.google.play.androidpublisher.v3.VitalsDeviceBadBehaviorFindingData
+import com.google.common.truth.Truth.assertWithMessage
+import com.google.play.developer.findings.v2main.AppOptimizationBadBehaviorFindingData
+import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData
+import com.google.play.developer.findings.v2main.DrmAppCompatFindingData
+import com.google.play.developer.findings.v2main.EdgeToEdgeCompatFindingData
+import com.google.play.developer.findings.v2main.Finding as ProtoFinding
+import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
+import com.google.play.developer.findings.v2main.LabCrashNoTelemetryFindingData
+import com.google.play.developer.findings.v2main.LabCrashSixteenKbFindingData
+import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData
+import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.StateLossType
+import com.google.play.developer.findings.v2main.LargeScreensLayoutFindingData
+import com.google.play.developer.findings.v2main.LargeScreensLayoutFindingData.LayoutIssueType
+import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
+import com.google.play.developer.findings.v2main.VitalsBadBehaviorFindingData
+import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
+import com.google.protobuf.Timestamp
+import com.google.type.Date
 import org.junit.Test
 
 class FindingMapperTest {
@@ -59,6 +66,19 @@ class FindingMapperTest {
       .isEqualTo(
         "Version 1.0.0 of the com.bad.sdk app protection service has compatibility issues that are known to cause your app to crash or become non-responsive (ANR). Protect your app with version 1.1.0 or later, or get in touch with your app protection service provider, Bad SDK Provider."
       )
+
+    val minimalDrmData =
+      ProtoFindingData.newBuilder()
+        .setDrmAppCompat(
+          DrmAppCompatFindingData.newBuilder().setDrmPackageName("com.bad.sdk").setDrmDisplayName("Bad SDK Provider").setDrmVersion("1.0.0")
+        )
+        .build()
+    assertThat(getFindingDescription(ProtoFinding.Type.DRM_APP_COMPAT, minimalDrmData))
+      .isEqualTo(
+        "Version 1.0.0 of the com.bad.sdk app protection service has compatibility issues that are known to cause your app to crash or become non-responsive (ANR). Get in touch with your app protection service provider, Bad SDK Provider, to resolve this issue."
+      )
+    assertThat(getFindingDescription(ProtoFinding.Type.DRM_APP_COMPAT))
+      .isEqualTo("Your app uses a version of an app protection service with known compatibility issues that may cause crashes or ANRs.")
   }
 
   @Test
@@ -102,27 +122,113 @@ class FindingMapperTest {
         description = getFindingDescription(ProtoFinding.Type.VITALS_BAD_BEHAVIOR, vitalsBadBehaviorData) ?: "",
       )
     assertThat(vitalsFinding.category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
-    assertThat(vitalsFinding.displayName).isEqualTo("Vitals bad behavior threshold exceeded: User-perceived crash rate")
+    assertThat(vitalsFinding.displayName).isEqualTo("User-perceived crash rate exceeds threshold")
     assertThat(vitalsFinding.description)
       .isEqualTo(
-        "The metric User-perceived crash rate exceeded the bad behavior threshold of 1.09% (actual: 2.50%). This negatively impacts discovery and user ratings on Google Play."
+        "Your app's user-perceived crash rate exceeded the bad behavior threshold of 1.09% (actual: 2.50%). This negatively impacts discovery and user ratings on Google Play."
+      )
+    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_BAD_BEHAVIOR)).isEqualTo("Vitals metric exceeds threshold")
+
+    val badBehaviorWithoutValue =
+      ProtoFindingData.newBuilder()
+        .setVitalsBadBehavior(VitalsBadBehaviorFindingData.newBuilder().setMetric("userPerceivedAnrRate").setThreshold(0.0047))
+        .build()
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_BAD_BEHAVIOR, badBehaviorWithoutValue))
+      .isEqualTo(
+        "Your app's user-perceived ANR rate exceeded the bad behavior threshold of 0.47%. This negatively impacts discovery and user ratings on Google Play."
+      )
+
+    val badBehaviorBlankMetric =
+      ProtoFindingData.newBuilder().setVitalsBadBehavior(VitalsBadBehaviorFindingData.newBuilder().setThreshold(0.0109)).build()
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_BAD_BEHAVIOR, badBehaviorBlankMetric))
+      .isEqualTo(
+        "Your app's vitals exceeded the bad behavior threshold of 1.09%. This negatively impacts discovery and user ratings on Google Play."
       )
 
     val vitalsAnomalyData =
       ProtoFindingData.newBuilder()
-        .setVitalsAnomaly(VitalsAnomalyFindingData.newBuilder().setMetric("userPerceivedAnrRate").setMetricValue(0.042))
+        .setVitalsAnomaly(
+          VitalsAnomalyFindingData.newBuilder()
+            .setMetric("userPerceivedAnrRate")
+            .setMetricValue(0.042)
+            .setDailyDate(Date.newBuilder().setYear(2026).setMonth(11).setDay(30))
+        )
         .build()
-    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY, vitalsAnomalyData))
-      .isEqualTo("Vitals anomaly detected: User-perceived ANR rate")
+    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY, vitalsAnomalyData)).isEqualTo("Spike in user-perceived ANR rate")
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY, vitalsAnomalyData))
+      .isEqualTo(
+        "An anomalous spike in user-perceived ANR rate (4.20%) was detected on Nov 30, 2026. Investigate recent releases or configuration changes affecting user experience."
+      )
+
+    val hourlyAnomalyData =
+      ProtoFindingData.newBuilder()
+        .setVitalsAnomaly(
+          VitalsAnomalyFindingData.newBuilder()
+            .setMetric("userPerceivedCrashRate")
+            .setHourlyTime(Timestamp.newBuilder().setSeconds(1700000000L))
+        )
+        .build()
+    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY, hourlyAnomalyData)).isEqualTo("Spike in user-perceived crash rate")
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY, hourlyAnomalyData))
+      .isEqualTo(
+        "An anomalous spike in user-perceived crash rate was detected on Nov 14, 2023 at 22:13 UTC. Investigate recent releases or configuration changes affecting user experience."
+      )
+
+    val invalidTimeAnomalyData =
+      ProtoFindingData.newBuilder()
+        .setVitalsAnomaly(VitalsAnomalyFindingData.newBuilder().setMetric("LMKRate").setDailyDate(Date.getDefaultInstance()))
+        .build()
+    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY, invalidTimeAnomalyData)).isEqualTo("Spike in LMKRate")
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY, invalidTimeAnomalyData))
+      .isEqualTo(
+        "An anomalous spike in LMKRate was detected. Investigate recent releases or configuration changes affecting user experience."
+      )
+
+    val outOfRangeHourlyAnomaly =
+      ProtoFindingData.newBuilder()
+        .setVitalsAnomaly(VitalsAnomalyFindingData.newBuilder().setHourlyTime(Timestamp.newBuilder().setSeconds(Long.MAX_VALUE)))
+        .build()
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY, outOfRangeHourlyAnomaly))
+      .isEqualTo("An anomalous vitals spike was detected. Investigate recent releases or configuration changes affecting user experience.")
+    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY)).isEqualTo("Unexpected vitals spike")
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY))
+      .isEqualTo("An anomalous vitals spike was detected. Investigate recent releases or configuration changes affecting user experience.")
 
     val vitalsDeviceData =
       ProtoFindingData.newBuilder()
         .setVitalsDeviceBadBehavior(
-          VitalsDeviceBadBehaviorFindingData.newBuilder().setMetric("otherVitalsMetric").setThreshold(0.08).setAffectedDeviceModelCount(3)
+          VitalsDeviceBadBehaviorFindingData.newBuilder()
+            .setMetric("otherVitalsMetric")
+            .setThreshold(0.08)
+            .setAffectedDeviceModelCount(3)
+            .setAffectedInstallsRatio(0.05)
         )
         .build()
     assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR, vitalsDeviceData))
-      .isEqualTo("Per-device vitals bad behavior: otherVitalsMetric")
+      .isEqualTo("OtherVitalsMetric exceeds threshold on some devices")
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR, vitalsDeviceData))
+      .isEqualTo(
+        "3 device models exceed the bad behavior threshold of 8.00% for otherVitalsMetric, affecting 5.00% of installs. Consider testing on affected device configurations."
+      )
+
+    val singleDeviceEmergingData =
+      ProtoFindingData.newBuilder()
+        .setVitalsDeviceBadBehavior(
+          VitalsDeviceBadBehaviorFindingData.newBuilder()
+            .setMetric("userPerceivedCrashRate")
+            .setThreshold(0.08)
+            .setAffectedDeviceModelCount(1)
+            .setBadBehaviorType(VitalsDeviceBadBehaviorFindingData.Type.EMERGING_BAD_BEHAVIOR)
+        )
+        .build()
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR, singleDeviceEmergingData))
+      .isEqualTo(
+        "1 device model exceeds the emerging bad behavior threshold of 8.00% for user-perceived crash rate. Consider testing on affected device configurations."
+      )
+    assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR))
+      .isEqualTo("Vitals metric exceeds threshold on some devices")
+    assertThat(getFindingDescription(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR))
+      .isEqualTo("App vitals exceed the bad behavior threshold on specific device models.")
 
     val sdkAnnotationFinding =
       AppFinding(
@@ -141,67 +247,183 @@ class FindingMapperTest {
   }
 
   @Test
-  fun testLargeScreensDisplayNameAndDescription() {
-    val layoutData =
+  fun testAppOptimizationDisplayNameAndDescription() {
+    assertThat(ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED.toFindingCategory()).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
+    assertThat(getFindingDisplayName(ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED)).isEqualTo("App optimization not enabled")
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED)).contains("Enabling an optimization tool, such as R8")
+
+    val weakData =
       ProtoFindingData.newBuilder()
-        .setLargeScreensLayout(
-          LargeScreensLayoutFindingData.newBuilder()
-            .setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN)
+        .setAppOptimizationWeak(
+          AppOptimizationWeakFindingData.newBuilder()
+            .setCompatibilityMode(true)
+            .setOptimizationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setLowScorePercent(40))
+            .setObfuscationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setNotEnabled(true))
+            .setShrinkingIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setNotEnabled(true))
+            .setResourceShrinkingIssue(
+              AppOptimizationWeakFindingData.ResourceShrinkingIssue.newBuilder().setOptimizedShrinkingNotEnabled(true)
+            )
+            .setAgpUpgradeRecommended(true)
         )
         .build()
-    val layoutFinding =
-      AppFinding(
-        name = "applications/com.example.app/findings/6",
-        category = ProtoFinding.Type.LARGE_SCREENS_LAYOUT.toFindingCategory(),
-        severity = FindingSeverity.WARNING,
-        displayName = getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, layoutData),
-        description = getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, layoutData) ?: "",
-      )
-    assertThat(layoutFinding.category).isEqualTo(FindingCategory.USER_EXPERIENCE)
-    assertThat(layoutFinding.displayName).isEqualTo("App does not use entire screen")
-    assertThat(layoutFinding.description)
+    assertThat(ProtoFinding.Type.APP_OPTIMIZATION_WEAK.toFindingCategory()).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
+    assertThat(getFindingDisplayName(ProtoFinding.Type.APP_OPTIMIZATION_WEAK, weakData)).isEqualTo("Weak app optimization")
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_WEAK, weakData))
       .isEqualTo(
-        "App does not use entire screen (letterboxed / pillarboxed). Optimize your layouts for tablets, foldables, and desktop devices."
+        "Your app's optimization configuration could be improved: R8 is running in compatibility mode; " +
+          "code optimization score is low (40%); code obfuscation is not enabled; code shrinking is not enabled; " +
+          "optimized resource shrinking is not enabled; Android Gradle plugin upgrade is recommended."
       )
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_WEAK))
+      .isEqualTo("Your app's optimization configuration (such as R8) could be causing higher memory usage and lower performance.")
 
-    val cutOffData =
+    val singleBadBehaviorData =
       ProtoFindingData.newBuilder()
-        .setLargeScreensLayout(
-          LargeScreensLayoutFindingData.newBuilder()
-            .setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.CONTENT_CUT_OFF_ON_SCREEN)
-        )
+        .setAppOptimizationBadBehavior(AppOptimizationBadBehaviorFindingData.newBuilder().setObfuscationScorePercent(0))
         .build()
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, cutOffData)).isEqualTo("Content cut off on screen")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, cutOffData))
-      .isEqualTo("Content cut off on screen. Optimize your layouts for tablets, foldables, and desktop devices.")
-
-    val overlappingData =
-      ProtoFindingData.newBuilder()
-        .setLargeScreensLayout(
-          LargeScreensLayoutFindingData.newBuilder().setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.OVERLAPPING)
-        )
-        .build()
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, overlappingData)).isEqualTo("Overlapping UI elements")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, overlappingData))
-      .isEqualTo("Overlapping UI elements detected. Optimize your layouts for tablets, foldables, and desktop devices.")
-
-    val excessiveWhiteSpaceData =
-      ProtoFindingData.newBuilder()
-        .setLargeScreensLayout(
-          LargeScreensLayoutFindingData.newBuilder().setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.EXCESSIVE_WHITE_SPACE)
-        )
-        .build()
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, excessiveWhiteSpaceData))
-      .isEqualTo("Large screens layout issue: EXCESSIVE_WHITE_SPACE")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_LAYOUT, excessiveWhiteSpaceData))
+    assertThat(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR.toFindingCategory()).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
+    assertThat(getFindingDisplayName(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR, singleBadBehaviorData))
+      .isEqualTo("DEX code optimization below threshold")
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR, singleBadBehaviorData))
       .isEqualTo(
-        "UI layout issue detected on large screens: EXCESSIVE_WHITE_SPACE. Optimize your layouts for tablets, foldables, and desktop devices."
+        "Your app's code obfuscation score (0%) is below the 25% bad behavior threshold. " +
+          "Scores under 25% may impact visibility and publishing capabilities on Google Play."
       )
 
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_LAYOUT)).isEqualTo("Large screens layout issue")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_LAYOUT))
+    val twoBadBehaviorData =
+      ProtoFindingData.newBuilder()
+        .setAppOptimizationBadBehavior(
+          AppOptimizationBadBehaviorFindingData.newBuilder().setOptimizationScorePercent(12).setObfuscationScorePercent(15)
+        )
+        .build()
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR, twoBadBehaviorData))
+      .isEqualTo(
+        "Your app's code optimization (12%) and code obfuscation (15%) scores are below the 25% bad behavior threshold. " +
+          "Scores under 25% may impact visibility and publishing capabilities on Google Play."
+      )
+
+    val threeBadBehaviorData =
+      ProtoFindingData.newBuilder()
+        .setAppOptimizationBadBehavior(
+          AppOptimizationBadBehaviorFindingData.newBuilder()
+            .setOptimizationScorePercent(12)
+            .setObfuscationScorePercent(15)
+            .setShrinkingScorePercent(20)
+        )
+        .build()
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR, threeBadBehaviorData))
+      .isEqualTo(
+        "Your app's code optimization (12%), code obfuscation (15%), and code shrinking (20%) scores are below the 25% bad behavior threshold. " +
+          "Scores under 25% may impact visibility and publishing capabilities on Google Play."
+      )
+    assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR))
+      .isEqualTo(
+        "Your app's code optimization, obfuscation, or shrinking score is below the 25% bad behavior threshold. " +
+          "Scores under 25% may impact visibility and publishing capabilities on Google Play."
+      )
+  }
+
+  @Test
+  fun testLargeScreensLayoutDisplayNameAndDescription() {
+    val type = ProtoFinding.Type.LARGE_SCREENS_LAYOUT
+    // The title and the first sentence of the description of each layout issue type.
+    val wordings =
+      mapOf(
+        LayoutIssueType.EXCESSIVE_WHITE_SPACE to ("Excessive empty or unused space" to "Layout contains excessive empty or unused space."),
+        LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN to
+          ("App does not use the entire screen" to "App content does not fill the available screen area."),
+        LayoutIssueType.OVERLAPPING to ("UI components overlap each other" to "UI elements or text overlap with each other."),
+        LayoutIssueType.IMAGES_OR_TEXT_ARE_TOO_LARGE_OR_BLOWN_UP to
+          ("Images or text scaled disproportionately large" to "Images or text appear disproportionately large or scaled up."),
+        LayoutIssueType.PIXELS_LOOK_BLURRED_OR_STRETCHED to
+          ("Low-resolution or blurry visual assets" to "Images or visual assets appear blurry or low-resolution."),
+        LayoutIssueType.CONTENT_CUT_OFF_ON_SCREEN to
+          ("Content is cut off on screen" to "Text or UI elements are cut off or clipped at screen edges."),
+        LayoutIssueType.BUTTONS_OR_CONTROLS_PLACEMENTS_ARE_NOT_UNIFORM to
+          ("Misaligned buttons or interactive controls" to "Buttons or interactive controls are inconsistently aligned."),
+        LayoutIssueType.IMAGES_OR_TEXT_ARE_STRETCHED to
+          ("Stretched images or distorted aspect ratios" to "Images or text appear stretched with distorted aspect ratios."),
+        LayoutIssueType.SUBNAVS_LOOK_CRUNCHED_OR_SQUISHED to
+          ("Cramped navigation bars or sub-menus" to "Navigation bars or sub-menus appear cramped or compressed."),
+        LayoutIssueType.BUTTONS_OR_CONTROLS_ARE_TOO_BIG to
+          ("Oversized buttons or interactive controls" to "Buttons or controls are oversized for large screen layouts."),
+        LayoutIssueType.EDGE_TO_EDGE to
+          ("Content or controls overlap system bars or display cutouts" to
+            "Content or controls overlap system bars, display cutouts, or navigation bars."),
+        LayoutIssueType.LAYOUT_ISSUE_TYPE_UNSPECIFIED to
+          ("Large screens layout issue" to "Layout issues detected on large screen devices."),
+      )
+    assertThat(wordings.keys).containsExactlyElementsIn(LayoutIssueType.values().toList() - LayoutIssueType.UNRECOGNIZED)
+
+    for ((issueType, wording) in wordings) {
+      val (title, summary) = wording
+      val data =
+        ProtoFindingData.newBuilder()
+          .setLargeScreensLayout(LargeScreensLayoutFindingData.newBuilder().setLayoutIssueType(issueType))
+          .build()
+      assertWithMessage(issueType.name).that(getFindingDisplayName(type, data)).isEqualTo(title)
+      assertWithMessage(issueType.name)
+        .that(getFindingDescription(type, data))
+        .isEqualTo("$summary Optimize your layouts for tablets, foldables, and desktop devices.")
+    }
+
+    // A finding without data is worded like one whose issue type is not specified.
+    assertThat(getFindingDisplayName(type)).isEqualTo("Large screens layout issue")
+    assertThat(getFindingDescription(type))
       .isEqualTo("Layout issues detected on large screen devices. Optimize your layouts for tablets, foldables, and desktop devices.")
+    assertThat(type.toFindingCategory()).isEqualTo(FindingCategory.USER_EXPERIENCE)
+  }
 
+  @Test
+  fun testLargeScreensContinuityDisplayNameAndDescription() {
+    val type = ProtoFinding.Type.LARGE_SCREENS_CONTINUITY
+    // The title and the first sentence of the description of each state loss type.
+    val wordings =
+      mapOf(
+        StateLossType.TEXT_INPUT to
+          ("Entered text lost on configuration change" to "Text entered by the user is cleared across configuration changes."),
+        StateLossType.SELECTION to
+          ("Selection lost on configuration change" to
+            "User selections (such as checkboxes, switches, or selected items) are reset across configuration changes."),
+        StateLossType.SCROLL_POSITION to
+          ("Scroll position lost on configuration change" to "The scroll position is reset across configuration changes."),
+        StateLossType.MEDIA_POSITION to
+          ("Media playback state lost on configuration change" to
+            "Media playback position or state is reset across configuration changes."),
+        StateLossType.NAVIGATION to
+          ("Navigation state lost on configuration change" to "The current screen or back stack is lost across configuration changes."),
+        StateLossType.APP_RELAUNCHED to
+          ("App relaunched on configuration change" to
+            "The app restarts and returns to its launch screen across configuration changes, losing its state."),
+        StateLossType.STATE_LOSS_TYPE_UNSPECIFIED to
+          ("Large screens continuity issue" to
+            "App state is lost across configuration changes such as folding, unfolding, rotating, or resizing."),
+      )
+    assertThat(wordings.keys).containsExactlyElementsIn(StateLossType.values().toList() - StateLossType.UNRECOGNIZED)
+
+    for ((stateLossType, wording) in wordings) {
+      val (title, summary) = wording
+      val data =
+        ProtoFindingData.newBuilder()
+          .setLargeScreensContinuity(LargeScreensContinuityFindingData.newBuilder().setStateLossType(stateLossType))
+          .build()
+      assertWithMessage(stateLossType.name).that(getFindingDisplayName(type, data)).isEqualTo(title)
+      assertWithMessage(stateLossType.name)
+        .that(getFindingDescription(type, data))
+        .isEqualTo("$summary Preserve UI and app state across configuration changes and display resizing.")
+    }
+
+    // A finding without data is worded like one whose state loss type is not specified.
+    assertThat(getFindingDisplayName(type)).isEqualTo("Large screens continuity issue")
+    assertThat(getFindingDescription(type))
+      .isEqualTo(
+        "App state is lost across configuration changes such as folding, unfolding, rotating, or resizing. Preserve UI and app state across configuration changes and display resizing."
+      )
+    assertThat(type.toFindingCategory()).isEqualTo(FindingCategory.USER_EXPERIENCE)
+  }
+
+  @Test
+  fun testLargeScreensCameraAndCrashDisplayNameAndDescription() {
     assertThat(ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED.toFindingCategory()).isEqualTo(FindingCategory.USER_EXPERIENCE)
     assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED))
       .isEqualTo("Camera preview stretched on large screens")
@@ -217,33 +439,11 @@ class FindingMapperTest {
         "Camera preview is oriented sideways or rotated incorrectly on large screen devices. Ensure your camera display rotation accounts for device and display orientation."
       )
 
-    assertThat(ProtoFinding.Type.LARGE_SCREENS_CONTINUITY.toFindingCategory()).isEqualTo(FindingCategory.USER_EXPERIENCE)
-    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_CONTINUITY)).isEqualTo("Large screen continuity issue")
-    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_CONTINUITY))
-      .isEqualTo(
-        "State loss or continuity issue detected on fold/unfold or screen resizing. Preserve UI and app state across configuration changes and display resizing."
-      )
-
-    val crashData =
-      ProtoFindingData.newBuilder()
-        .setLargeScreensCrash(
-          LargeScreensCrashFindingData.newBuilder().setStackTrace("java.lang.NullPointerException: Missing view\n\tat Foo.bar(Foo.kt:10)")
-        )
-        .build()
-    val crashFinding =
-      AppFinding(
-        name = "applications/com.example.app/findings/7",
-        category = ProtoFinding.Type.LARGE_SCREENS_CRASH.toFindingCategory(),
-        severity = FindingSeverity.SEVERE,
-        displayName = getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_CRASH, crashData),
-        description = getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_CRASH, crashData) ?: "",
-      )
-    assertThat(crashFinding.category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
-    assertThat(crashFinding.displayName).isEqualTo("Large screen crash on configuration change")
-    assertThat(crashFinding.description)
-      .isEqualTo(
-        "App crashed during a configuration change: java.lang.NullPointerException: Missing view. Handle configuration changes or avoid lifecycle destruction issues."
-      )
+    // The stack traces are shown in the details panel as they are; the description does not name an exception.
+    assertThat(ProtoFinding.Type.LARGE_SCREENS_CRASH.toFindingCategory()).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
+    assertThat(getFindingDisplayName(ProtoFinding.Type.LARGE_SCREENS_CRASH)).isEqualTo("App crash on large screens")
+    assertThat(getFindingDescription(ProtoFinding.Type.LARGE_SCREENS_CRASH))
+      .isEqualTo("App crashed during testing on large screen devices.")
   }
 
   @Test

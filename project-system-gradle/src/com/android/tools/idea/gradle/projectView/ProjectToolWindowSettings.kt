@@ -18,15 +18,17 @@ package com.android.tools.idea.gradle.projectView
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.components.RoamingType
+import com.intellij.openapi.components.SettingsCategory
 import com.intellij.openapi.components.Storage
 import com.intellij.util.xmlb.XmlSerializerUtil
 
 @com.intellij.openapi.components.State(
   name = "ProjectToolWindow",
-  storages = [Storage("projectToolWindow.xml", roamingType = RoamingType.LOCAL)],
+  storages = [Storage("projectToolWindow.xml", roamingType = RoamingType.DEFAULT)],
+  category = SettingsCategory.UI,
 )
 class ProjectToolWindowSettings : PersistentStateComponent<ProjectToolWindowSettings> {
-  var showBuildFilesInModule = false
+  @Volatile var showBuildFilesInModule = false
 
   companion object {
     @JvmStatic

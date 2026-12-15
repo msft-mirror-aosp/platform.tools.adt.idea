@@ -1,45 +1,79 @@
 syntax = "proto3";
 
-package google.play.androidpublisher.v3;
+package google.play.developer.findings.v2main;
 
-option java_package = "com.google.play.androidpublisher.v3";
 option java_multiple_files = true;
 option java_outer_classname = "LargeScreensFindingDataProto";
+option java_package = "com.google.play.developer.findings.v2main";
 
-// The device a Large Screens finding was observed on.
+// The device a Large Screens issue was observed on.
 //
-// Large Screens findings are always device scoped: the defect, the repro steps
-// and often the fix depend on the form factor, the OEM's framework
-// customizations and the Android version. The same defect observed on two
-// devices is therefore reported as two findings, each carrying its own
-// device_info, rather than as one finding with a list of devices.
+// Large Screens issues depend on the device: the issue, the steps to reproduce
+// it and often the fix depend on the form factor, the manufacturer's
+// customizations and the Android version.
 message LargeScreensDeviceInfo {
-  // Brand of the device, i.e. "ro.product.brand" (e.g. "samsung", "google").
-  string device_brand_name = 1;
+  // Brand of the device (e.g. "samsung", "google").
+  // Set from the Android system property ro.product.brand.
+  // Optional.
+  string device_brand = 1;
 
-  // Model of the device, i.e. "ro.product.model" (e.g. "sm-i610").
-  //
-  // This is the model identifier reported by the device, which is not
-  // necessarily its marketing name ("Galaxy Z Fold 8"), so it is only
-  // meaningful next to device_brand_name.
+  // Model of the device (e.g. "sm-i610").
+  // Set from the Android system property ro.product.model.
+  // Optional.
   string device_model = 2;
 
   // Android platform version the device was running (e.g. "14", "17").
+  // Optional.
   string android_version = 3;
 
   // Android SDK (API) level the device was running (e.g. 34).
-  //
-  // Unambiguous API level developers compare their targetSdk against.
-  int32 android_sdk_version = 4;
+  // Optional.
+  optional int32 android_sdk_version = 4;
 }
 
-// Finding data for Large Screens layout findings
-// [Finding.Type.LARGE_SCREENS_LAYOUT][google.play.androidpublisher.v3.Finding.Type.LARGE_SCREENS_LAYOUT].
+// A single capture of the screen: the screenshot and the UI hierarchy that was
+// on screen when it was taken.
+message LargeScreensScreenCapture {
+  // Image URL of the screenshot. Clients must not store it; fetch the findings
+  // again to get a current URL.
+  // Always set.
+  string screenshot_url = 1;
+
+  // Download URL of the UI hierarchy dump captured with the screenshot: the
+  // tree of on-screen UI elements and their bounds. The link is valid for 24
+  // hours from when the findings were computed, so clients must not cache or
+  // store it.
+  // Optional.
+  string ui_hierarchy_download_url = 2;
+}
+
+// One occurrence of a Large Screens layout or camera issue on one device: the
+// captures of all of that device's issues of this type in its most recent test
+// run, possibly from several screens.
+message LargeScreensVisualEvent {
+  // The device the issue was observed on.
+  // Optional.
+  LargeScreensDeviceInfo device_info = 1;
+
+  // The captures showing the issue on this device. They can come from
+  // different issues on different screens of the app, and from the same
+  // screen, e.g. before and after scrolling. Captures of the same issue are in
+  // the order the test run recorded them; the order across issues is
+  // unspecified. Contains at least one and at most 10 captures.
+  // Always set.
+  repeated LargeScreensScreenCapture captures = 2;
+}
+
+// Data for Large Screens layout findings (finding type
+// [Finding.Type.LARGE_SCREENS_LAYOUT][google.play.developer.findings.{$api_version}.Finding.Type.LARGE_SCREENS_LAYOUT]).
 //
-// Layout issues are evidenced by a screenshot, the device the defect was
-// observed on, and classified with a specific layout issue type.
+// Represents a UI layout issue, such as excessive white space or overlapping
+// elements, on large screen devices. There is one finding per layout issue
+// type.
 message LargeScreensLayoutFindingData {
   // Types of UI layout issues identified on large screens.
+  // This enum is not frozen. New values may be added in the future,
+  // and clients should handle unknown values gracefully.
   enum LayoutIssueType {
     // Unspecified layout issue type.
     LAYOUT_ISSUE_TYPE_UNSPECIFIED = 0;
@@ -81,48 +115,161 @@ message LargeScreensLayoutFindingData {
     EDGE_TO_EDGE = 11;
   }
 
-  // The specific type of layout issue detected.
+  // The type of layout issue detected.
+  // Always set.
   LayoutIssueType layout_issue_type = 1;
 
-  // Required. FIFE/signed image URL for the screenshot illustrating the issue.
-  string screenshot_fife_url = 2;
-
-  // The device the defect was observed on.
-  LargeScreensDeviceInfo device_info = 3;
+  // Occurrences of this layout issue across tested devices, at most one per
+  // device. Contains at least one and at most 10 events.
+  // Always set.
+  repeated LargeScreensVisualEvent events = 2;
 }
 
-// Finding data for Large Screens visual findings that do not have layout issue
-// types.
+// Data for Large Screens camera stretched findings (finding type
+// [Finding.Type.LARGE_SCREENS_CAMERA_STRETCHED][google.play.developer.findings.{$api_version}.Finding.Type.LARGE_SCREENS_CAMERA_STRETCHED]).
 //
-// Applies to
-// [Finding.Type.LARGE_SCREENS_CAMERA_STRETCHED][google.play.androidpublisher.v3.Finding.Type.LARGE_SCREENS_CAMERA_STRETCHED],
-// [Finding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS][google.play.androidpublisher.v3.Finding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS]
-// and
-// [Finding.Type.LARGE_SCREENS_CONTINUITY][google.play.androidpublisher.v3.Finding.Type.LARGE_SCREENS_CONTINUITY].
-// All of them carry a screenshot and the device the defect was observed on.
-message LargeScreensVisualFindingData {
-  // Required. FIFE/signed image URL for the screenshot illustrating the issue.
-  string screenshot_fife_url = 1;
-
-  // The device the defect was observed on.
-  LargeScreensDeviceInfo device_info = 2;
+// Represents a camera preview that appears stretched on large screen devices.
+message LargeScreensCameraStretchedFindingData {
+  // Occurrences of this issue across tested devices, at most one per device.
+  // Contains at least one and at most 10 events.
+  // Always set.
+  repeated LargeScreensVisualEvent events = 1;
 }
 
-// Finding data for
-// [Finding.Type.LARGE_SCREENS_CRASH][google.play.androidpublisher.v3.Finding.Type.LARGE_SCREENS_CRASH].
+// Data for Large Screens camera sideways findings (finding type
+// [Finding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS][google.play.developer.findings.{$api_version}.Finding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS]).
 //
-// Crashes have no screenshot and no UI hierarchy dump, so the evidence this
-// payload carries is the stack trace and the device the app crashed on.
+// Represents a camera preview that is rotated sideways on large screen
+// devices.
+message LargeScreensCameraSidewaysFindingData {
+  // Occurrences of this issue across tested devices, at most one per device.
+  // Contains at least one and at most 10 events.
+  // Always set.
+  repeated LargeScreensVisualEvent events = 1;
+}
+
+// Data for Large Screens continuity findings (finding type
+// [Finding.Type.LARGE_SCREENS_CONTINUITY][google.play.developer.findings.{$api_version}.Finding.Type.LARGE_SCREENS_CONTINUITY]).
+//
+// Represents app state, such as entered text, a selection, or the scroll or
+// media position, that is lost across one or more configuration changes, such
+// as folding, unfolding, rotation or window resizing. There is one finding per
+// state loss type. See
+// https://developer.android.com/docs/quality-guidelines/adaptive-app-quality/tier-3.
+message LargeScreensContinuityFindingData {
+  // The kind of app state that is lost.
+  // This enum is not frozen. New values may be added in the future,
+  // and clients should handle unknown values gracefully.
+  enum StateLossType {
+    // Unspecified state loss type.
+    STATE_LOSS_TYPE_UNSPECIFIED = 0;
+
+    // Text the user entered is cleared.
+    TEXT_INPUT = 1;
+
+    // A selection, e.g. a checkbox, switch, radio button or selected item, is
+    // reset.
+    SELECTION = 2;
+
+    // The scroll position is reset.
+    SCROLL_POSITION = 3;
+
+    // The media playback position or state is reset.
+    MEDIA_POSITION = 4;
+
+    // The current screen or back stack is lost, e.g. the app returns to a
+    // previous screen.
+    NAVIGATION = 5;
+
+    // The app restarts, e.g. its launch or initial screen is shown again,
+    // losing all of its state.
+    APP_RELAUNCHED = 6;
+  }
+
+  // One step of the steps that reproduce the issue: a configuration change and
+  // the screen after it, or, for the first step, the initial screen before any
+  // change.
+  message ContinuityStep {
+    // A configuration change performed on the device or the app window.
+    // This enum is not frozen. New values may be added in the future,
+    // and clients should handle unknown values gracefully.
+    enum ConfigChange {
+      // Unspecified configuration change.
+      CONFIG_CHANGE_UNSPECIFIED = 0;
+
+      // The device is folded.
+      FOLD = 1;
+
+      // The device is unfolded.
+      UNFOLD = 2;
+
+      // The device is rotated.
+      ROTATE = 3;
+
+      // The app window is resized, e.g. in split screen or desktop windowing.
+      RESIZE = 4;
+    }
+
+    // The configuration change performed in this step. Set on every step
+    // except the first, which is the initial screen before any change.
+    // Optional.
+    ConfigChange config_change = 1;
+
+    // The capture of the screen after the configuration change, or, for the
+    // first step, before any change.
+    // Always set.
+    LargeScreensScreenCapture capture = 2;
+  }
+
+  // One occurrence of the issue on one device: the configuration changes that
+  // lose the app's state, starting from a screen that shows it.
+  message ContinuityEvent {
+    // The device the issue was observed on.
+    // Optional.
+    LargeScreensDeviceInfo device_info = 1;
+
+    // The steps that reproduce the issue, in the order they were performed.
+    // The first step is the initial screen showing the state that is later
+    // lost, before any configuration change. Every following step is a
+    // configuration change and the screen after it, e.g. UNFOLD then ROTATE.
+    // The state is still shown after every step but the last, and is lost
+    // after the last step. Contains at least 2 and at most 10 steps: when more
+    // than 9 changes led to the loss, only the last 9 are included and the
+    // first step is the screen before the first included change.
+    // Always set.
+    repeated ContinuityStep steps = 2;
+  }
+
+  // The kind of app state that is lost.
+  // Always set.
+  StateLossType state_loss_type = 1;
+
+  // Occurrences of this issue across tested devices, at most one per device.
+  // Contains at least one and at most 10 events.
+  // Always set.
+  repeated ContinuityEvent events = 2;
+}
+
+// Data for Large Screens crash findings (finding type
+// [Finding.Type.LARGE_SCREENS_CRASH][google.play.developer.findings.{$api_version}.Finding.Type.LARGE_SCREENS_CRASH]).
+//
+// Represents the crashes of the app observed while testing the release on large
+// screen devices, possibly with different stack traces.
 message LargeScreensCrashFindingData {
-  // The device the crash was observed on.
-  LargeScreensDeviceInfo device_info = 1;
+  // One crash observed while testing the release, on one device.
+  message CrashEvent {
+    // The device the crash was observed on.
+    // Optional.
+    LargeScreensDeviceInfo device_info = 1;
 
-  // Stack trace of the crash, as captured by the Android DropBox entry with
-  // the trailing logcat buffer removed.
-  //
-  // This is the same text the app's own crash handler would have logged, so it
-  // contains only frames and messages produced by the app under test and by
-  // the Android framework. Empty when the test run predates stack trace
-  // capture or when the DropBox entry could not be read.
-  string stack_trace = 2;
+    // Stack trace of the crash.
+    // Optional.
+    string stack_trace = 2;
+  }
+
+  // Crashes observed while testing the release, possibly with different stack
+  // traces; a device can appear in more than one event. Contains at least one
+  // and at most 10 events.
+  // Always set.
+  repeated CrashEvent events = 1;
 }

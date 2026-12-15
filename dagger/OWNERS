@@ -1,3 +1,4 @@
 # Bug component: 872030
 include platform/tools/base:/owners/studio_core_editor_OWNERS
 
+include platform/tools/base:/owners/android_studio_OWNERS

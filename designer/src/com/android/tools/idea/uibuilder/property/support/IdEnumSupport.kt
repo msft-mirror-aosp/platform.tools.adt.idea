@@ -15,8 +15,6 @@
  */
 package com.android.tools.idea.uibuilder.property.support
 
-import com.android.SdkConstants
-import com.android.SdkConstants.ANDROID_URI
 import com.android.SdkConstants.ATTR_ACCESSIBILITY_TRAVERSAL_AFTER
 import com.android.SdkConstants.ATTR_ACCESSIBILITY_TRAVERSAL_BEFORE
 import com.android.SdkConstants.ATTR_CHECKED_BUTTON
@@ -24,7 +22,6 @@ import com.android.SdkConstants.ATTR_CHECKED_CHIP
 import com.android.SdkConstants.ATTR_CONSTRAINT_SET_END
 import com.android.SdkConstants.ATTR_CONSTRAINT_SET_START
 import com.android.SdkConstants.ATTR_DERIVE_CONSTRAINTS_FROM
-import com.android.SdkConstants.ATTR_ID
 import com.android.SdkConstants.ATTR_LABEL_FOR
 import com.android.SdkConstants.ATTR_LAYOUT_ABOVE
 import com.android.SdkConstants.ATTR_LAYOUT_ALIGN_BASELINE
@@ -56,13 +53,9 @@ import com.android.SdkConstants.ATTR_MOTION_TARGET_ID
 import com.android.SdkConstants.ID_PREFIX
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.uibuilder.property.NlPropertyItem
-import com.android.tools.lint.detector.api.stripIdPrefix
 import com.android.tools.property.panel.api.EnumSupport
 import com.android.tools.property.panel.api.EnumValue
-import com.intellij.psi.SmartPsiElementPointer
-import com.intellij.psi.xml.XmlTag
 import com.intellij.util.containers.notNullize
-import com.intellij.util.text.nullize
 
 private const val UNEXPECTED_ATTR = "Unexpected attribute"
 
@@ -108,7 +101,7 @@ class IdEnumSupport(val property: NlPropertyItem) : EnumSupport {
         ATTR_LABEL_FOR -> findSiblingIds()
         ATTR_CONSTRAINT_SET_START,
         ATTR_CONSTRAINT_SET_END,
-        ATTR_DERIVE_CONSTRAINTS_FROM -> findConstraintSetIds()
+        ATTR_DERIVE_CONSTRAINTS_FROM -> emptyList()
         else -> error("$UNEXPECTED_ATTR: ${property.name}")
       }
 
@@ -158,16 +151,5 @@ class IdEnumSupport(val property: NlPropertyItem) : EnumSupport {
       .notNullize()
       .forEach { values.add(EnumValue.item(ID_PREFIX + it)) }
     return values
-  }
-
-  private fun findConstraintSetIds(): List<EnumValue> {
-    @Suppress("UNCHECKED_CAST") val tagPointer = property.optionalValue1 as? SmartPsiElementPointer<XmlTag>
-    val tag = tagPointer?.element
-    return tag
-      ?.parentTag
-      ?.subTags
-      ?.filter { it.localName == SdkConstants.MotionSceneTags.CONSTRAINT_SET && it != tag }
-      ?.mapNotNull { stripIdPrefix(it.getAttributeValue(ATTR_ID, ANDROID_URI)).nullize() }
-      ?.map { EnumValue.item(ID_PREFIX + it) } ?: emptyList()
   }
 }

@@ -28,28 +28,36 @@ import com.android.tools.idea.gradle.model.IdeAndroidProject
 import com.android.tools.idea.gradle.model.IdeArtifactName
 import com.android.tools.idea.gradle.model.IdeArtifactName.Companion.toSourceSet
 import com.android.tools.idea.gradle.model.IdeBasicVariantName
+import com.android.tools.idea.gradle.model.IdeTestSuiteArtifactName
+import com.android.tools.idea.gradle.model.IdeVariantCore
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.android.tools.idea.gradle.model.impl.IdeBasicVariantNameImpl
-import com.android.tools.idea.gradle.model.impl.IdeTestSuiteImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntity
 import com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntityId
 import com.android.tools.idea.gradle.project.entities.GradleModuleModelEntity
+import com.android.tools.idea.gradle.project.entities.NdkModuleModelEntity
 import com.android.tools.idea.gradle.project.entities.attachDependenciesToModuleEntity
 import com.android.tools.idea.gradle.project.entities.gradleAndroidModel
 import com.android.tools.idea.gradle.project.entities.gradleModuleModel
+import com.android.tools.idea.gradle.project.entities.ndkModuleModel
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelData
 import com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl
 import com.android.tools.idea.gradle.project.model.GradleModuleModel
+import com.android.tools.idea.gradle.project.sync.IdeAndroidModels
 import com.android.tools.idea.gradle.project.sync.ModelFeature
 import com.android.tools.idea.gradle.project.sync.ModelVersions
 import com.android.tools.idea.gradle.project.sync.SyncActionOptions
 import com.android.tools.idea.gradle.project.sync.convert
 import com.android.tools.idea.gradle.project.sync.getAllChildren
+import com.android.tools.idea.gradle.project.sync.idea.AndroidGradleProjectResolver.Companion.maybeCreateNdkModuleModel
 import com.android.tools.idea.gradle.project.sync.idea.AndroidGradleProjectResolver.Companion.toIdeDeclaredDependencies
+import com.android.tools.idea.gradle.project.sync.idea.ModuleUtil.getModuleName
 import com.android.tools.idea.gradle.project.sync.patchForKapt
 import com.android.tools.idea.sdk.AndroidSdks
 import com.google.common.collect.HashBasedTable
+import com.intellij.facet.FacetManager
+import com.intellij.facet.FacetTypeRegistry
 import com.intellij.java.workspace.entities.JavaModuleSettingsEntity
 import com.intellij.java.workspace.entities.JavaModuleSettingsEntityBuilder
 import com.intellij.java.workspace.entities.JavaResourceRootPropertiesEntity
@@ -66,14 +74,17 @@ import com.intellij.openapi.module.Module
 import com.intellij.openapi.progress.checkCanceled
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.modules
+import com.intellij.openapi.roots.ExternalProjectSystemRegistry
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.getAndUpdateUserData
 import com.intellij.openapi.util.io.CanonicalPathPrefixTree
 import com.intellij.openapi.vfs.VfsUtilCore.pathToUrl
+import com.intellij.platform.backend.workspace.workspaceModel
 import com.intellij.platform.workspace.jps.entities.ContentRootEntity
 import com.intellij.platform.workspace.jps.entities.ContentRootEntityBuilder
 import com.intellij.platform.workspace.jps.entities.ExcludeUrlEntity
 import com.intellij.platform.workspace.jps.entities.ExternalSystemModuleOptionsEntity
+import com.intellij.platform.workspace.jps.entities.FacetEntity
 import com.intellij.platform.workspace.jps.entities.InheritedSdkDependency
 import com.intellij.platform.workspace.jps.entities.ModuleEntity
 import com.intellij.platform.workspace.jps.entities.ModuleEntityBuilder
@@ -93,6 +104,7 @@ import com.intellij.platform.workspace.storage.EntityStorage
 import com.intellij.platform.workspace.storage.ImmutableEntityStorage
 import com.intellij.platform.workspace.storage.MutableEntityStorage
 import com.intellij.pom.java.LanguageLevel
+import com.intellij.workspaceModel.ide.legacyBridge.findModule
 import com.intellij.workspaceModel.ide.legacyBridge.impl.java.JAVA_RESOURCE_ROOT_ENTITY_TYPE_ID
 import com.intellij.workspaceModel.ide.legacyBridge.impl.java.JAVA_SOURCE_ROOT_ENTITY_TYPE_ID
 import com.intellij.workspaceModel.ide.legacyBridge.impl.java.JAVA_TEST_RESOURCE_ROOT_ENTITY_TYPE_ID
@@ -150,13 +162,25 @@ internal open class SyncContributorProjectContext(
   val project: Project,
   val buildModel: GradleLightBuild,
   val projectModel: GradleLightProject,
+  val externalProject: ExternalProject,
 ) {
   // For each project in the build, create an entity source representing the project, as the build entity source as the parent.
   fun createProjectEntitySource(phase: GradleSyncPhase) = AndroidGradleProjectEntitySource(context.projectPath, phase)
 
-  val externalProject = context.getProjectModel(projectModel, ExternalProject::class.java)!!
-
   fun File.toVirtualFileUrl() = context.virtualFileUrl(this)
+
+  companion object {
+    internal fun create(
+      context: ProjectResolverContext,
+      project: Project,
+      buildModel: GradleLightBuild,
+      projectModel: GradleLightProject,
+    ): SyncContributorProjectContext? {
+      // Non-resilient sync already fails earlier if ExternalProject is missing; in resilient sync, skip broken subprojects.
+      val externalProject = context.getProjectModel(projectModel, ExternalProject::class.java) ?: return null
+      return SyncContributorProjectContext(context, project, buildModel, projectModel, externalProject)
+    }
+  }
 }
 
 internal class SyncContributorAndroidProjectContext(
@@ -165,14 +189,17 @@ internal class SyncContributorAndroidProjectContext(
   storage: EntityStorage,
   buildModel: GradleLightBuild,
   projectModel: GradleLightProject,
+  externalProject: ExternalProject,
   val syncOptions: SyncActionOptions,
   val versions: ModelVersions,
-) : SyncContributorProjectContext(context, project, buildModel, projectModel) {
+  val gradleProject: GradleProject,
+) : SyncContributorProjectContext(context, project, buildModel, projectModel, externalProject) {
+  // PhasedSyncProjectModelProvider only consumes Versions once all of these required models succeed, so they are
+  // guaranteed to be non-null whenever Versions is present (even in resilient sync).
   val basicAndroidProject = context.getProjectModel(projectModel, BasicAndroidProject::class.java)!!
   val androidProject = context.getProjectModel(projectModel, AndroidProject::class.java)!!
   val androidDsl = context.getProjectModel(projectModel, AndroidDsl::class.java)!!
   val gradlePluginModel = context.getProjectModel(projectModel, GradlePluginModel::class.java)!!
-  val gradleProject = context.getProjectModel(projectModel, GradleProject::class.java)!!
   val gradleTaskModel = context.getProjectModel(projectModel, GradleTaskModel::class.java)!!
   val kaptGradleModel = context.getProjectModel(projectModel, KaptGradleModel::class.java)
 
@@ -251,15 +278,23 @@ internal class SyncContributorAndroidProjectContext(
       buildModel: GradleLightBuild,
       projectModel: GradleLightProject,
     ): SyncContributorAndroidProjectContext? {
+      val versions =
+        context.getProjectModel(projectModel, Versions::class.java)?.convert()
+          ?: return null.also { LOG.debug("No Versions model found for ${projectModel.path}. Not an Android project!") }
+      // ExternalProject and GradleProject are resolved separately from Versions, so they can be absent when a project partially fails.
+      val externalProject = context.getProjectModel(projectModel, ExternalProject::class.java) ?: return null
+      val gradleProject = context.getProjectModel(projectModel, GradleProject::class.java) ?: return null
+
       return SyncContributorAndroidProjectContext(
-          context,
-          project,
-          storage,
-          buildModel,
-          projectModel,
-          syncOptions,
-          context.getProjectModel(projectModel, Versions::class.java)?.convert()
-            ?: return null.also { LOG.debug("No Versions model found for ${projectModel.path}. Not an Android project!") },
+          context = context,
+          project = project,
+          storage = storage,
+          buildModel = buildModel,
+          projectModel = projectModel,
+          externalProject = externalProject,
+          syncOptions = syncOptions,
+          versions = versions,
+          gradleProject = gradleProject,
         )
         .takeIf { it.isValidContext }
     }
@@ -285,6 +320,18 @@ internal class AndroidSourceRootSyncExtension : GradleSyncExtension {
       with(it) {
         val moduleName = resolveHolderModuleName()
         val syncEntity = syncStorage.resolve(ModuleId(moduleName)) ?: return@forEach
+        // In resilient sync, once DEPENDENCY_MODEL_PHASE has run (when phased dependency resolution is enabled), do not carry forward
+        // a stale resolvedVariant from the prior sync if dependency resolution failed to produce IdeVariantCore.
+        // Note: For healthy resyncs we intentionally keep carrying forward projectEntity.resolvedVariant during DEPENDENCY_MODEL_PHASE
+        // (matching non-resilient behavior) because InternedModels assigns LibraryReference.libraryIndex in parallel, which would
+        // otherwise cause spurious GradleAndroidModelEntity WSM replacements on multi-module resyncs (to be addressed in a follow-up).
+        if (
+          context.isResilientSyncEnabled() &&
+            phase >= GradleSyncPhase.DEPENDENCY_MODEL_PHASE &&
+            context.getProjectModel(projectModel, IdeVariantCore::class.java) == null
+        ) {
+          return@forEach
+        }
         val projectEntity = projectStorage.resolve(GradleAndroidModelEntityId(ModuleId(moduleName))) ?: return@forEach
         if (syncEntity.gradleAndroidModel?.gradleAndroidModel?.selectedVariantName != projectEntity.gradleAndroidModel.selectedVariantName)
           return@forEach
@@ -299,6 +346,7 @@ internal class AndroidSourceRootSyncExtension : GradleSyncExtension {
 
   override suspend fun updateBridgeModel(context: ProjectResolverContext, phase: GradleSyncPhase) {
     performModuleActions(context)
+    setFacetExternalSources(context, phase)
   }
 
   /**
@@ -313,6 +361,29 @@ internal class AndroidSourceRootSyncExtension : GradleSyncExtension {
       val module = checkNotNull(modulesByName[moduleName]) { "No module found for module with registered actions!" }
       actions.forEach { it(module) }
     }
+  }
+
+  /**
+   * Sets [com.intellij.facet.Facet.externalSource] for facets bridged from [FacetEntity]s created in [phase], since `FacetManagerBridge`
+   * only derives `externalSource` from `JpsImportedEntitySource` (not [AndroidGradleProjectEntitySource]).
+   */
+  private fun setFacetExternalSources(context: ProjectResolverContext, phase: GradleSyncPhase) {
+    if (!context.isPhasedSyncEnabled) return
+    val snapshot = context.project.workspaceModel.currentSnapshot
+    val entitySource = AndroidGradleProjectEntitySource(context.projectPath, phase)
+    val externalSource = ExternalProjectSystemRegistry.getInstance().getSourceById(GradleConstants.SYSTEM_ID.id)
+    val facetTypeRegistry = FacetTypeRegistry.getInstance()
+    snapshot
+      .entitiesBySource { it == entitySource }
+      .filterIsInstance<FacetEntity>()
+      .forEach { facetEntity ->
+        val module =
+          checkNotNull(facetEntity.module.findModule(snapshot)) {
+            "No module found for facet ${facetEntity.name} on ${facetEntity.module.name}"
+          }
+        val facetType = facetTypeRegistry.findFacetType(facetEntity.typeId.name) ?: return@forEach
+        FacetManager.getInstance(module).findFacet(facetType.id, facetEntity.name)?.externalSource = externalSource
+      }
   }
 }
 
@@ -337,14 +408,40 @@ internal class AndroidSourceRootSyncAdditionalPhaseContributor : GradleSyncContr
     val updatedEntities = MutableEntityStorage.from(storage)
     previousResult.allAndroidProjectContexts.forEach {
       with(it) {
-        updatedEntities.modifyModuleEntity(holderModuleEntity) {
-          val ideaModule = ideaProjectPathToModulePerBuild[buildModel, gradleProject.path] ?: return@modifyModuleEntity
+        ideaProjectPathToModulePerBuild[buildModel, gradleProject.path]?.let { ideaModule ->
           setExcludeDirectoriesForHolderModule(updatedEntities, ideaModule)
         }
+        setupNdkModelAndFacet(updatedEntities)
       }
     }
 
     return updatedEntities.toSnapshot()
+  }
+
+  /**
+   * Populates [NdkFacet] and [NdkModuleModelEntity] on the holder module during [GradleSyncPhase.ADDITIONAL_MODEL_PHASE] using the
+   * [IdeAndroidModels] produced after native build configuration completes in [PhasedSyncAdditionalModelProvider].
+   */
+  private fun SyncContributorAndroidProjectContext.setupNdkModelAndFacet(storage: MutableEntityStorage) {
+    val ideAndroidModels = context.getProjectModel(projectModel, IdeAndroidModels::class.java) ?: return
+    val ndkModuleName = holderModuleEntity.name + "." + getModuleName(IdeArtifactName.MAIN)
+    val rootModulePath = File(externalProject.projectDir.path)
+    val ndkModuleModel = maybeCreateNdkModuleModel(ndkModuleName, rootModulePath, ideAndroidModels) ?: return
+
+    val currentHolderModule =
+      checkNotNull(storage.resolve(holderModuleEntity.symbolicId)) {
+        "No holder module entity found for ${holderModuleEntity.name}"
+      }
+    storage.modifyModuleEntity(currentHolderModule) {
+      createNdkFacet(this, ndkModuleModel)
+      this.ndkModuleModel =
+        NdkModuleModelEntity(
+          entitySource = createProjectEntitySource(phase),
+          ndkModuleModel = ndkModuleModel,
+        )
+      // Same workaround as SOURCE_SET_MODEL_PHASE: ensure the newly attached FacetEntity is recorded in changed props.
+      this.moduleSettings = moduleSettings
+    }
   }
 
   /** Creates exclude directories based on the information provided by the [IdeaModule] model. */
@@ -352,9 +449,11 @@ internal class AndroidSourceRootSyncAdditionalPhaseContributor : GradleSyncContr
     storage: MutableEntityStorage,
     ideaModule: IdeaModule,
   ) {
+    val excludeDirectories = ideaModule.contentRoots.flatMap { it.excludeDirectories }.toSet()
+    if (excludeDirectories.isEmpty()) return
     // Not using content root index in this case because it specifically avoids settings the project root as a root, but we want that
-    val typeToDirsMap = mapOf(ExternalSystemSourceType.EXCLUDED to ideaModule.contentRoots.flatMap { it.excludeDirectories }.toSet())
-    val contentRootUrl = typeToDirsMap.values.flatten().reduce { acc, file -> findCommonAncestor(acc, file) }
+    val typeToDirsMap = mapOf(ExternalSystemSourceType.EXCLUDED to excludeDirectories)
+    val contentRootUrl = excludeDirectories.reduce { acc, file -> findCommonAncestor(acc, file) }
 
     val newContentRoots =
       listOf(createContentRootEntity(holderModuleEntity.name, createProjectEntitySource(phase), contentRootUrl, typeToDirsMap))
@@ -374,10 +473,7 @@ internal class AndroidSourceRootSyncDependencyPhaseContributor : GradleSyncContr
 
     LOG.info("Processing phase DEPENDENCY_MODEL_PHASE for Android.")
     val previousResult = checkNotNull(context.getUserData(SOURCE_SET_UPDATE_RESULT_KEY)) { "No result from source set phase!" }
-    if (StudioFlags.PHASED_SYNC_DEPENDENCY_RESOLUTION_ENABLED.get()) {
-      return setupAndroidDependenciesForAllProjects(context, previousResult.allAndroidProjectContexts, storage)
-    }
-    return storage
+    return setupAndroidDependenciesForAllProjects(context, previousResult.allAndroidProjectContexts, storage)
   }
 }
 
@@ -494,12 +590,30 @@ private fun SyncContributorAndroidProjectContext.getAllSourceSetModuleEntities(s
   }
 
   val testSuitesEnabled = StudioFlags.AGP_TEST_SUITES_ENABLED.get() && versions[ModelFeature.HAS_TEST_SUITES]
-  val testSuiteSources =
+  val testSuiteSources: Map<String, ModuleEntityBuilder> =
     if (testSuitesEnabled) {
-      val testSuites = getTestSuitesTargetingVariant(basicAndroidProject, ideAndroidProject, variantName)
-      testSuites
-        .associateBy { it.name }
-        .mapValues { configureTestSuiteSourceSetModuleEntity(it.value, moduleEntitiesMap, projectModuleName, mainSourceSetName) }
+      val basicVariant = basicAndroidProject.variants.singleOrNull { it.name == variantName }
+      val testSuites = basicVariant?.testSuiteVariantTargets.orEmpty()
+      val projectTestSuitesByName = basicAndroidProject.testSuites.associateBy { it.name }
+      val testSuiteSourcesList = mutableListOf<Pair<String, Map<out ExternalSystemSourceType?, Set<File>>>>()
+      // One source set per test suite source, named by its source set name (see IdeTestSuite.sourceSetNames).
+      for ((testSuiteName, _) in testSuites) {
+        val projectTestSuite = projectTestSuitesByName[testSuiteName] ?: continue
+        projectTestSuite.testApks.forEach { testSuiteSourcesList.add(it.name to getTestApkSourceSetData(it)) }
+        projectTestSuite.hostJars.forEach { testSuiteSourcesList.add(it.name to getHostJarSourceSetData(it)) }
+        projectTestSuite.assets.forEach { testSuiteSourcesList.add(it.name to getAssetsSourceSetData(it)) }
+      }
+      testSuiteSourcesList.forEach { (_, sources) -> addSourceMapToIndex(sources) }
+      testSuiteSourcesList.associate { (sourceSetName, sources) ->
+        sourceSetName to
+          configureTestSuiteSourceSetModuleEntity(
+            sourceSetName = sourceSetName,
+            sources = sources,
+            moduleEntitiesMap = moduleEntitiesMap,
+            mainSourceSetName = mainSourceSetName,
+            storage = storage,
+          )
+      }
     } else {
       emptyMap()
     }
@@ -507,39 +621,25 @@ private fun SyncContributorAndroidProjectContext.getAllSourceSetModuleEntities(s
   return AllSourceSetModuleEntities(knownArtifactsSources, testSuiteSources)
 }
 
-private fun getTestSuitesTargetingVariant(
-  basicAndroidProject: BasicAndroidProject,
-  ideAndroidProject: IdeAndroidProjectImpl,
-  variantName: String,
-): List<IdeTestSuiteImpl> {
-  val variant = basicAndroidProject.variants.first { it.name == variantName }
-  return variant.testSuiteArtifacts.keys.map { testSuiteName -> ideAndroidProject.testSuites.first { it.name == testSuiteName } }
-}
-
 private fun SyncContributorAndroidProjectContext.configureTestSuiteSourceSetModuleEntity(
-  testSuite: IdeTestSuiteImpl,
+  sourceSetName: String,
+  sources: Map<out ExternalSystemSourceType?, Set<File>>,
   moduleEntitiesMap: MutableMap<String, ModuleEntityBuilder>,
-  projectModuleName: String,
   mainSourceSetName: String,
+  storage: EntityStorage,
 ): ModuleEntityBuilder {
-  val allSourcesForTestSuite: Map<out ExternalSystemSourceType?, Set<File>> =
-    getTestSuiteSourceSetDataForBasicAndroidProject(testSuite.sources)
-
   // For each test suite in the project, create entity source and the actual entities.
-  val sourceSetName = testSuite.name
   val entitySource = AndroidGradleSourceSetEntitySource(context.projectPath, sourceSetName)
-  val moduleName = "$projectModuleName.$sourceSetName"
-  LOG.debug("Configuring source set for $moduleName: $allSourcesForTestSuite")
-  val newModuleEntity =
-    findOrCreateModuleEntity(
-      moduleName,
-      entitySource,
-      moduleEntitiesMap,
-      productionModuleName = "$projectModuleName.$mainSourceSetName".takeIf { it != moduleName }, // Only set for test modules
-    )
+  val moduleName = resolveSourceSetModuleName(storage, sourceSetName)
+  LOG.debug("Configuring source set for $moduleName: $sources")
+  val productionModuleName = resolveSourceSetModuleName(storage, mainSourceSetName).takeIf { it != moduleName } // Only set for test modules
+
+  val newModuleEntity = findOrCreateModuleEntity(moduleName, entitySource, moduleEntitiesMap, productionModuleName)
 
   // Create the content roots and associate it with the module
-  newModuleEntity.contentRoots += createContentRootEntities(moduleName, entitySource, allSourcesForTestSuite)
+  val contentRoots = createContentRootEntities(moduleName, entitySource, sources)
+  newModuleEntity.contentRoots += contentRoots
+  newModuleEntity.javaSettings = createJavaModuleSettingsEntity(entitySource, IdeTestSuiteArtifactName(sourceSetName))
 
   return newModuleEntity
 }

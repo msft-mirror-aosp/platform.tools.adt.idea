@@ -17,21 +17,31 @@ package com.android.tools.idea.startup
 
 import com.android.tools.analytics.UsageTracker
 import com.android.tools.idea.projectsystem.getProjectSystem
+import com.android.tools.idea.stats.StudioActivePeriodTracker
 import com.android.tools.idea.stats.ToolWindowTrackerService
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent
 import com.google.wireless.android.sdk.stats.StudioProjectChange
 import com.intellij.concurrency.JobScheduler
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectCloseListener
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.startup.ProjectActivity
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.util.application
+import com.intellij.util.ui.FocusUtil
 import java.util.Collections
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.jetbrains.android.AndroidPluginDisposable
 
 private const val DELAY = 60L
 private const val INITIAL_DELAY = 10L
@@ -44,10 +54,6 @@ class ProjectMetricsService {
 class ProjectMetricsInitializer : ProjectCloseListener {
   class MyStartupActivity : ProjectActivity {
     override suspend fun execute(project: Project) {
-      // Need to set up ToolWindowTrackerService here after project is initialized so service can be retrieved.
-      val service = ToolWindowTrackerService.getInstance(project)
-      project.messageBus.connect(project).subscribe(ToolWindowManagerListener.TOPIC, service)
-
       // don't include current project to be consistent with projectClosed
       val projectsOpen = ProjectManager.getInstance().openProjects.size - 1
       UsageTracker.log(
@@ -85,7 +91,24 @@ class ProjectMetricsInitializer : ProjectCloseListener {
             TimeUnit.MINUTES,
           )
       application.getService(ProjectMetricsService::class.java).persistStatisticsSessionsMap[project] = scheduledFuture
+      withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+        if (!project.isDisposed) {
+          // Need to set up ToolWindowTrackerService here after project is initialized so service can be retrieved.
+          val service = ToolWindowTrackerService.getInstance(project)
+          val parentDisposable = AndroidPluginDisposable.getProjectInstance(project)
+          val tracker = StudioActivePeriodTracker.getInstance()
+          tracker.registerListener(service)
+          Disposer.register(parentDisposable) { tracker.unregisterListener(service) }
+          project.messageBus.connect(parentDisposable).subscribe(ToolWindowManagerListener.TOPIC, service)
+          FocusUtil.addFocusOwnerListener(parentDisposable) { service.onFocusOwnerChanged() }
+        }
+      }
     }
+  }
+
+  override fun projectClosing(project: Project) {
+    val service = project.serviceIfCreated<ToolWindowTrackerService>() ?: return
+    StudioActivePeriodTracker.getInstance().unregisterListenerAndFlush(service)
   }
 
   override fun projectClosed(project: Project) {

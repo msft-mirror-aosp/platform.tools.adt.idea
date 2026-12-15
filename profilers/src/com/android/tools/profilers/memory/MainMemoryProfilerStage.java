@@ -22,8 +22,8 @@ import com.android.tools.adtui.model.DataSeries;
 import com.android.tools.adtui.model.DurationDataModel;
 import com.android.tools.adtui.model.Range;
 import com.android.tools.adtui.model.SeriesData;
+import com.android.tools.adtui.model.updater.Updatable;
 import com.android.tools.adtui.model.updater.Updater;
-import com.android.tools.idea.io.grpc.StatusRuntimeException;
 import com.android.tools.idea.transport.TransportFileManager;
 import com.android.tools.idea.transport.poller.TransportEventListener;
 import com.android.tools.profiler.proto.Commands;
@@ -32,8 +32,7 @@ import com.android.tools.profiler.proto.Memory;
 import com.android.tools.profiler.proto.Memory.AllocationsInfo;
 import com.android.tools.profiler.proto.Trace;
 import com.android.tools.profiler.proto.Transport;
-import com.android.tools.profiler.proto.Transport.TimeRequest;
-import com.android.tools.profiler.proto.Transport.TimeResponse;
+import com.android.tools.profilers.FeatureConfig;
 import com.android.tools.profilers.IdeProfilerServices;
 import com.android.tools.profilers.InterimStage;
 import com.android.tools.profilers.LogUtils;
@@ -43,6 +42,7 @@ import com.android.tools.profilers.RecordingOption;
 import com.android.tools.profilers.RecordingOptionsModel;
 import com.android.tools.profilers.StudioProfilers;
 import com.android.tools.profilers.SupportLevel;
+import com.android.tools.profilers.TraceDeobfuscator;
 import com.android.tools.profilers.cpu.CpuCapture;
 import com.android.tools.profilers.memory.adapters.CaptureObject;
 import com.android.tools.profilers.memory.adapters.HeapDumpCaptureObject;
@@ -59,12 +59,12 @@ import com.google.common.annotations.VisibleForTesting;
 import com.intellij.openapi.util.io.FileUtil;
 import java.io.File;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
@@ -87,22 +87,13 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
   public static final int MEMORY_HPROF_SAFE_FACTOR =
     Math.max(1, Math.min(Integer.getInteger("profiler.memory.hprof.safeFactor", 10), 1000));
 
-  /**
-   * Whether the stage only contains heap dump data imported from hprof file
-   */
-  private final boolean myIsMemoryCaptureOnly;
-
   private final DurationDataModel<CaptureDurationData<? extends CaptureObject>> myHeapDumpDurations;
   private final DurationDataModel<CaptureDurationData<? extends CaptureObject>> myAllocationDurations;
   private final DurationDataModel<CaptureDurationData<? extends CaptureObject>> myNativeAllocationDurations;
   /**
-   * Heap dumps of profileable processes, captured as Perfetto heap graphs because {@code am dumpheap} is not permitted there. They are
-   * only recorded in the Task-Based UX, which shows this stage as a recording screen, so {@code MemoryTimelineComponent} doesn't draw
-   * them.
+   * Heap dumps of profileable processes, captured as Perfetto heap graphs because {@code am dumpheap} is not permitted there.
    */
   private final DurationDataModel<CaptureDurationData<? extends CaptureObject>> myJavaHeapGraphDurations;
-
-  private long myPendingLegacyAllocationStartTimeNs = BaseMemoryProfilerStage.INVALID_START_TIME;
 
   @VisibleForTesting boolean myNativeAllocationTracking = false;
 
@@ -111,7 +102,7 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
   @NotNull
   private final Runnable myStopAction;
 
-  @Nullable
+  @NotNull
   private final RecordingScreenModel<MainMemoryProfilerStage> myRecordingScreenModel;
 
   @VisibleForTesting
@@ -188,9 +179,6 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
 
       @Override
       public void onParseFailure(@NotNull String message) { }
-
-      @Override
-      public void reportParsedTrace(@NotNull CpuCapture capture) { }
     };
   }
 
@@ -208,8 +196,6 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
                                  @NotNull Runnable stopAction) {
     super(profilers, loader);
     myListenerTracker = new TransportListenerTracker(profilers);
-    myIsMemoryCaptureOnly =
-      profilers.getSessionsManager().getSelectedSessionMetaData().getType() == Common.SessionMetaData.SessionType.MEMORY_CAPTURE;
 
     // TODO(b/122964201) Pass data range as 3rd param to RangedSeries to only show data from current session
     myHeapDumpDurations = makeModel(CaptureDataSeries::ofHeapDumpSamples);
@@ -234,12 +220,7 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
 
     myRecordingOptionsModel = new RecordingOptionsModel();
     myStopAction = stopAction;
-    if (getStudioProfilers().getIdeServices().getFeatureConfig().isTaskBasedUxEnabled()) {
-      myRecordingScreenModel = new RecordingScreenModel<>(this);
-    }
-    else {
-      myRecordingScreenModel = null;
-    }
+    myRecordingScreenModel = new RecordingScreenModel<>(this);
   }
 
   private final TransportListenerTracker myListenerTracker;
@@ -255,10 +236,6 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
     }
   }
 
-  public boolean hasUserUsedMemoryCapture() {
-    return getStudioProfilers().getIdeServices().getTemporaryProfilerPreferences().getBoolean(HAS_USED_MEMORY_CAPTURE, false);
-  }
-
   @Override
   public void onEnter() {
     super.onEnter();
@@ -268,7 +245,21 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
         myRecordingOptionsModel.setOptionNotReady(option, feature.getTitle() + " is not supported for profileable processes");
       }
     };
-    adder.accept(SupportLevel.Feature.MEMORY_HEAP_DUMP, lazyHeapDumpRecordingOption.getValue());
+    RecordingOption heapDumpOption = lazyHeapDumpRecordingOption.getValue();
+    if (MemoryProfiler.recordsHeapDumpAsJavaHeapGraph(getStudioProfilers().getSelectedSessionSupportLevel(),
+                                                      getStudioProfilers().getIdeServices().getFeatureConfig())) {
+      // Profileable processes can't use `am dumpheap`; they are captured as a Perfetto heap graph, which needs Android 11 or higher.
+      myRecordingOptionsModel.addBuiltInOptions(heapDumpOption);
+      if (!useJavaHeapGraphForHeapDump()) {
+        myRecordingOptionsModel.setOptionNotReady(
+          heapDumpOption,
+          SupportLevel.Feature.MEMORY_HEAP_DUMP.getTitle() + " requires API " + MemoryProfiler.JAVA_HEAP_GRAPH_MIN_API +
+          " or higher for profileable processes");
+      }
+    }
+    else {
+      adder.accept(SupportLevel.Feature.MEMORY_HEAP_DUMP, heapDumpOption);
+    }
     if (isNativeAllocationSamplingEnabled()) {
       adder.accept(SupportLevel.Feature.MEMORY_NATIVE_RECORDING, lazyNativeRecordingOption.getValue());
     }
@@ -279,9 +270,7 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
     updateNativeAllocationTrackingStatus();
 
     // Register recording screen model updatable so timer can update on tick.
-    if (getStudioProfilers().getIdeServices().getFeatureConfig().isTaskBasedUxEnabled() && myRecordingScreenModel != null) {
-      getStudioProfilers().getUpdater().register(myRecordingScreenModel);
-    }
+    getStudioProfilers().getUpdater().register(myRecordingScreenModel);
   }
 
   @Override
@@ -290,9 +279,7 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
     enableSelectLatestCapture(false, null);
     selectCaptureDuration(null, null);
     // Deregister recording screen model updatable so timer does not continue in background.
-    if (getStudioProfilers().getIdeServices().getFeatureConfig().isTaskBasedUxEnabled() && myRecordingScreenModel != null) {
-      getStudioProfilers().getUpdater().unregister(myRecordingScreenModel);
-    }
+    getStudioProfilers().getUpdater().unregister(myRecordingScreenModel);
     myListenerTracker.onExit();
   }
 
@@ -314,10 +301,6 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
     setUpdateCaptureOnSelection(true);
   }
 
-  public boolean isMemoryCaptureOnly() {
-    return myIsMemoryCaptureOnly;
-  }
-
   @Override
   protected void onCaptureToSelect(SeriesData<CaptureDurationData<? extends CaptureObject>> captureToSelect, @NotNull Executor loadJoiner) {
     if (HeapDumpCaptureObject.class.isAssignableFrom(captureToSelect.value.getCaptureObjectType())) {
@@ -325,14 +308,6 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
       LogUtils.log(getClass(), "Heap dump capture has finished");
     }
     selectCaptureDuration(captureToSelect.value, loadJoiner);
-  }
-
-  /**
-   * Set the start time for pending capture object imported from hprof file.
-   */
-  public void setPendingCaptureStartTimeGuarded(long pendingCaptureStartTime) {
-    assert myIsMemoryCaptureOnly;
-    super.setPendingCaptureStartTime(pendingCaptureStartTime);
   }
 
   public void startHeapDumpCapture() {
@@ -445,11 +420,8 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
       .setType(Commands.Command.CommandType.STOP_TRACE)
       .setStopTrace(Trace.StopTrace.newBuilder()
                       .setProfilerType(Trace.ProfilerType.MEMORY)
-                      .setConfiguration(configuration));
-
-    if (getStudioProfilers().getIdeServices().getFeatureConfig().isTaskBasedUxEnabled()) {
-      stopCommandBuilder.setShouldEndSession(true);
-    }
+                      .setConfiguration(configuration))
+      .setShouldEndSession(true);
 
     executeTraceCommand(stopCommandBuilder.build(), true, traceStatus -> {
       if (traceStatus.hasTraceStopStatus()) {
@@ -459,9 +431,7 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
       else {
         onInvalidStatus.run();
         // unknown/undefined trace status event found
-        if (getStudioProfilers().getIdeServices().getFeatureConfig().isTaskBasedUxEnabled()) {
-          myTaskTracker.trackStopTaskFailed(new TaskStopFailedMetadata(Trace.TraceStopStatus.getDefaultInstance(), null, null));
-        }
+        myTaskTracker.trackStopTaskFailed(new TaskStopFailedMetadata(Trace.TraceStopStatus.getDefaultInstance(), null, null));
         getLogger().error("Invalid trace status event received.");
       }
     });
@@ -519,14 +489,11 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
         setModelToRecordingNative();
         setPendingCaptureStartTime(status.getStartTimeNs());
         setTrackingAllocations(true);
-        myPendingLegacyAllocationStartTimeNs = status.getStartTimeNs();
         getTimeline().setStreaming(true);
         break;
       case FAILURE:
-        if (getStudioProfilers().getIdeServices().getFeatureConfig().isTaskBasedUxEnabled()) {
-          myTaskTracker.trackStartTaskFailed(new TaskStartFailedMetadata(status, null, null));
-          cleanupFailedCapture();
-        }
+        myTaskTracker.trackStartTaskFailed(new TaskStartFailedMetadata(status, null, null));
+        cleanupFailedCapture();
         getLogger().error("Failure with error code " + status.getErrorCode());
         break;
       case UNSPECIFIED:
@@ -555,10 +522,8 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
         break;
       default:
         getLogger().error(status.getErrorMessage());
-        if (getStudioProfilers().getIdeServices().getFeatureConfig().isTaskBasedUxEnabled()) {
-          cleanupFailedCapture();
-          myTaskTracker.trackStopTaskFailed(new TaskStopFailedMetadata(status, null, null));
-        }
+        cleanupFailedCapture();
+        myTaskTracker.trackStopTaskFailed(new TaskStopFailedMetadata(status, null, null));
         break;
     }
   }
@@ -574,15 +539,18 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
 
   public void requestHeapDump() {
     assert getStudioProfilers().getProcess() != null;
+
+    if (useJavaHeapGraphForHeapDump()) {
+      requestJavaHeapGraphDump();
+      return;
+    }
+
     Commands.Command.Builder dumpCommandBuilder = Commands.Command.newBuilder()
       .setStreamId(getSessionData().getStreamId())
       .setPid(getSessionData().getPid())
       .setSessionId(getSessionData().getSessionId())
-      .setType(Commands.Command.CommandType.HEAP_DUMP);
-
-    if (getStudioProfilers().getIdeServices().getFeatureConfig().isTaskBasedUxEnabled()) {
-      dumpCommandBuilder.setShouldEndSession(true);
-    }
+      .setType(Commands.Command.CommandType.HEAP_DUMP)
+      .setShouldEndSession(true);
 
     Commands.Command dumpCommand = dumpCommandBuilder.build();
     CompletableFuture.runAsync(() -> {
@@ -604,7 +572,118 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
       myListenerTracker.trackListener(statusListener, false);
     }, getStudioProfilers().getIdeServices().getPoolExecutor());
     getTimeline().setStreaming(true);
-    getStudioProfilers().getIdeServices().getTemporaryProfilerPreferences().setBoolean(HAS_USED_MEMORY_CAPTURE, true);
+  }
+
+  /**
+   * Whether a heap dump should be captured as a Perfetto heap graph instead of an ART HPROF, see
+   * {@link MemoryProfiler#recordsHeapDumpAsJavaHeapGraph} and {@link MemoryProfiler#JAVA_HEAP_GRAPH_MIN_API}.
+   */
+  private boolean useJavaHeapGraphForHeapDump() {
+    Common.Device device = getDeviceForSelectedSession();
+    return MemoryProfiler.recordsHeapDumpAsJavaHeapGraph(getStudioProfilers().getSelectedSessionSupportLevel(),
+                                                         getStudioProfilers().getIdeServices().getFeatureConfig()) &&
+           device != null &&
+           device.getFeatureLevel() >= MemoryProfiler.JAVA_HEAP_GRAPH_MIN_API;
+  }
+
+  /**
+   * Captures a heap dump as a Perfetto heap graph.
+   *
+   * <p>This goes through the generic trace pipeline (START_TRACE / STOP_TRACE with {@link Trace.ProfilerType#MEMORY}) because the daemon's
+   * HEAP_DUMP command is hardcoded to {@code am dumpheap}. The resulting file surfaces as a MEMORY_TRACE event and is picked up by
+   * {@link CaptureDataSeries#ofJavaHeapGraphSamples}.
+   */
+  private void requestJavaHeapGraphDump() {
+    Common.Process process = getStudioProfilers().getProcess();
+    // The session's own device, which useJavaHeapGraphForHeapDump() has checked; the device selected in the UI can differ.
+    Common.Device device = Objects.requireNonNull(getDeviceForSelectedSession());
+    String traceFilePath = String.format(Locale.getDefault(), "%s/%s.trace", DAEMON_DEVICE_DIR_PATH, process.getName());
+
+    Trace.TraceConfiguration configuration = Trace.TraceConfiguration.newBuilder()
+      .setAbiCpuArch(TransportFileManager.getShortAbiName(device.getCpuAbi()))
+      .setTempPath(traceFilePath)
+      .setAppName(process.getName())
+      .setInitiationType(Trace.TraceInitiationType.INITIATED_BY_UI)
+      .setPerfettoOptions(PerfettoTraceConfigBuilders.INSTANCE.getJavaHeapGraphTraceConfig(
+        getSessionData().getPid(), process.getName(), device.getFeatureLevel()))
+      .build();
+
+    // surviveExit: this listener is what schedules the stop, and losing it would leave the capture running and block later recordings.
+    startMemoryTrace(configuration, true, status -> handleJavaHeapGraphStart(status, configuration),
+                     this::cleanupFailedJavaHeapGraphCapture);
+
+    getTimeline().setStreaming(true);
+  }
+
+  private void handleJavaHeapGraphStart(@NotNull Trace.TraceStartStatus status, @NotNull Trace.TraceConfiguration startConfiguration) {
+    switch (status.getStatus()) {
+      case SUCCESS:
+        setPendingCaptureStartTime(status.getStartTimeNs());
+        getAspect().changed(MemoryProfilerAspect.HEAP_DUMP_STARTED);
+        Common.Device device = getDeviceForSelectedSession();
+        LogUtils.log(getClass(), String.format(Locale.US, "Perfetto heap graph capture start succeeded (API %d, session %d ms)",
+                                               device != null ? device.getFeatureLevel() : 0,
+                                               startConfiguration.getPerfettoOptions().getDurationMs()));
+        scheduleJavaHeapGraphStop(startConfiguration);
+        break;
+      default:
+        // Includes UNSPECIFIED: no heap graph is coming.
+        myTaskTracker.trackStartTaskFailed(new TaskStartFailedMetadata(status, null, null));
+        cleanupFailedJavaHeapGraphCapture();
+        getLogger().warn("Perfetto heap graph capture failed to start: " + status.getStatus() + ", error code " + status.getErrorCode() +
+                         (status.getErrorMessage().isEmpty() ? "" : ", " + status.getErrorMessage()));
+        break;
+    }
+  }
+
+  /**
+   * Sends the stop {@link PerfettoTraceConfigBuilders#JAVA_HEAP_GRAPH_STOP_DELAY_MS} after a successful start. Uses a one-shot
+   * {@link Updatable} on the profilers {@link Updater}, which outlives this stage, so the stop is still sent if the stage exits first.
+   */
+  private void scheduleJavaHeapGraphStop(@NotNull Trace.TraceConfiguration startConfiguration) {
+    Updater updater = getStudioProfilers().getUpdater();
+    long delayNs = TimeUnit.MILLISECONDS.toNanos(PerfettoTraceConfigBuilders.JAVA_HEAP_GRAPH_STOP_DELAY_MS);
+    updater.register(new Updatable() {
+      private long myElapsedNs;
+
+      @Override
+      public void update(long elapsedNs) {
+        myElapsedNs += elapsedNs;
+        if (myElapsedNs >= delayNs) {
+          // Unregister so the stop is sent exactly once.
+          updater.unregister(this);
+          stopJavaHeapGraphDump(startConfiguration);
+        }
+      }
+    });
+  }
+
+  /**
+   * Stops the heap graph capture started with {@code startConfiguration}. Takes the app name from it rather than the current process,
+   * which may be gone by the time this delayed stop runs.
+   */
+  private void stopJavaHeapGraphDump(@NotNull Trace.TraceConfiguration startConfiguration) {
+    stopMemoryTrace(startConfiguration.getAppName(), startConfiguration.getAbiCpuArch(), this::handleJavaHeapGraphStop,
+                    this::cleanupFailedJavaHeapGraphCapture);
+  }
+
+  private void handleJavaHeapGraphStop(@NotNull Trace.TraceStopStatus status) {
+    myRecordingOptionsModel.setFinished();
+    switch (status.getStatus()) {
+      case SUCCESS:
+        // The daemon's stop waits for perfetto to exit, and on Android 11 first for the trace file to stop growing, so this is how long the
+        // dump took to finish after the stop.
+        LogUtils.log(getClass(), "Perfetto heap graph capture stop succeeded after " +
+                                 TimeUnit.NANOSECONDS.toMillis(status.getStoppingDurationNs()) + " ms");
+        break;
+      default:
+        // Includes NO_ONGOING_PROFILING and UNSPECIFIED: no heap graph is coming.
+        cleanupFailedJavaHeapGraphCapture();
+        myTaskTracker.trackStopTaskFailed(new TaskStopFailedMetadata(status, null, null));
+        // The daemon sets only the error code for a Perfetto stop, not the message.
+        getLogger().warn("Perfetto heap graph capture failed to stop: " + status.getStatus() + ", error code " + status.getErrorCode());
+        break;
+    }
   }
 
   private void handleHeapDumpStart(@NotNull Memory.HeapDumpStatus status) {
@@ -621,10 +700,8 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
       case NOT_PROFILING:
       case FAILURE_UNKNOWN:
       case UNRECOGNIZED:
-        if (getStudioProfilers().getIdeServices().getFeatureConfig().isTaskBasedUxEnabled()) {
-          cleanupFailedCapture();
-          myTaskTracker.trackStartTaskFailed(new TaskStartFailedMetadata(null, null, status));
-        }
+        cleanupFailedCapture();
+        myTaskTracker.trackStartTaskFailed(new TaskStartFailedMetadata(null, null, status));
         break;
     }
   }
@@ -643,7 +720,6 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
         case SUCCESS:
           setTrackingAllocations(enable);
           setPendingCaptureStartTime(status.getStartTime());
-          myPendingLegacyAllocationStartTimeNs = enable ? status.getStartTime() : INVALID_START_TIME;
           break;
         case IN_PROGRESS:
           setTrackingAllocations(true);
@@ -652,16 +728,14 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
           setTrackingAllocations(false);
           break;
         default:
-          if (getStudioProfilers().getIdeServices().getFeatureConfig().isTaskBasedUxEnabled()) {
-            cleanupFailedCapture();
-            if (enable) {
-              // Start task failure
-              myTaskTracker.trackStartTaskFailed(new TaskStartFailedMetadata(null, status, null));
-            }
-            else {
-              // Stop task failure
-              myTaskTracker.trackStopTaskFailed(new TaskStopFailedMetadata(null, status, null));
-            }
+          cleanupFailedCapture();
+          if (enable) {
+            // Start task failure
+            myTaskTracker.trackStartTaskFailed(new TaskStartFailedMetadata(null, status, null));
+          }
+          else {
+            // Stop task failure
+            myTaskTracker.trackStopTaskFailed(new TaskStopFailedMetadata(null, status, null));
           }
           break;
       }
@@ -669,23 +743,8 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
 
       if (isTrackingAllocations()) {
         getTimeline().setStreaming(true);
-        getStudioProfilers().getIdeServices().getTemporaryProfilerPreferences().setBoolean(HAS_USED_MEMORY_CAPTURE, true);
       }
     }, listener -> myListenerTracker.trackListener(listener, !enable));
-  }
-
-  public long getAllocationTrackingElapsedTimeNs() {
-    if (isTrackingAllocations()) {
-      try {
-        TimeResponse timeResponse = getStudioProfilers().getClient().getTransportClient()
-          .getCurrentTime(TimeRequest.newBuilder().setStreamId(getSessionData().getStreamId()).build());
-        return timeResponse.getTimestampNs() - myPendingLegacyAllocationStartTimeNs;
-      }
-      catch (StatusRuntimeException exception) {
-        getLogger().warn(exception);
-      }
-    }
-    return INVALID_START_TIME;
   }
 
   public boolean isNativeAllocationSamplingEnabled() {
@@ -709,7 +768,7 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
     return myStopAction;
   }
 
-  @Nullable
+  @NotNull
   @Override
   public RecordingScreenModel<MainMemoryProfilerStage> getRecordingScreenModel() {
     return myRecordingScreenModel;
@@ -728,7 +787,6 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
              (HeapDumpCaptureObject.class.isAssignableFrom(durationData.getCaptureObjectType()) ||
               NativeAllocationSampleCaptureObject.class.isAssignableFrom(durationData.getCaptureObjectType()) ||
               LegacyAllocationCaptureObject.class.isAssignableFrom(durationData.getCaptureObjectType()))) {
-      boolean isTaskBasedUxEnabled = profilers.getIdeServices().getFeatureConfig().isTaskBasedUxEnabled();
       boolean isUnifiedEditorEnabled = false;
       if (HeapDumpCaptureObject.class.isAssignableFrom(durationData.getCaptureObjectType())) {
         isUnifiedEditorEnabled = profilers.getIdeServices().getFeatureConfig().isHeapDumpTraceInEditorEnabled();
@@ -740,31 +798,40 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
         isUnifiedEditorEnabled = profilers.getIdeServices().getFeatureConfig().isJavaKotlinAllocationsLegacyTraceInEditorEnabled();
       }
 
-      if (isTaskBasedUxEnabled && isUnifiedEditorEnabled) {
+      if (isUnifiedEditorEnabled) {
+        // Like doSelectCaptureDuration, stop waiting for this capture, or every timeline update selects it again until the session ends.
+        setPendingCaptureStartTime(INVALID_START_TIME);
         if (!getCaptureSelection().selectCaptureEntry(durationData.getCaptureEntry())) {
           return;
         }
-        String deviceSerial = getSelectedDeviceSerial();
+        // The saved file's name, its transport request, its metadata and its device's R8 mapping all use the session this stage recorded
+        // the capture in. Taking a heap dump or stopping a recording ends that session, so the selected one may have ended by now and
+        // would describe the recording as a past one, or another session may be selected.
+        Common.Session session = getSessionData();
+        String deviceSerial = getDeviceSerial(session);
         profilers.getIdeServices().getPoolExecutor().execute(() -> {
           CaptureObject capture = durationData.getCaptureEntry().getCaptureObject();
           String extension = capture.getExportableExtension() != null ? capture.getExportableExtension() : "alloc";
-          String traceFileName = "capture_" + capture.getStartTimeNs() + "." + extension;
-          File file = ProfilerCaptureFileUtils.getCaptureFile(traceFileName);
+          // The capture's start time is also the ID of its file in the transport pipeline.
+          File recordingFile = ProfilerCaptureFileUtils.getRecordingFile(
+            session, profilers.getSessionsManager().getSessionMetaData(session.getSessionId()), getMemoryTaskType(capture),
+            capture.getStartTimeNs(), extension, capture.getStartTimeNs());
+          File file = recordingFile;
           if (!file.exists()) {
             Transport.BytesRequest request = Transport.BytesRequest.newBuilder()
-              .setStreamId(profilers.getSession().getStreamId())
+              .setStreamId(session.getStreamId())
               .setId(String.valueOf(capture.getStartTimeNs()))
               .build();
             Transport.FileResponse response = profilers.getClient().getTransportClient().getFile(request);
             if (!response.getFilePath().isEmpty()) {
               File originalFile = new File(response.getFilePath());
               File processedFile = originalFile;
-              if (capture instanceof NativeAllocationSampleCaptureObject &&
-                  profilers.getIdeServices().getFeatureConfig().isDeobfuscationForNativeAllocationsEnabled()) {
-                processedFile = deobfuscateNativeAllocationTrace(
-                  originalFile, ((NativeAllocationSampleCaptureObject)capture).getAppName(), deviceSerial);
+              TraceDeobfuscation deobfuscation = getTraceDeobfuscation(capture);
+              if (deobfuscation != null) {
+                processedFile = TraceDeobfuscator.deobfuscate(profilers.getIdeServices(), originalFile, deobfuscation.appName(),
+                                                              deviceSerial, deobfuscation.withNativeSymbols());
               }
-              file = ProfilerCaptureFileUtils.renameToTargetFile(processedFile, traceFileName);
+              file = ProfilerCaptureFileUtils.renameToTargetFile(processedFile, recordingFile);
               if (file == null) {
                 file = processedFile;
               }
@@ -775,7 +842,7 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
               }
             }
           }
-          ProfilerCaptureFileUtils.writeMetadataToFile(profilers, profilers.getSession(), file);
+          ProfilerCaptureFileUtils.writeMetadataToFile(profilers, session, file);
           final File traceFile = file;
           profilers.getIdeServices().getMainExecutor().execute(() -> {
             if (traceFile != null && traceFile.exists() && traceFile.length() > 0) {
@@ -784,7 +851,7 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
             else {
               // Shared by every recording opened in the editor, so name the file rather than the task.
               getLogger().warn(traceFile == null || !traceFile.exists()
-                               ? "No file arrived from the device for " + traceFileName
+                               ? "No file arrived from the device for " + recordingFile
                                : "The file from the device is empty: " + traceFile);
               profilers.getIdeServices().showNotification(MemoryProfilerNotifications.getCaptureFailure(capture));
               cleanupFailedCapture();
@@ -803,56 +870,54 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
   }
 
   private void closeMemoryTaskTab(@NotNull CaptureObject capture) {
+    ProfilerTaskType taskType = getMemoryTaskType(capture);
+    if (taskType != ProfilerTaskType.UNSPECIFIED) {
+      getStudioProfilers().getIdeServices().closeTaskTab(taskType);
+    }
+  }
+
+  /** Returns the task that records {@code capture}: Heap Dump, Native Allocations or the legacy Java/Kotlin Allocations. */
+  @NotNull
+  private static ProfilerTaskType getMemoryTaskType(@NotNull CaptureObject capture) {
     if (capture instanceof HeapDumpCaptureObject) {
-      getStudioProfilers().getIdeServices().closeTaskTab(ProfilerTaskType.HEAP_DUMP);
+      return ProfilerTaskType.HEAP_DUMP;
     }
     else if (capture instanceof NativeAllocationSampleCaptureObject) {
-      getStudioProfilers().getIdeServices().closeTaskTab(ProfilerTaskType.NATIVE_ALLOCATIONS);
+      return ProfilerTaskType.NATIVE_ALLOCATIONS;
     }
     else if (capture instanceof LegacyAllocationCaptureObject) {
-      getStudioProfilers().getIdeServices().closeTaskTab(ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS);
+      return ProfilerTaskType.JAVA_KOTLIN_ALLOCATIONS;
     }
+    return ProfilerTaskType.UNSPECIFIED;
   }
 
-  @NotNull
-  private File deobfuscateNativeAllocationTrace(@NotNull File originalFile,
-                                                @NotNull String appName,
-                                                @NotNull String deviceSerial) {
-    if (originalFile.length() == 0) {
-      return originalFile;
-    }
-    List<String> symbolDirs = getStudioProfilers().getIdeServices().getNativeSymbolsDirectories();
-    Map<String, String> proguardMaps = resolveProguardMapForApp(appName, deviceSerial);
-    if (symbolDirs.isEmpty() && proguardMaps.isEmpty()) {
-      return originalFile;
-    }
-    File bundledFile = getStudioProfilers().getIdeServices().symbolizeAndDeobfuscateTrace(originalFile, symbolDirs, proguardMaps);
-    return bundledFile != null ? bundledFile : originalFile;
-  }
+  /** Whose R8 mapping a recorded trace needs, and whether it also needs native symbols. */
+  private record TraceDeobfuscation(@NotNull String appName, boolean withNativeSymbols) {}
 
   /**
-   * Resolves the Proguard/R8 mapping file for the given process name. The prefix before ':' is
-   * used as the package name, so lookups for custom (global) process names or apps not deployed by
-   * Android Studio with minification enabled will miss and return an empty map.
+   * Returns what {@code capture}'s trace needs added before it opens, or null if it opens as recorded. To deobfuscate another kind of
+   * capture, add a case here.
    */
-  @NotNull
-  private Map<String, String> resolveProguardMapForApp(@NotNull String appName, @NotNull String deviceSerial) {
-    String packageName = appName.split(":", 2)[0];
-    if (!packageName.isEmpty() && !deviceSerial.isEmpty()) {
-      String mappingPath =
-        getStudioProfilers().getIdeServices().getProguardMappingForApp(deviceSerial, packageName);
-      if (mappingPath != null) {
-        return Collections.singletonMap(packageName, mappingPath);
-      }
-      getLogger().info(
-        "Skipping R8 deobfuscation for " + packageName + " on device '" + deviceSerial + "': no Studio-deployed obfuscated mapping found.");
+  @Nullable
+  private TraceDeobfuscation getTraceDeobfuscation(@NotNull CaptureObject capture) {
+    FeatureConfig featureConfig = getStudioProfilers().getIdeServices().getFeatureConfig();
+    if (capture instanceof NativeAllocationSampleCaptureObject nativeAllocations &&
+        featureConfig.isDeobfuscationForNativeAllocationsEnabled()) {
+      return new TraceDeobfuscation(nativeAllocations.getAppName(), true);
     }
-    return Collections.emptyMap();
+    // A heap graph has no native frames, so it gets only the R8 mapping. An ART HPROF is not a Perfetto trace, so it is skipped.
+    if (capture instanceof HeapDumpCaptureObject heapDump &&
+        heapDump.isPerfettoHeapGraph() &&
+        heapDump.getAppName() != null &&
+        featureConfig.isDeobfuscationForHeapDumpsEnabled()) {
+      return new TraceDeobfuscation(heapDump.getAppName(), false);
+    }
+    return null;
   }
 
   @NotNull
-  private String getSelectedDeviceSerial() {
-    Common.Stream stream = getStudioProfilers().getStream(getStudioProfilers().getSession().getStreamId());
+  private String getDeviceSerial(@NotNull Common.Session session) {
+    Common.Stream stream = getStudioProfilers().getStream(session.getStreamId());
     return stream.getType() == Common.Stream.Type.DEVICE ? stream.getDevice().getSerial() : "";
   }
 
@@ -864,11 +929,9 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
     setTrackingAllocations(lastInfo != null && (lastInfo.getLegacy() && lastInfo.getEndTime() == Long.MAX_VALUE));
     if (isTrackingAllocations()) {
       setPendingCaptureStartTime(lastInfo.getStartTime());
-      myPendingLegacyAllocationStartTimeNs = lastInfo.getStartTime();
     }
     else {
       setPendingCaptureStartTime(INVALID_START_TIME);
-      myPendingLegacyAllocationStartTimeNs = INVALID_START_TIME;
     }
   }
 
@@ -880,10 +943,19 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
       return;
     }
     Trace.TraceStartStatus lastStartStatus = events.get(events.size() - 1).getTraceStatus().getTraceStartStatus();
-    // If there is an ongoing recording.
-    if (lastStartStatus.getStatus() == Trace.TraceStartStatus.Status.SUCCESS) {
+    // If there is an ongoing recording. Skip a heap graph: it also starts with START_TRACE, and stops on its own, so it can still be
+    // running after its stage has exited.
+    if (lastStartStatus.getStatus() == Trace.TraceStartStatus.Status.SUCCESS &&
+        !isJavaHeapGraphTrace(lastStartStatus.getStartTimeNs())) {
       nativeAllocationTrackingStart(lastStartStatus);
     }
+  }
+
+  /** Whether the memory trace that started at {@code startTimeNs} is a heap graph. */
+  private boolean isJavaHeapGraphTrace(long startTimeNs) {
+    return MemoryProfiler.getJavaHeapGraphsForSession(getStudioProfilers().getClient(), getSessionData(),
+                                                      new Range(Long.MIN_VALUE, Long.MAX_VALUE))
+      .stream().anyMatch(info -> info.getFromTimestamp() == startTimeNs);
   }
 
   private static RecordingOption makeToggleOption(String title, String desc, Runnable toggle) {
@@ -895,14 +967,24 @@ public class MainMemoryProfilerStage extends BaseStreamingMemoryProfilerStage im
       getStudioProfilers().getSessionsManager().endCurrentSession();
     }
 
-    if (myRecordingScreenModel != null) {
-      myRecordingScreenModel.setRecordingFailed();
-    }
+    myRecordingScreenModel.setRecordingFailed();
 
     myRecordingOptionsModel.setFinished();
     myNativeAllocationTracking = false;
     setTrackingAllocations(false);
     getTimeline().setStreaming(false);
+  }
+
+  /**
+   * Like {@link #cleanupFailedCapture}, for a heap graph. A heap dump has no Stop button, so any failure must clean up, or the recording
+   * screen stays stuck. Its listeners outlive this stage, so if another session has been selected since, leave that session alone.
+   */
+  private void cleanupFailedJavaHeapGraphCapture() {
+    // The daemon still reports the end of a trace whose stop failed. It has no file, so don't select it when it arrives.
+    setPendingCaptureStartTime(INVALID_START_TIME);
+    if (getSessionData().getSessionId() == getStudioProfilers().getSession().getSessionId()) {
+      cleanupFailedCapture();
+    }
   }
 
   public static boolean canSafelyLoadHprof(long fileSize) {

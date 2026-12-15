@@ -22,6 +22,7 @@ iml_module(
 iml_module(
     name = "intellij.android.threading-checker.tests",
     iml_files = ["intellij.android.threading-checker.tests.iml"],
+    test_agents = [],
     test_class = "com.android.tools.idea.instrumentation.threading.ThreadingCheckerTestSuite",
     # do not sort: must match IML order
     test_deps = [

@@ -25,9 +25,9 @@ import com.android.tools.perflib.vmtrace.ClockType
 import com.android.tools.profilers.FakeIdeProfilerComponents
 import com.android.tools.profilers.FakeIdeProfilerServices
 import com.android.tools.profilers.ProfilerClient
-import com.android.tools.profilers.SessionProfilersView
 import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.StudioProfilersView
+import com.android.tools.profilers.TaskProfilersView
 import com.android.tools.profilers.cpu.CaptureNode
 import com.android.tools.profilers.cpu.CpuCapture
 import com.android.tools.profilers.cpu.CpuThreadInfo
@@ -40,6 +40,7 @@ import com.android.tools.profilers.cpu.config.ProfilingConfiguration.TraceType
 import com.android.tools.profilers.cpu.nodemodel.CaptureNodeModel
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.DisposableRule
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
@@ -118,7 +119,7 @@ class CaptureDetailsTest {
     benchmarkInit: BenchmarkRunner,
     benchmarkRangeUpdate: BenchmarkRunner,
     benchmarkFilterChange: BenchmarkRunner,
-    initModel: (ClockType, Range, List<CaptureNode>, CpuCapture, (Runnable) -> Unit) -> CaptureDetails,
+    initModel: (ClockType, Range, List<CaptureNode>, CpuCapture, Executor) -> CaptureDetails,
     initTree: (StudioProfilersView, T) -> CaptureDetailsView,
   ) {
     withTestData { range, captureNodes, cpuCapture ->
@@ -128,7 +129,7 @@ class CaptureDetailsTest {
       val treeView =
         benchmarkInit("synthetic") {
           SwingUtilities.invokeAndWait {
-            initTree(profilersView, initModel(ClockType.GLOBAL, range, captureNodes, cpuCapture, executor::execute) as T)
+            initTree(profilersView, initModel(ClockType.GLOBAL, range, captureNodes, cpuCapture, executor) as T)
           }
         }
 
@@ -159,7 +160,7 @@ class CaptureDetailsTest {
       object : StudioProfilers(ProfilerClient(grpcServer.channel), FakeIdeProfilerServices()) {
         override fun update(elapsedNs: Long) {}
       }
-    return SessionProfilersView(profilers, FakeIdeProfilerComponents(), disposableRule.disposable)
+    return TaskProfilersView(profilers, FakeIdeProfilerComponents(), disposableRule.disposable)
   }
 
   private fun <A> withTestData(test: (Range, List<CaptureNode>, CpuCapture) -> A): A {

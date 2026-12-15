@@ -16,6 +16,7 @@
 package com.android.tools.idea.streaming.actions
 
 import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.idea.streaming.emulator.actions.EmulatorShowVirtualSensorsAction
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionStubBase
 import com.intellij.openapi.actionSystem.AnAction
@@ -32,6 +33,7 @@ private const val KEYMAP_SECTION_NAME = "Running Devices"
 private const val ACTION_GROUP = "Streaming"
 
 private const val SHOW_EXTENDED_CONTROLS_ACTION_ID = "android.emulator.show.extended.controls"
+private const val SNAPSHOTS_ACTION_ID = "android.emulator.snapshots"
 private const val EXTENDED_CONTROLS_GROUP_ID = "android.emulator.extended.controls"
 private const val DISPLAYS_ACTION_ID = "android.emulator.displays"
 private const val CELLULAR_ACTION_ID = "android.emulator.cellular"
@@ -46,6 +48,8 @@ private const val CAR_DATA_ACTION_ID = "android.emulator.car.data"
 private const val SENSOR_REPLAY_ACTION_ID = "android.emulator.sensor.replay"
 private const val CAR_ROTARY_ACTION_ID = "android.emulator.car.rotary"
 private const val GOOGLE_ASSISTANT_ACTION_ID = "android.emulator.google.assistant"
+private const val ROTARY_INPUT_ACTION_ID = "android.emulator.rotary.input"
+private const val TV_REMOTE_ACTION_ID = "android.emulator.tv.remote"
 
 /** Adds the Settings -> Keymap > Running Devices section. */
 internal class StreamingKeymapExtension : KeymapExtension {
@@ -58,7 +62,7 @@ internal class StreamingKeymapExtension : KeymapExtension {
     for (action in ActionsTreeUtil.getActions(ACTION_GROUP)) {
       val id = (action as? ActionStubBase)?.id ?: actionManager.getId(action)
       if (extendedControlsInStudio) {
-        if (id == SHOW_EXTENDED_CONTROLS_ACTION_ID) {
+        if (id == SHOW_EXTENDED_CONTROLS_ACTION_ID || id == SNAPSHOTS_ACTION_ID || id == EmulatorShowVirtualSensorsAction.ID) {
           continue
         }
       } else if (
@@ -75,7 +79,9 @@ internal class StreamingKeymapExtension : KeymapExtension {
           id == CAR_DATA_ACTION_ID ||
           id == SENSOR_REPLAY_ACTION_ID ||
           id == CAR_ROTARY_ACTION_ID ||
-          id == GOOGLE_ASSISTANT_ACTION_ID
+          id == GOOGLE_ASSISTANT_ACTION_ID ||
+          id == ROTARY_INPUT_ACTION_ID ||
+          id == TV_REMOTE_ACTION_ID
       ) {
         continue
       }

@@ -56,6 +56,7 @@ public abstract class IdeInstallation<T extends Ide> implements AutoCloseable{
   private final String platformId;
 
   protected final LogFile ideaLog;
+  protected long ideaLogLaunchOffset = 0;
   protected final Path logsDir;
   protected final Path workDir;
   protected final Path studioDir;
@@ -207,6 +208,10 @@ public abstract class IdeInstallation<T extends Ide> implements AutoCloseable{
     vmOptions.append(String.format("-Dide.libnotify.enabled=false%n"));
     vmOptions.append(String.format("-Didea.log.path=%s%n", logsDir));
     vmOptions.append(String.format("-Duser.home=%s%n", fileSystem.getHome()));
+    if (SystemInfo.isMac) {
+      // Avoid dual-stack IPv4-mapped loopback (::ffff:127.0.0.1), which macOS Seatbelt cannot match as localhost.
+      vmOptions.append(String.format("-Djava.net.preferIPv4Stack=true%n"));
+    }
 
     Path threadingCheckerAgentZip = TestUtils.getBinPath("tools/base/threading-agent/threading_agent.jar");
     if (!Files.exists(threadingCheckerAgentZip)) {
@@ -307,17 +312,26 @@ public abstract class IdeInstallation<T extends Ide> implements AutoCloseable{
     if (shell != null && !shell.isEmpty()) {
       pb.environment().put("SHELL", shell);
     }
+    String tmpDir = System.getenv("TMPDIR");
+    if (tmpDir != null && !tmpDir.isEmpty()) {
+      pb.environment().putIfAbsent("TMPDIR", tmpDir);
+    }
 
     TestLogger.log("Starting IDE %s", platformId);
     getStdout().reset();
     getStderr().reset();
     pb.redirectOutput(getStdout().getPath().toFile());
     pb.redirectError(getStderr().getPath().toFile());
+    ideaLogLaunchOffset = Files.exists(ideaLog.getPath()) ? Files.size(ideaLog.getPath()) : 0;
     // We execute it and let the process instance go, as it reflects
     // the shell process, not the idea one.
     pb.start();
     // Now we attach to the real one from the logs
     return createAndAttach();
+  }
+
+  public long getIdeaLogLaunchOffset() {
+    return ideaLogLaunchOffset;
   }
 
   /**

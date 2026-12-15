@@ -37,20 +37,29 @@ import com.android.tools.adtui.common.TestAdtUiCursorsProvider
 import com.android.tools.adtui.common.replaceAdtUiCursorWithPredefinedCursor
 import com.android.tools.adtui.swing.DataManagerRule
 import com.android.tools.adtui.swing.FakeKeyboardFocusManager
+import com.android.tools.adtui.swing.FakeMouse
 import com.android.tools.adtui.swing.FakeUi
+import com.android.tools.adtui.swing.HeadlessDialogRule
 import com.android.tools.adtui.swing.HeadlessRootPaneContainer
 import com.android.tools.adtui.swing.IconLoaderRule
 import com.android.tools.adtui.swing.PortableUiFontRule
+import com.android.tools.adtui.swing.findModelessDialog
 import com.android.tools.adtui.swing.getDescendant
+import com.android.tools.adtui.swing.popup.ActionPopupMenuRule
 import com.android.tools.adtui.swing.popup.JBPopupRule
+import com.android.tools.idea.avdmanager.AvdManagerConnection
 import com.android.tools.idea.avdmanager.EmulatorLogListener
 import com.android.tools.idea.editors.liveedit.ui.LiveEditNotificationGroup
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.protobuf.TextFormat.shortDebugString
+import com.android.tools.idea.streaming.EmulatorSettings
 import com.android.tools.idea.streaming.actions.FloatingXrToolbarState
+import com.android.tools.idea.streaming.actions.PanAction
 import com.android.tools.idea.streaming.actions.ToggleFloatingXrToolbarAction
 import com.android.tools.idea.streaming.actions.ZoomAction
 import com.android.tools.idea.streaming.core.ClipboardSynchronizationDisablementRule
+import com.android.tools.idea.streaming.core.FloatingToolbarContainer
+import com.android.tools.idea.streaming.core.STREAMING_CONTENT_PANEL_KEY
 import com.android.tools.idea.streaming.core.SplitPanel
 import com.android.tools.idea.streaming.core.ZoomType
 import com.android.tools.idea.streaming.core.expandFloatingToolbar
@@ -63,7 +72,6 @@ import com.android.tools.idea.streaming.emulator.actions.EmulatorShowVirtualSens
 import com.android.tools.idea.streaming.emulator.xr.EmulatorXrInputController
 import com.android.tools.idea.streaming.xr.AbstractXrInputController.Companion.UNKNOWN_PASSTHROUGH_COEFFICIENT
 import com.android.tools.idea.streaming.xr.XrInputMode
-import com.android.tools.idea.testing.disposable
 import com.android.tools.idea.testing.flags.overrideForTest
 import com.android.tools.idea.testing.mockStatic
 import com.android.tools.idea.testing.override
@@ -73,6 +81,7 @@ import com.google.common.truth.Truth.assertThat
 import com.intellij.configurationStore.deserialize
 import com.intellij.configurationStore.serialize
 import com.intellij.ide.ActivityTracker
+import com.intellij.ide.DataManager
 import com.intellij.ide.ui.LafManager
 import com.intellij.ide.ui.laf.UIThemeLookAndFeelInfoImpl
 import com.intellij.openapi.actionSystem.ActionGroup
@@ -82,7 +91,10 @@ import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.impl.ActionButton
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
+import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.SystemInfo
+import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.ProjectRule
@@ -92,19 +104,28 @@ import com.intellij.testFramework.replaceService
 import com.intellij.ui.EditorNotificationPanel
 import com.intellij.ui.LayeredIcon
 import com.intellij.ui.components.JBLabel
+import com.intellij.ui.popup.PopupFactoryImpl
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
+import com.intellij.util.ui.components.BorderLayoutPanel
 import icons.StudioIcons
+import icons.StudioIcons.LayoutEditor.Toolbar.PAN_TOOL
+import icons.StudioIcons.LayoutEditor.Toolbar.PAN_TOOL_SELECTED
+import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Component
 import java.awt.Cursor
 import java.awt.Dimension
+import java.awt.EventQueue
 import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.PointerInfo
 import java.awt.event.FocusEvent
+import java.awt.event.InputEvent.BUTTON3_DOWN_MASK
 import java.awt.event.InputEvent.CTRL_DOWN_MASK
 import java.awt.event.InputEvent.SHIFT_DOWN_MASK
 import java.awt.event.KeyEvent.VK_A
+import java.awt.event.KeyEvent.VK_CONTROL
 import java.awt.event.KeyEvent.VK_D
 import java.awt.event.KeyEvent.VK_DOWN
 import java.awt.event.KeyEvent.VK_E
@@ -124,8 +145,11 @@ import java.awt.event.MouseEvent
 import java.awt.event.MouseEvent.MOUSE_MOVED
 import java.nio.file.Path
 import java.util.concurrent.TimeoutException
+import javax.swing.JLabel
+import javax.swing.JPanel
 import javax.swing.JSlider
 import javax.swing.JViewport
+import javax.swing.SwingUtilities
 import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -151,6 +175,8 @@ class EmulatorToolWindowPanelTest {
   private val emulatorRule = FakeEmulatorRule()
   private val goldenImageRule = GoldenImageRule("tools/adt/idea/streaming/testData/EmulatorToolWindowPanelTest/golden")
   private val popupRule = JBPopupRule()
+  private val actionPopupRule = ActionPopupMenuRule()
+  private val disposableRule = DisposableRule()
   @get:Rule
   val ruleChain =
     RuleChain(
@@ -162,7 +188,10 @@ class EmulatorToolWindowPanelTest {
       PortableUiFontRule(),
       goldenImageRule,
       popupRule,
+      actionPopupRule,
       EdtRule(),
+      HeadlessDialogRule(),
+      disposableRule,
     )
 
   private var nullableEmulator: FakeEmulator? = null
@@ -179,14 +208,13 @@ class EmulatorToolWindowPanelTest {
     get() = projectRule.project
 
   private val testRootDisposable
-    get() = projectRule.disposable
+    get() = disposableRule.disposable
 
   private val popupFactory
     get() = popupRule.fakePopupFactory
 
   @Before
   fun setUp() {
-    StudioFlags.EMBEDDED_EMULATOR_XR_HAND_AND_EYE_INPUT.overrideForTest(true, testRootDisposable)
     StudioFlags.EMBEDDED_EMULATOR_XR_HAND_AND_EYE_CURSORS.overrideForTest(true, testRootDisposable)
     val mockScreenRecordingCache = mock<ScreenRecordingSupportedCache>()
     whenever(mockScreenRecordingCache.isScreenRecordingSupported(any())).thenReturn(true)
@@ -411,6 +439,9 @@ class EmulatorToolWindowPanelTest {
     fakeUi.layoutAndDispatchEvents()
     val streamScreenshotCall = getStreamScreenshotCallAndWaitForFrame(panel, ++frameNumber)
     assertThat(shortDebugString(streamScreenshotCall.request)).isEqualTo("format: RGB888 width: 600 height: 565")
+    assertThat(emulatorView.isPannable).isFalse()
+    emulatorView.isPanning = true
+    assertThat(emulatorView.isPanning).isFalse()
 
     // Check that the buttons not applicable to XR devices are hidden.
     assertThat(fakeUi.findComponent<ActionButton> { it.action.templateText == "Power" }).isNotNull()
@@ -534,6 +565,9 @@ class EmulatorToolWindowPanelTest {
     fakeUi.layoutAndDispatchEvents()
     val streamScreenshotCall = getStreamScreenshotCallAndWaitForFrame(panel, ++frameNumber)
     assertThat(shortDebugString(streamScreenshotCall.request)).isEqualTo("format: RGB888 width: 600 height: 565")
+    assertThat(emulatorView.isPannable).isFalse()
+    emulatorView.isPanning = true
+    assertThat(emulatorView.isPanning).isFalse()
 
     // Check that the buttons not applicable to XR devices are hidden.
     assertThat(fakeUi.findComponent<ActionButton> { it.action.templateText == "Power" }).isNotNull()
@@ -671,7 +705,6 @@ class EmulatorToolWindowPanelTest {
 
   @Test
   fun testDisplayGlassesDisplayOffIndicator() {
-    StudioFlags.EMBEDDED_EMULATOR_DISPLAY_OFF_INDICATOR.overrideForTest(true, testRootDisposable)
     val avdFolder = FakeEmulator.createDisplayGlassesAvd(emulatorRule.avdRoot, androidVersion = AndroidVersion(36, 0))
     panel = createWindowPanel(avdFolder)
 
@@ -708,16 +741,10 @@ class EmulatorToolWindowPanelTest {
     panel.destroyContent()
     assertThat(panel.primaryDisplayView).isNull()
     streamScreenshotCall.waitForCancellation(2.seconds)
-
-    StudioFlags.EMBEDDED_EMULATOR_DISPLAY_OFF_INDICATOR.overrideForTest(false, testRootDisposable)
-    panel.createContent(true)
-    assertThat(fakeUi.findComponent<JBLabel> { it.text == "Display off" }).isNull()
-    panel.destroyContent()
   }
 
   @Test
   fun testAudioGlassesToolbarActions() {
-    StudioFlags.EMBEDDED_EMULATOR_DISPLAY_OFF_INDICATOR.overrideForTest(true, testRootDisposable)
     val avdFolder = FakeEmulator.createAudioGlassesAvd(emulatorRule.avdRoot, androidVersion = AndroidVersion(36, 0))
     panel = createWindowPanel(avdFolder)
 
@@ -1045,6 +1072,41 @@ class EmulatorToolWindowPanelTest {
   }
 
   @Test
+  fun testSidePanelHiddenWhenLayoutInspectorActive() {
+    val avdFolder = FakeEmulator.createTvAvd(emulatorRule.avdRoot)
+    panel = createWindowPanel(avdFolder)
+    panel.createContent(true)
+    panel.size = Dimension(400, 600)
+    fakeUi.layoutAndDispatchEvents()
+
+    val tvRemotePanel = panel.getDescendant<TvRemotePanel>()
+    assertThat(panel.isLayoutInspectorActive).isFalse()
+    assertThat(tvRemotePanel.isVisible).isTrue()
+    assertThat(tvRemotePanel.height).isGreaterThan(0)
+
+    // Simulate Embedded Layout Inspector wrapping the streaming content panel.
+    val streamingContentPanel = DataManager.getInstance().getDataContext(panel).getData(STREAMING_CONTENT_PANEL_KEY)!!
+    val originalParent = streamingContentPanel.parent
+    val wrapper = JPanel(BorderLayout())
+    originalParent.remove(streamingContentPanel)
+    wrapper.add(streamingContentPanel, BorderLayout.CENTER)
+    originalParent.add(wrapper, BorderLayout.CENTER)
+    fakeUi.layoutAndDispatchEvents()
+
+    assertThat(panel.isLayoutInspectorActive).isTrue()
+    assertThat(tvRemotePanel.isVisible).isFalse()
+
+    // Unwrap the content panel simulating disabling of Layout Inspector.
+    originalParent.remove(wrapper)
+    originalParent.add(streamingContentPanel, BorderLayout.CENTER)
+    fakeUi.layoutAndDispatchEvents()
+
+    assertThat(panel.isLayoutInspectorActive).isFalse()
+    assertThat(tvRemotePanel.isVisible).isTrue()
+    assertThat(tvRemotePanel.height).isGreaterThan(0)
+  }
+
+  @Test
   fun testDisplayModes() {
     val avdFolder = FakeEmulator.createResizableAvd(emulatorRule.avdRoot)
     panel = createWindowPanel(avdFolder)
@@ -1087,7 +1149,7 @@ class EmulatorToolWindowPanelTest {
         EmulatorFoldingAction(PostureDescriptor(PostureValue.POSTURE_HALF_OPENED, PostureDescriptor.ValueType.HINGE_ANGLE, 30.0, 150.0)),
         EmulatorFoldingAction(PostureDescriptor(PostureValue.POSTURE_OPENED, PostureDescriptor.ValueType.HINGE_ANGLE, 150.0, 180.0)),
         Separator.getInstance(),
-        ActionManager.getInstance().getAction(EmulatorShowVirtualSensorsAction.ID),
+        ActionManager.getInstance().getAction("android.emulator.device.pose"),
       )
     for (action in foldingActions) {
       updateAndGetActionPresentation(action, event)
@@ -1112,7 +1174,7 @@ class EmulatorToolWindowPanelTest {
     panel.size = Dimension(200, 400)
     fakeUi.layoutAndDispatchEvents()
     var call = getStreamScreenshotCallAndWaitForFrame(panel, ++frameNumber)
-    assertThat(shortDebugString(call.request)).isEqualTo("format: RGB888 width: 186 height: 279")
+    assertThat(shortDebugString(call.request)).isEqualTo("format: RGB888 width: 186 height: 321")
 
     val foldingGroup = ActionManager.getInstance().getAction("android.device.postures") as ActionGroup
     val event = createTestEvent(emulatorView, project, ActionPlaces.TOOLBAR)
@@ -1127,7 +1189,7 @@ class EmulatorToolWindowPanelTest {
         EmulatorFoldingAction(PostureDescriptor(PostureValue.POSTURE_HALF_OPENED, PostureDescriptor.ValueType.HINGE_ANGLE, 30.0, 150.0)),
         EmulatorFoldingAction(PostureDescriptor(PostureValue.POSTURE_OPENED, PostureDescriptor.ValueType.HINGE_ANGLE, 150.0, 180.0)),
         Separator.getInstance(),
-        ActionManager.getInstance().getAction(EmulatorShowVirtualSensorsAction.ID),
+        ActionManager.getInstance().getAction("android.emulator.device.pose"),
       )
     for (action in foldingActions) {
       updateAndGetActionPresentation(action, event)
@@ -1141,25 +1203,35 @@ class EmulatorToolWindowPanelTest {
     assertThat(call.methodName).isEqualTo("android.emulation.control.EmulatorController/setPhysicalModel")
     assertThat(shortDebugString(call.request)).isEqualTo("target: HINGE_ANGLE0 value { data: 0.0 }")
     val streamScreenshotCall = getStreamScreenshotCallAndWaitForFrame(panel, ++frameNumber)
-    assertThat(shortDebugString(streamScreenshotCall.request)).isEqualTo("format: RGB888 width: 170 height: 296")
+    assertThat(shortDebugString(streamScreenshotCall.request)).isEqualTo("format: RGB888 width: 170 height: 341")
     waitForCondition(2.seconds) { updateAndGetActionPresentation(foldingGroup, event).text == "Fold/Unfold (currently Closed)" }
     panel.waitForFrame(++frameNumber, 2.seconds)
     assertThat(emulatorView.deviceDisplaySize).isEqualTo(Dimension(1080, 2092))
 
-    // Check EmulatorShowVirtualSensorsAction.
+    // Check EmulatorShowVirtualSensorsAction when EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO is disabled.
+    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.overrideForTest(false, testRootDisposable)
+    val legacyFoldingActions = foldingGroup.getChildren(event)
+    assertThat(legacyFoldingActions.last()).isEqualTo(ActionManager.getInstance().getAction(EmulatorShowVirtualSensorsAction.ID))
     val mockUIThemeLookAndFeelInfo = mock<UIThemeLookAndFeelInfoImpl>()
     whenever(mockUIThemeLookAndFeelInfo.name).thenReturn("Darcula")
     val mockLafManager = mock<LafManager>()
     whenever(mockLafManager.currentUIThemeLookAndFeel).thenReturn(mockUIThemeLookAndFeelInfo)
     ApplicationManager.getApplication().replaceService(LafManager::class.java, mockLafManager, testRootDisposable)
 
-    executeAction(foldingActions.last(), event)
+    executeAction(legacyFoldingActions.last(), event)
     call = emulator.getNextGrpcCall(2.seconds)
     assertThat(call.methodName).isEqualTo("android.emulation.control.UiController/setUiTheme")
     assertThat(call.request).isEqualTo(ThemingStyle.newBuilder().setStyle(ThemingStyle.Style.DARK).build())
     call = emulator.getNextGrpcCall(2.seconds)
     assertThat(call.methodName).isEqualTo("android.emulation.control.UiController/showExtendedControls")
     assertThat(shortDebugString(call.request)).isEqualTo("index: VIRT_SENSORS")
+
+    // Check EmulatorDevicePoseAction when EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO is enabled.
+    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.overrideForTest(true, testRootDisposable)
+    executeAction(foldingActions.last(), event)
+    val devicePoseDialog = findModelessDialog<DialogWrapper>()!!
+    assertThat(devicePoseDialog.title).isEqualTo("Device Pose (${emulatorView.emulator.emulatorId.avdName})")
+    devicePoseDialog.close(DialogWrapper.CLOSE_EXIT_CODE)
   }
 
   @Test
@@ -1220,7 +1292,7 @@ class EmulatorToolWindowPanelTest {
     panel.size = Dimension(200, 527)
     fakeUi.layoutAndDispatchEvents()
     val call1 = getStreamScreenshotCallAndWaitForFrame(panel, ++frameNumber)
-    assertThat(shortDebugString(call1.request)).isEqualTo("format: RGB888 width: 181 height: 308")
+    assertThat(shortDebugString(call1.request)).isEqualTo("format: RGB888 width: 181 height: 320")
     assertThat(emulatorView.projectionRectangle?.width).isEqualTo(181)
     assertThat(emulatorView.canZoom(ZoomType.IN)).isTrue()
     assertThat(emulatorView.canZoom(ZoomType.OUT)).isFalse()
@@ -1557,6 +1629,245 @@ class EmulatorToolWindowPanelTest {
     notificationPanel = fakeUi.getComponent<EditorNotificationPanel>()
     assertThat(notificationPanel.text).isEqualTo("Crashed!")
     assertThat(notificationPanel.background).isEqualTo(JBUI.CurrentTheme.Banner.ERROR_BACKGROUND)
+  }
+
+  @Test
+  fun testPanMode() {
+    StudioFlags.RUNNING_DEVICES_CONTEXT_MENU.overrideForTest(true, testRootDisposable)
+    EmulatorSettings.getInstance()::contextMenuAdvertisementShown.override(true, testRootDisposable)
+    panel = createWindowPanelForPhone()
+    panel.createContent(true)
+    val emulatorView = panel.primaryDisplayView ?: fail()
+    // Before the first layout pass, isPannable must be false even though the emulator is already connected.
+    assertThat(emulatorView.isConnected).isTrue()
+    assertThat(emulatorView.isPannable).isFalse()
+
+    ApplicationManager.getApplication().replaceService(AdtUiCursorsProvider::class.java, TestAdtUiCursorsProvider(), testRootDisposable)
+    val grabCursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+    val grabbingCursor = Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
+    replaceAdtUiCursorWithPredefinedCursor(AdtUiCursorType.GRAB, grabCursor)
+    replaceAdtUiCursorWithPredefinedCursor(AdtUiCursorType.GRABBING, grabbingCursor)
+
+    var frameNumber = emulatorView.frameNumber
+    panel.size = Dimension(400, 600)
+    fakeUi.layoutAndDispatchEvents()
+    getStreamScreenshotCallAndWaitForFrame(panel, ++frameNumber)
+
+    // Initially no scrollbars are visible and Pan button is hidden.
+    assertThat(emulatorView.isPannable).isFalse()
+    fakeUi.expandFloatingToolbar()
+    fakeUi.updateToolbarsIfNecessary()
+    assertThat(fakeUi.findComponent<ActionButton> { it.action is PanAction }).isNull()
+
+    // Zoom to actual size so scrollbars appear.
+    emulatorView.zoom(ZoomType.ACTUAL)
+    fakeUi.layoutAndDispatchEvents()
+    getStreamScreenshotCallAndWaitForFrame(panel, ++frameNumber)
+    fakeUi.updateToolbarsIfNecessary()
+    fakeUi.layoutAndDispatchEvents()
+    assertThat(emulatorView.isPannable).isTrue()
+
+    val zoomToolbar = fakeUi.getComponent<FloatingToolbarContainer>()
+    val panToolbarPanel = zoomToolbar.getComponent(0)
+    val zoomToolbarPanel = zoomToolbar.getComponent(1)
+    val panButton = fakeUi.getComponent<ActionButton> { it.action is PanAction }
+    assertThat(panButton.presentation.icon).isEqualTo(PAN_TOOL)
+    assertThat(zoomToolbarPanel.y - (panToolbarPanel.y + panToolbarPanel.height)).isGreaterThan(0)
+
+    // Enable Pan mode.
+    val buttonPos = fakeUi.getPosition(panButton)
+    fakeUi.mouse.click(buttonPos.x + panButton.width / 2, buttonPos.y + panButton.height / 2)
+    fakeUi.updateToolbarsIfNecessary()
+    fakeUi.layoutAndDispatchEvents()
+    assertThat(emulatorView.isPanning).isTrue()
+    assertThat(panButton.presentation.icon).isEqualTo(PAN_TOOL_SELECTED)
+    assertThat(panel.findComponentAt(200, 300)?.cursor).isEqualTo(grabCursor)
+
+    // Clear any prior non-screenshot gRPC calls before testing pan interactions.
+    emulator.clearGrpcCallLog()
+
+    // Drag to pan the viewport and use mouse wheel; verify no input events are sent to the emulator.
+    val viewport = emulatorView.parent as JViewport
+    val initialPosition = viewport.viewPosition
+    fakeUi.mouse.press(200, 300)
+    assertThat(panel.findComponentAt(200, 300)?.cursor).isEqualTo(grabbingCursor)
+    fakeUi.mouse.dragTo(150, 220)
+    assertThat(viewport.viewPosition).isEqualTo(Point(initialPosition.x + 50, initialPosition.y + 80))
+    fakeUi.mouse.release()
+    assertThat(panel.findComponentAt(150, 220)?.cursor).isEqualTo(grabCursor)
+
+    val posAfterDrag = viewport.viewPosition
+    fakeUi.mouse.wheel(150, 220, 3)
+    waitForCondition(1.seconds) { viewport.viewPosition.y > posAfterDrag.y }
+
+    // Right-clicking in Pan mode invokes the IDE context menu even when rightClicksAreSentToDevice is true.
+    emulatorView.rightClicksAreSentToDevice = true
+    fakeUi.mouse.rightClick(150, 220)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(actionPopupRule.lastPopupActions).isNotEmpty()
+    emulatorView.rightClicksAreSentToDevice = false
+
+    // Disable Pan mode and click inside display: the click should be the very first input event sent since clearGrpcCallLog().
+    val updatedButtonPos = fakeUi.getPosition(panButton)
+    fakeUi.mouse.click(updatedButtonPos.x + panButton.width / 2, updatedButtonPos.y + panButton.height / 2)
+    fakeUi.updateToolbarsIfNecessary()
+    fakeUi.layoutAndDispatchEvents()
+    assertThat(emulatorView.isPanning).isFalse()
+    assertThat(panel.findComponentAt(200, 300)?.cursor).isEqualTo(Cursor.getDefaultCursor())
+
+    fakeUi.mouse.press(200, 300)
+    val streamInputCall = getNextGrpcCallIgnoringStreamScreenshot()
+    assertThat(streamInputCall.methodName).isEqualTo("android.emulation.control.EmulatorController/streamInputEvent")
+    assertThat(shortDebugString(streamInputCall.getNextRequest(1.seconds))).contains("buttons: 1")
+    fakeUi.mouse.release()
+    assertThat(shortDebugString(streamInputCall.getNextRequest(1.seconds))).doesNotContain("buttons: 1")
+
+    // Windows-style right-click (popup trigger on release) clears BUTTON3 state so Ctrl multi-touch is not blocked afterward.
+    val rightClickViewPt = SwingUtilities.convertPoint(panel, Point(200, 300), emulatorView)
+    val rightClickTime = System.currentTimeMillis()
+    emulatorView.dispatchEvent(
+      MouseEvent(
+        emulatorView,
+        MouseEvent.MOUSE_PRESSED,
+        rightClickTime,
+        BUTTON3_DOWN_MASK,
+        rightClickViewPt.x,
+        rightClickViewPt.y,
+        1,
+        false,
+        MouseEvent.BUTTON3,
+      )
+    )
+    assertThat(shortDebugString(streamInputCall.getNextRequest(1.seconds))).contains("buttons: 2")
+    emulatorView.dispatchEvent(
+      MouseEvent(
+        emulatorView,
+        MouseEvent.MOUSE_RELEASED,
+        rightClickTime,
+        0,
+        rightClickViewPt.x,
+        rightClickViewPt.y,
+        1,
+        true,
+        MouseEvent.BUTTON3,
+      )
+    )
+    val rightClickRelease = shortDebugString(streamInputCall.getNextRequest(1.seconds))
+    assertThat(rightClickRelease).startsWith("mouse_event {")
+    assertThat(rightClickRelease).doesNotContain("buttons:")
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(actionPopupRule.lastPopupActions).isNotEmpty()
+    fakeUi.keyboard.setFocus(emulatorView)
+    fakeUi.keyboard.press(VK_CONTROL)
+    fakeUi.mouse.press(200, 300)
+    assertThat(shortDebugString(streamInputCall.getNextRequest(1.seconds))).contains("touch_event")
+    fakeUi.mouse.release()
+    assertThat(shortDebugString(streamInputCall.getNextRequest(1.seconds))).doesNotContain("pressure:")
+    fakeUi.keyboard.release(VK_CONTROL)
+
+    // Entering Pan mode while holding middle mouse button releases the held button on the emulator.
+    fakeUi.mouse.press(200, 300, FakeMouse.Button.MIDDLE)
+    assertThat(shortDebugString(streamInputCall.getNextRequest(1.seconds))).contains("buttons: 4")
+    emulatorView.isPanning = true
+    assertThat(shortDebugString(streamInputCall.getNextRequest(1.seconds))).doesNotContain("buttons:")
+    fakeUi.mouse.release()
+    emulatorView.isPanning = false
+
+    // Re-enable Pan mode and zoom to fit: Pan mode resets automatically.
+    emulatorView.isPanning = true
+    assertThat(emulatorView.isPanning).isTrue()
+    emulatorView.zoom(ZoomType.FIT)
+    fakeUi.layoutAndDispatchEvents()
+    fakeUi.updateToolbarsIfNecessary()
+    assertThat(emulatorView.isPannable).isFalse()
+    assertThat(emulatorView.isPanning).isFalse()
+
+    // Disconnecting from the emulator clears Pan mode.
+    emulatorView.zoom(ZoomType.ACTUAL)
+    fakeUi.layoutAndDispatchEvents()
+    emulatorView.isPanning = true
+    assertThat(emulatorView.isPanning).isTrue()
+    emulator.stop()
+    waitForCondition(5.seconds) { !emulatorView.isConnected && emulatorView.displayRectangle == null }
+    assertThat(emulatorView.isPanning).isFalse()
+
+    panel.destroyContent()
+  }
+
+  @Test
+  fun testContextMenuAdvertisementWithOverflowedToolbar() {
+    StudioFlags.RUNNING_DEVICES_CONTEXT_MENU.overrideForTest(true, testRootDisposable)
+    EmulatorSettings.getInstance()::contextMenuAdvertisementShown.override(false, testRootDisposable)
+    ApplicationManager.getApplication().replaceService(JBPopupFactory::class.java, PopupFactoryImpl(), testRootDisposable)
+
+    panel = createWindowPanelForPhone()
+    panel.preferredSize = Dimension(150, 600)
+    val ideRoot =
+      BorderLayoutPanel().apply {
+        size = Dimension(800, 600)
+        addToRight(panel)
+      }
+    fakeUi = FakeUi(ideRoot, parentDisposable = testRootDisposable)
+    fakeUi.layoutAndDispatchEvents()
+
+    panel.createContent(true)
+    fakeUi.updateToolbarsIfNecessary()
+    fakeUi.layoutAndDispatchEvents()
+    getStreamScreenshotCallAndWaitForFrame(panel, 1u)
+
+    val toolbarComponent = panel.mainToolbar.component
+    assertThat(toolbarComponent.components.any { it.isVisible && it.x == Int.MAX_VALUE }).isTrue()
+
+    val layeredPane = UIUtil.getRootPane(ideRoot)!!.layeredPane
+    val label =
+      UIUtil.findComponentsOfType(layeredPane, JLabel::class.java).single {
+        it.text.startsWith("Some toolbar buttons have been moved")
+      }
+    val labelBoundsInRoot = SwingUtilities.convertRectangle(label.parent, label.bounds, ideRoot)
+    // Balloon must be anchored below the right-docked toolbar, not clamped to the top-left of ideRoot due to Int overflow.
+    val buttonBottom = toolbarComponent.components.first { it.isVisible && it.height > 0 }.let { it.y + it.height }
+    assertThat(labelBoundsInRoot.maxX.toInt()).isGreaterThan(panel.x)
+    assertThat(labelBoundsInRoot.y).isGreaterThan(buttonBottom)
+    assertThat(labelBoundsInRoot.y).isLessThan(toolbarComponent.height + 50)
+
+    // Widen so no buttons overflow, then narrow so all buttons overflow, then restore partial overflow.
+    for (width in listOf(500, 30, 150)) {
+      panel.preferredSize = Dimension(width, 600)
+      ideRoot.revalidate()
+      fakeUi.layoutAndDispatchEvents()
+      val bounds = SwingUtilities.convertRectangle(label.parent, label.bounds, ideRoot)
+      assertThat(bounds.maxX.toInt()).isGreaterThan(ideRoot.width / 2)
+      assertThat(bounds.y).isGreaterThan(buttonBottom)
+      assertThat(bounds.y).isLessThan(toolbarComponent.height + 50)
+    }
+
+    // Clicking the advertisement closes it and records that it was shown.
+    val balloonUi = FakeUi(layeredPane)
+    val clickPoint = SwingUtilities.convertPoint(label, Point(label.width / 2, label.height / 2), layeredPane)
+    balloonUi.mouse.click(clickPoint.x, clickPoint.y)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    assertThat(EmulatorSettings.getInstance().contextMenuAdvertisementShown).isTrue()
+    assertThat(UIUtil.findComponentsOfType(layeredPane, JLabel::class.java).filter { it === label }).isEmpty()
+
+    panel.destroyContent()
+  }
+
+  @Test
+  fun testIconDoesNotUseAvdManagerConnection() {
+    val avdFolder = FakeEmulator.createWatchAvd(emulatorRule.avdRoot, androidVersion = AndroidVersion(30, 0))
+    panel = createWindowPanel(avdFolder)
+    val existingConnection = AvdManagerConnection.getDefaultAvdManagerConnection()
+    AvdManagerConnection.setConnectionFactory { _, _ ->
+      if (EventQueue.isDispatchThread()) {
+        throw AssertionError("AvdManagerConnection must not be accessed when resolving panel icon")
+      }
+      existingConnection
+    }
+    try {
+      assertThat((panel.icon as LayeredIcon).getIcon(0)).isEqualTo(StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_WEAR)
+    } finally {
+      AvdManagerConnection.setConnectionFactory { _, _ -> existingConnection }
+    }
   }
 
   private fun createWindowPanelForPhone(): EmulatorToolWindowPanel {

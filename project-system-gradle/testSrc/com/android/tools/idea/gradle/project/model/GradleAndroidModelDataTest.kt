@@ -18,12 +18,14 @@ package com.android.tools.idea.gradle.project.model
 import com.fasterxml.jackson.module.kotlin.isKotlinClass
 import com.google.common.truth.Truth.assertThat
 import java.io.File
+import java.lang.reflect.Modifier
 import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Type
 import kotlin.reflect.KClass
 import kotlin.reflect.KMutableProperty
 import kotlin.reflect.KType
 import kotlin.reflect.KTypeProjection
+import kotlin.reflect.KVisibility
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.jvm.javaField
@@ -49,8 +51,20 @@ private fun validate(klass: KClass<*>) {
     else -> Unit
   }
   val constructorProperties = klass.primaryConstructor?.parameters?.map { it.name }?.toSet().orEmpty()
-  val allFieldBackedProperties = klass.memberProperties.filter { it.javaField != null }.map { it.name }.toSet()
-  assertThat(allFieldBackedProperties - constructorProperties).named("Properties of $klass").isEmpty()
+  // Private @Transient primitive caches (e.g. lazily computed cachedHashCode) are not serialized and intentionally excluded from primary
+  // constructor state.
+  val transientProperties =
+    klass.memberProperties
+      .filter { prop -> prop.javaField?.let { Modifier.isTransient(it.modifiers) } == true }
+      .onEach { prop ->
+        assertThat(prop.visibility).named("Visibility of transient property $prop").isEqualTo(KVisibility.PRIVATE)
+        assertThat(prop.returnType.classifier).named("Type of transient property $prop").isEqualTo(Int::class)
+      }
+      .map { it.name }
+      .toSet()
+  val allSerializedFieldBackedProperties =
+    klass.memberProperties.filter { it.javaField != null && it.name !in transientProperties }.map { it.name }.toSet()
+  assertThat(allSerializedFieldBackedProperties - constructorProperties).named("Properties of $klass").isEmpty()
 
   data class Item(
     val source: Any,
@@ -63,6 +77,7 @@ private fun validate(klass: KClass<*>) {
 
   val itemsToValidate =
     klass.memberProperties
+      .filter { it.name !in transientProperties }
       .mapNotNull { prop -> prop.javaField?.let { prop to it } }
       .map { (prop, field) ->
         val propertyKType = prop.returnType

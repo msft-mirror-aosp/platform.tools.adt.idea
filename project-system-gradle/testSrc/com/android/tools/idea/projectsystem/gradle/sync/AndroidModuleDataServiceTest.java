@@ -21,18 +21,34 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.MockitoAnnotations.initMocks;
 
+import com.android.tools.idea.gradle.project.entities.GradleAndroidModelEntityModifications;
+import com.android.tools.idea.gradle.project.model.GradleAndroidModelImpl;
+import com.android.tools.idea.gradle.project.sync.idea.AndroidGradleProjectEntitySource;
 import com.android.tools.idea.gradle.project.sync.validation.android.AndroidModuleValidator;
 import com.android.tools.idea.testing.AndroidGradleProjectRule;
 import com.android.tools.idea.testing.ProjectFiles;
 import com.intellij.facet.FacetManager;
+import com.intellij.facet.ModifiableFacetModel;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.externalSystem.model.project.ProjectData;
 import com.intellij.openapi.externalSystem.service.project.IdeModifiableModelsProvider;
+import com.intellij.openapi.externalSystem.service.project.IdeModifiableModelsProviderImpl;
 import com.intellij.openapi.externalSystem.service.project.ProjectDataManager;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.project.Project;
+import com.intellij.platform.workspace.jps.entities.ModuleEntity;
+import com.intellij.platform.workspace.jps.entities.ModuleEntityModifications;
+import com.intellij.platform.workspace.storage.EntitySource;
+import com.intellij.platform.workspace.storage.MutableEntityStorage;
 import com.intellij.testFramework.EdtRule;
 import com.intellij.testFramework.RunsInEdt;
+import com.intellij.workspaceModel.ide.legacyBridge.ModuleBridges;
 import java.util.Collections;
+import java.util.Objects;
+import kotlin.Unit;
 import org.jetbrains.android.facet.AndroidFacet;
+import org.jetbrains.plugins.gradle.service.syncAction.GradleSyncPhase;
+import org.jetbrains.plugins.gradle.util.GradleConstants;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -76,6 +92,57 @@ public class AndroidModuleDataServiceTest {
 
     myService.importData(Collections.emptyList(), project, modelsProvider, Collections.emptyMap());
     assertThat(FacetManager.getInstance(appModule).findFacet(AndroidFacet.ID, AndroidFacet.NAME)).isNull();
+  }
+
+  @Test
+  public void testRemoveDataStripsAndroidFacetEvenForPhasedSyncEntity() {
+    Project project = projectRule.getProject();
+    String basePath = Objects.requireNonNull(project.getBasePath());
+    Module appModule = createModuleWithAndroidFacet(project, "app");
+
+    IdeModifiableModelsProviderImpl modelsProvider =
+      (IdeModifiableModelsProviderImpl)ProjectDataManager.getInstance().createModifiableModelsProvider(project);
+    try {
+      attachGradleAndroidModelEntity(
+        modelsProvider,
+        appModule,
+        new AndroidGradleProjectEntitySource(basePath, GradleSyncPhase.SOURCE_SET_MODEL_PHASE));
+
+      ProjectData projectData = new ProjectData(GradleConstants.SYSTEM_ID, project.getName(), basePath, basePath);
+      myService.removeData(() -> Collections.singletonList(appModule), Collections.emptyList(), projectData, project, modelsProvider);
+
+      assertThat(modelsProvider.getModifiableFacetModel(appModule).getFacetByType(AndroidFacet.ID)).isNull();
+    }
+    finally {
+      ApplicationManager.getApplication().runWriteAction(modelsProvider::dispose);
+    }
+  }
+
+  private static Module createModuleWithAndroidFacet(Project project, String name) {
+    Module module = ProjectFiles.createModule(project, name);
+    ApplicationManager.getApplication().runWriteAction(() -> {
+      ModifiableFacetModel facetModel = FacetManager.getInstance(module).createModifiableModel();
+      facetModel.addFacet(FacetManager.getInstance(module).createFacet(AndroidFacet.getFacetType(), AndroidFacet.NAME, null));
+      facetModel.commit();
+    });
+    return module;
+  }
+
+  private static void attachGradleAndroidModelEntity(
+    IdeModifiableModelsProviderImpl modelsProvider,
+    Module module,
+    EntitySource entitySource
+  ) {
+    MutableEntityStorage storage = modelsProvider.getActualStorageBuilder();
+    ModuleEntity moduleEntity = Objects.requireNonNull(ModuleBridges.findModuleEntity(module, storage));
+    GradleAndroidModelImpl androidModel = mock(GradleAndroidModelImpl.class);
+    when(androidModel.getModuleName()).thenReturn(module.getName());
+    ModuleEntityModifications.modifyModuleEntity(storage, moduleEntity, builder -> {
+      GradleAndroidModelEntityModifications.setGradleAndroidModel(
+        builder,
+        GradleAndroidModelEntityModifications.createGradleAndroidModelEntity(androidModel, entitySource));
+      return Unit.INSTANCE;
+    });
   }
 
 }

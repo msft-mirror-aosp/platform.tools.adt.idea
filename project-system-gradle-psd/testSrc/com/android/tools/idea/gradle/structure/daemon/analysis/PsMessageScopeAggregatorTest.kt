@@ -52,6 +52,16 @@ class PsMessageScopeAggregatorTest {
   }
 
   @Test
+  fun simpleNullBuildType() {
+    val aggregator = PsMessageScopeAggregator(setOf(), listOf())
+    assertThat(aggregator.aggregate(setOf(PsMessageScope(buildType = null))), equalTo(setOf(PsMessageAggregatedScope(buildType = null))))
+    assertThat(
+      aggregator.aggregate(setOf(PsMessageScope(buildType = null, artifact = "Test"))),
+      equalTo(setOf(PsMessageAggregatedScope(buildType = null, scope = "Test"))),
+    )
+  }
+
+  @Test
   fun withOneDimensionAllFlavors() {
     val aggregator = PsMessageScopeAggregator(setOf("debug", "release"), listOf(setOf("A", "B", "C")))
     assertThat(

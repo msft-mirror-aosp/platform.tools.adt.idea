@@ -23,21 +23,39 @@ import com.android.template.engine.TemplateFileEntry
 import com.android.template.engine.TemplateFileLoader
 import com.android.template.engine.TemplateMessageSink
 import com.android.template.engine.TemplateMetadata
+import com.android.tools.idea.testing.AndroidGradleTests
 import com.android.tools.idea.testing.ResolvedAgpVersionSoftwareEnvironment
 import java.io.File
 
 object TemplateEngineTestUtils {
+  /**
+   * The compile SDK used to build projects generated from the bundled templates. It must satisfy the `minCompileSdk` of the template's
+   * dependencies (e.g. the Compose BOM) and be available as `//prebuilts/studio/sdk:platforms/android-<version>` test data.
+   */
+  const val COMPILE_SDK_FOR_TEMPLATE_TESTS = "37.1"
+
   fun createTestTemplateMetadata(
     name: String = "Test Template",
     shortName: String = "test-template",
     tags: List<String> = emptyList(),
+    minSdkDefault: String? = null,
+    additionalArguments: Map<String, String> = emptyMap(),
   ): TemplateMetadata {
+    val arguments = listOfNotNull(minSdkDefault?.let { "minSdk" to it }) + additionalArguments.toList()
+    val argumentsJson =
+      if (arguments.isNotEmpty()) {
+        val argumentList =
+          arguments.joinToString(",") { (id, defaultValue) -> """{"id": "$id", "description": "$id", "default-value": "$defaultValue"}""" }
+        """, "arguments": [$argumentList]"""
+      } else {
+        ""
+      }
     val json =
       """
       {
         "name": "$name",
         "short-name": "$shortName",
-        "tags": [${tags.joinToString(",") { "\"$it\"" }}]
+        "tags": [${tags.joinToString(",") { "\"$it\"" }}]$argumentsJson
       }
       """
         .trimIndent()
@@ -50,10 +68,12 @@ object TemplateEngineTestUtils {
     name: String = "Test Template",
     shortName: String = "test-template",
     tags: List<String> = emptyList(),
+    minSdkDefault: String? = null,
     files: List<TemplateFileEntry> = emptyList(),
     extraFiles: List<TemplateFileEntry> = emptyList(),
+    additionalArguments: Map<String, String> = emptyMap(),
   ): TemplateDefinition {
-    val metadata = createTestTemplateMetadata(name, shortName, tags)
+    val metadata = createTestTemplateMetadata(name, shortName, tags, minSdkDefault, additionalArguments)
     val dummyLoader =
       object : TemplateFileLoader {
         override val storage: TemplateDefinitionStorage =
@@ -81,7 +101,7 @@ object TemplateEngineTestUtils {
       var content = appBuildGradle.readText()
       content = content.replace(Regex("""alias\(libs\.plugins\.kotlin\.serialization\)"""), "")
       content = content.replace(Regex("""kotlin\s*\{\s*jvmToolchain\(\s*17\s*\)\s*\}"""), "")
-      content = content.replace(Regex("""compileSdk(Version)?\s*(=\s*)?"?(android-)?\d+"?"""), "compileSdk = 36")
+      content = AndroidGradleTests.updateCompileSdkVersion(content, COMPILE_SDK_FOR_TEMPLATE_TESTS)
       appBuildGradle.writeText(content)
     }
 

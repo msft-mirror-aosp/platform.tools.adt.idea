@@ -19,6 +19,7 @@ import com.android.tools.idea.IdeInfo;
 import com.android.tools.idea.gradle.project.sync.idea.data.model.ProjectCleanupModel;
 import com.android.tools.idea.gradle.project.sync.setup.post.ProjectCleanup;
 import com.intellij.openapi.externalSystem.model.DataNode;
+import com.intellij.openapi.externalSystem.model.project.ProjectData;
 import com.intellij.openapi.externalSystem.service.project.IdeModifiableModelsProvider;
 import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.EdtRule;
@@ -34,6 +35,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static com.android.tools.idea.gradle.project.sync.idea.data.service.AndroidProjectKeys.PROJECT_CLEANUP_MODEL;
+import static com.android.tools.idea.gradle.util.GradleProjectSystemUtil.GRADLE_SYSTEM_ID;
 import static org.junit.Assert.assertSame;
 import static org.mockito.Mockito.*;
 import static org.mockito.MockitoAnnotations.initMocks;
@@ -84,6 +86,15 @@ public class ProjectCleanupDataServiceTest {
     myDataService.importData(myDataNodes, null, getProject(), myModelsProvider);
 
     verify(myProjectCleanup, times(1)).cleanUpProject(getProject(), myModelsProvider, null);
+  }
+
+  @Test
+  public void testImportDataPassesRootProjectPathFromProjectData() {
+    ProjectData projectData = new ProjectData(GRADLE_SYSTEM_ID, "project", "/root", "/root");
+
+    myDataService.importData(myDataNodes, projectData, getProject(), myModelsProvider);
+
+    verify(myProjectCleanup, times(1)).cleanUpProject(getProject(), myModelsProvider, null, "/root");
   }
 
   private Project getProject() {

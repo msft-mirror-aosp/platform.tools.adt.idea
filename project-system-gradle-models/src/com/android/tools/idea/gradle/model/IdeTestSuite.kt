@@ -21,8 +21,8 @@ package com.android.tools.idea.gradle.model
  * At the project level, you will find information related to the suites like the configured source folders as well as the JUnit engines
  * configured to run the tests.
  *
- * At the variant level [IdeTestSuiteVariantTarget] will provide information like which devices are targeted and the Gradle task to run
- * execute the test suite.
+ * At the variant level [IdeTestSuiteComponent] will provide information like which devices are targeted and the Gradle task to execute the
+ * test suite.
  */
 interface IdeTestSuite {
   /** Test suite name. */
@@ -40,4 +40,32 @@ interface IdeTestSuite {
 
   /** Targeted variants by name. */
   val targetedVariants: Collection<String>
+}
+
+/**
+ * The JUnit Platform `TestEngine.getId()` of the engine that runs Compose Preview screenshot tests.
+ *
+ * Must match `PreviewScreenshotTestEngine.getId()` (in `screenshot-validation-junit-engine`) and
+ * `ScreenshotAgpTestSuiteImpl.SCREENSHOT_TEST_ENGINE_ID` (in `ScreenshotTestSuiteImpl.kt` in AGP), which adds this ID to
+ * [IdeJUnitEngineInfo.includedEngines] for screenshot test suites. Defined here as the single Studio-side constant because neither
+ * `sdk-common` nor `builder-model` exposes JUnit engine IDs.
+ */
+const val SCREENSHOT_TEST_ENGINE_ID = "preview-screenshot-test-engine"
+
+/** Whether this test suite runs Compose Preview screenshot tests, i.e. includes the [SCREENSHOT_TEST_ENGINE_ID] JUnit engine. */
+fun IdeTestSuite.isScreenshotTestSuite(): Boolean = junitEngineInfo.includedEngines.contains(SCREENSHOT_TEST_ENGINE_ID)
+
+/**
+ * The source set names of this test suite, one per source. Studio creates one IDE module per source set.
+ *
+ * AGP names the only source of a single-source test suite after the test suite, and the sources of a test suite with several sources
+ * `<suite>Test` (host jar), `<suite>AndroidTest` (test APK) and `<suite>Assets` (assets). AGP rejects builds in which these names collide,
+ * and adds an assets source to a test suite that declares none, so this list is never empty and has no duplicates.
+ */
+val IdeTestSuite.sourceSetNames: List<String>
+  get() = sources.map { it.name }
+
+/** Returns the test suite of this project that [component] applies to its variant, or null if this project does not define it. */
+fun IdeAndroidProject.findTestSuite(component: IdeTestSuiteComponentCore): IdeTestSuite? = testSuites.find {
+  it.name == component.suiteName
 }

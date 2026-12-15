@@ -19,7 +19,9 @@ import com.android.emulator.control.ParameterValue
 import com.android.emulator.control.PhysicalModelValue
 import com.android.emulator.control.PhysicalModelValue.PhysicalType
 import com.android.tools.idea.streaming.StreamingBundle.message
+import com.android.tools.idea.streaming.core.EdtAnyModality
 import com.android.tools.idea.streaming.core.cleanNegativeZero
+import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.Feature
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.utils.throwIfCancellation
 import com.intellij.openapi.ui.DialogPanel
@@ -43,6 +45,7 @@ import javax.swing.JTextField
 import javax.swing.SwingConstants
 import javax.swing.event.DocumentEvent
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.launch
@@ -53,9 +56,9 @@ import kotlinx.coroutines.withContext
  * heart rate), providing functionality similar to the Additional sensors tab in extended controls.
  */
 internal class SensorsDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("sensors.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(emulator, message("sensors.dialog.title", emulator.emulatorId.avdName), ::SensorsDialog) {
 
-  private val hasHeartRateSensor = emulator.emulatorConfig.hasHeartRateSensor
+  private val hasHeartRateSensor = Feature.HEART_RATE_SENSOR in emulator.emulatorConfig.features
 
   override val dimensionServiceKey: String
     get() = if (hasHeartRateSensor) "${super.dimensionServiceKey}.heartRate" else super.dimensionServiceKey
@@ -443,13 +446,13 @@ internal class SensorsDialog(emulator: EmulatorController) :
     val initialStateJob = coroutineScope.launch {
       try {
         val modelValue = emulator.callWithRetry { getPhysicalModel(type) }
-        withContext(uiContext) {
+        withContext(Dispatchers.EdtAnyModality) {
           onStateLoaded(modelValue.value)
           updateUi()
         }
       } catch (e: Exception) {
         e.throwIfCancellation()
-        withContext(uiContext) {
+        withContext(Dispatchers.EdtAnyModality) {
           showError(e)
         }
       }
@@ -466,7 +469,7 @@ internal class SensorsDialog(emulator: EmulatorController) :
           emulator.callWithRetry { setPhysicalModel(modelValue) }
         } catch (e: Exception) {
           e.throwIfCancellation()
-          withContext(uiContext) {
+          withContext(Dispatchers.EdtAnyModality) {
             showError(e)
           }
         }

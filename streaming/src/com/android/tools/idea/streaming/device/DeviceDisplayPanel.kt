@@ -93,8 +93,6 @@ internal class DeviceDisplayPanel(
         }
       }
 
-      override fun onEndOfVideoStream() {}
-
       override fun onInvalidFrame(e: InvalidFrameException) {}
     }
 

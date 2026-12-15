@@ -15,7 +15,7 @@
  */
 package com.android.tools.idea.preview.util.device
 
-import com.android.tools.idea.kotlin.tryEvaluateConstant
+import com.android.tools.idea.kotlin.tryEvaluateConstantAsText
 import com.android.tools.preview.config.PARAMETER_DEVICE
 import com.intellij.lang.injection.MultiHostRegistrar
 import com.intellij.lang.injection.general.Injection
@@ -31,18 +31,29 @@ import com.intellij.psi.PsiLiteralExpression
 import com.intellij.psi.PsiNameValuePair
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.util.parentOfType
+import org.jetbrains.kotlin.analysis.api.analyze
+import org.jetbrains.kotlin.analysis.api.permissions.KaAllowAnalysisFromWriteAction
+import org.jetbrains.kotlin.analysis.api.permissions.KaAllowAnalysisOnEdt
+import org.jetbrains.kotlin.analysis.api.permissions.allowAnalysisFromWriteAction
+import org.jetbrains.kotlin.analysis.api.permissions.allowAnalysisOnEdt
 import org.jetbrains.kotlin.idea.KotlinLanguage
-import org.jetbrains.kotlin.psi.KtNameReferenceExpression
-import org.jetbrains.kotlin.psi.KtSimpleNameExpression
+import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
+import org.jetbrains.kotlin.psi.KtStringTemplateEntryWithExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtValueArgument
+import org.jetbrains.kotlin.psi.psiUtil.getContentRange
 
 /**
  * Denotes which [PsiElement] may be injected with the [DeviceSpecLanguage].
  *
- * For the @Preview device parameter, the first [KtStringTemplateExpression] in Kotlin, or [PsiLiteralExpression] in Java, may be injected.
- * [KtDeviceSpecInjectionPerformer] will handle injecting all other [KtStringTemplateExpression] present in the parameter's value in Kotlin.
- * In Java, string concatenation in the device parameter is not supported as [JavaInjectionPerformer] takes precedence over other
+ * For the @Preview device parameter, the argument expression in Kotlin, or the first [PsiLiteralExpression] in Java, may be injected.
+ * [KtDeviceSpecInjectionPerformer] will handle injecting all [KtStringTemplateExpression]s present in the parameter's value in Kotlin. In
+ * Java, string concatenation in the device parameter is not supported as [JavaInjectionPerformer] takes precedence over other
  * [LanguageInjectionPerformer]s. [JavaInjectionPerformer] does not handle string concatenation with references to other variables properly.
  *
  * To identify which @Preview is a valid preview annotation, subclasses must implement [isInPreviewAnnotation].
@@ -120,21 +131,21 @@ class KtDeviceSpecInjectionPerformer : LanguageInjectionPerformer {
   }
 
   override fun performInjection(registrar: MultiHostRegistrar, injection: Injection, context: PsiElement): Boolean {
-    val containingExpression = context.parentOfType<KtValueArgument>()?.getArgumentExpression() ?: return false
+    if (
+      injection.injectedLanguage != DeviceSpecLanguage ||
+        injection.prefix.isNotEmpty() ||
+        injection.suffix.isNotEmpty() ||
+        !isKotlinDeviceSpecParameter(context)
+    ) {
+      return false
+    }
+    val containingExpression = context as? KtExpression ?: return false
 
-    val internalExpressions =
-      PsiTreeUtil.collectElements(containingExpression) {
-        when {
-          it is PsiLanguageInjectionHost && it.children.isNotEmpty() -> true
-          it is KtNameReferenceExpression -> true
-          else -> false
-        }
-      }
-    val injectionSegments = internalExpressions.collectInjectionSegments()
+    val injectionSegments = containingExpression.collectInjectionSegments()
     if (injectionSegments.isEmpty()) {
       return false
     }
-    registrar.startInjecting(injection.injectedLanguage ?: return false)
+    registrar.startInjecting(DeviceSpecLanguage)
     injectionSegments.forEach { it.injectTo(registrar) }
     registrar.doneInjecting()
     return true
@@ -144,45 +155,102 @@ class KtDeviceSpecInjectionPerformer : LanguageInjectionPerformer {
 /** Contains the information used by [MultiHostRegistrar] when injecting a concatenated Language (in segments). */
 private data class InjectionSegment(
   val injectionHost: PsiLanguageInjectionHost,
+  val rangeInsideHost: TextRange,
   val precedingContent: String = "",
   val followingContent: String = "",
 ) {
   fun injectTo(registrar: MultiHostRegistrar) {
-    registrar.addPlace(precedingContent, followingContent, injectionHost, TextRange.from(1, injectionHost.textLength - 1))
+    registrar.addPlace(precedingContent, followingContent, injectionHost, rangeInsideHost)
   }
 }
 
 /**
- * Organizes the elements so that the values of elements referencing a constant are added as a suffix or prefix of a
- * [PsiLanguageInjectionHost] element, depending on their order.
+ * Organizes the elements in [this] expression (across `+` concatenations and string template interpolations) so that resolved constant
+ * values are added as a prefix or suffix of the adjacent [PsiLanguageInjectionHost] literal range.
  *
  * @see InjectionSegment
  */
-private fun Array<PsiElement>.collectInjectionSegments(): List<InjectionSegment> {
+@OptIn(KaAllowAnalysisOnEdt::class, KaAllowAnalysisFromWriteAction::class)
+private fun KtExpression.collectInjectionSegments(): List<InjectionSegment> {
   val collectedSegments = mutableListOf<InjectionSegment>()
+  var pendingConstant = ""
 
-  var prefixConstant = ""
-  var suffixConstant = ""
-  var lastHost: PsiLanguageInjectionHost? = null
-  this.forEach { expression ->
-    when (expression) {
-      is PsiLanguageInjectionHost -> {
-        lastHost?.let {
-          collectedSegments.add(InjectionSegment(injectionHost = it, precedingContent = prefixConstant, followingContent = ""))
-          prefixConstant = ""
+  fun appendSegment(host: PsiLanguageInjectionHost, range: TextRange) {
+    collectedSegments.add(InjectionSegment(injectionHost = host, rangeInsideHost = range, precedingContent = pendingConstant))
+    pendingConstant = ""
+  }
+
+  // Injection performers can be invoked from EDT and write actions (e.g. live-template completion
+  // insertion and code formatting).
+  allowAnalysisOnEdt {
+    allowAnalysisFromWriteAction {
+      analyze(this@collectInjectionSegments) {
+        val analysisSession = this
+
+        fun visit(expression: KtExpression?) {
+          when (expression) {
+            null -> Unit
+            is KtParenthesizedExpression -> visit(expression.expression)
+            is KtBinaryExpression -> {
+              if (
+                expression.operationToken == KtTokens.PLUS &&
+                  PsiTreeUtil.findChildOfType(expression, KtStringTemplateExpression::class.java, false) != null
+              ) {
+                visit(expression.left)
+                visit(expression.right)
+              } else {
+                pendingConstant += expression.tryEvaluateConstantAsText(analysisSession) ?: ""
+              }
+            }
+            is KtStringTemplateExpression -> {
+              if (!expression.isValidHost) return
+              var literalStartOffset = -1
+              var literalEndOffset = -1
+
+              fun flushLiteralRange() {
+                if (literalStartOffset >= 0) {
+                  appendSegment(expression, TextRange(literalStartOffset, literalEndOffset))
+                  literalStartOffset = -1
+                  literalEndOffset = -1
+                }
+              }
+
+              for (entry in expression.entries) {
+                when (entry) {
+                  is KtLiteralStringTemplateEntry,
+                  is KtEscapeStringTemplateEntry -> {
+                    if (literalStartOffset < 0) {
+                      literalStartOffset = entry.startOffsetInParent
+                    }
+                    literalEndOffset = entry.startOffsetInParent + entry.textLength
+                  }
+                  is KtStringTemplateEntryWithExpression -> {
+                    flushLiteralRange()
+                    pendingConstant += entry.expression?.tryEvaluateConstantAsText(analysisSession) ?: ""
+                  }
+                  else -> flushLiteralRange()
+                }
+              }
+              flushLiteralRange()
+              if (expression.entries.isEmpty() || expression.entries.last() is KtStringTemplateEntryWithExpression) {
+                appendSegment(expression, TextRange.from(expression.getContentRange().endOffset, 0))
+              }
+            }
+            else -> {
+              pendingConstant += expression.tryEvaluateConstantAsText(analysisSession) ?: ""
+            }
+          }
         }
 
-        prefixConstant = suffixConstant
-        suffixConstant = ""
-        lastHost = expression
-      }
-      is KtSimpleNameExpression -> {
-        suffixConstant += expression.tryEvaluateConstant() ?: ""
+        visit(this@collectInjectionSegments)
       }
     }
   }
-  lastHost?.let {
-    collectedSegments.add(InjectionSegment(injectionHost = it, precedingContent = prefixConstant, followingContent = suffixConstant))
+
+  if (pendingConstant.isNotEmpty() && collectedSegments.isNotEmpty()) {
+    val lastIndex = collectedSegments.lastIndex
+    val last = collectedSegments[lastIndex]
+    collectedSegments[lastIndex] = last.copy(followingContent = last.followingContent + pendingConstant)
   }
   return collectedSegments
 }
@@ -195,8 +263,10 @@ private fun isDeviceSpecParameter(psiElement: PsiElement): Boolean =
   }
 
 private fun isKotlinDeviceSpecParameter(psiElement: PsiElement): Boolean {
-  val valueArgument = psiElement.parentOfType<KtValueArgument>() ?: return false
-  return valueArgument.isForDeviceParameter() && valueArgument.getFirstStringExpression() === psiElement
+  val valueArgument = psiElement.parent as? KtValueArgument ?: return false
+  return valueArgument.isForDeviceParameter() &&
+    valueArgument.getArgumentExpression() === psiElement &&
+    valueArgument.getFirstStringExpression() != null
 }
 
 private fun isJavaDeviceSpecParameter(psiElement: PsiElement): Boolean {

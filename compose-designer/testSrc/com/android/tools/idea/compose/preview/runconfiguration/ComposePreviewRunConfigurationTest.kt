@@ -20,14 +20,26 @@ import com.android.tools.idea.compose.ComposeProjectRule
 import com.android.tools.idea.compose.preview.message
 import com.android.tools.idea.run.ApkProvisionException
 import com.android.tools.idea.run.ApplicationIdProvider
+import com.android.tools.idea.run.ValidationError
+import com.android.tools.idea.testing.addFileToProjectAndInvalidate
 import com.google.common.truth.Truth.assertThat
 import com.google.wireless.android.sdk.stats.ComposeDeployEvent
+import com.intellij.execution.ExecutionException
+import com.intellij.execution.executors.DefaultRunExecutor
+import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.util.JDOMUtil
+import com.intellij.testFramework.DumbModeTestUtils
+import com.intellij.testFramework.runInEdtAndGet
+import com.intellij.testFramework.runInEdtAndWait
 import org.jdom.Element
 import org.jetbrains.android.facet.AndroidFacet
+import org.jetbrains.android.util.AndroidBundle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -166,5 +178,100 @@ class ComposePreviewRunConfigurationTest {
 
     val errors = configurationWithTestPackage.validate(null)
     assertThat(errors.map { it.message }).doesNotContain(message("run.configuration.library.no.android.test"))
+  }
+
+  @Test
+  fun testValidateWithNonNullComposableMethodFqnOffEdtAndFromValidateBeforeRun() {
+    projectRule.fixture.addFileToProjectAndInvalidate(
+      "src/com/example/MyPreview.kt",
+      """
+      package com.example
+      import androidx.compose.runtime.Composable
+      import androidx.compose.ui.tooling.preview.Preview
+      @Preview
+      @Composable
+      fun MyPreview() {}
+      """
+        .trimIndent(),
+    )
+    val factory = ComposePreviewRunConfigurationType().configurationFactories[0]
+    val config =
+      object : ComposePreviewRunConfiguration(project, factory) {
+        override fun getApplicationIdProvider(): ApplicationIdProvider =
+          object : ApplicationIdProvider {
+            override fun getPackageName(): String = "com.example.app"
+
+            override fun getTestPackageName(): String = "com.example.app.test"
+          }
+
+        fun callValidateBeforeRun() {
+          validateBeforeRun(DefaultRunExecutor.getRunExecutorInstance(), DataContext.EMPTY_CONTEXT)
+        }
+      }
+    config.setModule(projectRule.module)
+    config.composableMethodFqn = "com.example.MyPreviewKt.MyPreview"
+
+    // Background thread without an outer ReadAction must not throw ReadAccessNotAllowedException.
+    assertFalse(ApplicationManager.getApplication().isDispatchThread)
+    assertFalse(ApplicationManager.getApplication().isReadAccessAllowed)
+    val validErrors = config.validate(null)
+    assertThat(validErrors.map { it.message })
+      .doesNotContain(message("run.configuration.no.valid.composable.set", config.composableMethodFqn!!))
+
+    // Background thread while already holding an outer ReadAction exercises the nested NBRA path
+    // (ExecutionManagerImpl -> RunManagerImpl.canRunConfiguration -> checkConfiguration -> validate).
+    val validUnderReadLockErrors = ReadAction.compute<List<ValidationError>, RuntimeException> { config.validate(null) }
+    assertThat(validUnderReadLockErrors.map { it.message })
+      .doesNotContain(message("run.configuration.no.valid.composable.set", config.composableMethodFqn!!))
+
+    // EDT validate(null) exercises isValidComposableSet()'s runWithModalProgressBlocking path directly.
+    val validEdtErrors = runInEdtAndGet { config.validate(null) }
+    assertThat(validEdtErrors.map { it.message })
+      .doesNotContain(message("run.configuration.no.valid.composable.set", config.composableMethodFqn!!))
+
+    // validateBeforeRun from EDT also runs synchronously through the same EDT runWithModalProgressBlocking path.
+    // ComposeProjectRule uses an in-memory project without an Android SDK, so the missing-SDK error is reported.
+    val executionException = assertThrows(ExecutionException::class.java) { runInEdtAndWait { config.callValidateBeforeRun() } }
+    assertThat(executionException).hasMessageThat().isEqualTo(AndroidBundle.message("select.platform.error"))
+
+    // Non-existent composable produces the expected fatal error both off-EDT and on-EDT.
+    config.composableMethodFqn = "com.example.MyPreviewKt.MissingPreview"
+    val invalidErrors = config.validate(null)
+    assertThat(invalidErrors.map { it.message })
+      .contains(message("run.configuration.no.valid.composable.set", config.composableMethodFqn!!))
+    val invalidEdtErrors = runInEdtAndGet { config.validate(null) }
+    assertThat(invalidEdtErrors.map { it.message })
+      .contains(message("run.configuration.no.valid.composable.set", config.composableMethodFqn!!))
+  }
+
+  @Test
+  fun testValidateInDumbModeDoesNotThrowIndexNotReadyException() {
+    val factory = ComposePreviewRunConfigurationType().configurationFactories[0]
+    val config =
+      object : ComposePreviewRunConfiguration(project, factory) {
+        override fun getApplicationIdProvider(): ApplicationIdProvider =
+          object : ApplicationIdProvider {
+            override fun getPackageName(): String = "com.example.app"
+
+            override fun getTestPackageName(): String = "com.example.app.test"
+          }
+      }
+    config.setModule(projectRule.module)
+    config.composableMethodFqn = "com.example.MyPreviewKt.MyPreview"
+
+    DumbModeTestUtils.runInDumbModeSynchronously(project) {
+      val errors = config.validate(null)
+      assertThat(errors.map { it.message })
+        .doesNotContain(message("run.configuration.no.valid.composable.set", config.composableMethodFqn!!))
+
+      config.composableMethodFqn = null
+      assertThat(config.validate(null).map { it.message }).contains(message("run.configuration.no.valid.composable.set", ""))
+
+      config.composableMethodFqn = ""
+      assertThat(config.validate(null).map { it.message }).contains(message("run.configuration.no.valid.composable.set", ""))
+
+      config.composableMethodFqn = "   "
+      assertThat(config.validate(null).map { it.message }).contains(message("run.configuration.no.valid.composable.set", "   "))
+    }
   }
 }

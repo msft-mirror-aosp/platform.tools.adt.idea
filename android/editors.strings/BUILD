@@ -4,6 +4,19 @@ load("//tools/base/bazel:bazel.bzl", "iml_module")
 iml_module(
     name = "intellij.android.core.editors.strings",
     iml_files = ["intellij.android.core.editors.strings.iml"],
+    split_test_targets = {
+        "perfgate": {
+            "tags": [
+                "noci:studio-linux",
+                "noci:studio-win",
+                "ci:perfgate-linux",
+            ],
+            "test_filter": "com.android.tools.idea.editors.strings.PerfgateTranslationsEditorTest",
+            # An hour, far more than the worst case of PerfgateTranslationsEditorTest's TIMEOUT, so a slow run still reports its failure.
+            "timeout": "eternal",
+        },
+        "non-perfgate": {},
+    },
     # do not sort: must match IML order
     test_class = "com.android.tools.idea.IdeaTestSuite",
     # keep sorted
@@ -33,6 +46,7 @@ iml_module(
         "//tools/adt/idea/adt-ui:intellij.android.adt.ui.tests",
         "//tools/base/flags:studio.android.sdktools.flags.tests",
         "@intellij//:intellij.xml.psi",
+        "//tools/base/perf-logger:studio.perf-logger",
     ],
     test_friends = ["//tools/adt/idea/android:intellij.android.core"],
     test_jvm_flags = [

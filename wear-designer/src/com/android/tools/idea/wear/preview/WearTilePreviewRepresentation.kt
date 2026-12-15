@@ -19,7 +19,6 @@ import com.android.annotations.concurrency.UiThread
 import com.android.tools.idea.common.model.NlModel
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.preview.PreviewElementModelAdapter
-import com.android.tools.idea.preview.actions.CommonPreviewActionManager
 import com.android.tools.idea.preview.analytics.PreviewRefreshEventBuilder
 import com.android.tools.idea.preview.analytics.PreviewRefreshTracker
 import com.android.tools.idea.preview.animation.AnimationPreview
@@ -79,7 +78,7 @@ internal class WearTilePreviewRepresentation(
 }
 
 private fun NlSurfaceBuilder.configureDesignSurface(navigationHandler: NavigationHandler) {
-  setActionManagerProvider { CommonPreviewActionManager(it, navigationHandler) }
+  setActionManagerProvider { WearTilePreviewActionManager(it, navigationHandler) }
   setSupportedActions(WEAR_TILE_SUPPORTED_ACTIONS)
   setScreenViewProvider(WEAR_TILE_SCREEN_VIEW_PROVIDER, false)
 }

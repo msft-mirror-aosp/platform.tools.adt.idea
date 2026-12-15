@@ -57,11 +57,6 @@ public class CaptureNodeHRenderer implements HRenderer<CaptureNode> {
     myTextFitsPredicate = textFitPredicate;
   }
 
-  @VisibleForTesting
-  public CaptureNodeHRenderer() {
-    this(CaptureDetails.Type.CALL_CHART);
-  }
-
   public CaptureNodeHRenderer(@NotNull CaptureDetails.Type type) {
     this(type, (text, metrics, width, height) -> metrics.stringWidth(text) <= width && metrics.getHeight() <= height);
   }

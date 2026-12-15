@@ -18,12 +18,16 @@ package com.android.tools.idea.preview.modes
 import com.android.tools.idea.common.layout.SurfaceLayoutOption
 import com.android.tools.idea.preview.Colors
 import com.android.tools.idea.preview.findMatchingElement
+import com.android.tools.idea.uibuilder.scene.RealTimeSessionClock
+import com.android.tools.idea.uibuilder.scene.SessionClock
+import com.android.tools.idea.uibuilder.scene.SteppingSessionClock
 import com.android.tools.preview.PreviewElement
 import com.google.common.base.Objects
 import com.intellij.analysis.problemsView.toolWindow.ProblemsViewToolWindowUtils
 import com.intellij.openapi.actionSystem.DataKey
 import com.intellij.openapi.project.Project
 import java.awt.Color
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -62,6 +66,22 @@ sealed class PreviewMode {
 
   val isFocus: Boolean
     get() = this is Focus
+
+  /**
+   * Creates a [SessionClock] appropriate for this [PreviewMode].
+   *
+   * Static preview modes ([Default], [Focus], [UiCheck]) use a [SteppingSessionClock] that increments by 500ms on each read so callbacks
+   * execute deterministically without waiting in real time. Dynamic modes ([Interactive], [AnimationInspection]) use a
+   * [RealTimeSessionClock] to better simulate an interactive session.
+   */
+  fun createSessionClock(): SessionClock =
+    when (this) {
+      is Default,
+      is Focus,
+      is UiCheck -> SteppingSessionClock(step = 500.milliseconds)
+      is Interactive,
+      is AnimationInspection -> RealTimeSessionClock()
+    }
 
   /** Background color. */
   open val backgroundColor: Color = Colors.DEFAULT_BACKGROUND_COLOR

@@ -25,15 +25,29 @@ import com.android.tools.preview.config.PARAMETER_BACKGROUND_COLOR
 import com.android.tools.preview.config.PARAMETER_DEVICE
 import com.android.tools.preview.config.PARAMETER_FONT_SCALE
 import com.android.tools.preview.config.PARAMETER_GROUP
+import com.android.tools.preview.config.PARAMETER_HARDWARE_CHIN_SIZE
+import com.android.tools.preview.config.PARAMETER_HARDWARE_CUTOUT
 import com.android.tools.preview.config.PARAMETER_HARDWARE_DENSITY
 import com.android.tools.preview.config.PARAMETER_HARDWARE_DEVICE
 import com.android.tools.preview.config.PARAMETER_HARDWARE_DIM_UNIT
+import com.android.tools.preview.config.PARAMETER_HARDWARE_EXPAND
 import com.android.tools.preview.config.PARAMETER_HARDWARE_HEIGHT
+import com.android.tools.preview.config.PARAMETER_HARDWARE_IS_ROUND
+import com.android.tools.preview.config.PARAMETER_HARDWARE_MAX_HEIGHT
+import com.android.tools.preview.config.PARAMETER_HARDWARE_MAX_WIDTH
+import com.android.tools.preview.config.PARAMETER_HARDWARE_NAVIGATION
 import com.android.tools.preview.config.PARAMETER_HARDWARE_ORIENTATION
+import com.android.tools.preview.config.PARAMETER_HARDWARE_SCROLL_TO
 import com.android.tools.preview.config.PARAMETER_HARDWARE_WIDTH
 import com.android.tools.preview.config.PARAMETER_HEIGHT
 import com.android.tools.preview.config.PARAMETER_HEIGHT_DP
 import com.android.tools.preview.config.PARAMETER_LOCALE
+import com.android.tools.preview.config.PARAMETER_MEDIA_QUERY_CAMERA
+import com.android.tools.preview.config.PARAMETER_MEDIA_QUERY_DISTANCE
+import com.android.tools.preview.config.PARAMETER_MEDIA_QUERY_KEYBOARD
+import com.android.tools.preview.config.PARAMETER_MEDIA_QUERY_MIC
+import com.android.tools.preview.config.PARAMETER_MEDIA_QUERY_POINTER
+import com.android.tools.preview.config.PARAMETER_MEDIA_QUERY_WINDOW_POSTURE
 import com.android.tools.preview.config.PARAMETER_NAME
 import com.android.tools.preview.config.PARAMETER_SHOW_BACKGROUND
 import com.android.tools.preview.config.PARAMETER_SHOW_DECORATION
@@ -77,12 +91,26 @@ internal open class PreviewPickerTracker : BaseComposePickerTracker() {
           PARAMETER_UI_MODE -> PreviewPickerParameter.UI_MODE
           PARAMETER_LOCALE -> PreviewPickerParameter.LOCALE
           PARAMETER_DEVICE,
-          PARAMETER_HARDWARE_DEVICE -> PreviewPickerParameter.DEVICE
+          PARAMETER_HARDWARE_DEVICE,
+          PARAMETER_HARDWARE_IS_ROUND,
+          PARAMETER_HARDWARE_CHIN_SIZE,
+          PARAMETER_MEDIA_QUERY_WINDOW_POSTURE,
+          PARAMETER_MEDIA_QUERY_POINTER,
+          PARAMETER_MEDIA_QUERY_KEYBOARD,
+          PARAMETER_MEDIA_QUERY_CAMERA,
+          PARAMETER_MEDIA_QUERY_MIC,
+          PARAMETER_MEDIA_QUERY_DISTANCE -> PreviewPickerParameter.DEVICE
           PARAMETER_HARDWARE_WIDTH -> PreviewPickerParameter.DEVICE_WIDTH
           PARAMETER_HARDWARE_HEIGHT -> PreviewPickerParameter.DEVICE_HEIGHT
           PARAMETER_HARDWARE_DIM_UNIT -> PreviewPickerParameter.DEVICE_DIM_UNIT
           PARAMETER_HARDWARE_DENSITY -> PreviewPickerParameter.DEVICE_DPI
           PARAMETER_HARDWARE_ORIENTATION -> PreviewPickerParameter.DEVICE_ORIENTATION
+          PARAMETER_HARDWARE_CUTOUT -> PreviewPickerParameter.DEVICE_CUTOUT
+          PARAMETER_HARDWARE_NAVIGATION -> PreviewPickerParameter.DEVICE_NAVIGATION
+          PARAMETER_HARDWARE_EXPAND -> PreviewPickerParameter.DEVICE_EXPAND
+          PARAMETER_HARDWARE_MAX_WIDTH -> PreviewPickerParameter.DEVICE_MAX_WIDTH
+          PARAMETER_HARDWARE_MAX_HEIGHT -> PreviewPickerParameter.DEVICE_MAX_HEIGHT
+          PARAMETER_HARDWARE_SCROLL_TO -> PreviewPickerParameter.DEVICE_SCROLL_TO
           else -> PreviewPickerParameter.UNKNOWN_PREVIEW_PICKER_PARAMETER
         }
       val deviceType = run {

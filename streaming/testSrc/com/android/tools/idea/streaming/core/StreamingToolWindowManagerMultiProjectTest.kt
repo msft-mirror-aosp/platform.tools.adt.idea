@@ -15,6 +15,11 @@
  */
 package com.android.tools.idea.streaming.core
 
+import com.android.sdklib.deviceprovisioner.DeactivationAction
+import com.android.sdklib.deviceprovisioner.DeviceAction
+import com.android.sdklib.deviceprovisioner.DeviceActionDisabledException
+import com.android.sdklib.deviceprovisioner.DeviceHandle
+import com.android.sdklib.deviceprovisioner.DeviceProvisioner
 import com.android.testutils.waitForCondition
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
 import com.android.tools.idea.streaming.DeviceMirroringSettings
@@ -23,6 +28,8 @@ import com.android.tools.idea.streaming.MirroringState
 import com.android.tools.idea.streaming.RUNNING_DEVICES_TOOL_WINDOW_ID
 import com.android.tools.idea.streaming.device.FakeScreenSharingAgentRule
 import com.android.tools.idea.testing.AndroidExecutorsRule
+import com.android.tools.idea.testing.DisposerExplorer
+import com.android.tools.idea.testing.override
 import com.android.tools.idea.testing.ui.createFakeToolWindow
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.components.service
@@ -34,16 +41,21 @@ import com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQu
 import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.RuleChain
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.testFramework.replaceService
 import com.intellij.ui.content.ContentManager
 import icons.StudioIcons
 import java.awt.Dimension
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
 /** Tests for [StreamingToolWindowManager] involving two projects. */
 @RunsInEdt
@@ -159,6 +171,210 @@ class StreamingToolWindowManagerMultiProjectTest {
     waitForCondition(2.seconds) { contentManager2.contents.size == 2 } // The same devices are shown in the second tool window.
     assertThat(mirroringManager2.mirroringHandles.value[pixel4Handle2]?.mirroringState).isEqualTo(MirroringState.ACTIVE)
     assertThat(mirroringManager2.mirroringHandles.value[pixel7Handle2]?.mirroringState).isEqualTo(MirroringState.ACTIVE)
+  }
+
+  @Test
+  fun testDeviceClientRegistryCleanupOnProjectClose() {
+    val deviceClientRegistry = service<DeviceClientRegistry>()
+    assertThat(toolWindow1.isVisible).isFalse()
+
+    val pixel4 = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    waitForCondition(5.seconds) { deviceProvisioner1.devices.value.size == 1 }
+    val pixel4Handle1 = deviceProvisioner1.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager1.mirroringHandles.value.size == 1 }
+
+    runBlocking { mirroringManager1.mirroringHandles.value[pixel4Handle1]?.toggleMirroring() }
+    waitForCondition(2.seconds) { contentManager1.contents.size == 1 && contentManager1.contents[0].displayName != null }
+    val client = deviceClientRegistry.getDeviceClient(pixel4.serialNumber)!!
+    assertThat(Disposer.isDisposed(client)).isFalse()
+
+    // Initialize the second project's tool window without showing it and verify it adopts the active client.
+    assertThat(toolWindow2.isVisible).isFalse()
+    waitForCondition(5.seconds) { deviceProvisioner2.devices.value.size == 1 }
+    val pixel4Handle2 = deviceProvisioner2.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager2.mirroringHandles.value[pixel4Handle2]?.mirroringState == MirroringState.ACTIVE }
+
+    // Closing the first project keeps the device client alive while the second project is still open.
+    Disposer.dispose(toolWindow1.disposable)
+    dispatchAllEventsInIdeEventQueue()
+    assertThat(deviceClientRegistry.containsClientFor(pixel4.serialNumber)).isTrue()
+    assertThat(Disposer.isDisposed(client)).isFalse()
+
+    toolWindow2.show()
+    waitForCondition(2.seconds) { contentManager2.contents.size == 1 && contentManager2.contents[0].displayName != null }
+    assertThat(contentManager2.contents[0].displayName).contains("Pixel 4")
+
+    // Closing the last project disposes all device clients in the registry.
+    Disposer.dispose(toolWindow2.disposable)
+    dispatchAllEventsInIdeEventQueue()
+    assertThat(deviceClientRegistry.isEmpty()).isTrue()
+    assertThat(Disposer.isDisposed(client)).isTrue()
+  }
+
+  @Test
+  fun testDisconnectWithHiddenSecondProject() {
+    val deviceClientRegistry = service<DeviceClientRegistry>()
+    assertThat(toolWindow1.isVisible).isFalse()
+    assertThat(toolWindow2.isVisible).isFalse()
+
+    val pixel4 = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    waitForCondition(5.seconds) { deviceProvisioner1.devices.value.size == 1 && deviceProvisioner2.devices.value.size == 1 }
+    val pixel4Handle1 = deviceProvisioner1.devices.value[0]
+    val pixel4Handle2 = deviceProvisioner2.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager1.mirroringHandles.value.size == 1 && mirroringManager2.mirroringHandles.value.size == 1 }
+
+    runBlocking { mirroringManager1.mirroringHandles.value[pixel4Handle1]?.toggleMirroring() }
+    waitForCondition(2.seconds) { contentManager1.contents.size == 1 && contentManager1.contents[0].displayName != null }
+    waitForCondition(2.seconds) { mirroringManager2.mirroringHandles.value[pixel4Handle2]?.mirroringState == MirroringState.ACTIVE }
+    assertThat(deviceClientRegistry.containsClientFor(pixel4.serialNumber)).isTrue()
+
+    // Hide the first project's tool window too, then disconnect the device while both tool windows are hidden.
+    toolWindow1.hide()
+    waitForCondition(2.seconds) { !toolWindow1.isVisible }
+
+    agentRule.disconnectDevice(pixel4)
+    waitForCondition(2.seconds) { deviceClientRegistry.isEmpty() }
+    waitForCondition(2.seconds) {
+      mirroringManager1.mirroringHandles.value.isEmpty() && mirroringManager2.mirroringHandles.value.isEmpty()
+    }
+    waitForCondition(2.seconds) { toolWindow1.icon == INACTIVE_ICON && toolWindow2.icon == INACTIVE_ICON }
+
+    // Showing the first tool window should display the empty state panel rather than a stale device tab.
+    toolWindow1.show()
+    waitForCondition(2.seconds) { contentManager1.contents.size == 1 && contentManager1.contents[0].displayName == null }
+  }
+
+  @Test
+  fun testDisconnectWhileBothProjectsVisibleAndReconnect() {
+    val deviceClientRegistry = service<DeviceClientRegistry>()
+    assertThat(toolWindow1.isVisible).isFalse()
+    toolWindow2.show()
+
+    val serial = "pixel4-mp-visible"
+    val pixel4 = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280), serialNumber = serial)
+    waitForCondition(5.seconds) { deviceProvisioner1.devices.value.size == 1 && deviceProvisioner2.devices.value.size == 1 }
+    val pixel4Handle1 = deviceProvisioner1.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager1.mirroringHandles.value.size == 1 }
+
+    runBlocking { mirroringManager1.mirroringHandles.value[pixel4Handle1]?.toggleMirroring() }
+    waitForCondition(2.seconds) { contentManager1.contents.size == 1 && contentManager1.contents[0].displayName != null }
+    waitForCondition(2.seconds) { contentManager2.contents.size == 1 && contentManager2.contents[0].displayName != null }
+    val client1 = deviceClientRegistry.getDeviceClient(serial)!!
+
+    agentRule.disconnectDevice(pixel4)
+    waitForCondition(2.seconds) { deviceClientRegistry.isEmpty() }
+    assertThat(Disposer.isDisposed(client1)).isTrue()
+    waitForCondition(2.seconds) { contentManager1.contents.size == 1 && contentManager1.contents[0].displayName == null }
+    waitForCondition(2.seconds) { contentManager2.contents.size == 1 && contentManager2.contents[0].displayName == null }
+
+    // Reconnecting promptly restores mirroring in both visible projects via recentDisconnections.
+    agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280), serialNumber = serial)
+    waitForCondition(5.seconds) { contentManager1.contents.size == 1 && contentManager1.contents[0].displayName != null }
+    waitForCondition(5.seconds) { contentManager2.contents.size == 1 && contentManager2.contents[0].displayName != null }
+    val client2 = deviceClientRegistry.getDeviceClient(serial)!!
+    assertThat(client2).isNotSameAs(client1)
+    assertThat(Disposer.isDisposed(client2)).isFalse()
+  }
+
+  @Test
+  fun testDisconnectWithMixedVisibility() {
+    val deviceClientRegistry = service<DeviceClientRegistry>()
+    assertThat(toolWindow1.isVisible).isFalse()
+    assertThat(toolWindow2.isVisible).isFalse()
+
+    val pixel4 = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    waitForCondition(5.seconds) { deviceProvisioner1.devices.value.size == 1 && deviceProvisioner2.devices.value.size == 1 }
+    val pixel4Handle1 = deviceProvisioner1.devices.value[0]
+    val pixel4Handle2 = deviceProvisioner2.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager1.mirroringHandles.value.size == 1 && mirroringManager2.mirroringHandles.value.size == 1 }
+
+    // Start mirroring in project 1 (visible) while project 2 remains hidden.
+    runBlocking { mirroringManager1.mirroringHandles.value[pixel4Handle1]?.toggleMirroring() }
+    waitForCondition(2.seconds) { contentManager1.contents.size == 1 && contentManager1.contents[0].displayName != null }
+    waitForCondition(2.seconds) { mirroringManager2.mirroringHandles.value[pixel4Handle2]?.mirroringState == MirroringState.ACTIVE }
+
+    agentRule.disconnectDevice(pixel4)
+    waitForCondition(2.seconds) { deviceClientRegistry.isEmpty() }
+    waitForCondition(2.seconds) { contentManager1.contents.size == 1 && contentManager1.contents[0].displayName == null }
+    waitForCondition(2.seconds) {
+      mirroringManager1.mirroringHandles.value.isEmpty() && mirroringManager2.mirroringHandles.value.isEmpty()
+    }
+    waitForCondition(2.seconds) { toolWindow1.icon == INACTIVE_ICON && toolWindow2.icon == INACTIVE_ICON }
+  }
+
+  @Test
+  fun testExplicitStopAfterHiddenAdoption() {
+    val deviceClientRegistry = service<DeviceClientRegistry>()
+    assertThat(toolWindow1.isVisible).isFalse()
+
+    val pixel4 = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    waitForCondition(5.seconds) { deviceProvisioner1.devices.value.size == 1 }
+    val pixel4Handle1 = deviceProvisioner1.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager1.mirroringHandles.value.size == 1 }
+
+    runBlocking { mirroringManager1.mirroringHandles.value[pixel4Handle1]?.toggleMirroring() }
+    waitForCondition(2.seconds) { contentManager1.contents.size == 1 && contentManager1.contents[0].displayName != null }
+
+    // Initialize project 2's tool window while hidden so it adopts the existing client via deviceConnected().
+    assertThat(toolWindow2.isVisible).isFalse()
+    waitForCondition(5.seconds) { deviceProvisioner2.devices.value.size == 1 }
+    val pixel4Handle2 = deviceProvisioner2.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager2.mirroringHandles.value[pixel4Handle2]?.mirroringState == MirroringState.ACTIVE }
+
+    // Explicitly stopping mirroring from project 1 deactivates project 2 and clears its live indicator.
+    runBlocking { mirroringManager1.mirroringHandles.value[pixel4Handle1]?.toggleMirroring() }
+    waitForCondition(2.seconds) { deviceClientRegistry.isEmpty() }
+    waitForCondition(2.seconds) { mirroringManager2.mirroringHandles.value[pixel4Handle2]?.mirroringState == MirroringState.INACTIVE }
+    waitForCondition(2.seconds) { toolWindow2.icon == INACTIVE_ICON }
+  }
+
+  @Test
+  fun testPanelClosedInOneProjectDoesNotTriggerDuplicateDeactivationInOtherProject() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateCalls = AtomicInteger()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateCalls.incrementAndGet()
+              throw DeviceActionDisabledException("Stop disabled")
+            }
+          }
+      }
+    replaceDeviceProvisioner(project1, handle)
+    replaceDeviceProvisioner(project2, handle)
+
+    toolWindow1.show()
+    toolWindow2.show()
+    waitForCondition(15.seconds) { contentManager1.contents.size == 1 && contentManager1.contents[0].displayName != null }
+    waitForCondition(15.seconds) { contentManager2.contents.size == 1 && contentManager2.contents[0].displayName != null }
+    waitForCondition(2.seconds) { mirroringManager1.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+    waitForCondition(2.seconds) { mirroringManager2.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    // Closing the tab in project1 triggers deactivate() once, falls back to stopMirroring(), and closes project2's tab
+    // without triggering a duplicate deactivate() call.
+    contentManager1.removeContent(contentManager1.contents[0], true)
+
+    waitForCondition(2.seconds) { mirroringManager1.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    waitForCondition(2.seconds) { mirroringManager2.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    waitForCondition(2.seconds) { contentManager2.contents.size == 1 && contentManager2.contents[0].displayName == null }
+    val managers = DisposerExplorer.findAll { it is StreamingToolWindowManager }.map { it as StreamingToolWindowManager }
+    waitForCondition(2.seconds) { managers.all { it.deactivatingClients.isEmpty() } }
+    assertThat(deactivateCalls.get()).isEqualTo(1)
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+  }
+
+  private fun replaceDeviceProvisioner(project: Project, vararg deviceHandles: DeviceHandle) {
+    val provisioner = mock<DeviceProvisioner>()
+    whenever(provisioner.devices).thenReturn(MutableStateFlow(deviceHandles.toList()))
+    whenever(provisioner.templates).thenReturn(MutableStateFlow(emptyList()))
+    val provisionerService = mock<DeviceProvisionerService>()
+    whenever(provisionerService.deviceProvisioner).thenReturn(provisioner)
+    project.replaceService(DeviceProvisionerService::class.java, provisionerService, testRootDisposable)
   }
 
   private fun createToolWindow(project: Project): ToolWindow =

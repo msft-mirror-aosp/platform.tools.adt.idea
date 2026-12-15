@@ -21,7 +21,9 @@ import com.android.template.engine.TemplateDefinition
 import com.android.template.engine.TemplateEngineFactory
 import com.android.template.engine.TemplateList
 import com.android.template.engine.TemplateMessageSink
+import com.android.template.engine.TemplateMetadata
 import com.android.template.engine.copyAndLoadExtraFiles
+import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.npw.template.WizardPluginPromotionTemplateProvider
 import com.android.tools.idea.npw.template.toPromotionCardSpec
 import com.android.tools.idea.npw.templateengine.api.ExternalTemplateSpec
@@ -144,8 +146,7 @@ constructor(private val coroutineScope: CoroutineScope, private val zipPathProvi
 
   private fun loadTemplatesFromZip(zipPath: Path, messageSink: TemplateMessageSink = TemplateRegistryService.messageSink): TemplateList {
     val factory = TemplateEngineFactory.createDefault { template ->
-      // Currently loading only Gradle templates
-      template.metadata.tags.any { it.startsWith("agp") || it.startsWith("gradle") }
+      (template.isLightbuild && StudioFlags.LIGHTBUILD_ENABLE.get()) || template.isGradle
     }
     val builder = factory.createTemplateListBuilder(messageSink)
     builder.loadFromZipFile(zipPath)
@@ -183,6 +184,10 @@ constructor(private val coroutineScope: CoroutineScope, private val zipPathProvi
 
 data class ExternalTemplate(val definition: TemplateDefinition, val contributorId: String, val contributorPriority: Int)
 
+/** Workspace relative path of the bundled templates package built by Bazel, used when running from sources and in tests. */
+const val BUNDLED_TEMPLATES_ZIP_WORKSPACE_PATH =
+  "tools/adt/idea/android-npw/src/com/android/tools/idea/npw/templateengine/templates/android-project-templates.zip"
+
 private fun getDefaultZipPath(): Path {
   // 1. Check bundled plugin resources first
   val plugin = PluginManagerCore.getPlugin(PluginId.getId("org.jetbrains.android"))
@@ -196,9 +201,7 @@ private fun getDefaultZipPath(): Path {
 
   // 2. Check Bazel output when running from sources (IntelliJ dev run or Bazel tests)
   if (StudioPathManager.isRunningFromSources()) {
-    val devZip =
-      Paths.get(StudioPathManager.getBinariesRoot())
-        .resolve("tools/vendor/google/android-cli/create/templates/android-project-templates.zip")
+    val devZip = Paths.get(StudioPathManager.getBinariesRoot()).resolve(BUNDLED_TEMPLATES_ZIP_WORKSPACE_PATH)
     if (Files.exists(devZip)) {
       return devZip
     }
@@ -206,3 +209,15 @@ private fun getDefaultZipPath(): Path {
 
   throw IllegalStateException("Bundled templates package not found.")
 }
+
+val TemplateMetadata.isGradle: Boolean
+  get() = tags.any { it.startsWith("agp") || it.startsWith("gradle") }
+
+val TemplateMetadata.isLightbuild: Boolean
+  get() = tags.any { it.startsWith("lightbuild") }
+
+val TemplateDefinition.isGradle: Boolean
+  get() = metadata.isGradle
+
+val TemplateDefinition.isLightbuild: Boolean
+  get() = metadata.isLightbuild

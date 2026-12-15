@@ -22,7 +22,11 @@ import java.awt.Dimension
 object WizardConstants {
   object TemplateNames {
     const val EMPTY_ACTIVITY = "empty-activity"
+    const val CPP_GAME_ACTIVITY = "cpp-game-activity"
   }
+
+  /** Documentation of the C++ standards supported by the NDK, linked from the C++ configuration step. */
+  const val CPP_DOCUMENTATION_URL = "https://developer.android.com/ndk/guides/cpp-support.html"
 
   object ConfigureStepConstants {
     val LabelColumnWidth = 240.dp
@@ -39,6 +43,8 @@ object WizardConstants {
   const val DEFAULT_APPLICATION_NAME = "My Application"
   const val DEFAULT_PACKAGE_PREFIX = "com.example."
   const val DEFAULT_MIN_SDK = "24"
+  /** The lowest minimum SDK offered by the wizard (required by AndroidX, matches the legacy wizard templates `MIN_API`). */
+  const val MIN_SDK_LIMIT = 23
   const val DEFAULT_COMPILE_SDK = "36"
 
   // Engine Replacement Parameter Keys
@@ -49,6 +55,11 @@ object WizardConstants {
   const val KEY_MIN_SDK = "minSdk"
   const val KEY_COMPILE_SDK = "compileSdk"
   const val KEY_COMPILE_SDK_MINOR = "compileSdkMinor"
+
+  /**
+   * Templates declaring this argument get an extra wizard step to select the C++ standard, passed as compiler flags (e.g. `-std=c++17`).
+   */
+  const val KEY_CPP_FLAGS = "cppFlags"
 
   // Template Tags & Category Titles
   const val TAG_WEAR = "wear"

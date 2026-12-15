@@ -21,7 +21,7 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.EdtAndroidProjectRule
 import com.android.tools.idea.uibuilder.visual.visuallint.ViewVisualLintIssueProvider
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintService
-import com.android.tools.visuallint.VisualLintErrorType
+import com.android.tools.uicheck.UiCheckErrorType
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.testFramework.runInEdtAndGet
 import com.intellij.testFramework.runInEdtAndWait
@@ -165,7 +165,7 @@ class DesignToolsIssueProviderTest {
 
     val ktFileIssues = listOf(TestIssue(source = IssueSourceWithFile(ktFile, "")))
     val issueProvider = ViewVisualLintIssueProvider(rule.testRootDisposable)
-    val visualLintIssues = listOf(createTestVisualLintRenderIssue(VisualLintErrorType.BOUNDS, listOf(fakeNlComponent), issueProvider, ""))
+    val visualLintIssues = listOf(createTestVisualLintRenderIssue(UiCheckErrorType.BOUNDS, listOf(fakeNlComponent), issueProvider, ""))
 
     val ktSource = Any()
     val layoutSource = VisualLintService.getInstance(rule.project).issueModel

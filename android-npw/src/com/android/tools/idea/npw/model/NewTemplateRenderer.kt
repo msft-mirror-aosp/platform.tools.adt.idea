@@ -446,7 +446,8 @@ fun logRendering(projectData: ProjectTemplateData, project: Project, metrics: Te
   val templateProjectBuilder =
     TemplatesUsage.TemplateProject.newBuilder().apply {
       usesLegacySupport = metrics.useAppCompat
-      usesBuildGradleKts = metrics.dslLanguage.isKts
+      usesBuildGradleKts = metrics.templateRendererStrategy == null && metrics.dslLanguage.isKts
+      metrics.templateRendererStrategy?.configureTemplateProjectMetrics(this)
     }
 
   val kotlinSupport =

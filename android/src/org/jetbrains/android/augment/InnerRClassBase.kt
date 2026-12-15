@@ -8,6 +8,7 @@ import com.android.ide.common.resources.ResourceItem
 import com.android.ide.common.resources.ResourceRepository
 import com.android.resources.ResourceType
 import com.android.resources.ResourceVisibility
+import com.android.tools.idea.res.RClassResources
 import com.android.tools.idea.res.ResourceUpdateTracer
 import com.android.tools.idea.res.StudioResourceRepositoryManager
 import com.intellij.openapi.diagnostic.thisLogger
@@ -21,7 +22,6 @@ import com.intellij.psi.PsiTypes
 import com.intellij.psi.util.CachedValue
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
-import org.jetbrains.android.AndroidResolveScopeEnlarger
 import org.jetbrains.android.augment.AndroidLightField.FieldModifier.FINAL
 import org.jetbrains.android.augment.InnerRClassBase.Companion.buildResourceFields
 
@@ -58,7 +58,10 @@ abstract class InnerRClassBase protected constructor(context: AndroidLightClassB
           val modificationTracker = fieldsDependencies
           require(modificationTracker !is ResourceRepository) { "Resource repository leaked in a CachedValue." }
 
-          CachedValueProvider.Result.create(fields, modificationTracker)
+          val dependencies =
+            if (additionalFieldsDependencies.isEmpty()) arrayOf<Any>(modificationTracker)
+            else arrayOf<Any>(modificationTracker, *additionalFieldsDependencies.toTypedArray())
+          CachedValueProvider.Result.create(fields, *dependencies)
         }
     }
     return fieldsCache!!.value
@@ -68,9 +71,13 @@ abstract class InnerRClassBase protected constructor(context: AndroidLightClassB
 
   protected abstract val fieldsDependencies: ModificationTracker
 
+  protected open val additionalFieldsDependencies: Collection<Any>
+    get() = emptyList()
+
   companion object {
 
     @JvmStatic
+    @JvmOverloads
     protected fun buildResourceFields(
       repository: ResourceRepository,
       namespace: ResourceNamespace,
@@ -79,6 +86,7 @@ abstract class InnerRClassBase protected constructor(context: AndroidLightClassB
       context: PsiClass,
       studioResourceRepositoryManager: StudioResourceRepositoryManager? = null,
       resourceFilter: ResourceFilter = { true },
+      backingClass: RClassResources? = null,
     ): Array<PsiField> {
       val otherFields = mutableMapOf<String, ResourceVisibility>()
       val styleableFields = mutableMapOf<String, ResourceVisibility>()
@@ -92,10 +100,11 @@ abstract class InnerRClassBase protected constructor(context: AndroidLightClassB
           )
         } else otherFields.merge(it.name, visibility, ResourceVisibility::max)
       }
-      return buildResourceFields(otherFields, styleableFields, styleableAttrFields, resourceType, context, fieldModifier)
+      return buildResourceFields(otherFields, styleableFields, styleableAttrFields, resourceType, context, fieldModifier, backingClass)
     }
 
     @JvmStatic
+    @JvmOverloads
     protected fun buildResourceFields(
       otherFields: Map<String, ResourceVisibility>,
       styleableFields: Map<String, ResourceVisibility>,
@@ -103,10 +112,10 @@ abstract class InnerRClassBase protected constructor(context: AndroidLightClassB
       resourceType: ResourceType,
       context: PsiClass,
       fieldModifier: AndroidLightField.FieldModifier,
+      backingClass: RClassResources? = null,
     ): Array<PsiField> {
       val factory = JavaPsiFacade.getElementFactory(context.project)
-      val innerRClassFields =
-        context.containingFile.viewProvider.virtualFile.getUserData(AndroidResolveScopeEnlarger.BACKING_CLASS)?.getResources(resourceType)
+      val innerRClassFields = backingClass?.getResources(resourceType)
 
       val startId = resourceType.ordinal * 100_000
       val otherLightFields = otherFields.toLightFields(innerRClassFields, factory, startId, PsiTypes.intType(), context, fieldModifier)

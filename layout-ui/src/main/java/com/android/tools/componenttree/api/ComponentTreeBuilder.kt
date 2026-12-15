@@ -20,7 +20,9 @@ import com.android.tools.componenttree.treetable.ColumnTreeUI
 import com.android.tools.componenttree.treetable.TreeTableImpl
 import com.android.tools.componenttree.treetable.TreeTableModelImpl
 import com.android.tools.componenttree.treetable.UpperRightCorner
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.DataProvider
+import com.intellij.openapi.util.ModificationTracker
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.JBUI
@@ -76,6 +78,8 @@ class ComponentTreeBuilder {
   private var expandAllOnRootChange = false
   private var showSupportLines: () -> Boolean = { true }
   private var isCallStackNode: (TreePath) -> Boolean = { path -> false }
+  private var parentDisposable: Disposable? = null
+  private var lockFreePainting: ModificationTracker? = null
 
   /** Register a [NodeType]. */
   fun <T> withNodeType(type: NodeType<T>) = apply { nodeTypeMap[type.clazz] = type }
@@ -153,9 +157,30 @@ class ComponentTreeBuilder {
 
   fun withExpandAllOnRootChange() = apply { expandAllOnRootChange = true }
 
+  /**
+   * Paint node types and [BadgeItem.requiresReadLock] badges from a snapshot, refreshed on model and [modificationTracker] changes.
+   * Requires [withInvokeLaterOption] (the default) to post asynchronously to the EDT so refreshes do not run synchronously during paint.
+   */
+  fun withLockFreePainting(parentDisposable: Disposable, modificationTracker: ModificationTracker) = apply {
+    this.parentDisposable = parentDisposable
+    this.lockFreePainting = modificationTracker
+  }
+
   /** Build the tree component and return it with the tree model. */
   fun build(): ComponentTreeBuildResult {
-    val model = TreeTableModelImpl(columns, nodeTypeMap, invokeLater)
+    val lockedBadges = columns.filterIsInstance<BadgeItem>().filter { it.requiresReadLock }
+    check(lockFreePainting != null || lockedBadges.isEmpty()) {
+      "Badges that require the read lock need a PaintSnapshot, use withLockFreePainting(): ${lockedBadges.map { it.name }}"
+    }
+    val snapshot = lockFreePainting?.let { tracker -> PaintSnapshot(parentDisposable!!, tracker) }
+    val model =
+      if (snapshot == null) TreeTableModelImpl(columns, nodeTypeMap, invokeLater)
+      else {
+        @Suppress("UNCHECKED_CAST") val nodeTypes = nodeTypeMap.mapValues { (_, type) -> snapshot.wrap(type as NodeType<Any>) }
+        TreeTableModelImpl(columns.map { snapshot.wrap(it) }, nodeTypes, invokeLater, snapshot).also {
+          snapshot.attach(it, invokeLater, isRootVisible)
+        }
+      }
     val table =
       TreeTableImpl(
         model,

@@ -15,15 +15,16 @@
  */
 package com.android.tools.idea.streaming.emulator.dialogs
 
-import com.android.emulator.control.SensorSession.SensorRecord
-import com.android.emulator.control.SensorSession.SessionMetadata
 import com.android.tools.idea.streaming.StreamingBundle.message
 import com.android.tools.idea.streaming.core.CloseDialogAction
+import com.android.tools.idea.streaming.core.EdtAnyModality
 import com.android.tools.idea.streaming.core.ProgressSlider
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.tools.idea.streaming.emulator.dialogs.SensorSessionPlayer.Companion.SLIDER_MAX
 import com.android.tools.idea.streaming.emulator.dialogs.SensorSessionPlayer.Companion.formatTimeProgress
 import com.android.tools.idea.streaming.emulator.dialogs.SensorSessionPlayer.Companion.positionToSliderValue
+import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SensorRecord
+import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SessionMetadata
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ActivityTracker
 import com.intellij.ide.setToolTipText
@@ -87,7 +88,11 @@ import org.jetbrains.annotations.VisibleForTesting
 
 /** Extended controls dialog for replaying recorded Automotive sensor, GPS, and Vehicle HAL (VHAL) sessions. */
 internal class SensorReplayDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("sensor.replay.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(
+    emulator,
+    message("sensor.replay.dialog.title", emulator.emulatorId.avdName),
+    ::SensorReplayDialog,
+  ) {
 
   private val dialogJob = SupervisorJob(coroutineScope.coroutineContext[Job])
   private val dialogScope = CoroutineScope(coroutineScope.coroutineContext + dialogJob)
@@ -111,7 +116,6 @@ internal class SensorReplayDialog(emulator: EmulatorController) :
   private val player =
     SensorSessionPlayer(
       scope = dialogScope,
-      uiContext = uiContext,
       dispatchRecord = ::dispatchSensorRecord,
       isSliderAdjusting = { ::playbackSlider.isInitialized && playbackSlider.valueIsAdjusting },
       onProgressChanged = ::onPlaybackProgressChanged,
@@ -172,7 +176,7 @@ internal class SensorReplayDialog(emulator: EmulatorController) :
           // TODO: Remove EmulatorConfig.systemImageDir once no longer used.
           VhalPropertyDictionary.loadFromDirectories(listOf(emulator.emulatorConfig.systemImageDir, emulator.emulatorId.avdFolder))
         }
-      withContext(uiContext) {
+      withContext(Dispatchers.EdtAnyModality) {
         dictionary = loaded
         selectedSession?.let(::updateSensorsPreview)
       }
@@ -248,7 +252,7 @@ internal class SensorReplayDialog(emulator: EmulatorController) :
     dialogScope.launch {
       for (path in pathsToRestore) {
         val shouldLoad =
-          withContext(uiContext) {
+          withContext(Dispatchers.EdtAnyModality) {
             path in getPersistedSensorFiles() && savedSessions.none { it.path == path }
           }
         if (!shouldLoad) continue
@@ -271,14 +275,14 @@ internal class SensorReplayDialog(emulator: EmulatorController) :
           }
 
         if (sessionItem == null) {
-          withContext(uiContext) {
+          withContext(Dispatchers.EdtAnyModality) {
             removePersistedSensorFiles(setOf(path))
           }
           continue
         }
 
         try {
-          withContext(uiContext) {
+          withContext(Dispatchers.EdtAnyModality) {
             val currentPersisted = getPersistedSensorFiles()
             if (path !in currentPersisted || savedSessions.any { it.path == path }) {
               sessionItem.close()
@@ -466,20 +470,20 @@ internal class SensorReplayDialog(emulator: EmulatorController) :
             sessionLoader(normalizedPath) { coroutineContext.ensureActive() }
           }
         } catch (_: EmptySensorSessionException) {
-          withContext(uiContext) {
+          withContext(Dispatchers.EdtAnyModality) {
             showError(message("sensor.replay.dialog.error.empty.file", fileName))
           }
           return@launch
         } catch (e: IOException) {
           thisLogger().warn("Unable to parse sensor file '$normalizedPath'", e)
-          withContext(uiContext) {
+          withContext(Dispatchers.EdtAnyModality) {
             showError(message("sensor.replay.dialog.error.invalid.file", fileName))
           }
           return@launch
         }
 
       try {
-        withContext(uiContext) {
+        withContext(Dispatchers.EdtAnyModality) {
           if (savedSessions.any { it.path == normalizedPath }) {
             sessionItem.close()
             showError(message("sensor.replay.dialog.error.duplicate.file", fileName))

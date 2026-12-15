@@ -33,7 +33,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ApplicationNamesInfo;
 import com.intellij.openapi.application.InitialConfigImportState;
 import com.intellij.openapi.application.PathManager;
-import com.intellij.openapi.util.registry.Registry;
+import com.intellij.openapi.util.registry.RegistryManager;
 import java.util.List;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.VisibleForTesting;
@@ -60,8 +60,16 @@ public class GradleSpecificInitializer implements AppLifecycleListener {
 
   @VisibleForTesting
   public static void initializePhasedSync() {
-    Registry.get("gradle.phased.sync.enabled").setValue(StudioFlags.PHASED_SYNC_ENABLED.get());
-    Registry.get("gradle.phased.sync.bridge.disabled").setValue(StudioFlags.PHASED_SYNC_BRIDGE_DATA_SERVICE_DISABLED.get());
+    // Access Registry keys through RegistryManager rather than static Registry.get() so IntelliJ finishes
+    // loading persisted user overrides (ide.general.xml) and plugin <registryKey> declarations before we write.
+    // Calling Registry.get().setValue() during early startup can race with RegistryManagerImpl.loadState(),
+    // which clears userProperties and silently wipes out values set here.
+    RegistryManager registryManager = RegistryManager.getInstance();
+    boolean phasedSyncEnabled = StudioFlags.PHASED_SYNC_ENABLED.get();
+    registryManager.get("gradle.phased.sync.enabled").setValue(phasedSyncEnabled);
+    registryManager.get("gradle.phased.sync.bridge.disabled").setValue(StudioFlags.PHASED_SYNC_BRIDGE_DATA_SERVICE_DISABLED.get());
+    registryManager.get("gradle.use.resilient.model.fetch").setValue(phasedSyncEnabled && StudioFlags.RESILIENT_MODEL_FETCH_ENABLED.get());
+    registryManager.get("gradle.use.resilient.model.fetch.unstable").setValue(false);
   }
 
   /**

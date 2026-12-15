@@ -67,17 +67,17 @@ import com.android.tools.idea.gradle.model.impl.IdeProductFlavorImpl
 import com.android.tools.idea.gradle.model.impl.IdeProjectPathImpl
 import com.android.tools.idea.gradle.model.impl.IdeSourceProviderContainerImpl
 import com.android.tools.idea.gradle.model.impl.IdeTestOptionsImpl
+import com.android.tools.idea.gradle.model.impl.IdeTestSuiteComponentCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeTestSuiteImpl
 import com.android.tools.idea.gradle.model.impl.IdeTestSuiteTargetImpl
-import com.android.tools.idea.gradle.model.impl.IdeTestSuiteVariantTargetImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantBuildInformationImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeVectorDrawablesOptionsImpl
 import com.android.tools.idea.gradle.model.impl.IdeViewBindingOptionsImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeAbiImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeModuleImpl
-import com.android.tools.idea.gradle.model.impl.ndk.v2.IdeNativeVariantImpl
 import com.android.tools.idea.gradle.model.impl.toImpl
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeAbi
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeModule
+import com.android.tools.idea.gradle.model.ndk.v2.IdeNativeVariant
 import com.android.tools.idea.gradle.model.ndk.v2.NativeBuildSystem
 import com.android.tools.idea.gradle.plugin.AgpVersions
 import com.android.tools.idea.gradle.project.AndroidGradleProjectStartupActivity
@@ -205,6 +205,7 @@ import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.platform.backend.workspace.WorkspaceModelCache
 import com.intellij.platform.backend.workspace.workspaceModel
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.platform.workspace.jps.entities.ExternalSystemModuleOptionsEntity
@@ -467,7 +468,7 @@ interface AndroidProjectStubBuilder {
 
   fun hostTestArtifacts(variant: String): List<IdeJavaArtifactCoreImpl>
 
-  fun testSuiteArtifacts(variant: String): List<IdeTestSuiteVariantTargetImpl>
+  fun testSuiteComponents(variant: String): List<IdeTestSuiteComponentCoreImpl>
 
   fun testFixturesArtifact(variant: String): IdeAndroidArtifactCoreImpl?
 
@@ -545,7 +546,7 @@ data class AndroidProjectBuilder(
   val hostTestArtifactsStub: AndroidProjectStubBuilder.(variant: String) -> List<IdeJavaArtifactCoreImpl> = { variant ->
     listOf(buildUnitTestArtifactStub(variant))
   },
-  val testSuiteArtifactsStub: AndroidProjectStubBuilder.(variant: String) -> List<IdeTestSuiteVariantTargetImpl> = { variant ->
+  val testSuiteComponentsStub: AndroidProjectStubBuilder.(variant: String) -> List<IdeTestSuiteComponentCoreImpl> = { variant ->
     emptyList()
   },
   val testFixturesArtifactStub: AndroidProjectStubBuilder.(variant: String) -> IdeAndroidArtifactCoreImpl? = { variant -> null },
@@ -748,7 +749,7 @@ data class AndroidProjectBuilder(
 
           override fun hostTestArtifacts(variant: String): List<IdeJavaArtifactCoreImpl> = hostTestArtifactsStub(variant)
 
-          override fun testSuiteArtifacts(variant: String): List<IdeTestSuiteVariantTargetImpl> = testSuiteArtifactsStub(variant)
+          override fun testSuiteComponents(variant: String): List<IdeTestSuiteComponentCoreImpl> = testSuiteComponentsStub(variant)
 
           override fun testFixturesArtifact(variant: String): IdeAndroidArtifactCoreImpl? = testFixturesArtifactStub(variant)
 
@@ -1212,7 +1213,7 @@ fun AndroidProjectStubBuilder.buildUnitTestArtifactStub(
   )
 }
 
-fun AndroidProjectStubBuilder.buildTestSuiteArtifactStub(
+fun AndroidProjectStubBuilder.buildTestSuiteComponentStub(
   variant: String,
   dependencies: IdeDependenciesCoreImpl =
     buildDependenciesStub(
@@ -1233,10 +1234,9 @@ fun AndroidProjectStubBuilder.buildTestSuiteArtifactStub(
           )
     ),
   mockablePlatformJar: File? = null,
-): IdeTestSuiteVariantTargetImpl {
-  return IdeTestSuiteVariantTargetImpl(
+): IdeTestSuiteComponentCoreImpl {
+  return IdeTestSuiteComponentCoreImpl(
     suiteName = "first",
-    targetedVariantName = variant,
     targets = listOf(IdeTestSuiteTargetImpl("t1", "testFirstT1${variant}", targetedDevices = listOf("pixel 9"))),
   )
 }
@@ -1380,7 +1380,7 @@ fun AndroidProjectStubBuilder.buildVariantStubs(): List<IdeVariantCoreImpl> {
         variant,
         variant,
         mainArtifact,
-        testSuiteArtifacts = testSuiteArtifacts(variant),
+        testSuiteComponents = testSuiteComponents(variant),
         hostTestArtifacts(variant),
         deviceTestArtifacts(variant, applicationId = testApplicationId),
         testFixturesArtifact(variant),
@@ -1506,17 +1506,17 @@ fun AndroidProjectStubBuilder.buildNdkModelStub(): V2NdkModel {
   return V2NdkModel(
     agpVersion = agpVersion,
     nativeModule =
-      IdeNativeModuleImpl(
+      IdeNativeModule(
         name = projectName,
         variants =
           variants.map { variant ->
-            IdeNativeVariantImpl(
+            IdeNativeVariant(
               variant.name,
               listOf(Abi.X86_64, Abi.ARM64_V8A).map { abi ->
                 val sourceFlagsFile = moduleBasePath.resolve("some-build-dir/${variant.name}/${abi.name}/compile_commands.json.bin")
                 FileUtil.ensureExists(sourceFlagsFile.parentFile)
                 CompileCommandsEncoder(sourceFlagsFile).use {}
-                IdeNativeAbiImpl(
+                IdeNativeAbi(
                   abi.toString(),
                   sourceFlagsFile = sourceFlagsFile,
                   symbolFolderIndexFile = moduleBasePath.resolve("some-build-dir/${variant.name}/${abi.name}/symbol_folder_index.txt"),
@@ -1981,7 +1981,7 @@ private fun createAndroidModuleDataNode(
     null -> {}
   }
 
-  fun setupSourceSetDataNode(sourceSetModuleName: String, sourceSet: IdeModuleSourceSet, isTestSuite: Boolean = false) {
+  fun setupSourceSetDataNode(sourceSetModuleName: String, sourceSet: IdeModuleSourceSet) {
     val sourceSetModuleId = moduleDataNode.data.id + ":" + sourceSetModuleName
     val sourceSetData =
       GradleSourceSetData(
@@ -1991,7 +1991,6 @@ private fun createAndroidModuleDataNode(
         moduleDataNode.data.moduleFileDirectoryPath,
         moduleDataNode.data.linkedExternalProjectPath,
       )
-    sourceSetData.setProperty("TestSuite", isTestSuite.toString())
     val sourceSetDataDataNode = DataNode(GradleSourceSetData.KEY, sourceSetData, null)
     moduleDataNode.addChild(sourceSetDataDataNode)
     mappingRecorder.add(
@@ -2010,10 +2009,10 @@ private fun createAndroidModuleDataNode(
     artifact.name.let { setupSourceSetDataNode(ModuleUtil.getModuleName(it), it.toSourceSet()) }
   }
   selectedVariant.testFixturesArtifact?.name?.let { setupSourceSetDataNode(ModuleUtil.getModuleName(it), it.toSourceSet()) }
-  selectedVariant.testSuiteArtifacts.forEach { testSuite ->
-    testSuite.suiteName.let {
-      val sourceSet = IdeModuleSourceSetImpl(it, canBeConsumed = false)
-      setupSourceSetDataNode(it, sourceSet, true)
+  if (StudioFlags.AGP_TEST_SUITES_ENABLED.get()) {
+    gradleAndroidModel.getTestSuiteSourceSetNames(selectedVariant).forEach { sourceSetName ->
+      val sourceSet = IdeModuleSourceSetImpl.wellKnownOrCreate(sourceSetName)
+      setupSourceSetDataNode(sourceSetName, sourceSet)
     }
   }
   return moduleDataNode
@@ -2373,6 +2372,7 @@ internal fun IntegrationTestEnvironment.prepareGradleProject(
   name: String,
   ndkVersion: String?,
   syncReady: Boolean = true,
+  builtInKotlinEnabled: Boolean? = null,
 ): File {
   val projectPath = nameToPath(name)
   if (projectPath.exists()) throw IllegalArgumentException("Additional projects cannot be opened under the test name: $name")
@@ -2383,6 +2383,7 @@ internal fun IntegrationTestEnvironment.prepareGradleProject(
       resolvedAgpVersion,
       ndkVersion,
       syncReady,
+      builtInKotlinEnabled,
       *additionalRepositories.toTypedArray(),
     )
   }
@@ -2437,6 +2438,65 @@ fun <T> IntegrationTestEnvironment.openPreparedProject(
   return openPreparedProject(this, nameToPath(name), options, action)
 }
 
+private fun <T> waitForFuture(future: Future<T>, timeoutMillis: Long): T {
+  val start = System.nanoTime()
+  while (true) {
+    if (!future.isDone) {
+      runInEdtAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
+    }
+    try {
+      return future.get(10, TimeUnit.MILLISECONDS)
+    } catch (_: TimeoutException) {} catch (e: InterruptedException) {
+      Thread.currentThread().interrupt()
+      throw AssertionError(e)
+    } catch (e: Exception) {
+      throw AssertionError(e)
+    }
+    val took = System.nanoTime() - start
+    if (took / 1000000L > timeoutMillis) {
+      throw AssertionError(
+        "The waiting takes too long. " +
+          "Expected to take no more than: " +
+          timeoutMillis +
+          " ms but took: " +
+          (took / 1000000L) +
+          " ms\n" +
+          "Thread dump: " +
+          ThreadDumper.dumpThreadsToString() +
+          "\n" +
+          "Coroutine dump: " +
+          dumpCoroutines(null, true, true) +
+          "\n"
+      )
+    }
+  }
+}
+
+private fun defaultGradleStartupActivityTimeoutMillis(): Long {
+  val defaultTestTimeoutMinutes = 15L
+  val testTimeout = (System.getenv("TEST_TIMEOUT")?.toLongOrNull()?.let { TimeUnit.SECONDS.toMinutes(it) } ?: defaultTestTimeoutMinutes)
+  val timeoutMinutes = if (testTimeout > defaultTestTimeoutMinutes) (0.66 * testTimeout).toLong() else defaultTestTimeoutMinutes
+  return TimeUnit.MINUTES.toMillis(timeoutMinutes)
+}
+
+/**
+ * Waits for JPS project model synchronization and [AndroidGradleProjectStartupActivity] to complete on [project], pumping the EDT event
+ * queue safely whether called on or off the EDT.
+ */
+@JvmOverloads
+fun awaitGradleStartupActivity(project: Project, timeoutMillis: Long = defaultGradleStartupActivityTimeoutMillis()) {
+  val awaitGradleStartupActivity =
+    project.coroutineScope.launch {
+      ProjectSynchronizerUtil.getInstance(project).applyJpsModelToProjectModel()
+      project.service<AndroidGradleProjectStartupActivity.StartupService>().awaitInitialization()
+    }
+  try {
+    waitForFuture(awaitGradleStartupActivity.asCompletableFuture(), timeoutMillis)
+  } finally {
+    awaitGradleStartupActivity.cancel()
+  }
+}
+
 @RequiresBackgroundThread
 private fun <T> openPreparedProject(
   integrationTestEnvironment: IntegrationTestEnvironment,
@@ -2446,37 +2506,6 @@ private fun <T> openPreparedProject(
 ): T {
   // Use per-project code style settings so we never modify the IDE defaults.
   CodeStyleSettingsManager.getInstance().USE_PER_PROJECT_SETTINGS = true
-
-  fun <T> waitForFuture(future: Future<T>, timeoutMillis: Long): T {
-    val start = System.nanoTime()
-    while (true) {
-      if (!future.isDone) {
-        runInEdtAndWait { PlatformTestUtil.dispatchAllEventsInIdeEventQueue() }
-      }
-      try {
-        return future.get(10, TimeUnit.MILLISECONDS)
-      } catch (_: TimeoutException) {} catch (e: Exception) {
-        throw AssertionError(e)
-      }
-      val took = System.nanoTime() - start
-      if (took / 1000000L > timeoutMillis) {
-        throw AssertionError(
-          "The waiting takes too long. " +
-            "Expected to take no more than: " +
-            timeoutMillis +
-            " ms but took: " +
-            (took / 1000000L) +
-            " ms\n" +
-            "Thread dump: " +
-            ThreadDumper.dumpThreadsToString() +
-            "\n" +
-            "Coroutine dump: " +
-            dumpCoroutines(null, true, true) +
-            "\n"
-        )
-      }
-    }
-  }
 
   fun body(): T {
     val disposable = Disposer.newDisposable()
@@ -2553,28 +2582,20 @@ private fun <T> openPreparedProject(
                 .withProjectToClose(null)
                 .withForceOpenInNewFrame(true)
                 .copy(
-                  beforeOpenTasks = listOf { project: Project ->
-                    blockingContext {
-                      afterCreate(project)
-                      true
+                  beforeOpenTasks =
+                    listOf { project: Project ->
+                      blockingContext {
+                        afterCreate(project)
+                        true
+                      }
                     }
-                  }
                 ),
             )!!
           }
         // Unfortunately we do not have start-up activities run in tests so we have to trigger a
         // refresh here.
         emulateStartupActivityForTest(project)
-        val awaitGradleStartupActivity =
-          project.coroutineScope.launch {
-            ProjectSynchronizerUtil.getInstance(project).applyJpsModelToProjectModel()
-            project.service<AndroidGradleProjectStartupActivity.StartupService>().awaitInitialization()
-          }
-        val defaultTestTimeoutMinutes = 15L
-        val testTimeout =
-          (System.getenv("TEST_TIMEOUT")?.toLongOrNull()?.let { TimeUnit.SECONDS.toMinutes(it) } ?: defaultTestTimeoutMinutes)
-        val timeoutMinutes = if (testTimeout > defaultTestTimeoutMinutes) (0.66 * testTimeout).toLong() else defaultTestTimeoutMinutes
-        waitForFuture(awaitGradleStartupActivity.asCompletableFuture(), TimeUnit.MINUTES.toMillis(timeoutMinutes))
+        awaitGradleStartupActivity(project)
         runInEdtAndWait {
           PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
           if (!project.isDisposed) {
@@ -2598,6 +2619,9 @@ private fun <T> openPreparedProject(
             // before we start tearing down resources.
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
             PlatformTestUtil.saveProject(project, true)
+            // Ensure any in-flight debounced WorkspaceModelCacheImpl save completes before closing
+            // the project (b/588049265).
+            WorkspaceModelCache.getInstance(project)?.saveCacheNow()
             Disposer.dispose(projectScopedDisposable)
             ProjectManagerEx.getInstanceEx().forceCloseProject(project)
             // Empty the event queue to ensure all disposal and listener unregistration tasks

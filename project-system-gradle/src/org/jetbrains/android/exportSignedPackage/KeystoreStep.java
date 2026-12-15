@@ -7,6 +7,7 @@ import static icons.StudioIcons.Common.WARNING_INLINE;
 import com.android.annotations.concurrency.AnyThread;
 import com.android.annotations.concurrency.Slow;
 import com.android.annotations.concurrency.WorkerThread;
+import com.android.ide.common.signing.SigningKeyValidator;
 import com.android.tools.idea.gradle.util.GradleProjectSystemUtil;
 import com.android.tools.idea.gradle.util.ModuleTypeComparator;
 import com.android.tools.idea.help.AndroidWebHelpProvider;
@@ -16,6 +17,7 @@ import com.intellij.credentialStore.CredentialAttributesKt;
 import com.intellij.credentialStore.Credentials;
 import com.intellij.ide.passwordSafe.PasswordSafe;
 import com.intellij.ide.util.PropertiesComponent;
+import com.intellij.ide.wizard.CommitStepCancelledException;
 import com.intellij.ide.wizard.CommitStepException;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
@@ -24,7 +26,9 @@ import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.ModuleType;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.CollectionComboBoxModel;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
@@ -546,6 +550,11 @@ class KeystoreStep extends ExportSignedPackageWizardStep implements ApkSigningSe
         true,
         myWizard.getProject());
 
+    SigningKeyValidator.ValidationResult keyValidation = SigningKeyValidator.validate(validatedEntry.certificate);
+    if (keyValidation.isWeak() && !confirmWeakSigningKey(keyValidation)) {
+      throw new CommitStepCancelledException();
+    }
+
     myWizard.setGradleSigningInfo(new GradleSigningInfo(keyStoreLocation, keyStorePassword, keyAlias, keyPassword));
     myWizard.setPrivateKey(validatedEntry.privateKey);
     myWizard.setCertificate(validatedEntry.certificate);
@@ -562,6 +571,41 @@ class KeystoreStep extends ExportSignedPackageWizardStep implements ApkSigningSe
     trySavePasswords(keyStoreLocation, keyStorePassword, keyAlias, keyPassword, rememberPasswords);
 
     myWizard.setFacet(getSelectedFacet());
+  }
+
+  /**
+   * Prompts the user to confirm whether to proceed with a cryptographically weak signing key.
+   *
+   * @return {@code true} if the user explicitly chooses to continue anyway; {@code false} to cancel
+   *     and remain on this step.
+   */
+  @VisibleForTesting
+  protected boolean confirmWeakSigningKey(@NotNull SigningKeyValidator.ValidationResult result) {
+    String message = formatWeakSigningKeyWarningMessage(result);
+    String title = AndroidBundle.message("android.export.package.weak.key.warning.title");
+    String[] options = {
+      AndroidBundle.message("android.export.package.weak.key.cancel.button"),
+      AndroidBundle.message("android.export.package.weak.key.continue.button")
+    };
+    int choice = Messages.showDialog(
+      myContentPanel,
+      message,
+      title,
+      options,
+      /* defaultOptionIndex= */ 0,
+      Messages.getWarningIcon());
+    return choice == 1;
+  }
+
+  @VisibleForTesting
+  @NotNull
+  static String formatWeakSigningKeyWarningMessage(@NotNull SigningKeyValidator.ValidationResult result) {
+    return AndroidBundle.message(
+      "android.export.package.weak.key.warning.message",
+      StringUtil.escapeXmlEntities(result.keyDescription()),
+      StringUtil.escapeXmlEntities(StringUtil.notNullize(result.getReason())),
+      Integer.toString(SigningKeyValidator.RECOMMENDED_RSA_KEY_SIZE_BITS),
+      SigningKeyValidator.APP_SIGNING_DOCS_URL);
   }
 
   private static class ValidatedKeyEntry {

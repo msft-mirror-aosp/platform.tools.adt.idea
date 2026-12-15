@@ -86,15 +86,15 @@ private:
   }
   void ProcessKeyboardEvent(Jni jni, const KeyEventMessage& message);
   void ProcessTextInput(const TextInputMessage& message);
-  void InjectMotionEvent(const MotionEvent& input_event);
+  bool InjectMotionEvent(const MotionEvent& input_event);
   // Injects an event that cancels the current gesture.
-  void InjectCancelMotionEvent();
+  void InjectCancelMotionEvent(int32_t display_id);
   void InjectUnicodeCharacter(uint16_t c);
   void InjectKeyEvent(int32_t action, int32_t keycode, int32_t meta_state, int32_t display_id);
   void InjectKeyEvent(const KeyEvent& input_event);
   bool UseUInputForKeyEvents() const;
 
-  void InjectInputEvent(const JObject& input_event, InputEventInjectionSync mode);
+  bool InjectInputEvent(const JObject& input_event, InputEventInjectionSync mode, int32_t display_id = -1);
 
   static void ProcessSetDeviceOrientation(const SetDeviceOrientationMessage& message);
   static void ProcessSetMaxVideoResolution(const SetMaxVideoResolutionMessage& message);
@@ -156,6 +156,11 @@ private:
   // Virtual drawing tablets keyed by display IDs.
   std::map<int32_t, std::unique_ptr<VirtualTablet>> virtual_tablets_;
   int64_t motion_event_start_time_ = 0;
+  int32_t motion_event_display_id_ = -1;
+  int32_t motion_event_source_ = 0;
+  int32_t motion_event_tool_type_ = 0;
+  int32_t motion_event_button_state_ = 0;
+  std::vector<int32_t> active_pointer_ids_;
   KeyCharacterMap* key_character_map_ = nullptr;  // Owned.
 
   int max_synced_clipboard_length_ = 0;

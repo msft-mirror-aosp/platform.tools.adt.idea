@@ -15,7 +15,6 @@
  */
 package com.google.idea.blaze.qsync.query;
 
-import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
@@ -53,7 +52,6 @@ public class PackageSet {
     return packages.size();
   }
 
-  @VisibleForTesting
   public ImmutableSet<Path> asPathSet() {
     return packages;
   }

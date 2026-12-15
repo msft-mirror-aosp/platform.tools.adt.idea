@@ -62,6 +62,11 @@ public class ProjectCleanupDataService extends AbstractProjectDataService<Projec
       return;
     }
 
-    myProjectCleanup.cleanUpProject(project, modelsProvider, null);
+    if (projectData != null) {
+      myProjectCleanup.cleanUpProject(project, modelsProvider, null, projectData.getLinkedExternalProjectPath());
+    }
+    else {
+      myProjectCleanup.cleanUpProject(project, modelsProvider, null);
+    }
   }
 }

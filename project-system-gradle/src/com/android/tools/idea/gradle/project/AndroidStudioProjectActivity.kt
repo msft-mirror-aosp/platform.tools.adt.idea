@@ -22,7 +22,9 @@ import com.android.tools.idea.gradle.project.sync.jdk.GradleJdkValidationManager
 import com.android.tools.idea.gradle.util.AndroidStudioPreferences
 import com.android.tools.idea.project.AndroidNotification
 import com.android.tools.idea.project.AndroidProjectInfo
+import com.android.tools.idea.projectsystem.ProjectActivityStartupService
 import com.android.tools.idea.sdk.IdeSdks
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
@@ -39,13 +41,13 @@ import org.jetbrains.plugins.gradle.settings.GradleSettings
 /**
  * Project startup activity run ONLY in Android Studio. It should not be registered as part of the Android IntelliJ plugin.
  *
- * Note: project import is triggered by a different startup activity (maybe) run in parallel and as such anything that requires Android
- * models to be present should not be called here directly but instead by the appropriate listeners or callbacks.
+ * Note: [AndroidGradleProjectStartupActivity] awaits this activity before triggering project import/sync, and as such anything that
+ * requires Android models to be present should not be called here directly but instead by the appropriate listeners or callbacks.
  */
 class AndroidStudioProjectActivity : ProjectActivity {
 
   @Service(Service.Level.PROJECT)
-  class StartupService(private val project: Project) : AndroidGradleProjectStartupService<Unit>() {
+  class StartupService(private val project: Project) : ProjectActivityStartupService<Unit>() {
 
     suspend fun performStartupActivity() {
       runInitialization {
@@ -99,18 +101,29 @@ private fun notifyOnInvalidGradleJDKEnv(project: Project) {
 }
 
 private suspend fun checkForInvalidGradleJvmConfigurationAndAttemptToRecover(project: Project) {
-  // Link Gradle project based at the current Project's base path project since opening project with .idea directory
-  // but without gradle.xml file results on project not being linked
-  GradleSyncExecutor.attemptToLinkGradleProject(project)
+  // Link Gradle project based at the current Project's base path since opening a project with a .idea directory
+  // but without gradle.xml results in the project not being linked. Run on EDT to match GradleSyncExecutor.sync()
+  // and avoid concurrent mutations to GradleSettings' unsynchronized linked-projects map.
+  val linkedProjectsSettings =
+    withContext(Dispatchers.EDT) {
+      if (project.isDisposed) return@withContext emptyList()
+      GradleSyncExecutor.attemptToLinkGradleProject(project)
+      GradleSettings.getInstance(project).linkedProjectsSettings.distinctBy { it.externalProjectPath }
+    }
 
-  GradleSettings.getInstance(project)
-    .linkedProjectsSettings
-    .distinctBy { it.externalProjectPath }
-    .forEach {
-      GradleJdkValidationManager.getInstance(project).validateProjectGradleJvmPath(project, it)?.let { gradleJdkException ->
-        withContext(Dispatchers.EDT) { runWriteAction { gradleJdkException.recover() } }
+  // Linking above is kept for untrusted (safe mode) projects so that granting trust later refreshes the linked project, but the
+  // project-supplied Gradle JDK must not be validated or recovered, since probing it may execute the configured java binary.
+  if (!TrustedProjects.isProjectTrusted(project)) return
+
+  linkedProjectsSettings.forEach {
+    GradleJdkValidationManager.getInstance(project).validateProjectGradleJvmPath(project, it)?.let { gradleJdkException ->
+      withContext(Dispatchers.EDT) {
+        if (!project.isDisposed) {
+          runWriteAction { gradleJdkException.recover() }
+        }
       }
     }
+  }
 }
 
 /** Notify developers if their projects is under a protected location, which might cause permission issues with project modifications. */

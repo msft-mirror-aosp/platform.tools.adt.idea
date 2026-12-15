@@ -17,11 +17,8 @@ package com.android.tools.idea.profilers
 
 import com.android.ddmlib.IDevice
 import com.android.tools.adtui.model.AspectObserver
-import com.android.tools.idea.IdeInfo
-import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.model.StudioAndroidModuleInfo
 import com.android.tools.idea.profilers.capture.unified.ProfilerVirtualFile
-import com.android.tools.idea.project.AndroidNotification
 import com.android.tools.idea.run.AndroidRunConfiguration
 import com.android.tools.idea.run.deployment.DeviceAndSnapshotComboBoxTargetProvider
 import com.android.tools.idea.transport.TransportService
@@ -49,14 +46,11 @@ import com.android.tools.profilers.tasks.args.singleartifact.memory.LegacyJavaKo
 import com.android.tools.profilers.tasks.taskhandlers.ProfilerTaskHandler
 import com.android.tools.profilers.tasks.taskhandlers.ProfilerTaskHandlerFactory
 import com.intellij.execution.RunManager
-import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.invokeLater
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
-import com.intellij.openapi.module.Module
-import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.StartupManager
 import com.intellij.openapi.util.Disposer
@@ -132,49 +126,33 @@ class AndroidProfilerToolWindow(private val window: ToolWindowWrapper, private v
           processInfo.processFilter.invoke(p!!)
         }
         project.putUserData(LAST_RUN_APP_INFO, null)
-      } else if (!IdeInfo.getInstance().isGameTools) {
+      } else {
         StartupManager.getInstance(project).runWhenProjectIsInitialized {
           profilers.preferredProcessName = getPreferredProcessName(project)
         }
       }
 
-      if (IdeInfo.getInstance().isGameTools && ideProfilerServices.featureConfig.isTaskBasedUxEnabled) {
-        invokeLater {
-          AndroidNotification.getInstance(project)
-            .showBalloon(
-              "Unsupported feature detected",
-              "Standalone Profiler cannot be used in Task-Based UX mode. Please set the profiler.task.based.ux flag in Android Studio to off" +
-                " (or reset it to its default value) and restart the profiler.",
-              NotificationType.ERROR,
-            )
-        }
-      }
-
-      ideProfilerComponents = IntellijProfilerComponents(project, this, ideProfilerServices.featureTracker)
+      ideProfilerComponents = IntellijProfilerComponents(project, this)
 
       // Create and store the task handlers in a map.
       initializeTaskHandlers()
 
-      if (ideProfilerServices.featureConfig.isTaskBasedUxEnabled) {
-        // Initialize the two static/un-closable tabs: home and past recordings tabs.
-        homeTab = StudioProfilersHomeTab(profilers, ideProfilerComponents)
-        homePanel = JPanel(BorderLayout())
-        homePanel.removeAll()
-        homePanel.add(homeTab.view.panel)
-        homePanel.revalidate()
-        homePanel.repaint()
-        pastRecordingsTab = StudioProfilersPastRecordingsTab(profilers, ideProfilerComponents)
-        pastRecordingsPanel = JPanel(BorderLayout())
-        pastRecordingsPanel.removeAll()
-        pastRecordingsPanel.add(pastRecordingsTab.view.panel)
-        pastRecordingsPanel.revalidate()
-        pastRecordingsPanel.repaint()
-        registerEditorTabFocusListener()
-      }
+      // Initialize the two static/un-closable tabs: home and past recordings tabs.
+      homeTab = StudioProfilersHomeTab(profilers, ideProfilerComponents)
+      homePanel = JPanel(BorderLayout())
+      homePanel.removeAll()
+      homePanel.add(homeTab.view.panel)
+      homePanel.revalidate()
+      homePanel.repaint()
+      pastRecordingsTab = StudioProfilersPastRecordingsTab(profilers, ideProfilerComponents)
+      pastRecordingsPanel = JPanel(BorderLayout())
+      pastRecordingsPanel.removeAll()
+      pastRecordingsPanel.add(pastRecordingsTab.view.panel)
+      pastRecordingsPanel.revalidate()
+      pastRecordingsPanel.repaint()
+      registerEditorTabFocusListener()
       // The Profiler tab is initialized here with the home tab so that the view bindings will be ready in the case the user imports a file
-      // from a fresh/un-opened Profiler tool window state. While entering a stage from an uninitialized Profiler state after importing is
-      // not a possible flow in the Task-Based UX, the initialization of the Profiler tab logic is used for both the Sessions-based Profiler
-      // tab and the Task-Based UX Profiler tab, so it must be called in a place that accommodates both tabs.
+      // from a fresh/un-opened Profiler tool window state.
       initializeProfilerTab()
 
       ideProfilerServices.featureTracker.trackProfilerToolWindowCreated()
@@ -246,9 +224,7 @@ class AndroidProfilerToolWindow(private val window: ToolWindowWrapper, private v
   }
 
   private fun initializeProfilerTab() {
-    profilersTab =
-      if (ideProfilerServices.featureConfig.isTaskBasedUxEnabled) StudioProfilersTaskTab(profilers, window, ideProfilerComponents, project)
-      else StudioProfilersSessionTab(profilers, window, ideProfilerComponents, project)
+    profilersTab = StudioProfilersTaskTab(profilers, window, ideProfilerComponents, project)
     Disposer.register(this, profilersTab)
 
     profilersPanel = JPanel(BorderLayout())
@@ -283,6 +259,7 @@ class AndroidProfilerToolWindow(private val window: ToolWindowWrapper, private v
     val isLegacyAllocations = taskArgs is LegacyJavaKotlinAllocationsTaskArgs
     val isLiveTaskInEditor =
       ProfilerInEditorUtils.isLiveTaskInEditorEnabled(profilers.ideServices.featureConfig, taskType, isLegacyAllocations)
+    val isHomeTabV2Enabled = profilers.ideServices.featureConfig.isProfilerHomeTabV2Enabled
 
     isTaskTabClosing = false
 
@@ -299,8 +276,9 @@ class AndroidProfilerToolWindow(private val window: ToolWindowWrapper, private v
       val enterSuccessful = taskHandler.enter(taskArgs)
       if (isLiveTaskInEditor && enterSuccessful) {
         if (existingFile == null || existingFile.sessionId != currentSessionId) {
-          val taskTabTitle = StringUtils.getTaskTabTitle(taskType, profilers.ideServices.featureConfig.isProfilerHomeTabV2Enabled)
-          liveTaskVirtualFile = ProfilerVirtualFile(currentSessionId, taskType, taskTabTitle)
+          val taskTabTitle = StringUtils.getTaskTabTitle(taskType, isHomeTabV2Enabled)
+          val taskIcon = TaskIconUtils.getTaskIcon(taskType, isHomeTabV2Enabled)
+          liveTaskVirtualFile = ProfilerVirtualFile(currentSessionId, taskType, taskTabTitle, taskIcon)
         }
         liveTaskVirtualFile?.let { virtualFile ->
           invokeLater {
@@ -313,9 +291,9 @@ class AndroidProfilerToolWindow(private val window: ToolWindowWrapper, private v
 
     if (!isLiveTaskInEditor) {
       val taskTab = findTaskTab()
-      val taskTabTitle = StringUtils.getTaskTabTitle(taskType, profilers.ideServices.featureConfig.isProfilerHomeTabV2Enabled)
+      val taskTabTitle = StringUtils.getTaskTabTitle(taskType, isHomeTabV2Enabled)
 
-      val taskIcon = TaskIconUtils.getTaskIcon(taskType)
+      val taskIcon = TaskIconUtils.getTaskIcon(taskType, isHomeTabV2Enabled)
       val createdTaskTab =
         if (taskTab != null) {
           taskTab.displayName = taskTabTitle
@@ -444,11 +422,6 @@ class AndroidProfilerToolWindow(private val window: ToolWindowWrapper, private v
     }
   }
 
-  /** Disables auto device+process selection. See: [StudioProfilers.setAutoProfilingEnabled] */
-  fun disableAutoProfiling() {
-    profilers.autoProfilingEnabled = false
-  }
-
   /** Tries to import a file into an imported session of the profilers and shows an error balloon if it fails to do so. */
   fun openFile(file: VirtualFile) {
     if (!profilers.sessionsManager.importSessionFromFile(File(file.path))) {
@@ -575,34 +548,13 @@ class AndroidProfilerToolWindow(private val window: ToolWindowWrapper, private v
     }
 
     private fun getPreferredProcessName(project: Project): String? {
-      if (StudioFlags.PROFILER_TASK_BASED_UX.get()) {
-        // There can only be up to one Android app module per selected configuration as the call to getModules can only return up to one
-        // module per AndroidRunConfiguration.
-        return (RunManager.getInstance(project).selectedConfiguration?.configuration as? AndroidRunConfiguration)
-          ?.modules
-          ?.map { StudioAndroidModuleInfo.getInstance(it) }
-          ?.map { it?.packageName }
-          ?.firstOrNull()
-      } else {
-        for (module in ModuleManager.getInstance(project).modules) {
-          val moduleName = getModuleName(module)
-          if (moduleName != null) {
-            return moduleName
-          }
-        }
-        return null
-      }
-    }
-
-    private fun getModuleName(module: Module): String? {
-      val moduleInfo = StudioAndroidModuleInfo.getInstance(module)
-      if (moduleInfo != null) {
-        val pkg = moduleInfo.packageName
-        if (pkg != null) {
-          return pkg
-        }
-      }
-      return null
+      // There can only be up to one Android app module per selected configuration as the call to getModules can only return up to one
+      // module per AndroidRunConfiguration.
+      return (RunManager.getInstance(project).selectedConfiguration?.configuration as? AndroidRunConfiguration)
+        ?.modules
+        ?.map { StudioAndroidModuleInfo.getInstance(it) }
+        ?.map { it?.packageName }
+        ?.firstOrNull()
     }
   }
 }

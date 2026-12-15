@@ -354,7 +354,7 @@ public class ConfigureAndroidProjectStep extends ModelWizardStep<NewProjectModul
     myListeners.listenAndFire(getModel().formFactor, () -> {
       FormFactor formFactor = getModel().formFactor.get();
 
-      myFormFactorSdkControls.showStatsPanel(formFactor == FormFactor.Mobile);
+      myFormFactorSdkControls.showWarningPanel(formFactor == FormFactor.Mobile);
       myTvCheck.setVisible(formFactor == FormFactor.Tv);
       boolean isCar = formFactor == FormFactor.Car;
       myCarPlatformCombo.setVisible(isCar);
@@ -455,6 +455,19 @@ public class ConfigureAndroidProjectStep extends ModelWizardStep<NewProjectModul
           return GridBagConstraints.HORIZONTAL;
         }
         return super.getFill(component);
+      }
+
+      @Override
+      public FormBuilder addComponentToRightColumn(@NotNull JComponent component, int topInset) {
+        // FormBuilder's default implementation uses an always-visible JLabel in the left column,
+        // which prevents GridBagLayout from collapsing the row's top inset when the component is hidden.
+        JBLabel emptyLabel = new JBLabel() {
+          @Override
+          public boolean isVisible() {
+            return component.isVisible();
+          }
+        };
+        return addLabeledComponent(emptyLabel, component, topInset, false);
       }
     };
     builder.setVerticalGap(8)

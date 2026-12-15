@@ -786,7 +786,6 @@ MODULE                        : MultiFlavor.app
             ShadersDirectories            : <ROOT>/app/src/main/shaders [-]
             ApiConfigurationName          : api
             CompileOnlyConfigurationName  : compileOnly
-            CompileOnlyApiConfigurationName         : api
             ImplementationConfigurationName         : implementation
             RuntimeOnlyConfigurationName  : runtimeOnly
             AnnotationProcessorConfigurationName    : annotationProcessor
@@ -808,7 +807,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/androidTest/shaders [-]
                     ApiConfigurationName          : androidTestApi
                     CompileOnlyConfigurationName  : androidTestCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestApi
                     ImplementationConfigurationName         : androidTestImplementation
                     RuntimeOnlyConfigurationName  : androidTestRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestAnnotationProcessor
@@ -829,7 +827,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/test/shaders [-]
                     ApiConfigurationName          : testApi
                     CompileOnlyConfigurationName  : testCompileOnly
-                    CompileOnlyApiConfigurationName         : testApi
                     ImplementationConfigurationName         : testImplementation
                     RuntimeOnlyConfigurationName  : testRuntimeOnly
                     AnnotationProcessorConfigurationName    : testAnnotationProcessor
@@ -865,7 +862,6 @@ MODULE                        : MultiFlavor.app
             ShadersDirectories            : <ROOT>/app/src/debug/shaders [-]
             ApiConfigurationName          : debugApi
             CompileOnlyConfigurationName  : debugCompileOnly
-            CompileOnlyApiConfigurationName         : debugApi
             ImplementationConfigurationName         : debugImplementation
             RuntimeOnlyConfigurationName  : debugRuntimeOnly
             AnnotationProcessorConfigurationName    : debugAnnotationProcessor
@@ -887,7 +883,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/androidTestDebug/shaders [-]
                     ApiConfigurationName          : androidTestDebugApi
                     CompileOnlyConfigurationName  : androidTestDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestDebugApi
                     ImplementationConfigurationName         : androidTestDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestDebugAnnotationProcessor
@@ -909,7 +904,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/testDebug/shaders [-]
                     ApiConfigurationName          : testDebugApi
                     CompileOnlyConfigurationName  : testDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testDebugApi
                     ImplementationConfigurationName         : testDebugImplementation
                     RuntimeOnlyConfigurationName  : testDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testDebugAnnotationProcessor
@@ -945,7 +939,6 @@ MODULE                        : MultiFlavor.app
             ShadersDirectories            : <ROOT>/app/src/release/shaders [-]
             ApiConfigurationName          : releaseApi
             CompileOnlyConfigurationName  : releaseCompileOnly
-            CompileOnlyApiConfigurationName         : releaseApi
             ImplementationConfigurationName         : releaseImplementation
             RuntimeOnlyConfigurationName  : releaseRuntimeOnly
             AnnotationProcessorConfigurationName    : releaseAnnotationProcessor
@@ -967,7 +960,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/testRelease/shaders [-]
                     ApiConfigurationName          : testReleaseApi
                     CompileOnlyConfigurationName  : testReleaseCompileOnly
-                    CompileOnlyApiConfigurationName         : testReleaseApi
                     ImplementationConfigurationName         : testReleaseImplementation
                     RuntimeOnlyConfigurationName  : testReleaseRuntimeOnly
                     AnnotationProcessorConfigurationName    : testReleaseAnnotationProcessor
@@ -999,7 +991,6 @@ MODULE                        : MultiFlavor.app
             ShadersDirectories            : <ROOT>/app/src/firstAbc/shaders [-]
             ApiConfigurationName          : firstAbcApi
             CompileOnlyConfigurationName  : firstAbcCompileOnly
-            CompileOnlyApiConfigurationName         : firstAbcApi
             ImplementationConfigurationName         : firstAbcImplementation
             RuntimeOnlyConfigurationName  : firstAbcRuntimeOnly
             AnnotationProcessorConfigurationName    : firstAbcAnnotationProcessor
@@ -1021,7 +1012,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/androidTestFirstAbc/shaders [-]
                     ApiConfigurationName          : androidTestFirstAbcApi
                     CompileOnlyConfigurationName  : androidTestFirstAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestFirstAbcApi
                     ImplementationConfigurationName         : androidTestFirstAbcImplementation
                     RuntimeOnlyConfigurationName  : androidTestFirstAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestFirstAbcAnnotationProcessor
@@ -1042,7 +1032,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/testFirstAbc/shaders [-]
                     ApiConfigurationName          : testFirstAbcApi
                     CompileOnlyConfigurationName  : testFirstAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : testFirstAbcApi
                     ImplementationConfigurationName         : testFirstAbcImplementation
                     RuntimeOnlyConfigurationName  : testFirstAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : testFirstAbcAnnotationProcessor
@@ -1065,7 +1054,6 @@ MODULE                        : MultiFlavor.app
             ShadersDirectories            : <ROOT>/app/src/firstXyz/shaders [-]
             ApiConfigurationName          : firstXyzApi
             CompileOnlyConfigurationName  : firstXyzCompileOnly
-            CompileOnlyApiConfigurationName         : firstXyzApi
             ImplementationConfigurationName         : firstXyzImplementation
             RuntimeOnlyConfigurationName  : firstXyzRuntimeOnly
             AnnotationProcessorConfigurationName    : firstXyzAnnotationProcessor
@@ -1087,7 +1075,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/androidTestFirstXyz/shaders [-]
                     ApiConfigurationName          : androidTestFirstXyzApi
                     CompileOnlyConfigurationName  : androidTestFirstXyzCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestFirstXyzApi
                     ImplementationConfigurationName         : androidTestFirstXyzImplementation
                     RuntimeOnlyConfigurationName  : androidTestFirstXyzRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestFirstXyzAnnotationProcessor
@@ -1108,7 +1095,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/testFirstXyz/shaders [-]
                     ApiConfigurationName          : testFirstXyzApi
                     CompileOnlyConfigurationName  : testFirstXyzCompileOnly
-                    CompileOnlyApiConfigurationName         : testFirstXyzApi
                     ImplementationConfigurationName         : testFirstXyzImplementation
                     RuntimeOnlyConfigurationName  : testFirstXyzRuntimeOnly
                     AnnotationProcessorConfigurationName    : testFirstXyzAnnotationProcessor
@@ -1144,7 +1130,6 @@ MODULE                        : MultiFlavor.app
             ShadersDirectories            : <ROOT>/app/src/secondAbc/shaders [-]
             ApiConfigurationName          : secondAbcApi
             CompileOnlyConfigurationName  : secondAbcCompileOnly
-            CompileOnlyApiConfigurationName         : secondAbcApi
             ImplementationConfigurationName         : secondAbcImplementation
             RuntimeOnlyConfigurationName  : secondAbcRuntimeOnly
             AnnotationProcessorConfigurationName    : secondAbcAnnotationProcessor
@@ -1166,7 +1151,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/androidTestSecondAbc/shaders [-]
                     ApiConfigurationName          : androidTestSecondAbcApi
                     CompileOnlyConfigurationName  : androidTestSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestSecondAbcApi
                     ImplementationConfigurationName         : androidTestSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : androidTestSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestSecondAbcAnnotationProcessor
@@ -1187,7 +1171,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/testSecondAbc/shaders [-]
                     ApiConfigurationName          : testSecondAbcApi
                     CompileOnlyConfigurationName  : testSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : testSecondAbcApi
                     ImplementationConfigurationName         : testSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : testSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : testSecondAbcAnnotationProcessor
@@ -1218,7 +1201,6 @@ MODULE                        : MultiFlavor.app
             ShadersDirectories            : <ROOT>/app/src/secondXyz/shaders [-]
             ApiConfigurationName          : secondXyzApi
             CompileOnlyConfigurationName  : secondXyzCompileOnly
-            CompileOnlyApiConfigurationName         : secondXyzApi
             ImplementationConfigurationName         : secondXyzImplementation
             RuntimeOnlyConfigurationName  : secondXyzRuntimeOnly
             AnnotationProcessorConfigurationName    : secondXyzAnnotationProcessor
@@ -1240,7 +1222,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/androidTestSecondXyz/shaders [-]
                     ApiConfigurationName          : androidTestSecondXyzApi
                     CompileOnlyConfigurationName  : androidTestSecondXyzCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestSecondXyzApi
                     ImplementationConfigurationName         : androidTestSecondXyzImplementation
                     RuntimeOnlyConfigurationName  : androidTestSecondXyzRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestSecondXyzAnnotationProcessor
@@ -1261,7 +1242,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/testSecondXyz/shaders [-]
                     ApiConfigurationName          : testSecondXyzApi
                     CompileOnlyConfigurationName  : testSecondXyzCompileOnly
-                    CompileOnlyApiConfigurationName         : testSecondXyzApi
                     ImplementationConfigurationName         : testSecondXyzImplementation
                     RuntimeOnlyConfigurationName  : testSecondXyzRuntimeOnly
                     AnnotationProcessorConfigurationName    : testSecondXyzAnnotationProcessor
@@ -1400,7 +1380,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/firstAbcSecondAbcDebug/shaders [-]
                     ApiConfigurationName          : firstAbcSecondAbcDebugApi
                     CompileOnlyConfigurationName  : firstAbcSecondAbcDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : firstAbcSecondAbcDebugApi
                     ImplementationConfigurationName         : firstAbcSecondAbcDebugImplementation
                     RuntimeOnlyConfigurationName  : firstAbcSecondAbcDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : firstAbcSecondAbcDebugAnnotationProcessor
@@ -1420,7 +1399,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/firstAbcSecondAbc/shaders [-]
                     ApiConfigurationName          : firstAbcSecondAbcApi
                     CompileOnlyConfigurationName  : firstAbcSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : firstAbcSecondAbcApi
                     ImplementationConfigurationName         : firstAbcSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : firstAbcSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : firstAbcSecondAbcAnnotationProcessor
@@ -1658,7 +1636,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/androidTestFirstAbcSecondAbcDebug/shaders [-]
                     ApiConfigurationName          : androidTestFirstAbcSecondAbcDebugApi
                     CompileOnlyConfigurationName  : androidTestFirstAbcSecondAbcDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestFirstAbcSecondAbcDebugApi
                     ImplementationConfigurationName         : androidTestFirstAbcSecondAbcDebugImplementation
                     RuntimeOnlyConfigurationName  : androidTestFirstAbcSecondAbcDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestFirstAbcSecondAbcDebugAnnotationProcessor
@@ -1677,7 +1654,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/androidTestFirstAbcSecondAbc/shaders [-]
                     ApiConfigurationName          : androidTestFirstAbcSecondAbcApi
                     CompileOnlyConfigurationName  : androidTestFirstAbcSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : androidTestFirstAbcSecondAbcApi
                     ImplementationConfigurationName         : androidTestFirstAbcSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : androidTestFirstAbcSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : androidTestFirstAbcSecondAbcAnnotationProcessor
@@ -1918,7 +1894,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/testFirstAbcSecondAbcDebug/shaders [-]
                     ApiConfigurationName          : testFirstAbcSecondAbcDebugApi
                     CompileOnlyConfigurationName  : testFirstAbcSecondAbcDebugCompileOnly
-                    CompileOnlyApiConfigurationName         : testFirstAbcSecondAbcDebugApi
                     ImplementationConfigurationName         : testFirstAbcSecondAbcDebugImplementation
                     RuntimeOnlyConfigurationName  : testFirstAbcSecondAbcDebugRuntimeOnly
                     AnnotationProcessorConfigurationName    : testFirstAbcSecondAbcDebugAnnotationProcessor
@@ -1937,7 +1912,6 @@ MODULE                        : MultiFlavor.app
                     ShadersDirectories            : <ROOT>/app/src/testFirstAbcSecondAbc/shaders [-]
                     ApiConfigurationName          : testFirstAbcSecondAbcApi
                     CompileOnlyConfigurationName  : testFirstAbcSecondAbcCompileOnly
-                    CompileOnlyApiConfigurationName         : testFirstAbcSecondAbcApi
                     ImplementationConfigurationName         : testFirstAbcSecondAbcImplementation
                     RuntimeOnlyConfigurationName  : testFirstAbcSecondAbcRuntimeOnly
                     AnnotationProcessorConfigurationName    : testFirstAbcSecondAbcAnnotationProcessor

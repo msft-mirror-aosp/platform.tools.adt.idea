@@ -16,6 +16,7 @@
 package com.android.screenshottest.run
 
 import com.android.flags.junit.FlagRule
+import com.android.screenshottest.action.withLegacyScreenshotPlugin
 import com.android.screenshottest.action.withNonDebuggableBuildTypes
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.projectsystem.getModuleSystem
@@ -29,12 +30,14 @@ import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.impl.ActionManagerImpl
 import com.intellij.openapi.module.ModuleUtilCore
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VfsUtil.findFileByIoFile
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.impl.source.tree.LeafPsiElement
 import com.intellij.psi.util.PsiTreeUtil
+import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.RunsInEdt
 import java.io.File
@@ -47,6 +50,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -505,15 +509,44 @@ class ScreenshotTestRunLineMarkerContributorTest {
       val module = ModuleUtilCore.findModuleForPsiElement(classElement)!!
       assertFalse(module.getModuleSystem().isDebuggable)
 
-      assertNull(contributor.getSlowInfo(topLevelFunction))
-      assertNull(contributor.getSlowInfo(memberFunction))
-      assertNull(contributor.getSlowInfo(classElement))
+      val topLevelInfo = contributor.getSlowInfo(topLevelFunction)
+      val memberInfo = contributor.getSlowInfo(memberFunction)
+      val classInfo = contributor.getSlowInfo(classElement)
+      assertNotNull(topLevelInfo)
+      assertNotNull(memberInfo)
+      assertNotNull(classInfo)
+      assertEquals(updateReferenceImagesAction, topLevelInfo!!.actions.lastOrNull())
+      assertEquals(updateReferenceImagesAction, memberInfo!!.actions.lastOrNull())
+      assertEquals(updateReferenceImagesAction, classInfo!!.actions.lastOrNull())
+
+      withLegacyScreenshotPlugin(projectRule.project, enabled = true) {
+        assertNull(contributor.getSlowInfo(topLevelFunction))
+        assertNull(contributor.getSlowInfo(memberFunction))
+        assertNull(contributor.getSlowInfo(classElement))
+      }
     }
 
-    // Verify markers are restored once debuggable build types are restored
-    assertNotNull(contributor.getSlowInfo(topLevelFunction))
-    assertNotNull(contributor.getSlowInfo(memberFunction))
-    assertNotNull(contributor.getSlowInfo(classElement))
+    withLegacyScreenshotPlugin(projectRule.project, enabled = true) {
+      assertNotNull(contributor.getSlowInfo(topLevelFunction))
+      assertNotNull(contributor.getSlowInfo(memberFunction))
+      assertNotNull(contributor.getSlowInfo(classElement))
+    }
+
+    val gradleProviders =
+      ScreenshotTestRunnabilityProvider.EP_NAME.extensionList.filterIsInstance<GradleScreenshotTestRunnabilityProvider>()
+    assertEquals(1, gradleProviders.size)
+
+    val maskDisposable = Disposer.newDisposable()
+    try {
+      ExtensionTestUtil.maskExtensions(ScreenshotTestRunnabilityProvider.EP_NAME, emptyList(), maskDisposable)
+      val module = ModuleUtilCore.findModuleForPsiElement(classElement)!!
+      assertTrue(ScreenshotTestRunnabilityProvider.isScreenshotTestRunnable(module))
+      withNonDebuggableBuildTypes(projectRule.project) {
+        assertFalse(ScreenshotTestRunnabilityProvider.isScreenshotTestRunnable(module))
+      }
+    } finally {
+      Disposer.dispose(maskDisposable)
+    }
   }
 
   private fun PsiFile.findFunctionIdentifier(name: String): PsiElement {

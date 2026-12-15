@@ -67,8 +67,16 @@ void PointerHelper::SetPointerToolType(const JObject& pointer_properties, int32_
   pointer_properties.SetIntField(tool_type_field_, tool_type);
 }
 
+int32_t PointerHelper::GetPointerToolType(const JObject& pointer_properties) const {
+  return pointer_properties.GetIntField(tool_type_field_);
+}
+
 void PointerHelper::SetPointerId(const JObject& pointer_properties, int32_t id) {
   pointer_properties.SetIntField(id_field_, id);
+}
+
+int32_t PointerHelper::GetPointerId(const JObject& pointer_properties) const {
+  return pointer_properties.GetIntField(id_field_);
 }
 
 JObjectArray PointerHelper::NewPointerCoordsArray(int32_t length) {

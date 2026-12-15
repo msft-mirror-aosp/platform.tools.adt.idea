@@ -39,6 +39,7 @@ import com.android.tools.idea.projectsystem.AndroidModuleSystem;
 import com.android.tools.idea.projectsystem.DependencyType;
 import com.android.tools.idea.projectsystem.ProjectSystemSyncManager;
 import com.android.tools.idea.projectsystem.ProjectSystemUtil;
+import com.android.tools.idea.projectsystem.RegisteredDependencyCompatibilityResult;
 import com.android.tools.idea.projectsystem.RegisteredDependencyId;
 import com.android.tools.idea.projectsystem.RegisteredDependencyQueryId;
 import com.android.tools.idea.projectsystem.RegisteringModuleSystem;
@@ -62,21 +63,22 @@ import com.android.tools.profilers.stacktrace.NativeFrameSymbolizer;
 import com.android.tools.profilers.taskbased.home.selections.deviceprocesses.ProcessListModel;
 import com.android.tools.profilers.tasks.ProfilerTaskType;
 import com.google.common.annotations.VisibleForTesting;
-import com.google.common.collect.ImmutableList;
+import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.RunnerAndConfigurationSettings;
-import com.intellij.execution.impl.EditConfigurationsDialog;
 import com.intellij.ide.BrowserUtil;
 import com.intellij.ide.actions.RevealFileAction;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditor;
+import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProcessCanceledException;
@@ -100,6 +102,7 @@ import com.intellij.psi.search.ProjectScope;
 import com.intellij.psi.search.searches.AllClassesSearch;
 import com.intellij.util.Processor;
 import com.intellij.util.Query;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.containers.ContainerUtil;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -141,11 +144,11 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
   @NotNull private final IntellijProfilerPreferences myPersistentPreferences;
   @NotNull private final TemporaryProfilerPreferences myTemporaryPreferences;
 
-  /** Warning shown when no stable studio-leakcanary version is found. */
+  /** Warning shown when we can't get a stable studio-leakcanary version from Google Maven. */
   @VisibleForTesting
   static final String LEAKCANARY_VERSION_NOT_RESOLVED_MESSAGE =
-    "Couldn't find a stable version of " + GoogleMavenArtifactId.LEAKCANARY + " in the project's repositories. " +
-    "Check your connection and repository settings, then try again.";
+    "Couldn't get a stable version of " + GoogleMavenArtifactId.LEAKCANARY + " from Google Maven. " +
+    "Check your connection, then try again.";
 
   /** Turns a dependency's '+' id into a real version. */
   @NotNull private final DependencyVersionResolver myDependencyVersionResolver;
@@ -205,8 +208,39 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
     return classNames;
   }
 
+  /**
+   * Writes the file in a background task with a progress bar, so the UI does not freeze.
+   *
+   * <p>Exporting a recording can fetch a large trace from the transport pipeline, which can take a long time (b/559079049).
+   */
   @Override
   public void saveFile(@NotNull File file, @NotNull Consumer<FileOutputStream> fileOutputStreamConsumer, @Nullable Runnable postRunnable) {
+    runExportTask(new Task.Backgroundable(myProject, "Exporting " + file.getName(), true) {
+      @Override
+      public void run(@NotNull ProgressIndicator indicator) {
+        writeFile(file, fileOutputStreamConsumer, postRunnable, indicator);
+      }
+    });
+  }
+
+  /** Runs the export task. Tests override this to control when and where the task runs. */
+  @VisibleForTesting
+  void runExportTask(@NotNull Task.Backgroundable task) {
+    ProgressManager.getInstance().run(task);
+  }
+
+  /**
+   * Writes the file on the calling thread, then shows a success or error balloon.
+   *
+   * <p>The writers can't stop halfway, so we check for cancel only after they finish. A cancelled export deletes the file and shows no balloon.
+   */
+  @VisibleForTesting
+  void writeFile(@NotNull File file,
+                 @NotNull Consumer<FileOutputStream> fileOutputStreamConsumer,
+                 @Nullable Runnable postRunnable,
+                 @NotNull ProgressIndicator indicator) {
+    // Stop before touching the disk if the task was cancelled before it started. Opening the stream would empty an existing file.
+    indicator.checkCanceled();
     File parentDir = file.getParentFile();
     // Re-check isDirectory() after mkdirs() so that a directory created concurrently by another thread is not treated as a failure.
     if (parentDir != null && !parentDir.isDirectory() && !parentDir.mkdirs() && !parentDir.isDirectory()) {
@@ -217,13 +251,17 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
 
     try (FileOutputStream fos = new FileOutputStream(file)) {
       fileOutputStreamConsumer.accept(fos);
+      indicator.checkCanceled();
     }
     catch (ProcessCanceledException pce) {
+      // Don't leave a partly written file behind.
+      FileUtil.delete(file);
       throw pce;
     }
     catch (Exception e) {
       if (e instanceof CancellationException || e.getCause() instanceof ProcessCanceledException) {
         getLogger().info("Export cancelled for: " + file.getPath());
+        FileUtil.delete(file);
         return;
       }
       getLogger().warn("Failed to export recording to: " + file.getPath(), e);
@@ -322,30 +360,6 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
     return myFeatureTracker;
   }
 
-  /**
-   * Note - this opens the Run Configuration dialog which is modal and blocking until the dialog closes.
-   */
-  @Override
-  public void enableAdvancedProfiling() {
-    // Attempts to find the AndroidRunConfiguration to enable the profiler state validation.
-    AndroidRunConfigurationBase androidConfiguration = null;
-    RunManager runManager = RunManager.getInstance(myProject);
-    if (runManager != null) {
-      RunnerAndConfigurationSettings configurationSettings = runManager.getSelectedConfiguration();
-      if (configurationSettings != null && configurationSettings.getConfiguration() instanceof AndroidRunConfigurationBase) {
-        androidConfiguration = (AndroidRunConfigurationBase)configurationSettings.getConfiguration();
-        androidConfiguration.getProfilerState().setCheckAdvancedProfiling(true);
-      }
-    }
-
-    EditConfigurationsDialog dialog = new EditConfigurationsDialog(myProject);
-    dialog.show();
-
-    if (androidConfiguration != null) {
-      androidConfiguration.getProfilerState().setCheckAdvancedProfiling(false);
-    }
-  }
-
   @NotNull
   @Override
   public FeatureConfig getFeatureConfig() {
@@ -437,12 +451,6 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
   }
 
   @Override
-  public List<ProfilingConfiguration> getUserCpuProfilerConfigs(int apiLevel) {
-    CpuProfilerConfigsState configsState = CpuProfilerConfigsState.getInstance(myProject);
-    return CpuProfilerConfigConverter.toProfilingConfiguration(configsState.getUserConfigs(), apiLevel);
-  }
-
-  @Override
   public List<ProfilingConfiguration> getTaskCpuProfilerConfigs(int apiLevel) {
     CpuProfilerConfigsState configsState = CpuProfilerConfigsState.getInstance(myProject);
     List<ProfilingConfiguration> configs = CpuProfilerConfigConverter.toProfilingConfiguration(configsState.getSavedTaskConfigsIfPresentOrDefault(), apiLevel);
@@ -450,11 +458,6 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
       return ContainerUtil.filter(configs, c -> c.getTraceType() != ProfilingConfiguration.TraceType.LEAKCANARY);
     }
     return configs;
-  }
-
-  @Override
-  public List<ProfilingConfiguration> getDefaultCpuProfilerConfigs(int apiLevel) {
-    return CpuProfilerConfigConverter.toProfilingConfiguration(CpuProfilerConfigsState.getDefaultConfigs(), apiLevel);
   }
 
   @Override
@@ -515,19 +518,6 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
     }
   }
 
-  @Override
-  public boolean isNativeProfilingConfigurationPreferred() {
-    // File extensions that we consider native. We can add more later if we feel that's necessary.
-    ImmutableList<String> nativeExtensions = ImmutableList.of("c", "cc", "cpp", "cxx", "c++", "h", "hh", "hpp", "hxx", "h++");
-    // If the user is viewing at least one (IntelliJ allows the user to view multiple files at the same time) native file,
-    // we want to give preference to a native CPU profiling configuration.
-    return Arrays.stream(FileEditorManager.getInstance(myProject).getSelectedFiles())
-      .anyMatch(file -> {
-        String extension = file.getExtension();
-        return extension != null && nativeExtensions.contains(StringUtil.toLowerCase(extension));
-      });
-  }
-
   @NotNull
   @Override
   public CompletableFuture<Boolean> addDependency(@NotNull GoogleMavenArtifactId artifact, @NotNull DependencyType dependencyType) {
@@ -547,6 +537,41 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
       }
     });
     return future;
+  }
+
+  @Override
+  public boolean hasStudioLeakCanaryBuildFile() {
+    return ReadAction.compute(() -> !myProject.isDisposed() && findAppBuildFile() != null);
+  }
+
+  @Override
+  public void openStudioLeakCanaryDeclaration() {
+    // Reading files is slow, so the line is found off the main thread, and the file is opened on the main thread.
+    // A non-blocking read doesn't hold up edits. It restarts if an edit comes in, and stops if the project closes.
+    ReadAction.nonBlocking(() -> {
+        VirtualFile buildFile = findAppBuildFile();
+        return buildFile != null
+               ? StudioLeakCanaryDeclarationFinder.findStudioLeakCanaryDeclaration(
+                 buildFile, StudioLeakCanaryDeclarationFinder.findVersionCatalog(myProject))
+               : null;
+      })
+      .expireWith(myProject)
+      .finishOnUiThread(ModalityState.defaultModalityState(), declaration -> {
+        if (declaration == null) {
+          getLogger().warn("No Gradle build file found for the app module, so studio-leakcanary can't be opened.");
+          return;
+        }
+        new OpenFileDescriptor(myProject, declaration.getFile(), declaration.getLine(), 0).navigate(true);
+      })
+      .submit(AppExecutorUtil.getAppExecutorService());
+  }
+
+  /** Returns the Gradle build file of the app module in the selected run configuration, or null. */
+  @Nullable
+  private VirtualFile findAppBuildFile() {
+    AndroidRunConfigurationBase configuration = getAndroidRunConfiguration();
+    Module module = configuration != null ? configuration.getConfigurationModule().getModule() : null;
+    return module != null ? StudioLeakCanaryDeclarationFinder.findGradleBuildFile(module) : null;
   }
 
   @Nullable
@@ -602,10 +627,14 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
                   (Computable<RegisteredDependencyId>) () -> registeringModuleSystem.getRegisteredDependencyId(artifact)
               );
 
-              // 3. Turn '+' into a real version.
+              // 3. Turn '+' into a real version. LeakCanary is only on Google Maven, so ask only there: asking every
+              // repository can take over 20 seconds, as Maven Central is slow to say it doesn't have it.
               RegisteredDependencyId tempResolvedId = myDependencyVersionResolver.resolve(
                 DependencyVersionResolver.Key.of(module, artifact), unresolvedId,
-                () -> registeringModuleSystem.analyzeDependencyCompatibility(List.of(unresolvedId)), indicator);
+                () -> artifact == GoogleMavenArtifactId.LEAKCANARY
+                      ? resolveOnGoogleMaven(module, artifact, unresolvedId)
+                      : registeringModuleSystem.analyzeDependencyCompatibility(List.of(unresolvedId)),
+                indicator);
 
               // 4. LeakCanary needs a stable version like 1.0.0, never '+' or alpha.
               // Other artifacts keep the '+' fallback on purpose.
@@ -699,6 +728,34 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
     future.complete(false);
   }
 
+  /**
+   * Finds the newest stable version of {@code artifact} on Google Maven, as an id with that version. Runs on another thread, so the
+   * caller's cancel and timeout still work (the lookup itself keeps going). The result is empty if there is no stable version, or if the
+   * build system has no {@link ProfilerDependencyToken} (for example, Bazel).
+   */
+  @NotNull
+  private ListenableFuture<RegisteredDependencyCompatibilityResult<RegisteredDependencyId>> resolveOnGoogleMaven(
+    @NotNull Module module, @NotNull GoogleMavenArtifactId artifact, @NotNull RegisteredDependencyId unresolvedId) {
+    return Futures.submit(() -> {
+      RegisteredDependencyId pinnedId = findNewestStableDependencyId(module, artifact);
+      return new RegisteredDependencyCompatibilityResult<>(pinnedId == null ? Map.of() : Map.of(unresolvedId, pinnedId), List.of(), "");
+    }, getGoogleMavenLookupExecutor());
+  }
+
+  /** Returns an id for {@code artifact} with its newest stable version on Google Maven, or null. May use the network. */
+  @VisibleForTesting
+  @Nullable
+  protected RegisteredDependencyId findNewestStableDependencyId(@NotNull Module module, @NotNull GoogleMavenArtifactId artifact) {
+    return ProfilerDependencyToken.findNewestStableDependencyId(module, artifact);
+  }
+
+  /** Where the Google Maven lookup runs. Tests run it on the calling thread, so a lookup is fully done before the next try. */
+  @VisibleForTesting
+  @NotNull
+  protected Executor getGoogleMavenLookupExecutor() {
+    return AppExecutorUtil.getAppExecutorService();
+  }
+
   @VisibleForTesting
   @NotNull
   DependencyVersionResolver getDependencyVersionResolver() {
@@ -713,22 +770,9 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
 
   @Override
   public int getNativeAllocationsMemorySamplingRate() {
-
-    if (getFeatureConfig().isTaskBasedUxEnabled()) {
-      // For task based UX, get native memory sampling rate from task configurations.
-      CpuProfilerConfigsState configsState = CpuProfilerConfigsState.getInstance(myProject);
-      return configsState.getNativeAllocationsConfigForTaskConfig().getSamplingRateBytes();
-    }
-
-    RunManager runManager = RunManager.getInstance(myProject);
-    if (runManager != null) {
-      RunnerAndConfigurationSettings configurationSettings = runManager.getSelectedConfiguration();
-      if (configurationSettings != null && configurationSettings.getConfiguration() instanceof AndroidRunConfigurationBase) {
-        AndroidRunConfigurationBase runConfig = (AndroidRunConfigurationBase)configurationSettings.getConfiguration();
-        return runConfig.getProfilerState().NATIVE_MEMORY_SAMPLE_RATE_BYTES;
-      }
-    }
-    return ProfilerState.DEFAULT_NATIVE_MEMORY_SAMPLE_RATE_BYTES;
+    // Get native memory sampling rate from task configurations.
+    CpuProfilerConfigsState configsState = CpuProfilerConfigsState.getInstance(myProject);
+    return configsState.getNativeAllocationsConfigForTaskConfig().getSamplingRateBytes();
   }
 
   @Override
@@ -911,11 +955,6 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
     }
 
     @Override
-    public boolean isTaskBasedUxEnabled() {
-      return StudioFlags.PROFILER_TASK_BASED_UX.get();
-    }
-
-    @Override
     public boolean isLiveTelemetryInEditorEnabled() {
       return StudioFlags.PROFILER_LIVE_TELEMETRY_IN_EDITOR.get();
     }
@@ -963,6 +1002,21 @@ public class IntellijProfilerServices implements IdeProfilerServices, Disposable
     @Override
     public boolean isProfilerHomeTabV2Enabled() {
       return StudioFlags.PROFILER_HOME_TAB_V2.get();
+    }
+
+    @Override
+    public boolean isRecordPerfettoHeapDumpEnabled() {
+      return StudioFlags.PROFILER_PERFETTO_HEAP_DUMP.get();
+    }
+
+    @Override
+    public boolean isDeobfuscationForCallstackSampleEnabled() {
+      return StudioFlags.PROFILER_DEOBFUSCATION_FOR_CALLSTACK_SAMPLE.get();
+    }
+
+    @Override
+    public boolean isDeobfuscationForHeapDumpsEnabled() {
+      return StudioFlags.PROFILER_DEOBFUSCATION_FOR_HEAP_DUMPS.get();
     }
 
     @Override

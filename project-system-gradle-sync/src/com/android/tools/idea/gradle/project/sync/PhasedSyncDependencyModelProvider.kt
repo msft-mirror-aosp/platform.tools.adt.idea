@@ -22,6 +22,7 @@ import com.android.tools.idea.gradle.model.IdeArtifactName
 import com.android.tools.idea.gradle.model.IdeSyncIssue
 import com.android.tools.idea.gradle.model.IdeUnresolvedDependency
 import com.android.tools.idea.gradle.model.IdeVariantCore
+import com.android.tools.idea.gradle.model.allArtifacts
 import com.android.tools.idea.gradle.model.impl.IdeSyncIssueImpl
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
@@ -29,8 +30,6 @@ import com.android.tools.idea.gradle.project.sync.ModelResult.Companion.ignoreEx
 import com.intellij.gradle.toolingExtension.modelAction.GradleModelFetchPhase
 import java.io.File
 import java.util.Collections
-import kotlin.collections.component1
-import kotlin.collections.component2
 import kotlin.collections.forEach
 import kotlin.collections.orEmpty
 import kotlin.to
@@ -49,33 +48,30 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
     buildModels: MutableCollection<out GradleBuild>,
     modelConsumer: ProjectImportModelProvider.GradleModelConsumer,
   ) {
-    if (cachedData.hasSyncError) {
+    // This model handles Android dependencies, so for JVM projects (data.isEmpty)  we don't need to run it.
+    if (cachedData.shouldRunLegacyModelProviders || cachedData.hasSyncError() || cachedData.data.isEmpty()) {
       return
     }
     // Cache the requested models so that the model providers running after this one don't need to request them again.
-    @Suppress("NAME_SHADOWING") val controller = controller.toCachingController(cachedData)
+    @Suppress("NAME_SHADOWING") val controller = controller.toCachingController(cachedData, syncOptions.flags.studioResilientSyncIsEnabled)
     // Synchronized because the nested actions below add to it in parallel.
     val exceptionsPerProject: MutableList<Pair<BasicGradleProject, Throwable>> = Collections.synchronizedList(mutableListOf())
     val unresolvedDependenciesPerProject = mutableMapOf<BasicGradleProject, List<IdeUnresolvedDependency>>()
     val buildPathMap = buildBuildPathMap(controller, buildModels)
     val internedModels = InternedModels(buildModels.first().buildIdentifier.rootDir)
+    // Build a set of module IDs across all builds that have inbound dependencies from any Android or KMP Android project.
+    // This is used as an optimization when determining whether to skip library runtime classpaths.
+    val hasInboundDependencyByModuleId =
+      (cachedData.data.values.asSequence().flatMap { it.allOutgoingProjectDependencies } +
+          cachedData.kmpOutgoingProjectDependencies.values.asSequence().flatten())
+        .toMutableSet()
+    val allProjects = buildModels.flatMap { it.projects }
+    val ideAndroidProjectMap = allProjects.mapNotNull { cachedData.data[it]?.let { data -> it to data.ideAndroidProject } }.toMap()
+    val androidProjectPathResolver = buildAndroidProjectPathResolver(allProjects, ideAndroidProjectMap)
 
     val result =
       controller.run(
         buildModels.flatMap { buildModel ->
-          // For each build, build a map per-project to indicate whether it has inbound dependencies
-          // This is used as an optimization when determining whether to skip library runtime classpaths
-          val hasInboundDependencyByPath = mutableSetOf<String>()
-          buildModel.projects.forEach {
-            cachedData.data[it]?.allOutgoingProjectDependencies.orEmpty().forEach { gradleProjectPath ->
-              hasInboundDependencyByPath.add(gradleProjectPath)
-            }
-          }
-
-          val allProjects = buildModels.flatMap { it.projects }
-          val ideAndroidProjectMap = allProjects.mapNotNull { cachedData.data[it]?.let { data -> it to data.ideAndroidProject } }.toMap()
-          val androidProjectPathResolver = buildAndroidProjectPathResolver(allProjects, ideAndroidProjectMap)
-
           buildModel.projects.flatMap { gradleProject ->
             val data = cachedData.data[gradleProject] ?: return@flatMap emptyList()
             val ideAndroidProject = data.ideAndroidProject
@@ -85,16 +81,16 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
                 is AllVariantsSyncActionOptions -> ideAndroidProject.coreVariants
               }
             variantsToFetch.map { variantToFetch ->
-              BuildAction {
+              BuildAction { innerController ->
                 runCatching {
                   val variantDependencies =
-                    controller.findVariantDependenciesV2Model(
+                    innerController.findVariantDependenciesV2Model(
                       project = gradleProject,
                       modelVersions = data.modelVersions,
                       variantName = variantToFetch.name,
                     ) {
                       when {
-                        !hasInboundDependencyByPath.contains(gradleProject.path) ->
+                        !hasInboundDependencyByModuleId.contains(gradleProject.moduleId()) ->
                           it.buildAllRuntimeClasspaths(syncOptions.flags.studioFlagMultiVariantAdditionalArtifactSupport)
                         syncOptions is SingleVariantSyncActionOptions &&
                           data.shouldSkipRuntimeClassPathForLibraries &&
@@ -120,6 +116,7 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
                       androidProjectPathResolver = androidProjectPathResolver,
                       buildPathMap = buildPathMap,
                       syncOptions.syncTestMode,
+                      isResilientSyncEnabled = syncOptions.flags.studioResilientSyncIsEnabled,
                     )
                   exceptionsPerProject += result.exceptions.map { gradleProject to it }
                   result.ignoreExceptionsAndGet()?.let { gradleProject to it }
@@ -132,9 +129,15 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
         }
       )
 
+    if (syncOptions.syncTestMode == SyncTestMode.TEST_EXCEPTION_WITH_UNRESOLVED_MODULE) {
+      error("**internal error for tests**")
+    }
+
+    val libraryTable = internedModels.apply { prepare() }.createLibraryTable()
+    cachedData.libraryTable = libraryTable
     modelConsumer.consumeBuildModel(
       buildModels.first(),
-      internedModels.apply { prepare() }.createLibraryTable(),
+      libraryTable,
       IdeUnresolvedLibraryTableImpl::class.java,
     )
 
@@ -149,11 +152,15 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
       // GradleModelConsumer.consumeProjectModel stores at most one model per (project, Class), and IdeVariantCore is read exclusively by
       // SyncContributorAndroidProjectDependenciesContext to populate WorkspaceModel dependencies for the IDE's single active variant.
       // All fetched variants are stored in cachedData.fetchedVariants above and consumed together via IdeAndroidModels.
-      val selectedVariant =
-        checkNotNull(ideVariants.firstOrNull { it.name == data.selectedVariantName }) {
+      // In all-variant resilient sync, the active variant's VariantDependencies might have failed while another variant succeeded.
+      val selectedVariant = ideVariants.firstOrNull { it.name == data.selectedVariantName }
+      if (selectedVariant != null) {
+        modelConsumer.consumeProjectModel(gradleProject, selectedVariant, IdeVariantCore::class.java)
+      } else if (!syncOptions.flags.studioResilientSyncIsEnabled) {
+        error(
           "Selected variant '${data.selectedVariantName}' not found in fetched variants for ${gradleProject.path}: ${ideVariants.map { it.name }}"
-        }
-      modelConsumer.consumeProjectModel(gradleProject, selectedVariant, IdeVariantCore::class.java)
+        )
+      }
       // Fetch unresolved dependencies across the fetched variants.
       unresolvedDependenciesPerProject[gradleProject] =
         ideVariants
@@ -163,6 +170,7 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
               variant.deviceTestArtifacts.find { it.name == IdeArtifactName.ANDROID_TEST }?.let { addAll(it.unresolvedDependencies) }
               variant.testFixturesArtifact?.let { addAll(it.unresolvedDependencies) }
               variant.hostTestArtifacts.forEach { addAll(it.unresolvedDependencies) }
+              variant.testSuiteComponents.forEach { component -> component.allArtifacts.forEach { addAll(it.unresolvedDependencies) } }
             }
           }
           .distinct()
@@ -206,10 +214,18 @@ private fun fetchAndProcessAndroidDependenciesModel(
   androidProjectPathResolver: AndroidProjectPathResolver,
   buildPathMap: Map<String, BuildId>,
   testSyncMode: SyncTestMode,
+  isResilientSyncEnabled: Boolean,
 ): ModelResult<IdeVariantWithPostProcessor> {
   // We need to be lenient when modules are being resolved as some might not be set up yet if not supported by phased sync
   // - for instance, the KMP modules are not supported and not yet populated in this case
-  val modelCacheV2Impl = modelCacheV2Impl(internedModels, versions, syncTestMode = testSyncMode, lenientModuleResolution = true)
+  val modelCacheV2Impl =
+    modelCacheV2Impl(
+      internedModels,
+      versions,
+      syncTestMode = testSyncMode,
+      lenientModuleResolution = true,
+      isResilientSyncEnabled = isResilientSyncEnabled,
+    )
 
   return modelCacheV2Impl.variantFrom(
     BuildId(buildModel.buildIdentifier.rootDir),
@@ -245,12 +261,27 @@ private fun buildAndroidProjectPathResolver(
   return AndroidProjectPathResolver { buildId, projectPath -> projectIdentifierToResolvedProjectPathMap[buildId to projectPath] }
 }
 
-/** Map from the Gradle path (composite aware, supports nested builds) to the Gradle build root directory. */
-private fun buildBuildPathMap(controller: BuildController, allBuilds: Collection<GradleBuild>): Map<String, BuildId> =
-  allBuilds
-    .mapNotNull { buildModel -> controller.findModel(buildModel.rootProject, BuildMap::class.java) }
-    .flatMap { it.buildIdMap.entries }
-    .associate { it.key to BuildId(it.value) }
+/**
+ * Map from the Gradle path (composite aware, supports nested builds) to the Gradle build root directory.
+ *
+ * Uses [GradleBuild.getBuildIdentifier]'s root directory rather than [BuildMap]'s value (`rootProject.projectDir`), because starting with
+ * Gradle 7.4 `buildIdentifier.rootDir` is `settingsDir` and can differ from `rootProject.projectDir` when `settings.gradle` customizes
+ * `rootProject.projectDir` (or when a build is symlinked, since `projectDir` is canonicalized while `rootDir` may not be).
+ */
+internal fun buildBuildPathMap(controller: BuildController, allBuilds: Collection<GradleBuild>): Map<String, BuildId> =
+  // Always seed the root build path (matching AndroidExtraModelProvider) so healthy subprojects keep resolving
+  // project dependencies even if root build configuration failed and BuildMap returned null.
+  allBuilds.firstOrNull()?.let { mapOf(":" to BuildId(it.buildIdentifier.rootDir)) }.orEmpty() +
+    allBuilds
+      .flatMap { buildModel ->
+        val rootProject = buildModel.rootProject ?: return@flatMap emptyList()
+        val buildId = BuildId(buildModel.buildIdentifier.rootDir)
+        // BuildMap is always registered on the root project by AndroidStudioToolingPlugin.
+        controller.fetchRequiredModel(rootProject, BuildMap::class.java)?.buildIdMap?.keys.orEmpty().map { buildPath ->
+          buildPath to buildId
+        }
+      }
+      .toMap()
 
 /** Used to refer to Android projects and resolve variant names for them. */
 private data class ResolvedAndroidProjectPathImpl(

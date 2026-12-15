@@ -18,24 +18,32 @@ package com.android.tools.idea.editors.strings
 import com.android.SdkConstants
 import com.android.ide.common.resources.Locale
 import com.android.ide.common.resources.ResourceItem
+import com.android.ide.common.resources.configuration.FolderConfiguration
 import com.android.ide.common.resources.escape.xml.CharacterDataEscaper
+import com.android.resources.ResourceFolderType
 import com.android.tools.idea.editors.strings.model.StringResourceKey
 import com.android.tools.idea.res.DEFAULT_STRING_RESOURCE_FILE_NAME
 import com.android.tools.idea.res.DynamicValueResourceItem
 import com.android.tools.idea.res.PsiResourceItem
 import com.android.tools.idea.res.StringResourceWriter
 import com.android.tools.idea.res.getItemTag
+import com.android.tools.idea.res.getSourceAsVirtualFile
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.PsiManager
+import com.intellij.psi.xml.XmlFile
 import com.intellij.psi.xml.XmlTag
 import com.intellij.util.concurrency.SameThreadExecutor
+import com.intellij.util.concurrency.ThreadingAssertions
 
 /** Represents a single entry in the translations editor. */
-class StringResource(
+class StringResource
+internal constructor(
   val key: StringResourceKey,
   val data: StringResourceData,
   private val stringResourceWriter: StringResourceWriter = StringResourceWriter.INSTANCE,
@@ -60,20 +68,46 @@ class StringResource(
       val tag = getItemTag(data.project, item)
       if (tag?.getAttributeValue(SdkConstants.ATTR_TRANSLATABLE) == "false") isTranslatable = false
 
-      val resourceItemEntry = ResourceItemEntry.create(item, getTextOfTag(tag))
+      val resourceItemEntry = ResourceItemEntry.create(item, tag)
       val qualifier = item.configuration.localeQualifier
       if (qualifier == null) {
         defaultValue = resourceItemEntry
       } else {
         val locale = Locale.create(qualifier)
-        localeToTranslationMap[locale] = resourceItemEntry
+        putTranslationEntry(locale, resourceItemEntry)
       }
     }
   }
 
-  private fun createEntry(item: ResourceItem): ResourceItemEntry {
-    val tagText = runReadAction { getTextOfTag(getItemTag(data.project, item)) }
-    return ResourceItemEntry.create(item, tagText)
+  private fun createEntry(item: ResourceItem): ResourceItemEntry = runReadAction {
+    ResourceItemEntry.create(item, getItemTag(data.project, item))
+  }
+
+  /**
+   * Known gap: when a name is in both a regular file and donottranslate.xml, two resources share the same item. If one of them replaces the
+   * item (the repository returns a new instance after an edit), the other one still holds the old instance, so deleting the translation
+   * through the other resource leaves the new instance registered. The file still exists, so the only effect is that
+   * [StringResourceData.getDefaultLocaleXml] may keep counting it. Similarly, renaming one of the resources unregisters the shared item
+   * while the other resource still holds it, so the file may no longer be counted. Both cases are unlikely, and the next reload fixes them.
+   */
+  private fun putTranslationEntry(locale: Locale, entry: ResourceItemEntry) {
+    localeToTranslationMap.put(locale, entry)?.let { unregisterEntry(locale, it) }
+    entry.virtualFile?.let { data.addLocaleFile(locale, it, entry.resourceItem) }
+  }
+
+  private fun removeTranslationEntry(locale: Locale) {
+    localeToTranslationMap.remove(locale)?.let { unregisterEntry(locale, it) }
+  }
+
+  /** Unregisters the translation files of this resource from [StringResourceData], before it is removed from it. */
+  internal fun unregisterTranslationFiles() {
+    for ((locale, entry) in localeToTranslationMap) {
+      unregisterEntry(locale, entry)
+    }
+  }
+
+  private fun unregisterEntry(locale: Locale, entry: ResourceItemEntry) {
+    entry.virtualFile?.let { data.removeLocaleFile(locale, it, entry.resourceItem) }
   }
 
   fun getTagText(locale: Locale?): String {
@@ -167,6 +201,45 @@ class StringResource(
     }
   }
 
+  /** Updates the model after a batch edit deleted the [locale] translation, or the default value if [locale] is null, from its file. */
+  internal fun onValueDeleted(locale: Locale?) {
+    if (locale == null) defaultValue = null else removeTranslationEntry(locale)
+  }
+
+  /**
+   * Writes [value] as the [locale] translation, or as the default value for a null [locale], to its XML file, and returns whether it was
+   * written. An existing value is updated, a missing one is added, and an empty [value] deletes it. A new translation goes into [file], by
+   * default into a file named like the file of the default value.
+   *
+   * A batch edit (`BatchCellEdit`) uses this for the cells it can't apply as text edits, such as an empty `<string name="key"/>`. Unlike
+   * [putTranslation] and [setDefaultValue], it doesn't update the model, as the repository may still be rescanning the file: the batch
+   * reloads the value with [reloadValue] once the repository is done.
+   */
+  internal fun writeValue(locale: Locale?, value: String, file: XmlFile?): Boolean {
+    val project = data.project
+    val item = if (locale == null) defaultValueAsResourceItem else getTranslationAsResourceItem(locale)
+    return when {
+      item != null -> stringResourceWriter.setItemText(project, item, value)
+      value.isEmpty() -> false
+      locale == null -> stringResourceWriter.addDefault(project, key, value, isTranslatable)
+      file != null -> stringResourceWriter.addTranslationToFile(project, file, key, value, getAnchor(locale))
+      else -> stringResourceWriter.addTranslation(project, key, value, locale, getDefaultValueFileName(), getAnchor(locale))
+    }
+  }
+
+  /** The text of the tag of the [locale] translation, or of the default value if [locale] is null, when it was loaded into the model. */
+  internal fun loadedTagText(locale: Locale?): String? = (if (locale == null) defaultValue else localeToTranslationMap[locale])?.tagText
+
+  /** Reloads the [locale] translation, or the default value if [locale] is null, from the repository after a batch edit changed it. */
+  internal fun reloadValue(locale: Locale?) {
+    if (locale == null) {
+      defaultValue = data.repository.getDefaultValue(key)?.let(::createEntry)
+      return
+    }
+    val item = data.repository.getTranslation(key, locale)
+    if (item == null) removeTranslationEntry(locale) else putTranslationEntry(locale, createEntry(item))
+  }
+
   fun getTranslationAsResourceItem(locale: Locale) = localeToTranslationMap[locale]?.resourceItem
 
   fun getTranslationAsString(locale: Locale) = localeToTranslationMap[locale]?.string ?: ""
@@ -180,7 +253,7 @@ class StringResource(
           if (item == null) {
             Futures.immediateFuture(false)
           } else {
-            localeToTranslationMap[locale] = createEntry(item)
+            putTranslationEntry(locale, createEntry(item))
             Futures.immediateFuture(true)
           }
         },
@@ -196,12 +269,12 @@ class StringResource(
     if (!changed) return Futures.immediateFuture(false)
 
     if (translation.isEmpty()) {
-      localeToTranslationMap.remove(locale)
+      removeTranslationEntry(locale)
       return Futures.immediateFuture(true)
     }
 
     item = checkNotNull(data.repository.getTranslation(key, locale))
-    localeToTranslationMap[locale] = createEntry(item)
+    putTranslationEntry(locale, createEntry(item))
     return Futures.immediateFuture(true)
   }
 
@@ -273,6 +346,62 @@ class StringResource(
     }
   }
 
+  /**
+   * Returns the existing [XmlFile] that writing a value for [locale] (or the default value when [locale] is `null`) will modify, or `null`
+   * if no existing file would be modified (e.g. a new resource file will be created or this is a dynamic resource). EDT only: the
+   * translation entries and the locale files of [data] are not thread-safe.
+   */
+  internal fun getTargetXmlFile(
+    locale: Locale?,
+    defaultCleared: Boolean = false,
+    defaultLocaleXmlLookup: (Locale) -> XmlFile? = data::getDefaultLocaleXml,
+  ): XmlFile? = runReadAction {
+    ThreadingAssertions.assertEventDispatchThread()
+    if (key.directory == null || data.project.isDisposed) return@runReadAction null
+    if (locale == null) {
+      val existingEntry = defaultValue
+      if (existingEntry != null) {
+        return@runReadAction resolveEntryXmlFile(existingEntry)
+      }
+      return@runReadAction findExistingResourceFile(locale = null, DEFAULT_STRING_RESOURCE_FILE_NAME)
+    }
+
+    val existingEntry = localeToTranslationMap[locale]
+    if (existingEntry != null) {
+      return@runReadAction resolveEntryXmlFile(existingEntry)
+    }
+
+    defaultLocaleXmlLookup(locale) ?: findExistingResourceFile(locale, fallbackFileName(locale, defaultCleared))
+  }
+
+  /** The name of the file that [getTargetXmlFile] falls back to. [defaultCleared] is like for [getTargetXmlFile]. */
+  internal fun fallbackFileName(locale: Locale?, defaultCleared: Boolean): String =
+    if (locale == null || defaultCleared) DEFAULT_STRING_RESOURCE_FILE_NAME else getDefaultValueFileName()
+
+  /** Creates the [fileName] file of [locale] if it doesn't exist, and returns it, or null if it couldn't be created. */
+  internal fun createXmlFile(locale: Locale?, fileName: String): XmlFile? {
+    val directory = key.directory ?: return null
+    return stringResourceWriter.getStringResourceFile(data.project, directory, locale, fileName)
+  }
+
+  private fun resolveEntryXmlFile(entry: ResourceItemEntry): XmlFile? {
+    val virtualFile = entry.virtualFile?.takeIf { it.isValid }
+    if (virtualFile != null) {
+      (PsiManager.getInstance(data.project).findFile(virtualFile) as? XmlFile)?.let {
+        return it
+      }
+    }
+    return getItemTag(data.project, entry.resourceItem)?.containingFile as? XmlFile
+  }
+
+  private fun findExistingResourceFile(locale: Locale?, fileName: String): XmlFile? {
+    val resourceDirectory = key.directory?.takeIf { it.isValid } ?: return null
+    val config = FolderConfiguration().apply { if (locale != null) localeQualifier = locale.qualifier }
+    val valuesDirectory = resourceDirectory.findChild(config.getFolderName(ResourceFolderType.VALUES)) ?: return null
+    val xmlFile = valuesDirectory.findChild(fileName)?.takeIf { it.isValid } ?: return null
+    return PsiManager.getInstance(data.project).findFile(xmlFile) as? XmlFile
+  }
+
   private fun hasSameDefaultValueFile(other: StringResource) = getDefaultValueFileName() == other.getDefaultValueFileName()
 
   private fun getDefaultValueFileName(): String =
@@ -282,19 +411,28 @@ class StringResource(
     } ?: DEFAULT_STRING_RESOURCE_FILE_NAME
 
   private class ResourceItemEntry
-  private constructor(val resourceItem: ResourceItem, val tagText: String, val string: String, val stringValid: Boolean) {
+  private constructor(
+    val resourceItem: ResourceItem,
+    val virtualFile: VirtualFile?,
+    val tagText: String,
+    val string: String,
+    val stringValid: Boolean,
+  ) {
 
     companion object {
-      fun create(resourceItem: ResourceItem, tagText: String): ResourceItemEntry {
+      fun create(resourceItem: ResourceItem, tag: XmlTag?): ResourceItemEntry {
+        // From the item rather than its tag, so the file is known even if the tag doesn't resolve at the moment.
+        val virtualFile = resourceItem.getSourceAsVirtualFile() ?: tag?.containingFile?.virtualFile
+        val tagText = getTextOfTag(tag)
         val value = resourceItem.resourceValue
-        if (value == null) return ResourceItemEntry(resourceItem, tagText, string = "", stringValid = true)
+        if (value == null) return ResourceItemEntry(resourceItem, virtualFile, tagText, string = "", stringValid = true)
 
         val rawString = checkNotNull(value.rawXmlValue)
         return try {
           val unescapedString = CharacterDataEscaper.unescape(rawString)
-          ResourceItemEntry(resourceItem, tagText, string = unescapedString, stringValid = true)
+          ResourceItemEntry(resourceItem, virtualFile, tagText, string = unescapedString, stringValid = true)
         } catch (_: IllegalArgumentException) {
-          ResourceItemEntry(resourceItem, tagText, string = rawString, stringValid = false)
+          ResourceItemEntry(resourceItem, virtualFile, tagText, string = rawString, stringValid = false)
         }
       }
     }

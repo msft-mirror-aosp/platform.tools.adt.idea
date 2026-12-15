@@ -18,7 +18,10 @@ package com.android.tools.idea.streaming.core
 import com.android.adblib.DevicePropertyNames
 import com.android.emulator.control.PaneEntry
 import com.android.emulator.control.PaneEntry.PaneIndex
+import com.android.sdklib.deviceprovisioner.DeactivationAction
 import com.android.sdklib.deviceprovisioner.DeviceAction
+import com.android.sdklib.deviceprovisioner.DeviceActionCanceledException
+import com.android.sdklib.deviceprovisioner.DeviceActionDisabledException
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceProperties
@@ -30,6 +33,8 @@ import com.android.sdklib.deviceprovisioner.Reservation
 import com.android.sdklib.deviceprovisioner.ReservationState
 import com.android.sdklib.deviceprovisioner.TemplateActivationAction
 import com.android.sdklib.deviceprovisioner.testing.LightweightDeviceProvisionerRule
+import com.android.sdklib.internal.avd.ColdBoot
+import com.android.sdklib.internal.avd.QuickBoot
 import com.android.testutils.waitForCondition
 import com.android.tools.adtui.actions.createTestEvent
 import com.android.tools.adtui.actions.executeAction
@@ -43,6 +48,7 @@ import com.android.tools.adtui.swing.popup.FakeJBPopup
 import com.android.tools.adtui.swing.popup.JBPopupRule
 import com.android.tools.idea.adblib.AdbLibApplicationService
 import com.android.tools.idea.avdmanager.AvdManagerConnection
+import com.android.tools.idea.avdmanager.AvdScannerService
 import com.android.tools.idea.avdmanager.RunningAvdTracker
 import com.android.tools.idea.concurrency.AndroidExecutors
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
@@ -53,6 +59,7 @@ import com.android.tools.idea.streaming.EmulatorSettings
 import com.android.tools.idea.streaming.MirroringManager
 import com.android.tools.idea.streaming.MirroringState
 import com.android.tools.idea.streaming.RUNNING_DEVICES_TOOL_WINDOW_ID
+import com.android.tools.idea.streaming.device.DeviceToolWindowPanel
 import com.android.tools.idea.streaming.device.FakeScreenSharingAgentRule
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.tools.idea.streaming.emulator.EmulatorToolWindowPanel
@@ -72,6 +79,9 @@ import com.google.common.truth.Truth.assertThat
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.LafManager
 import com.intellij.ide.ui.laf.UIThemeLookAndFeelInfoImpl
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent.createEvent
@@ -79,13 +89,17 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.DataSnapshotProvider
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.actionSystem.ToggleAction
+import com.intellij.openapi.actionSystem.impl.ActionButton
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Splitter
+import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.StackingPopupDispatcher
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowType
 import com.intellij.openapi.wm.impl.InternalDecorator
@@ -96,20 +110,45 @@ import com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQu
 import com.intellij.testFramework.RuleChain
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.replaceService
+import com.intellij.ui.ExpandedItemListCellRendererWrapper
+import com.intellij.ui.ExpandedItemRendererComponentWrapper
+import com.intellij.ui.ListActions
+import com.intellij.ui.UiInterceptors
 import com.intellij.ui.content.ContentManager
+import com.intellij.ui.popup.AbstractPopup
+import com.intellij.ui.popup.PopupFactoryImpl
+import com.intellij.ui.popup.list.ListPopupImpl
+import com.intellij.ui.popup.list.buttonWidth
 import com.intellij.util.ConcurrencyUtil.awaitQuiescence
+import com.intellij.util.ui.JBInsets
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.UIUtil.dispatchAllInvocationEvents
 import icons.StudioIcons
+import java.awt.BorderLayout
+import java.awt.Container
 import java.awt.Dimension
+import java.awt.EventQueue
 import java.awt.Point
+import java.awt.Rectangle
+import java.awt.event.ActionEvent
+import java.awt.event.MouseEvent
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
+import javax.swing.JComponent
+import javax.swing.JList
+import javax.swing.JPanel
 import javax.swing.JViewport
+import javax.swing.ListCellRenderer
 import javax.swing.SwingConstants
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
@@ -242,7 +281,7 @@ class StreamingToolWindowManagerTest {
 
     // Start the watch AVD again.
     watch.start(standalone = false)
-    runningEmulatorCatalog.updateNow()
+    @Suppress("DeferredResultUnused") runningEmulatorCatalog.updateNow()
     waitForCondition(2.seconds) { contentManager.contents.size == 2 }
 
     // The watch tab is added but the phone one is still selected.
@@ -432,7 +471,7 @@ class StreamingToolWindowManagerTest {
 
     // Check that PhysicalDeviceWatcher gets disposed after disabling device mirroring.
     // DisposerExplorer is used because alternative ways of testing this are pretty slow.
-    assertThat(DisposerExplorer.findAll { it.javaClass.name.endsWith("\$PhysicalDeviceWatcher") }).hasSize(1)
+    assertThat(DisposerExplorer.findAll { it.javaClass.name.endsWith($$"$PhysicalDeviceWatcher") }).hasSize(1)
   }
 
   @Test
@@ -753,6 +792,130 @@ class StreamingToolWindowManagerTest {
   }
 
   @Test
+  fun testDisconnectWhileHidden() {
+    assertThat(contentManager.contents).isEmpty()
+    assertThat(toolWindow.isVisible).isFalse()
+
+    val mirroringManager = project.service<MirroringManager>()
+    val deviceProvisioner = project.service<DeviceProvisionerService>().deviceProvisioner
+    val deviceClientRegistry = service<DeviceClientRegistry>()
+
+    val pixel4 = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    waitForCondition(2.seconds) { deviceProvisioner.devices.value.size == 1 }
+    val deviceHandle = deviceProvisioner.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value.size == 1 }
+
+    runBlocking { mirroringManager.mirroringHandles.value[deviceHandle]?.toggleMirroring() }
+    waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    assertThat(toolWindow.icon).isEqualTo(LIVE_ICON)
+    assertThat(deviceClientRegistry.containsClientFor(pixel4.serialNumber)).isTrue()
+
+    toolWindow.hide()
+    waitForCondition(2.seconds) { !toolWindow.isVisible }
+
+    agentRule.disconnectDevice(pixel4)
+    waitForCondition(2.seconds) { deviceClientRegistry.isEmpty() }
+    waitForCondition(2.seconds) { toolWindow.icon == INACTIVE_ICON }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value.isEmpty() }
+
+    toolWindow.show()
+    waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == null }
+  }
+
+  @Test
+  fun testReconnectAfterDisconnectWhileHidden() {
+    assertThat(toolWindow.isVisible).isFalse()
+
+    val mirroringManager = project.service<MirroringManager>()
+    val deviceProvisioner = project.service<DeviceProvisionerService>().deviceProvisioner
+    val deviceClientRegistry = service<DeviceClientRegistry>()
+
+    val serial = "pixel4-hidden-reconnect"
+    val pixel4 = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280), serialNumber = serial)
+    waitForCondition(2.seconds) { deviceProvisioner.devices.value.size == 1 }
+    val handle1 = deviceProvisioner.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value.size == 1 }
+
+    runBlocking { mirroringManager.mirroringHandles.value[handle1]?.toggleMirroring() }
+    waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val client1 = deviceClientRegistry.getDeviceClient(serial)!!
+    val panel1 = contentManager.contents[0].component as DeviceToolWindowPanel
+    assertThat(panel1.deviceClient).isSameAs(client1)
+    waitForCondition(5.seconds) { pixel4.agent.isRunning }
+
+    toolWindow.hide()
+    waitForCondition(2.seconds) { !toolWindow.isVisible }
+
+    agentRule.disconnectDevice(pixel4)
+    waitForCondition(2.seconds) { deviceClientRegistry.isEmpty() }
+    assertThat(Disposer.isDisposed(client1)).isTrue()
+    waitForCondition(2.seconds) { !pixel4.agent.isRunning }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value.isEmpty() }
+
+    // Reconnect the same device while the tool window is still hidden and re-activate mirroring.
+    val pixel4Reconnected = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280), serialNumber = serial)
+    waitForCondition(2.seconds) { deviceProvisioner.devices.value.size == 1 }
+    val handle2 = deviceProvisioner.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle2]?.mirroringState == MirroringState.INACTIVE }
+
+    runBlocking { mirroringManager.mirroringHandles.value[handle2]?.toggleMirroring() }
+    waitForCondition(2.seconds) { toolWindow.isVisible }
+    waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val client2 = deviceClientRegistry.getDeviceClient(serial)!!
+    val panel2 = contentManager.contents[0].component as DeviceToolWindowPanel
+    assertThat(client2).isNotSameAs(client1)
+    assertThat(Disposer.isDisposed(client2)).isFalse()
+    assertThat(panel2.deviceClient).isSameAs(client2)
+    assertThat(panel2.hasContent).isTrue()
+    waitForCondition(5.seconds) { pixel4Reconnected.agent.isRunning }
+  }
+
+  @Test
+  fun testCrossProjectDisconnectIgnoresStaleOnlineDevices() {
+    assertThat(toolWindow.isVisible).isFalse()
+
+    val mirroringManager = project.service<MirroringManager>()
+    val deviceProvisioner = project.service<DeviceProvisionerService>().deviceProvisioner
+    val deviceClientRegistry = service<DeviceClientRegistry>()
+
+    val serial = "pixel4-stale-disconnect"
+    val pixel4 = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280), serialNumber = serial)
+    waitForCondition(2.seconds) { deviceProvisioner.devices.value.size == 1 }
+    val pixel4Handle = deviceProvisioner.devices.value[0]
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value.size == 1 }
+
+    runBlocking { mirroringManager.mirroringHandles.value[pixel4Handle]?.toggleMirroring() }
+    waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val client1 = deviceClientRegistry.getDeviceClient(serial)!!
+
+    // Simulate another project observing the disconnect first while this project's DeviceProvisioner still reports pixel4 online.
+    deviceClientRegistry.removeDeviceClient(serial, requester = Any(), disconnected = true)
+    assertThat(Disposer.isDisposed(client1)).isTrue()
+    waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == null }
+
+    // Trigger an unrelated DeviceProvisioner emission while pixel4's stale ConnectedDevice is still online in this project.
+    agentRule.connectDevice("Pixel 7", 33, Dimension(1080, 2400))
+    waitForCondition(2.seconds) { deviceProvisioner.devices.value.size == 2 }
+    val pixel7Handle = deviceProvisioner.devices.value.find { it.state.properties.model == "Pixel 7" }!!
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[pixel7Handle]?.mirroringState == MirroringState.INACTIVE }
+    dispatchAllEventsInIdeEventQueue()
+
+    // The stale pixel4 entry must not recreate a DeviceClient or consume recentDisconnections.
+    assertThat(deviceClientRegistry.isEmpty()).isTrue()
+    assertThat(contentManager.contents).hasLength(1)
+    assertThat(contentManager.contents[0].displayName).isNull()
+
+    // Now actually disconnect and reconnect pixel4 with the same serial; recentDisconnections should restore mirroring.
+    agentRule.disconnectDevice(pixel4)
+    waitForCondition(2.seconds) { deviceProvisioner.devices.value.size == 1 }
+    agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280), serialNumber = serial)
+    waitForCondition(5.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+    val client2 = deviceClientRegistry.getDeviceClient(serial)!!
+    assertThat(client2).isNotSameAs(client1)
+    assertThat(Disposer.isDisposed(client2)).isFalse()
+  }
+
+  @Test
   fun testAvdStarting() {
     EmulatorSettings.getInstance()::launchInToolWindow.override(false, testRootDisposable)
     assertThat(contentManager.contents).isEmpty()
@@ -781,6 +944,7 @@ class StreamingToolWindowManagerTest {
     waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
     assertThat(contentManager.contents[0].displayName).isEqualTo(phone.avdName)
     assertThat(contentManager.selectedContent?.displayName).isEqualTo(phone.avdName)
+    assertThat(phone.lastBootMode).isEqualTo(QuickBoot)
 
     // Already running AVD is not present in the popup.
     assertThat(triggerAddDevicePopup().actions.find { it.templateText == phone.avdName }).isNull()
@@ -799,6 +963,207 @@ class StreamingToolWindowManagerTest {
     waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
     assertThat(contentManager.contents[0].displayName).isEqualTo(phone.avdName)
     assertThat(contentManager.selectedContent?.displayName).isEqualTo(phone.avdName)
+  }
+
+  @Test
+  fun testAddDevicePopupDoesNotUseAvdManagerConnectionOnEdt() {
+    val avdRoot = emulatorRule.avdRoot
+    val phone = emulatorRule.newEmulator(FakeEmulator.createPhoneAvd(avdRoot))
+    toolWindow.show()
+    refreshAvds()
+
+    val existingConnection = AvdManagerConnection.getDefaultAvdManagerConnection()
+    AvdManagerConnection.setConnectionFactory { _, _ ->
+      if (EventQueue.isDispatchThread()) {
+        throw AssertionError("AvdManagerConnection must not be accessed on the EDT")
+      }
+      existingConnection
+    }
+    try {
+      val newTabAction = toolWindow.tabActions[0]
+      executeAction(newTabAction, createTestEvent(toolWindow.component, project))
+      val popup = popupRule.fakePopupFactory.getNextListPopup<Any>(2.seconds)
+      val startPhoneAction = popup.actions.find { it.templateText?.startsWith(phone.avdName) == true }
+      assertThat(startPhoneAction).isNotNull()
+      assertThat(startPhoneAction!!.templatePresentation.icon).isEqualTo(StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_PHONE)
+    } finally {
+      AvdManagerConnection.setConnectionFactory { _, _ -> existingConnection }
+    }
+  }
+
+  @Test
+  fun testAvdColdBootSubmenu() {
+    val factoryDisposable = Disposer.newDisposable(testRootDisposable)
+    try {
+      ApplicationManager.getApplication().replaceService(JBPopupFactory::class.java, PopupFactoryImpl(), factoryDisposable)
+      toolWindow.show()
+
+      val avdRoot = emulatorRule.avdRoot
+      val tablet = emulatorRule.newEmulator(FakeEmulator.createTabletAvd(avdRoot))
+      val phone = emulatorRule.newEmulator(FakeEmulator.createPhoneAvd(avdRoot))
+
+      // Verify that clicking just left of the submenu button boundary starts the AVD normally (QuickBoot) and closes the popup.
+      val popup1 = openRealAddDevicePopup(factoryDisposable)
+      try {
+        val list1 = popup1.list
+        list1.size = list1.preferredSize
+        val tabletIndex = findItemIndex(list1, tablet.avdName)
+        val tabletBounds = list1.getCellBounds(tabletIndex, tabletIndex)
+        val tabletSepHeight = getRenderedSeparatorHeight(list1, tabletIndex)
+        val tabletRowCenterY = tabletBounds.y + tabletSepHeight + (tabletBounds.height - tabletSepHeight) / 2
+        val tabletSubmenuBoundaryX = getSubmenuButtonBoundaryX(tabletBounds)
+        dispatchMouseMove(list1, tabletSubmenuBoundaryX, tabletRowCenterY)
+        assertThat(list1.selectedIndex).isEqualTo(tabletIndex)
+        dispatchMouseClick(list1, tabletSubmenuBoundaryX, tabletRowCenterY, MouseEvent.BUTTON1)
+        assertThat(popup1.isDisposed).isTrue()
+
+        waitForCondition(2.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+        assertThat(contentManager.contents[0].displayName).isEqualTo(tablet.avdName)
+        assertThat(tablet.lastBootMode).isEqualTo(QuickBoot)
+      } finally {
+        if (!popup1.isDisposed) {
+          Disposer.dispose(popup1)
+        }
+      }
+
+      // Verify that expanding the AVD row's submenu via Right Arrow opens "Cold Boot" with alignByParentBounds disabled and closes both
+      // popups on selection.
+      val popup2 = openRealAddDevicePopup(factoryDisposable)
+      var childPopup: ListPopupImpl? = null
+      try {
+        val list2 = popup2.list
+        list2.selectedIndex = findItemIndex(list2, phone.avdName)
+
+        UiInterceptors.registerPossible(
+          factoryDisposable,
+          object : UiInterceptors.UiInterceptor<ListPopupImpl>(ListPopupImpl::class.java) {
+            override fun doIntercept(component: ListPopupImpl) {
+              childPopup = component
+            }
+          },
+        )
+        @Suppress("UnstableApiUsage")
+        list2.actionMap[ListActions.Right.ID].actionPerformed(ActionEvent(list2, ActionEvent.ACTION_PERFORMED, "right"))
+        val submenu = checkNotNull(childPopup)
+        assertThat(submenu.isAlignByParentBounds).isFalse()
+        assertThat(submenu.listStep.values.map { (it as PopupFactoryImpl.ActionItem).text }).containsExactly("Cold Boot")
+
+        submenu.handleSelect(true)
+        assertThat(submenu.isDisposed).isTrue()
+        assertThat(popup2.isDisposed).isTrue()
+
+        waitForCondition(2.seconds) { contentManager.contents.size == 2 }
+        assertThat(contentManager.contents[1].displayName).isEqualTo(phone.avdName)
+        assertThat(phone.lastBootMode).isEqualTo(ColdBoot)
+      } finally {
+        childPopup?.let { if (!it.isDisposed) Disposer.dispose(it) }
+        if (!popup2.isDisposed) {
+          Disposer.dispose(popup2)
+        }
+      }
+    } finally {
+      Disposer.dispose(factoryDisposable)
+    }
+  }
+
+  @Test
+  fun testAvdColdBootInlineButton() {
+    val factoryDisposable = Disposer.newDisposable(testRootDisposable)
+    try {
+      ApplicationManager.getApplication().replaceService(JBPopupFactory::class.java, PopupFactoryImpl(), factoryDisposable)
+      toolWindow.show()
+
+      val avdRoot = emulatorRule.avdRoot
+      val tablet = emulatorRule.newEmulator(FakeEmulator.createTabletAvd(avdRoot))
+      val watch = emulatorRule.newEmulator(FakeEmulator.createWatchAvd(avdRoot))
+      val phone = emulatorRule.newEmulator(FakeEmulator.createPhoneAvd(avdRoot))
+
+      // Start two emulators and split the tool window so we can verify CONTENT_MANAGER propagation through the Cold Boot submenu.
+      tablet.start()
+      watch.start()
+      runBlocking { RunningEmulatorCatalog.getInstance().updateNow().await() }
+      waitForCondition(5.seconds) { contentManager.contents.size == 2 }
+      val topContent = contentManager.contents[0]
+      val bottomContent = contentManager.contents[1]
+      FakeToolWindow.split(bottomContent, SwingConstants.BOTTOM)
+      val topContentManager = topContent.manager!!
+      val bottomContentManager = bottomContent.manager!!
+      assertThat(topContentManager.contents).hasLength(1)
+      assertThat(bottomContentManager.contents).hasLength(1)
+
+      val popup = openRealAddDevicePopup(factoryDisposable, bottomContentManager)
+      var childPopup: ListPopupImpl? = null
+      try {
+        val list = popup.list
+        assertThat(list.selectedIndex).isEqualTo(-1)
+        list.size = list.preferredSize
+
+        val phoneIndex = findItemIndex(list, phone.avdName)
+        val phoneBounds = list.getCellBounds(phoneIndex, phoneIndex)
+        val phoneSepHeight = getRenderedSeparatorHeight(list, phoneIndex)
+        val phoneMoreButtonX = phoneBounds.x + phoneBounds.width - 10
+        val phoneRowCenterY = phoneBounds.y + phoneSepHeight + (phoneBounds.height - phoneSepHeight) / 2
+        val pairWifiIndex = findItemIndex(list, "Pair Devices Using Wi-Fi")
+        val pairWifiBounds = list.getCellBounds(pairWifiIndex, pairWifiIndex)
+        val pairWifiCenterX = pairWifiBounds.x + pairWifiBounds.width / 2
+        val pairWifiCenterY = pairWifiBounds.y + pairWifiBounds.height / 2
+
+        UiInterceptors.registerPossible(
+          factoryDisposable,
+          object : UiInterceptors.UiInterceptor<ListPopupImpl>(ListPopupImpl::class.java) {
+            override fun doIntercept(component: ListPopupImpl) {
+              childPopup = component
+            }
+          },
+        )
+
+        // Left-clicking the inline ⋮ button opens the Cold Boot child ListPopup with alignByParentBounds disabled.
+        dispatchMouseMove(list, phoneMoreButtonX, phoneRowCenterY)
+        assertThat(list.selectedIndex).isEqualTo(phoneIndex)
+        dispatchMouseClick(list, phoneMoreButtonX, phoneRowCenterY, MouseEvent.BUTTON1)
+        val firstSubmenu = checkNotNull(childPopup)
+        assertThat(firstSubmenu.isAlignByParentBounds).isFalse()
+        assertThat(firstSubmenu.listStep.values.map { (it as PopupFactoryImpl.ActionItem).text }).containsExactly("Cold Boot")
+        assertThat(phone.isRunning).isFalse()
+        assertThat(popup.isDisposed).isFalse()
+
+        // Moving the highlight to another row hides the child popup while keeping the parent popup open.
+        dispatchMouseMove(list, pairWifiCenterX, pairWifiCenterY)
+        assertThat(list.selectedIndex).isEqualTo(pairWifiIndex)
+        assertThat(firstSubmenu.isDisposed).isTrue()
+        assertThat(popup.isDisposed).isFalse()
+
+        // Re-opening the Cold Boot submenu and selecting "Cold Boot" routes the new tab to bottomContentManager and closes both popups.
+        childPopup = null
+        UiInterceptors.registerPossible(
+          factoryDisposable,
+          object : UiInterceptors.UiInterceptor<ListPopupImpl>(ListPopupImpl::class.java) {
+            override fun doIntercept(component: ListPopupImpl) {
+              childPopup = component
+            }
+          },
+        )
+        dispatchMouseMove(list, phoneMoreButtonX, phoneRowCenterY)
+        assertThat(list.selectedIndex).isEqualTo(phoneIndex)
+        dispatchMouseClick(list, phoneMoreButtonX, phoneRowCenterY, MouseEvent.BUTTON1)
+        val submenu = checkNotNull(childPopup)
+        submenu.handleSelect(true)
+        assertThat(submenu.isDisposed).isTrue()
+        assertThat(popup.isDisposed).isTrue()
+
+        waitForCondition(5.seconds) { bottomContentManager.contents.size == 2 }
+        assertThat(topContentManager.contents).hasLength(1)
+        assertThat(bottomContentManager.contents[1].displayName).isEqualTo(phone.avdName)
+        assertThat(phone.lastBootMode).isEqualTo(ColdBoot)
+      } finally {
+        childPopup?.let { if (!it.isDisposed) Disposer.dispose(it) }
+        if (!popup.isDisposed) {
+          Disposer.dispose(popup)
+        }
+      }
+    } finally {
+      Disposer.dispose(factoryDisposable)
+    }
   }
 
   @Test
@@ -1178,7 +1543,7 @@ class StreamingToolWindowManagerTest {
     val tempFolder = emulatorRule.avdRoot
     val phone = emulatorRule.newEmulator(FakeEmulator.createPhoneAvd(tempFolder))
     phone.start(standalone = false)
-    RunningEmulatorCatalog.getInstance().updateNow()
+    @Suppress("DeferredResultUnused") RunningEmulatorCatalog.getInstance().updateNow()
     waitForCondition(5.seconds) { contentManager.contents.firstOrNull()?.component is EmulatorToolWindowPanel }
     val panel = contentManager.contents[0].component as EmulatorToolWindowPanel
     assertThat(panel.toolbarPlacement).isEqualTo(ToolbarPlacement.HORIZONTAL)
@@ -1215,6 +1580,288 @@ class StreamingToolWindowManagerTest {
     assertThat(panel.toolbarPanel.isVisible).isTrue()
   }
 
+  @Test
+  fun testPanelClosedWithDisabledDeactivationActionStopsMirroring() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateCalls = AtomicInteger()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = false))
+
+            override suspend fun deactivate() {
+              deactivateCalls.incrementAndGet()
+              throw DeviceActionDisabledException("Stop is disabled")
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    contentManager.removeContent(contentManager.contents[0], true)
+
+    assertThat(deactivateCalls.get()).isEqualTo(0)
+    assertThat(mirroringManager.mirroringHandles.value[handle]?.mirroringState).isEqualTo(MirroringState.INACTIVE)
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+
+    // The device can be re-mirrored via the Add Device popup.
+    val addDeviceAction = getAddDeviceAction("Pixel 4 API 30")
+    executeAction(addDeviceAction, toolWindow.component, project)
+    waitForCondition(5.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+  }
+
+  @Test
+  fun testPanelClosedWhenDeactivationThrowsDisabledExceptionStopsMirroring() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateCalls = AtomicInteger()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateCalls.incrementAndGet()
+              throw DeviceActionDisabledException("Stop became disabled")
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    contentManager.removeContent(contentManager.contents[0], true)
+
+    waitForCondition(2.seconds) { deactivateCalls.get() == 1 }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+
+    // The device can be re-mirrored via the Add Device popup.
+    val addDeviceAction = getAddDeviceAction("Pixel 4 API 30")
+    executeAction(addDeviceAction, toolWindow.component, project)
+    waitForCondition(5.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+  }
+
+  @Test
+  fun testPanelClosedWhenDeactivationThrowsUnexpectedExceptionStopsMirroring() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateCalls = AtomicInteger()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateCalls.incrementAndGet()
+              throw IOException("Connection lost")
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    contentManager.removeContent(contentManager.contents[0], true)
+
+    waitForCondition(2.seconds) { deactivateCalls.get() == 1 }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+
+    // The device can be re-mirrored via the Add Device popup.
+    val addDeviceAction = getAddDeviceAction("Pixel 4 API 30")
+    executeAction(addDeviceAction, toolWindow.component, project)
+    waitForCondition(5.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+  }
+
+  @Test
+  fun testPanelClosedHidingAndShowingToolWindowDoesNotResurrectDeactivatingTab() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateStarted = CompletableDeferred<Unit>()
+    val finishDeactivate = CompletableDeferred<Unit>()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateStarted.complete(Unit)
+              finishDeactivate.await()
+              throw DeviceActionCanceledException("Stop failed")
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    // Close the tab; deactivate() starts and suspends.
+    contentManager.removeContent(contentManager.contents[0], true)
+    waitForCondition(2.seconds) { deactivateStarted.isCompleted }
+
+    // Hiding and re-showing the tool window while deactivation is in flight must not recreate the closed tab.
+    toolWindow.hide()
+    dispatchAllEventsInIdeEventQueue() // Allow the tool window hidden event to propagate.
+    toolWindow.show()
+    dispatchAllEventsInIdeEventQueue() // Allow the tool window shown event to propagate.
+    assertThat(contentManager.contents).hasLength(1)
+    assertThat(contentManager.contents[0].displayName).isNull()
+
+    // Once deactivation fails, mirroring stops cleanly and the device can be re-mirrored.
+    finishDeactivate.complete(Unit)
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+
+    val addDeviceAction = getAddDeviceAction("Pixel 4 API 30")
+    executeAction(addDeviceAction, toolWindow.component, project)
+    waitForCondition(5.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+  }
+
+  @Test
+  fun testPanelClosedWhenDeactivationThrowsCancellationExceptionStopsMirroring() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateCalls = AtomicInteger()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateCalls.incrementAndGet()
+              throw CancellationException("Deactivation cancelled")
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    contentManager.removeContent(contentManager.contents[0], true)
+
+    waitForCondition(2.seconds) { deactivateCalls.get() == 1 }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+
+    // The device can be re-mirrored via the Add Device popup.
+    val addDeviceAction = getAddDeviceAction("Pixel 4 API 30")
+    executeAction(addDeviceAction, toolWindow.component, project)
+    waitForCondition(5.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+  }
+
+  @Test
+  fun testPanelClosedWhenDeactivationCompletesWithoutDisconnectStopsMirroring() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val deactivateCalls = AtomicInteger()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateCalls.incrementAndGet()
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    contentManager.removeContent(contentManager.contents[0], true)
+
+    waitForCondition(2.seconds) { deactivateCalls.get() == 1 }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.INACTIVE }
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isFalse()
+
+    // Hiding and re-showing the tool window after deactivate() returns must not resurrect the closed tab.
+    toolWindow.hide()
+    dispatchAllEventsInIdeEventQueue()
+    toolWindow.show()
+    dispatchAllEventsInIdeEventQueue()
+    assertThat(contentManager.contents).hasLength(1)
+    assertThat(contentManager.contents[0].displayName).isNull()
+  }
+
+  @Test
+  fun testPanelClosedLateDeactivationFailureDoesNotStopReopenedTab() {
+    deviceMirroringSettings::activateOnConnection.override(true, testRootDisposable)
+    val device = agentRule.connectDevice("Pixel 4", 30, Dimension(1080, 2280))
+    val connectedState = device.handle.stateFlow.value
+    val handleStateFlow = MutableStateFlow<DeviceState>(connectedState)
+    val deactivateStarted = CompletableDeferred<Unit>()
+    val finishDeactivate = CompletableDeferred<Unit>()
+    val handle =
+      object : DeviceHandle by device.handle {
+        override val stateFlow = handleStateFlow
+        override val deactivationAction =
+          object : DeactivationAction {
+            override val presentation = MutableStateFlow(DeviceAction.Presentation("Stop", StudioIcons.Avd.STOP, enabled = true))
+
+            override suspend fun deactivate() {
+              deactivateStarted.complete(Unit)
+              finishDeactivate.await()
+              throw DeviceActionCanceledException("Late deactivation failure")
+            }
+          }
+      }
+    createMockDeviceProvisioner(handle)
+
+    toolWindow.show()
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName != null }
+    val manager = DisposerExplorer.findAll { it is StreamingToolWindowManager }.single() as StreamingToolWindowManager
+    val mirroringManager = project.service<MirroringManager>()
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    // Close the tab; deactivate() starts and suspends.
+    contentManager.removeContent(contentManager.contents[0], true)
+    waitForCondition(2.seconds) { deactivateStarted.isCompleted }
+    assertThat(manager.deactivatingClients).hasSize(1)
+
+    // Device disconnects and reconnects before deactivate() fails, creating a new client and tab.
+    handleStateFlow.value = DeviceState.Disconnected(device.configuration.deviceProperties)
+    waitForCondition(2.seconds) { !service<DeviceClientRegistry>().containsClientFor(device.serialNumber) }
+    handleStateFlow.value = connectedState
+    waitForCondition(15.seconds) { contentManager.contents.size == 1 && contentManager.contents[0].displayName == "Pixel 4 API 30" }
+    waitForCondition(2.seconds) { mirroringManager.mirroringHandles.value[handle]?.mirroringState == MirroringState.ACTIVE }
+
+    // Complete the stale deactivate() with an exception and wait for its EDT finally block to run.
+    finishDeactivate.complete(Unit)
+    waitForCondition(2.seconds) { manager.deactivatingClients.isEmpty() }
+
+    assertThat(contentManager.contents).hasLength(1)
+    assertThat(contentManager.contents[0].displayName).isEqualTo("Pixel 4 API 30")
+    assertThat(mirroringManager.mirroringHandles.value[handle]?.mirroringState).isEqualTo(MirroringState.ACTIVE)
+    assertThat(service<DeviceClientRegistry>().containsClientFor(device.serialNumber)).isTrue()
+  }
+
   private fun renderAndGetFrameNumber(fakeUi: FakeUi, displayView: AbstractDisplayView): UInt {
     fakeUi.render() // The frame number may get updated as a result of rendering.
     return displayView.frameNumber
@@ -1240,13 +1887,155 @@ class StreamingToolWindowManagerTest {
     return action!!
   }
 
-  private fun triggerAddDevicePopup(): FakeJBPopup<Any> {
-    AvdManagerConnection.getDefaultAvdManagerConnection().getAvds(true) // Force loading of AVDs.
+  private fun refreshAvds() {
     waitForCondition(2.seconds) { toolWindow.tabActions.isNotEmpty() }
+    val avds = runBlocking { AvdScannerService.instance.rescan() }
+    waitForCondition(2.seconds) { AvdScannerService.instance.avdFlow.replayCache.firstOrNull() == avds }
+  }
+
+  private fun triggerAddDevicePopup(): FakeJBPopup<Any> {
+    refreshAvds()
     val newTabAction = toolWindow.tabActions[0]
     val testEvent = createTestEvent(toolWindow.component, project)
     executeAction(newTabAction, testEvent)
     return popupRule.fakePopupFactory.getNextListPopup(2.seconds)
+  }
+
+  private fun openRealAddDevicePopup(
+    parentDisposable: Disposable,
+    targetContentManager: ContentManager = contentManager,
+  ): ListPopupImpl {
+    refreshAvds()
+    val newTabAction = toolWindow.tabActions[0]
+    val actionButton =
+      ActionButton(
+        newTabAction,
+        newTabAction.templatePresentation.clone(),
+        ActionPlaces.TOOLWINDOW_TITLE,
+        ActionToolbar.DEFAULT_MINIMUM_BUTTON_SIZE,
+      )
+    actionButton.bounds = Rectangle(0, 0, 16, 16)
+    val rootPanel =
+      JPanel(null).apply {
+        size = Dimension(800, 800)
+        add(actionButton)
+      }
+    FakeUi(rootPanel, parentDisposable)
+
+    var interceptedPopup: ListPopupImpl? = null
+    val interceptorDisposable = Disposer.newDisposable(parentDisposable)
+    UiInterceptors.registerPossible(
+      interceptorDisposable,
+      object : UiInterceptors.UiInterceptor<ListPopupImpl>(ListPopupImpl::class.java) {
+        override fun doIntercept(component: ListPopupImpl) {
+          interceptedPopup = component
+        }
+      },
+    )
+    try {
+      executeAction(
+        newTabAction,
+        createTestEvent(
+          actionButton,
+          project,
+          extra =
+            DataSnapshotProvider {
+              it[PlatformCoreDataKeys.CONTEXT_COMPONENT] = actionButton
+              it[PlatformDataKeys.CONTENT_MANAGER] = targetContentManager
+            },
+        ),
+      )
+    } finally {
+      Disposer.dispose(interceptorDisposable)
+    }
+    val popup = checkNotNull(interceptedPopup)
+    // AbstractPopup.showImpl returns early before calling beforeShow() when intercepted or in headless environments;
+    // invoke beforeShow() explicitly so ListPopupImpl attaches its mouse and motion listeners, then remove from
+    // StackingPopupDispatcher since no popup window is shown in headless mode.
+    AbstractPopup::class.java.getDeclaredMethod("beforeShow").apply { isAccessible = true }.invoke(popup)
+    StackingPopupDispatcher.getInstance().onPopupHidden(popup)
+    return popup
+  }
+
+  private fun findItemIndex(list: JList<*>, textPrefix: String): Int {
+    for (i in 0 until list.model.size) {
+      val item = list.model.getElementAt(i) as? PopupFactoryImpl.ActionItem ?: continue
+      if (item.text.htmlToPlainText().startsWith(textPrefix)) {
+        return i
+      }
+    }
+    throw AssertionError("No popup item starting with '$textPrefix'")
+  }
+
+  private fun getRenderedSeparatorHeight(list: JList<*>, index: Int): Int {
+    val item = list.model.getElementAt(index)
+    @Suppress("UNCHECKED_CAST") val cellRenderer = ExpandedItemListCellRendererWrapper.unwrap(list.cellRenderer) as ListCellRenderer<Any>
+    val renderer = ExpandedItemRendererComponentWrapper.unwrap(cellRenderer.getListCellRendererComponent(list, item, index, false, false))
+    val north = ((renderer as? Container)?.layout as? BorderLayout)?.getLayoutComponent(BorderLayout.NORTH)
+    return north?.takeIf { it.isVisible }?.preferredSize?.height ?: 0
+  }
+
+  private fun getSubmenuButtonBoundaryX(cellBounds: Rectangle): Int {
+    val nextStepBounds = Rectangle(cellBounds)
+    JBInsets.removeFrom(nextStepBounds, UIUtil.getListCellPadding())
+    val nextStepBoundaryX = nextStepBounds.x + nextStepBounds.width - 20
+    val inlineBounds = Rectangle(cellBounds)
+    val leftRightInset = JBUI.CurrentTheme.Popup.Selection.LEFT_RIGHT_INSET.get()
+    JBInsets.removeFrom(inlineBounds, JBUI.insets(0, leftRightInset, 0, leftRightInset))
+    @Suppress("UnstableApiUsage") val inlineBoundaryX = inlineBounds.x + inlineBounds.width - buttonWidth()
+    return minOf(nextStepBoundaryX, inlineBoundaryX)
+  }
+
+  private fun dispatchMouseClick(component: JComponent, x: Int, y: Int, button: Int) {
+    dispatchMousePress(component, x, y, button)
+    dispatchMouseRelease(component, x, y, button)
+  }
+
+  private fun dispatchMousePress(component: JComponent, x: Int, y: Int, button: Int) {
+    // Dispatch directly to mouse listeners (skipping BasicListUI$Handler on BUTTON1) because both
+    // ListPopupImpl.MyList.processMouseEvent and BasicListUI$Handler.adjustSelection query
+    // HeadlessToolkit.getMenuShortcutKeyMask*(), which throws HeadlessException in headless test environments.
+    val event = MouseEvent(component, MouseEvent.MOUSE_PRESSED, System.currentTimeMillis(), 0, x, y, x, y, 1, false, button)
+    for (listener in component.mouseListeners) {
+      if (button == MouseEvent.BUTTON1 && listener.javaClass.name.startsWith("javax.swing.plaf.basic.BasicListUI")) {
+        continue
+      }
+      listener.mousePressed(event)
+    }
+    dispatchAllEventsInIdeEventQueue()
+  }
+
+  private fun dispatchMouseRelease(component: JComponent, x: Int, y: Int, button: Int) {
+    val event = MouseEvent(component, MouseEvent.MOUSE_RELEASED, System.currentTimeMillis(), 0, x, y, x, y, 1, false, button)
+    for (listener in component.mouseListeners) {
+      listener.mouseReleased(event)
+    }
+    dispatchAllEventsInIdeEventQueue()
+  }
+
+  private fun dispatchMouseMove(component: JComponent, x: Int, y: Int) {
+    // ListPopupImpl.MyMouseMotionListener ignores the very first mouseMoved event while initializing myLastMouseLocation,
+    // so send an initial move at a distinct coordinate first.
+    val initEvent =
+      MouseEvent(
+        component,
+        MouseEvent.MOUSE_MOVED,
+        System.currentTimeMillis(),
+        0,
+        x - 1,
+        y,
+        x - 1,
+        y,
+        0,
+        false,
+        MouseEvent.NOBUTTON,
+      )
+    val moveEvent = MouseEvent(component, MouseEvent.MOUSE_MOVED, System.currentTimeMillis(), 0, x, y, x, y, 0, false, MouseEvent.NOBUTTON)
+    for (listener in component.mouseMotionListeners) {
+      listener.mouseMoved(initEvent)
+      listener.mouseMoved(moveEvent)
+    }
+    dispatchAllEventsInIdeEventQueue()
   }
 }
 

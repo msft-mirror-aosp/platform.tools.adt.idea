@@ -32,12 +32,12 @@ internal interface PairingDelegate {
   /** Returns true if this delegate handles action routing for the given paired device. */
   fun isDelegateForDevice(handle: DeviceHandle, pairedDevice: DeviceHandle): Boolean
 
-  fun isPairDeviceWizardSupported(handle: DeviceHandle): Boolean
+  fun isPairDeviceWizardSupported(handle: DeviceHandle): Flow<Boolean>
 
   suspend fun showPairDeviceWizard(parent: Component, handle: DeviceHandle)
 
-  /** Returns the UI presentation state for removing a paired device. */
-  fun getRemovePresentation(handle: DeviceHandle, pairedDevice: DeviceHandle): RemovePresentation
+  /** Exposes the reactive UI presentation state for removing a paired device. */
+  fun removePresentation(handle: DeviceHandle, pairedDevice: DeviceHandle): Flow<RemovePresentation>
 
   /** Executes the removal/unpairing operation. */
   suspend fun removeDevice(parent: Component?, handle: DeviceHandle, pairedDevice: DeviceHandle)

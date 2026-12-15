@@ -52,7 +52,7 @@ iml_module(
         "//tools/adt/idea/project-system:intellij.android.projectSystem",
         "//tools/adt/idea/render-resources:intellij.android.render-resources",
         "//tools/adt/idea/rendering:intellij.android.rendering",
-        "//tools/base/visual-lint:studio.android.sdktools.visual-lint",
+        "//tools/base/uicheck/common:studio.android.sdktools.uicheck.common",
         "//tools/adt/idea/compose-designer:ui-animation-tooling-internal",
         "@intellij//:intellij.platform.uast",
         "@intellij//:intellij.java.execution.impl",
@@ -197,7 +197,8 @@ iml_module(
         "//tools/adt/idea/render-resources:intellij.android.render-resources",
         "//tools/adt/idea/rendering:intellij.android.rendering",
         "//tools/adt/idea/android-test-framework:intellij.android.testFramework",
-        "//tools/base/visual-lint:studio.android.sdktools.visual-lint",
+        "//tools/base/uicheck/common:studio.android.sdktools.uicheck.common",
+        "//tools/base/uicheck/studio-validators:studio.android.sdktools.uicheck.studio-validators",
         "//tools/adt/idea/compose-designer:ui-animation-tooling-internal",
         "//tools/adt/idea/project-system-gradle-models:intellij.android.projectSystem.gradle.models",
         "//tools/adt/idea/designer:intellij.android.designer.testFramework",
@@ -270,7 +271,7 @@ iml_module(
 
 compose_preview_data = [
     ":compose_preview_deps",
-    "//prebuilts/studio/sdk:build-tools/36.0.0",
+    "//prebuilts/studio/sdk:build-tools/37.0.0",
     "//tools/adt/idea/compose-designer/testData:composepreview",
     INTEGRATION_TEST_GRADLE_VERSION,
 ]

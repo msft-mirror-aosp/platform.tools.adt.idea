@@ -38,9 +38,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.mockito.Mockito
 import org.mockito.kotlin.any
+import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.never
 import org.mockito.kotlin.spy
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
 @RunsInEdt
@@ -99,6 +103,58 @@ class ProjectJdkRefactoringProcessorTest : UpgradeGradleFileModelTestCase() {
   }
 
   @Test
+  fun testBlockStateRefreshedAcrossFindUsagesWhenCurrentJdkUpdated() {
+    jdk17?.let { runWriteAction { ProjectJdkTable.getInstance().removeJdk(it) } }?.also { jdk17 = null }
+    setGradleInstallationPath(JDK_11_PATH)
+    val processor = ProjectJdkRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("8.0.0"))
+    assertTrue(processor.isBlocked)
+
+    setGradleInstallationPath(JDK_17_PATH)
+    processor.findUsages()
+    assertFalse(processor.isBlocked)
+  }
+
+  @Test
+  fun testUsagesAndNoOpRefreshedAcrossFindUsagesWithJdk17Available() {
+    setGradleInstallationPath(JDK_11_PATH)
+    val processor = ProjectJdkRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("8.0.0"))
+    assertThat(processor.findUsages()).isNotEmpty()
+    assertFalse(processor.isAlwaysNoOpForProject)
+
+    setGradleInstallationPath(JDK_17_PATH)
+    assertThat(processor.findUsages()).isEmpty()
+    assertTrue(processor.isAlwaysNoOpForProject)
+
+    setGradleInstallationPath(JDK_11_PATH)
+    assertThat(processor.findUsages()).isNotEmpty()
+    assertFalse(processor.isAlwaysNoOpForProject)
+
+    processor.isEnabled = false
+    setGradleInstallationPath(JDK_17_PATH)
+    assertThat(processor.findUsages()).isEmpty()
+    assertTrue(processor.isAlwaysNoOpForProject)
+  }
+
+  @Test
+  fun testDisabledFindUsagesRefreshesCachesInPlace() {
+    jdk17?.let { runWriteAction { ProjectJdkTable.getInstance().removeJdk(it) } }?.also { jdk17 = null }
+    setGradleInstallationPath(JDK_11_PATH)
+    val processor = ProjectJdkRefactoringProcessor(project, AgpVersion.parse("7.0.0"), AgpVersion.parse("8.0.0"))
+    processor.findUsages()
+    assertTrue(processor.isBlocked)
+
+    processor.isEnabled = false
+    setGradleInstallationPath(JDK_17_PATH)
+    assertThat(processor.findUsages()).isEmpty()
+
+    val installationManager = GradleInstallationManager.getInstance()
+    clearInvocations(installationManager)
+    assertFalse(processor.isBlocked)
+    assertTrue(processor.isAlwaysNoOpForProject)
+    verify(installationManager, never()).getGradleJvmPath(any(), any())
+  }
+
+  @Test
   fun testNoUpdateIfProjectUsesDaemonJvmCriteria() {
     Registry.get("gradle.daemon.jvm.criteria").setValue(true)
     project.createDaemonJvmPropertiesFile("21")
@@ -110,8 +166,13 @@ class ProjectJdkRefactoringProcessorTest : UpgradeGradleFileModelTestCase() {
   }
 
   private fun setGradleInstallationPath(path: String) {
-    val installationManager: GradleInstallationManager = spy(GradleInstallationManager.getInstance())
+    val current = GradleInstallationManager.getInstance()
+    val installationManager: GradleInstallationManager =
+      if (Mockito.mockingDetails(current).isMock) current
+      else
+        spy(current).also {
+          projectRule.replaceService(GradleInstallationManager::class.java, it)
+        }
     doReturn(path).whenever(installationManager).getGradleJvmPath(any(), any())
-    projectRule.replaceService(GradleInstallationManager::class.java, installationManager)
   }
 }

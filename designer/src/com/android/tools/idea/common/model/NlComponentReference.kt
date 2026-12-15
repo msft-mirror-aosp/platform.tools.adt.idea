@@ -18,7 +18,9 @@ package com.android.tools.idea.common.model
 /**
  * A reference to a [NlComponent]
  *
+ * References are created again whenever the children of [parent] are computed, so they are compared by value.
+ *
  * @param parent the component that is holding the reference
  * @param id the id of a component being referenced by [parent]
  */
-class NlComponentReference(val parent: NlComponent, val id: String)
+data class NlComponentReference(val parent: NlComponent, val id: String)

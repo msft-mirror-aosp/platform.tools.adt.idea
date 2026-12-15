@@ -38,20 +38,25 @@ import com.android.tools.preview.config.Preview.DeviceSpec.OPERATOR
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_CHIN_SIZE
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_CUTOUT
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_DPI
+import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_EXPAND
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_HAS_CAMERA
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_HAS_MICROPHONE
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_ID
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_IS_ROUND
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_KEYBOARD_KIND
+import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_MAX_HEIGHT
+import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_MAX_WIDTH
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_NAVIGATION
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_ORIENTATION
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_PARENT
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_POINTER_PRECISION
+import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_SCROLL_TO
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_VIEWING_DISTANCE
 import com.android.tools.preview.config.Preview.DeviceSpec.PARAMETER_WINDOW_POSTURE
 import com.android.tools.preview.config.Preview.DeviceSpec.SEPARATOR
 import com.android.tools.res.FrameworkOverlay
 import com.google.common.base.Objects
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.properties.ObservableProperty
 import kotlin.reflect.KProperty
@@ -79,6 +84,10 @@ val referenceDeviceIds =
  * @param dimUnit Determines the unit of the given [width] and [height]. Ie: For [DimUnit.px] they will be considered as pixels.
  * @param shape Shape of the device screen, may affect how the screen behaves, or it may add a cutout (like with wearables).
  * @param chinSize For round devices only, defines the height of the flat surface on a screen, measured from the bottom.
+ * @param expand Axis of the render area that grows to fit scrollable content, null if the render area has a fixed size.
+ * @param maxHeight Maximum height, in [dimUnit], of the render area when [expand] is [ExpandAxis.vertical]. Null to use the default.
+ * @param maxWidth Maximum width, in [dimUnit], of the render area when [expand] is [ExpandAxis.horizontal]. Null to use the default.
+ * @param scrollTo Position to which the vertically scrollable content of the preview is scrolled, null to keep the initial position.
  * @param parentDeviceId ID of the parent device used as template for this configuration.
  * @param parentDevice Optional parent [Device] instance used as template for this configuration when preserving inherent hardware state.
  */
@@ -99,6 +108,10 @@ open class DeviceConfig(
   open val hasCamera: Boolean = true,
   open val hasMicrophone: Boolean = true,
   open val viewingDistance: ViewingDistance = ViewingDistance.near,
+  open val expand: ExpandAxis? = null,
+  open val maxHeight: Float? = null,
+  open val maxWidth: Float? = null,
+  open val scrollTo: ScrollTarget? = null,
   open val parentDeviceId: String? = null,
   open val parentDevice: Device? = null,
 ) {
@@ -125,6 +138,22 @@ open class DeviceConfig(
    */
   val chinSizeString: String
     get() = formatDimension(chinSize)
+
+  /**
+   * String representation of the maxHeight as it is used in DeviceSpec Language, null if [maxHeight] is not set.
+   *
+   * @see convertToDeviceSpecDimension
+   */
+  val maxHeightString: String?
+    get() = maxHeight?.let { formatDimension(it) }
+
+  /**
+   * String representation of the maxWidth as it is used in DeviceSpec Language, null if [maxWidth] is not set.
+   *
+   * @see convertToDeviceSpecDimension
+   */
+  val maxWidthString: String?
+    get() = maxWidth?.let { formatDimension(it) }
 
   /**
    * Formats a dimension value for DeviceSpec strings and the Preview Configuration Picker. Pixel dimensions are rounded to the nearest
@@ -161,10 +190,14 @@ open class DeviceConfig(
         keyboardKind == KeyboardKind.virtual &&
         hasCamera &&
         hasMicrophone &&
-        viewingDistance == ViewingDistance.near
+        viewingDistance == ViewingDistance.near &&
+        expand == null &&
+        maxHeight == null &&
+        maxWidth == null &&
+        scrollTo == null
     ) {
-      // If the spec value has a parent but none of orientation, navigation, cutout, and media query attributes are different from
-      // default value, return id:<device-id>
+      // If the spec value has a parent but none of orientation, navigation, cutout, media query, expand and scrollTo attributes are
+      // different from default value, return id:<device-id>
       return "$DEVICE_BY_ID_PREFIX$parentDeviceId"
     }
     val builder = StringBuilder(DEVICE_BY_SPEC_PREFIX)
@@ -205,6 +238,7 @@ open class DeviceConfig(
         builder.appendSeparator()
         builder.appendParamValue(PARAMETER_VIEWING_DISTANCE, viewingDistance.name)
       }
+      builder.addExpandAndScrollToIfNeeded()
       return builder.toString()
     }
     builder.appendParamValue(PARAMETER_WIDTH, widthString + dimUnit.name)
@@ -257,7 +291,28 @@ open class DeviceConfig(
       builder.appendSeparator()
       builder.appendParamValue(PARAMETER_VIEWING_DISTANCE, viewingDistance.name)
     }
+    builder.addExpandAndScrollToIfNeeded()
     return builder.toString()
+  }
+
+  /** Adds the [expand], [maxHeight], [maxWidth] and [scrollTo] parameters if they are set. */
+  private fun StringBuilder.addExpandAndScrollToIfNeeded() {
+    expand?.let {
+      appendSeparator()
+      appendParamValue(PARAMETER_EXPAND, it.name)
+    }
+    maxHeightString?.let {
+      appendSeparator()
+      appendParamValue(PARAMETER_MAX_HEIGHT, it + dimUnit.name)
+    }
+    maxWidthString?.let {
+      appendSeparator()
+      appendParamValue(PARAMETER_MAX_WIDTH, it + dimUnit.name)
+    }
+    scrollTo?.let {
+      appendSeparator()
+      appendParamValue(PARAMETER_SCROLL_TO, it.specValue)
+    }
   }
 
   /**
@@ -290,6 +345,10 @@ open class DeviceConfig(
       hasCamera == other.hasCamera &&
       hasMicrophone == other.hasMicrophone &&
       viewingDistance == other.viewingDistance &&
+      expand == other.expand &&
+      maxHeight == other.maxHeight &&
+      maxWidth == other.maxWidth &&
+      scrollTo == other.scrollTo &&
       parentDeviceId == other.parentDeviceId
   }
 
@@ -311,6 +370,10 @@ open class DeviceConfig(
       hasCamera,
       hasMicrophone,
       viewingDistance,
+      expand,
+      maxHeight,
+      maxWidth,
+      scrollTo,
       parentDeviceId,
     )
   }
@@ -438,6 +501,48 @@ open class DeviceConfig(
           null
         }
 
+      val expand =
+        if (params[PARAMETER_EXPAND] != null) {
+          ExpandAxis.fromSpecValue(params.getOrDefault(PARAMETER_EXPAND, "")) ?: return null
+        } else {
+          null
+        }
+
+      // Unlike custom specs (where width, height, and chinSize are specified in the spec and must all
+      // share the same unit), a parent spec inherits width, height, chinSize, dimUnit (px), and dpi
+      // from the parent Device (`initialConfig`). maxHeight and maxWidth are the only dimension
+      // parameters allowed alongside `parent`, and accept either dp or px as long as they match each
+      // other.
+      val maxHeightDimension =
+        if (params[PARAMETER_MAX_HEIGHT] != null) {
+          parseMaxSizeOrNull(params[PARAMETER_MAX_HEIGHT]) ?: return null
+        } else {
+          null
+        }
+
+      val maxWidthDimension =
+        if (params[PARAMETER_MAX_WIDTH] != null) {
+          parseMaxSizeOrNull(params[PARAMETER_MAX_WIDTH]) ?: return null
+        } else {
+          null
+        }
+
+      if (maxHeightDimension != null && maxWidthDimension != null && maxHeightDimension.unit != maxWidthDimension.unit) {
+        return null
+      }
+
+      // DeviceConfig stores all dimensions in a single `dimUnit`, so convert maxHeight and maxWidth to
+      // the parent configuration's unit (`initialConfig.dimUnit`) using the parent device's density.
+      val maxHeight = maxHeightDimension?.toUnit(initialConfig.dimUnit, initialConfig.dpi)
+      val maxWidth = maxWidthDimension?.toUnit(initialConfig.dimUnit, initialConfig.dpi)
+
+      val scrollTo =
+        if (params[PARAMETER_SCROLL_TO] != null) {
+          ScrollTarget.fromSpecValue(params.getOrDefault(PARAMETER_SCROLL_TO, "")) ?: return null
+        } else {
+          null
+        }
+
       if (
         orientation != null ||
           navigation != null ||
@@ -447,7 +552,11 @@ open class DeviceConfig(
           keyboardKind != null ||
           hasCamera != null ||
           hasMicrophone != null ||
-          viewingDistance != null
+          viewingDistance != null ||
+          expand != null ||
+          maxHeight != null ||
+          maxWidth != null ||
+          scrollTo != null
       ) {
         return initialConfig
           .toMutableConfig()
@@ -461,6 +570,10 @@ open class DeviceConfig(
             hasCamera?.let { this.hasCamera = it }
             hasMicrophone?.let { this.hasMicrophone = it }
             viewingDistance?.let { this.viewingDistance = it }
+            expand?.let { this.expand = it }
+            maxHeight?.let { this.maxHeight = it }
+            maxWidth?.let { this.maxWidth = it }
+            scrollTo?.let { this.scrollTo = it }
           }
           .toImmutableConfig()
       }
@@ -472,11 +585,21 @@ open class DeviceConfig(
       val width = parseAndroidNumberOrNull(params[PARAMETER_WIDTH]) ?: return null
       val height = parseAndroidNumberOrNull(params[PARAMETER_HEIGHT]) ?: return null
       val chinSize = parseAndroidNumberOrNull(params[PARAMETER_CHIN_SIZE]) // Chin size is optional
+      val maxHeight = parseMaxSizeOrNull(params[PARAMETER_MAX_HEIGHT]) // Max height is optional
+      val maxWidth = parseMaxSizeOrNull(params[PARAMETER_MAX_WIDTH]) // Max width is optional
       if (width.unit != height.unit) {
         // We currently require the units of all dimensions to match
         return null
       } else if (params[PARAMETER_CHIN_SIZE] != null && (chinSize == null || chinSize.unit != width.unit)) {
         // If chinSize is present, but parsing failed (chinSize == null) or it doesn't match the
+        // width & height unit
+        return null
+      } else if (params[PARAMETER_MAX_HEIGHT] != null && (maxHeight == null || maxHeight.unit != width.unit)) {
+        // If maxHeight is present, but parsing failed (maxHeight == null) or it doesn't match the
+        // width & height unit
+        return null
+      } else if (params[PARAMETER_MAX_WIDTH] != null && (maxWidth == null || maxWidth.unit != width.unit)) {
+        // If maxWidth is present, but parsing failed (maxWidth == null) or it doesn't match the
         // width & height unit
         return null
       }
@@ -574,6 +697,20 @@ open class DeviceConfig(
           ViewingDistance.near
         }
 
+      val expand =
+        if (params[PARAMETER_EXPAND] != null) {
+          ExpandAxis.fromSpecValue(params.getOrDefault(PARAMETER_EXPAND, "")) ?: return null
+        } else {
+          null
+        }
+
+      val scrollTo =
+        if (params[PARAMETER_SCROLL_TO] != null) {
+          ScrollTarget.fromSpecValue(params.getOrDefault(PARAMETER_SCROLL_TO, "")) ?: return null
+        } else {
+          null
+        }
+
       return DeviceConfig(
         deviceId = params[PARAMETER_ID],
         width = width.value,
@@ -591,6 +728,10 @@ open class DeviceConfig(
         hasCamera = hasCamera,
         hasMicrophone = hasMicrophone,
         viewingDistance = viewingDistance,
+        expand = expand,
+        maxHeight = maxHeight?.value,
+        maxWidth = maxWidth?.value,
+        scrollTo = scrollTo,
         parentDeviceId = null, // Not supported when explicitly declaring width, height, dpi, chinSize
       )
     }
@@ -619,6 +760,10 @@ class MutableDeviceConfig(
   initialHasCamera: Boolean = true,
   initialHasMicrophone: Boolean = true,
   initialViewingDistance: ViewingDistance = ViewingDistance.near,
+  initialExpand: ExpandAxis? = null,
+  initialMaxHeight: Float? = null,
+  initialMaxWidth: Float? = null,
+  initialScrollTo: ScrollTarget? = null,
   initialBackingDeviceId: String? = null,
   initialParentDevice: Device? = null,
 ) :
@@ -639,6 +784,10 @@ class MutableDeviceConfig(
     initialHasCamera,
     initialHasMicrophone,
     initialViewingDistance,
+    initialExpand,
+    initialMaxHeight,
+    initialMaxWidth,
+    initialScrollTo,
     initialBackingDeviceId,
     initialParentDevice,
   ) {
@@ -706,6 +855,8 @@ class MutableDeviceConfig(
         width *= dpiFactor
         height *= dpiFactor
         chinSize *= dpiFactor
+        maxHeight = maxHeight?.times(dpiFactor)
+        maxWidth = maxWidth?.times(dpiFactor)
       }
     }
 
@@ -724,6 +875,14 @@ class MutableDeviceConfig(
   override var hasMicrophone: Boolean = initialHasMicrophone
 
   override var viewingDistance: ViewingDistance = initialViewingDistance
+
+  override var expand: ExpandAxis? = initialExpand
+
+  override var maxHeight: Float? = initialMaxHeight
+
+  override var maxWidth: Float? = initialMaxWidth
+
+  override var scrollTo: ScrollTarget? = initialScrollTo
 
   /** Returns a property delegate that nullifies [parentDeviceId] and [parentDevice] whenever the property sees a different value. */
   private fun <T> invalidateIdOnPropertyChangeDelegate(initialValue: T) =
@@ -754,6 +913,10 @@ internal fun MutableDeviceConfig.toImmutableConfig(): DeviceConfig =
     hasCamera = this.hasCamera,
     hasMicrophone = this.hasMicrophone,
     viewingDistance = this.viewingDistance,
+    expand = this.expand,
+    maxHeight = this.maxHeight,
+    maxWidth = this.maxWidth,
+    scrollTo = this.scrollTo,
     parentDeviceId = this.parentDeviceId,
     parentDevice = this.parentDevice,
   )
@@ -776,12 +939,24 @@ fun DeviceConfig.toMutableConfig(): MutableDeviceConfig =
     initialHasCamera = this.hasCamera,
     initialHasMicrophone = this.hasMicrophone,
     initialViewingDistance = this.viewingDistance,
+    initialExpand = this.expand,
+    initialMaxHeight = this.maxHeight,
+    initialMaxWidth = this.maxWidth,
+    initialScrollTo = this.scrollTo,
     initialBackingDeviceId = this.parentDeviceId,
     initialParentDevice = this.parentDevice,
   )
 
 /** Convenience class to define an Android dimension by its number [value] and [unit]. */
-private class AndroidDimension(val value: Float, val unit: DimUnit)
+private class AndroidDimension(val value: Float, val unit: DimUnit) {
+  /** Returns the [value] converted to [targetUnit], using [dpi] as the screen density. */
+  fun toUnit(targetUnit: DimUnit, dpi: Int): Float =
+    when {
+      unit == targetUnit -> value
+      targetUnit == DimUnit.px -> value * dpi / Density.MEDIUM.dpiValue
+      else -> value * Density.MEDIUM.dpiValue / dpi
+    }
+}
 
 private fun parseAndroidNumberOrNull(text: String?): AndroidDimension? {
   if (text == null) return null
@@ -791,15 +966,104 @@ private fun parseAndroidNumberOrNull(text: String?): AndroidDimension? {
   return AndroidDimension(value = value, unit = dimUnit)
 }
 
+/** Parses the value of [PARAMETER_MAX_HEIGHT] or [PARAMETER_MAX_WIDTH]. Returns null if it's not a valid, positive dimension. */
+private fun parseMaxSizeOrNull(text: String?): AndroidDimension? =
+  parseAndroidNumberOrNull(text?.lowercase(Locale.US))?.takeIf { it.value.isFinite() && it.value.roundToInt() >= 1 }
+
 /**
  * Parses the parameters of a DeviceSpec Language string (without the `spec:` prefix) into a name-value map. Malformed parameters are
  * ignored.
  */
-private fun parseDeviceSpecParameters(configString: String): Map<String, String> =
+private fun parseDeviceSpecParameters(configString: String, ignoreKeyCase: Boolean = false): Map<String, String> =
   configString
     .split(SEPARATOR)
     .filter { it.length >= 3 && it.contains(OPERATOR) }
-    .associate { paramString -> Pair(paramString.substringBefore(OPERATOR).trim(), paramString.substringAfter(OPERATOR).trim()) }
+    .associate { paramString ->
+      val key = paramString.substringBefore(OPERATOR).trim().let { if (ignoreKeyCase) it.lowercase(Locale.US) else it }
+      Pair(key, paramString.substringAfter(OPERATOR).trim())
+    }
+
+private fun Map<String, String>.specParam(parameterName: String): String? = this[parameterName.lowercase(Locale.US)]
+
+/**
+ * Parses the [ExpandSettings] of the given [deviceSpec]. Returns null if the [deviceSpec] is not a DeviceSpec Language string (`spec:...`),
+ * if it doesn't have a valid [PARAMETER_EXPAND] parameter, or if its max size parameters are invalid.
+ *
+ * Unlike [DeviceConfig.toDeviceConfigOrNull], this does not need the list of available devices, so it can be used to configure the render
+ * of a preview. Only the max size parameter matching the axis ([PARAMETER_MAX_HEIGHT] for [ExpandAxis.vertical] and [PARAMETER_MAX_WIDTH]
+ * for [ExpandAxis.horizontal]) is returned in [ExpandSettings].
+ */
+fun parseExpandSettings(deviceSpec: String): ExpandSettings? {
+  val trimmed = deviceSpec.trim()
+  if (!trimmed.startsWith(DEVICE_BY_SPEC_PREFIX, ignoreCase = true) || !trimmed.contains(PARAMETER_EXPAND, ignoreCase = true)) {
+    return null
+  }
+  val params = parseDeviceSpecParameters(trimmed.substring(DEVICE_BY_SPEC_PREFIX.length), ignoreKeyCase = true)
+  return parseExpandSettings(params)
+}
+
+private fun parseExpandSettings(params: Map<String, String>): ExpandSettings? {
+  val axis = params.specParam(PARAMETER_EXPAND)?.let(ExpandAxis::fromSpecValue) ?: return null
+  val maxHeight =
+    if (params.specParam(PARAMETER_MAX_HEIGHT) != null) {
+      parseMaxSizeOrNull(params.specParam(PARAMETER_MAX_HEIGHT)) ?: return null
+    } else {
+      null
+    }
+  val maxWidth =
+    if (params.specParam(PARAMETER_MAX_WIDTH) != null) {
+      parseMaxSizeOrNull(params.specParam(PARAMETER_MAX_WIDTH)) ?: return null
+    } else {
+      null
+    }
+  if (maxHeight != null && maxWidth != null && maxHeight.unit != maxWidth.unit) {
+    return null
+  }
+  if (params.specParam(PARAMETER_PARENT) == null) {
+    val width = parseAndroidNumberOrNull(params.specParam(PARAMETER_WIDTH)) ?: return null
+    val height = parseAndroidNumberOrNull(params.specParam(PARAMETER_HEIGHT)) ?: return null
+    if (
+      width.unit != height.unit || (maxHeight != null && maxHeight.unit != width.unit) || (maxWidth != null && maxWidth.unit != width.unit)
+    ) {
+      return null
+    }
+  }
+  val maxSize =
+    when (axis) {
+      ExpandAxis.vertical -> maxHeight
+      ExpandAxis.horizontal -> maxWidth
+    }
+  return ExpandSettings(axis = axis, maxSize = maxSize?.value, unit = maxSize?.unit)
+}
+
+/** Parsed expand/scrollTo device spec parameters used for telemetry. */
+data class DeviceSpecExpandMetrics(
+  val expandAxis: ExpandAxis?,
+  val hasCustomMaxSize: Boolean,
+  val scrollTo: ScrollTarget?,
+  val expandSettings: ExpandSettings?,
+)
+
+/**
+ * Parses the `expand`, `maxHeight`/`maxWidth`, and `scrollTo` parameters from [deviceSpec] for telemetry, or returns `null` if none of them
+ * are present.
+ */
+fun parseDeviceSpecExpandMetrics(deviceSpec: String?): DeviceSpecExpandMetrics? {
+  if (deviceSpec.isNullOrBlank()) return null
+  val trimmed = deviceSpec.trim()
+  if (!trimmed.startsWith(DEVICE_BY_SPEC_PREFIX, ignoreCase = true)) return null
+  val params = parseDeviceSpecParameters(trimmed.substring(DEVICE_BY_SPEC_PREFIX.length), ignoreKeyCase = true)
+  val expandAxis = params.specParam(PARAMETER_EXPAND)?.let(ExpandAxis::fromSpecValue)
+  val hasCustomMaxSize = params.specParam(PARAMETER_MAX_HEIGHT) != null || params.specParam(PARAMETER_MAX_WIDTH) != null
+  val scrollTo = params.specParam(PARAMETER_SCROLL_TO)?.let(ScrollTarget::fromSpecValue)
+  if (expandAxis == null && !hasCustomMaxSize && scrollTo == null) return null
+  return DeviceSpecExpandMetrics(
+    expandAxis = expandAxis,
+    hasCustomMaxSize = hasCustomMaxSize,
+    scrollTo = scrollTo,
+    expandSettings = parseExpandSettings(params),
+  )
+}
 
 private fun StringBuilder.appendParamValue(parameterName: String, value: String): StringBuilder = append("$parameterName$OPERATOR$value")
 
@@ -858,4 +1122,34 @@ enum class ViewingDistance {
   near,
   medium,
   far,
+}
+
+/** Axis of the render area that grows to fit scrollable content, set with [PARAMETER_EXPAND]. */
+enum class ExpandAxis {
+  vertical,
+  horizontal;
+
+  companion object {
+    /** Parses a [PARAMETER_EXPAND] value, or returns null if it's not a supported axis. */
+    fun fromSpecValue(value: String): ExpandAxis? = enumValueOfOrNull<ExpandAxis>(value.lowercase(Locale.US))
+  }
+}
+
+/** Where the vertically scrollable content of a preview is scrolled to, set with [PARAMETER_SCROLL_TO]. */
+sealed interface ScrollTarget {
+  /** Serialized value used in the device spec. */
+  val specValue: String
+
+  /** `scrollTo=end`: the content is scrolled to its end. */
+  data object End : ScrollTarget {
+    override val specValue = "end"
+  }
+
+  companion object {
+    /** Targets that are written as a fixed keyword in the device spec. */
+    val keywordTargets: List<ScrollTarget> = listOf(End)
+
+    /** Parses a [PARAMETER_SCROLL_TO] value, or returns null if it's not a supported target. */
+    fun fromSpecValue(value: String): ScrollTarget? = keywordTargets.firstOrNull { it.specValue == value.lowercase(Locale.US) }
+  }
 }

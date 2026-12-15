@@ -16,9 +16,9 @@
 
 package com.android.tools.idea.diagnostics.crash;
 
+import com.android.tools.analytics.AnalyticsSettings;
 import com.android.tools.analytics.Anonymizer;
 import com.android.tools.analytics.crash.GoogleCrashReporter;
-import com.android.tools.analytics.InstallationId;
 import com.android.tools.idea.util.StudioPathManager;
 import com.intellij.openapi.application.ApplicationInfo;
 import com.intellij.openapi.application.ApplicationManager;
@@ -38,9 +38,6 @@ public class StudioCrashReporter extends GoogleCrashReporter {
   private static final boolean UNIT_TEST_MODE = ApplicationManager.getApplication() == null;
   private static final boolean DEBUG_BUILD = StudioPathManager.isRunningFromSources();
 
-  @Nullable
-  private static final String ANONYMIZED_UID = getAnonymizedUid();
-
   @NotNull
   public static StudioCrashReporter getInstance() {
     return ApplicationManager.getApplication().getService(StudioCrashReporter.class);
@@ -51,8 +48,12 @@ public class StudioCrashReporter extends GoogleCrashReporter {
     if (UNIT_TEST_MODE) {
       return "UnitTest";
     }
+    String userId = AnalyticsSettings.getUserId();
+    if (userId.isEmpty()) {
+      return null;
+    }
 
-    return Anonymizer.anonymize(InstallationId.get());
+    return Anonymizer.anonymize(userId);
   }
 
   protected StudioCrashReporter() {
@@ -66,8 +67,9 @@ public class StudioCrashReporter extends GoogleCrashReporter {
     Map<String, String> map = new HashMap<>();
     ApplicationInfo applicationInfo = getApplicationInfo();
 
-    if (ANONYMIZED_UID != null) {
-      map.put("guid", ANONYMIZED_UID);
+    String anonymizedUid = getAnonymizedUid();
+    if (anonymizedUid != null) {
+      map.put("guid", anonymizedUid);
     }
 
     // product specific key value pairs

@@ -21,7 +21,9 @@ import com.intellij.openapi.components.Service
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.containers.ContainerUtil
 import it.unimi.dsi.fastutil.ints.IntArraySet
+import java.awt.Point
 
+/** Manages [DeviceInputListener] registrations and dispatches input events sent from Running Devices to devices. */
 @Service(Service.Level.PROJECT)
 class DeviceInputListenerManager {
 
@@ -35,7 +37,7 @@ class DeviceInputListenerManager {
     dispatcher.addListener(listener)
   }
 
-  /** Adds a [listener] that will be called when an input event is sent to the device. */
+  /** Removes a [listener] previously added with [addDeviceInputListener]. */
   @UiThread
   fun removeDeviceInputListener(deviceSerialNumber: String, listener: DeviceInputListener) {
     val dispatcher = deviceInputDispatchers[deviceSerialNumber] ?: return
@@ -52,11 +54,11 @@ class DeviceInputListenerManager {
     displayOrientation: Int,
     x: Int,
     y: Int,
+    secondTouch: Point?,
     endOfTouch: Boolean,
-    multiTouch: Boolean,
   ) {
     val dispatcher = deviceInputDispatchers[deviceSerialNumber] ?: return
-    dispatcher.notifyListenersOfTouchEvent(displayId, displayWidth, displayHeight, displayOrientation, x, y, endOfTouch, multiTouch)
+    dispatcher.notifyListenersOfTouchEvent(displayId, displayWidth, displayHeight, displayOrientation, x, y, secondTouch, endOfTouch)
   }
 }
 
@@ -83,8 +85,8 @@ private class DeviceInputListenerDispatcher(val deviceSerialNumber: String) {
     displayOrientation: Int,
     x: Int,
     y: Int,
+    secondTouch: Point?,
     endOfTouch: Boolean,
-    multiTouch: Boolean,
   ) {
     val timestamp = System.currentTimeMillis()
     val display = AndroidInputEvent.DisplayInfo(displayId, displayWidth, displayHeight, displayOrientation)
@@ -92,14 +94,14 @@ private class DeviceInputListenerDispatcher(val deviceSerialNumber: String) {
       when {
         endOfTouch -> {
           if (draggingOnDisplays.remove(displayId)) {
-            emptyList<Touch>()
+            emptyList()
           } else {
             return
           }
         }
-        multiTouch -> {
+        secondTouch != null -> {
           draggingOnDisplays.add(displayId)
-          listOf(Touch(x, y, 0), Touch(displayWidth - 1 - x, displayHeight - 1 - y, 1))
+          listOf(Touch(x, y, 0), Touch(secondTouch.x, secondTouch.y, 1))
         }
         else -> {
           draggingOnDisplays.add(displayId)

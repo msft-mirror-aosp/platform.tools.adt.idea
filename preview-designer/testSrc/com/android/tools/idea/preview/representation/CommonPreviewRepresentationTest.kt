@@ -51,6 +51,7 @@ import com.android.tools.idea.preview.groups.PreviewGroupManager
 import com.android.tools.idea.preview.modes.FOCUS_MODE_LAYOUT_OPTION
 import com.android.tools.idea.preview.modes.PreviewMode
 import com.android.tools.idea.preview.modes.PreviewModeManager
+import com.android.tools.idea.preview.modes.UiCheckInstance
 import com.android.tools.idea.preview.mvvm.PREVIEW_VIEW_MODEL_STATUS
 import com.android.tools.idea.preview.mvvm.PreviewViewModelStatus
 import com.android.tools.idea.preview.requestRefreshSync
@@ -67,12 +68,15 @@ import com.android.tools.idea.testing.insertText
 import com.android.tools.idea.testing.moveCaret
 import com.android.tools.idea.testing.moveCaretToEnd
 import com.android.tools.idea.ui.ApplicationUtils
+import com.android.tools.idea.uibuilder.scene.RealTimeSessionClock
+import com.android.tools.idea.uibuilder.scene.SteppingSessionClock
 import com.android.tools.preview.DisplayPositioning
 import com.android.tools.preview.PreviewElement
 import com.android.tools.rendering.RenderAsyncActionExecutor
 import com.google.common.truth.Truth.assertThat
 import com.google.wireless.android.sdk.stats.PreviewRefreshEvent
 import com.intellij.ide.DataManager
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.DataKey
 import com.intellij.openapi.application.EDT
@@ -289,6 +293,7 @@ class CommonPreviewRepresentationTest {
       assertTrue(PreviewFlowManager.KEY.getData(context) is PreviewFlowManager<*>)
       assertTrue(FastPreviewSurface.KEY.getData(context) is FastPreviewSurface)
       assertTrue(PreviewInvalidationManager.KEY.getData(context) is PreviewInvalidationManager)
+      assertEquals(psiFile.virtualFile, CommonDataKeys.VIRTUAL_FILE.getData(context))
 
       preview.onDeactivateImmediately()
     }
@@ -483,6 +488,40 @@ class CommonPreviewRepresentationTest {
         verify(animationPreview, times(1)).cancelScope()
         assertThat(previewRepresentation.currentAnimationPreview).isNull()
       }
+      previewRepresentation.onDeactivateImmediately()
+    }
+  }
+
+  // Verifies session clock selection per PreviewMode (b/593738241)
+  @Test
+  fun testSessionClockProviderByPreviewMode() = runTest {
+    val previewRepresentation = createPreviewRepresentation()
+    try {
+      previewRepresentation.compileAndWaitForRefresh()
+      waitUntil { previewRepresentation.previewView.mainSurface.sceneManagers.isNotEmpty() }
+      val sceneManager = previewRepresentation.previewView.mainSurface.sceneManagers.first()
+      val element = mock<PreviewElement<*>>()
+
+      assertThat(sceneManager.sceneRenderConfiguration.sessionClockProvider()).isInstanceOf(SteppingSessionClock::class.java)
+
+      previewRepresentation.configureLayoutlibSceneManager(sceneManager, PreviewMode.Default())
+      assertThat(sceneManager.sceneRenderConfiguration.sessionClockProvider()).isInstanceOf(SteppingSessionClock::class.java)
+
+      previewRepresentation.configureLayoutlibSceneManager(sceneManager, PreviewMode.Focus(element))
+      assertThat(sceneManager.sceneRenderConfiguration.sessionClockProvider()).isInstanceOf(SteppingSessionClock::class.java)
+
+      previewRepresentation.configureLayoutlibSceneManager(
+        sceneManager,
+        PreviewMode.UiCheck(UiCheckInstance(element, isWearPreview = false)),
+      )
+      assertThat(sceneManager.sceneRenderConfiguration.sessionClockProvider()).isInstanceOf(SteppingSessionClock::class.java)
+
+      previewRepresentation.configureLayoutlibSceneManager(sceneManager, PreviewMode.Interactive(element))
+      assertThat(sceneManager.sceneRenderConfiguration.sessionClockProvider()).isInstanceOf(RealTimeSessionClock::class.java)
+
+      previewRepresentation.configureLayoutlibSceneManager(sceneManager, PreviewMode.AnimationInspection(selected = element))
+      assertThat(sceneManager.sceneRenderConfiguration.sessionClockProvider()).isInstanceOf(RealTimeSessionClock::class.java)
+    } finally {
       previewRepresentation.onDeactivateImmediately()
     }
   }

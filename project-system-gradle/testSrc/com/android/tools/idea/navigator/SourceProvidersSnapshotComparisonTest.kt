@@ -17,6 +17,7 @@ package com.android.tools.idea.navigator
 
 import com.android.testutils.TestUtils
 import com.android.tools.idea.gradle.project.sync.snapshots.SyncedProjectTestDef
+import com.android.tools.idea.gradle.project.sync.snapshots.TemplateBasedTestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProject
 import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor
 import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor.Companion.AGP_CURRENT
@@ -24,6 +25,7 @@ import com.android.tools.idea.testing.AndroidGradleTests
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.SnapshotComparisonTest
 import com.android.tools.idea.testing.SnapshotContext
+import com.android.tools.idea.testing.SnapshotSuffix
 import com.android.tools.idea.testing.TestProjectToSnapshotPaths
 import com.android.tools.idea.testing.assertIsEqualToSnapshot
 import com.android.tools.idea.testing.dumpSourceProviders
@@ -45,8 +47,9 @@ import org.junit.rules.TestName
  * "//tools/adt/idea/android:intellij.android.core.tests_tests ---test_filter=SourceProvidersSnapshotComparisonTest".
  */
 data class SourceProvidersTestDef(
-  override val testProject: TestProject,
+  override val testProject: TemplateBasedTestProject,
   override val agpVersion: AgpVersionSoftwareEnvironmentDescriptor = AGP_CURRENT,
+  val kgpSnapshotSuffix: SnapshotSuffix? = null,
 ) : SyncedProjectTestDef {
   override val name: String = testProject.projectName
 
@@ -62,7 +65,13 @@ data class SourceProvidersTestDef(
 
   override fun runTest(root: File, project: Project) {
     val text = project.dumpSourceProviders()
-    val snapshotContext = SnapshotContext(testProject.projectName, agpVersion, "tools/adt/idea/android/testData/snapshots/sourceProviders")
+    val snapshotContext =
+      SnapshotContext(
+        testProject.projectName,
+        agpVersion,
+        "tools/adt/idea/android/testData/snapshots/sourceProviders",
+        kgpSnapshotSuffix = kgpSnapshotSuffix,
+      )
     snapshotContext.assertIsEqualToSnapshot(text)
   }
 

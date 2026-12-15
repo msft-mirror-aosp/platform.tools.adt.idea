@@ -39,8 +39,12 @@ private const val THREAD = "(?<thread>\\d+)"
 private const val LOCATION = "(?<location>[\\w-]+\\.[A-Za-z]+:\\d+)"
 
 /** A process handler for an emulator process. */
-class EmulatorProcessHandler(process: Process, commandLine: String, private val avd: AvdInfo) :
-  BaseOSProcessHandler(process, commandLine, null) {
+class EmulatorProcessHandler(
+  process: Process,
+  commandLine: String,
+  private val avd: AvdInfo,
+  private val runType: RunType,
+) : BaseOSProcessHandler(process, commandLine, null) {
 
   private val avdName = avd.displayName
   private val log = Logger.getInstance("Emulator: $avdName")
@@ -70,7 +74,6 @@ class EmulatorProcessHandler(process: Process, commandLine: String, private val 
    */
   private val verboseMessagePattern = Regex("""^$TIMESTAMP $THREAD\s+$NOTIFY_USER$SEVERITY\s+$LOCATION\s+\| $MESSAGE""")
 
-  private val runType = if (commandLine.contains(" -qt-hide-window ")) RunType.EMBEDDED else RunType.STANDALONE
   private val messageBus = ApplicationManager.getApplication().messageBus
   private val ownedRunningEmulators = RunningAvdTracker.getInstance()
 

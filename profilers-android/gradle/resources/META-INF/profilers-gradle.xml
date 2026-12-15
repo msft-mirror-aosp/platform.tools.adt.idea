@@ -17,5 +17,6 @@
   <extensions defaultExtensionNs="com.android.tools.idea.profilers">
     <profilerProgramRunnerToken implementation="com.android.tools.idea.profilers.ProfilerProgramRunnerGradleToken"/>
     <profilerR8MappingToken implementation="com.android.tools.idea.profilers.ProfilerR8MappingGradleToken"/>
+    <profilerDependencyToken implementation="com.android.tools.idea.profilers.ProfilerDependencyGradleToken"/>
   </extensions>
 </idea-plugin>

@@ -46,6 +46,7 @@ import com.google.idea.blaze.base.settings.BlazeUserSettings
 import com.google.idea.blaze.base.sync.SyncListener
 import com.google.idea.blaze.base.sync.SyncMode
 import com.google.idea.blaze.base.sync.SyncResult
+import com.google.idea.blaze.base.sync.status.BlazeSyncStatus
 import com.google.idea.blaze.base.util.SaveUtil
 import com.google.idea.blaze.common.AtomicFileWriter
 import com.google.idea.blaze.common.Label
@@ -65,6 +66,7 @@ import com.google.idea.blaze.qsync.project.SnapshotDeserializer
 import com.google.idea.blaze.qsync.project.SnapshotSerializer
 import com.google.idea.blaze.qsync.project.TargetsToBuild
 import com.google.idea.blaze.qsync.project.getBuildPackage
+import com.google.idea.blaze.qsync.project.withBuildPackagesUnder
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.notification.Notifications
@@ -135,7 +137,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
   private var lastProjectUpdateFromSnapshot: QuerySyncProjectSnapshot = QuerySyncProjectSnapshot.EMPTY
   private var lastProjectUpdateFromArtifactState: ArtifactTracker.State = ArtifactTracker.State.EMPTY
 
-  private val syncStatus: QuerySyncStatus = QuerySyncStatus(project)
+  @Volatile private var currentOperation: OperationType? = null
   val fileListener: QuerySyncAsyncFileListener = QuerySyncAsyncFileListener.createAndListen(project, this)
   private val cacheCleaner: CacheCleaner = CacheCleaner(project)
 
@@ -199,11 +201,13 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
     operation(title = "Loading project", subTitle = "Re-loading project", operationType = OperationType.SYNC) { context ->
       val result = reloadProjectIfDefinitionHasChanged(context) as? ReloadProjectResult.SnapshotRetained
       syncStatsScope(context) { context ->
+        // Reload the project definition and structure, and rebuild the graph from the existing query data. Packages are queried when
+        // they're needed.
         runQueryAndReadProjectStructureAndApply(
           context,
-          lastQuery = result?.existingPostQuerySyncData,
+          lastSync = result,
           lastProjectStructureData = null,
-          pathsToQuery = { null },
+          pathsToQuery = { emptyList() },
         )
       }
     }
@@ -218,6 +222,33 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
     ) : ReloadProjectResult()
 
     object SnapshotUnavailable : ReloadProjectResult()
+  }
+
+  /**
+   * Returns whether the upstream revision or the Bazel version changed since [ReloadProjectResult.SnapshotRetained.existingVcsState] and
+   * [ReloadProjectResult.SnapshotRetained.existingBazelVersion], the ones that
+   * [ReloadProjectResult.SnapshotRetained.existingPostQuerySyncData] was queried at. Query data from before such a change is out of date.
+   *
+   * They come with that query data rather than from the snapshot holder: at startup, the query data is read from disk before the holder has
+   * the snapshot that it comes from.
+   */
+  private fun ReloadProjectResult.SnapshotRetained.hasUpstreamRevisionOrBazelVersionChanged(
+    context: BlazeContext,
+    vcsState: VcsState?,
+    bazelVersion: String?,
+  ): Boolean {
+    if (existingVcsState != null && vcsState != null && existingVcsState.upstreamRevision != vcsState.upstreamRevision) {
+      context.output(
+        PrintOutput.output("Upstream revision has changed %s -> %s", existingVcsState.upstreamRevision, vcsState.upstreamRevision)
+      )
+      return true
+    }
+    // As with the VCS state, an unknown version, e.g. when `bazel info` failed, isn't a change.
+    if (existingBazelVersion != null && bazelVersion != null && existingBazelVersion != bazelVersion) {
+      context.output(PrintOutput.output("Bazel version has changed %s -> %s", existingBazelVersion, bazelVersion))
+      return true
+    }
+    return false
   }
 
   @Throws(BuildException::class)
@@ -283,7 +314,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
         syncStatsScope(context) { context ->
           runQueryAndReadProjectStructureAndApply(
             context,
-            lastQuery = result?.existingPostQuerySyncData,
+            lastSync = result,
             lastProjectStructureData = lastProjectStructureData,
             pathsToQuery = { if (buildWholeProject) null else emptyList() },
             onQueryDuration = ::setStartupBazelQueryTime,
@@ -305,7 +336,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
           syncStatsScope(context) { context ->
             runQueryAndReadProjectStructureAndApply(
               context,
-              lastQuery = result.existingPostQuerySyncData,
+              lastSync = result,
               lastProjectStructureData = lastProjectStructureData,
               pathsToQuery = { null },
               onQueryDuration = ::setStartupBazelQueryTime,
@@ -403,30 +434,53 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
     operation(title = "Updating project structure", subTitle = "Re-importing project", operationType = OperationType.SYNC) { context ->
       val result = reloadProjectIfDefinitionHasChanged(context)
       syncStatsScope(context) { context ->
-        runQueryAndReadProjectStructureAndApply(context, lastQuery = null, lastProjectStructureData = null, pathsToQuery = { null })
+        // With no earlier query data, and every package requested, this is a full query of the project's directories.
+        runQueryAndReadProjectStructureAndApply(context, lastSync = null, lastProjectStructureData = null, pathsToQuery = { null })
       }
+      // A full sync re-imports the project: apply the project structure and update the artifact store even if the query result
+      // is unchanged, so that missing build artifacts are found.
+      lastProjectUpdateFromArtifactState = ArtifactTracker.State.EMPTY
+      lastProjectUpdateFromSnapshot = QuerySyncProjectSnapshot.EMPTY
       if (userPreferences.commitProjectStructureAfterInitialScan) {
         updateProjectStructureAndSnapshot(context)
       }
       autoEnableCodeAnalysis(context)
     }
 
+  /**
+   * Refreshes the packages of [workspaceRelativePaths], the files or directories that the user asked to sync, and the packages that are
+   * already in the build graph. A directory requests every package under it. A package is only queried if it changed since it was last
+   * queried, or was never queried. Packages that nobody asked for are queried when they're needed. With enable_code_analysis_on_sync, every
+   * package of the project is refreshed instead, since the whole project is built next.
+   */
   @CanIgnoreReturnValue
-  fun deltaSync(querySyncActionStats: QuerySyncActionStatsScope, taskOrigin: TaskOrigin): ListenableFuture<Boolean> {
+  @JvmOverloads
+  fun deltaSync(
+    querySyncActionStats: QuerySyncActionStatsScope,
+    taskOrigin: TaskOrigin,
+    workspaceRelativePaths: Collection<Path> = emptyList(),
+  ): ListenableFuture<Boolean> {
     return coroutineScope
-      .async { runOperationWithToolWindow(this, querySyncActionStats, taskOrigin, deltaSyncOperation()) }
+      .async { runOperationWithToolWindow(this, querySyncActionStats, taskOrigin, deltaSyncOperation(workspaceRelativePaths)) }
       .asListenableFuture()
   }
 
-  private fun deltaSyncOperation(): QuerySyncOperation =
+  private fun deltaSyncOperation(workspaceRelativePaths: Collection<Path>): QuerySyncOperation =
     operation(title = "Updating project structure", subTitle = "Refreshing project", operationType = OperationType.SYNC) { context ->
       val result = reloadProjectIfDefinitionHasChanged(context) as? ReloadProjectResult.SnapshotRetained
       syncStatsScope(context) { context ->
         runQueryAndReadProjectStructureAndApply(
           context,
-          lastQuery = result?.existingPostQuerySyncData,
+          lastSync = result,
           lastProjectStructureData = null,
-          pathsToQuery = { null },
+          // With enable_code_analysis_on_sync, the whole project is built next, so every package is refreshed. Otherwise a directory
+          // requests every package under it, as Build Dependencies does.
+          pathsToQuery = {
+            if (userPreferences.enableCodeAnalysisOnSync) null
+            else
+              workspaceRelativePaths.flatMap { withBuildPackagesUnder(it) } +
+                result?.existingPostQuerySyncData?.querySummary()?.packages?.asPathSet().orEmpty()
+          },
         )
       }
       if (userPreferences.commitProjectStructureAfterInitialScan) {
@@ -463,7 +517,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       val result = reloadProjectIfDefinitionHasChanged(context) as? ReloadProjectResult.SnapshotRetained
       runQueryAndReadProjectStructureAndApply(
         context,
-        lastQuery = result?.existingPostQuerySyncData,
+        lastSync = result,
         lastProjectStructureData = null,
         pathsToQuery = workspaceRelativePathsToQuery,
       )
@@ -475,7 +529,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
     operation: QuerySyncOperation,
     contextScope: suspend (suspend (BlazeContext) -> Unit) -> Boolean,
   ): Boolean {
-    syncStatus.operationStarted(operation.operationType)
+    currentOperation = operation.operationType
     statsScope?.builder?.setTaskOrigin(taskOrigin)
     return runCatching {
         contextScope { context ->
@@ -488,23 +542,24 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       }
       .fold(
         onSuccess = { operationSucceeded ->
-          if (operationSucceeded) {
-            syncStatus.operationEnded()
-          } else {
-            syncStatus.operationFailed()
-          }
+          operationEnded(if (operationSucceeded) SyncResult.SUCCESS else SyncResult.FAILURE)
           operationSucceeded
         },
         onFailure = { throwable ->
           if (throwable is CancellationException) {
-            syncStatus.operationCancelled()
+            operationEnded(SyncResult.CANCELLED)
           } else {
-            syncStatus.operationFailed()
+            operationEnded(SyncResult.FAILURE)
             logger.error("Sync failed", throwable)
           }
           false
         },
       )
+  }
+
+  private fun operationEnded(result: SyncResult) {
+    currentOperation = null
+    BlazeSyncStatus.getInstance(project).syncEnded(result)
   }
 
   suspend fun bazelOutputToolWindowScope(
@@ -543,7 +598,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
     val previousQueryInstant = lastQueryInstant
     try {
       for (syncListener in SyncListener.EP_NAME.extensions) {
-        syncListener.onQuerySyncStart(project, context)
+        syncListener.onQuerySyncStart(project)
       }
       return block().also {
         // On success only.
@@ -561,7 +616,6 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
             // A callback shared between the old and query sync implementations.
             syncListener.onSyncComplete(
               project,
-              context,
               ImmutableSet.of(),
               querySyncProject.projectData,
               SyncMode.FULL,
@@ -579,9 +633,15 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       // that actually matters to them. Unfortunately those listeners make various assumptions about
       // what normally happens when a project is
       // opened etc. so publishing events on actual change only might not be safe.
+      val syncResult =
+        when {
+          context.isCancelled -> SyncResult.CANCELLED
+          context.hasErrors() -> SyncResult.FAILURE
+          else -> SyncResult.SUCCESS
+        }
       for (syncListener in SyncListener.EP_NAME.extensions) {
         // A query sync specific callback.
-        syncListener.afterQuerySync(project, context)
+        syncListener.afterQuerySync(project, syncResult)
       }
     }
   }
@@ -597,17 +657,20 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
   /**
    * Runs the query and applies the resulting structure to the project.
    *
+   * @param lastSync The snapshot that the operation read: the query data to reuse, with the VCS state and Bazel version that it was queried
+   *   at, which tell whether it's out of date. Null to reuse nothing.
    * @param pathsToQuery Returns the paths to query, given the project structure that the query uses (a new directory scan unless
    *   [lastProjectStructureData] is given).
    *     - If `null`: Evaluates all packages known across the workspace. Return `null` for workspace-wide full/delta syncs so the Querier
-   *       can evaluate all changes.
-   *     - If `emptyList()`: Evaluates exactly zero packages, skipping the query phase entirely. Return `emptyList()` when you want to avoid
-   *       running queries (e.g., during IDE startup).
+   *       can evaluate all changes. When every package needs a query, e.g. with no [lastSync] to reuse, this runs a full query of the
+   *       project's directories.
+   *     - If `emptyList()`: Requests no package, so no Bazel query runs, but packages that are no longer in the project are still dropped.
+   *       Return `emptyList()` when you want to avoid running queries (e.g., during IDE startup).
    *     - Otherwise: Evaluates strictly the packages corresponding to the returned paths.
    */
   private fun runQueryAndReadProjectStructureAndApply(
     context: BlazeContext,
-    lastQuery: PostQuerySyncData?,
+    lastSync: ReloadProjectResult.SnapshotRetained?,
     lastProjectStructureData: ProjectStructureData?,
     pathsToQuery: ProjectStructureData.() -> Collection<Path>?,
     onQueryDuration: (BlazeContext, Duration) -> Unit = { _, _ -> },
@@ -619,14 +682,12 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
 
       val projectStructureDataToUse = readProjectStructureData(context, lastProjectStructureData)
       val paths = projectStructureDataToUse.pathsToQuery()
-      val requestedPackages =
-        paths?.mapNotNull { projectStructureDataToUse.getBuildPackage(it)?.path }?.toSet()
-          ?: projectStructureDataToUse.roots.flatMap { it.buildPackages.keys }.toSet()
+      val requestedPackages = paths?.mapNotNull { projectStructureDataToUse.getBuildPackage(it)?.path }?.toSet()
 
       val postQuerySyncData =
         runQueryAndComputePostQuerySyncData(
           context,
-          lastQuery,
+          lastSync,
           vcsState,
           bazelVersion,
           projectStructureDataToUse,
@@ -651,16 +712,30 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
 
   private fun runQueryAndComputePostQuerySyncData(
     context: BlazeContext,
-    lastQuery: PostQuerySyncData?,
+    lastSync: ReloadProjectResult.SnapshotRetained?,
     vcsState: VcsState?,
     bazelVersion: String?,
     projectStructureData: ProjectStructureData,
-    requestedPackages: Set<Path>,
+    requestedPackages: Set<Path>?,
   ): PostQuerySyncData {
     SaveUtil.saveAllFiles()
     lastQueryInstant = Clock.System.now()
-    return assertProjectLoaded()
-      .runQueryAndComputePostQuerySyncData(context, lastQuery, vcsState, bazelVersion, projectStructureData, requestedPackages)
+    val queryDataToReuse =
+      when {
+        lastSync == null -> PostQuerySyncData.EMPTY
+        // Query data written by an older IDE may not merge with a new query.
+        !lastSync.existingPostQuerySyncData.querySummary().isCompatibleWithCurrentPluginVersion -> {
+          context.output(PrintOutput.output("IDE has updated since last sync: querying the requested packages from scratch"))
+          PostQuerySyncData.EMPTY
+        }
+        !lastSync.hasUpstreamRevisionOrBazelVersionChanged(context, vcsState, bazelVersion) -> lastSync.existingPostQuerySyncData
+        // The packages that aren't requested keep their data until they are.
+        else -> {
+          context.output(PrintOutput.output("Querying the requested packages from scratch, and the others when they're requested"))
+          lastSync.existingPostQuerySyncData.withAllPackagesStale()
+        }
+      }
+    return assertProjectLoaded().runQueryAndComputePostQuerySyncData(context, queryDataToReuse, projectStructureData, requestedPackages)
   }
 
   /** Returns whether any dependencies have been built. Checks the tracker directly, as the snapshot may not have been updated yet. */
@@ -844,14 +919,24 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       ) {}
     }
 
+  /**
+   * Refreshes every package, then builds the dependencies of the whole project. [confirmBuild] is called before the build, with the
+   * refreshed snapshot, whose graph has every package of the project. If it returns false, the refreshed query data is kept, and the
+   * operation is cancelled without building anything.
+   */
   @CanIgnoreReturnValue
-  fun enableAnalysisForWholeProject(querySyncActionStats: QuerySyncActionStatsScope, taskOrigin: TaskOrigin): ListenableFuture<Boolean> {
+  @JvmOverloads
+  fun enableAnalysisForWholeProject(
+    querySyncActionStats: QuerySyncActionStatsScope,
+    taskOrigin: TaskOrigin,
+    confirmBuild: (QuerySyncProjectSnapshot) -> Boolean = { true },
+  ): ListenableFuture<Boolean> {
     return coroutineScope
-      .async { runOperationWithToolWindow(this, querySyncActionStats, taskOrigin, enableAnalysisForWholeProjectOperation()) }
+      .async { runOperationWithToolWindow(this, querySyncActionStats, taskOrigin, enableAnalysisForWholeProjectOperation(confirmBuild)) }
       .asListenableFuture()
   }
 
-  private fun enableAnalysisForWholeProjectOperation(): QuerySyncOperation =
+  private fun enableAnalysisForWholeProjectOperation(confirmBuild: (QuerySyncProjectSnapshot) -> Boolean): QuerySyncOperation =
     operation(
       title = "Enabling analysis for all project targets",
       subTitle = "Building dependencies",
@@ -864,10 +949,15 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
       syncStatsScope(context) { context ->
         runQueryAndReadProjectStructureAndApply(
           context,
-          lastQuery = result?.existingPostQuerySyncData,
+          lastSync = result,
           lastProjectStructureData = null,
           pathsToQuery = { null },
         )
+      }
+      if (!confirmBuild(currentSnapshot.orElse(QuerySyncProjectSnapshot.EMPTY))) {
+        // Keep the query result, as a finished operation does, then cancel the build.
+        updateProjectStructureAndSnapshot(context)
+        throw CancellationException("The build of the whole project wasn't confirmed")
       }
       context.output(PrintOutput.output("Building project dependencies..."))
       assertProjectLoaded().buildDependencies(context, DependencyTracker.DependencyBuildRequest.wholeProject())
@@ -897,7 +987,7 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
   private fun resetQuerySyncOperation(): QuerySyncOperation =
     operation(
       title = "Resetting query sync",
-      subTitle = "Clearing artifacts and running full query",
+      subTitle = "Clearing artifacts and query data",
       operationType = OperationType.OTHER,
     ) { context ->
       val loadedProject = assertProjectLoaded()
@@ -916,8 +1006,16 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
           bazelVersion = null,
         )
       }
+      // As when a project is first opened, read the project structure again and query nothing. If the whole project is built next, query
+      // all of it: with no query data left, that's a full query.
+      val buildWholeProject = userPreferences.enableCodeAnalysisOnSync
       syncStatsScope(context) { context ->
-        runQueryAndReadProjectStructureAndApply(context, lastQuery = null, lastProjectStructureData = null, pathsToQuery = { null })
+        runQueryAndReadProjectStructureAndApply(
+          context,
+          lastSync = null,
+          lastProjectStructureData = null,
+          pathsToQuery = { if (buildWholeProject) null else emptyList() },
+        )
       }
       autoEnableCodeAnalysis(context)
     }
@@ -934,9 +1032,9 @@ constructor(private val project: Project, private val coroutineScope: CoroutineS
     }
   }
 
-  fun operationInProgress(): Boolean = syncStatus.operationInProgress()
+  fun operationInProgress(): Boolean = currentOperation != null
 
-  fun currentOperation(): Optional<OperationType> = syncStatus.currentOperation()
+  fun currentOperation(): Optional<OperationType> = Optional.ofNullable(currentOperation)
 
   fun isProjectFileAddedSinceSync(absolutePath: Path): Optional<Boolean> {
     return loadedProject?.projectFileAddedSinceSync(absolutePath) ?: Optional.empty()

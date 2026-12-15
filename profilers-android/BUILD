@@ -1,3 +1,4 @@
+load("//tools/adt/idea/studio:studio.bzl", "studio_data_files")
 load("//tools/base/bazel:bazel.bzl", "get_xbootclasspath_jvm_flags", "iml_module")
 load("//tools/base/bazel:jvm_import.bzl", "jvm_import")
 load("//tools/base/bazel:kotlin.bzl", "kotlin_test")
@@ -53,6 +54,11 @@ iml_module(
     ],
 )
 
+studio_data_files(
+    name = "trace_processor_shell_data",
+    data = "//prebuilts/tools/sherlock:trace-processor-shell-bundle",
+)
+
 # managed by go/iml_to_build
 iml_module(
     name = "intellij.android.profilersAndroid.tests",
@@ -67,6 +73,7 @@ iml_module(
     },
     test_class = "com.android.tools.idea.profilers.ProfilersAndroidTestSuite",
     test_data = [
+        ":trace_processor_shell_data",
         "//prebuilts/tools:lldb",
         "//prebuilts/tools/common/trace-processor-daemon",
         "//prebuilts/tools/common/traceconv",

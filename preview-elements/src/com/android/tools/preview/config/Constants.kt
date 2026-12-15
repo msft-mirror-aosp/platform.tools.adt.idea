@@ -44,6 +44,10 @@ const val PARAMETER_HARDWARE_CHIN_SIZE = "ChinSize"
 const val PARAMETER_HARDWARE_IS_ROUND = "IsRound"
 const val PARAMETER_HARDWARE_CUTOUT = "Cutout"
 const val PARAMETER_HARDWARE_NAVIGATION = "Navigation"
+const val PARAMETER_HARDWARE_EXPAND = "Expand"
+const val PARAMETER_HARDWARE_MAX_WIDTH = "MaxWidth"
+const val PARAMETER_HARDWARE_MAX_HEIGHT = "MaxHeight"
+const val PARAMETER_HARDWARE_SCROLL_TO = "ScrollTo"
 const val PARAMETER_WALLPAPER = "wallpaper"
 
 // region Media Query
@@ -91,7 +95,19 @@ object Preview {
     const val PARAMETER_HAS_CAMERA = "hasCamera"
     const val PARAMETER_HAS_MICROPHONE = "hasMicrophone"
     const val PARAMETER_VIEWING_DISTANCE = "viewingDistance"
+
+    /** Axis of the render area that grows to fit scrollable content. See [ExpandAxis]. */
+    const val PARAMETER_EXPAND = "expand"
+    /** Maximum height of the render area when [PARAMETER_EXPAND] is [ExpandAxis.vertical]. */
+    const val PARAMETER_MAX_HEIGHT = "maxHeight"
+    /** Maximum width of the render area when [PARAMETER_EXPAND] is [ExpandAxis.horizontal]. */
+    const val PARAMETER_MAX_WIDTH = "maxWidth"
+    /** Where the scrollable content of the preview is scrolled to. See [ScrollTarget]. */
+    const val PARAMETER_SCROLL_TO = "scrollTo"
     // endregion
+
+    /** Maximum size, in pixels, of the expanded axis when [PARAMETER_MAX_HEIGHT] or [PARAMETER_MAX_WIDTH] are not set. */
+    const val DEFAULT_EXPAND_MAX_SIZE_PX: Int = 4096
 
     // Set those values first as they are referenced by ReferencePhoneConfig
     const val DEFAULT_DPI: Int = 420
@@ -100,6 +116,8 @@ object Preview {
     val DEFAULT_ORIENTATION = Orientation.portrait
     val DEFAULT_CUTOUT = Cutout.none
     val DEFAULT_NAVIGATION = Navigation.gesture
+    const val DEFAULT_EXPAND = "none"
+    const val DEFAULT_SCROLL_TO = "none"
 
     val DEFAULT_WIDTH_DP: Int = ReferencePhoneConfig.width.roundToInt()
     val DEFAULT_HEIGHT_DP: Int = ReferencePhoneConfig.height.roundToInt()
@@ -115,7 +133,9 @@ object Preview {
       when (parameterName) {
         PARAMETER_WIDTH,
         PARAMETER_HEIGHT,
-        PARAMETER_CHIN_SIZE -> true
+        PARAMETER_CHIN_SIZE,
+        PARAMETER_MAX_HEIGHT,
+        PARAMETER_MAX_WIDTH -> true
         else -> false
       }
   }

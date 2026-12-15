@@ -20,6 +20,7 @@ import com.android.emulator.control.Posture.PostureValue
 import com.android.sdklib.AndroidVersion
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.DisplayMode
+import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.Feature
 import com.android.tools.idea.streaming.emulator.EmulatorConfiguration.PostureDescriptor
 import com.google.common.jimfs.Jimfs
 import com.google.common.truth.Truth.assertThat
@@ -56,11 +57,7 @@ class EmulatorConfigurationTest {
     assertThat(config.additionalDisplays).isEmpty()
     assertThat(config.skinFolder?.toString()?.replace('\\', '/'))
       .endsWith("tools/adt/idea/artwork/resources/device-art-resources/pixel_3_xl")
-    assertThat(config.hasOrientationSensors).isTrue()
-    assertThat(config.hasTransparentDisplay).isFalse()
-    assertThat(config.hasTouchScreen).isTrue()
-    assertThat(config.hasBattery).isTrue()
-    assertThat(config.hasHeartRateSensor).isFalse()
+    assertThat(config.features).containsExactly(Feature.BATTERY, Feature.GPS, Feature.ORIENTATION_SENSORS, Feature.TOUCH_SCREEN)
     assertThat(config.initialOrientationQuadrants).isEqualTo(0)
     assertThat(config.displayModes).isEmpty()
     assertThat(config.postures).isEmpty()
@@ -88,7 +85,7 @@ class EmulatorConfigurationTest {
     assertThat(config.density).isEqualTo(320)
     assertThat(config.additionalDisplays).isEmpty()
     assertThat(config.skinFolder?.toString()?.replace('\\', '/')).isEqualTo("${baseDir}/Android/Sdk/skins/pixel_tablet")
-    assertThat(config.hasOrientationSensors).isTrue()
+    assertThat(config.features).containsExactly(Feature.BATTERY, Feature.GPS, Feature.ORIENTATION_SENSORS, Feature.TOUCH_SCREEN)
     assertThat(config.initialOrientationQuadrants).isEqualTo(1)
     assertThat(config.displayModes).isEmpty()
     assertThat(config.postures).isEmpty()
@@ -115,8 +112,7 @@ class EmulatorConfigurationTest {
     assertThat(config.density).isEqualTo(160)
     assertThat(config.additionalDisplays).containsExactly(6, Dimension(400, 600), 7, Dimension(3000, 600))
     assertThat(config.skinFolder).isNull()
-    assertThat(config.hasOrientationSensors).isFalse()
-    assertThat(config.hasBattery).isFalse()
+    assertThat(config.features).containsExactly(Feature.GPS, Feature.TOUCH_SCREEN)
     assertThat(config.initialOrientationQuadrants).isEqualTo(0)
     assertThat(config.displayModes).isEmpty()
     assertThat(config.postures).isEmpty()
@@ -143,8 +139,8 @@ class EmulatorConfigurationTest {
     assertThat(config.density).isEqualTo(240)
     assertThat(config.additionalDisplays).isEmpty()
     assertThat(config.skinFolder?.toString()).isEqualTo(FakeEmulator.getSkinFolder("wearos_small_round").toString())
-    assertThat(config.hasOrientationSensors).isTrue()
-    assertThat(config.hasHeartRateSensor).isTrue()
+    assertThat(config.features)
+      .containsExactly(Feature.BATTERY, Feature.GPS, Feature.HEART_RATE_SENSOR, Feature.ORIENTATION_SENSORS, Feature.TOUCH_SCREEN)
     assertThat(config.initialOrientationQuadrants).isEqualTo(0)
     assertThat(config.displayModes).isEmpty()
     assertThat(config.postures).isEmpty()
@@ -171,7 +167,7 @@ class EmulatorConfigurationTest {
     assertThat(config.density).isEqualTo(320)
     assertThat(config.additionalDisplays).isEmpty()
     assertThat(config.skinFolder?.toString()).isNull()
-    assertThat(config.hasOrientationSensors).isTrue()
+    assertThat(config.features).containsExactly(Feature.BATTERY, Feature.GPS, Feature.HAND_AND_EYE_INPUT, Feature.ORIENTATION_SENSORS)
     assertThat(config.initialOrientationQuadrants).isEqualTo(0)
     assertThat(config.displayModes).isEmpty()
     assertThat(config.postures).isEmpty()
@@ -198,7 +194,7 @@ class EmulatorConfigurationTest {
     assertThat(config.density).isEqualTo(320)
     assertThat(config.additionalDisplays).isEmpty()
     assertThat(config.skinFolder?.toString()).isNull()
-    assertThat(config.hasOrientationSensors).isTrue()
+    assertThat(config.features).containsExactly(Feature.BATTERY, Feature.GPS, Feature.HAND_AND_EYE_INPUT, Feature.ORIENTATION_SENSORS)
     assertThat(config.initialOrientationQuadrants).isEqualTo(0)
     assertThat(config.displayModes).isEmpty()
     assertThat(config.postures).isEmpty()
@@ -227,14 +223,12 @@ class EmulatorConfigurationTest {
     assertThat(config.additionalDisplays).isEmpty()
     assertThat(config.dimmingLevels).isEmpty()
     assertThat(config.skinFolder).isNull()
-    assertThat(config.hasOrientationSensors).isTrue()
-    assertThat(config.hasTransparentDisplay).isTrue()
-    assertThat(config.hasTouchScreen).isFalse()
+    assertThat(config.features)
+      .containsExactly(Feature.BATTERY, Feature.LED_INDICATORS, Feature.ORIENTATION_SENSORS, Feature.TRANSPARENT_DISPLAY)
     assertThat(config.initialOrientationQuadrants).isEqualTo(0)
     assertThat(config.displayModes).isEmpty()
     assertThat(config.postures).isEmpty()
     assertThat(config.touchpadSize).isEqualTo(Dimension(1543, 297))
-    assertThat(config.hasLedIndicators).isTrue()
   }
 
   @Test
@@ -258,15 +252,13 @@ class EmulatorConfigurationTest {
     assertThat(config.environmentSize).isEqualTo(Dimension(1200, 900))
     assertThat(config.additionalDisplays).isEmpty()
     assertThat(config.skinFolder).isNull()
-    assertThat(config.hasOrientationSensors).isTrue()
-    assertThat(config.hasTransparentDisplay).isTrue()
-    assertThat(config.hasTouchScreen).isFalse()
+    assertThat(config.features)
+      .containsExactly(Feature.BATTERY, Feature.LED_INDICATORS, Feature.ORIENTATION_SENSORS, Feature.TRANSPARENT_DISPLAY)
     assertThat(config.initialOrientationQuadrants).isEqualTo(0)
     assertThat(config.displayModes).isEmpty()
     assertThat(config.postures).isEmpty()
     assertThat(config.touchpadSize).isEqualTo(Dimension(1543, 297))
     assertThat(config.dimmingLevels).isEmpty()
-    assertThat(config.hasLedIndicators).isTrue()
   }
 
   @Test
@@ -288,7 +280,7 @@ class EmulatorConfigurationTest {
     assertThat(config.density).isEqualTo(420)
     assertThat(config.additionalDisplays).isEmpty()
     assertThat(config.skinFolder?.toString()).isEqualTo(FakeEmulator.getSkinFolder("pixel_fold").toString())
-    assertThat(config.hasOrientationSensors).isTrue()
+    assertThat(config.features).containsExactly(Feature.BATTERY, Feature.GPS, Feature.ORIENTATION_SENSORS, Feature.TOUCH_SCREEN)
     assertThat(config.initialOrientationQuadrants).isEqualTo(0)
     assertThat(config.displayModes).isEmpty()
     assertThat(config.postures)
@@ -320,7 +312,7 @@ class EmulatorConfigurationTest {
     assertThat(config.density).isEqualTo(420)
     assertThat(config.additionalDisplays).isEmpty()
     assertThat(config.skinFolder).isNull()
-    assertThat(config.hasOrientationSensors).isTrue()
+    assertThat(config.features).containsExactly(Feature.BATTERY, Feature.GPS, Feature.ORIENTATION_SENSORS, Feature.TOUCH_SCREEN)
     assertThat(config.initialOrientationQuadrants).isEqualTo(0)
     assertThat(config.displayModes).isEmpty()
     assertThat(config.postures)
@@ -352,7 +344,7 @@ class EmulatorConfigurationTest {
     assertThat(config.density).isEqualTo(420)
     assertThat(config.additionalDisplays).isEmpty()
     assertThat(config.skinFolder).isNull()
-    assertThat(config.hasOrientationSensors).isTrue()
+    assertThat(config.features).containsExactly(Feature.BATTERY, Feature.GPS, Feature.ORIENTATION_SENSORS, Feature.TOUCH_SCREEN)
     assertThat(config.initialOrientationQuadrants).isEqualTo(0)
     assertThat(config.displayModes)
       .containsExactly(

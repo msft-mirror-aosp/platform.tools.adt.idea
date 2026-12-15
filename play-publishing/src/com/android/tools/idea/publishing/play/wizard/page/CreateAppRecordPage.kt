@@ -15,7 +15,6 @@
  */
 package com.android.tools.idea.publishing.play.wizard.page
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,12 +57,11 @@ import com.intellij.platform.ide.progress.ModalTaskOwner
 import com.intellij.platform.ide.progress.TaskCancellation
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import kotlin.coroutines.cancellation.CancellationException
-import org.jetbrains.jewel.foundation.ExperimentalJewelApi
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.Outline
 import org.jetbrains.jewel.ui.component.CircularProgressIndicator
-import org.jetbrains.jewel.ui.component.Dropdown
 import org.jetbrains.jewel.ui.component.InlineErrorBanner
+import org.jetbrains.jewel.ui.component.ListComboBox
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
 
@@ -79,7 +77,6 @@ internal val DEFAULT_RELEASE_NOTES =
 
 private const val APP_NAME_CHAR_LIMIT = 30
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalJewelApi::class)
 @Composable
 fun WizardPageScope.CreateAppRecordPage() {
   val state = getOrCreateState<PlayPublishingWizardState> { error("State not initialized") }
@@ -136,18 +133,15 @@ fun WizardPageScope.CreateAppRecordPage() {
                 style = JewelTheme.defaultTextStyle.copy(color = Color.Gray),
               )
             } else {
-              Dropdown(
+              val accountNames = remember(accounts) { accounts.map { it.businessName } }
+              val selectedAccountIndex = remember(accounts, selectedAccount) { accounts.indexOf(selectedAccount) }
+              ListComboBox(
+                items = accountNames,
+                selectedIndex = selectedAccountIndex,
+                onSelectedItemChange = { index -> selectedAccount = accounts[index] },
                 modifier = Modifier.fillMaxWidth(),
-                menuContent = {
-                  accounts.forEach { account ->
-                    selectableItem(selected = (account == selectedAccount), onClick = { selectedAccount = account }) {
-                      Row(verticalAlignment = Alignment.CenterVertically) { Text(account.businessName) }
-                    }
-                  }
-                },
-              ) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Text(selectedAccount?.businessName ?: "Select account") }
-              }
+                itemKeys = { index, _ -> accounts[index].developerId },
+              )
             }
           }
 
@@ -170,18 +164,16 @@ fun WizardPageScope.CreateAppRecordPage() {
 
           // Default Language
           FormField(label = "Default language:") {
-            Dropdown(
+            val languageLabels = remember(languages) { languages.map { "${it.value} - ${it.key}" } }
+            val selectedLanguageIndex =
+              remember(languages, selectedLanguageKey) { languages.indexOfFirst { it.key == selectedLanguageKey } }
+            ListComboBox(
+              items = languageLabels,
+              selectedIndex = selectedLanguageIndex,
+              onSelectedItemChange = { index -> selectedLanguageKey = languages[index].key },
               modifier = Modifier.fillMaxWidth(),
-              menuContent = {
-                languages.forEach { entry ->
-                  selectableItem(selected = (entry.key == selectedLanguageKey), onClick = { selectedLanguageKey = entry.key }) {
-                    Text("${entry.value} - ${entry.key}")
-                  }
-                }
-              },
-            ) {
-              Text("${playStoreLanguageNames[selectedLanguageKey]} - $selectedLanguageKey")
-            }
+              itemKeys = { index, _ -> languages[index].key },
+            )
           }
         }
       }

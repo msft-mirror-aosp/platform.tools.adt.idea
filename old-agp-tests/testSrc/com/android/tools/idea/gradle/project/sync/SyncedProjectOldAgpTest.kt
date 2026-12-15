@@ -42,6 +42,9 @@ import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor.AG
 import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor.AGP_8_13
 import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor.AGP_9_0
 import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor.AGP_9_1
+import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor.AGP_9_2
+import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor.AGP_9_3
+import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor.AGP_9_4
 import com.android.tools.idea.testing.applicableAgpVersions
 import com.intellij.testFramework.RunsInEdt
 import org.jetbrains.annotations.Contract
@@ -113,6 +116,12 @@ class SyncProject_AGP_8_13_Test : SyncedProjectTest(agpVersion = AGP_8_13)
 class SyncProject_AGP_9_0_Test : SyncedProjectTest(agpVersion = AGP_9_0)
 
 class SyncProject_AGP_9_1_Test : SyncedProjectTest(agpVersion = AGP_9_1)
+
+class SyncProject_AGP_9_2_Test : SyncedProjectTest(agpVersion = AGP_9_2)
+
+class SyncProject_AGP_9_3_Test : SyncedProjectTest(agpVersion = AGP_9_3)
+
+class SyncProject_AGP_9_4_Test : SyncedProjectTest(agpVersion = AGP_9_4)
 
 class OldAgpTestProjectTest : TestProjectTest() {
   @Test

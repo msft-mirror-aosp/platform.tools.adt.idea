@@ -25,18 +25,41 @@ import com.android.tools.res.LocalResourceRepository
 import com.android.tools.res.LocalResourceRepository.EmptyRepository
 import com.android.utils.TraceUtils.simpleId
 import com.google.common.base.MoreObjects
+import com.intellij.codeInsight.completion.CompletionPhase
+import com.intellij.codeInsight.completion.CompletionPhaseListener
+import com.intellij.codeInsight.completion.impl.CompletionServiceImpl
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.runWriteAction
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.readAndBackgroundWriteAction
+import com.intellij.openapi.client.ClientSessionsManager
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
+import com.intellij.openapi.components.serviceIfCreated
+import com.intellij.openapi.diagnostic.ControlFlowException
+import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.diagnostic.thisLogger
+import com.intellij.openapi.module.Module
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.util.application
+import java.util.concurrent.CancellationException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.jetbrains.android.facet.AndroidFacet
 import org.jetbrains.android.facet.ResourceFolderManager
 import org.jetbrains.android.facet.ResourceFolderManager.ResourceFolderListener
 import org.jetbrains.annotations.TestOnly
 import org.jetbrains.annotations.VisibleForTesting
-import org.jetbrains.kotlin.idea.util.publishModuleOutOfBlockModificationEvent
+import org.jetbrains.kotlin.analysis.api.KaPlatformInterface
+import org.jetbrains.kotlin.analysis.api.platform.modification.publishModuleOutOfBlockModificationEvent
+import org.jetbrains.kotlin.analysis.api.projectStructure.KaModule
+import org.jetbrains.kotlin.idea.util.toKaModulesForModificationEvents
 
 /** @see StudioResourceRepositoryManager.getModuleResources */
 @VisibleForTesting
@@ -49,7 +72,12 @@ private constructor(
 ) : MemoryTrackingMultiResourceRepository(parentDisposable, facet.module.name), SingleNamespaceResourceRepository {
 
   private val registry = ResourceFolderRegistry.getInstance(facet.module.project)
+  private val kotlinCacheInvalidator = ModuleResourceKotlinCacheInvalidator.getInstance(facet.module.project)
   private val _isLoaded = AtomicBoolean(false)
+  @get:TestOnly
+  val project: Project?
+    get() = if (facet.isDisposed) null else facet.module.project.takeUnless(Project::isDisposed)
+
   /** Returns `true` after [ensureLoaded] has been called. */
   val isLoaded
     get() = _isLoaded.get()
@@ -153,14 +181,18 @@ private constructor(
 
   override fun invalidateCache(repository: SingleNamespaceResourceRepository, vararg types: ResourceType) {
     super.invalidateCache(repository, *types)
-
-    application.invokeLater { runWriteAction { facet.module.publishModuleOutOfBlockModificationEvent() } }
+    scheduleKotlinCacheInvalidation()
   }
 
   override fun invalidateCache() {
     super.invalidateCache()
+    scheduleKotlinCacheInvalidation()
+  }
 
-    application.invokeLater { runWriteAction { facet.module.publishModuleOutOfBlockModificationEvent() } }
+  private fun scheduleKotlinCacheInvalidation() {
+    val module = facet.module
+    if (facet.isDisposed || module.isDisposed || module.project.isDisposed) return
+    kotlinCacheInvalidator.schedule(module)
   }
 
   /**
@@ -225,6 +257,227 @@ private constructor(
       }
 
       return ModuleResourceRepository(facet, parentDisposable = facet, addDynamicResources = false, delegates)
+    }
+  }
+}
+
+/**
+ * Coalesces Kotlin out-of-block modification events triggered by [ModuleResourceRepository.invalidateCache] and executes them in a
+ * suspending background [writeAction] instead of flooding the EDT with blocking write actions.
+ */
+@VisibleForTesting
+@Service(Service.Level.PROJECT)
+class ModuleResourceKotlinCacheInvalidator(
+  private val project: Project,
+  private val coroutineScope: CoroutineScope,
+) {
+  private val lock = Object()
+  private val pendingModules = mutableSetOf<Module>()
+  private var flushScheduled = false
+
+  fun schedule(module: Module) {
+    if (project.isDisposed || module.isDisposed) return
+    synchronized(lock) {
+      if (project.isDisposed || module.isDisposed || !coroutineScope.isActive) return
+      pendingModules.add(module)
+      if (!flushScheduled) {
+        flushScheduled = true
+        launchFlushLocked()
+      }
+    }
+  }
+
+  private fun launchFlushLocked() {
+    val job = coroutineScope.launch { flush() }
+    job.invokeOnCompletion { cause ->
+      synchronized(lock) {
+        if (cause == null && !project.isDisposed && coroutineScope.isActive && pendingModules.isNotEmpty()) {
+          launchFlushLocked()
+        } else {
+          if (cause != null || project.isDisposed || !coroutineScope.isActive) {
+            pendingModules.clear()
+          }
+          flushScheduled = false
+          lock.notifyAll()
+        }
+      }
+    }
+  }
+
+  @OptIn(KaPlatformInterface::class)
+  private suspend fun flush() {
+    while (true) {
+      synchronized(lock) {
+        if (pendingModules.isEmpty() || project.isDisposed) {
+          return
+        }
+      }
+
+      runBackgroundWriteActionWhenCompletionIdle(project) {
+        val batch = synchronized(lock) { pendingModules.toList().also { pendingModules.clear() } }
+        publishKotlinOutOfBlockModifications(batch, thisLogger())
+      }
+    }
+  }
+
+  @TestOnly fun hasPendingInvalidations(): Boolean = synchronized(lock) { flushScheduled || pendingModules.isNotEmpty() }
+
+  /**
+   * Blocks until all currently queued invalidations finish flushing. Callers on the EDT holding a write-intent lock must release it first
+   * (see `AndroidTestUtils.waitForPendingInvalidations`).
+   */
+  @TestOnly
+  fun awaitPendingInvalidations(timeout: Long, unit: TimeUnit) {
+    val deadlineNanos = System.nanoTime() + unit.toNanos(timeout)
+    synchronized(lock) {
+      while (flushScheduled || pendingModules.isNotEmpty()) {
+        val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+        if (remainingMs <= 0) {
+          throw TimeoutException("Timed out waiting for pending ModuleResourceKotlinCacheInvalidator flushes")
+        }
+        lock.wait(remainingMs)
+      }
+    }
+  }
+
+  companion object {
+    @JvmStatic fun getInstance(project: Project): ModuleResourceKotlinCacheInvalidator = project.service()
+
+    @JvmStatic fun getInstanceIfCreated(project: Project): ModuleResourceKotlinCacheInvalidator? = project.serviceIfCreated()
+  }
+}
+
+/**
+ * Publishes deduplicated K2 [KaModule.publishModuleOutOfBlockModificationEvent] notifications for [modules], isolating non-cancellation
+ * exceptions per module and per [KaModule] so a failure in one module does not skip invalidating the rest of the batch.
+ */
+@OptIn(KaPlatformInterface::class)
+internal fun publishKotlinOutOfBlockModifications(modules: Iterable<Module>, logger: Logger) {
+  val kaModules = LinkedHashSet<KaModule>()
+  for (module in modules) {
+    try {
+      if (module.isDisposed) continue
+      kaModules.addAll(module.toKaModulesForModificationEvents())
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      if (e is ControlFlowException) throw e
+      logger.error("Failed to resolve KaModules for module '${module.name}'", e)
+    }
+  }
+  for (kaModule in kaModules) {
+    try {
+      kaModule.publishModuleOutOfBlockModificationEvent()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      if (e is ControlFlowException) throw e
+      logger.error("Failed to publish Kotlin out-of-block modification event for $kaModule", e)
+    }
+  }
+}
+
+/**
+ * Runs [action] inside a suspending [readAndBackgroundWriteAction] once code completion is not actively committing documents or calculating
+ * candidates.
+ *
+ * Uses [readAndBackgroundWriteAction] rather than bare `writeAction` so IntelliJ's `NestedLocksThreadingSupport` acquires the write-intent
+ * permit before marking a write action pending (`startPendingWaEarly = false`), preventing 3-way deadlocks with EDT code joining background
+ * read/render tasks. Defers while completion is actively running to work around an IntelliJ Platform race in
+ * `CompletionPhase.BgCalculation.doRestartBecauseOfWriteAction`, where an off-EDT `beforeWriteActionStart` cancels the completion indicator
+ * before posting `invokeLater { indicator.scheduleRestart() }`, allowing `CompletionProgressIndicator.stop()` to hide the lookup and expire
+ * the restart.
+ *
+ * Note: treating `runningPhase === exitedPhase` as idle relies on the implicit IntelliJ Platform invariant that
+ * `CompletionServiceImpl.setCompletionPhase` runs on the EDT under the write-intent lock from publishing [CompletionPhaseListener.TOPIC]
+ * through `Disposer.dispose(oldPhase)`, preventing the background write action from acquiring the write lock before `oldPhase`'s
+ * `beforeWriteActionStart` listener is detached. (`ClientCompletionService.completionPhase` itself only asserts EDT.) Revisit this bypass
+ * if a future IntelliJ Platform upgrade drops implicit EDT write-intent locks for callbacks that transition completion phases (e.g. Swing
+ * focus listeners such as `BgCalculation.cancelOnEditorLoseFocus`).
+ */
+internal suspend inline fun runBackgroundWriteActionWhenCompletionIdle(project: Project, crossinline action: () -> Unit) {
+  while (!project.isDisposed) {
+    val exitedPhase = awaitCompletionIdle(project)
+    if (project.isDisposed) return
+    val executed = readAndBackgroundWriteAction {
+      if (project.isDisposed) return@readAndBackgroundWriteAction value(true)
+      val runningPhase = currentRunningCompletionPhase()
+      if (runningPhase != null && runningPhase !== exitedPhase) return@readAndBackgroundWriteAction value(false)
+      writeAction {
+        if (!project.isDisposed) {
+          action()
+        }
+        true
+      }
+    }
+    if (executed) return
+  }
+}
+
+@Suppress("UnstableApiUsage")
+internal fun currentRunningCompletionPhase(): CompletionPhase? {
+  val app = ApplicationManager.getApplication() ?: return null
+  if (app.isDisposed || app.getServiceIfCreated(ClientSessionsManager::class.java) == null) return null
+  val phase = CompletionServiceImpl.completionPhase
+  return when (phase) {
+    is CompletionPhase.CommittingDocuments,
+    is CompletionPhase.Synchronous,
+    is CompletionPhase.BgCalculation -> phase
+    else -> null
+  }
+}
+
+/**
+ * Suspends until code completion leaves its active running phases (`CommittingDocuments`, `Synchronous`, `BgCalculation`), returning the
+ * exiting [CompletionPhase] if woken synchronously from [CompletionPhaseListener.completionPhaseChanged] (which IntelliJ fires just before
+ * disposing `oldPhase` and updating `CompletionServiceImpl.completionPhase`), or `null` if completion was already idle.
+ *
+ * Resumes synchronously rather than deferring via `invokeLater` so callers that synchronously wait for pending invalidations on the EDT
+ * immediately after `setCompletionPhase` do not deadlock waiting for a subsequent EDT turn; see
+ * [runBackgroundWriteActionWhenCompletionIdle] for the write-intent lock invariant this relies on.
+ */
+internal suspend fun awaitCompletionIdle(project: Project): CompletionPhase? {
+  if (project.isDisposed || currentRunningCompletionPhase() == null) return null
+  val app = ApplicationManager.getApplication() ?: return null
+  if (app.isDisposed) return null
+  return suspendCancellableCoroutine { cont ->
+    val resumed = AtomicBoolean(false)
+    val connection = app.messageBus.connect()
+    fun finish(exitedPhase: CompletionPhase?) {
+      if (resumed.compareAndSet(false, true)) {
+        connection.disconnect()
+        cont.resume(exitedPhase)
+      }
+    }
+    cont.invokeOnCancellation {
+      if (resumed.compareAndSet(false, true)) {
+        connection.disconnect()
+      }
+    }
+    try {
+      connection.subscribe(
+        CompletionPhaseListener.TOPIC,
+        CompletionPhaseListener { isRunning ->
+          if (!isRunning) {
+            finish(CompletionServiceImpl.completionPhase)
+          }
+        },
+      )
+      if (app.isDisposed || project.isDisposed || currentRunningCompletionPhase() == null) {
+        finish(null)
+      } else {
+        // Re-check on the next EDT turn to close the window where subscribing raced between
+        // CompletionPhaseListener broadcast and completionPhaseHolder assignment.
+        app.invokeLater(
+          { if (app.isDisposed || project.isDisposed || currentRunningCompletionPhase() == null) finish(null) },
+          ModalityState.any(),
+        )
+      }
+    } catch (t: Throwable) {
+      if (resumed.compareAndSet(false, true)) {
+        connection.disconnect()
+      }
+      throw t
     }
   }
 }

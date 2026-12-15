@@ -24,6 +24,7 @@ import com.android.projectmodel.ExternalLibraryImpl
 import com.android.projectmodel.RecursiveResourceFolder
 import com.android.tools.idea.apk.ApkFacet
 import com.android.tools.idea.flags.StudioFlags.ENABLE_APK_PROJECT_SYSTEM
+import com.android.tools.idea.model.MergedManifestModificationTracker
 import com.android.tools.idea.model.queryPackageNameFromManifestIndex
 import com.android.tools.idea.navigator.getSubmodules
 import com.android.tools.idea.projectsystem.AndroidModulePathsImpl
@@ -44,25 +45,30 @@ import com.android.tools.idea.run.NonGradleApplicationIdProvider
 import com.android.tools.idea.util.androidFacet
 import com.android.tools.idea.util.toIoFile
 import com.android.tools.idea.util.toPathString
-import com.android.tools.idea.util.uiSafeRunReadActionInSmartMode
 import com.android.tools.module.ModuleDependencies
 import com.android.utils.reflection.qualifiedName
 import com.google.common.collect.ImmutableList
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.editor.Document
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.impl.LoadTextUtil.getTextByBinaryPresentation
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.roots.OrderRootType
+import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.util.Computable
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
+import com.intellij.openapi.util.ModificationTracker
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.util.CachedValue
 import com.intellij.psi.util.CachedValueProvider
@@ -71,6 +77,7 @@ import com.intellij.util.text.nullize
 import java.io.StringReader
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
+import kotlinx.coroutines.CancellationException
 import org.jetbrains.android.facet.AndroidFacet
 import org.kxml2.io.KXmlParser
 import org.xmlpull.v1.XmlPullParser
@@ -230,11 +237,32 @@ private class UserData<T>(val key: Key<T>, val defaultValue: T) : ReadWritePrope
 }
 
 fun getPackageName(module: Module): String? {
-  val facet = AndroidFacet.getInstance(module) ?: return null
   // Reading from indexes may be slow and in non-blocking read actions we prefer to give priority to
   // write actions.
   ProgressManager.checkCanceled()
-  return uiSafeRunReadActionInSmartMode(module.project) { getPackageNameFromIndex(facet) } ?: getPackageNameByParsingPrimaryManifest(facet)
+  val computePackageName: () -> String? = {
+    if (module.isDisposed || Disposer.isDisposed(module)) {
+      null
+    } else {
+      val project = module.project
+      if (project.isDisposed || Disposer.isDisposed(project)) {
+        null
+      } else {
+        val facet = AndroidFacet.getInstance(module)
+        if (facet == null || facet.isDisposed || Disposer.isDisposed(facet)) {
+          null
+        } else {
+          getPackageNameFromIndex(facet) ?: getPackageNameByParsingPrimaryManifest(facet)
+        }
+      }
+    }
+  }
+  val application = ApplicationManager.getApplication()
+  return if (application.isDispatchThread || application.isReadAccessAllowed) {
+    ReadAction.compute<String?, RuntimeException>(computePackageName)
+  } else {
+    ReadAction.nonBlocking<String?>(computePackageName).executeSynchronously()
+  }
 }
 
 private fun getPackageNameFromIndex(facet: AndroidFacet): String? {
@@ -244,8 +272,7 @@ private fun getPackageNameFromIndex(facet: AndroidFacet): String? {
   return try {
     facet.queryPackageNameFromManifestIndex()
   } catch (e: IndexNotReadyException) {
-    // TODO(147116755): runReadActionInSmartMode doesn't work if we already have read access.
-    //                  We need to refactor the callers of this to require a *smart* read
+    // TODO(147116755): We need to refactor the callers of this to require a *smart* read
     //                  action, at which point we can remove this try-catch.
     LOG.debug(e)
     null
@@ -253,25 +280,55 @@ private fun getPackageNameFromIndex(facet: AndroidFacet): String? {
 }
 
 private fun getPackageNameByParsingPrimaryManifest(facet: AndroidFacet): String? {
-  val manifestFile = SourceProviderManager.getInstance(facet).mainManifestFile ?: return null
   val cachedValue: CachedValue<String?> =
     CachedValuesManager.getManager(facet.module.project).createCachedValue {
-      val packageName = readPackageNameFromManifest(manifestFile)
-      return@createCachedValue CachedValueProvider.Result.create(packageName, manifestFile)
+      val module = facet.module
+      val project = module.project
+      if (
+        facet.isDisposed ||
+          Disposer.isDisposed(facet) ||
+          module.isDisposed ||
+          Disposer.isDisposed(module) ||
+          project.isDisposed ||
+          Disposer.isDisposed(project)
+      ) {
+        return@createCachedValue CachedValueProvider.Result.create(null, ModificationTracker.EVER_CHANGED)
+      }
+      val manifestFile = SourceProviderManager.getInstance(facet).mainManifestFile
+      if (manifestFile == null || !manifestFile.isValid) {
+        return@createCachedValue CachedValueProvider.Result.create(null, ModificationTracker.EVER_CHANGED)
+      }
+      val document = FileDocumentManager.getInstance().getCachedDocument(manifestFile)
+      val packageName = readPackageNameFromManifest(manifestFile, document)
+      val documentTracker = ModificationTracker {
+        FileDocumentManager.getInstance().getCachedDocument(manifestFile)?.modificationStamp ?: 0L
+      }
+      return@createCachedValue CachedValueProvider.Result.create(
+        packageName,
+        manifestFile,
+        documentTracker,
+        MergedManifestModificationTracker.getInstance(module),
+        ProjectRootManager.getInstance(project),
+        VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS,
+      )
     }
   return facet.putUserDataIfAbsent(PACKAGE_NAME_KEY, cachedValue).value
 }
 
-private fun readPackageNameFromManifest(manifestFile: VirtualFile): String? {
+private fun readPackageNameFromManifest(manifestFile: VirtualFile, document: Document?): String? {
   try {
     val parser =
       KXmlParser().apply {
         setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
-        setInput(StringReader(runCancellableReadAction { getText(manifestFile) }))
+        setInput(StringReader(runCancellableReadAction { getText(manifestFile, document) }))
       }
     if (parser.nextTag() == XmlPullParser.START_TAG) {
       return parser.getAttributeValue(null, "package").nullize(nullizeSpaces = true)
     }
+  } catch (e: ProcessCanceledException) {
+    throw e
+  } catch (e: CancellationException) {
+    throw e
   } catch (e: Exception) {
     LOG.warn(e)
   }
@@ -279,11 +336,8 @@ private fun readPackageNameFromManifest(manifestFile: VirtualFile): String? {
 }
 
 /** Returns potentially unsaved contents of [manifestFile]. */
-private fun getText(manifestFile: VirtualFile): String {
-  val document =
-    FileDocumentManager.getInstance().getCachedDocument(manifestFile)
-      ?: return getTextByBinaryPresentation(manifestFile.contentsToByteArray(), manifestFile).toString()
-  return document.text
+private fun getText(manifestFile: VirtualFile, document: Document?): String {
+  return document?.text ?: getTextByBinaryPresentation(manifestFile.contentsToByteArray(), manifestFile).toString()
 }
 
 private fun <T> runCancellableReadAction(computable: Computable<T>): T {

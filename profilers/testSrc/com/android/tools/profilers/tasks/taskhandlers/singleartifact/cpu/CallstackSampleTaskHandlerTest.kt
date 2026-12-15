@@ -53,8 +53,8 @@ import org.junit.runners.Parameterized
 @RunWith(Parameterized::class)
 class CallstackSampleTaskHandlerTest(private val myExposureLevel: ExposureLevel) {
   private val myTimer = FakeTimer()
-  private val ideProfilerServices = FakeIdeProfilerServices().apply { enableTaskBasedUx(true) }
-  private val myTransportService = FakeTransportService(myTimer, false, ideProfilerServices.featureConfig.isTaskBasedUxEnabled)
+  private val ideProfilerServices = FakeIdeProfilerServices()
+  private val myTransportService = FakeTransportService(myTimer, false)
 
   @get:Rule var myGrpcChannel = FakeGrpcChannel("CallstackSampleTaskHandlerTestChannel", myTransportService)
 
@@ -318,6 +318,14 @@ class CallstackSampleTaskHandlerTest(private val myExposureLevel: ExposureLevel)
     assertNull(myCallstackSampleTaskHandler.checkSupportForDeviceAndProcess(oDevice, process))
     val pDevice = createDevice(AndroidVersion.VersionCodes.P)
     assertNull(myCallstackSampleTaskHandler.checkSupportForDeviceAndProcess(pDevice, process))
+  }
+
+  @Test
+  fun testSetupStageUsesSavedTaskConfiguration() {
+    TaskHandlerTestUtils.startSession(myExposureLevel, myProfilers, myTransportService, myTimer, Common.ProfilerTaskType.CALLSTACK_SAMPLE)
+    myCallstackSampleTaskHandler.setupStage()
+    assertThat(myCallstackSampleTaskHandler.stage!!.profilerConfigModel.profilingConfiguration)
+      .isSameAs(FakeIdeProfilerServices.SIMPLEPERF_CONFIG)
   }
 
   @Test

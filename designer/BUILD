@@ -55,7 +55,8 @@ iml_module(
         "//tools/adt/idea/layoutlib-loader:intellij.android.layoutlib-loader",
         "//tools/adt/idea/ml-api:intellij.android.ml-api",
         "//tools/adt/idea/avd:intellij.android.avd",
-        "//tools/base/visual-lint:studio.android.sdktools.visual-lint",
+        "//tools/base/uicheck/common:studio.android.sdktools.uicheck.common",
+        "//tools/base/uicheck/studio-validators:studio.android.sdktools.uicheck.studio-validators",
         "@intellij//:intellij.spellchecker",
         "@intellij//:intellij.uiDesigner",
         "@intellij//:intellij.java.indexing",
@@ -171,7 +172,8 @@ iml_module(
         "//tools/adt/idea/ml-api:intellij.android.ml-api",
         "//tools/adt/idea/.idea/libraries:jetbrains.kotlinx.coroutines.test",
         "//tools/adt/idea/.idea/libraries:mockito-kotlin",
-        "//tools/base/visual-lint:studio.android.sdktools.visual-lint",
+        "//tools/base/uicheck/common:studio.android.sdktools.uicheck.common",
+        "//tools/base/uicheck/studio-validators:studio.android.sdktools.uicheck.studio-validators",
         "//tools/adt/idea/adt-ui-compose:intellij.android.adt.ui.compose.tests",
         "//tools/adt/idea/designer:intellij.android.designer.testFramework",
         "//tools/adt/idea/adt-ui:intellij.android.adt.ui.tests",
@@ -253,7 +255,7 @@ iml_module(
 
 layout_editor_data = [
     ":layout_preview_deps",
-    "//prebuilts/studio/sdk:build-tools/36.0.0",
+    "//prebuilts/studio/sdk:build-tools/37.0.0",
     "//tools/adt/idea/designer/testData:simpleApplication",
     "//tools/adt/idea/designer/testData:visualLintApplication",
     INTEGRATION_TEST_GRADLE_VERSION,

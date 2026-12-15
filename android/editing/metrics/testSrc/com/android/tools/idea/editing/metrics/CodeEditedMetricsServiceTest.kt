@@ -23,6 +23,7 @@ import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.LightVirtualFile
+import com.intellij.util.DocumentUtil
 import com.intellij.util.application
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -122,6 +123,28 @@ class CodeEditedMetricsServiceTest {
 
     assertThat(fakeCodeEditedListener.receivedEvents)
       .containsExactly(CodeEdited(3, 3, Source.UNKNOWN), CodeEdited(7, 3, Source.TYPING), CodeEdited(0, 7, Source.UNKNOWN))
+      .inOrder()
+  }
+
+  @Test
+  fun bulkUpdateRecordedOnlyWhenCodeEditingActionSet() {
+    val document = fixture.editor.document
+    WriteCommandAction.runWriteCommandAction(projectRule.project) {
+      DocumentUtil.executeInBulk(document) {
+        service.recordCodeEdited(FakeDocumentEvent("foo" to "bar"))
+        service.setCodeEditingAction(CodeEditingAction.AiCodeGeneration)
+        service.recordCodeEdited(FakeDocumentEvent("bar" to "bazquux"))
+        service.setCodeEditingAction(CodeEditingAction.Refactoring)
+        service.recordCodeEdited(FakeDocumentEvent("baz" to "q"))
+        service.clearCodeEditingAction()
+        service.recordCodeEdited(FakeDocumentEvent("quux" to ""))
+      }
+    }
+
+    testScope.runCurrent()
+
+    assertThat(fakeCodeEditedListener.receivedEvents)
+      .containsExactly(CodeEdited(7, 3, Source.AI_CODE_GENERATION), CodeEdited(1, 3, Source.REFACTORING))
       .inOrder()
   }
 

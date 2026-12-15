@@ -22,6 +22,7 @@ import com.android.tools.idea.gradle.plugin.AgpVersions
 import com.android.tools.idea.gradle.plugin.AndroidPluginInfo
 import com.android.tools.idea.gradle.project.entities.setGradleAndroidModelFromDataNode
 import com.android.tools.idea.gradle.project.entities.setGradleModuleModelFromDataNode
+import com.android.tools.idea.gradle.project.entities.setNdkModuleModelFromDataNode
 import com.android.tools.idea.gradle.project.facet.gradle.GradleFacet
 import com.android.tools.idea.gradle.project.facet.ndk.NativeHeaderRootType
 import com.android.tools.idea.gradle.project.facet.ndk.NativeSourceRootType
@@ -47,8 +48,10 @@ import com.android.tools.idea.gradle.project.upgrade.AgpVersionChecker
 import com.android.tools.idea.gradle.project.upgrade.AssistantInvoker
 import com.android.tools.idea.gradle.util.GradleProjectSystemUtil.GRADLE_SYSTEM_ID
 import com.android.tools.idea.gradle.util.LocalProperties
+import com.android.tools.idea.projectsystem.ProjectActivityStartupService
 import com.android.tools.idea.projectsystem.gradle.isHolderModule
 import com.android.tools.idea.projectsystem.gradle.isLinkedAndroidModule
+import com.android.tools.idea.sdk.AndroidSdks
 import com.android.tools.idea.sdk.IdeSdks
 import com.google.wireless.android.sdk.stats.GradleSyncStats.Trigger
 import com.intellij.execution.RunConfigurationProducerService
@@ -78,6 +81,8 @@ import com.intellij.openapi.project.ExternalStorageConfigurationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.rootManager
 import com.intellij.openapi.roots.ExternalProjectSystemRegistry
+import com.intellij.openapi.roots.InheritedJdkOrderEntry
+import com.intellij.openapi.roots.JdkOrderEntry
 import com.intellij.openapi.roots.LibraryOrderEntry
 import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.roots.ModuleSourceOrderEntry
@@ -111,13 +116,13 @@ import org.jetbrains.plugins.gradle.util.GradleConstants
 class AndroidGradleProjectStartupActivity : ProjectActivity {
 
   @Service(Service.Level.PROJECT)
-  class StartupService(private val project: Project) : AndroidGradleProjectStartupService<Unit>() {
+  class StartupService(private val project: Project) : ProjectActivityStartupService<Unit>() {
 
     suspend fun performStartupActivity() {
       runInitialization {
         // Need to wait for both JpsProjectLoadingManager and ExternalProjectsManager, as well as the completion of
-        // AndroidNewProjectInitializationStartupActivity and AndroidIdeSdksInitializationStartupActivity.  In old-skool thread
-        // programming I'd probably use an atomic integer and wait for the count to reach 4.
+        // AndroidNewProjectInitializationStartupActivity, AndroidIdeSdksInitializationStartupActivity, ParallelSyncMigrationActivity,
+        // and (in Android Studio) AndroidStudioProjectActivity.
         coroutineScope {
           val myJob = currentCoroutineContext().job
           val externalProjectsJob = CompletableDeferred<Unit>(parent = myJob)
@@ -129,11 +134,26 @@ class AndroidGradleProjectStartupActivity : ProjectActivity {
             project.service<AndroidIdeSdksInitializationStartupActivity.StartupService>().awaitInitialization()
           }
           val parallelSyncMigrationJob = async { project.service<ParallelSyncMigrationActivity.StartupService>().awaitInitialization() }
+          val androidStudioStartupJob =
+            if (IdeInfo.getInstance().isAndroidStudio) {
+              async { project.service<AndroidStudioProjectActivity.StartupService>().awaitInitialization() }
+            } else {
+              null
+            }
 
           ExternalProjectsManager.getInstance(project).runWhenInitializedInBackground { externalProjectsJob.complete(Unit) }
           whenAllModulesLoaded(project) { jpsProjectJob.complete(Unit) }
-          awaitAll(newProjectStartupJob, ideSdksStartupJob, externalProjectsJob, jpsProjectJob)
-          awaitAll(newProjectStartupJob, parallelSyncMigrationJob, externalProjectsJob, jpsProjectJob)
+          awaitAll(
+            *listOfNotNull(
+                newProjectStartupJob,
+                ideSdksStartupJob,
+                parallelSyncMigrationJob,
+                androidStudioStartupJob,
+                externalProjectsJob,
+                jpsProjectJob,
+              )
+              .toTypedArray()
+          )
         }
 
         performActivity(project)
@@ -370,6 +390,31 @@ private suspend fun attachCachedModelsOrTriggerSyncBody(project: Project, gradle
       }
     }
 
+  if (syncRequest == null) {
+    for (module in existingGradleModules) {
+      val rootManager = ModuleRootManager.getInstance(module)
+      if (AndroidFacet.getInstance(module) != null) {
+        val sdk = rootManager.sdk
+        if (sdk == null) {
+          val unresolvedJdkName = rootManager.orderEntries.filterIsInstance<JdkOrderEntry>().firstOrNull()?.jdkName
+          val detail = unresolvedJdkName?.let { " (unresolved SDK '$it')" }.orEmpty()
+          requestSync("Android SDK is not configured for module ${module.name}$detail.")
+          break
+        } else if (!AndroidSdks.getInstance().isAndroidSdk(sdk)) {
+          requestSync("Non-Android SDK '${sdk.name}' is configured for module ${module.name}.")
+          break
+        }
+      } else {
+        val unresolvedInheritedJdk =
+          rootManager.orderEntries.filterIsInstance<InheritedJdkOrderEntry>().firstOrNull { it.jdk == null && it.jdkName != null }
+        if (unresolvedInheritedJdk != null) {
+          requestSync("Unresolved project SDK '${unresolvedInheritedJdk.jdkName}' inherited by module ${module.name}.")
+          break
+        }
+      }
+    }
+  }
+
   class ModuleSetupData(
     val module: Module,
     val dataNode: DataNode<out ModuleData>,
@@ -447,6 +492,12 @@ private suspend fun attachCachedModelsOrTriggerSyncBody(project: Project, gradle
     }
     // In some cases when phased sync aborts early, the data nodes will have the final say on what should be on the model, so setting the
     // workspace model entities below for compatibility with data services on startup.
+    if (data.module.isHolderModule()) {
+      val cachedAndroidModel = getModelFromDataNode(data.dataNode, ANDROID_MODEL)
+      if (cachedAndroidModel != null && !cachedAndroidModel.hasResolvedDependencies()) {
+        requestSync("Cached Android model for ${data.module.name} has unresolved dependencies")
+      }
+    }
     listOfNotNull(
       prepare(
         ANDROID_MODEL,
@@ -455,7 +506,12 @@ private suspend fun attachCachedModelsOrTriggerSyncBody(project: Project, gradle
         { model, storage ->
           if (module.isHolderModule()) {
             val coreModel = data.gradleAndroidModelFactory(model)
-            setGradleAndroidModelFromDataNode(storage, module, coreModel, data.libraryResolver)
+            setGradleAndroidModelFromDataNode(
+              storage,
+              module,
+              coreModel,
+              if (model.hasResolvedDependencies()) data.libraryResolver else null,
+            )
           }
         },
         validate = GradleAndroidModelData::validate,
@@ -466,7 +522,15 @@ private suspend fun attachCachedModelsOrTriggerSyncBody(project: Project, gradle
         GradleFacet::getInstance,
         { model, storage -> setGradleModuleModelFromDataNode(storage, module, model) },
       ),
-      prepare(NDK_MODEL, ::getModelFromDataNode, NdkFacet::getInstance, { model, _ -> setNdkModuleModel(model) }),
+      prepare(
+        NDK_MODEL,
+        ::getModelFromDataNode,
+        NdkFacet::getInstance,
+        { model, storage ->
+          updateSelectedVariantAbi(model)
+          setNdkModuleModelFromDataNode(storage, module, model)
+        },
+      ),
     )
   }
 

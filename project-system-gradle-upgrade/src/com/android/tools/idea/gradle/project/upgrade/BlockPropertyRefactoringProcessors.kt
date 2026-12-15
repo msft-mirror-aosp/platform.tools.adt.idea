@@ -20,6 +20,7 @@ import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo
 import com.google.wireless.android.sdk.stats.UpgradeAssistantComponentInfo.UpgradeAssistantComponentKind
 import com.intellij.lang.properties.psi.PropertiesFile
 import com.intellij.lang.properties.psi.PropertiesList
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.guessProjectDir
@@ -42,7 +43,7 @@ abstract class AbstractBlockPropertyUnlessNoOpProcessor : AgpUpgradeComponentRef
 
   constructor(processor: AgpUpgradeRefactoringProcessor) : super(processor)
 
-  private var _isPropertyAppliedCache: Boolean? = null
+  @Volatile private var _isPropertyAppliedCache: Boolean? = null
 
   abstract val featureName: String
   abstract val propertyKey: String
@@ -138,10 +139,7 @@ abstract class AbstractBlockPropertyUnlessNoOpProcessor : AgpUpgradeComponentRef
 
   // Returns true if the property is present, and it is indeed modifying what the build does
   private fun isPropertyApplied(): Boolean {
-    if (_isPropertyAppliedCache == null) {
-      _isPropertyAppliedCache = isPropertyAppliedNoCache()
-    }
-    return _isPropertyAppliedCache!!
+    return _isPropertyAppliedCache ?: runReadAction { isPropertyAppliedNoCache() }.also { _isPropertyAppliedCache = it }
   }
 
   private fun isPropertyAppliedNoCache(): Boolean {
@@ -397,4 +395,22 @@ class BlockUsesSdkInManifestProcessor : AbstractBlockPropertyWithPreviousDefault
   override val noOpValue = true
 
   override fun getRefactoringId() = "com.android.tools.agp.upgrade.blockDisallowUsesSdkInManifestPresent"
+}
+
+/** Processor that blocks AGP upgrades if android.useAndroidX is used after AGP 10.0.0-alpha01 */
+class BlockUseAndroidXProcessor : AbstractBlockPropertyWithPreviousDefaultProcessor {
+  constructor(project: Project, current: AgpVersion, new: AgpVersion) : super(project, current, new)
+
+  constructor(processor: AgpUpgradeRefactoringProcessor) : super(processor)
+
+  override val defaultChangedVersion: AgpVersion
+    get() = UseAndroidXDefaultRefactoringProcessor.DEFAULT_CHANGED
+
+  override val featureName = "Use AndroidX"
+  override val propertyKey = "android.useAndroidX"
+  override val propertyRemovedVersion = AgpVersion.parse("10.0.0-alpha01")
+  override val componentKind = UpgradeAssistantComponentKind.BLOCK_USE_ANDROIDX_PROPERTY_PRESENT
+  override val noOpValue = true
+
+  override fun getRefactoringId() = "com.android.tools.agp.upgrade.blockUseAndroidXPropertyPresent"
 }

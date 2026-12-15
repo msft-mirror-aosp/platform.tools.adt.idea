@@ -18,6 +18,7 @@ package com.android.tools.profilers.cpu.analysis
 import com.android.tools.adtui.model.Range
 import com.android.tools.profilers.cpu.CaptureNode
 import com.android.tools.profilers.cpu.CpuCapture
+import java.util.concurrent.Executor
 import java.util.stream.Collectors
 import kotlin.streams.toList
 
@@ -25,7 +26,7 @@ data class CaptureNodeAnalysisModel
 constructor(
   val node: CaptureNode,
   private val capture: CpuCapture,
-  private val runModelUpdate: (Runnable) -> Unit,
+  private val backgroundExecutor: Executor,
   private val nameToNodes: Map<String, List<CaptureNode>> = mapOf(),
 ) : CpuAnalyzable<CaptureNodeAnalysisModel> {
   val nodeRange: Range
@@ -71,13 +72,13 @@ constructor(
       add(CaptureNodeAnalysisSummaryTabModel(capture.range, capture.type))
 
       // Flame Chart
-      add(CpuAnalysisChartModel(CpuAnalysisTabModel.Type.FLAME_CHART, nodeRange, capture, { nodes }, runModelUpdate))
+      add(CpuAnalysisChartModel(CpuAnalysisTabModel.Type.FLAME_CHART, nodeRange, capture, { nodes }, backgroundExecutor))
 
       // Top Down
-      add(CpuAnalysisChartModel(CpuAnalysisTabModel.Type.TOP_DOWN, nodeRange, capture, { nodes }, runModelUpdate))
+      add(CpuAnalysisChartModel(CpuAnalysisTabModel.Type.TOP_DOWN, nodeRange, capture, { nodes }, backgroundExecutor))
 
       // Bottom Up
-      add(CpuAnalysisChartModel(CpuAnalysisTabModel.Type.BOTTOM_UP, nodeRange, capture, { nodes }, runModelUpdate))
+      add(CpuAnalysisChartModel(CpuAnalysisTabModel.Type.BOTTOM_UP, nodeRange, capture, { nodes }, backgroundExecutor))
 
       // Events
       add(CaptureNodeAnalysisEventsTabModel(capture.range))

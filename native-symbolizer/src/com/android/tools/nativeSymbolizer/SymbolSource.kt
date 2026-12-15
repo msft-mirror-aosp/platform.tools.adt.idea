@@ -21,9 +21,13 @@ import com.android.tools.idea.projectsystem.SourceProviders
 import com.android.tools.idea.util.androidFacet
 import com.android.tools.idea.util.toIoFile
 import com.android.utils.FileUtils
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import java.io.File
 import java.lang.ref.WeakReference
@@ -34,14 +38,6 @@ import java.lang.ref.WeakReference
  */
 interface SymbolSource {
   fun getDirsFor(abi: Abi): Collection<File>
-}
-
-/** Combines the results of multiple SymbolSource, allowing other code to only need to handle a single source instance. */
-class MergeSymbolSource(private val sources: Collection<SymbolSource>) : SymbolSource {
-  override fun getDirsFor(abi: Abi): Collection<File> {
-    // Use a set in case multiple sources return the same path.
-    return sources.flatMapTo(mutableSetOf()) { it.getDirsFor(abi) }
-  }
 }
 
 /** Allows us to manually add/remove symbol directories programmatically. */
@@ -80,17 +76,39 @@ interface ModuleSymbolSourceContributor {
   fun create(module: Module): ModuleSymbolSource
 }
 
-/** A SymbolSource to collect native symbols from a project. */
+/**
+ * A [SymbolSource] that collects native symbol directories from all modules in a [Project].
+ *
+ * Resolves modules lazily under a read action with a disposal guard so module changes after construction are reflected automatically.
+ * Background callers use a non-blocking read action that yields to write actions; callers already holding read access run inline, and
+ * lock-free EDT callers fall back to a blocking read action.
+ */
 class ProjectSymbolSource(project: Project) : SymbolSource {
-  private val source =
-    MergeSymbolSource(
-      ModuleManager.getInstance(project).modules.flatMap { module ->
-        ModuleSymbolSourceContributor.EP_NAME.extensions.map { contributor -> contributor.create(module) }
-      }
-    )
+  private val projectRef = WeakReference(project)
 
   override fun getDirsFor(abi: Abi): Collection<File> {
-    return source.getDirsFor(abi)
+    val project = projectRef.get()?.takeIf { !it.isDisposed } ?: return emptySet()
+    val compute: () -> Collection<File> = {
+      if (project.isDisposed) {
+        emptySet()
+      } else {
+        val dirs = mutableSetOf<File>()
+        val contributors = ModuleSymbolSourceContributor.EP_NAME.extensionList
+        for (module in ModuleManager.getInstance(project).modules) {
+          for (contributor in contributors) {
+            ProgressManager.checkCanceled()
+            dirs.addAll(contributor.create(module).getDirsFor(abi))
+          }
+        }
+        dirs
+      }
+    }
+    val app = ApplicationManager.getApplication()
+    return when {
+      app.isReadAccessAllowed -> compute()
+      app.isDispatchThread -> runReadActionBlocking(compute)
+      else -> ReadAction.nonBlocking<Collection<File>>(compute).executeSynchronously()
+    }
   }
 }
 

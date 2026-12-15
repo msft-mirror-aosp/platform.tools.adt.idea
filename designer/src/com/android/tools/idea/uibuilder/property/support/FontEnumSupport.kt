@@ -36,7 +36,9 @@ import org.jetbrains.android.facet.AndroidFacet
  * Generates data for a fontFamily popup with 2 sections: user defined (Project) and framework (Android) defined fonts. The bottom item is
  * an action for opening the downloadable font dialog.
  */
-class FontEnumSupport(private val facet: AndroidFacet, private val resolver: ResourceResolver?) : EnumSupport {
+class FontEnumSupport(private val facet: AndroidFacet, private val resolverProvider: () -> ResourceResolver?) : EnumSupport {
+  constructor(facet: AndroidFacet, resolver: ResourceResolver?) : this(facet, { resolver })
+
   private val projectFonts =
     ProjectFonts(StudioDownloadableFontCacheService.getInstance(), StudioResourceRepositoryManager.getInstance(facet))
 
@@ -58,7 +60,7 @@ class FontEnumSupport(private val facet: AndroidFacet, private val resolver: Res
         fonts.removeAt(index)
       }
 
-      if (resolver != null) {
+      if (resolverProvider() != null) {
         val action = SelectFontAction(facet)
         fonts.add(EnumValue.SEPARATOR)
         fonts.add(EnumValue.action(action))

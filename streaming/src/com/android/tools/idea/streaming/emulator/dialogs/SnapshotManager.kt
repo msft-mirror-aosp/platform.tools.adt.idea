@@ -22,8 +22,8 @@ import com.android.emulator.snapshot.SnapshotOuterClass.Snapshot
 import com.android.tools.idea.avdmanager.AvdManagerConnection
 import com.android.tools.idea.streaming.emulator.EmptyStreamObserver
 import com.android.tools.idea.streaming.emulator.EmulatorController
-import com.android.tools.idea.streaming.emulator.readKeyValueFile
-import com.android.tools.idea.streaming.emulator.updateKeyValueFile
+import com.android.utils.readKeyValueFile
+import com.android.utils.updateKeyValueFile
 import com.google.common.util.concurrent.SettableFuture
 import com.intellij.openapi.diagnostic.thisLogger
 import java.io.IOException
@@ -146,7 +146,13 @@ class SnapshotManager(val emulatorController: EmulatorController) {
         "fastboot.forceChosenSnapshotBoot" to toYesNo(bootMode.bootType == BootType.SNAPSHOT),
         "fastboot.chosenSnapshotFile" to bootMode.bootSnapshotId,
       )
-    updateKeyValueFile(avdFolder.resolve("config.ini"), updates)
+    val configFile = avdFolder.resolve("config.ini")
+    try {
+      updateKeyValueFile(configFile, updates)
+    } catch (e: IOException) {
+      thisLogger().warn("Error updating $configFile", e)
+      return
+    }
 
     // Update the cached AVD information in the AVD manager.
     val avdManagerConnection = AvdManagerConnection.getDefaultAvdManagerConnection()

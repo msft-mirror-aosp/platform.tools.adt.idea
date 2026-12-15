@@ -32,6 +32,7 @@ import com.android.tools.idea.editors.strings.action.ReloadStringResourcesAction
 import com.android.tools.idea.editors.strings.action.RemoveKeysAction;
 import com.android.tools.idea.editors.strings.action.TranslationsEditorPasteAction;
 import com.android.tools.idea.editors.strings.model.StringResourceKey;
+import com.android.tools.idea.editors.strings.table.BatchCellEdit;
 import com.android.tools.idea.editors.strings.table.FrozenColumnTableEvent;
 import com.android.tools.idea.editors.strings.table.FrozenColumnTableListener;
 import com.android.tools.idea.editors.strings.table.StringResourceTable;
@@ -44,7 +45,6 @@ import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.ActionToolbar;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.openapi.util.Disposer;
@@ -72,6 +72,7 @@ import javax.swing.LayoutFocusTraversalPolicy;
 import javax.swing.SwingConstants;
 import javax.swing.text.JTextComponent;
 import org.jetbrains.android.facet.AndroidFacet;
+import org.jetbrains.android.util.AndroidBundle;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
@@ -203,27 +204,31 @@ public class StringResourceViewPanel implements Disposable {
   }
 
   /**
-   * Deletes the currently selected translations or keys. If the currently selected column if part of the key
-   * definition (in the frozen part of the table), the full keys will be removed. If the translations are selected
-   * only those will be removed.
+   * Deletes the currently selected translations or keys. If any selected column is part of the key definition (Key,
+   * Resource Folder or Untranslatable), the full keys of the selected rows will be removed. If only string values are
+   * selected, all selected values (all selected rows times all selected columns) will be removed in one undo step.
    */
   public void deleteStrings() {
-    int modelColumn = myTable.getSelectedModelColumnIndex();
-    int modelRow = myTable.getSelectedModelRowIndex();
-    if (modelColumn < 0 || modelRow < 0) {
+    if (!myTable.hasSelectedCell()) {
       return;
     }
 
-    if (!StringResourceTableModel.isStringValueColumn(modelColumn)) {
+    if (isKeyColumnSelected(myTable)) {
       deleteSelectedKeys();
       return;
     }
 
-    int[] selectedRows = myTable.getSelectedModelRows();
-    if (selectedRows.length < 1) return;
+    List<BatchCellEdit.CellEdit> edits = myTable.getSelectedModelCells().stream()
+      .map(cell -> new BatchCellEdit.CellEdit(cell.row(), cell.column(), ""))
+      .toList();
+    if (edits.isEmpty()) return;
 
-    WriteCommandAction.runWriteCommandAction(getProject(), "Delete Strings", null, () ->
-      Arrays.stream(selectedRows).forEach(rowIndex -> myTable.getModel().setValueAt("", rowIndex, modelColumn)));
+    myTable.applyCellEdits(edits, AndroidBundle.message("translations.editor.delete.strings"));
+  }
+
+  /** Returns whether any selected column is part of the key definition (Key, Resource Folder or Untranslatable). */
+  static boolean isKeyColumnSelected(@NotNull StringResourceTable table) {
+    return Arrays.stream(table.getSelectedModelColumns()).anyMatch(column -> !StringResourceTableModel.isStringValueColumn(column));
   }
 
   @Override
@@ -239,7 +244,7 @@ public class StringResourceViewPanel implements Disposable {
 
     myTable.putInActionMap("delete", myDeleteAction);
     myTable.addFrozenColumnTableListener(new CellSelectionListener());
-    myTable.addFrozenColumnTableListener(new RemoveLocaleMouseListener(this));
+    myTable.addFrozenColumnTableListener(new RemoveLocaleMouseListener(this, myStringResourceWriterFactory));
 
     JPopupMenu menu = new JPopupMenu();
     JMenuItem goTo = menu.add(myGoToAction);

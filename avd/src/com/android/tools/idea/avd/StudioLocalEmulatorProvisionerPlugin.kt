@@ -17,7 +17,7 @@ package com.android.tools.idea.avd
 
 import com.android.adblib.ConnectedDevice
 import com.android.adblib.tools.aiglasses.AiGlassesPairing
-import com.android.adblib.tools.aiglasses.ShellCommandException
+import com.android.adblib.utils.createChildScope
 import com.android.sdklib.deviceprovisioner.ActivationAction
 import com.android.sdklib.deviceprovisioner.AvdDeviceError
 import com.android.sdklib.deviceprovisioner.AvdScanner
@@ -26,9 +26,11 @@ import com.android.sdklib.deviceprovisioner.ColdBootAction
 import com.android.sdklib.deviceprovisioner.CreateDeviceAction
 import com.android.sdklib.deviceprovisioner.DeactivationAction
 import com.android.sdklib.deviceprovisioner.DeviceAction
+import com.android.sdklib.deviceprovisioner.DeviceActionDisabledException
 import com.android.sdklib.deviceprovisioner.DeviceActionException
 import com.android.sdklib.deviceprovisioner.DeviceError
 import com.android.sdklib.deviceprovisioner.DeviceHandle
+import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceProvisionerPlugin
 import com.android.sdklib.deviceprovisioner.DeviceState
 import com.android.sdklib.deviceprovisioner.DeviceState.Connected
@@ -36,7 +38,6 @@ import com.android.sdklib.deviceprovisioner.DeviceState.Disconnected
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.Extension
 import com.android.sdklib.deviceprovisioner.GlassesPairableDeviceHandle
-import com.android.sdklib.deviceprovisioner.LocalEmulatorContext
 import com.android.sdklib.deviceprovisioner.LocalEmulatorDeviceHandle
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProvisionerPlugin
@@ -62,7 +63,7 @@ import com.android.tools.idea.avdmanager.AccelerationErrorSolution
 import com.android.tools.idea.avdmanager.AvdManagerConnection
 import com.android.tools.idea.avdmanager.RunningAvdTracker
 import com.android.tools.idea.avdmanager.checkAcceleration
-import com.android.tools.idea.avdmanager.logHypervisorMigrationEvent
+import com.android.tools.idea.deviceprovisioner.ActivatableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.DeletableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.DuplicatableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.EditableDeviceHandle
@@ -70,11 +71,12 @@ import com.android.tools.idea.deviceprovisioner.GlassesInteractivePairableDevice
 import com.android.tools.idea.deviceprovisioner.NotificationBannersExtension
 import com.android.tools.idea.deviceprovisioner.ShowableOnDiskDeviceHandle
 import com.android.tools.idea.deviceprovisioner.StudioDefaultDeviceActionPresentation
+import com.android.tools.idea.deviceprovisioner.runCatchingDeviceActionException
 import com.android.tools.idea.sdk.AndroidSdks
 import com.android.tools.idea.sdk.SdkDownloadState
 import com.android.tools.idea.sdk.SdkDownloadTracker
 import com.android.tools.idea.sdk.wizard.SdkQuickfixUtils
-import com.google.wireless.android.sdk.stats.EmulatorWindowsHypervisorMigrationEvent
+import com.android.utils.throwIfCancellation
 import com.google.wireless.android.sdk.stats.GlassesPairingEvent
 import com.intellij.icons.AllIcons
 import com.intellij.ide.actions.RevealFileAction
@@ -85,41 +87,60 @@ import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.diagnostic.thisLogger
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DoNotAskOption
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.wm.WindowManager
+import com.intellij.platform.ide.progress.BackgroundTaskOwner
+import com.intellij.platform.ide.progress.withBackgroundProgress
+import com.intellij.platform.util.progress.reportProgressScope
+import com.intellij.platform.util.progress.withProgressText
 import com.intellij.ui.EditorNotificationPanel
 import icons.StudioIcons
 import java.awt.Component
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.annotations.TestOnly
+
+private val STOP_WAIT_TIMEOUT = 30.seconds
+private val BOND_PROBE_TIMEOUT = 2.seconds
+private val PHONE_UNPAIR_TIMEOUT = 10.seconds
+
+// Serializes paired-device user-settings.ini read-modify-write calls across handles and GlassesPairingStateManager.
+private val pairedSettingsLock = Any()
 
 class StudioLocalEmulatorProvisionerPlugin(
   val scope: CoroutineScope,
   val basePlugin: LocalEmulatorProvisionerPlugin,
-  val context: LocalEmulatorContext,
   val project: Project?,
   val avdScanner: AvdScanner,
   val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -130,7 +151,7 @@ class StudioLocalEmulatorProvisionerPlugin(
     return if (extensionClass == NotificationBannersExtension::class.java) {
       @Suppress("UNCHECKED_CAST") NotificationBannersExtension(notificationBanners) as T
     } else {
-      basePlugin.extension(extensionClass)
+      null
     }
   }
 
@@ -149,7 +170,7 @@ class StudioLocalEmulatorProvisionerPlugin(
         for (baseHandle in baseHandles) {
           wrappedHandles.add(
             handles.computeIfAbsent(baseHandle as LocalEmulatorDeviceHandle) {
-              StudioLocalEmulatorDeviceHandle(project, baseHandle, context, devices, ioDispatcher)
+              StudioLocalEmulatorDeviceHandle(project, baseHandle, devices, ioDispatcher)
             }
           )
         }
@@ -160,8 +181,8 @@ class StudioLocalEmulatorProvisionerPlugin(
   }
 
   private val notificationBanners: StateFlow<List<EditorNotificationPanel>> =
-    combine(devices, accelerationError, dismissedErrors) { deviceList, accelError, dismissed ->
-        if (deviceList.isEmpty() || accelError == AccelerationErrorCode.ALREADY_INSTALLED || dismissed.contains(accelError)) emptyList()
+    combine(devices.map { it.isNotEmpty() }.distinctUntilChanged(), accelerationError) { hasDevices, accelError ->
+        if (!hasDevices || accelError == AccelerationErrorCode.ALREADY_INSTALLED) emptyList()
         else listOf(EmulatorCheckResultBanner(accelError))
       }
       .stateIn(scope, SharingStarted.Eagerly, emptyList())
@@ -186,41 +207,27 @@ class StudioLocalEmulatorProvisionerPlugin(
     scope.launch(Dispatchers.Default) { accelerationError.value = checkAcceleration(AndroidSdks.getInstance().tryToChooseSdkHandler()) }
   }
 
-  private inner class EmulatorCheckResultBanner(accelError: AccelerationErrorCode) :
-    EditorNotificationPanel(if (accelError.isInfo()) Status.Info else Status.Error) {
+  private inner class EmulatorCheckResultBanner(accelError: AccelerationErrorCode) : EditorNotificationPanel(Status.Error) {
     init {
       text = "<html>" + accelError.problem + "</html>"
-      icon(if (accelError.isInfo()) StudioIcons.Common.INFO else StudioIcons.Common.ERROR)
+      icon(StudioIcons.Common.ERROR)
       createActionLabel(accelError.solution.description) {
         AccelerationErrorSolution.getActionForFix(accelError, project, { refreshAccelerationCheck() }, null).run()
       }
-      if (accelError == AccelerationErrorCode.WHPX_RECOMMENDED) {
-        logHypervisorMigrationEvent(EmulatorWindowsHypervisorMigrationEvent.Action.BANNER_SHOW)
-      }
-      if (accelError.isInfo()) {
-        setCloseAction {
-          isVisible = false
-          dismissedErrors.update { it + accelError }
-        }
-      }
     }
-  }
-
-  companion object {
-    private val dismissedErrors = MutableStateFlow<Set<AccelerationErrorCode>>(emptySet())
   }
 }
 
 class StudioLocalEmulatorDeviceHandle(
   private val project: Project?,
   private val baseDeviceHandle: LocalEmulatorDeviceHandle,
-  private val context: LocalEmulatorContext,
   private val deviceHandleFlow: StateFlow<List<StudioLocalEmulatorDeviceHandle>>,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val edtDispatcher: CoroutineContext = Dispatchers.EDT,
 ) :
   GlassesPairableDeviceHandle by baseDeviceHandle,
   GlassesInteractivePairableDeviceHandle,
+  ActivatableDeviceHandle,
   EditableDeviceHandle,
   DuplicatableDeviceHandle,
   ShowableOnDiskDeviceHandle,
@@ -232,17 +239,58 @@ class StudioLocalEmulatorDeviceHandle(
   private val downloadTracker
     get() = SdkDownloadTracker.instance
 
+  @Volatile private var stopWaitTimeout: Duration = STOP_WAIT_TIMEOUT
+  @Volatile private var bondProbeTimeout: Duration = BOND_PROBE_TIMEOUT
+  @Volatile private var phoneUnpairTimeout: Duration = PHONE_UNPAIR_TIMEOUT
+
+  @TestOnly
+  internal fun setUnpairTimeoutsForTest(
+    stopWaitTimeout: Duration = this.stopWaitTimeout,
+    bondProbeTimeout: Duration = this.bondProbeTimeout,
+    phoneUnpairTimeout: Duration = this.phoneUnpairTimeout,
+  ) {
+    this.stopWaitTimeout = stopWaitTimeout
+    this.bondProbeTimeout = bondProbeTimeout
+    this.phoneUnpairTimeout = phoneUnpairTimeout
+  }
+
+  private val lockService
+    get() = service<GlassesPairingLockService>()
+
+  private val isUnpairingActive: Boolean
+    get() = lockService.isUnpairing(id)
+
+  private val isUnpairingFlow: Flow<Boolean> = lockService.unpairingDevices.map { id in it }.distinctUntilChanged()
+
+  private fun currentDeviceState(): DeviceState =
+    computeDeviceState(baseDeviceHandle.state, downloadTracker.downloadStates.value, isUnpairingActive)
+
   override val stateFlow: StateFlow<DeviceState> =
-    combine(baseDeviceHandle.stateFlow, downloadTracker.downloadStates) { baseState, downloadStates ->
+    combine(baseDeviceHandle.stateFlow, downloadTracker.downloadStates, isUnpairingFlow, ::computeDeviceState)
+      .stateIn(scope, SharingStarted.Eagerly, currentDeviceState())
+
+  private fun computeDeviceState(
+    baseState: DeviceState,
+    downloadStates: Map<String, SdkDownloadState>,
+    unpairing: Boolean,
+  ): DeviceState =
+    when {
+      unpairing ->
+        when (baseState) {
+          is Disconnected -> baseState.copy(isTransitioning = true, status = "Unpairing...")
+          is Connected -> baseState.copy(isTransitioning = true, isReady = false, status = "Unpairing...")
+        }
+      baseState is Disconnected -> {
         val path = AvdManagerConnection.getRequiredSystemImagePath(avdInfo)
         val downloadState = path?.let { downloadStates[it] }
-        if (baseState is Disconnected && downloadState is SdkDownloadState.InProgress) {
+        if (downloadState is SdkDownloadState.InProgress) {
           baseState.copy(isTransitioning = true, status = downloadState.systemImageMessage())
         } else {
           baseState
         }
       }
-      .stateIn(scope, SharingStarted.Eagerly, baseDeviceHandle.state)
+      else -> baseState
+    }
 
   // This override is necessary to avoid delegating to baseDeviceHandle
   override val state: DeviceState
@@ -258,9 +306,6 @@ class StudioLocalEmulatorDeviceHandle(
   private val logger: Logger
     get() = thisLogger()
 
-  private val adbLogger
-    get() = context.logger
-
   private suspend fun refreshDevices() {
     baseDeviceHandle.avdScanner.rescan()
   }
@@ -271,31 +316,145 @@ class StudioLocalEmulatorDeviceHandle(
     suspend (Component?, Project?, Flow<List<DeviceHandle>>, DeviceHandle?, DeviceHandle?) -> GlassesPairingResult? =
     GlassesPairingWizard::show
 
+  override fun addPairedGlasses(glassesId: DeviceId, mac: String?) =
+    synchronized(pairedSettingsLock) { baseDeviceHandle.addPairedGlasses(glassesId, mac) }
+
+  override fun removePairedGlasses(glassesId: DeviceId) =
+    synchronized(pairedSettingsLock) { baseDeviceHandle.removePairedGlasses(glassesId) }
+
+  override fun updatePairedPhone(phoneHandle: GlassesPairableDeviceHandle?) =
+    synchronized(pairedSettingsLock) { baseDeviceHandle.updatePairedPhone(phoneHandle) }
+
+  override fun clearPairedGlasses() = synchronized(pairedSettingsLock) { baseDeviceHandle.clearPairedGlasses() }
+
   internal fun refreshDevicesAsync() {
     baseDeviceHandle.avdScanner.rescanAsync()
   }
 
   private val defaultPresentation: DeviceAction.DefaultPresentation = StudioDefaultDeviceActionPresentation
 
-  private suspend fun doActivate(action: suspend () -> Unit) {
-    // If we have a companion phone, launch it in parallel when we launch.
-    val companionHandle = state.properties.pairedPhoneId?.let { phoneId -> deviceHandleFlow.value.find { it.id == phoneId } }
-    if (companionHandle != null && companionHandle.activationAction.presentation.value.enabled) {
-      coroutineScope {
-        launch { baseDeviceHandle.activate(action) }
-        launch { companionHandle.activationAction.activate() }
+  private val isWaitingForSystemImage = AtomicBoolean(false)
+
+  override suspend fun activate(
+    project: Project?,
+    forceLaunchInToolWindow: Boolean,
+    bootMode: BootMode?,
+  ) {
+    if (isUnpairingActive) {
+      throw DeviceActionException("Unable to launch ${state.properties.title}: unpair is in progress.")
+    }
+    val effectiveProject = project ?: this.project
+    awaitSystemImageDownloadIfNeeded(effectiveProject)
+    if (isUnpairingActive) {
+      throw DeviceActionException("Unable to launch ${state.properties.title}: unpair is in progress.")
+    }
+    // Compute from live inputs so activating right after unpairGlasses() finishes
+    // does not observe stale stateIn emissions on stateFlow or activationAction.presentation.
+    val currentState = currentDeviceState()
+    val activationPresentation = defaultPresentation.activationAction.forActivatableState(currentState)
+    if (!activationPresentation.enabled) {
+      val reason = activationPresentation.detail?.let { ": $it" } ?: "."
+      throw DeviceActionException("Unable to launch ${currentState.properties.title}$reason")
+    }
+    val resolvedBootMode = bootMode ?: BootMode.fromProperties(avdInfo.properties)
+    avdManagerConnection.checkAvdPreLaunch(effectiveProject, avdInfo)
+
+    // Create a scope that can outlive this method, but will terminate when either launch is aborted, completed, or the progress completes.
+    val launchProgressScope = effectiveProject?.let { scope.createChildScope() }
+    suspend fun activateSelf() {
+      try {
+        launchProgressScope?.launch {
+          withBackgroundProgress(effectiveProject, "Launching emulator") {
+            reportProgressScope(80) { reporter ->
+              withProgressText("Starting ${currentState.properties.title}...") {
+                repeat(80) { reporter.itemStep { delay(100) } }
+              }
+            }
+          }
+          launchProgressScope.cancel()
+        }
+        baseDeviceHandle.activate {
+          startAvd(effectiveProject, avdInfo, forceLaunchInToolWindow, resolvedBootMode)
+        }
+        launchProgressScope?.launch {
+          baseDeviceHandle.stateFlow.first { !it.isTransitioning || it.isReady || it.status == "Shutting down" }
+          launchProgressScope.cancel()
+        }
+      } catch (t: Throwable) {
+        launchProgressScope?.cancel()
+        throw t
       }
-    } else {
-      baseDeviceHandle.activate(action)
     }
 
-    if (state.properties.deviceType == DeviceType.AI_GLASSES && state.properties.pairedPhoneId == null) {
+    // If we have a companion phone, launch it in parallel when we launch.
+    val companionHandle = currentState.properties.pairedPhoneId?.let { phoneId -> deviceHandleFlow.value.find { it.id == phoneId } }
+    if (companionHandle != null && companionHandle.activationAction.presentation.value.enabled) {
+      coroutineScope {
+        launch { activateSelf() }
+        launch {
+          runCatchingDeviceActionException(effectiveProject, companionHandle.state.properties.title) {
+            companionHandle.activate(effectiveProject, forceLaunchInToolWindow)
+          }
+        }
+      }
+    } else {
+      activateSelf()
+    }
+
+    if (currentState.properties.deviceType == DeviceType.AI_GLASSES && currentState.properties.pairedPhoneId == null) {
       scope.launch {
-        val state = withTimeoutOrNull(2.minutes) { awaitReady() } ?: return@launch
+        val state =
+          try {
+            withTimeoutOrNull(2.minutes) { awaitReady() }
+          } catch (_: DeviceActionException) {
+            null
+          } ?: return@launch
         if (state.connectedDevice.isUnpaired()) {
           launchAutomaticGlassesPairing()
         }
       }
+    }
+  }
+
+  /**
+   * If this AVD is stopped with [AvdStatus.ERROR_IMAGE_MISSING] while its required system image is actively being downloaded, suspends
+   * until the download finishes and refreshes AVD state before proceeding.
+   */
+  private suspend fun awaitSystemImageDownloadIfNeeded(effectiveProject: Project?) {
+    if (!baseDeviceHandle.state.isStopped() || avdInfo.status != AvdStatus.ERROR_IMAGE_MISSING) {
+      return
+    }
+    val requiredImagePath = AvdManagerConnection.getRequiredSystemImagePath(avdInfo) ?: return
+    if (downloadTracker.downloadStates.value[requiredImagePath] !is SdkDownloadState.InProgress) {
+      return
+    }
+
+    if (!isWaitingForSystemImage.compareAndSet(false, true)) {
+      throw DeviceActionDisabledException("${state.properties.title} is already waiting for system image download.")
+    }
+    try {
+      val taskOwner = effectiveProject?.let(BackgroundTaskOwner::project) ?: BackgroundTaskOwner.allFrames()
+      val downloadState =
+        withBackgroundProgress(taskOwner, "Waiting for system image for ${state.properties.title}...") {
+          downloadTracker.downloadStates.map { it[requiredImagePath] }.first { it !is SdkDownloadState.InProgress }
+        }
+
+      if (downloadState != SdkDownloadState.Completed) {
+        throw DeviceActionException("Failed to download system image for ${state.properties.title}.")
+      }
+
+      val missingImageMessage =
+        (baseDeviceHandle.state.error as? AvdDeviceError)?.takeIf { it.status == AvdStatus.ERROR_IMAGE_MISSING }?.message
+      withContext(ioDispatcher) { refreshDevices() }
+      withTimeoutOrNull(5.seconds) {
+        activationAction.presentation.first { presentation ->
+          presentation.enabled ||
+            !baseDeviceHandle.state.isStopped() ||
+            (missingImageMessage != null && presentation.detail != null && presentation.detail != missingImageMessage)
+        }
+      }
+    } finally {
+      isWaitingForSystemImage.set(false)
     }
   }
 
@@ -311,21 +470,24 @@ class StudioLocalEmulatorDeviceHandle(
       }
     }
 
-  private suspend fun startAvd(avdInfo: AvdInfo, bootMode: BootMode): Unit =
+  private suspend fun startAvd(
+    project: Project?,
+    avdInfo: AvdInfo,
+    forceLaunchInToolWindow: Boolean,
+    bootMode: BootMode,
+  ): Process =
     // Note: the original DeviceManager does this in UI thread, but this may call
     // @Slow methods so switch
-    withContext(Dispatchers.Default) { avdManagerConnection.startAvd(project, avdInfo, bootMode = bootMode) }
+    withContext(Dispatchers.Default) {
+      avdManagerConnection.startAvdProcess(project, avdInfo, forceLaunchInToolWindow, bootMode)
+    }
 
   override val activationAction =
     object : ActivationAction {
       override val presentation = defaultPresentation.fromContext().enabledIfActivatable()
 
       override suspend fun activate() {
-        doActivate {
-          // Consult the config to see what the default boot method is.
-          val bootMode = BootMode.fromProperties(avdInfo.properties)
-          startAvd(avdInfo, bootMode)
-        }
+        this@StudioLocalEmulatorDeviceHandle.activate(bootMode = null)
       }
     }
 
@@ -334,7 +496,7 @@ class StudioLocalEmulatorDeviceHandle(
       override val presentation = defaultPresentation.fromContext().enabledIfActivatable()
 
       override suspend fun activate() {
-        doActivate { startAvd(avdInfo, ColdBoot) }
+        activate(bootMode = ColdBoot)
       }
     }
 
@@ -345,13 +507,27 @@ class StudioLocalEmulatorDeviceHandle(
     override val presentation = defaultPresentation.fromContext().enabledIfActivatable()
 
     override suspend fun snapshots(): List<LocalEmulatorSnapshot> =
-      withContext(ioDispatcher) { LocalEmulatorSnapshotReader(adbLogger).readSnapshots(avdInfo.dataFolderPath.resolve("snapshots")) }
+      withContext(ioDispatcher) { LocalEmulatorSnapshotReader(logger::warn).readSnapshots(avdInfo.dataFolderPath.resolve("snapshots")) }
 
     override suspend fun activate(snapshot: Snapshot) {
-      doActivate {
-        val snapshotName = (snapshot as LocalEmulatorSnapshot).path.fileName.toString()
-        startAvd(avdInfo, BootSnapshot(snapshotName))
+      val snapshotName = (snapshot as LocalEmulatorSnapshot).path.fileName.toString()
+      activate(bootMode = BootSnapshot(snapshotName))
+    }
+  }
+
+  private suspend fun deactivateDevice() {
+    baseDeviceHandle.deactivate {
+      baseDeviceHandle.emulatorConsole?.let {
+        try {
+          it.kill()
+          runningAvdTracker.shuttingDown(avdInfo.dataFolderPath)
+          return@deactivate
+        } catch (e: IOException) {
+          // Connection to emulator console is closed, possibly due to a harmless race condition.
+          logger.debug("Failed to shutdown via emulator console; falling back to AvdManager", e)
+        }
       }
+      withContext(Dispatchers.Default) { avdManagerConnection.stopAvd(avdInfo) }
     }
   }
 
@@ -363,19 +539,10 @@ class StudioLocalEmulatorDeviceHandle(
 
       /** Attempts to stop the AVD. We can either use the emulator console or AvdManager (which uses a shell command to kill the process) */
       override suspend fun deactivate() {
-        baseDeviceHandle.deactivate {
-          baseDeviceHandle.emulatorConsole?.let {
-            try {
-              it.kill()
-              runningAvdTracker.shuttingDown(avdInfo.dataFolderPath)
-              return@deactivate
-            } catch (e: IOException) {
-              // Connection to emulator console is closed, possibly due to a harmless race condition.
-              logger.debug("Failed to shutdown via emulator console; falling back to AvdManager", e)
-            }
-          }
-          withContext(Dispatchers.Default) { avdManagerConnection.stopAvd(avdInfo) }
+        if (isUnpairingActive) {
+          throw DeviceActionException("Unable to stop ${state.properties.title}: unpair is in progress.")
         }
+        deactivateDevice()
       }
     }
 
@@ -420,7 +587,7 @@ class StudioLocalEmulatorDeviceHandle(
     RevealFileAction.openDirectory(avdInfo.dataFolderPath)
   }
 
-  override fun isDuplicateEnabled(): Boolean = state.isStopped()
+  override fun isDuplicateEnabled(): Boolean = !isUnpairingActive && state.isStopped()
 
   override fun duplicate(project: Project?, parent: Component?) {
     if (!isDuplicateEnabled()) return
@@ -433,6 +600,9 @@ class StudioLocalEmulatorDeviceHandle(
       override val presentation = defaultPresentation.fromContext().enabledIfStopped()
 
       override suspend fun wipeData() {
+        if (isUnpairingActive) {
+          throw DeviceActionException("Unable to wipe data on ${state.properties.title}: unpair is in progress.")
+        }
         withContext(ioDispatcher) {
           val properties = state.properties
           val hasCompanions = properties.pairedPhoneId != null || properties.pairedGlassesInfos.isNotEmpty()
@@ -458,9 +628,12 @@ class StudioLocalEmulatorDeviceHandle(
       }
     }
 
-  override fun isDeleteEnabled() = state.isStopped()
+  override fun isDeleteEnabled() = !isUnpairingActive && state.isStopped()
 
   override suspend fun delete(project: Project?) {
+    if (isUnpairingActive) {
+      throw DeviceActionException("Unable to delete ${state.properties.title}: unpair is in progress.")
+    }
     withContext(ioDispatcher) {
       val properties = state.properties
       val hasCompanions = properties.pairedPhoneId != null || properties.pairedGlassesInfos.isNotEmpty()
@@ -490,7 +663,7 @@ class StudioLocalEmulatorDeviceHandle(
     }
   }
 
-  private suspend fun unpairFromCompanions(): Boolean {
+  private fun unpairFromCompanions(): Boolean {
     val properties = state.properties
     logger.info("Unpairing companions for device $id")
     try {
@@ -503,13 +676,12 @@ class StudioLocalEmulatorDeviceHandle(
         // so this is a no-op.
         properties.pairedGlassesInfos.forEach { glassesInfo ->
           val glassesHandle = deviceHandleFlow.value.find { it.id == glassesInfo.id }
-          glassesHandle?.updatePairedPhone(null)
+          glassesHandle?.takeUnless { it.isUnpairingActive }?.updatePairedPhone(null)
         }
       }
       return true
-    } catch (e: CancellationException) {
-      throw e
     } catch (e: Exception) {
+      e.throwIfCancellation()
       logger.warn("Failed to unpair companions from $id", e)
       return false
     }
@@ -521,13 +693,13 @@ class StudioLocalEmulatorDeviceHandle(
   suspend fun launchAutomaticGlassesPairing() {
     if (PropertiesComponent.getInstance().isTrueValue(aiGlassesAutoPairingDisabledPropertyKey)) return
     val lockService = service<GlassesPairingLockService>()
-    if (lockService.isWizardOpen.value) return
+    if (lockService.isWizardOpen.value || isUnpairingActive) return
 
     withContext(edtDispatcher) {
-      if (lockService.isWizardOpen.value) return@withContext
+      if (lockService.isWizardOpen.value || isUnpairingActive) return@withContext
       val parent = WindowManager.getInstance().suggestParentWindow(project)
       while (!pairGlasses(parent, project)) {
-        if (confirmPairingWizardCancellation()) break
+        if (isUnpairingActive || confirmPairingWizardCancellation()) break
       }
     }
   }
@@ -551,16 +723,22 @@ class StudioLocalEmulatorDeviceHandle(
       )
       .ask(project)
 
-  override fun isPairGlassesEnabled(): Boolean =
-    !service<GlassesPairingLockService>().isWizardOpen.value &&
-      when (val properties = state.properties) {
+  private fun computePairGlassesEnabled(deviceState: DeviceState, isWizardOpen: Boolean, isUnpairing: Boolean): Boolean =
+    !isUnpairing &&
+      !isWizardOpen &&
+      when (val properties = deviceState.properties) {
         is LocalEmulatorProperties ->
           properties.deviceType == DeviceType.AI_GLASSES ||
             (properties.deviceType == DeviceType.HANDHELD && properties.isAiGlassesCompatible)
         else -> false
       }
 
+  override val isPairGlassesEnabled: StateFlow<Boolean> =
+    combine(stateFlow, lockService.isWizardOpen, isUnpairingFlow, ::computePairGlassesEnabled)
+      .stateIn(scope, SharingStarted.Eagerly, computePairGlassesEnabled(state, lockService.isWizardOpen.value, isUnpairingActive))
+
   override suspend fun pairGlasses(parent: Component?, project: Project?): Boolean {
+    if (isUnpairingActive) return false
     val isGlasses = state.properties.deviceType == DeviceType.AI_GLASSES
     val glassesParam = if (isGlasses) this else null
     val phoneParam = if (isGlasses) null else this
@@ -573,12 +751,27 @@ class StudioLocalEmulatorDeviceHandle(
       val mac = result.glassesMacAddress
       if (pairedPhone != null && pairedGlasses != null) {
         try {
-          withContext(ioDispatcher) {
-            pairedPhone.addPairedGlasses(pairedGlasses.id, mac)
-            pairedGlasses.updatePairedPhone(pairedPhone)
-            refreshDevices()
-            logger.info("Successfully paired glasses ${pairedGlasses.id} with phone ${pairedPhone.id}")
-          }
+          val persisted =
+            withContext(ioDispatcher) {
+              val wrote =
+                synchronized(pairedSettingsLock) {
+                  if (pairedGlasses.isUnpairingActive || pairedPhone.isUnpairingActive) {
+                    false
+                  } else {
+                    pairedPhone.addPairedGlasses(pairedGlasses.id, mac)
+                    pairedGlasses.updatePairedPhone(pairedPhone)
+                    true
+                  }
+                }
+              if (!wrote) {
+                logger.info("Skipping pairing persistence for ${pairedGlasses.id} with ${pairedPhone.id}: unpair is in progress")
+                return@withContext false
+              }
+              refreshDevices()
+              logger.info("Successfully paired glasses ${pairedGlasses.id} with phone ${pairedPhone.id}")
+              true
+            }
+          if (!persisted) return false
           // Wait for the pairing status to update, then show the devices side by side.
           scope.launch {
             withTimeoutOrNull(5.seconds) {
@@ -608,109 +801,171 @@ class StudioLocalEmulatorDeviceHandle(
     return false
   }
 
-  override fun isUnpairGlassesEnabled(): Boolean =
-    state.properties.deviceType == DeviceType.AI_GLASSES && state.properties.pairedPhoneId != null && !state.isTransitioning
+  private fun computeUnpairGlassesEnabled(deviceState: DeviceState, isWizardOpen: Boolean, isUnpairing: Boolean): Boolean =
+    !isUnpairing &&
+      !isWizardOpen &&
+      deviceState.properties.deviceType == DeviceType.AI_GLASSES &&
+      deviceState.properties.pairedPhoneId != null &&
+      !deviceState.isTransitioning
+
+  override val isUnpairGlassesEnabled: StateFlow<Boolean> =
+    combine(stateFlow, lockService.isWizardOpen, isUnpairingFlow, ::computeUnpairGlassesEnabled)
+      .stateIn(scope, SharingStarted.Eagerly, computeUnpairGlassesEnabled(state, lockService.isWizardOpen.value, isUnpairingActive))
+
+  private suspend inline fun <T> runBestEffort(failureMessage: String, block: () -> T): T? =
+    try {
+      block()
+    } catch (e: Exception) {
+      if (e is ProcessCanceledException) throw e
+      // Preserve caller/timeout cancellation while treating foreign-scope cancellations (e.g. device disconnect) as best-effort failures.
+      currentCoroutineContext().ensureActive()
+      if (e is CancellationException) {
+        logger.warn("$failureMessage: $e")
+      } else {
+        logger.warn(failureMessage, e)
+      }
+      null
+    }
+
+  private suspend fun stopForUnpair(title: String) {
+    if (baseDeviceHandle.state.isStopped()) return
+    val stopped =
+      runBestEffort("Failed to deactivate glasses AVD $title") {
+        withTimeoutOrNull(stopWaitTimeout) {
+          while (!baseDeviceHandle.state.isStopped()) {
+            val current = baseDeviceHandle.state
+            if (current is Disconnected) {
+              // Activation is starting up; wait until it connects or aborts back to stopped.
+              baseDeviceHandle.stateFlow.first { it is Connected || it.isStopped() }
+            } else {
+              try {
+                deactivateDevice()
+              } catch (_: DeviceActionDisabledException) {
+                // Another transition is already in progress; wait for state to advance before retrying.
+                baseDeviceHandle.stateFlow.first { it != current }
+              }
+            }
+          }
+          true
+        }
+      } == true
+    if (!stopped) {
+      GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.UNPAIR_FAILED)
+      throw DeviceActionException("Failed to stop $title emulator process.")
+    }
+  }
 
   override suspend fun unpairGlasses(parent: Component?) {
-    GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.UNPAIR_ACTION_CLICKED)
-    val properties = state.properties
-    val phoneId = properties.pairedPhoneId
-    val glassesId = this.id
-
-    val phoneHandle = phoneId?.let { id -> deviceHandleFlow.value.find { it.id == id } }
-    // Multi-tier MAC resolution: if the phone's host .ini lacks the glasses MAC, query the
-    // live glasses AVD directly via getBluetoothAddress() so the IDE can construct and dispatch
-    // the targeted UNPAIR broadcast intent to the companion app running on the phone.
-    val glassesMac =
-      phoneHandle?.state?.properties?.pairedGlassesInfos?.find { it.id == glassesId }?.mac
-        ?: state.connectedDevice?.let { dev -> with(AiGlassesPairing(dev.session)) { dev.getBluetoothAddress() } }
-    if (phoneHandle != null && glassesMac != null) {
-      val phoneDevice = phoneHandle.state.connectedDevice
-      if (phoneDevice != null) {
-        try {
-          val adbSession = phoneDevice.session
-          val pairing = AiGlassesPairing(adbSession)
-          withContext(ioDispatcher) { with(pairing) { phoneDevice.sendUnpairCommand(glassesMac) } }
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: ShellCommandException) {
-          logger.warn("Failed to send unpair command to companion phone ${phoneHandle.state.properties.title}", e)
-        } catch (e: IOException) {
-          logger.warn("Network I/O failure sending unpair command to companion phone ${phoneHandle.state.properties.title}", e)
-        }
-      }
+    val lockService = service<GlassesPairingLockService>()
+    if (!lockService.tryStartUnpair(id)) {
+      throw DeviceActionException("Unpair is already in progress for ${state.properties.title}.")
     }
+    try {
+      GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.UNPAIR_ACTION_CLICKED)
+      val properties = state.properties
+      val glassesId = id
+      val phoneHandle = properties.pairedPhoneId?.let { phoneId -> deviceHandleFlow.value.find { it.id == phoneId } }
 
-    // 2. If Glasses (Self) is running or transitioning, deactivate it and wait for it to fully stop
-    if (!state.isStopped()) {
-      val stopped =
-        try {
-          deactivationAction.deactivate()
-          withTimeoutOrNull(30.seconds) { stateFlow.first { it.isStopped() } } != null
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: DeviceActionException) {
-          logger.warn("Failed to deactivate glasses AVD ${properties.title}", e)
-          false
-        }
-      if (!stopped) {
-        GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.UNPAIR_FAILED)
-        withContext(edtDispatcher) {
-          Messages.showErrorDialog(project, "Failed to stop ${properties.title} emulator process.", "Unpair Error")
-        }
-        return
-      }
-    }
+      // Resolve the glasses MAC while the glasses AVD may still be online.
+      val glassesMac =
+        phoneHandle?.state?.properties?.pairedGlassesInfos?.find { it.id == glassesId }?.mac?.trim()?.ifBlank { null }
+          ?: state.connectedDevice?.let { dev ->
+            runBestEffort("Failed to read Bluetooth address from ${properties.title}") {
+                withTimeoutOrNull(bondProbeTimeout) { with(AiGlassesPairing(dev.session)) { dev.getBluetoothAddress() } }
+              }
+              ?.trim()
+              ?.ifBlank { null }
+          }
 
-    // 3. Wipe Glasses (Self) userdata directly via avdManagerConnection
-    val wipeSuccess =
-      withContext(ioDispatcher) {
-        try {
-          avdManagerConnection.wipeUserData(avdInfo)
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: DeviceActionException) {
-          logger.warn("Action error wiping glasses AVD userdata ${properties.title}", e)
-          false
-        } catch (e: IOException) {
-          logger.warn("I/O failure wiping glasses AVD userdata ${properties.title}", e)
-          false
-        }
-      }
-    if (!wipeSuccess) {
-      GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.UNPAIR_FAILED)
-      withContext(edtDispatcher) { Messages.showErrorDialog(project, "Failed to wipe data on ${properties.title}.", "Unpair Error") }
-      return
-    }
+      stopForUnpair(properties.title)
 
-    // 4. Clear persistent settings on host symmetrically
-    val success =
-      withContext(ioDispatcher) {
-        val ok = unpairFromCompanions()
-        updatePairedPhone(null)
-        ok
+      // When already stopped with a cached MAC, no step above suspends, and withContext(NonCancellable + ...)
+      // does not check outer caller cancellation on entry.
+      currentCoroutineContext().ensureActive()
+      val failureMessage: String? =
+        withContext(NonCancellable + ioDispatcher) {
+          val wiped =
+            try {
+              avdManagerConnection.wipeUserData(avdInfo)
+            } catch (e: Exception) {
+              e.throwIfCancellation()
+              logger.warn("Failed to wipe glasses AVD userdata ${properties.title}", e)
+              false
+            }
+          if (!wiped) {
+            GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.UNPAIR_FAILED)
+            return@withContext "Failed to wipe data on ${properties.title}."
+          }
+
+          if (phoneHandle != null && phoneHandle.state.isReady && glassesMac != null) {
+            withTimeoutOrNull(phoneUnpairTimeout) {
+              runBestEffort("Failed to send unpair command to companion phone ${phoneHandle.state.properties.title}") {
+                phoneHandle.state.connectedDevice?.let { dev ->
+                  with(AiGlassesPairing(dev.session)) { dev.sendUnpairCommand(glassesMac) }
+                }
+              }
+            }
+          }
+
+          var failedTitle: String? = null
+          if (phoneHandle != null) {
+            try {
+              phoneHandle.removePairedGlasses(glassesId)
+            } catch (e: Exception) {
+              e.throwIfCancellation()
+              logger.warn("Failed to clear pairing configuration on ${phoneHandle.state.properties.title} for $glassesId", e)
+              failedTitle = phoneHandle.state.properties.title
+            }
+          }
+          try {
+            updatePairedPhone(null)
+          } catch (e: Exception) {
+            e.throwIfCancellation()
+            logger.warn("Failed to clear paired phone configuration on ${properties.title}", e)
+            if (failedTitle == null) failedTitle = properties.title
+          }
+
+          try {
+            refreshDevices()
+          } catch (e: Exception) {
+            e.throwIfCancellation()
+            logger.warn("Failed to refresh devices after unpairing ${properties.title}", e)
+          }
+
+          if (failedTitle != null) {
+            GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.UNPAIR_FAILED)
+            "Failed to clear pairing configuration on $failedTitle."
+          } else {
+            GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.UNPAIR_SUCCESSFUL)
+            null
+          }
+        }
+      // Re-check outer caller cancellation before surfacing DeviceActionException.
+      currentCoroutineContext().ensureActive()
+      if (failureMessage != null) {
+        throw DeviceActionException(failureMessage)
       }
-    if (success) {
-      GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.UNPAIR_SUCCESSFUL)
-    } else {
-      GlassesPairingUsageTracker.log(GlassesPairingEvent.EventKind.UNPAIR_FAILED)
-      withContext(edtDispatcher) {
-        val phoneTitle = phoneHandle?.state?.properties?.title ?: "companion phone"
-        Messages.showErrorDialog(project, "Failed to clear pairing configuration on $phoneTitle.", "Unpair Error")
-      }
+    } finally {
+      lockService.finishUnpair(id)
     }
   }
 
   private fun DeviceAction.Presentation.enabledIf(condition: (DeviceState) -> Boolean) =
-    stateFlow.map { this.copy(enabled = condition(it)) }.stateIn(scope, SharingStarted.Eagerly, this)
+    stateFlow.map { this.copy(enabled = condition(it)) }.stateIn(scope, SharingStarted.Eagerly, this.copy(enabled = condition(state)))
 
   private fun DeviceState.isStopped() = this is Disconnected && !this.isTransitioning
 
   private fun DeviceAction.Presentation.enabledIfStopped() = enabledIf { it.isStopped() }
 
-  private fun DeviceAction.Presentation.enabledIfActivatable() = enabledIf {
-    it.isStopped() && it.error?.severity != DeviceError.Severity.ERROR
-  }
+  private fun DeviceAction.Presentation.forActivatableState(deviceState: DeviceState): DeviceAction.Presentation =
+    when {
+      !deviceState.isStopped() -> copy(enabled = false)
+      deviceState.error?.severity == DeviceError.Severity.ERROR -> copy(enabled = false, detail = deviceState.error?.message)
+      else -> copy(enabled = true)
+    }
+
+  private fun DeviceAction.Presentation.enabledIfActivatable() =
+    stateFlow.map { forActivatableState(it) }.stateIn(scope, SharingStarted.Eagerly, forActivatableState(state))
 }
 
 /** How a system image install in each phase is described on the device it belongs to. */

@@ -56,7 +56,11 @@ import org.jetbrains.annotations.NonNls
  * section of the Directional Pad page in extended controls.
  */
 internal class GoogleAssistantDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(emulator, message("google.assistant.dialog.title", emulator.emulatorId.avdName)) {
+  AbstractExtendedControlsDialog(
+    emulator,
+    message("google.assistant.dialog.title", emulator.emulatorId.avdName),
+    ::GoogleAssistantDialog,
+  ) {
 
   private var query: String = emulator.getUserData(QUERY_KEY) ?: DEFAULT_QUERY
     set(value) {

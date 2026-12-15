@@ -58,5 +58,3 @@ genrule(
     outs = ["BUILD.bazel"],
     cmd = "cp $< $@",
 )
-
-_dev_aspect_path = package_name()

@@ -18,14 +18,19 @@ package com.android.tools.idea.npw.templateengine.viewmodel
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
+import com.android.template.engine.TemplateDefinition
 import com.android.tools.adtui.device.FormFactor
 import com.android.tools.idea.npw.model.NewProjectModel
+import com.android.tools.idea.npw.model.TemplateRendererStrategy
 import com.android.tools.idea.npw.platform.AndroidVersionsInfo
 import com.android.tools.idea.npw.templateengine.WizardConstants
+import com.android.tools.idea.wizard.template.BuildConfigurationLanguageForNewProject
+import com.android.tools.idea.wizard.template.KOTLIN_DSL_LINK
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.runReadActionBlocking
 import java.nio.file.Files
@@ -34,12 +39,40 @@ import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.name
+import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.jetbrains.android.util.AndroidBundle
 import org.jetbrains.android.util.AndroidUtils
+
+data class BuildSystem(
+  val displayName: String,
+  val helpDescription: String? = null,
+  val helpUrl: String? = null,
+) {
+  companion object {
+    val GRADLE =
+      BuildSystem(
+        displayName = BuildConfigurationLanguageForNewProject.KTS.description,
+        helpDescription = AndroidBundle.message("android.wizard.project.help.buildconfigurationlanguage.description"),
+        helpUrl = KOTLIN_DSL_LINK,
+      )
+
+    fun fromStrategy(strategy: TemplateRendererStrategy<*>) =
+      BuildSystem(
+        displayName = strategy.displayName,
+        helpDescription = strategy.helpDescription,
+        helpUrl = strategy.helpUrl,
+      )
+  }
+}
+
+data class TemplateVariant(
+  val template: TemplateDefinition,
+  val buildSystem: BuildSystem = BuildSystem.GRADLE,
+)
 
 sealed interface ValidationMessage {
   val message: String
@@ -51,8 +84,12 @@ sealed interface ValidationMessage {
 
 class ConfigureProjectViewModel(
   private val defaultParentDir: Path,
+  templates: List<TemplateDefinition>,
+  initialFormFactor: FormFactor = FormFactor.MOBILE,
   private val versionsInfo: AndroidVersionsInfo = AndroidVersionsInfo(),
   private val scope: CoroutineScope = CoroutineScope(SupervisorJob()),
+  /** All the configuration steps known by the wizard, see [steps]. */
+  private val allSteps: List<ConfigurationStep> = emptyList(),
 ) {
   val nameState = TextFieldState(WizardConstants.DEFAULT_APPLICATION_NAME)
   val packageNameState = TextFieldState("${WizardConstants.DEFAULT_PACKAGE_PREFIX}myapplication")
@@ -69,14 +106,25 @@ class ConfigureProjectViewModel(
 
   var minSdk by mutableStateOf(WizardConstants.DEFAULT_MIN_SDK)
 
-  var formFactor by mutableStateOf(FormFactor.MOBILE)
+  var formFactor by mutableStateOf(initialFormFactor)
     private set
+
+  /**
+   * The minimum API level required by the selected template, see [requiredMinSdk]. Set by [updateTemplateVariant] (it can't be computed
+   * from [selectedTemplateVariant], which is initialized after [selectedMinSdk]).
+   */
+  private var templateRequiredMinSdk by mutableIntStateOf(0)
 
   val availableMinSdks: List<AndroidVersionsInfo.VersionItem>
     get() {
-      val minSdkLimit = if (formFactor == FormFactor.MOBILE) 23 else formFactor.minOfflineApiLevel
-      return versionsInfo.getKnownTargetVersions(formFactor, minSdkLimit).filter { !it.isPreview }
+      // Like the legacy wizard, never offer less than the lowest minimum SDK of the templates
+      val formFactorMinSdk = max(formFactor.minOfflineApiLevel, WizardConstants.MIN_SDK_LIMIT)
+      // The required API level may not be selectable (e.g. above the form factor maximum), keep the form factor range in that case
+      return knownMinSdks(max(formFactorMinSdk, templateRequiredMinSdk)).ifEmpty { knownMinSdks(formFactorMinSdk) }
     }
+
+  private fun knownMinSdks(minSdkLimit: Int): List<AndroidVersionsInfo.VersionItem> =
+    versionsInfo.getKnownTargetVersions(formFactor, minSdkLimit).filter { !it.isPreview }
 
   var selectedMinSdk by mutableStateOf<AndroidVersionsInfo.VersionItem>(initSelectedMinSdk())
     private set
@@ -108,19 +156,58 @@ class ConfigureProjectViewModel(
       }
   }
 
-  var templateName by mutableStateOf("")
+  var availableTemplateVariants by mutableStateOf<List<TemplateVariant>>(emptyList())
     private set
 
-  var templateDescription by mutableStateOf("")
+  var selectedTemplateVariant by mutableStateOf(TemplateVariant(templates.first()))
     private set
 
-  fun updateTemplate(name: String, shortName: String, newFormFactor: FormFactor, minSdkDefault: String? = null) {
-    templateName = name
-    templateDescription = getTemplateDescription(shortName)
+  val isBuildConfigurationVisible: Boolean
+    get() = availableTemplateVariants.size > 1
+
+  var buildConfigurationHelpDescription by
+    mutableStateOf(AndroidBundle.message("android.wizard.project.help.buildconfigurationlanguage.description"))
+    private set
+
+  var buildConfigurationHelpUrl by mutableStateOf(KOTLIN_DSL_LINK)
+    private set
+
+  val effectiveTemplate: TemplateDefinition
+    get() = selectedTemplateVariant.template
+
+  fun updateTemplateVariant(variant: TemplateVariant) {
+    selectedTemplateVariant = variant
+    templateRequiredMinSdk = variant.template.requiredMinSdk()
+    // The new variant may require a higher minimum SDK than the current selection
+    if (selectedMinSdk !in availableMinSdks) {
+      selectTemplateDefaultMinSdk()
+    }
+  }
+
+  val templateName: String
+    get() = selectedTemplateVariant.template.name
+
+  val templateDescription: String
+    get() = getTemplateDescription(selectedTemplateVariant.template.metadata.shortName)
+
+  fun updateTemplate(template: TemplateDefinition, newFormFactor: FormFactor) {
+    updateTemplate(listOf(template), newFormFactor)
+  }
+
+  fun updateTemplate(templates: List<TemplateDefinition>, newFormFactor: FormFactor) {
+    updateTemplateVariants(templates)
     if (formFactor != newFormFactor) {
       formFactor = newFormFactor
     }
-    val found = minSdkDefault?.let { sdk ->
+    // Like the legacy wizard, the values of the template-specific steps are not carried over from a previously selected template
+    allSteps.forEach { it.reset() }
+    selectTemplateDefaultMinSdk()
+  }
+
+  /** Selects the default minimum SDK of the selected template, or the default of the form factor if it is not available. */
+  private fun selectTemplateDefaultMinSdk() {
+    val effectiveMinSdkDefault = selectedTemplateVariant.template.metadata.arguments.find { it.id == "minSdk" }?.defaultValue
+    val found = effectiveMinSdkDefault?.let { sdk ->
       availableMinSdks.find { it.minSdk.apiStringWithExtension == sdk || it.minApiLevel.toString() == sdk }
     }
     if (found != null) {
@@ -132,6 +219,31 @@ class ConfigureProjectViewModel(
     }
   }
 
+  private fun updateTemplateVariants(templates: List<TemplateDefinition>) {
+    require(templates.isNotEmpty()) { "At least one template must be provided." }
+    val strategies = TemplateRendererStrategy.EP_NAME.extensionList
+    var applicableStrategy: TemplateRendererStrategy<*>? = null
+
+    val variants = templates.map { template ->
+      val strategy = strategies.find { template.metadata.tags.contains(it.id) }
+      if (strategy != null) {
+        if (applicableStrategy == null && strategy.helpDescription != null && strategy.helpUrl != null) {
+          applicableStrategy = strategy
+        }
+        TemplateVariant(template = template, buildSystem = BuildSystem.fromStrategy(strategy))
+      } else {
+        TemplateVariant(template = template, buildSystem = BuildSystem.GRADLE)
+      }
+    }
+
+    // TODO: This should be refactored to either a static message or strategy specific messages
+    buildConfigurationHelpDescription = applicableStrategy?.helpDescription ?: BuildSystem.GRADLE.helpDescription!!
+    buildConfigurationHelpUrl = applicableStrategy?.helpUrl ?: BuildSystem.GRADLE.helpUrl!!
+
+    availableTemplateVariants = variants
+    updateTemplateVariant(variants.find { it.buildSystem == BuildSystem.GRADLE } ?: variants.first())
+  }
+
   private fun getTemplateDescription(shortName: String): String {
     return when (shortName) {
       WizardConstants.TemplateNames.EMPTY_ACTIVITY ->
@@ -139,6 +251,14 @@ class ConfigureProjectViewModel(
       else -> AndroidBundle.message("android.wizard.action.new.component", shortName)
     }
   }
+
+  /** The configuration steps shown, in order, for the selected template (e.g. the Configure step, then the C++ Standard step). */
+  val steps: List<ConfigurationStep>
+    get() = allSteps.filter { it.appliesTo(effectiveTemplate) }
+
+  /** The template arguments provided by the [steps]. */
+  val stepArguments: Map<String, String>
+    get() = steps.fold(emptyMap()) { arguments, step -> arguments + step.arguments() }
 
   var validationMessage by mutableStateOf<ValidationMessage?>(null)
     private set
@@ -153,8 +273,8 @@ class ConfigureProjectViewModel(
   private var userEditedLocation = false
 
   init {
+    updateTemplate(templates, initialFormFactor)
     locationState.setTextAndPlaceCursorAtEnd(getUniqueProjectLocation(name))
-    minSdk = selectedMinSdk.minApiLevel.toString()
     validate()
 
     scope.launch(Dispatchers.Main) {
@@ -283,4 +403,16 @@ class ConfigureProjectViewModel(
     }
     return null
   }
+}
+
+/**
+ * Returns the minimum API level required by this template, or `0` if the template has no specific requirement.
+ *
+ * A template that sets its default `minSdk` above the wizard default ([WizardConstants.DEFAULT_MIN_SDK]) does so because its sources need
+ * that API level (e.g. the "Game Activity (C++)" template uses `AImageDecoder`, which is only available from API 30), so lower values must
+ * not be offered. This mirrors the `minApi` of the corresponding legacy wizard templates.
+ */
+private fun TemplateDefinition.requiredMinSdk(): Int {
+  val defaultMinSdk = metadata.arguments.find { it.id == WizardConstants.KEY_MIN_SDK }?.defaultValue?.toIntOrNull() ?: return 0
+  return if (defaultMinSdk > WizardConstants.DEFAULT_MIN_SDK.toInt()) defaultMinSdk else 0
 }

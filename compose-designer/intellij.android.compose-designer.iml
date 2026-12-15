@@ -15,7 +15,7 @@
           <arrayArguments>
             <arrayArg name="pluginClasspaths">
               <args>
-                <arg>$MODULE_DIR$/../../../../prebuilts/tools/common/m2/repository/org/jetbrains/kotlin/kotlin-compose-compiler-plugin/2.4.0/kotlin-compose-compiler-plugin-2.4.0.jar</arg>
+                <arg>$MODULE_DIR$/../../../../prebuilts/tools/common/m2/repository/org/jetbrains/kotlin/kotlin-compose-compiler-plugin/2.5.0/kotlin-compose-compiler-plugin-2.5.0.jar</arg>
               </args>
             </arrayArg>
           </arrayArguments>
@@ -67,7 +67,7 @@
     <orderEntry type="module" module-name="intellij.android.projectSystem" />
     <orderEntry type="module" module-name="intellij.android.render-resources" />
     <orderEntry type="module" module-name="intellij.android.rendering" />
-    <orderEntry type="module" module-name="android.sdktools.visual-lint" />
+    <orderEntry type="module" module-name="android.sdktools.uicheck.common" />
     <orderEntry type="module-library">
       <library name="ui-animation-tooling-internal">
         <CLASSES>
