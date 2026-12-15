@@ -30,7 +30,7 @@ iml_module(
     name = "analytics.tests",
     iml_files = ["analytics.tests.iml"],
     kotlin_use_compose = True,
-    test_class = "com.android.analytics.AnalyticsTestSuiteBase",
+    test_class = "com.android.tools.analytics.AnalyticsTestSuiteBase",
     # do not sort: must match IML order
     test_deps = [
         "@intellij//:intellij-sdk",
