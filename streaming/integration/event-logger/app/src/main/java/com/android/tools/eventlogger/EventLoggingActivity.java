@@ -249,7 +249,7 @@ public class EventLoggingActivity extends Activity {
   @Override
   public boolean onTouchEvent(MotionEvent event) {
     Log.d(TAG, event.toString());
-    logEvent("TOUCH EVENT: " + MotionEvent.actionToString(event.getAction()) + pointersToString(event));
+    logEvent("TOUCH EVENT: " + MotionEvent.actionToString(event.getAction()) + pointersToString(event) + motionMetadataToString(event));
     if (event.getAction() == MotionEvent.ACTION_DOWN) {
       crosshair.setImageResource(R.drawable.crosshair_filled);
     }
@@ -273,6 +273,7 @@ public class EventLoggingActivity extends Activity {
       buf.append(pointersToString(event));
       showPointer(event.getX(0), event.getY(0));
     }
+    buf.append(motionMetadataToString(event));
     logEvent(buf.toString());
     return true;
   }
@@ -292,9 +293,19 @@ public class EventLoggingActivity extends Activity {
   private String pointersToString(MotionEvent event) {
     StringBuilder result = new StringBuilder();
     for (int i = 0; i < event.getPointerCount(); ++i) {
-      result.append(" (").append(getDisplayX(event, i)).append(",").append(getDisplayY(event, i)).append(") p=").append(event.getPressure(i));
+      result
+        .append(" (").append(getDisplayX(event, i)).append(",").append(getDisplayY(event, i)).append(")")
+        .append(" p=").append(event.getPressure(i))
+        .append(" t=").append(event.getToolType(i));
     }
     return result.toString();
+  }
+
+  private static String motionMetadataToString(MotionEvent event) {
+    int actionButton = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? event.getActionButton() : 0;
+    return " src=0x" + Integer.toHexString(event.getSource())
+      + " btn=0x" + Integer.toHexString(event.getButtonState())
+      + " abtn=0x" + Integer.toHexString(actionButton);
   }
 
   private static float getDisplayX(MotionEvent event, int pointerIndex) {

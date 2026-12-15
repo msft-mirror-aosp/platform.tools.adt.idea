@@ -433,8 +433,8 @@ class ScreenSharingAgentTest {
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         waitForLogs(
           listOf(
-            ".*: TOUCH EVENT: ACTION_MOVE ${outsideRight.clampedCoordinates} p=1\\.0",
-            ".*: TOUCH EVENT: ACTION_UP ${outsideRight.clampedCoordinates} p=1\\.0",
+            ".*: TOUCH EVENT: ACTION_MOVE ${outsideRight.clampedCoordinates} p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA",
+            ".*: TOUCH EVENT: ACTION_UP ${outsideRight.clampedCoordinates} p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA",
           ),
           INPUT_TIMEOUT,
         )
@@ -503,6 +503,54 @@ class ScreenSharingAgentTest {
   }
 
   @Test
+  fun hoverEvents() {
+    // Wait for at least one frame to be sure that the device's display rectangle is set.
+    waitForFirstFrame()
+    assertThat(deviceView.projectionRectangle).isNotNull()
+
+    val p1 = Point(60, 160)
+    val p2 = Point(100, 200)
+    val p3 = Point(130, 170)
+    val outsideRight = Point(190, 210)
+    assertThat(deviceView.toDeviceDisplayCoordinates(outsideRight)!!.x).isAtLeast(deviceView.deviceDisplaySize.width)
+
+    runEventLogger {
+      waitUntilAppRespondsToTouch()
+
+      fakeUi.mouse.moveTo(p1)
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForLogs(
+        listOf(
+          ".*: MOTION EVENT: ACTION_HOVER_ENTER ${p1.coordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $MOUSE_METADATA",
+          ".*: MOTION EVENT: ACTION_HOVER_MOVE ${p1.coordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $MOUSE_METADATA",
+        ),
+        INPUT_TIMEOUT,
+      )
+
+      for (p in listOf(p2, p3)) {
+        fakeUi.mouse.moveTo(p)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(".*: MOTION EVENT: ACTION_HOVER_MOVE ${p.coordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $MOUSE_METADATA", INPUT_TIMEOUT)
+      }
+
+      // Moving the pointer outside the display ends hovering at the edge of the display.
+      fakeUi.mouse.moveTo(outsideRight)
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForLog(
+        ".*: MOTION EVENT: ACTION_HOVER_EXIT ${outsideRight.clampedCoordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $MOUSE_METADATA",
+        INPUT_TIMEOUT,
+      )
+
+      // Further pointer movement outside the display does not produce any hover events.
+      fakeUi.mouse.moveTo(Point(195, 220))
+      fakeUi.keyboard.setFocus(deviceView)
+      fakeUi.keyboard.type('0'.code)
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForNextLogs(AKEYCODE_0.downUp(), INPUT_TIMEOUT)
+    }
+  }
+
+  @Test
   fun touchEvents_multitouch() {
     waitForFirstFrame()
     assertThat(deviceView.projectionRectangle).isNotNull()
@@ -517,8 +565,8 @@ class ScreenSharingAgentTest {
       PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
       waitForLogs(
         listOf(
-          ".*: MOTION EVENT: ACTION_HOVER_ENTER ${p1.coordinates} p=0\\.0",
-          ".*: MOTION EVENT: ACTION_HOVER_MOVE ${p1.coordinates} p=0\\.0",
+          ".*: MOTION EVENT: ACTION_HOVER_ENTER ${p1.coordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $MOUSE_METADATA",
+          ".*: MOTION EVENT: ACTION_HOVER_MOVE ${p1.coordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $MOUSE_METADATA",
         ),
         INPUT_TIMEOUT,
       )
@@ -530,16 +578,19 @@ class ScreenSharingAgentTest {
           PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
           waitForLogs(
             listOf(
-              ".*: MOTION EVENT: ACTION_HOVER_EXIT ${p1.coordinates} p=0\\.0",
-              ".*: TOUCH EVENT: ACTION_DOWN ${p1.coordinates} p=1\\.0",
-              ".*: TOUCH EVENT: ACTION_POINTER_DOWN\\(1\\) ${p1.coordinates} p=1\\.0 ${p1.mirroredCoordinates} p=1\\.0",
+              ".*: MOTION EVENT: ACTION_HOVER_EXIT ${p1.coordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $MOUSE_METADATA",
+              ".*: TOUCH EVENT: ACTION_DOWN ${p1.coordinates} p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA",
+              ".*: TOUCH EVENT: ACTION_POINTER_DOWN\\(1\\) ${p1.coordinates} p=1\\.0 t=$TOOL_TYPE_FINGER ${p1.mirroredCoordinates} p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA",
             ),
             INPUT_TIMEOUT,
           )
 
           fakeUi.mouse.dragTo(p2)
           PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-          waitForLog(".*: TOUCH EVENT: ACTION_MOVE ${p2.coordinates} p=1\\.0 ${p2.mirroredCoordinates} p=1\\.0", INPUT_TIMEOUT)
+          waitForLog(
+            ".*: TOUCH EVENT: ACTION_MOVE ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_FINGER ${p2.mirroredCoordinates} p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA",
+            INPUT_TIMEOUT,
+          )
         } finally {
           fakeUi.mouse.release()
         }
@@ -549,8 +600,8 @@ class ScreenSharingAgentTest {
       PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
       waitForLogs(
         listOf(
-          ".*: TOUCH EVENT: ACTION_POINTER_UP\\(1\\) ${p2.coordinates} p=1\\.0 ${p2.mirroredCoordinates} p=0\\.0",
-          ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=1\\.0",
+          ".*: TOUCH EVENT: ACTION_POINTER_UP\\(1\\) ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_FINGER ${p2.mirroredCoordinates} p=0\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA",
+          ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA",
         ),
         INPUT_TIMEOUT,
       )
@@ -723,6 +774,14 @@ class ScreenSharingAgentTest {
         else -> throw IllegalArgumentException("Unsupported modifier key code: $keyCode")
       }
 
+    private const val SOURCE_TOUCHSCREEN = 0x1002
+    private const val SOURCE_MOUSE = 0x2002
+    private const val SOURCE_STYLUS = 0x4002
+    private const val TOOL_TYPE_FINGER = 1
+    private const val TOOL_TYPE_STYLUS = 2
+    private val TOUCH_METADATA = "src=0x${(SOURCE_STYLUS or SOURCE_TOUCHSCREEN).toString(16)} btn=0x0 abtn=0x0"
+    private val MOUSE_METADATA = "src=0x${SOURCE_MOUSE.toString(16)} btn=0x0 abtn=0x0"
+
     private fun Point.clickLogs(): List<String> = listOf(pressLog(), releaseLog())
 
     private fun Point.pressLog(): String = logForTouchEventAction("ACTION_DOWN")
@@ -731,9 +790,11 @@ class ScreenSharingAgentTest {
 
     private fun Point.dragToLog(): String = logForTouchEventAction("ACTION_MOVE")
 
-    private fun Point.logForTouchEventAction(action: String): String = ".*: TOUCH EVENT: $action $coordinates p=1\\.0"
+    private fun Point.logForTouchEventAction(action: String): String =
+      ".*: TOUCH EVENT: $action $coordinates p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA"
 
-    private fun Point.scrollLog(v: Float = 0.0f, h: Float = 0.0f): String = ".*: MOTION EVENT: ACTION_SCROLL $coordinates v=$v h=$h"
+    private fun Point.scrollLog(v: Float = 0.0f, h: Float = 0.0f): String =
+      ".*: MOTION EVENT: ACTION_SCROLL $coordinates v=$v h=$h $TOUCH_METADATA"
 
     private val Point.coordinates: String
       get() {
