@@ -21,6 +21,7 @@ import static android.view.View.VISIBLE;
 import android.app.ActionBar;
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -206,6 +207,14 @@ public class EventLoggingActivity extends Activity {
     super.onAttachedToWindow();
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       getWindow().getDecorView().requestUnbufferedDispatch(InputDevice.SOURCE_ANY);
+    }
+  }
+
+  @Override
+  public void onConfigurationChanged(Configuration newConfig) {
+    super.onConfigurationChanged(newConfig);
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      logEvent("ROTATION: " + getDisplay().getRotation());
     }
   }
 

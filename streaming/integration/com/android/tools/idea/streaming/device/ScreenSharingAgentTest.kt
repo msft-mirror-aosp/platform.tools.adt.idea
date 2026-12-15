@@ -209,6 +209,74 @@ class ScreenSharingAgentTest {
   }
 
   @Test
+  fun deviceRotation() {
+    waitForFirstFrame()
+    val deviceController = deviceView.deviceController!!
+
+    runEventLogger(colorQuadrants = true) {
+      waitUntilAppRespondsToTouch()
+      var orientationResetPending = false
+      try {
+        for (orientation in listOf(1, 2, 3, 0)) {
+          if (orientation != 0) {
+            orientationResetPending = true
+          }
+          deviceController.sendControlMessage(SetDeviceOrientationMessage(orientation))
+          waitForLog(".*: ROTATION: $orientation", LONG_DEVICE_OPERATION_TIMEOUT)
+          waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+            val image = fakeUi.render(deviceView)
+            val rect = deviceView.projectionRectangle ?: return@waitForCondition false
+            val aspectMatches = if (orientation % 2 == 1) rect.width > rect.height else rect.height > rect.width
+            deviceView.displayOrientationQuadrants == orientation &&
+              deviceView.displayOrientationCorrectionQuadrants == 0 &&
+              aspectMatches &&
+              hasColorQuadrants(image, rect)
+          }
+          if (orientation == 0) {
+            orientationResetPending = false
+          }
+
+          val rect = deviceView.projectionRectangle!!
+          val clickPoint = Point(rect.x + rect.width / 3, rect.y + rect.height / 4)
+          val naturalPoint = deviceView.toDeviceDisplayCoordinates(clickPoint)!!
+          val displaySize = deviceView.deviceDisplaySize
+          val rotatedPoint =
+            when (orientation) {
+              1 -> Point(naturalPoint.y, displaySize.width - naturalPoint.x)
+              2 -> Point(displaySize.width - naturalPoint.x, displaySize.height - naturalPoint.y)
+              3 -> Point(displaySize.height - naturalPoint.y, naturalPoint.x)
+              else -> naturalPoint
+            }
+          val expectedCoords = Pattern.quote("(${rotatedPoint.x.toDouble()},${rotatedPoint.y.toDouble()})")
+          // InputDispatcher may momentarily drop touches while finishing a rotation transition.
+          executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
+            fakeUi.mouse.click(clickPoint.x, clickPoint.y)
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            waitForLogs(
+              listOf(
+                ".*: TOUCH EVENT: ACTION_DOWN $expectedCoords p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA",
+                ".*: TOUCH EVENT: ACTION_UP $expectedCoords p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA",
+              ),
+              INPUT_TIMEOUT,
+            )
+          }
+        }
+      } finally {
+        if (orientationResetPending && deviceView.isConnected) {
+          runCatching {
+            deviceController.sendControlMessage(SetDeviceOrientationMessage(0))
+            waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+              fakeUi.render()
+              !deviceView.isConnected ||
+                (deviceView.displayOrientationQuadrants == 0 && deviceView.displayOrientationCorrectionQuadrants == 0)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Test
   fun keyEvents_letters_lowercase() {
     runEventLogger {
       fakeUi.keyboard.setFocus(deviceView)

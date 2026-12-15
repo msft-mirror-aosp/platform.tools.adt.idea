@@ -17,7 +17,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.android.tools.eventlogger">
   <uses-permission android:name="android.permission.INTERNET" />
   <application android:label="EventLogger">
-    <activity android:name="EventLoggingActivity" android:exported="true">
+    <activity
+        android:name="EventLoggingActivity"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+        android:exported="true"
+        android:screenOrientation="fullUser">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
