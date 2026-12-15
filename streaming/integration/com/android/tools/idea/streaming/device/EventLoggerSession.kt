@@ -42,8 +42,12 @@ internal val LONG_DEVICE_OPERATION_TIMEOUT = 30.seconds
 /** Short timeout for fast device operations like clearing cache. */
 internal val SHORT_DEVICE_OPERATION_TIMEOUT = 10.seconds
 
-/** Starts the event logger app on the [emulator], runs [block] against the stream of events logged by the app, and then stops the app. */
-internal fun runEventLogger(adb: Adb, emulator: Emulator, block: EventLogStream.() -> Unit) {
+/**
+ * Starts the event logger app on the [emulator], runs [block] against the stream of events logged by the app, and then stops the app.
+ *
+ * @param textInput if true, the app shows a text field that has input focus, and logs the contents of the field every time it changes
+ */
+internal fun runEventLogger(adb: Adb, emulator: Emulator, textInput: Boolean = false, block: EventLogStream.() -> Unit) {
   EventLogStream().use { eventStream ->
     val hostPort = eventStream.port
     var devicePort = 0
@@ -52,7 +56,8 @@ internal fun runEventLogger(adb: Adb, emulator: Emulator, block: EventLogStream.
     }
     var primaryFailure: Throwable? = null
     try {
-      adb.runCommand("shell", "$START_COMMAND --ei port $devicePort", emulator = emulator) {
+      val textInputArg = if (textInput) " --ez text_input true" else ""
+      adb.runCommand("shell", "$START_COMMAND --ei port $devicePort$textInputArg", emulator = emulator) {
         val logLine = Pattern.quote("Starting: Intent { flg=0x${NO_ANIMATIONS.toString(16)} cmp=$APP_PKG/.$ACTIVITY (has extras) }")
         waitForLog(logLine, LONG_DEVICE_OPERATION_TIMEOUT)
       }

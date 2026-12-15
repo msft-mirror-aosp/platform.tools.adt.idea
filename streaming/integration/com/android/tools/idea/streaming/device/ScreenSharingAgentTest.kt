@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.streaming.device
 
+import com.android.testutils.waitForCondition
 import com.android.tools.adtui.actions.executeAction
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.idea.streaming.core.ANDROID_SCROLL_ADJUSTMENT_FACTOR
@@ -26,17 +27,22 @@ import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.DataSnapshotProvider
 import com.intellij.openapi.actionSystem.IdeActions
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
 import java.awt.Point
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
 import java.awt.event.KeyEvent
 import java.awt.event.KeyEvent.VK_CONTROL
 import java.awt.event.KeyEvent.VK_SHIFT
+import java.util.concurrent.TimeoutException
 import java.util.regex.Pattern
 import kotlin.math.absoluteValue
 import kotlin.math.sign
 import kotlin.random.Random
+import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
 import org.junit.ClassRule
 import org.junit.Test
@@ -183,28 +189,101 @@ class ScreenSharingAgentTest {
 
   @Test
   fun keyEvents_unicodeCharacters() {
-    // Characters that cannot be produced by pressing keys of the virtual keyboard are entered using Unicode composition that consists of
-    // Ctrl+Shift+Alt+U followed by hexadecimal digits of the character code and Enter.
-    val unicodeCases =
-      mapOf(
-        '\u00E9' to listOf(AKEYCODE_E, AKEYCODE_9), // Latin small letter e with acute
-        '\u0416' to listOf(AKEYCODE_4, AKEYCODE_1, AKEYCODE_6), // Cyrillic capital letter zhe
-        '\u4E2D' to listOf(AKEYCODE_4, AKEYCODE_E, AKEYCODE_2, AKEYCODE_D), // CJK ideograph "middle"
-      )
+    // Wait for the first frame so DeviceView transitions to CONNECTED and starts clipboard synchronization.
+    waitForFirstFrame()
 
-    runEventLogger {
-      fakeUi.keyboard.setFocus(deviceView)
-      for ((char, hexDigitKeyCodes) in unicodeCases) {
-        fakeUi.keyboard.type(char.code)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    // Enable Gboard's silent Unicode composition flag via WebDebugBridge (enabled by default in Gboard W / cl/978269688).
+    // Wait for Gboard to persist the override to disk before restarting it so UnicodeInputModule picks up the flag.
+    // This workaround won't be needed on API 38 and later system images.
+    adb.runCommand(
+      "shell",
+      "su 0 content call" +
+        " --uri content://com.google.android.inputmethod.latin.wdb/" +
+        "com.google.android.libraries.inputmethod.webdebugbridge.WebDebugBridgeContentProvider" +
+        " --method 9001" +
+        " --arg CAHKsgQrEikKJwohZW5hYmxlX3NpbGVudF91bmljb2RlX2NvbXBvc2l0aW9uEgIIAQ" +
+        " && until su 0 sh -c 'grep -qs enable_silent_unicode_composition" +
+        " /data/user_de/0/com.google.android.inputmethod.latin/files/datastore/*" +
+        " /data/user_de/0/com.google.android.inputmethod.latin/shared_prefs/*" +
+        " /data/user/0/com.google.android.inputmethod.latin/files/datastore/*" +
+        " /data/user/0/com.google.android.inputmethod.latin/shared_prefs/* 2>/dev/null'; do sleep 0.1; done" +
+        " && echo GBOARD_FLAG_PERSISTED",
+      emulator = emulator,
+    ) {
+      waitForLog("GBOARD_FLAG_PERSISTED", SHORT_DEVICE_OPERATION_TIMEOUT)
+    }
 
-        val expectedLogs =
-          AKEYCODE_U.downUp(AKEYCODE_CTRL_LEFT, AKEYCODE_SHIFT_LEFT, AKEYCODE_ALT_LEFT) +
-            hexDigitKeyCodes.flatMap { it.downUp() } +
-            AKEYCODE_ENTER.downUp()
-        waitForLogs(expectedLogs, INPUT_TIMEOUT)
+    // Characters that cannot be produced by pressing keys of the virtual keyboard are entered using Unicode composition.
+    val text = "\u00E9\u0416\u4E2D" // Latin small letter e with acute, Cyrillic capital letter zhe, CJK ideograph "middle".
+    val copyPasteManager = CopyPasteManager.getInstance()
+    copyPasteManager.setContents(StringSelection("Initial clipboard contents"))
+
+    // Restart Gboard before launching the activity so UnicodeInputModule picks up enable_silent_unicode_composition.
+    // FlagsDataStore loads asynchronously on startup and can occasionally race with UnicodeInputModule, so retry if
+    // HardKeyTracker did not register Ctrl+Shift+Alt+U (lastModifier=4099, keyCodes=[49]) for the restarted Gboard PID.
+    var completed = false
+    for (attempt in 1..5) {
+      adb.runCommand("shell", "am force-stop com.google.android.inputmethod.latin", emulator = emulator) {
+        waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+      }
+
+      runEventLogger(textInput = true) {
+        // The input method doesn't process key events until the soft keyboard is shown.
+        waitForLog(".*: IME SHOWN", LONG_DEVICE_OPERATION_TIMEOUT)
+        try {
+          var silentUnicodeRegistered = false
+          adb.runCommand(
+            "shell",
+            "pid=\$(pidof com.google.android.inputmethod.latin)" +
+              " && if logcat -d -s HardKeyTracker:I | grep -q \" \$pid .*lastModifier=4099, keyCodes=\\[49\\]\"; then" +
+              " echo REGISTERED; else echo NOT_REGISTERED; fi",
+            emulator = emulator,
+          ) {
+            silentUnicodeRegistered = waitForLog("(REGISTERED|NOT_REGISTERED)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1) == "REGISTERED"
+          }
+          if (!silentUnicodeRegistered) {
+            return@runEventLogger
+          }
+
+          fakeUi.keyboard.setFocus(deviceView)
+          for ((i, char) in text.withIndex()) {
+            fakeUi.keyboard.type(char.code)
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            waitForLog(".*: TEXT: ${Pattern.quote(text.substring(0, i + 1))}", INPUT_TIMEOUT)
+          }
+
+          // Copy the contents of the text field to the device clipboard and check that they reach the host clipboard intact.
+          for (actionId in listOf(IdeActions.ACTION_SELECT_ALL, IdeActions.ACTION_COPY)) {
+            fakeUi.keyboard.hit(KeymapUtil.getKeyStrokes(KeymapUtil.getActiveKeymapShortcuts(actionId)).first())
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          }
+          try {
+            waitForCondition(INPUT_TIMEOUT) { copyPasteManager.getContents<String>(DataFlavor.stringFlavor) == text }
+          } catch (_: TimeoutException) {
+            fail(
+              "Expected host clipboard to contain \"$text\" but it contains \"${copyPasteManager.getContents<String>(DataFlavor.stringFlavor)}\""
+            )
+          }
+          completed = true
+        } finally {
+          // Hide the soft keyboard and dismiss the system clipboard overlay so neither interferes with subsequent tests.
+          runCatching {
+            adb.runCommand(
+              "shell",
+              "input keyevent KEYCODE_BACK && am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS",
+              emulator = emulator,
+            ) {
+              waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+            }
+            waitForLog(".*: IME HIDDEN", INPUT_TIMEOUT)
+          }
+        }
+      }
+      if (completed) {
+        break
       }
     }
+    assertThat(completed).isTrue()
   }
 
   @Test
@@ -537,8 +616,8 @@ class ScreenSharingAgentTest {
     }
   }
 
-  private fun runEventLogger(block: EventLogStream.() -> Unit) {
-    runEventLogger(adb, emulator, block)
+  private fun runEventLogger(textInput: Boolean = false, block: EventLogStream.() -> Unit) {
+    runEventLogger(adb, emulator, textInput, block)
   }
 
   /** Executes the given action the same way as if it was triggered by a keyboard shortcut while the device view was in focus. */

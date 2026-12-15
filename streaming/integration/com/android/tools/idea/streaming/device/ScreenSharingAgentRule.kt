@@ -91,7 +91,7 @@ class ScreenSharingAgentRule : TestRule {
     DeviceConfiguration(
       DeviceProperties.buildForTest {
         icon = StudioIcons.DeviceExplorer.PHYSICAL_DEVICE_PHONE
-        androidVersion = AndroidVersion(37, 0)
+        androidVersion = AndroidVersion(37, 2)
         manufacturer = "Google"
         model = "Pixel 10 Pro XL"
         isRemote = false
@@ -168,7 +168,7 @@ class ScreenSharingAgentRule : TestRule {
     }
     emulator =
       system.runEmulator(
-        Emulator.SystemImage.API_37,
+        Emulator.SystemImage.API_37_2,
         emptyList(),
         mapOf(
           "hw.audioInput" to "no",

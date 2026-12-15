@@ -24,11 +24,16 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Log;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.window.OnBackInvokedDispatcher;
@@ -47,6 +52,8 @@ public class EventLoggingActivity extends Activity {
   // to stream events to. Used by integration tests for reliable, lossless event delivery since
   // logd/adb logcat can drop lines under load.
   private static final String EXTRA_PORT = "port";
+  // Optional boolean intent extra requesting a text field with input focus.
+  private static final String EXTRA_TEXT_INPUT = "text_input";
   private static final String END_OF_STREAM = "\0";
   private static final long POINTER_HIDE_DELAY_MILLIS = 5000;
   private final Runnable pointerHider = () -> this.crosshair.setVisibility(INVISIBLE);
@@ -54,6 +61,8 @@ public class EventLoggingActivity extends Activity {
   private ImageView crosshair;
   private Handler scheduler;
   private volatile BlockingQueue<String> eventQueue;
+  private boolean textInput;
+  private boolean imeVisible;
 
   @Override
   public void onCreate(Bundle savedInstanceState) {
@@ -79,6 +88,42 @@ public class EventLoggingActivity extends Activity {
     crosshair.setScaleType(ImageView.ScaleType.CENTER);
     crosshair.setVisibility(INVISIBLE);
     layout.addView(crosshair);
+
+    // If launched with `--ez text_input true`, show a text field that has input focus. Every change of the contents of the field
+    // is logged.
+    textInput = getIntent().getBooleanExtra(EXTRA_TEXT_INPUT, false);
+    if (textInput) {
+      EditText textField = new EditText(this);
+      textField.addTextChangedListener(new TextWatcher() {
+        @Override
+        public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+
+        @Override
+        public void onTextChanged(CharSequence text, int start, int before, int count) {}
+
+        @Override
+        public void afterTextChanged(Editable text) {
+          logEvent("TEXT: " + text);
+        }
+      });
+      layout.addView(textField, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+      textField.requestFocus();
+      // Show the soft keyboard and log changes of its visibility. The input method may not process key events until it is shown.
+      getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        layout.setOnApplyWindowInsetsListener((view, insets) -> {
+          boolean visible = insets.isVisible(WindowInsets.Type.ime());
+          if (visible != imeVisible) {
+            imeVisible = visible;
+            logEvent(visible ? "IME SHOWN" : "IME HIDDEN");
+          }
+          return view.onApplyWindowInsets(insets);
+        });
+      }
+    } else {
+      // Prevent the IME from intercepting or asynchronously reordering key events when no text field is shown.
+      getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+    }
 
     // Apps targeting recent API levels don't receive key events for the Back button.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -145,6 +190,14 @@ public class EventLoggingActivity extends Activity {
   }
 
   @Override
+  public void onAttachedToWindow() {
+    super.onAttachedToWindow();
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      getWindow().getDecorView().requestUnbufferedDispatch(InputDevice.SOURCE_ANY);
+    }
+  }
+
+  @Override
   public void onResume() {
     super.onResume();
     logEvent("RESUMED");
@@ -162,35 +215,35 @@ public class EventLoggingActivity extends Activity {
   public boolean onKeyDown(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
     logEvent("KEY DOWN: " + keyCode);
-    return true;
+    return textInput ? super.onKeyDown(keyCode, event) : true;
   }
 
   @Override
   public boolean onKeyLongPress(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
     logEvent("KEY LONG PRESS: " + keyCode);
-    return true;
+    return textInput ? super.onKeyLongPress(keyCode, event) : true;
   }
 
   @Override
   public boolean onKeyMultiple(int keyCode, int count, KeyEvent event) {
     Log.d(TAG, event.toString());
     logEvent("KEY MULTIPLE: " + keyCode + " (count=" + count + ")");
-    return true;
+    return textInput ? super.onKeyMultiple(keyCode, count, event) : true;
   }
 
   @Override
   public boolean onKeyShortcut(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
     logEvent("KEY SHORTCUT: " + keyCode);
-    return true;
+    return textInput ? super.onKeyShortcut(keyCode, event) : true;
   }
 
   @Override
   public boolean onKeyUp(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
     logEvent("KEY UP: " + keyCode);
-    return true;
+    return textInput ? super.onKeyUp(keyCode, event) : true;
   }
 
   @Override
