@@ -31,9 +31,11 @@ import com.android.adblib.testingutils.CoroutineTestUtils.yieldUntil
 import com.android.adblib.tools.EmulatorConsole
 import com.android.adblib.utils.createChildScope
 import com.android.repository.api.PackageOperation
+import com.android.repository.impl.meta.RepositoryPackages
 import com.android.repository.testframework.FakePackage.FakeLocalPackage
 import com.android.repository.testframework.FakePackage.FakeRemotePackage
 import com.android.repository.testframework.FakePackageOperation
+import com.android.repository.testframework.FakeRepoManager
 import com.android.sdklib.SystemImageTags
 import com.android.sdklib.deviceprovisioner.AbstractAvdScanner
 import com.android.sdklib.deviceprovisioner.AvdDeviceError
@@ -73,9 +75,11 @@ import com.android.tools.idea.avd.glassespairing.GlassesPairingResult
 import com.android.tools.idea.avd.glassespairing.GlassesPairingStateManager
 import com.android.tools.idea.avd.glassespairing.GlassesPairingWizard
 import com.android.tools.idea.avd.glassespairing.WizardController
+import com.android.tools.idea.avdmanager.AccelerationErrorCode
 import com.android.tools.idea.avdmanager.AvdManagerConnection
 import com.android.tools.idea.avdmanager.RunningAvdTracker
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
+import com.android.tools.idea.deviceprovisioner.NotificationBannersExtension
 import com.android.tools.idea.deviceprovisioner.runCatchingDeviceActionException
 import com.android.tools.idea.sdk.AndroidSdks
 import com.android.tools.idea.sdk.SdkDownloadState
@@ -106,6 +110,7 @@ import java.time.Duration as JavaDuration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.swing.Icon
 import kotlin.reflect.KClass
 import kotlin.reflect.full.isSubclassOf
@@ -168,6 +173,7 @@ class StudioLocalEmulatorProvisionerPluginTest {
   @Before
   fun setUp() {
     UsageTracker.setWriterForTest(tracker)
+    setupMockAndroidSdks()
     avdManager = FakeAvdManager(session, temporaryDirectoryRule.newPath())
     plugin =
       LocalEmulatorProvisionerFactory()
@@ -178,16 +184,14 @@ class StudioLocalEmulatorProvisionerPluginTest {
     val mockService: DeviceProvisionerService = mock()
     whenever(mockService.deviceProvisioner).thenReturn(provisioner)
     projectRule.project.replaceService(DeviceProvisionerService::class.java, mockService, projectRule.project)
-    setupMockAndroidSdks()
   }
 
   // Setup to facilitate AvdManagerConnection.setConnectionFactory during testing.
   private fun setupMockAndroidSdks() {
     val mockAndroidSdks = mock<AndroidSdks>()
-    val mockSdkHandler = mock<AndroidSdkHandler>()
     val sdkLocation = temporaryDirectoryRule.newPath()
-    whenever(mockSdkHandler.location).thenReturn(sdkLocation)
-    whenever(mockAndroidSdks.tryToChooseSdkHandler()).thenReturn(mockSdkHandler)
+    val sdkHandler = AndroidSdkHandler(sdkLocation, null, FakeRepoManager(sdkLocation, RepositoryPackages()))
+    whenever(mockAndroidSdks.tryToChooseSdkHandler()).thenReturn(sdkHandler)
     ApplicationManager.getApplication().replaceService(AndroidSdks::class.java, mockAndroidSdks, projectRule.project)
   }
 
@@ -221,6 +225,53 @@ class StudioLocalEmulatorProvisionerPluginTest {
     validateIcon(avdManager.makeAvdInfo(3, tag = SystemImageTags.WEAR_TAG), StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_WEAR)
     validateIcon(avdManager.makeAvdInfo(4, tag = SystemImageTags.AUTOMOTIVE_TAG), StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_CAR)
     validateIcon(avdManager.makeAvdInfo(5, tag = SystemImageTags.XR_HEADSET_TAG), StudioIcons.DeviceExplorer.VIRTUAL_DEVICE_HEADSET)
+  }
+
+  @Test
+  fun accelerationBannerRefreshesOnLocalSdkPackageChange(): Unit = runBlockingWithTimeout {
+    val sdkFixture = SdkFixture()
+    val pluginScope = session.scope.createChildScope()
+    try {
+      val scanner = FakeAvdScanner(avdManager, pluginScope)
+      val basePlugin = LocalEmulatorProvisionerPlugin(pluginScope, adbSession, scanner, emptyDeviceIcons, MutableStateFlow(emptyMap()))
+      val currentError = AtomicReference(AccelerationErrorCode.NO_EMULATOR_INSTALLED)
+      val checkCount = AtomicInteger(0)
+      val localPlugin =
+        StudioLocalEmulatorProvisionerPlugin(
+          pluginScope,
+          basePlugin,
+          projectRule.project,
+          scanner,
+          sdkHandlerProvider = { sdkFixture.sdkHandler },
+          accelerationCheck = {
+            checkCount.incrementAndGet()
+            currentError.get()
+          },
+          sdkChanges = MutableStateFlow(0L),
+        )
+      val banners = localPlugin.extension(NotificationBannersExtension::class.java)!!.notificationBanners
+
+      yieldUntil { checkCount.get() == 1 }
+      assertThat(banners.value).isEmpty()
+
+      avdManager.createAvd(avdManager.makeAvdInfo(1))
+      localPlugin.refreshDevices()
+      yieldUntil { banners.value.size == 1 }
+      assertThat(checkCount.get()).isEqualTo(1)
+
+      currentError.set(AccelerationErrorCode.ALREADY_INSTALLED)
+      sdkFixture.setLocalPackages(FakeLocalPackage("emulators;latest"))
+      yieldUntil { banners.value.isEmpty() }
+      assertThat(checkCount.get()).isEqualTo(2)
+
+      // Removing the emulator brings the banner back.
+      currentError.set(AccelerationErrorCode.NO_EMULATOR_INSTALLED)
+      sdkFixture.setLocalPackages()
+      yieldUntil { banners.value.size == 1 }
+      assertThat(checkCount.get()).isEqualTo(3)
+    } finally {
+      pluginScope.cancel()
+    }
   }
 
   /** Verify that DeviceActions are implemented as fields rather than via getters. */

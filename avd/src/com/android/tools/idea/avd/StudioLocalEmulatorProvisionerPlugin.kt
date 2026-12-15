@@ -18,6 +18,7 @@ package com.android.tools.idea.avd
 import com.android.adblib.ConnectedDevice
 import com.android.adblib.tools.aiglasses.AiGlassesPairing
 import com.android.adblib.utils.createChildScope
+import com.android.repository.api.RepoManager
 import com.android.sdklib.deviceprovisioner.ActivationAction
 import com.android.sdklib.deviceprovisioner.AvdDeviceError
 import com.android.sdklib.deviceprovisioner.AvdScanner
@@ -50,6 +51,7 @@ import com.android.sdklib.internal.avd.AvdInfo.AvdStatus
 import com.android.sdklib.internal.avd.BootMode
 import com.android.sdklib.internal.avd.BootSnapshot
 import com.android.sdklib.internal.avd.ColdBoot
+import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.tools.idea.avd.EditVirtualDeviceDialog.Mode
 import com.android.tools.idea.avd.glassespairing.GlassesPairingLockService
 import com.android.tools.idea.avd.glassespairing.GlassesPairingResult
@@ -72,7 +74,9 @@ import com.android.tools.idea.deviceprovisioner.ShowableOnDiskDeviceHandle
 import com.android.tools.idea.deviceprovisioner.StudioDefaultDeviceActionPresentation
 import com.android.tools.idea.deviceprovisioner.WipeableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.runCatchingDeviceActionException
+import com.android.tools.idea.progress.StudioLoggerProgressIndicator
 import com.android.tools.idea.sdk.AndroidSdks
+import com.android.tools.idea.sdk.IdeSdks
 import com.android.tools.idea.sdk.SdkDownloadState
 import com.android.tools.idea.sdk.SdkDownloadTracker
 import com.android.tools.idea.sdk.wizard.SdkQuickfixUtils
@@ -81,10 +85,13 @@ import com.google.wireless.android.sdk.stats.GlassesPairingEvent
 import com.intellij.icons.AllIcons
 import com.intellij.ide.actions.RevealFileAction
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
+import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.progress.ProcessCanceledException
@@ -100,6 +107,7 @@ import com.intellij.platform.util.progress.withProgressText
 import com.intellij.ui.EditorNotificationPanel
 import icons.StudioIcons
 import java.awt.Component
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
@@ -112,20 +120,29 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -144,8 +161,12 @@ class StudioLocalEmulatorProvisionerPlugin(
   val project: Project?,
   val avdScanner: AvdScanner,
   val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val sdkHandlerProvider: () -> AndroidSdkHandler = { AndroidSdks.getInstance().tryToChooseSdkHandler() },
+  private val accelerationCheck: (AndroidSdkHandler) -> AccelerationErrorCode = ::checkAcceleration,
+  private val sdkChanges: StateFlow<Long> = service<LocalEmulatorSdkChangeService>().sdkChanges,
 ) : DeviceProvisionerPlugin by basePlugin {
   private val accelerationError = MutableStateFlow(AccelerationErrorCode.ALREADY_INSTALLED)
+  private val accelerationRefreshRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
   override fun <T : Extension> extension(extensionClass: Class<T>): T? {
     return if (extensionClass == NotificationBannersExtension::class.java) {
@@ -200,11 +221,36 @@ class StudioLocalEmulatorProvisionerPlugin(
     }
 
   init {
-    refreshAccelerationCheck()
+    observeAccelerationError()
+  }
+
+  private fun observeAccelerationError() {
+    scope.launch(ioDispatcher) {
+      sdkChanges
+        .map { sdkHandlerProvider() }
+        .distinctUntilChanged()
+        .collectLatest { sdkHandler ->
+          merge(sdkHandler.accelerationCheckTriggers(), accelerationRefreshRequests).conflate().collect {
+            accelerationError.value = accelerationCheck(sdkHandler)
+          }
+        }
+    }
   }
 
   private fun refreshAccelerationCheck() {
-    scope.launch(Dispatchers.Default) { accelerationError.value = checkAcceleration(AndroidSdks.getInstance().tryToChooseSdkHandler()) }
+    accelerationRefreshRequests.tryEmit(Unit)
+  }
+
+  private fun AndroidSdkHandler.accelerationCheckTriggers(): Flow<Unit> {
+    if (location == null) return flowOf(Unit)
+    return callbackFlow {
+      val progress = StudioLoggerProgressIndicator(StudioLocalEmulatorProvisionerPlugin::class.java)
+      val repoManager = getRepoManagerAndLoadSynchronously(progress)
+      val listener = RepoManager.RepoLoadedListener { trySend(Unit) }
+      repoManager.addLocalChangeListener(listener)
+      trySend(Unit)
+      awaitClose { repoManager.removeLocalChangeListener(listener) }
+    }
   }
 
   private inner class EmulatorCheckResultBanner(accelError: AccelerationErrorCode) : EditorNotificationPanel(Status.Error) {
@@ -215,6 +261,22 @@ class StudioLocalEmulatorProvisionerPlugin(
         AccelerationErrorSolution.getActionForFix(accelError, project, { refreshAccelerationCheck() }, null).run()
       }
     }
+  }
+}
+
+@Service(Service.Level.APP)
+internal class LocalEmulatorSdkChangeService {
+  private val _sdkChanges = MutableStateFlow(0L)
+  val sdkChanges: StateFlow<Long> = _sdkChanges.asStateFlow()
+
+  fun onSdkPathChanged() {
+    _sdkChanges.update { it + 1 }
+  }
+}
+
+class LocalEmulatorSdkEventListener : IdeSdks.AndroidSdkEventListener {
+  override fun afterSdkPathChange(sdkPath: File, project: Project) {
+    ApplicationManager.getApplication().serviceIfCreated<LocalEmulatorSdkChangeService>()?.onSdkPathChanged()
   }
 }
 
