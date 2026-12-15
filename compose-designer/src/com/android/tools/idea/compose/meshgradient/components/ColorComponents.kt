@@ -88,6 +88,7 @@ internal val SWATCH_SIZE = 24.dp
 internal val PALETTE_POPUP_MAX_HEIGHT = 160.dp
 
 private val ADD_COLOR_ICON_SIZE = 14.dp
+private val SELECTED_CHECKMARK_SIZE = 14.dp
 private val TRANSPARENT_MARK_WIDTH = 1.5.dp
 
 /** Returns the `#AARRGGBB` representation of this color. */
@@ -108,15 +109,18 @@ internal fun formatGradientColorsSummary(colors: List<Color>): String {
 
 /**
  * A small square preview of [color], outlined so that colors matching the panel background stay visible. Fully transparent colors are drawn
- * as an empty swatch crossed by a diagonal line. Callers provide the content description, see [colorSwatchDescription].
+ * as an empty swatch crossed by a diagonal line. When [selected] is true, a centered contrasting checkmark is rendered over the swatch.
+ * Callers provide the content description, see [colorSwatchDescription].
  */
 @Composable
-internal fun ColorSwatch(color: Color, modifier: Modifier = Modifier) {
+internal fun ColorSwatch(color: Color, modifier: Modifier = Modifier, selected: Boolean = false) {
   var isFocused by remember { mutableStateOf(false) }
   val focusManager = LocalFocusManager.current
   val borderColor = JewelTheme.globalColors.borders.normal
   val transparentMarkColor = JewelTheme.globalColors.text.error
+  val panelBackground = JewelTheme.globalColors.panelBackground
   Box(
+    contentAlignment = Alignment.Center,
     modifier =
       Modifier.focusOutline(showOutline = isFocused, outlineShape = SWATCH_SHAPE)
         .onFocusChanged { isFocused = it.isFocused }
@@ -138,8 +142,19 @@ internal fun ColorSwatch(color: Color, modifier: Modifier = Modifier) {
             Modifier.background(color)
           }
         )
-        .border(1.dp, borderColor, SWATCH_SHAPE)
-  )
+        .border(1.dp, borderColor, SWATCH_SHAPE),
+  ) {
+    if (selected) {
+      val checkmarkColor = contrastingForegroundColor(color, surface = panelBackground)
+      Icon(
+        key = AllIconsKeys.Actions.Checked,
+        iconClass = AllIconsKeys::class.java,
+        contentDescription = null,
+        tint = checkmarkColor,
+        modifier = Modifier.size(SELECTED_CHECKMARK_SIZE),
+      )
+    }
+  }
 }
 
 /**
@@ -247,6 +262,7 @@ internal fun PaletteSwatchGrid(
       val isSelected = color == selectedColor
       ColorSwatch(
         color = color,
+        selected = isSelected,
         modifier =
           (if (index == initialIndex) {
               Modifier.focusRequester(initialFocusRequester).bringIntoViewRequester(initialBringIntoViewRequester)

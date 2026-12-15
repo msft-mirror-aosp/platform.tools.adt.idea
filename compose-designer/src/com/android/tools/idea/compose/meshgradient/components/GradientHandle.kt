@@ -227,21 +227,26 @@ internal fun GradientHandleBox(
 
 /**
  * Returns [Color.Black] or [Color.White], whichever provides higher APCA perceptual contrast (W3C WCAG 3.0 draft, 0.0.98G-4g) against
- * [color].
+ * [background].
  *
- * Semi-transparent colors are first composited over [CHECKERBOARD_AVERAGE_COLOR] so the contrast reflects the checkerboard backing drawn
- * behind translucent fills rather than ignoring [Color.alpha]. Switching from WCAG 2.x luminance ratio to APCA intentionally trades away
- * the WCAG 2.x AA 4.5:1 floor (lowering the WCAG 2.x minimum from ~4.58:1 to ~2.5:1 near the crossover, for example, 2.63:1 on `#03A9F4`
- * and 2.78:1 on `#4CAF50`) and picks whichever of black or white yields higher APCA perceptual contrast (`|Lc| >= 54.5` across sRGB).
- * Comparing APCA `|Lc|` places the luminance crossover around `Y_s ≈ 0.342`, avoiding low-legibility black glyphs on mid-dark saturated
- * colors.
+ * Semi-transparent colors are first composited over [surface] so the contrast reflects the backing drawn behind translucent fills rather
+ * than ignoring [Color.alpha]. Switching from WCAG 2.x luminance ratio to APCA intentionally trades away the WCAG 2.x AA 4.5:1 floor
+ * (lowering the WCAG 2.x minimum from ~4.58:1 to ~2.5:1 near the crossover, for example, 2.63:1 on `#03A9F4` and 2.78:1 on `#4CAF50`) and
+ * picks whichever of black or white yields higher APCA perceptual contrast (`|Lc| >= 54.5` across sRGB). Comparing APCA `|Lc|` places the
+ * luminance crossover around `Y_s ≈ 0.342`, avoiding low-legibility black foregrounds on mid-dark saturated colors.
  */
-internal fun contrastingHandleTextColor(color: Color): Color {
-  val effectiveColor = if (color.alpha < 1f) color.compositeOver(CHECKERBOARD_AVERAGE_COLOR) else color
+internal fun contrastingForegroundColor(background: Color, surface: Color = CHECKERBOARD_AVERAGE_COLOR): Color {
+  val effectiveColor = if (background.alpha < 1f) background.compositeOver(surface) else background
   val blackContrast = abs(apcaContrast(Color.Black, effectiveColor))
   val whiteContrast = abs(apcaContrast(Color.White, effectiveColor))
   return if (blackContrast >= whiteContrast) Color.Black else Color.White
 }
+
+/**
+ * Returns [Color.Black] or [Color.White], whichever provides higher APCA perceptual contrast (W3C WCAG 3.0 draft, 0.0.98G-4g) against a
+ * [GradientHandle] filled with [color] over its checkerboard backing.
+ */
+internal fun contrastingHandleTextColor(color: Color): Color = contrastingForegroundColor(color)
 
 /**
  * Computes the signed APCA (0.0.98G-4g) lightness contrast (`Lc`) for [text] over [background]. Positive values indicate dark text on a

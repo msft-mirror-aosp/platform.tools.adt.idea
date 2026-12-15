@@ -21,11 +21,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -36,6 +39,7 @@ import com.android.tools.idea.compose.meshgradient.components.colorSwatchDescrip
 import com.android.tools.idea.compose.meshgradient.components.toHexString
 import com.android.tools.idea.compose.preview.message
 import com.android.tools.idea.testing.AndroidProjectRule
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -207,5 +211,43 @@ class StandardGradientEditorScreenTest {
       "Expected scrollable controls height (${controlsHeightPx}px) to exceed uncapped limit (${uncappedControlsHeightPx}px) in short window",
       controlsHeightPx > uncappedControlsHeightPx,
     )
+  }
+
+  @Test
+  fun colorChooserSelectsStopColorOnlyWhenEditingExistingStop() {
+    val state =
+      GradientEditorState().apply {
+        currentType = GradientType.LINEAR
+        loadColorStops(listOf(Color.Red, Color.Blue), colorStops = null)
+        addAvailableColors(listOf(Color.White))
+      }
+    composeTestRule.setContent {
+      StandardGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+    }
+    composeTestRule.waitForIdle()
+
+    val firstStopDescription = message("gradient.editor.brush.color.stop.description", 1, Color.Red.toHexString())
+    composeTestRule.onNodeWithContentDescription(firstStopDescription).performClick()
+    composeTestRule.waitForIdle()
+
+    val selectedRedSwatch = composeTestRule.onNode(isSelected())
+    selectedRedSwatch.assertIsDisplayed()
+    assertEquals(
+      listOf(colorSwatchDescription(Color.Red)),
+      selectedRedSwatch.fetchSemanticsNode().config[SemanticsProperties.ContentDescription],
+    )
+    composeTestRule.onNodeWithContentDescription(colorSwatchDescription(Color.White)).assertIsNotSelected()
+
+    selectedRedSwatch.performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText(message("gradient.editor.brush.color.custom")).assertDoesNotExist()
+    composeTestRule.onAllNodes(isSelected()).assertCountEquals(0)
+
+    composeTestRule.onNodeWithContentDescription(message("gradient.editor.brush.add.color")).performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithText(message("gradient.editor.brush.color.custom")).assertIsDisplayed()
+    composeTestRule.onNodeWithContentDescription(colorSwatchDescription(Color.White)).assertIsDisplayed().assertIsNotSelected()
+    composeTestRule.onAllNodes(isSelected()).assertCountEquals(0)
   }
 }

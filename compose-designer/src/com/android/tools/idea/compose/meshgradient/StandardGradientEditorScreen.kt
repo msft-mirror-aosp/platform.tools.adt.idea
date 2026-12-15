@@ -225,6 +225,7 @@ private fun AddColorStopButton(state: GradientEditorState) {
       }
       session
     },
+    selectedColor = null,
   ) { open, triggerModifier ->
     AddColorButton(contentDescription = message("gradient.editor.brush.add.color"), onClick = open, modifier = triggerModifier)
   }
@@ -235,6 +236,8 @@ private fun AddColorStopButton(state: GradientEditorState) {
  * default colors, the colors of the gradient and the colors declared in scope of the edited call (see
  * [GradientPsiManager.collectAvailableColors]). When [palette] is empty, the IDE color picker opens directly.
  *
+ * @param initialColor initial color passed to the IDE color picker (and the default [selectedColor] highlighted in the palette).
+ * @param selectedColor color currently highlighted in [palette], or `null` when adding a new color rather than editing an existing one.
  * @param newPickSession creates the callback that receives the colors picked after one opening of the chooser. The IDE color picker reports
  *   every color the user selects while it is open, so a session can receive several colors.
  * @param content the element that opens the chooser by calling the given function, with a modifier that restores focus when the popup
@@ -245,6 +248,7 @@ internal fun ColorChooser(
   initialColor: Color,
   palette: List<Color>,
   newPickSession: () -> (Color) -> Unit,
+  selectedColor: Color? = initialColor,
   content: @Composable (open: () -> Unit, triggerModifier: Modifier) -> Unit,
 ) {
   var paletteSession by remember { mutableStateOf<((Color) -> Unit)?>(null) }
@@ -274,7 +278,7 @@ internal fun ColorChooser(
           val outlineWidth = JewelTheme.globalMetrics.outlineWidth
           PaletteSwatchGrid(
             palette = palette,
-            selectedColor = initialColor,
+            selectedColor = selectedColor,
             onColorSelected = { color ->
               session(color)
               paletteSession = null
