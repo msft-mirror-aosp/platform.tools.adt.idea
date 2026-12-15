@@ -17,7 +17,9 @@ package com.android.tools.idea.streaming.device
 
 import com.android.testutils.waitForCondition
 import com.android.tools.adtui.actions.executeAction
+import com.android.tools.adtui.swing.FakeMouse
 import com.android.tools.adtui.swing.FakeUi
+import com.android.tools.idea.streaming.actions.HardwareInputStateStorage
 import com.android.tools.idea.streaming.core.ANDROID_SCROLL_ADJUSTMENT_FACTOR
 import com.android.tools.testlib.Adb
 import com.android.tools.testlib.Emulator
@@ -498,6 +500,113 @@ class ScreenSharingAgentTest {
         }
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         waitForLog(path.last().releaseLog(), INPUT_TIMEOUT)
+      }
+    }
+  }
+
+  @Test
+  fun hardwareInput_mouse() {
+    // Wait for at least one frame to be sure that the device's display rectangle is set.
+    waitForFirstFrame()
+    assertThat(deviceView.projectionRectangle).isNotNull()
+
+    val p1 = Point(80, 180)
+    val p2 = Point(120, 220)
+    val hardwareInputStorage = HardwareInputStateStorage.getInstance(agentRule.project)
+
+    runEventLogger {
+      waitUntilAppRespondsToTouch()
+
+      hardwareInputStorage.setHardwareInputEnabled(deviceView.deviceId, true)
+      try {
+        fakeUi.mouse.press(p1, FakeMouse.Button.LEFT)
+        try {
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          waitForLogs(
+            listOf(
+              ".*: TOUCH EVENT: ACTION_DOWN ${p1.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x1 abtn=0x0",
+              ".*: MOTION EVENT: ACTION_BUTTON_PRESS ${p1.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x1 abtn=0x1",
+            ),
+            INPUT_TIMEOUT,
+          )
+
+          fakeUi.mouse.dragTo(p2)
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          waitForLog(
+            ".*: TOUCH EVENT: ACTION_MOVE ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x1 abtn=0x0",
+            INPUT_TIMEOUT,
+          )
+        } finally {
+          fakeUi.mouse.release()
+        }
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs(
+          listOf(
+            ".*: MOTION EVENT: ACTION_BUTTON_RELEASE ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x0 abtn=0x1",
+            ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x0 abtn=0x0",
+          ),
+          INPUT_TIMEOUT,
+        )
+
+        fakeUi.mouse.press(p2, FakeMouse.Button.RIGHT)
+        try {
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          waitForLogs(
+            listOf(
+              ".*: TOUCH EVENT: ACTION_DOWN ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x2 abtn=0x0",
+              ".*: MOTION EVENT: ACTION_BUTTON_PRESS ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x2 abtn=0x2",
+            ),
+            INPUT_TIMEOUT,
+          )
+        } finally {
+          fakeUi.mouse.release()
+        }
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs(
+          listOf(
+            ".*: MOTION EVENT: ACTION_BUTTON_RELEASE ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x0 abtn=0x2",
+            ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x0 abtn=0x0",
+          ),
+          INPUT_TIMEOUT,
+        )
+      } finally {
+        hardwareInputStorage.setHardwareInputEnabled(deviceView.deviceId, false)
+      }
+    }
+  }
+
+  @Test
+  fun hardwareInput_keyboard() {
+    val hardwareInputStorage = HardwareInputStateStorage.getInstance(agentRule.project)
+
+    runEventLogger {
+      hardwareInputStorage.setHardwareInputEnabled(deviceView.deviceId, true)
+      try {
+        fakeUi.keyboard.setFocus(deviceView)
+
+        fakeUi.keyboard.pressAndRelease(KeyEvent.VK_A)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs(AKEYCODE_A.downUp(), INPUT_TIMEOUT)
+
+        fakeUi.keyboard.press(VK_SHIFT)
+        try {
+          fakeUi.keyboard.pressAndRelease(KeyEvent.VK_A)
+        } finally {
+          fakeUi.keyboard.release(VK_SHIFT)
+        }
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs(AKEYCODE_A.downUp(AKEYCODE_SHIFT_LEFT), INPUT_TIMEOUT)
+
+        fakeUi.keyboard.press(VK_CONTROL)
+        try {
+          fakeUi.keyboard.pressAndRelease(KeyEvent.VK_A)
+        } finally {
+          fakeUi.keyboard.release(VK_CONTROL)
+        }
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs(AKEYCODE_A.downUp(AKEYCODE_CTRL_LEFT), INPUT_TIMEOUT)
+      } finally {
+        hardwareInputStorage.setHardwareInputEnabled(deviceView.deviceId, false)
       }
     }
   }
