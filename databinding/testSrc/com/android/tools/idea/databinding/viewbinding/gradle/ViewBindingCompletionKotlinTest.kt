@@ -16,6 +16,7 @@
 package com.android.tools.idea.databinding.viewbinding.gradle
 
 import com.android.tools.idea.databinding.finders.BindingKotlinScopeEnlarger
+import com.android.tools.idea.databinding.psiclass.LightBindingClass
 import com.android.tools.idea.databinding.util.isViewBindingEnabled
 import com.android.tools.idea.gradle.model.impl.IdeViewBindingOptionsImpl
 import com.android.tools.idea.gradle.project.sync.snapshots.AndroidCoreTestProject
@@ -29,6 +30,7 @@ import com.android.tools.idea.testing.ModuleModelBuilder
 import com.android.tools.idea.testing.caret
 import com.google.common.truth.Truth.assertThat
 import com.intellij.facet.FacetManager
+import com.intellij.psi.JavaPsiFacade
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
 import org.jetbrains.android.facet.AndroidFacet
@@ -160,5 +162,36 @@ class ViewBindingCompletionKotlinTest {
       """
         .trimIndent()
     )
+  }
+
+  @Test
+  fun viewBindingFieldResolvesAndSupportsKotlinIntentions() {
+    val testUtilFile =
+      fixture.addFileToProject(
+        "app/src/main/java/google/simpleapplication/TestUtil.kt",
+        // language=kotlin
+        """
+        package google.simpleapplication
+
+        import google.simpleapplication.databinding.ActivityMainBinding
+
+        fun sample(binding: ActivityMainBinding) {
+          binding.test${caret}Id
+        }
+        """
+          .trimIndent(),
+      )
+
+    fixture.configureFromExistingVirtualFile(testUtilFile.virtualFile)
+
+    val binding =
+      JavaPsiFacade.getInstance(projectRule.project)
+        .findClass("google.simpleapplication.databinding.ActivityMainBinding", fixture.file.resolveScope) as LightBindingClass
+    val field = binding.findFieldByName("testId", false)!!
+
+    assertThat(field).isInstanceOf(LightBindingClass.LightDataBindingField::class.java)
+    assertThat(field.containingFile).isSameAs(binding.containingFile)
+    assertThat(fixture.getReferenceAtCaretPosition()?.resolve()).isSameAs(field)
+    assertThat(fixture.availableIntentions).isNotNull()
   }
 }

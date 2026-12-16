@@ -17,7 +17,9 @@ package com.android.tools.idea.databinding
 
 import com.android.resources.ResourceUrl
 import com.android.testutils.TestUtils
+import com.android.tools.idea.databinding.cache.LayoutBindingShortNamesCache
 import com.android.tools.idea.databinding.module.LayoutBindingModuleCache
+import com.android.tools.idea.databinding.psiclass.BindingClassConfig
 import com.android.tools.idea.databinding.psiclass.LightBindingClass
 import com.android.tools.idea.databinding.util.DataBindingUtil
 import com.android.tools.idea.databinding.util.LayoutBindingTypeUtil
@@ -25,6 +27,7 @@ import com.android.tools.idea.databinding.util.isViewBindingEnabled
 import com.android.tools.idea.databinding.utils.assertExpected
 import com.android.tools.idea.databinding.viewbinding.LightViewBindingClassTest
 import com.android.tools.idea.gradle.model.IdeAndroidProjectType
+import com.android.tools.idea.gradle.model.impl.IdeModuleWellKnownSourceSet
 import com.android.tools.idea.gradle.model.impl.IdeViewBindingOptionsImpl
 import com.android.tools.idea.res.StudioResourceRepositoryManager
 import com.android.tools.idea.testing.AndroidModuleDependency
@@ -33,17 +36,20 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.JavaModuleModelBuilder
 import com.android.tools.idea.testing.createAndroidProjectBuilderForDefaultTestProjectStructure
 import com.android.tools.idea.testing.findClass
+import com.android.tools.idea.testing.gradleModule
 import com.android.tools.idea.testing.waitForResourceRepositoryUpdates
 import com.android.tools.idea.util.androidFacet
 import com.google.common.truth.Truth.assertThat
 import com.intellij.codeInsight.NullableNotNullManager
 import com.intellij.lang.jvm.JvmModifier
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.vfs.writeText
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiField
 import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiModifier
 import com.intellij.psi.PsiParameter
 import com.intellij.psi.impl.source.PsiClassReferenceType
@@ -1440,5 +1446,56 @@ class LightBindingClassMultiModuleTest {
 
     fixture.configureFromExistingVirtualFile(usageFile.virtualFile)
     fixture.checkHighlighting()
+  }
+
+  @Test
+  fun symbolSearchDeduplicationPrefersOwningModuleField() {
+    val layoutFile =
+      fixture.addFileToProject(
+        "lib1/res/layout/activity_main.xml",
+        // language=XML
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <LinearLayout
+            xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+          <TextView android:id="@+id/test_id" />
+          <TextView android:id="@+id/other_id" />
+        </LinearLayout>
+        """
+          .trimIndent(),
+      )
+    projectRule.waitForResourceRepositoryUpdates()
+
+    val project = projectRule.project
+    val owningModule = requireNotNull(ModuleUtilCore.findModuleForFile(layoutFile.virtualFile, project))
+    val owningFacet = requireNotNull(owningModule.androidFacet)
+    val nonOwningFacet = requireNotNull(project.gradleModule(":app", IdeModuleWellKnownSourceSet.MAIN)?.androidFacet)
+    assertThat(nonOwningFacet.module).isNotEqualTo(owningModule)
+
+    val owningCache = LayoutBindingModuleCache.getInstance(owningFacet)
+    val group = owningCache.bindingLayoutGroups.single()
+    val owningBinding = owningCache.getLightBindingClasses().single()
+    val nonOwningBinding = LightBindingClass(PsiManager.getInstance(project), BindingClassConfig(nonOwningFacet, group))
+
+    val owningField = owningBinding.findFieldByName("testId", false) as LightBindingClass.LightDataBindingField
+    val otherOwningField = owningBinding.findFieldByName("otherId", false) as LightBindingClass.LightDataBindingField
+    val nonOwningField = nonOwningBinding.findFieldByName("testId", false) as LightBindingClass.LightDataBindingField
+
+    assertThat(nonOwningField).isNotSameAs(owningField)
+    assertThat(nonOwningField.containingClass?.qualifiedName).isEqualTo(owningField.containingClass?.qualifiedName)
+
+    val dedupedNonOwningFirst = LayoutBindingShortNamesCache.deduplicateFieldsForSymbolSearch(listOf(nonOwningField, owningField), project)
+    assertThat(dedupedNonOwningFirst).hasSize(1)
+    assertThat(dedupedNonOwningFirst.single()).isSameAs(owningField)
+
+    val dedupedOwningFirst = LayoutBindingShortNamesCache.deduplicateFieldsForSymbolSearch(listOf(owningField, nonOwningField), project)
+    assertThat(dedupedOwningFirst).hasSize(1)
+    assertThat(dedupedOwningFirst.single()).isSameAs(owningField)
+
+    val dedupedMixedNames =
+      LayoutBindingShortNamesCache.deduplicateFieldsForSymbolSearch(listOf(nonOwningField, owningField, otherOwningField), project)
+    assertThat(dedupedMixedNames).containsExactly(owningField, otherOwningField)
   }
 }

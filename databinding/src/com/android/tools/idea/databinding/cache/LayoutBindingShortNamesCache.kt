@@ -19,7 +19,11 @@ import com.android.tools.idea.databinding.module.LayoutBindingModuleCache
 import com.android.tools.idea.databinding.project.LayoutBindingEnabledFacetsProvider
 import com.android.tools.idea.databinding.project.ProjectLayoutResourcesModificationTracker
 import com.android.tools.idea.databinding.psiclass.LightBindingClass
+import com.google.common.annotations.VisibleForTesting
+import com.intellij.openapi.module.ModuleUtilCore
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiField
 import com.intellij.psi.PsiMethod
@@ -80,7 +84,13 @@ class LayoutBindingShortNamesCache(project: Project) : PsiShortNamesCache() {
 
     fieldsByNameCache = cachedValuesManager.createCachedValue {
       val allFields =
-        lightBindingCache.value.values.flatten().flatMap { psiClass -> psiClass.fields.asIterable() }.groupBy { field -> field.name }
+        lightBindingCache.value.values
+          .flatten()
+          .distinct()
+          .flatMap { psiClass -> psiClass.fields.asIterable() }
+          .groupBy { field ->
+            field.name
+          }
 
       CachedValueProvider.Result.create(allFields, getModificationTrackers(project))
     }
@@ -141,5 +151,62 @@ class LayoutBindingShortNamesCache(project: Project) : PsiShortNamesCache() {
 
   override fun getAllFieldNames(): Array<String> {
     return allFieldNamesCache.value
+  }
+
+  internal fun getFieldsByNameForSymbolSearch(name: String, scope: GlobalSearchScope): List<PsiField> {
+    val fields = fieldsByNameCache.value[name] ?: return emptyList()
+    val matchingFields = fields.filter { field -> isFieldInSymbolScope(scope, field) }
+    return deduplicateFieldsForSymbolSearch(matchingFields, scope.project)
+  }
+
+  internal fun processFieldNamesForSymbolSearch(scope: GlobalSearchScope, processor: Processor<in String>): Boolean {
+    for ((name, fields) in fieldsByNameCache.value) {
+      ProgressManager.checkCanceled()
+      if (fields.any { field -> isFieldInSymbolScope(scope, field) } && !processor.process(name)) {
+        return false
+      }
+    }
+    return true
+  }
+
+  private fun isFieldInSymbolScope(scope: GlobalSearchScope, field: PsiField): Boolean {
+    if (PsiSearchScopeUtil.isInScope(scope, field)) return true
+    val layoutFile = (field as? LightBindingClass.LightDataBindingField)?.layoutFile ?: return false
+    return scope.contains(layoutFile)
+  }
+
+  private data class SymbolFieldKey(val qualifiedClassName: String?, val fieldName: String, val layoutFile: VirtualFile)
+
+  companion object {
+    @VisibleForTesting
+    fun deduplicateFieldsForSymbolSearch(fields: List<PsiField>, project: Project?): List<PsiField> {
+      if (fields.size <= 1) return fields
+
+      val dedupedByKey = LinkedHashMap<Any, PsiField>()
+      for (field in fields) {
+        ProgressManager.checkCanceled()
+        val bindingField = field as? LightBindingClass.LightDataBindingField
+        val key: Any =
+          if (bindingField != null) {
+            SymbolFieldKey(field.containingClass?.qualifiedName, field.name, bindingField.layoutFile)
+          } else {
+            field
+          }
+        val existing = dedupedByKey[key]
+        if (existing == null) {
+          dedupedByKey[key] = field
+        } else if (existing !== field && bindingField != null && project != null) {
+          val owningModule = ModuleUtilCore.findModuleForFile(bindingField.layoutFile, project)
+          if (
+            owningModule != null &&
+              bindingField.module == owningModule &&
+              (existing as? LightBindingClass.LightDataBindingField)?.module != owningModule
+          ) {
+            dedupedByKey[key] = field
+          }
+        }
+      }
+      return dedupedByKey.values.toList()
+    }
   }
 }

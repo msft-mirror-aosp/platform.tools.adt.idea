@@ -18,6 +18,7 @@
     <customUsageSearcher implementation="com.android.tools.idea.databinding.findusages.DataBindingResourceUsageSearcher"/>
     <java.shortNamesCache implementation="com.android.tools.idea.databinding.cache.BrShortNamesCache"/>
     <java.shortNamesCache implementation="com.android.tools.idea.databinding.cache.LayoutBindingShortNamesCache"/>
+    <gotoSymbolContributor implementation="com.android.tools.idea.databinding.finders.LayoutBindingGotoSymbolContributor"/>
     <java.shortNamesCache implementation="com.android.tools.idea.databinding.cache.DataBindingComponentShortNamesCache"/>
     <resolveScopeEnlarger implementation="com.android.tools.idea.databinding.finders.BindingScopeEnlarger" />
     <java.elementFinder implementation="com.android.tools.idea.databinding.finders.BrClassFinder" id="dataBinding.BrClassFinder" order="first, before java"/>

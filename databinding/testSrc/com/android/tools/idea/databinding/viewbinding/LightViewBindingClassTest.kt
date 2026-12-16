@@ -17,6 +17,7 @@ package com.android.tools.idea.databinding.viewbinding
 
 import com.android.SdkConstants
 import com.android.tools.idea.databinding.DataBindingMode
+import com.android.tools.idea.databinding.finders.LayoutBindingGotoSymbolContributor
 import com.android.tools.idea.databinding.module.LayoutBindingModuleCache
 import com.android.tools.idea.databinding.psiclass.LightBindingClass
 import com.android.tools.idea.databinding.utils.assertExpected
@@ -28,11 +29,18 @@ import com.google.common.truth.Truth.assertThat
 import com.intellij.codeInsight.NullableNotNullManager
 import com.intellij.facet.FacetManager
 import com.intellij.lang.jvm.JvmModifier
+import com.intellij.navigation.ChooseByNameContributorEx
+import com.intellij.navigation.ChooseByNameRegistry
+import com.intellij.navigation.NavigationItem
+import com.intellij.openapi.application.runWriteAction
 import com.intellij.psi.PsiParameter
+import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.psi.search.ProjectScope
 import com.intellij.psi.xml.XmlFile
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.fixtures.JavaCodeInsightTestFixture
+import com.intellij.util.indexing.FindSymbolParameters
 import org.jetbrains.android.facet.AndroidFacet
 import org.junit.Rule
 import org.junit.Test
@@ -505,5 +513,186 @@ class LightViewBindingClassTest {
     for (method in binding.methods) {
       assertThat(method.navigationElement).isEqualTo(expectedRootTag)
     }
+  }
+
+  @Test
+  fun lightFieldSharesContainingFileWithBindingClassAndPreservesNavigationAndWritability() {
+    val layoutFile =
+      fixture.addFileToProject(
+        "src/main/res/layout/activity_main.xml",
+        // language=XML
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <LinearLayout
+            xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+          <TextView android:id="@+id/test_id" />
+        </LinearLayout>
+        """
+          .trimIndent(),
+      ) as XmlFile
+
+    val context = fixture.addFileToProject("src/main/java/test/db/MainActivity.java", "package test.db; public class MainActivity {}")
+    val binding = fixture.findClass("test.db.databinding.ActivityMainBinding", context) as LightBindingClass
+    val field = binding.findFieldByName("testId", false)!!
+
+    assertThat(field.containingFile).isSameAs(binding.containingFile)
+    assertThat(field.isWritable).isTrue()
+    assertThat(field.isWritable).isEqualTo(layoutFile.isWritable)
+    try {
+      runWriteAction { layoutFile.virtualFile.isWritable = false }
+      assertThat(layoutFile.isWritable).isFalse()
+      assertThat(field.isWritable).isFalse()
+    } finally {
+      runWriteAction { layoutFile.virtualFile.isWritable = true }
+    }
+    assertThat(field.isWritable).isTrue()
+    assertThat(field.navigationElement).isEqualTo(layoutFile.rootTag!!.findFirstSubTag("TextView"))
+  }
+
+  @Test
+  fun lightFieldNavigationElementFallsBackToLayoutXmlWhenTagMissingInDefaultLayout() {
+    val defaultLayoutFile =
+      fixture.addFileToProject(
+        "src/main/res/layout/activity_main.xml",
+        // language=XML
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <LinearLayout
+            xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+          <TextView android:id="@+id/common_id" />
+        </LinearLayout>
+        """
+          .trimIndent(),
+      ) as XmlFile
+
+    fixture.addFileToProject(
+      "src/main/res/layout-land/activity_main.xml",
+      // language=XML
+      """
+      <?xml version="1.0" encoding="utf-8"?>
+      <LinearLayout
+          xmlns:android="http://schemas.android.com/apk/res/android"
+          android:layout_width="match_parent"
+          android:layout_height="match_parent">
+        <TextView android:id="@+id/common_id" />
+        <TextView android:id="@+id/land_only_id" />
+      </LinearLayout>
+      """
+        .trimIndent(),
+    )
+    projectRule.waitForResourceRepositoryUpdates()
+
+    val context = fixture.addFileToProject("src/main/java/test/db/MainActivity.java", "package test.db; public class MainActivity {}")
+    val binding = fixture.findClass("test.db.databinding.ActivityMainBinding", context) as LightBindingClass
+    val commonField = binding.findFieldByName("commonId", false)!!
+    val landOnlyField = binding.findFieldByName("landOnlyId", false)!!
+
+    assertThat(commonField.navigationElement).isEqualTo(defaultLayoutFile.rootTag!!.findFirstSubTag("TextView"))
+    assertThat(landOnlyField.navigationElement).isEqualTo(defaultLayoutFile)
+  }
+
+  @Test
+  fun lightFieldFoundViaGotoSymbolContributorInProjectScope() {
+    val layoutFile =
+      fixture.addFileToProject(
+        "src/main/res/layout/activity_main.xml",
+        // language=XML
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <LinearLayout
+            xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+          <TextView android:id="@+id/test_id" />
+        </LinearLayout>
+        """
+          .trimIndent(),
+      ) as XmlFile
+    projectRule.waitForResourceRepositoryUpdates()
+
+    val context = fixture.addFileToProject("src/main/java/test/db/MainActivity.java", "package test.db; public class MainActivity {}")
+    val binding = fixture.findClass("test.db.databinding.ActivityMainBinding", context) as LightBindingClass
+    val field = binding.findFieldByName("testId", false)!!
+    val project = projectRule.project
+
+    fun collectSymbolItems(name: String, completePattern: String, scope: GlobalSearchScope): List<NavigationItem> {
+      val items = mutableListOf<NavigationItem>()
+      val params = FindSymbolParameters(completePattern, name, scope)
+      for (contributor in ChooseByNameRegistry.getInstance().symbolModelContributors) {
+        if (contributor is ChooseByNameContributorEx) {
+          contributor.processElementsWithName(
+            name,
+            {
+              items.add(it)
+              true
+            },
+            params,
+          )
+        }
+      }
+      return items
+    }
+
+    val projectScope = GlobalSearchScope.projectScope(project)
+    val projectMatches = collectSymbolItems("testId", "testId", projectScope)
+    assertThat(projectMatches).containsExactly(field)
+    assertThat(field.navigationElement).isEqualTo(layoutFile.rootTag!!.findFirstSubTag("TextView"))
+
+    assertThat(collectSymbolItems("testId", "ActivityMainBinding.testId", projectScope)).containsExactly(field)
+    assertThat(collectSymbolItems("testId", "ActivityMainBinding#testId", projectScope)).containsExactly(field)
+    assertThat(collectSymbolItems("testId", "OtherBinding.testId", projectScope)).isEmpty()
+    assertThat(collectSymbolItems("testId", "ActivityMainBinding#testId()", projectScope)).isEmpty()
+    assertThat(collectSymbolItems("testId", "testId", GlobalSearchScope.fileScope(context))).isEmpty()
+    assertThat(collectSymbolItems("testId", "testId", ProjectScope.getLibrariesScope(project))).isEmpty()
+    assertThat(collectSymbolItems("testId", "testId", context.resolveScope)).containsExactly(field)
+
+    val contributor = LayoutBindingGotoSymbolContributor()
+    val projectNames = mutableListOf<String>()
+    contributor.processNames(
+      {
+        projectNames.add(it)
+        true
+      },
+      projectScope,
+      null,
+    )
+    assertThat(projectNames).contains("testId")
+
+    val libraryNames = mutableListOf<String>()
+    contributor.processNames(
+      {
+        libraryNames.add(it)
+        true
+      },
+      ProjectScope.getLibrariesScope(project),
+      null,
+    )
+    assertThat(libraryNames).isEmpty()
+
+    val emptyScopeNames = mutableListOf<String>()
+    contributor.processNames(
+      {
+        emptyScopeNames.add(it)
+        true
+      },
+      GlobalSearchScope.EMPTY_SCOPE,
+      null,
+    )
+    assertThat(emptyScopeNames).isEmpty()
+
+    val emptyScopeItems = mutableListOf<NavigationItem>()
+    contributor.processElementsWithName(
+      "testId",
+      {
+        emptyScopeItems.add(it)
+        true
+      },
+      FindSymbolParameters("testId", "testId", GlobalSearchScope.EMPTY_SCOPE),
+    )
+    assertThat(emptyScopeItems).isEmpty()
   }
 }

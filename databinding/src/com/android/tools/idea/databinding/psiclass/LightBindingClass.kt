@@ -35,15 +35,18 @@ import com.android.utils.TraceUtils.simpleId
 import com.google.common.base.MoreObjects
 import com.intellij.lang.Language
 import com.intellij.lang.java.JavaLanguage
+import com.intellij.openapi.module.Module
 import com.intellij.openapi.util.Ref
 import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiClassType
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiElementFactory
 import com.intellij.psi.PsiField
+import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiModifier
@@ -449,6 +452,9 @@ class LightBindingClass(psiManager: PsiManager, private val config: LightBinding
     return LightDataBindingField(config.targetLayout, viewIdData, manager, field, this)
   }
 
+  internal val module: Module
+    get() = config.facet.module
+
   override fun isInterface() = false
 
   override fun getNavigationElement(): PsiElement {
@@ -508,13 +514,21 @@ class LightBindingClass(psiManager: PsiManager, private val config: LightBinding
       return resultTag.get()
     }
 
-    override fun getContainingFile() = layout.toXmlFile()
+    internal val layoutFile: VirtualFile
+      get() = layout.file
+
+    internal val module: Module?
+      get() = (containingClass as? LightBindingClass)?.module
+
+    override fun getContainingFile(): PsiFile? = containingClass?.containingFile
+
+    override fun isWritable(): Boolean = layout.toXmlFile()?.isWritable == true
 
     override fun getTextRange(): TextRange = TextRange.EMPTY_RANGE
 
     override fun getNavigationElement(): PsiElement {
       if (navigationTag == null) navigationTag = computeTag()
-      return navigationTag ?: super.getNavigationElement()
+      return navigationTag ?: layout.toXmlFile() ?: super.getNavigationElement()
     }
 
     // This method is called by rename refactoring and has to succeed in order for the refactoring
