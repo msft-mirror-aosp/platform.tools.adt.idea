@@ -39,7 +39,6 @@ public class AndroidSdkDataTest extends AndroidTestCase {
   public void setUp() throws Exception {
     super.setUp();
     File sdkDir = TestUtils.getSdk().toFile();
-    sdkData = AndroidSdkData.getSdkData(sdkDir);
 
     ApplicationManager.getApplication().runWriteAction(() -> {
       IdeSdks ideSdks = IdeSdks.getInstance();
@@ -47,6 +46,8 @@ public class AndroidSdkDataTest extends AndroidTestCase {
       IdeSdks.removeJdksOn(myFixture.getProjectDisposable());
       ProjectRootManager.getInstance(getProject()).setProjectSdk(ideSdks.getEligibleAndroidSdks().get(0));
     });
+
+    sdkData = AndroidSdkData.getSdkData(sdkDir);
   }
 
   public void testSdkDataExposesSdkComponents() throws Exception {

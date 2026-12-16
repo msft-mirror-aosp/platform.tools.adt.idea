@@ -403,7 +403,7 @@ public class IdeSdks {
     if (AndroidSdkPath.isValid(path)) {
       Path resolved = resolvePath(path.toPath());
       // Parse out the new SDK. We'll need its targets to set up IntelliJ SDKs for each.
-      AndroidSdkData sdkData = getSdkData(resolved, true);
+      AndroidSdkData sdkData = getSdkData(resolved);
       IAndroidTarget[] targets = sdkData != null ? sdkData.getTargets(false /* do not include add-ons */) : new IAndroidTarget[0];
       List<AndroidSdks.PreparedSdk> preparedSdks =
         sdkData != null ? prepareAndroidSdkPerAndroidTarget(sdkData, targets, false) : Collections.emptyList();

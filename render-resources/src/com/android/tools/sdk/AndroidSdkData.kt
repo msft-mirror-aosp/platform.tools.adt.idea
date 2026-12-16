@@ -20,12 +20,12 @@ import com.android.sdklib.BuildToolInfo
 import com.android.sdklib.IAndroidTarget
 import com.android.sdklib.devices.DeviceManager
 import com.android.sdklib.repository.AndroidSdkHandler
+import com.google.common.cache.CacheBuilder
 import java.io.File
 import java.io.IOException
-import java.lang.ref.SoftReference
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentMap
 
 class AndroidSdkData private constructor(val sdkHandler: AndroidSdkHandler, val deviceManager: DeviceManager) {
 
@@ -63,33 +63,39 @@ class AndroidSdkData private constructor(val sdkHandler: AndroidSdkHandler, val 
     return sdkHandler.getAndroidTargetManager(progress).getTargetFromHashString(hashString, progress)
   }
 
-  override fun equals(other: Any?): Boolean = other is AndroidSdkData && location == other.location
-
-  override fun hashCode(): Int = location.hashCode()
-
   companion object {
-    private val ourCache = ConcurrentHashMap<String, SoftReference<AndroidSdkData>>()
+    private val ourCache: ConcurrentMap<String, AndroidSdkData> =
+      CacheBuilder.newBuilder().softValues().build<String, AndroidSdkData>().asMap()
 
     @JvmStatic
-    @JvmOverloads
-    fun getSdkData(sdkLocation: Path, forceReparse: Boolean = false): AndroidSdkData? {
-      return getSdkData(sdkLocation, forceReparse, checkValidity = true)
+    fun getSdkData(sdkLocation: Path): AndroidSdkData? {
+      return getOrCreateSdkData(sdkLocation, checkValidity = true)
     }
 
     @JvmStatic
-    @JvmOverloads
-    fun getSdkData(sdkLocation: File, forceReparse: Boolean = false): AndroidSdkData? {
-      return getSdkData(sdkLocation.toPath(), forceReparse)
+    @Deprecated("forceReparse is ignored", ReplaceWith("getSdkData(sdkLocation)"))
+    fun getSdkData(sdkLocation: Path, @Suppress("UNUSED_PARAMETER") forceReparse: Boolean): AndroidSdkData? {
+      return getSdkData(sdkLocation)
     }
 
     @JvmStatic
-    fun getSdkDataWithoutValidityCheck(sdkLocation: Path): AndroidSdkData =
-      getSdkData(sdkLocation, forceReparse = false, checkValidity = false)!!
+    fun getSdkData(sdkLocation: File): AndroidSdkData? {
+      return getSdkData(sdkLocation.toPath())
+    }
+
+    @JvmStatic
+    @Deprecated("forceReparse is ignored", ReplaceWith("getSdkData(sdkLocation)"))
+    fun getSdkData(sdkLocation: File, @Suppress("UNUSED_PARAMETER") forceReparse: Boolean): AndroidSdkData? {
+      return getSdkData(sdkLocation)
+    }
+
+    @JvmStatic
+    fun getSdkDataWithoutValidityCheck(sdkLocation: Path): AndroidSdkData = getOrCreateSdkData(sdkLocation, checkValidity = false)!!
 
     // Used by standalone-render and legacy callers
     @JvmStatic fun getSdkDataWithoutValidityCheck(sdkLocation: File): AndroidSdkData = getSdkDataWithoutValidityCheck(sdkLocation.toPath())
 
-    private fun getSdkData(sdkLocation: Path, forceReparse: Boolean, checkValidity: Boolean): AndroidSdkData? {
+    private fun getOrCreateSdkData(sdkLocation: Path, checkValidity: Boolean): AndroidSdkData? {
       val canonicalLocation =
         try {
           sdkLocation.toRealPath()
@@ -100,17 +106,8 @@ class AndroidSdkData private constructor(val sdkHandler: AndroidSdkHandler, val 
         }
       val canonicalPath = canonicalLocation.toString()
 
-      // Try to use cached data.
-      if (!forceReparse) {
-        val cachedRef = ourCache[canonicalPath]
-        if (cachedRef != null) {
-          val cachedData = cachedRef.get()
-          if (cachedData == null) {
-            ourCache.remove(canonicalPath, cachedRef)
-          } else {
-            return cachedData
-          }
-        }
+      ourCache[canonicalPath]?.let {
+        return it
       }
 
       if (checkValidity && !isValid(canonicalLocation)) {
@@ -120,8 +117,7 @@ class AndroidSdkData private constructor(val sdkHandler: AndroidSdkHandler, val 
       val handler = AndroidSdkHandler.getInstance(AndroidLocationsSingleton, canonicalLocation)
       val manager = DeviceManagers.createDeviceManager(handler)
       val sdkData = AndroidSdkData(handler, manager)
-      ourCache[canonicalPath] = SoftReference(sdkData)
-      return sdkData
+      return ourCache.putIfAbsent(canonicalPath, sdkData) ?: sdkData
     }
 
     @JvmStatic fun getSdkData(sdkPath: String): AndroidSdkData? = getSdkData(Paths.get(sdkPath))
