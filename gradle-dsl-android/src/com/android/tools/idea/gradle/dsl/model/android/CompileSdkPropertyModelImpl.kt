@@ -222,19 +222,20 @@ class CompileSdkPropertyModelImpl(
       }
     }
 
-    val minor = internalMinorModel?.getValue(typeReference)
-    val extension = internalExtensionModel?.getValue(typeReference)
+    val minor = internalMinorModel?.getValue(GradlePropertyModel.INTEGER_TYPE)
+    val extension = internalExtensionModel?.getValue(GradlePropertyModel.INTEGER_TYPE)
     return when (typeReference) {
       GradlePropertyModel.INTEGER_TYPE -> {
         if (minor == null && extension == null) internalModel.getValue(typeReference) else null
       }
       GradlePropertyModel.STRING_TYPE -> {
-        val baseValue = internalModel.getValue(typeReference) ?: return null
         if (minor != null || extension != null) {
+          if (internalModel.valueType == ValueType.REFERENCE || internalModel.valueType == ValueType.UNKNOWN) return null
+          val baseValue = internalModel.getValue(typeReference) ?: return null
           val minorSuffix = if (minor != null) ".$minor" else ""
           val extensionSuffix = if (extension != null) "-ext$extension" else ""
           "android-$baseValue$minorSuffix$extensionSuffix" as T?
-        } else baseValue
+        } else internalModel.getValue(typeReference)
       }
       else -> internalModel.getValue(typeReference)
     }

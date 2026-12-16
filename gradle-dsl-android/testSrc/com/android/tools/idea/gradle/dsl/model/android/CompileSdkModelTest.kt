@@ -489,7 +489,7 @@ class CompileSdkModelTest : AndroidGradleFileModelTestCase() {
   }
 
   @Test
-  fun testUnresolvedReleaseAndAddonDoNotProduceNullHashes() {
+  fun testUnresolvedReleaseDoesNotProduceNullHash() {
     writeToBuildFile(
       """
       android {
@@ -508,7 +508,10 @@ class CompileSdkModelTest : AndroidGradleFileModelTestCase() {
     assertThat(releaseCompileSdk.getValue(GradlePropertyModel.STRING_TYPE)).isNull()
     assertThat(releaseCompileSdk.getRawValue(GradlePropertyModel.OBJECT_TYPE)).isNull()
     assertThat(releaseCompileSdk.valueType).isEqualTo(ValueType.NONE)
+  }
 
+  @Test
+  fun testUnresolvedAddonDoesNotProduceNullHash() {
     writeToBuildFile(
       """
       android {
@@ -540,6 +543,91 @@ class CompileSdkModelTest : AndroidGradleFileModelTestCase() {
     buildModel.context.agpVersion = AndroidGradlePluginVersion.parse("8.12.0")
     val compileSdkVersion = buildModel.android().compileSdkVersion()
     assertThat(compileSdkVersion.getValue(GradlePropertyModel.STRING_TYPE)).isNull()
+    assertThat(compileSdkVersion.getValue(GradlePropertyModel.INTEGER_TYPE)).isNull()
+  }
+
+  @Test
+  fun testUnresolvedBaseReferenceWithMinorReturnsNull() {
+    writeToBuildFile(
+      """
+      android {
+        compileSdk = unknownSdk
+        compileSdkMinor = 2
+      }
+      """
+        .trimIndent()
+    )
+    val unresolvedBaseModel = gradleBuildModel.android().compileSdkVersion()
+    assertThat(unresolvedBaseModel.getValue(GradlePropertyModel.STRING_TYPE)).isNull()
+    assertThat(unresolvedBaseModel.getValue(GradlePropertyModel.INTEGER_TYPE)).isNull()
+  }
+
+  @Test
+  fun testUnresolvedExtensionReferenceWithMinorNotInterpolated() {
+    writeToBuildFile(
+      """
+      android {
+        compileSdk = 36
+        compileSdkMinor = 2
+        compileSdkExtension = unknownExt
+      }
+      """
+        .trimIndent()
+    )
+    val unresolvedExtModel = gradleBuildModel.android().compileSdkVersion()
+    assertThat(unresolvedExtModel.getValue(GradlePropertyModel.STRING_TYPE)).isEqualTo("android-36.2")
+    assertThat(unresolvedExtModel.getValue(GradlePropertyModel.INTEGER_TYPE)).isNull()
+  }
+
+  @Test
+  fun testUnresolvedMinorReferenceNotInterpolated() {
+    writeToBuildFile(
+      """
+      android {
+        compileSdk = 36
+        compileSdkMinor = unknownMinor
+      }
+      """
+        .trimIndent()
+    )
+    val unresolvedMinorModel = gradleBuildModel.android().compileSdkVersion()
+    assertThat(unresolvedMinorModel.getValue(GradlePropertyModel.STRING_TYPE)).isEqualTo("36")
+    assertThat(unresolvedMinorModel.getValue(GradlePropertyModel.INTEGER_TYPE)).isEqualTo(36)
+  }
+
+  @Test
+  fun testResolvedVariableReferencesInLegacyCompileSdkWithMinorAndExtension() {
+    writeToBuildFile(
+      if (isGroovy) {
+        """
+        ext {
+          sdk = 36
+          minor = 2
+          extVer = 18
+        }
+        android {
+          compileSdk = sdk
+          compileSdkMinor = minor
+          compileSdkExtension = extVer
+        }
+        """
+          .trimIndent()
+      } else {
+        """
+        val sdk by extra(36)
+        val minor by extra(2)
+        val extVer by extra(18)
+        android {
+          compileSdk = sdk
+          compileSdkMinor = minor
+          compileSdkExtension = extVer
+        }
+        """
+          .trimIndent()
+      }
+    )
+    val compileSdkVersion = gradleBuildModel.android().compileSdkVersion()
+    assertThat(compileSdkVersion.getValue(GradlePropertyModel.STRING_TYPE)).isEqualTo("android-36.2-ext18")
     assertThat(compileSdkVersion.getValue(GradlePropertyModel.INTEGER_TYPE)).isNull()
   }
 

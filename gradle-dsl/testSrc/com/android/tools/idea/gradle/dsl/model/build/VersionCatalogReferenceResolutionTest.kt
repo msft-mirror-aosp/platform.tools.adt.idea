@@ -25,6 +25,7 @@ import com.android.tools.idea.gradle.dsl.model.android.android
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.vfs.readText
+import java.math.BigDecimal
 import kotlin.jvm.java
 import org.junit.Test
 
@@ -256,8 +257,19 @@ class VersionCatalogReferenceResolutionTest : GradleFileModelTestCase() {
     assertThat(propertyModel.getValue(GradlePropertyModel.INTEGER_TYPE)).isNull()
     assertThat(propertyModel.getValue(GradlePropertyModel.STRING_TYPE)).isEqualTo("android-36.2")
     assertThat(propertyModel.asCompileSdkString()).isEqualTo("android-36.2")
+  }
 
-    // Both compileSdk and compileSdkMinor resolved from version catalog.
+  @Test
+  @Throws(Exception::class)
+  fun testResolveCatalogReferenceForBothCompileSdkAndCompileSdkMinor() {
+    writeToVersionCatalogFile(
+      """
+      [versions]
+      compileSdk = "36"
+      compileSdkMinor = "2"
+      """
+        .trimIndent()
+    )
     writeToBuildFile(
       if (isGroovy) {
         """
@@ -278,11 +290,12 @@ class VersionCatalogReferenceResolutionTest : GradleFileModelTestCase() {
       }
     )
 
-    val catalogBothModel = getGradleBuildModel().android().compileSdkVersion()
+    val android = getGradleBuildModel().android()
+    val catalogBothModel = android.compileSdkVersion()
     assertThat(catalogBothModel.valueType).isEqualTo(GradlePropertyModel.ValueType.INTEGER)
     assertThat(catalogBothModel.getValue(GradlePropertyModel.STRING_TYPE)).isEqualTo("android-36.2")
     assertThat(catalogBothModel.asCompileSdkString()).isEqualTo("android-36.2")
-    assertThat(getGradleBuildModel().android().compileSdkMinor().valueAsString()).isEqualTo("2")
+    assertThat(android.compileSdkMinor().valueAsString()).isEqualTo("2")
   }
 
   @Test
@@ -316,8 +329,152 @@ class VersionCatalogReferenceResolutionTest : GradleFileModelTestCase() {
     )
 
     val propertyModel = getGradleBuildModel().android().compileSdkVersion()
+    assertThat(propertyModel.valueType).isEqualTo(GradlePropertyModel.ValueType.NONE)
     assertThat(propertyModel.getValue(GradlePropertyModel.INTEGER_TYPE)).isNull()
     assertThat(propertyModel.getValue(GradlePropertyModel.STRING_TYPE)).isNull()
     assertThat(propertyModel.asCompileSdkString()).isNull()
+  }
+
+  @Test
+  @Throws(Exception::class)
+  fun testUnresolvedStringCatalogReferenceWithCompileSdkMinor() {
+    checkUnresolvedStringCatalogCompileSdk("libs.versions.unknownSdk.get()", withCompileSdkMinor = true)
+  }
+
+  @Test
+  @Throws(Exception::class)
+  fun testUnresolvedStringCatalogReferenceWithoutCompileSdkMinor() {
+    checkUnresolvedStringCatalogCompileSdk("libs.versions.unknownSdk.get()", withCompileSdkMinor = false)
+  }
+
+  @Test
+  @Throws(Exception::class)
+  fun testUnresolvedToStringCatalogReferenceWithCompileSdkMinor() {
+    checkUnresolvedStringCatalogCompileSdk("libs.versions.unknownSdk.get().toString()", withCompileSdkMinor = true)
+  }
+
+  @Test
+  @Throws(Exception::class)
+  fun testUnresolvedToStringCatalogReferenceWithoutCompileSdkMinor() {
+    checkUnresolvedStringCatalogCompileSdk("libs.versions.unknownSdk.get().toString()", withCompileSdkMinor = false)
+  }
+
+  private fun checkUnresolvedStringCatalogCompileSdk(reference: String, withCompileSdkMinor: Boolean) {
+    writeToVersionCatalogFile(
+      """
+      [versions]
+      compileSdk = "36"
+      """
+        .trimIndent()
+    )
+    val minorLine = if (withCompileSdkMinor) "\n  compileSdkMinor = 2" else ""
+    writeToBuildFile("android {\n  namespace = libs.versions.unknownNamespace.get()\n  compileSdk = $reference$minorLine\n}\n")
+
+    val android = getGradleBuildModel().android()
+    val compileSdk = android.compileSdkVersion()
+    assertThat(compileSdk.valueType).isEqualTo(GradlePropertyModel.ValueType.REFERENCE)
+    assertThat(compileSdk.getValue(GradlePropertyModel.STRING_TYPE)).isNull()
+    assertThat(compileSdk.getValue(GradlePropertyModel.INTEGER_TYPE)).isNull()
+    assertThat(compileSdk.asCompileSdkString()).isNull()
+    // The reference text itself is still available so that it can be displayed (e.g. in the Project Structure Dialog).
+    assertThat(compileSdk.getRawValue(GradlePropertyModel.STRING_TYPE)).isEqualTo(reference)
+
+    val namespace = android.namespace()
+    assertThat(namespace.valueType).isEqualTo(GradlePropertyModel.ValueType.REFERENCE)
+    assertThat(namespace.getValue(GradlePropertyModel.STRING_TYPE)).isNull()
+    assertThat(namespace.valueAsString()).isNull()
+    assertThat(namespace.toString()).isNull()
+    assertThat(namespace.getRawValue(GradlePropertyModel.STRING_TYPE)).isEqualTo("libs.versions.unknownNamespace.get()")
+    // Unresolved references keep falling back to the reference text.
+    assertThat(namespace.forceString()).isEqualTo("libs.versions.unknownNamespace.get()")
+  }
+
+  @Test
+  @Throws(Exception::class)
+  fun testFailedCatalogTypeConversionsReportNoneValueType() {
+    writeToVersionCatalogFile(
+      """
+      [versions]
+      notANumber = "abc"
+      notABoolean = "maybe"
+      """
+        .trimIndent()
+    )
+    val toInt = if (isGroovy) "toInteger" else "toInt"
+    writeToBuildFile(
+      """
+      android {
+        defaultConfig {
+          versionCode = libs.versions.notANumber.get().$toInt()
+          versionName = libs.versions.notANumber.get().toBigDecimal()
+          multiDexEnabled = libs.versions.notABoolean.get().toBoolean()
+        }
+      }
+      """
+        .trimIndent()
+    )
+
+    val defaultConfig = getGradleBuildModel().android().defaultConfig()
+    for (model in listOf(defaultConfig.versionCode(), defaultConfig.versionName(), defaultConfig.multiDexEnabled())) {
+      assertThat(model.valueType).isEqualTo(GradlePropertyModel.ValueType.NONE)
+      assertThat(model.getValue(GradlePropertyModel.OBJECT_TYPE)).isNull()
+      assertThat(model.getValue(GradlePropertyModel.STRING_TYPE)).isNull()
+      assertThat(model.valueAsString()).isNull()
+      assertThrows(IllegalStateException::class.java) { model.forceString() }
+    }
+    assertThat(defaultConfig.versionCode().toInt()).isNull()
+    assertThat(defaultConfig.versionName().toBigDecimal()).isNull()
+    assertThat(defaultConfig.multiDexEnabled().toBoolean()).isNull()
+  }
+
+  @Test
+  @Throws(Exception::class)
+  fun testCatalogTypeConversionsReportConvertedValueType() {
+    writeToVersionCatalogFile(
+      """
+      [versions]
+      appId = "com.example.app"
+      number = "7"
+      decimal = "1.5"
+      flag = "true"
+      """
+        .trimIndent()
+    )
+    val toInt = if (isGroovy) "toInteger" else "toInt"
+    writeToBuildFile(
+      """
+      android {
+        defaultConfig {
+          applicationId = libs.versions.appId.get()
+          versionCode = libs.versions.number.get().$toInt()
+          versionName = libs.versions.decimal.get().toBigDecimal()
+          multiDexEnabled = libs.versions.flag.get().toBoolean()
+        }
+      }
+      """
+        .trimIndent()
+    )
+
+    val defaultConfig = getGradleBuildModel().android().defaultConfig()
+    val applicationId = defaultConfig.applicationId()
+    assertThat(applicationId.valueType).isEqualTo(GradlePropertyModel.ValueType.STRING)
+    assertThat(applicationId.valueAsString()).isEqualTo("com.example.app")
+    assertThat(applicationId.forceString()).isEqualTo("com.example.app")
+
+    val versionCode = defaultConfig.versionCode()
+    assertThat(versionCode.valueType).isEqualTo(GradlePropertyModel.ValueType.INTEGER)
+    assertThat(versionCode.toInt()).isEqualTo(7)
+    assertThat(versionCode.valueAsString()).isEqualTo("7")
+    assertThat(versionCode.forceString()).isEqualTo("7")
+
+    val versionName = defaultConfig.versionName()
+    assertThat(versionName.valueType).isEqualTo(GradlePropertyModel.ValueType.BIG_DECIMAL)
+    assertThat(versionName.toBigDecimal()).isEqualTo(BigDecimal("1.5"))
+    assertThat(versionName.forceString()).isEqualTo("1.5")
+
+    val multiDexEnabled = defaultConfig.multiDexEnabled()
+    assertThat(multiDexEnabled.valueType).isEqualTo(GradlePropertyModel.ValueType.BOOLEAN)
+    assertThat(multiDexEnabled.toBoolean()).isTrue()
+    assertThat(multiDexEnabled.forceString()).isEqualTo("true")
   }
 }

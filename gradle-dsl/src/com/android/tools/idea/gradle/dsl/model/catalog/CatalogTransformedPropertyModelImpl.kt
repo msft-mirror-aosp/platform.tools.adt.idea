@@ -19,7 +19,10 @@ import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.ValueType.BIG_DECIMAL
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.ValueType.BOOLEAN
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.ValueType.INTEGER
+import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.ValueType.NONE
+import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.ValueType.REFERENCE
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.ValueType.STRING
+import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.ValueType.UNKNOWN
 import com.android.tools.idea.gradle.dsl.api.util.TypeReference
 import com.android.tools.idea.gradle.dsl.model.ext.GradlePropertyModelImpl
 import com.android.tools.idea.gradle.dsl.model.ext.ResolvedPropertyModelImpl
@@ -37,8 +40,17 @@ class CatalogTransformedPropertyModelImpl(realModel: GradlePropertyModelImpl, va
     require(realType in supportedTypes)
   }
 
+  /**
+   * Returns [realType] only if the catalog reference resolves to a value that can be converted to [realType]. An unresolved reference
+   * reports [REFERENCE] (or [UNKNOWN]), and a value that cannot be converted (e.g. `"abc".toInt()`) reports [NONE].
+   */
   override fun getValueType(): GradlePropertyModel.ValueType {
-    return realType
+    val resolvedModel = resolveModel()
+    return when {
+      convertResolvedValue(resolvedModel) != null -> realType
+      resolvedModel.valueType == REFERENCE || resolvedModel.valueType == UNKNOWN -> resolvedModel.valueType
+      else -> NONE
+    }
   }
 
   override fun setValue(value: Any) {
@@ -46,16 +58,24 @@ class CatalogTransformedPropertyModelImpl(realModel: GradlePropertyModelImpl, va
   }
 
   override fun <T> getValue(typeReference: TypeReference<T>): T? {
-    val strValue: String = resolveModel().getValue(STRING_TYPE) ?: return null
-    val result: Any =
-      when (realType) {
-        INTEGER -> strValue.toIntOrNull()
-        BIG_DECIMAL -> strValue.toBigDecimalOrNull()
-        BOOLEAN -> strValue.toBooleanStrictOrNull()
-        STRING -> strValue
-        else -> null
-      } ?: return null
+    val result = convertResolvedValue(resolveModel()) ?: return null
     return typeReference.castTo(result) ?: if (typeReference.type == String::class.java) typeReference.castTo(result.toString()) else null
+  }
+
+  /**
+   * Converts the value of the resolved catalog entry to [realType]. Returns null if the reference could not be resolved to a simple value
+   * (in which case [resolvedModel] still holds the reference text rather than a value) or if the conversion fails.
+   */
+  private fun convertResolvedValue(resolvedModel: GradlePropertyModelImpl): Any? {
+    if (resolvedModel.valueType !in supportedTypes) return null
+    val strValue: String = resolvedModel.getValue(STRING_TYPE) ?: return null
+    return when (realType) {
+      INTEGER -> strValue.toIntOrNull()
+      BIG_DECIMAL -> strValue.toBigDecimalOrNull()
+      BOOLEAN -> strValue.toBooleanStrictOrNull()
+      STRING -> strValue
+      else -> null
+    }
   }
 
   override fun valueAsString(): String? {
@@ -76,5 +96,15 @@ class CatalogTransformedPropertyModelImpl(realModel: GradlePropertyModelImpl, va
 
   override fun toString(): String? {
     return getValue(STRING_TYPE)
+  }
+
+  /**
+   * Returns the converted value as a String. Unresolved references keep returning the reference text (as for any other unresolved
+   * [com.android.tools.idea.gradle.dsl.api.ext.ResolvedPropertyModel]), while values that cannot be converted to [realType] are rejected.
+   */
+  override fun forceString(): String {
+    val type = valueType
+    if (type == REFERENCE || type == UNKNOWN) return super.forceString()
+    return checkNotNull(toString()) { "Value of $fullyQualifiedName cannot be converted to $realType" }
   }
 }
