@@ -20,6 +20,11 @@ PROJECT                       : kotlinMultiPlatform
         ORDER_ENTRY                   : <Module source>
         BUILD_TASKS
     MODULE                        : kotlinMultiPlatform.app
+        LINKED_ANDROID_MODULE_GROUP
+            holder                        : kotlinMultiPlatform.app
+            main                          : kotlinMultiPlatform.app.androidMain
+            unitTest                      : kotlinMultiPlatform.app.androidHostTest
+            androidTest                   : kotlinMultiPlatform.app.androidDeviceTest
         ExternalModuleGroup           : kotlinMultiPlatform
         ExternalModuleVersion         : unspecified
         LinkedProjectId               : :app
@@ -30,14 +35,43 @@ PROJECT                       : kotlinMultiPlatform
             compilerTestOutputPath        : file://<PROJECT>/build/classes/test/kotlinMultiPlatform.app [-]
             isCompilerPathInherited       : true
             isExcludeOutput               : true
+        FACET                         : Android
+            TypeId                        : android
+            ExternalSource                : GRADLE
+            SelectedBuildVariant          : androidMain
+            AllowUserConfiguration        : false
+            GenFolderRelativePathApt      : /gen
+            GenFolderRelativePathAidl     : /gen
+            ManifestFileRelativePath      : /src/androidMain/AndroidManifest.xml
+            ResFolderRelativePath         : /src/androidMain/res
+            AssetsFolderRelativePath      : /src/androidMain/assets
+            LibsFolderRelativePath        : /libs
+            ProjectType                   : 1
+            PackTestCode                  : false
+            RunProguard                   : false
+            ProguardLogsFolderRelativePath          : /proguard_logs
+            UseCustomManifestPackage      : false
+            - ProGuardCfgFiles            : file://%MODULE_SDK_HOME%/tools/proguard/proguard-android.txt
         CONTENT_ENTRY                 : file://<PROJECT>/app
             EXCLUDE_FOLDER                : file://<PROJECT>/app/.gradle [-]
             EXCLUDE_FOLDER                : file://<PROJECT>/app/build
-        JDK                           : <NAME_CUT> JavaSDK
-        *isInherited                  : true
+        JDK                           : <NAME_CUT> Android SDK
+        *isInherited                  : false
+            SdkType                       : Android SDK
+            HomePath                      : <ANDROID_SDK>
         ORDER_ENTRY                   : <Module source>
         BUILD_TASKS
+                ASSEMBLE                      : :app:assembleAndroidDeviceTest, :app:assembleAndroidHostTest, :app:assembleAndroidMain
+                REBUILD                       : :app:assembleAndroidDeviceTest, :app:assembleAndroidHostTest, :app:assembleAndroidMain, :app:clean
+                COMPILE_JAVA                  : :app:compileAndroidDeviceTest, :app:compileAndroidHostTest, :app:compileAndroidMain
+                BASELINE_PROFILE_GEN          : :app:generateAndroidMainBaselineProfile
+                BASELINE_PROFILE_GEN_ALL_VARIANTS       : :app:generateBaselineProfile
     MODULE                        : kotlinMultiPlatform.app.androidDeviceTest
+        LINKED_ANDROID_MODULE_GROUP
+            holder                        : kotlinMultiPlatform.app
+            main                          : kotlinMultiPlatform.app.androidMain
+            unitTest                      : kotlinMultiPlatform.app.androidHostTest
+            androidTest                   : kotlinMultiPlatform.app.androidDeviceTest
         ExternalModuleGroup           : kotlinMultiPlatform
         ExternalModuleType            : sourceSet
         ExternalModuleVersion         : unspecified
@@ -48,6 +82,23 @@ PROJECT                       : kotlinMultiPlatform
             compilerTestOutputPath        : file://<PROJECT>/app/build/classes/kotlin/android/deviceTest [-]
             isCompilerPathInherited       : false
             isExcludeOutput               : true
+        FACET                         : Android
+            TypeId                        : android
+            ExternalSource                : GRADLE
+            SelectedBuildVariant          : androidMain
+            AllowUserConfiguration        : false
+            GenFolderRelativePathApt      : /gen
+            GenFolderRelativePathAidl     : /gen
+            ManifestFileRelativePath      : /src/androidMain/AndroidManifest.xml
+            ResFolderRelativePath         : /src/androidMain/res
+            AssetsFolderRelativePath      : /src/androidMain/assets
+            LibsFolderRelativePath        : /libs
+            ProjectType                   : 1
+            PackTestCode                  : false
+            RunProguard                   : false
+            ProguardLogsFolderRelativePath          : /proguard_logs
+            UseCustomManifestPackage      : false
+            - ProGuardCfgFiles            : file://%MODULE_SDK_HOME%/tools/proguard/proguard-android.txt
         FACET                         : Kotlin
             TypeId                        : kotlin-language
             ExternalSource                : GRADLE
@@ -87,8 +138,10 @@ PROJECT                       : kotlinMultiPlatform
             JavaSource (test)             : file://<PROJECT>/app/src/androidTest/java
         WATCHED_TEST_SOURCE_FOLDER    : file://<PROJECT>/app/src/androidDeviceTest/kotlin [-]
         WATCHED_TEST_RESOURCE_FOLDER  : file://<PROJECT>/app/src/androidDeviceTest/resources [-]
-        JDK                           : <NAME_CUT> JavaSDK
-        *isInherited                  : true
+        JDK                           : <NAME_CUT> Android SDK
+        *isInherited                  : false
+            SdkType                       : Android SDK
+            HomePath                      : <ANDROID_SDK>
         ORDER_ENTRY                   : <Module source>
         LIBRARY                       : Gradle: com.android.support.test:monitor:<VERSION> [=]
             LibraryLevel                  : module
@@ -128,7 +181,17 @@ PROJECT                       : kotlinMultiPlatform
             -                             : file://<PROJECT>/app/build/classes/kotlin/android/deviceTest
             -                             : file://<PROJECT>/app/build/processedResources/android/deviceTest
         BUILD_TASKS
+                ASSEMBLE                      : :app:assembleAndroidDeviceTest
+                REBUILD                       : :app:assembleAndroidDeviceTest, :app:clean
+                COMPILE_JAVA                  : :app:compileAndroidDeviceTest
+                BASELINE_PROFILE_GEN          : :app:generateAndroidMainBaselineProfile
+                BASELINE_PROFILE_GEN_ALL_VARIANTS       : :app:generateBaselineProfile
     MODULE                        : kotlinMultiPlatform.app.androidHostTest
+        LINKED_ANDROID_MODULE_GROUP
+            holder                        : kotlinMultiPlatform.app
+            main                          : kotlinMultiPlatform.app.androidMain
+            unitTest                      : kotlinMultiPlatform.app.androidHostTest
+            androidTest                   : kotlinMultiPlatform.app.androidDeviceTest
         ExternalModuleGroup           : kotlinMultiPlatform
         ExternalModuleType            : sourceSet
         ExternalModuleVersion         : unspecified
@@ -139,6 +202,23 @@ PROJECT                       : kotlinMultiPlatform
             compilerTestOutputPath        : file://<PROJECT>/app/build/classes/kotlin/android/hostTest [-]
             isCompilerPathInherited       : false
             isExcludeOutput               : true
+        FACET                         : Android
+            TypeId                        : android
+            ExternalSource                : GRADLE
+            SelectedBuildVariant          : androidMain
+            AllowUserConfiguration        : false
+            GenFolderRelativePathApt      : /gen
+            GenFolderRelativePathAidl     : /gen
+            ManifestFileRelativePath      : /src/androidMain/AndroidManifest.xml
+            ResFolderRelativePath         : /src/androidMain/res
+            AssetsFolderRelativePath      : /src/androidMain/assets
+            LibsFolderRelativePath        : /libs
+            ProjectType                   : 1
+            PackTestCode                  : false
+            RunProguard                   : false
+            ProguardLogsFolderRelativePath          : /proguard_logs
+            UseCustomManifestPackage      : false
+            - ProGuardCfgFiles            : file://%MODULE_SDK_HOME%/tools/proguard/proguard-android.txt
         FACET                         : Kotlin
             TypeId                        : kotlin-language
             ExternalSource                : GRADLE
@@ -179,8 +259,10 @@ PROJECT                       : kotlinMultiPlatform
             JavaSource (test)             : file://<PROJECT>/app/src/test/java
         WATCHED_TEST_SOURCE_FOLDER    : file://<PROJECT>/app/src/androidHostTest/kotlin [-]
         WATCHED_TEST_RESOURCE_FOLDER  : file://<PROJECT>/app/src/androidHostTest/resources [-]
-        JDK                           : <NAME_CUT> JavaSDK
-        *isInherited                  : true
+        JDK                           : <NAME_CUT> Android SDK
+        *isInherited                  : false
+            SdkType                       : Android SDK
+            HomePath                      : <ANDROID_SDK>
         ORDER_ENTRY                   : <Module source>
         LIBRARY                       : Gradle: junit:junit:4.12 [=]
             Scope                         : Test
@@ -204,7 +286,17 @@ PROJECT                       : kotlinMultiPlatform
             -                             : file://<PROJECT>/app/build/classes/kotlin/android/hostTest
             -                             : file://<PROJECT>/app/build/processedResources/android/hostTest
         BUILD_TASKS
+                ASSEMBLE                      : :app:assembleAndroidHostTest
+                REBUILD                       : :app:assembleAndroidHostTest, :app:clean
+                COMPILE_JAVA                  : :app:compileAndroidHostTest
+                BASELINE_PROFILE_GEN          : :app:generateAndroidMainBaselineProfile
+                BASELINE_PROFILE_GEN_ALL_VARIANTS       : :app:generateBaselineProfile
     MODULE                        : kotlinMultiPlatform.app.androidMain
+        LINKED_ANDROID_MODULE_GROUP
+            holder                        : kotlinMultiPlatform.app
+            main                          : kotlinMultiPlatform.app.androidMain
+            unitTest                      : kotlinMultiPlatform.app.androidHostTest
+            androidTest                   : kotlinMultiPlatform.app.androidDeviceTest
         ExternalModuleGroup           : kotlinMultiPlatform
         ExternalModuleType            : sourceSet
         ExternalModuleVersion         : unspecified
@@ -215,6 +307,23 @@ PROJECT                       : kotlinMultiPlatform
             compilerSourceOutputPath      : file://<PROJECT>/app/build/classes/kotlin/android/main [-]
             isCompilerPathInherited       : false
             isExcludeOutput               : true
+        FACET                         : Android
+            TypeId                        : android
+            ExternalSource                : GRADLE
+            SelectedBuildVariant          : androidMain
+            AllowUserConfiguration        : false
+            GenFolderRelativePathApt      : /gen
+            GenFolderRelativePathAidl     : /gen
+            ManifestFileRelativePath      : /src/androidMain/AndroidManifest.xml
+            ResFolderRelativePath         : /src/androidMain/res
+            AssetsFolderRelativePath      : /src/androidMain/assets
+            LibsFolderRelativePath        : /libs
+            ProjectType                   : 1
+            PackTestCode                  : false
+            RunProguard                   : false
+            ProguardLogsFolderRelativePath          : /proguard_logs
+            UseCustomManifestPackage      : false
+            - ProGuardCfgFiles            : file://%MODULE_SDK_HOME%/tools/proguard/proguard-android.txt
         FACET                         : Kotlin
             TypeId                        : kotlin-language
             ExternalSource                : GRADLE
@@ -254,8 +363,10 @@ PROJECT                       : kotlinMultiPlatform
             JavaSource                    : file://<PROJECT>/app/src/main/java
         WATCHED_SOURCE_FOLDER         : file://<PROJECT>/app/src/androidMain/kotlin [-]
         WATCHED_RESOURCE_FOLDER       : file://<PROJECT>/app/src/androidMain/resources [-]
-        JDK                           : <NAME_CUT> JavaSDK
-        *isInherited                  : true
+        JDK                           : <NAME_CUT> Android SDK
+        *isInherited                  : false
+            SdkType                       : Android SDK
+            HomePath                      : <ANDROID_SDK>
         ORDER_ENTRY                   : <Module source>
         LIBRARY                       : Gradle: org.jetbrains.kotlin:kotlin-stdlib:<KOTLIN_VERSION> [=]
         LIBRARY                       : Gradle: org.jetbrains:annotations:13.0 [=]
@@ -266,6 +377,11 @@ PROJECT                       : kotlinMultiPlatform
             -                             : file://<PROJECT>/app/build/classes/kotlin/android/main
             -                             : file://<PROJECT>/app/build/processedResources/android/main
         BUILD_TASKS
+                ASSEMBLE                      : :app:assembleAndroidMain
+                REBUILD                       : :app:assembleAndroidMain, :app:clean
+                COMPILE_JAVA                  : :app:compileAndroidMain
+                BASELINE_PROFILE_GEN          : :app:generateAndroidMainBaselineProfile
+                BASELINE_PROFILE_GEN_ALL_VARIANTS       : :app:generateBaselineProfile
     MODULE                        : kotlinMultiPlatform.app.commonMain
         ExternalModuleGroup           : kotlinMultiPlatform
         ExternalModuleType            : sourceSet
@@ -924,6 +1040,6 @@ PROJECT                       : kotlinMultiPlatform
         LIBRARY                       : Gradle: org.jetbrains:annotations:13.0
             *CLASSES                      : jar://<M2>/org/jetbrains/annotations/13.0/annotations-13.0.jar!/
     BUILD_TASKS
-            ASSEMBLE                      : <PROJECT>::module2:assembleAndroidDeviceTest, <PROJECT>::module2:assembleAndroidHostTest, <PROJECT>::module2:assembleAndroidMain
-            REBUILD                       : <PROJECT>::module2:assembleAndroidDeviceTest, <PROJECT>::module2:assembleAndroidHostTest, <PROJECT>::module2:assembleAndroidMain, <PROJECT>::module2:clean
-            COMPILE_JAVA                  : <PROJECT>::module2:compileAndroidDeviceTest, <PROJECT>::module2:compileAndroidHostTest, <PROJECT>::module2:compileAndroidMain
+            ASSEMBLE                      : <PROJECT>::app:assembleAndroidDeviceTest, <PROJECT>::app:assembleAndroidHostTest, <PROJECT>::app:assembleAndroidMain, <PROJECT>::module2:assembleAndroidDeviceTest, <PROJECT>::module2:assembleAndroidHostTest, <PROJECT>::module2:assembleAndroidMain
+            REBUILD                       : <PROJECT>::app:assembleAndroidDeviceTest, <PROJECT>::app:assembleAndroidHostTest, <PROJECT>::app:assembleAndroidMain, <PROJECT>::app:clean, <PROJECT>::module2:assembleAndroidDeviceTest, <PROJECT>::module2:assembleAndroidHostTest, <PROJECT>::module2:assembleAndroidMain, <PROJECT>::module2:clean
+            COMPILE_JAVA                  : <PROJECT>::app:compileAndroidDeviceTest, <PROJECT>::app:compileAndroidHostTest, <PROJECT>::app:compileAndroidMain, <PROJECT>::module2:compileAndroidDeviceTest, <PROJECT>::module2:compileAndroidHostTest, <PROJECT>::module2:compileAndroidMain

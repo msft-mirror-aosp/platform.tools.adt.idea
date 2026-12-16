@@ -20,6 +20,7 @@ import com.android.tools.idea.gradle.project.sync.internal.KOTLIN_VERSION_FOR_TE
 import com.android.tools.idea.gradle.project.sync.model.GradleRoot
 import com.android.tools.idea.gradle.project.sync.utils.ProjectIdeaConfigFilesUtils
 import com.android.tools.idea.sdk.IdeSdks
+import com.android.tools.idea.testing.AgpVersionSoftwareEnvironment
 import com.android.tools.idea.testing.FileSubject
 import com.android.tools.idea.testing.JdkConstants
 import com.android.utils.FileUtils
@@ -78,7 +79,7 @@ internal fun cloneProjectRootIntoMultipleGradleRoots(
   tempDir.delete()
 }
 
-internal fun patchMppProject(
+internal fun AgpVersionSoftwareEnvironment.patchMppProject(
   projectRoot: File,
   convertAppToKmp: Boolean = false,
   addJvmTo: List<String> = emptyList(),
@@ -97,7 +98,7 @@ internal fun patchMppProject(
       kotlin {
           android {
               namespace = "com.example.android.kotlin"
-              compileSdk = 26
+              compileSdk = $compileSdk
               minSdk = 15
               withHostTestBuilder {}.configure {}
               withDeviceTestBuilder {}.configure {}
