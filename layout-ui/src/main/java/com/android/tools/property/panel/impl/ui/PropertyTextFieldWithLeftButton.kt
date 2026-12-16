@@ -35,6 +35,7 @@ import javax.swing.JComponent
 import javax.swing.plaf.UIResource
 
 private const val ICON_LEFT_BORDER = 2
+private const val ICON_RIGHT_GAP = 4
 
 /**
  * A text editor with a [leftButton] shown on the left.
@@ -49,6 +50,8 @@ open class PropertyTextFieldWithLeftButton(
   protected open val buttonAction = editorModel.buttonAction
   protected val leftComponent = component ?: IconWithFocusBorder { buttonAction }
   protected val leftButton = leftComponent as? IconWithFocusBorder
+  private val iconTextGapBorder = JBUI.Borders.emptyLeft(ICON_RIGHT_GAP)
+  private val emptyTextBorder = JBUI.Borders.empty()
 
   // For table cell renderers: use a JLabel based component instead of a JTextEdit based component,
   // to avoid unwanted horizontal scrolling.
@@ -60,7 +63,7 @@ open class PropertyTextFieldWithLeftButton(
     isOpaque = false
     putClientProperty(DarculaUIUtil.COMPACT_PROPERTY, true)
     leftButton?.border = JBUI.Borders.emptyLeft(ICON_LEFT_BORDER)
-    textField.border = JBUI.Borders.empty()
+    textField.border = emptyTextBorder
     textField.isOpaque = false
     super.add(leftComponent, BorderLayout.WEST)
     super.add(textField, BorderLayout.CENTER)
@@ -105,8 +108,10 @@ open class PropertyTextFieldWithLeftButton(
 
   private fun setFromModel() {
     isVisible = editorModel.visible
-    leftButton?.icon = editorModel.displayedIcon(editorModel.leftButtonIcon)
+    val icon = editorModel.displayedIcon(editorModel.leftButtonIcon)
+    leftButton?.icon = icon
     leftButton?.readOnly = editorModel.readOnly
+    textField.border = if (leftButton != null && icon != null) iconTextGapBorder else emptyTextBorder
     background = editorModel.displayedBackground(UIUtil.TRANSPARENT_COLOR)
     isOpaque = editorModel.isUsedInRendererWithSelection
     toolTipText = editorModel.tooltip
