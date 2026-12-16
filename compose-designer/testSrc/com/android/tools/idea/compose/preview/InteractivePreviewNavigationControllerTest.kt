@@ -511,4 +511,112 @@ class InteractivePreviewNavigationControllerTest {
     assertThat(controller.canBackPress()).isTrue()
     assertThat(controller.getNavigationHistory()).containsExactly("OuterA", "OuterB", "Inner1", "Inner2").inOrder()
   }
+
+  private data class FakeSceneInfo(val scene: String)
+
+  private data class ThreePaneScaffoldSceneInfo(val entries: List<Any>)
+
+  private class FakeChildDispatcher(val isEnabled: Boolean)
+
+  private class FakeNavigationHandler(
+    val isBackEnabled: Boolean,
+    val currentInfo: Any,
+    val backInfo: List<Any> = emptyList(),
+    val dispatcher: FakeChildDispatcher? = null,
+  )
+
+  private class FakeHandlerProcessor(val defaultHandlers: List<FakeNavigationHandler>)
+
+  private class FakeHandlerDispatcher(val sharedProcessor: FakeHandlerProcessor)
+
+  // Like androidx, only enabled handlers under an enabled dispatcher contribute to the history and to canBackPress
+  private class HandlerDrivenDispatcherOwner(innermostFirstHandlers: List<FakeNavigationHandler>) {
+    val navigationEventDispatcher = FakeHandlerDispatcher(FakeHandlerProcessor(innermostFirstHandlers))
+    private val enabledHandlers = innermostFirstHandlers.filter { it.isBackEnabled && it.dispatcher?.isEnabled != false }
+
+    fun canBackPress(): Boolean = enabledHandlers.any { it.backInfo.isNotEmpty() }
+
+    fun getHistory(): List<Any> =
+      enabledHandlers.asReversed().flatMap { it.backInfo } + listOfNotNull(enabledHandlers.firstOrNull()?.currentInfo)
+  }
+
+  private fun createControllerWithHandlers(vararg innermostFirstHandlers: FakeNavigationHandler) =
+    createController().apply {
+      setIsTrustedNavigationEventDispatcherOwnerForTestOnly { it is HandlerDrivenDispatcherOwner }
+      updateObjects(HandlerDrivenDispatcherOwner(innermostFirstHandlers.toList()), TestComposeViewAdapterViewObj(), hasNavDisplay = true)
+    }
+
+  @Test
+  fun testDisabledRootNavDisplaySceneStaysInNavigationHistory() {
+    // NavDisplay disables its handler while its back stack has a single entry
+    val controller = createControllerWithHandlers(FakeNavigationHandler(isBackEnabled = false, currentInfo = FakeSceneInfo("Root")))
+
+    assertThat(controller.getNavigationHistory()).containsExactly(FakeSceneInfo("Root"))
+    assertThat(controller.canBackPress()).isFalse()
+  }
+
+  @Test
+  fun testDisabledNestedNavDisplaySceneFollowsOuterNavigationHistory() {
+    val innerNavHandler = FakeNavigationHandler(isBackEnabled = false, currentInfo = FakeSceneInfo("InnerTab1"))
+    val outerNavHandler = FakeNavigationHandler(isBackEnabled = true, currentInfo = "OuterSubFlow", backInfo = listOf("OuterHome"))
+    val controller = createControllerWithHandlers(innerNavHandler, outerNavHandler)
+
+    assertThat(controller.getNavigationHistory()).containsExactly("OuterHome", "OuterSubFlow", FakeSceneInfo("InnerTab1")).inOrder()
+    assertThat(controller.canBackPress()).isTrue()
+  }
+
+  @Test
+  fun testThreePaneScaffoldGestureHandlerIsExcludedFromNavigationHistory() {
+    // The scaffold handler repeats the entries of the NavDisplay scene it belongs to
+    val scaffoldGestureHandler =
+      FakeNavigationHandler(
+        isBackEnabled = true,
+        currentInfo = ThreePaneScaffoldSceneInfo(entries = listOf("List", "Detail")),
+        backInfo = listOf(ThreePaneScaffoldSceneInfo(entries = listOf("List"))),
+      )
+    val navDisplayHandler =
+      FakeNavigationHandler(isBackEnabled = true, currentInfo = FakeSceneInfo("ListDetail"), backInfo = listOf(FakeSceneInfo("List")))
+    val controller = createControllerWithHandlers(scaffoldGestureHandler, navDisplayHandler)
+
+    assertThat(controller.getNavigationHistory()).containsExactly(FakeSceneInfo("List"), FakeSceneInfo("ListDetail")).inOrder()
+    assertThat(controller.canBackPress()).isTrue()
+  }
+
+  @Test
+  fun testDisabledCustomHandlerIsExcludedFromNavigationHistory() {
+    val customHandler = FakeNavigationHandler(isBackEnabled = false, currentInfo = "CustomInfo")
+    val rootNavHandler = FakeNavigationHandler(isBackEnabled = false, currentInfo = FakeSceneInfo("Root"))
+    val controller = createControllerWithHandlers(customHandler, rootNavHandler)
+
+    assertThat(controller.getNavigationHistory()).containsExactly(FakeSceneInfo("Root"))
+    assertThat(controller.canBackPress()).isFalse()
+  }
+
+  @Test
+  fun testSceneUnderDisabledDispatcherIsExcludedFromNavigationHistory() {
+    val hiddenNavHandler =
+      FakeNavigationHandler(
+        isBackEnabled = false,
+        currentInfo = FakeSceneInfo("Hidden"),
+        dispatcher = FakeChildDispatcher(isEnabled = false),
+      )
+    val rootNavHandler =
+      FakeNavigationHandler(isBackEnabled = false, currentInfo = FakeSceneInfo("Root"), dispatcher = FakeChildDispatcher(isEnabled = true))
+    val controller = createControllerWithHandlers(hiddenNavHandler, rootNavHandler)
+
+    assertThat(controller.getNavigationHistory()).containsExactly(FakeSceneInfo("Root"))
+    assertThat(controller.canBackPress()).isFalse()
+
+    // An inactive tab keeps its two-entry NavDisplay handler enabled while its dispatcher is disabled
+    val inactiveTabNavHandler =
+      FakeNavigationHandler(
+        isBackEnabled = true,
+        currentInfo = FakeSceneInfo("InactiveTabDetail"),
+        backInfo = listOf(FakeSceneInfo("InactiveTabList")),
+        dispatcher = FakeChildDispatcher(isEnabled = false),
+      )
+    val controllerWithInactiveTab = createControllerWithHandlers(inactiveTabNavHandler, rootNavHandler)
+
+    assertThat(controllerWithInactiveTab.getNavigationHistory()).containsExactly(FakeSceneInfo("Root"))
+  }
 }

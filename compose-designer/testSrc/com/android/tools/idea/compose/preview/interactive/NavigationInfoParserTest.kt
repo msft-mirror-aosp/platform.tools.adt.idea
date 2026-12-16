@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.compose.preview.interactive
 
+import androidx.compose.material3.adaptive.navigation3.ThreePaneScaffoldSceneInfo as TopLevelThreePaneScaffoldSceneInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -85,6 +86,8 @@ class NavigationInfoParserTest {
   private data class PredictiveBackHandlerInfo(val owner: Any, val compositeKey: Long) : FakeNavigationEventInfo()
 
   private data class OnBackPressedCallbackInfo(val callback: Any) : FakeNavigationEventInfo()
+
+  private data class ThreePaneScaffoldSceneInfo(val entries: List<Any>) : FakeNavigationEventInfo()
 
   private class NavigationEventInfo {
     object None : FakeNavigationEventInfo()
@@ -237,6 +240,16 @@ class NavigationInfoParserTest {
     assertEquals(emptyList<NavigationItemInfo>(), parseNavigationItem(onBackPressedCallbackInfo))
     assertEquals(emptyList<NavigationItemInfo>(), parseNavigationItem(noneInfo))
 
+    // The scaffold gesture info repeats the entries of the NavDisplay scene, so it must not render as cards
+    val threePaneScaffoldSceneInfo = ThreePaneScaffoldSceneInfo(entries = listOf(FakeNavEntry<Any>(key = HomeRoute)))
+    assertTrue(isNonDestinationNavigationEventInfo(threePaneScaffoldSceneInfo))
+    assertEquals(emptyList<NavigationItemInfo>(), parseNavigationItem(threePaneScaffoldSceneInfo))
+
+    // AndroidX declares the scaffold info as a top-level class, which only the full class name check can match
+    val topLevelThreePaneScaffoldSceneInfo = TopLevelThreePaneScaffoldSceneInfo(entries = listOf("List", "Detail"))
+    assertTrue(isNonDestinationNavigationEventInfo(topLevelThreePaneScaffoldSceneInfo))
+    assertEquals(emptyList<NavigationItemInfo>(), parseNavigationItem(topLevelThreePaneScaffoldSceneInfo))
+
     // Verify mixed iterables filter out non-destination placeholders while keeping real destinations
     val mixedItems = listOf(HomeRoute, backHandlerInfo, ProfileRoute, noneInfo)
     assertEquals(
@@ -253,5 +266,14 @@ class NavigationInfoParserTest {
     assertFalse(isNonDestinationNavigationEventInfo(ProductRoute(id = 1)))
     val validSceneInfo = FakeSceneInfo(scene = FakeSinglePaneScene(entry = FakeNavEntry<Any>(key = HomeRoute)))
     assertFalse(isNonDestinationNavigationEventInfo(validSceneInfo))
+  }
+
+  @Test
+  fun testHasNavigationSceneOnlyForInfosWrappingScene() {
+    val sceneInfo = FakeSceneInfo(scene = FakeSinglePaneScene(entry = FakeNavEntry<Any>(key = HomeRoute)))
+    assertTrue(hasNavigationScene(sceneInfo))
+    assertFalse(hasNavigationScene(HomeRoute))
+    assertFalse(hasNavigationScene("HomeScreen"))
+    assertFalse(hasNavigationScene(ThreePaneScaffoldSceneInfo(entries = emptyList())))
   }
 }

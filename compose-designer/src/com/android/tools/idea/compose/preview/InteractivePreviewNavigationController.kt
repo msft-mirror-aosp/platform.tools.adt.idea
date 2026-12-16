@@ -21,6 +21,7 @@ import com.android.tools.environment.Logger
 import com.android.tools.idea.compose.preview.interactive.NavigationControlsContent
 import com.android.tools.idea.compose.preview.interactive.NavigationItemInfo
 import com.android.tools.idea.compose.preview.interactive.getReflectedProperty
+import com.android.tools.idea.compose.preview.interactive.hasNavigationScene
 import com.android.tools.idea.compose.preview.interactive.isNonDestinationNavigationEventInfo
 import com.android.tools.idea.compose.preview.scene.InteractivePreviewBackNavigationUpdater
 import com.android.tools.idea.compose.preview.util.isEdgeNavigationImplemented
@@ -268,22 +269,10 @@ class InteractivePreviewNavigationController(
   /** Retrieves the current navigation history from the back press dispatcher owner via reflection. */
   fun getNavigationHistory(): List<Any> {
     val owner = backPressDispatcherOwner ?: return emptyList()
-    val resolvedMethod = navigationHistory ?: owner.findMethod(GET_BACK_HISTORY).also { navigationHistory = it }
-    val rawHistory = (resolvedMethod?.invoke(owner) as? List<*>)?.filterNotNull().orEmpty()
 
-    // Return the dispatcher's mergedHistory directly when it already contains only destination entries.
-    if (rawHistory.isNotEmpty() && rawHistory.none(::isNonDestinationNavigationEventInfo)) {
-      return rawHistory
-    }
-
-    // When a screen-level BackHandler or non-destination handler is active on top of NavDisplay,
-    // NavigationEventProcessor replaces history.currentInfo with that handler's placeholder info.
-    // Reconstruct the destination stack in outer-to-inner order from the registered destination handlers.
-    val destinationHandlers =
-      getRegisteredNavigationHandlers(owner).filter { handler ->
-        val currentInfo = getReflectedProperty(handler, CURRENT_INFO_PROPERTY)
-        currentInfo != null && !isNonDestinationNavigationEventInfo(currentInfo)
-      }
+    // androidx leaves disabled handlers out of its history, so a NavDisplay showing a single entry would be missing from it
+    // (b/475131638). Rebuild the destination stack in outer-to-inner order from the registered handlers instead.
+    val destinationHandlers = getRegisteredNavigationHandlers(owner).filter(::isVisibleDestinationHandler)
     if (destinationHandlers.isNotEmpty()) {
       return destinationHandlers.asReversed().flatMap { handler ->
         val backDestinations =
@@ -297,7 +286,22 @@ class InteractivePreviewNavigationController(
       }
     }
 
+    val resolvedMethod = navigationHistory ?: owner.findMethod(GET_BACK_HISTORY).also { navigationHistory = it }
+    val rawHistory = (resolvedMethod?.invoke(owner) as? List<*>)?.filterNotNull().orEmpty()
     return rawHistory.filterNot(::isNonDestinationNavigationEventInfo)
+  }
+
+  /**
+   * Returns `true` if [handler] shows a destination that belongs in the navigation stack: an enabled handler, or a disabled one whose info
+   * wraps a `NavDisplay` scene. Handlers under a disabled dispatcher are not on screen, and other disabled handlers are custom ones.
+   */
+  private fun isVisibleDestinationHandler(handler: Any): Boolean {
+    val currentInfo = getReflectedProperty(handler, CURRENT_INFO_PROPERTY) ?: return false
+    if (isNonDestinationNavigationEventInfo(currentInfo)) return false
+    val dispatcher = getReflectedProperty(handler, DISPATCHER_PROPERTY)
+    if (dispatcher != null && getReflectedProperty(dispatcher, IS_ENABLED_PROPERTY) as? Boolean == false) return false
+    if (getReflectedProperty(handler, IS_BACK_ENABLED_PROPERTY) as? Boolean == true) return true
+    return hasNavigationScene(currentInfo)
   }
 
   /**
@@ -442,6 +446,8 @@ class InteractivePreviewNavigationController(
     private const val IS_BACK_ENABLED_PROPERTY = "isBackEnabled"
     private const val CURRENT_INFO_PROPERTY = "currentInfo"
     private const val BACK_INFO_PROPERTY = "backInfo"
+    private const val DISPATCHER_PROPERTY = "dispatcher"
+    private const val IS_ENABLED_PROPERTY = "isEnabled"
     private const val EXPECTED_NAVIGATION_EVENT_DISPATCHER_OWNER_CLASS_NAME =
       "androidx.navigationevent.compose.FakeNavigationEventDispatcherOwner"
 

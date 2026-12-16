@@ -79,13 +79,14 @@ class NavigationEventHandlerTransformTest {
   }
 
   @Test
-  fun `NavigationBackHandler forces isBackEnabled to true after transformation`() {
-    // Find the transformed NavigationBackHandler method
+  fun `NavigationBackHandler preserves isBackEnabled after transformation`() {
     val navigationBackHandlerMethod = navigationEventHandlerClass.declaredMethods.first { it.name == "NavigationBackHandler" }
     val emptyCallback = {}
-    // Invoke NavigationBackHandler with isBackEnabled set to false and verify the transform forces it to true
-    val result = navigationBackHandlerMethod.invoke(null, null, false, emptyCallback, emptyCallback, fakeComposer, 0)
-    assertEquals(true, result)
+    // A disabled handler must stay disabled, otherwise it intercepts Back ahead of the handlers that are enabled
+    val disabledResult = navigationBackHandlerMethod.invoke(null, null, false, emptyCallback, emptyCallback, fakeComposer, 0)
+    assertEquals(false, disabledResult)
+    val enabledResult = navigationBackHandlerMethod.invoke(null, null, true, emptyCallback, emptyCallback, fakeComposer, 0)
+    assertEquals(true, enabledResult)
   }
 
   @Test

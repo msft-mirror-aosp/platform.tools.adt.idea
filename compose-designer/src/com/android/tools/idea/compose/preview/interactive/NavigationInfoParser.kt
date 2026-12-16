@@ -37,6 +37,12 @@ private const val ON_BACK_PRESSED_CALLBACK_INFO_CLASS_NAME = "androidx.activity.
 private const val NAVIGATION_EVENT_INFO_NONE_CLASS_NAME = "androidx.navigationevent.NavigationEventInfo\$None"
 
 /**
+ * Class name of the info used by `ThreePaneScaffoldScene`'s own gesture handler. It repeats the entries of the `NavDisplay` scene, so
+ * treating it as a destination would show every entry twice.
+ */
+private const val THREE_PANE_SCAFFOLD_SCENE_INFO_CLASS_NAME = "androidx.compose.material3.adaptive.navigation3.ThreePaneScaffoldSceneInfo"
+
+/**
  * Structured representation of a parsed navigation stack entry for display in the interactive preview UI.
  *
  * @property navKey The extracted human-readable navigation key or screen name (e.g., "Home", "Product(id=1)").
@@ -45,7 +51,8 @@ data class NavigationItemInfo(val navKey: String)
 
 /**
  * Returns `true` if [navigationInfoItem] is an internal non-destination `NavigationEventInfo` placeholder (such as `BackHandlerInfo`,
- * `PredictiveBackHandlerInfo`, `OnBackPressedCallbackInfo`, or `NavigationEventInfo.None`) rather than a route or scene.
+ * `PredictiveBackHandlerInfo`, `OnBackPressedCallbackInfo`, `NavigationEventInfo.None`, or `ThreePaneScaffoldSceneInfo`) rather than a
+ * route or scene.
  */
 internal fun isNonDestinationNavigationEventInfo(navigationInfoItem: Any?): Boolean {
   if (navigationInfoItem == null) return false
@@ -57,8 +64,19 @@ internal fun isNonDestinationNavigationEventInfo(navigationInfoItem: Any?): Bool
     className == ON_BACK_PRESSED_CALLBACK_INFO_CLASS_NAME ||
     className.endsWith("\$OnBackPressedCallbackInfo") ||
     className == NAVIGATION_EVENT_INFO_NONE_CLASS_NAME ||
-    className.endsWith("NavigationEventInfo\$None")
+    className.endsWith("NavigationEventInfo\$None") ||
+    className == THREE_PANE_SCAFFOLD_SCENE_INFO_CLASS_NAME ||
+    className.endsWith("\$ThreePaneScaffoldSceneInfo")
 }
+
+/**
+ * Returns `true` if [navigationInfoItem] wraps a Navigation 3 `Scene`, as the `SceneInfo` registered by `NavDisplay` does.
+ *
+ * Only class metadata is inspected, so this is safe to call outside the render sandbox.
+ */
+internal fun hasNavigationScene(navigationInfoItem: Any): Boolean =
+  generateSequence<Class<*>>(navigationInfoItem.javaClass) { it.superclass }
+    .any { currentClass -> currentClass.declaredFields.any { field -> field.name == SCENE_PROPERTY } }
 
 /**
  * Extracts a list of [NavigationItemInfo] objects from a navigation back stack history item using reflection.
