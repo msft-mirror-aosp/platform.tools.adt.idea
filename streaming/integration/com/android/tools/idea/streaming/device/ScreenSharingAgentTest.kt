@@ -39,6 +39,7 @@ import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.ui.components.JBScrollPane
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Point
@@ -407,6 +408,116 @@ class ScreenSharingAgentTest {
     }
     assertThat(displays).containsExactly(DisplayDescriptor(PRIMARY_DISPLAY_ID, expectedSize, 0, DisplayType.INTERNAL))
     assertThat(deviceView.deviceDisplaySize).isEqualTo(expectedSize)
+  }
+
+  @Test
+  fun secondaryOverlayDisplay() {
+    waitForFirstFrame()
+    val deviceController = deviceView.deviceController!!
+    val addedDisplays = CopyOnWriteArrayList<DisplayDescriptor>()
+    val removedDisplayIds = CopyOnWriteArrayList<Int>()
+    val displayListener =
+      object : DeviceController.DisplayListener {
+        override fun onDisplayAddedOrChanged(displayId: Int, displaySize: Dimension, rotation: Int, displayType: DisplayType) {
+          addedDisplays.add(DisplayDescriptor(displayId, displaySize, rotation, displayType))
+        }
+
+        override fun onDisplayRemoved(displayId: Int) {
+          removedDisplayIds.add(displayId)
+        }
+      }
+    deviceController.addDisplayListener(displayListener)
+    val secondaryDisposable = Disposer.newDisposable("secondaryOverlayDisplay")
+    var overlayConfigured = true
+    var overlayDisplayId: Int? = null
+    var secondaryViewCreated = false
+    var secondaryDisposed = false
+
+    try {
+      adb.runCommand("shell", "settings", "put", "global", "overlay_display_devices", "720x1280/320", emulator = emulator) {
+        waitForProcess(LONG_DEVICE_OPERATION_TIMEOUT)
+      }
+
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { addedDisplays.any { it.displayId != PRIMARY_DISPLAY_ID } }
+      val overlayDisplay = addedDisplays.last { it.displayId != PRIMARY_DISPLAY_ID }
+      overlayDisplayId = overlayDisplay.displayId
+      assertThat(overlayDisplay.size).isEqualTo(Dimension(720, 1280))
+      assertThat(overlayDisplay.type).isEqualTo(DisplayType.OVERLAY)
+
+      val displays = runBlocking { deviceController.getDisplayConfigurations() }
+      assertThat(displays).contains(overlayDisplay)
+      assertThat(displays.map { it.displayId }).contains(PRIMARY_DISPLAY_ID)
+
+      val secondaryView =
+        DeviceView(
+          secondaryDisposable,
+          deviceView.deviceClient,
+          agentRule.project,
+          overlayDisplay.displayId,
+          overlayDisplay.type,
+          overlayDisplay.size,
+          overlayDisplay.orientation,
+        )
+      secondaryViewCreated = true
+      val secondaryUi =
+        FakeUi(
+          JBScrollPane(secondaryView).apply {
+            border = null
+            isFocusable = true
+            size = Dimension(200, 300)
+          }
+        )
+      secondaryUi.render()
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+        var decodedFrameNumber = 0u
+        deviceView.deviceClient.videoDecoder?.consumeDisplayFrame(overlayDisplay.displayId) { frame ->
+          if (!frame.isEmpty) {
+            decodedFrameNumber = frame.frameNumber
+          }
+        }
+        secondaryUi.render()
+        secondaryView.isConnected && decodedFrameNumber != 0u && secondaryView.frameNumber >= decodedFrameNumber
+      }
+      assertThat(secondaryView.deviceDisplaySize).isEqualTo(Dimension(720, 1280))
+
+      Disposer.dispose(secondaryDisposable)
+      secondaryDisposed = true
+      // Wait for the agent to finish StopVideoStream before removing the overlay display.
+      runBlocking { deviceController.getDisplayConfigurations() }
+      adb.runCommand("shell", "settings", "delete", "global", "overlay_display_devices", emulator = emulator) {
+        waitForProcess(LONG_DEVICE_OPERATION_TIMEOUT)
+      }
+
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { overlayDisplay.displayId in removedDisplayIds }
+      overlayConfigured = false
+      val remainingDisplays = runBlocking { deviceController.getDisplayConfigurations() }
+      assertThat(remainingDisplays.map { it.displayId }).containsExactly(PRIMARY_DISPLAY_ID)
+    } finally {
+      runCatching {
+        if (!secondaryDisposed) {
+          Disposer.dispose(secondaryDisposable)
+          if (secondaryViewCreated && deviceView.isConnected) {
+            runBlocking { deviceController.getDisplayConfigurations() }
+          }
+        }
+      }
+      if (overlayConfigured) {
+        runCatching {
+          adb.runCommand("shell", "settings", "delete", "global", "overlay_display_devices", emulator = emulator) {
+            waitForProcess(LONG_DEVICE_OPERATION_TIMEOUT)
+          }
+          if (deviceView.isConnected) {
+            waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+              !deviceView.isConnected ||
+                (overlayDisplayId?.let { it in removedDisplayIds }
+                  ?: (addedDisplays.none { it.displayId != PRIMARY_DISPLAY_ID && it.displayId !in removedDisplayIds } &&
+                    runBlocking { deviceController.getDisplayConfigurations() }.all { it.displayId == PRIMARY_DISPLAY_ID }))
+            }
+          }
+        }
+      }
+      deviceController.removeDisplayListener(displayListener)
+    }
   }
 
   @Test
