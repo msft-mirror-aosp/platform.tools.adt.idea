@@ -218,7 +218,8 @@ class CreateAppRecordPageTest {
           )
         },
       )
-    val state = PlayPublishingWizardState(packageName = "com.example.app", appName = "My App")
+    val state =
+      PlayPublishingWizardState(packageName = "com.example.app", appName = "My App", releaseNotes = "<en-US>Existing notes</en-US>")
     createWizard(state)
 
     composeTestRule.onNodeWithText("Next").performClick()
@@ -233,6 +234,7 @@ class CreateAppRecordPageTest {
     assertThat(calledWith.second.packageName).isEqualTo("com.example.app")
     assertThat(state.isAppCreated).isTrue()
     assertThat(state.releaseName).isEqualTo("First Release")
+    assertThat(state.releaseNotes).isEmpty()
   }
 
   @Test

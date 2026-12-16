@@ -22,7 +22,7 @@ data class PlayPublishingWizardState(
   var packageName: String? = null,
   var developerId: Long? = null,
   var releaseName: String? = null,
-  var releaseNotes: String? = null,
+  var releaseNotes: String = "",
   var defaultLanguage: String? = null,
   var isAppCreated: Boolean = false,
 )

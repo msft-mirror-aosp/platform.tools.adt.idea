@@ -67,14 +67,6 @@ import org.jetbrains.jewel.ui.component.TextField
 
 internal const val DEFAULT_RELEASE_NAME = "First Release"
 
-internal val DEFAULT_RELEASE_NOTES =
-  """
-  <en-US>
-  - Initial internal testing build.
-  </en-US>
-  """
-    .trimIndent()
-
 private const val APP_NAME_CHAR_LIMIT = 30
 
 @Composable
@@ -236,7 +228,7 @@ fun WizardPageScope.CreateAppRecordPage() {
         if (success) {
           state.isAppCreated = true
           state.releaseName = DEFAULT_RELEASE_NAME
-          state.releaseNotes = DEFAULT_RELEASE_NOTES
+          state.releaseNotes = ""
           PlayPublishingUsageTracker.trackCreateApp(CreateAppResult.SUCCESS)
           pushPage { CreateReleasePage() }
         }

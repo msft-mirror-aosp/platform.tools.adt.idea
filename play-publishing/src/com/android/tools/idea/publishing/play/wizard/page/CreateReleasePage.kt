@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -38,9 +39,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.android.tools.adtui.compose.LocalProject
@@ -73,9 +76,6 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.Outline
@@ -89,7 +89,12 @@ import org.jetbrains.jewel.ui.component.TextField
 
 private const val RELEASE_NAME_CHAR_LIMIT = 50
 private const val RELEASE_NOTES_CHAR_LIMIT = 500
-internal const val RELEASE_NOTES_DEBOUNCE_MILLIS = 500L
+private const val DEFAULT_RELEASE_NOTES_LANGUAGE = "en-US"
+private const val RELEASE_NOTES_TEMPLATE_PREFIX = "<$DEFAULT_RELEASE_NOTES_LANGUAGE>\n"
+private const val RELEASE_NOTES_TEMPLATE_SUFFIX = "\n</$DEFAULT_RELEASE_NOTES_LANGUAGE>"
+private const val RELEASE_NOTES_TEMPLATE = "$RELEASE_NOTES_TEMPLATE_PREFIX$RELEASE_NOTES_TEMPLATE_SUFFIX"
+private const val RELEASE_NOTES_PLACEHOLDER = "${RELEASE_NOTES_TEMPLATE_PREFIX}Enter release notes$RELEASE_NOTES_TEMPLATE_SUFFIX"
+
 private const val INTERNAL_TEST_TRACK_NAME = "internal"
 private const val ALPHA_TRACK_NAME = "alpha"
 private const val BETA_TRACK_NAME = "beta"
@@ -116,29 +121,14 @@ fun WizardPageScope.CreateReleasePage() {
   val project = LocalProject.current ?: error("Project cannot be null")
 
   val releaseNameState = rememberTextFieldState(state.releaseName ?: "")
-  val releaseNotesState = rememberTextFieldState(state.releaseNotes ?: "")
-  val currentReleaseNotesValidation by
+  val releaseNotesState = rememberTextFieldState(state.releaseNotes)
+  val releaseNotesText by remember(releaseNotesState) { derivedStateOf(structuralEqualityPolicy()) { releaseNotesState.text.toString() } }
+  val currentReleaseNotesValidation by remember(releaseNotesState) { derivedStateOf { validateReleaseNotes(releaseNotesText) } }
+  val releaseNotesError by
     remember(releaseNotesState) {
-      derivedStateOf { validateReleaseNotes(releaseNotesState.text.toString().trim()) }
+      derivedStateOf(structuralEqualityPolicy()) { (currentReleaseNotesValidation as? ReleaseNotesValidation.Invalid)?.error }
     }
-  var displayedReleaseNotesError: String? by
-    remember(releaseNotesState) {
-      mutableStateOf((currentReleaseNotesValidation as? ReleaseNotesValidation.Invalid)?.error)
-    }
-
-  LaunchedEffect(releaseNotesState) {
-    // Observe only text content via snapshotFlow so cursor/selection changes don't reset the debounce or recompose the page.
-    snapshotFlow { releaseNotesState.text.toString() }
-      .collectLatest {
-        // Debounce surfacing errors in the UI so users aren't interrupted mid-edit while typing tags.
-        // Valid states apply immediately to clear active errors.
-        val error = (currentReleaseNotesValidation as? ReleaseNotesValidation.Invalid)?.error
-        if (error != null) {
-          delay(RELEASE_NOTES_DEBOUNCE_MILLIS.milliseconds)
-        }
-        displayedReleaseNotesError = error
-      }
-  }
+  val isReleaseNotesInvalid by remember(releaseNotesState) { derivedStateOf { releaseNotesError != null } }
 
   var errorMessage: String? by remember { mutableStateOf(null) }
   var isLoadingTracks by remember { mutableStateOf(true) }
@@ -180,7 +170,9 @@ fun WizardPageScope.CreateReleasePage() {
   }
 
   LaunchedEffect(releaseNameState) { snapshotFlow { releaseNameState.text.toString() }.collect { state.releaseName = it } }
-  LaunchedEffect(releaseNotesState) { snapshotFlow { releaseNotesState.text.toString() }.collect { state.releaseNotes = it } }
+  LaunchedEffect(releaseNotesState) {
+    snapshotFlow { if (currentReleaseNotesValidation.isEmpty) "" else releaseNotesText }.collect { state.releaseNotes = it }
+  }
 
   Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -236,33 +228,53 @@ fun WizardPageScope.CreateReleasePage() {
               Spacer(modifier = Modifier.height(4.dp))
               Text(
                 text = "For internal identification. Not shown on Google Play.",
-                style = JewelTheme.defaultTextStyle.copy(fontSize = 12.sp, color = Color.Gray),
+                style = JewelTheme.defaultTextStyle.copy(fontSize = 12.sp, color = JewelTheme.globalColors.text.info),
               )
             }
           }
 
           // Release Notes
           FormField(label = "Release notes:") {
+            var isReleaseNotesFocused by remember { mutableStateOf(false) }
+            if (isReleaseNotesFocused) {
+              // Insert after focus settles rather than inside onFocusChanged so click pointer handling doesn't overwrite the caret
+              // position.
+              LaunchedEffect(releaseNotesState) {
+                if (isReleaseNotesFocused && releaseNotesState.text.isEmpty()) {
+                  releaseNotesState.edit {
+                    replace(0, length, RELEASE_NOTES_TEMPLATE)
+                    selection = TextRange(RELEASE_NOTES_TEMPLATE_PREFIX.length)
+                  }
+                }
+              }
+            }
             Column {
-              val validationError = displayedReleaseNotesError
+              val showErrorStyling = releaseNotesError != null && !isReleaseNotesFocused
               TextArea(
                 state = releaseNotesState,
-                modifier = Modifier.fillMaxWidth().height(200.dp),
-                placeholder = { Text(DEFAULT_RELEASE_NOTES) },
-                outline = if (validationError != null) Outline.Error else Outline.None,
+                modifier =
+                  Modifier.fillMaxWidth().height(200.dp).onFocusChanged { focusState ->
+                    val focused = focusState.hasFocus
+                    if (focused == isReleaseNotesFocused) return@onFocusChanged
+                    isReleaseNotesFocused = focused
+                    if (!focused && releaseNotesState.text.isNotEmpty() && currentReleaseNotesValidation.isEmpty) {
+                      releaseNotesState.clearText()
+                    }
+                  },
+                placeholder = { Text(RELEASE_NOTES_PLACEHOLDER) },
+                outline = if (showErrorStyling) Outline.Error else Outline.None,
               )
               Spacer(modifier = Modifier.height(4.dp))
-              if (validationError != null) {
-                Text(
-                  text = validationError,
-                  style = JewelTheme.defaultTextStyle.copy(fontSize = 12.sp, color = JewelTheme.globalColors.text.error),
-                )
-              } else {
-                Text(
-                  text = "Enter release notes for each language within the tags. Up to $RELEASE_NOTES_CHAR_LIMIT characters per language.",
-                  style = JewelTheme.defaultTextStyle.copy(fontSize = 12.sp, color = Color.Gray),
-                )
-              }
+              Text(
+                text =
+                  releaseNotesError
+                    ?: "Enter release notes for each language within the tags. Up to $RELEASE_NOTES_CHAR_LIMIT characters per language.",
+                style =
+                  JewelTheme.defaultTextStyle.copy(
+                    fontSize = 12.sp,
+                    color = if (showErrorStyling) JewelTheme.globalColors.text.error else JewelTheme.globalColors.text.info,
+                  ),
+              )
             }
           }
         }
@@ -274,7 +286,7 @@ fun WizardPageScope.CreateReleasePage() {
     }
   }
 
-  fun shouldDisableNextAction() = isLoadingTracks || tracks.isEmpty() || displayedReleaseNotesError != null || selectedTrack == null
+  fun shouldDisableNextAction() = isLoadingTracks || tracks.isEmpty() || isReleaseNotesInvalid || selectedTrack == null
 
   // If the app is created in this dialog, we shouldn't go back. Coming back to this page will call
   // the create app API again and fail since the package name will already exist.
@@ -291,14 +303,8 @@ fun WizardPageScope.CreateReleasePage() {
         val selectedTrackId = selectedTrack ?: return@WizardAction
         val tags =
           when (val currentValidation = currentReleaseNotesValidation) {
-            is ReleaseNotesValidation.Valid -> {
-              displayedReleaseNotesError = null
-              currentValidation.tags
-            }
-            is ReleaseNotesValidation.Invalid -> {
-              displayedReleaseNotesError = currentValidation.error
-              return@WizardAction
-            }
+            is ReleaseNotesValidation.Valid -> currentValidation.tags
+            is ReleaseNotesValidation.Invalid -> return@WizardAction
           }
         val releaseName = releaseNameState.text.toString()
         val appName = state.appName
@@ -389,18 +395,27 @@ fun playConsoleViaAccountChooserUrl(email: String, continuationUrl: String): Str
   return "https://accounts.google.com/AccountChooser?Email=$encodedEmail&continue=$encodedUrl"
 }
 
-private val TAG_REGEX = "<([a-zA-Z0-9_.-]+)>(.*?)</\\1>".toRegex(RegexOption.DOT_MATCHES_ALL)
+private const val INVALID_RELEASE_NOTES_FORMAT_ERROR =
+  "Invalid format. Release notes must be enclosed in language tags, e.g., <en-US>Release notes</en-US>"
+private const val NESTED_RELEASE_NOTES_FORMAT_ERROR = "Invalid format. Language tags cannot be nested."
+
+private val TAG_TOKEN_REGEX = "<(/?)([a-zA-Z0-9_.-]++)>".toRegex()
 
 private sealed interface ReleaseNotesValidation {
-  data class Valid(val tags: Map<String, String>) : ReleaseNotesValidation
+  val isEmpty: Boolean
+    get() = false
+
+  data class Valid(val tags: Map<String, String>) : ReleaseNotesValidation {
+    override val isEmpty: Boolean
+      get() = tags.isEmpty()
+  }
 
   data class Invalid(val error: String) : ReleaseNotesValidation
 }
 
 private fun validateReleaseNotes(text: String): ReleaseNotesValidation {
   return when (val validationResult = extractAndValidateTags(text)) {
-    is TagValidationResult.InvalidFormat ->
-      ReleaseNotesValidation.Invalid("Invalid format. Release notes must be enclosed in language tags, e.g., <en-US>Release notes</en-US>")
+    is TagValidationResult.InvalidFormat -> ReleaseNotesValidation.Invalid(INVALID_RELEASE_NOTES_FORMAT_ERROR)
     is TagValidationResult.DuplicateTags ->
       ReleaseNotesValidation.Invalid("Duplicate language tag(s): ${validationResult.duplicates.joinToString(", ")}")
     is TagValidationResult.Success -> {
@@ -408,6 +423,16 @@ private fun validateReleaseNotes(text: String): ReleaseNotesValidation {
       val unsupported = tags.keys.filter { it.lowercase(Locale.US) !in playStoreLanguageNamesLower }
       if (unsupported.isNotEmpty()) {
         return ReleaseNotesValidation.Invalid("Unsupported language tag(s): ${unsupported.joinToString(", ")}")
+      }
+      if (hasNestedLanguageTag(tags.values)) {
+        return ReleaseNotesValidation.Invalid(NESTED_RELEASE_NOTES_FORMAT_ERROR)
+      }
+      if (tags.isEmpty() || tags.isBlankDefaultReleaseNotes()) {
+        return ReleaseNotesValidation.Valid(emptyMap())
+      }
+      val emptyNotes = tags.filterValues { it.isEmpty() }.keys
+      if (emptyNotes.isNotEmpty()) {
+        return ReleaseNotesValidation.Invalid("Release notes cannot be empty for: ${emptyNotes.joinToString(", ")}")
       }
       val overLimit = tags.entries.filter { (_, note) -> note.length > RELEASE_NOTES_CHAR_LIMIT }
       if (overLimit.isNotEmpty()) {
@@ -417,6 +442,29 @@ private fun validateReleaseNotes(text: String): ReleaseNotesValidation {
       ReleaseNotesValidation.Valid(tags)
     }
   }
+}
+
+private fun Map<String, String>.isBlankDefaultReleaseNotes(): Boolean =
+  size == 1 && entries.single().let { (tag, note) -> tag.equals(DEFAULT_RELEASE_NOTES_LANGUAGE, ignoreCase = true) && note.isEmpty() }
+
+private fun hasNestedLanguageTag(notes: Collection<String>): Boolean {
+  for (note in notes) {
+    if ('<' !in note) continue
+    val openLanguages = mutableSetOf<String>()
+    for (match in TAG_TOKEN_REGEX.findAll(note)) {
+      val (slash, tagName) = match.destructured
+      val tagLower = tagName.lowercase(Locale.US)
+      if (tagLower !in playStoreLanguageNamesLower) continue
+      // Only treat matched open/close Play Store language tag pairs as nested tags so unpaired
+      // placeholders/mentions such as <fr-FR> or <id> stay literal prose.
+      if (slash.isEmpty()) {
+        openLanguages.add(tagLower)
+      } else if (tagLower in openLanguages) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 private sealed class TagValidationResult {
@@ -439,25 +487,42 @@ private fun extractAndValidateTags(xmlString: String): TagValidationResult {
   val duplicates = mutableSetOf<String>()
   val seenTags = mutableSetOf<String>()
   var lastEnd = 0
+  var openTagName: String? = null
+  var openTagContentStart = 0
+  var openTagDepth = 0
 
-  TAG_REGEX.findAll(xmlString).forEach { match ->
-    // If there is text between 2 languages, return InvalidFormat
-    if (xmlString.subSequence(lastEnd, match.range.first).isNotBlank()) {
-      return TagValidationResult.InvalidFormat
+  for (match in TAG_TOKEN_REGEX.findAll(xmlString)) {
+    val (slash, tagName) = match.destructured
+    val isClosing = slash.isNotEmpty()
+
+    if (openTagName == null) {
+      // If there is text between 2 languages or an unmatched closing tag, return InvalidFormat.
+      if (isClosing || xmlString.subSequence(lastEnd, match.range.first).isNotBlank()) {
+        return TagValidationResult.InvalidFormat
+      }
+      openTagName = tagName
+      openTagContentStart = match.range.last + 1
+      openTagDepth = 1
+    } else if (tagName == openTagName) {
+      if (isClosing) {
+        openTagDepth--
+        if (openTagDepth == 0) {
+          val tagNameLower = openTagName.lowercase(Locale.US)
+          if (!seenTags.add(tagNameLower)) {
+            duplicates.add(openTagName)
+          }
+          result[openTagName] = xmlString.substring(openTagContentStart, match.range.first).trim()
+          lastEnd = match.range.last + 1
+          openTagName = null
+        }
+      } else {
+        openTagDepth++
+      }
     }
-
-    val tagName = match.groupValues[1]
-    val tagNameLower = tagName.lowercase(Locale.US)
-    if (!seenTags.add(tagNameLower)) {
-      duplicates.add(tagName)
-    }
-
-    result[tagName] = match.groupValues[2].trim()
-    lastEnd = match.range.last + 1
   }
 
-  // If there is text after the last language, return InvalidFormat
-  if (xmlString.subSequence(lastEnd, xmlString.length).isNotBlank()) {
+  // If a top-level tag is unclosed or there is text after the last language, return InvalidFormat.
+  if (openTagName != null || xmlString.subSequence(lastEnd, xmlString.length).isNotBlank()) {
     return TagValidationResult.InvalidFormat
   }
 
