@@ -148,6 +148,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Before
@@ -287,6 +288,8 @@ class StudioLocalEmulatorProvisionerPluginTest {
       localPlugin.refreshDevices()
       yieldUntil { banners.value.size == 1 }
       assertThat(checkCount.get()).isEqualTo(1)
+      val bannerPanel = withContext(Dispatchers.EDT) { banners.value.single().createPanel() }
+      assertThat(bannerPanel.text).contains(AccelerationErrorCode.NO_EMULATOR_INSTALLED.problem)
 
       currentError.set(AccelerationErrorCode.ALREADY_INSTALLED)
       sdkFixture.setLocalPackages(FakeLocalPackage("emulators;latest"))

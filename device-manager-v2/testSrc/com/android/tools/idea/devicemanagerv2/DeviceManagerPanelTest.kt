@@ -29,6 +29,7 @@ import com.android.tools.adtui.categorytable.IconButton
 import com.android.tools.adtui.categorytable.RowKey.ValueRowKey
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.adtui.swing.findAllDescendants
+import com.android.tools.idea.deviceprovisioner.NotificationBanner
 import com.android.tools.idea.flags.StudioFlags
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.actionSystem.DataKey
@@ -40,6 +41,7 @@ import com.intellij.ui.EditorNotificationPanel
 import icons.StudioIcons
 import javax.swing.JPanel
 import javax.swing.SortOrder
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -210,15 +212,32 @@ class DeviceManagerPanelTest {
 
   @Test
   fun tracksNotificationBanners() = runTestWithFixture {
-    val banner = EditorNotificationPanel().apply { text = "Warnings" }
-    notificationBanners.send(listOf(banner))
+    var createCount = 0
+    val bannerPanel = EditorNotificationPanel().apply { text = "Warnings" }
+    val banner1 = NotificationBanner {
+      assertThat(SwingUtilities.isEventDispatchThread()).isTrue()
+      createCount++
+      bannerPanel
+    }
+    val banner2Panel = EditorNotificationPanel().apply { text = "Second" }
+    val banner2 = NotificationBanner { banner2Panel }
+
+    notificationBanners.send(listOf(banner1))
     panel.setBounds(0, 0, 800, 400)
 
     val fakeUi = FakeUi(panel, parentDisposable = disposableRule.disposable)
     fakeUi.layout()
-    assertThat((((panel.components[0]) as JPanel).components[0] as JPanel).components[0]).isEqualTo(banner)
+    assertThat(createCount).isEqualTo(1)
+    assertThat((((panel.components[0]) as JPanel).components[0] as JPanel).components.toList()).containsExactly(bannerPanel)
 
-    // Banner component gets removed with notificationBanners flow.
+    // Updating the list reuses the existing panel for unchanged banners.
+    notificationBanners.send(listOf(banner1, banner2))
+    assertThat(createCount).isEqualTo(1)
+    assertThat((((panel.components[0]) as JPanel).components[0] as JPanel).components.toList())
+      .containsExactly(bannerPanel, banner2Panel)
+      .inOrder()
+
+    // Banner components get removed with notificationBanners flow.
     notificationBanners.send(listOf())
     yieldUntil { panel.findAllDescendants<EditorNotificationPanel>().none() }
   }
@@ -236,7 +255,7 @@ class DeviceManagerPanelTest {
   private class Fixture(project: Project, testScope: TestScope) {
     val deviceHandles = Channel<List<DeviceHandle>>(Channel.UNLIMITED)
     val deviceTemplates = Channel<List<DeviceTemplate>>(Channel.UNLIMITED)
-    val notificationBanners = Channel<List<EditorNotificationPanel>>(Channel.UNLIMITED)
+    val notificationBanners = Channel<List<NotificationBanner>>(Channel.UNLIMITED)
     val pairedDevices = Channel<Map<String, List<PairingStatus>>>(Channel.UNLIMITED)
 
     // UnconfinedTestDispatcher is extremely useful here to cause actions to run to completion.

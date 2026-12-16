@@ -18,6 +18,7 @@ package com.android.tools.idea.avd
 import com.android.adblib.ConnectedDevice
 import com.android.adblib.tools.aiglasses.AiGlassesPairing
 import com.android.adblib.utils.createChildScope
+import com.android.annotations.concurrency.UiThread
 import com.android.repository.api.RepoManager
 import com.android.sdklib.deviceprovisioner.ActivationAction
 import com.android.sdklib.deviceprovisioner.AvdDeviceError
@@ -71,6 +72,7 @@ import com.android.tools.idea.deviceprovisioner.DeletableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.DuplicatableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.EditableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.GlassesInteractivePairableDeviceHandle
+import com.android.tools.idea.deviceprovisioner.NotificationBanner
 import com.android.tools.idea.deviceprovisioner.NotificationBannersExtension
 import com.android.tools.idea.deviceprovisioner.RepairableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.ShowableOnDiskDeviceHandle
@@ -220,10 +222,10 @@ class StudioLocalEmulatorProvisionerPlugin(
     }
   }
 
-  private val notificationBanners: StateFlow<List<EditorNotificationPanel>> =
+  private val notificationBanners: StateFlow<List<NotificationBanner>> =
     combine(devices.map { it.isNotEmpty() }.distinctUntilChanged(), accelerationError) { hasDevices, accelError ->
         if (!hasDevices || accelError == AccelerationErrorCode.ALREADY_INSTALLED) emptyList()
-        else listOf(EmulatorCheckResultBanner(accelError))
+        else listOf(EmulatorCheckResultBanner(accelError, project, ::refreshAccelerationCheck))
       }
       .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
@@ -272,14 +274,20 @@ class StudioLocalEmulatorProvisionerPlugin(
     }
   }
 
-  private inner class EmulatorCheckResultBanner(accelError: AccelerationErrorCode) : EditorNotificationPanel(Status.Error) {
-    init {
-      text = "<html>" + accelError.problem + "</html>"
-      icon(StudioIcons.Common.ERROR)
-      createActionLabel(accelError.solution.description) {
-        AccelerationErrorSolution.getActionForFix(accelError, project, { refreshAccelerationCheck() }, null).run()
+  private data class EmulatorCheckResultBanner(
+    private val accelError: AccelerationErrorCode,
+    private val project: Project?,
+    private val onFixComplete: () -> Unit,
+  ) : NotificationBanner {
+    @UiThread
+    override fun createPanel(): EditorNotificationPanel =
+      EditorNotificationPanel(EditorNotificationPanel.Status.Error).apply {
+        text = "<html>" + accelError.problem + "</html>"
+        icon(StudioIcons.Common.ERROR)
+        createActionLabel(accelError.solution.description) {
+          AccelerationErrorSolution.getActionForFix(accelError, project, onFixComplete, null).run()
+        }
       }
-    }
   }
 
   companion object {
