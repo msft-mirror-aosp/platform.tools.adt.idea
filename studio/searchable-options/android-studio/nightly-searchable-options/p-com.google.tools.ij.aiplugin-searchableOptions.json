@@ -746,9 +746,6 @@
       "hit": "Description:"
     },
     {
-      "hit": "Gemini requires a signed-in Google account."
-    },
-    {
       "hit": "Learn more"
     },
     {
@@ -768,9 +765,6 @@
     },
     {
       "hit": "Show Gemma in the model picker when no models are downloaded"
-    },
-    {
-      "hit": "Sign in"
     },
     {
       "hit": "Stop Server"
@@ -946,10 +940,6 @@
       "path": "Model Providers"
     },
     {
-      "hit": "Gemini requires a signed-in Google account.",
-      "path": "Model Providers"
-    },
-    {
       "hit": "Learn more",
       "path": "Model Providers"
     },
@@ -979,10 +969,6 @@
     },
     {
       "hit": "Show Gemma in the model picker when no models are downloaded",
-      "path": "Model Providers"
-    },
-    {
-      "hit": "Sign in",
       "path": "Model Providers"
     },
     {
