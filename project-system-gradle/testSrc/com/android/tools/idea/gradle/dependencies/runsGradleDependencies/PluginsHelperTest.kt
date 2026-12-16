@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.gradle.dependencies.runsGradleDependencies
 
+import com.android.testutils.TestUtils.KOTLIN_VERSION_FOR_TESTS
 import com.android.tools.idea.gradle.dependencies.CommonPluginsInserter
 import com.android.tools.idea.gradle.dependencies.ExactDependencyMatcher
 import com.android.tools.idea.gradle.dependencies.FalsePluginMatcher
@@ -928,6 +929,150 @@ class PluginsHelperTest {
 
         assertThat(project.getTextForFile("settings.gradle")).doesNotContain("plugins")
         assertThat(projectBuildContent).doesNotContain("dependencies") // no classpath
+      },
+    )
+  }
+
+  @Test
+  fun testSmartAddPluginWithCatalogWhenAlreadyInBuildscriptClasspath() {
+    doTest(
+      SIMPLE_APPLICATION,
+      {
+        val rootBuild = File(project.basePath, "build.gradle")
+        rootBuild.writeText(
+          rootBuild
+            .readText()
+            .replace(
+              "dependencies {",
+              "dependencies {\n    classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:$KOTLIN_VERSION_FOR_TESTS'",
+            )
+        )
+        val catalog = File(project.basePath, "gradle/libs.versions.toml")
+        catalog.parentFile.mkdirs()
+        catalog.writeText("[versions]\n[libraries]\n")
+      },
+      { _, moduleModel, helper ->
+        val changed =
+          helper.addPluginOrClasspath(
+            "org.jetbrains.kotlin.multiplatform",
+            "org.jetbrains.kotlin:kotlin-gradle-plugin",
+            KOTLIN_VERSION_FOR_TESTS,
+            listOf(moduleModel),
+          )
+        assertThat(changed.size).isEqualTo(1)
+      },
+      {
+        val catalogContent = project.getTextForFile("gradle/libs.versions.toml")
+        assertThat(catalogContent).doesNotContain("org.jetbrains.kotlin.multiplatform")
+
+        val projectBuildContent = project.getTextForFile("build.gradle")
+        assertThat(projectBuildContent).doesNotContain("org.jetbrains.kotlin.multiplatform")
+
+        val moduleBuildContent = project.getTextForFile("app/build.gradle")
+        assertThat(moduleBuildContent).contains("apply plugin: 'org.jetbrains.kotlin.multiplatform'")
+        assertThat(moduleBuildContent).doesNotContain("libs.plugins.kotlin.multiplatform")
+      },
+    )
+  }
+
+  @Test
+  fun testSmartAddPluginWithCatalogWhenDeclaredByIdInRootPlugins() {
+    doTest(
+      SIMPLE_APPLICATION_VERSION_CATALOG,
+      {
+        val rootBuild = File(project.basePath, "build.gradle")
+        val content = rootBuild.readText()
+        rootBuild.writeText(
+          content.replace(
+            "plugins {",
+            "plugins {\n   id 'org.jetbrains.kotlin.multiplatform' version '$KOTLIN_VERSION_FOR_TESTS' apply false",
+          )
+        )
+      },
+      { _, moduleModel, helper ->
+        val changed =
+          helper.addPluginOrClasspath(
+            "org.jetbrains.kotlin.multiplatform",
+            "org.jetbrains.kotlin:kotlin-gradle-plugin",
+            KOTLIN_VERSION_FOR_TESTS,
+            listOf(moduleModel),
+          )
+        assertThat(changed.size).isEqualTo(1)
+      },
+      {
+        val catalogContent = project.getTextForFile("gradle/libs.versions.toml")
+        assertThat(catalogContent).doesNotContain("org.jetbrains.kotlin.multiplatform")
+
+        val moduleBuildContent = project.getTextForFile("app/build.gradle")
+        assertThat(moduleBuildContent).contains("id 'org.jetbrains.kotlin.multiplatform'")
+        assertThat(moduleBuildContent).doesNotContain("libs.plugins.kotlin.multiplatform")
+      },
+    )
+  }
+
+  @Test
+  fun testSmartAddPluginWithCatalogWhenDeclaredByIdInRootPluginsAndAlsoInCatalog() {
+    doTest(
+      SIMPLE_APPLICATION_VERSION_CATALOG,
+      {
+        val rootBuild = File(project.basePath, "build.gradle")
+        val content = rootBuild.readText()
+        rootBuild.writeText(
+          content.replace(
+            "plugins {",
+            "plugins {\n   id 'org.jetbrains.kotlin.multiplatform' version '$KOTLIN_VERSION_FOR_TESTS' apply false",
+          )
+        )
+        FileUtil.appendToFile(
+          File(project.basePath, "gradle/libs.versions.toml"),
+          "\n[plugins]\nkotlin-multiplatform = { id = \"org.jetbrains.kotlin.multiplatform\", version = \"2.0.0\" }\n",
+        )
+      },
+      { _, moduleModel, helper ->
+        val changed =
+          helper.addPluginOrClasspath(
+            "org.jetbrains.kotlin.multiplatform",
+            "org.jetbrains.kotlin:kotlin-gradle-plugin",
+            KOTLIN_VERSION_FOR_TESTS,
+            listOf(moduleModel),
+          )
+        assertThat(changed.size).isEqualTo(1)
+      },
+      {
+        val moduleBuildContent = project.getTextForFile("app/build.gradle")
+        assertThat(moduleBuildContent).contains("id 'org.jetbrains.kotlin.multiplatform'")
+        assertThat(moduleBuildContent).doesNotContain("libs.plugins.kotlin.multiplatform")
+      },
+    )
+  }
+
+  @Test
+  fun testAddClasspathDependencyWithCatalogWhenAlreadyPresent() {
+    doTest(
+      SIMPLE_APPLICATION,
+      {
+        val rootBuild = File(project.basePath, "build.gradle")
+        rootBuild.writeText(
+          rootBuild
+            .readText()
+            .replace(
+              "dependencies {",
+              "dependencies {\n    classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:$KOTLIN_VERSION_FOR_TESTS'",
+            )
+        )
+        val catalog = File(project.basePath, "gradle/libs.versions.toml")
+        catalog.parentFile.mkdirs()
+        catalog.writeText("[versions]\n[libraries]\n")
+      },
+      { _, _, helper ->
+        val matcher = GroupNameDependencyMatcher("classpath", "org.jetbrains.kotlin:kotlin-gradle-plugin:$KOTLIN_VERSION_FOR_TESTS")
+        val changed =
+          helper.addClasspathDependency("org.jetbrains.kotlin:kotlin-gradle-plugin:$KOTLIN_VERSION_FOR_TESTS", listOf(), matcher)
+        assertThat(changed).isEmpty()
+      },
+      {
+        val catalogContent = project.getTextForFile("gradle/libs.versions.toml")
+        assertThat(catalogContent).doesNotContain("kotlin-gradle-plugin")
       },
     )
   }

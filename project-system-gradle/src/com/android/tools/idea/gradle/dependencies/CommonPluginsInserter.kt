@@ -31,6 +31,10 @@ import com.android.tools.idea.gradle.dsl.api.dependencies.DependenciesModel
 import com.android.tools.idea.gradle.dsl.api.repositories.RepositoriesModel
 import com.android.tools.idea.gradle.dsl.api.settings.PluginManagementModel
 import com.android.tools.idea.gradle.dsl.api.settings.PluginsBlockModel
+import com.android.tools.idea.gradle.dsl.model.PluginModelImpl
+import com.android.tools.idea.gradle.dsl.parser.elements.GradleDslInfixExpression
+import com.android.tools.idea.gradle.dsl.parser.elements.GradleDslLiteral
+import com.android.tools.idea.gradle.dsl.parser.elements.GradleDslMethodCall
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.psi.PsiFile
 import org.gradle.api.plugins.JavaPlatformPlugin.CLASSPATH_CONFIGURATION_NAME
@@ -96,7 +100,11 @@ open class CommonPluginsInserter(private val projectModel: ProjectBuildModel) : 
       result?.changedFiles?.let { updatedFiles.addAll(it) }
         ?: projectBuildModel.psiFile?.let { updatedFiles.addAll(updatePlugin(pluginId, version, projectBuildModel, it).changedFiles) }
     }
-    buildModels.forEach { updatedFiles.addAll(addPluginToModule(pluginId, version, it)) }
+    if (hasPluginInClasspath(classpathInfo?.matcher)) {
+      buildModels.forEach { updatedFiles.addIfNotNull(addPlugin(pluginId, it, pluginMatcher)) }
+    } else {
+      buildModels.forEach { updatedFiles.addAll(addPluginToModule(pluginId, version, it, pluginMatcher)) }
+    }
 
     return updatedFiles
   }
@@ -212,23 +220,32 @@ open class CommonPluginsInserter(private val projectModel: ProjectBuildModel) : 
     return TryAddResult.failed()
   }
 
-  /** Returns whether the project already has the plugin (via pluginManagement block, plugins block, or buildscript classpath dependency) */
-  private fun hasPlugin(pluginMatcher: PluginMatcher, classpathMatcher: DependencyMatcher?): Boolean {
+  internal fun hasNonCatalogPluginInProjectOrSettings(pluginMatcher: PluginMatcher): Boolean {
     val pluginManagementPlugins = projectModel.projectSettingsModel?.pluginManagement()?.plugins()?.plugins()
     if (pluginManagementPlugins?.any { pluginMatcher.match(it) } == true) {
       return true
     }
-    if (projectModel.projectBuildModel?.plugins()?.any { pluginMatcher.match(it) } == true) {
-      return true
-    }
-    if (hasPluginInClasspath(classpathMatcher)) {
-      return true
-    }
-    if (projectModel.projectBuildModel?.hasPlugin(pluginMatcher) == true) {
-      return true
-    }
-    return false
+    return projectModel.projectBuildModel?.plugins()?.any { pluginMatcher.match(it) && !it.isCatalogAlias() } == true
   }
+
+  private fun PluginModel.isCatalogAlias(): Boolean {
+    val rawElement = name().rawElement ?: return false
+    return (rawElement is GradleDslInfixExpression && rawElement.getPropertyElement(PluginModelImpl.ALIAS) != null) ||
+      (rawElement is GradleDslLiteral && rawElement.name == PluginModelImpl.ALIAS) ||
+      (rawElement is GradleDslMethodCall && rawElement.name == PluginModelImpl.ALIAS)
+  }
+
+  private fun hasPluginInProjectOrSettings(pluginMatcher: PluginMatcher): Boolean {
+    val pluginManagementPlugins = projectModel.projectSettingsModel?.pluginManagement()?.plugins()?.plugins()
+    if (pluginManagementPlugins?.any { pluginMatcher.match(it) } == true) {
+      return true
+    }
+    return projectModel.projectBuildModel?.hasPlugin(pluginMatcher) == true
+  }
+
+  /** Returns whether the project already has the plugin (via pluginManagement block, plugins block, or buildscript classpath dependency) */
+  private fun hasPlugin(pluginMatcher: PluginMatcher, classpathMatcher: DependencyMatcher?): Boolean =
+    hasPluginInProjectOrSettings(pluginMatcher) || hasPluginInClasspath(classpathMatcher)
 
   private fun hasPluginInClasspath(classpathMatcher: DependencyMatcher?) =
     classpathMatcher != null && projectModel.projectBuildModel?.buildscript()?.dependencies()?.hasArtifact(classpathMatcher) == true

@@ -38,13 +38,14 @@ class CatalogPluginsInserter(private val projectModel: ProjectBuildModel) : Comm
     matcher: DependencyMatcher,
   ): Set<PsiFile> {
     val buildModel = projectModel.projectBuildModel ?: return setOf()
+    val buildscriptDependencies = buildModel.buildscript().dependencies()
+    if (buildscriptDependencies.hasArtifact(matcher)) {
+      return setOf()
+    }
     return CatalogDependenciesInserter.getOrAddDependencyToCatalog(projectModel, dependency, matcher) { alias, updatedFiles ->
-      val buildscriptDependencies = buildModel.buildscript().dependencies()
       val reference = ReferenceTo(getCatalogModel().libraries().findProperty(alias), buildscriptDependencies)
-      if (!buildscriptDependencies.hasArtifact(matcher)) {
-        buildscriptDependencies.addArtifact(JavaPlatformPlugin.CLASSPATH_CONFIGURATION_NAME, reference, excludes).also {
-          updatedFiles.addIfNotNull(buildModel.psiFile)
-        }
+      buildscriptDependencies.addArtifact(JavaPlatformPlugin.CLASSPATH_CONFIGURATION_NAME, reference, excludes).also {
+        updatedFiles.addIfNotNull(buildModel.psiFile)
       }
     }
   }
@@ -71,12 +72,13 @@ class CatalogPluginsInserter(private val projectModel: ProjectBuildModel) : Comm
   ): Set<PsiFile> {
     val buildModel = projectModel.projectBuildModel ?: return setOf()
     val buildscriptDependencies = buildModel.buildscript().dependencies()
+    if (buildscriptDependencies.hasArtifact(matcher)) {
+      return setOf()
+    }
     return CatalogDependenciesInserter.getOrAddDependencyToCatalog(projectModel, dependency, matcher) { alias, updatedFiles ->
       val reference = ReferenceTo(getCatalogModel().libraries().findProperty(alias), buildscriptDependencies)
-      if (!buildscriptDependencies.hasArtifact(matcher)) {
-        buildscriptDependencies.addArtifact(JavaPlatformPlugin.CLASSPATH_CONFIGURATION_NAME, reference, excludes).also {
-          updatedFiles.addIfNotNull(buildModel.psiFile)
-        }
+      buildscriptDependencies.addArtifact(JavaPlatformPlugin.CLASSPATH_CONFIGURATION_NAME, reference, excludes).also {
+        updatedFiles.addIfNotNull(buildModel.psiFile)
       }
     }
   }
@@ -133,12 +135,19 @@ class CatalogPluginsInserter(private val projectModel: ProjectBuildModel) : Comm
   }
 
   /**
-   * Adds plugin to module but insert/check version catalog first Project build file/settings stay intact
+   * Adds plugin to module, inserting/checking the version catalog first while leaving root build file/settings intact.
    *
-   * If the plugin has already been applied to the module, but it's not already in the version catalog, the version catalog is not updated
-   * (otherwise the plugin would be added to the version catalog, but the catalog reference would not actually be used).
+   * If the plugin is already declared without a catalog alias in the root project's `plugins {}` block or `pluginManagement.plugins`, it is
+   * applied by unversioned plugin ID so the version declared at the project level is reused instead of emitting a versioned catalog alias
+   * that may conflict with the root classpath.
+   *
+   * If the plugin has already been applied to the module and is not declared in the version catalog, the version catalog is not updated (to
+   * avoid adding an unused catalog declaration).
    */
   override fun addPluginToModule(pluginId: String, version: String, buildModel: GradleBuildModel, matcher: PluginMatcher): Set<PsiFile> {
+    if (hasNonCatalogPluginInProjectOrSettings(matcher)) {
+      return setOfNotNull(addPlugin(pluginId, buildModel, matcher))
+    }
     if (buildModel.hasPlugin(matcher) && findCatalogPluginDeclaration(getCatalogModel(), matcher) == null) {
       return emptySet()
     }
@@ -179,6 +188,7 @@ class CatalogPluginsInserter(private val projectModel: ProjectBuildModel) : Comm
   companion object {
 
     private fun findCatalogPluginDeclaration(catalogModel: GradleVersionCatalogModel, matcher: PluginMatcher): Alias? {
+      if (catalogModel.getPlugins() == null) return null
       val declarations = catalogModel.pluginDeclarations().getAll()
       return declarations.filter { matcher.match(it.value) }.map { it.key }.firstOrNull()
     }
