@@ -45,11 +45,27 @@ internal class SdkSourceRedirectLinkInfo(
   @VisibleForTesting val apiLevel: AndroidApiLevel,
 ) : HyperlinkInfoBase(), FileHyperlinkInfo {
   override fun navigate(project: Project, hyperlinkLocationPoint: RelativePoint?) {
+    if (project.isDisposed || this.project.isDisposed || descriptor.project.isDisposed) {
+      return
+    }
     val psiManager = PsiManager.getInstance(project)
-    val psiFiles = files.mapNotNull { psiManager.findFile(it) }
+    val psiFiles = files.filter { it.isValid }.mapNotNull { psiManager.findFile(it) }
     when (psiFiles.size) {
       0 -> return
-      1 -> openFile(psiFiles.first(), descriptor)
+      1 -> {
+        val targetPsiFile = psiFiles.first()
+        val targetVirtualFile = targetPsiFile.virtualFile
+        val targetDescriptor =
+          if (descriptor.file.isValid && (files.size == 1 || targetVirtualFile == descriptor.file)) {
+            descriptor
+          } else {
+            if (targetVirtualFile == null || !targetVirtualFile.isValid) {
+              return
+            }
+            descriptor.withFile(targetVirtualFile)
+          }
+        openFile(targetPsiFile, targetDescriptor)
+      }
       else -> openFileChooser(psiFiles, descriptor, hyperlinkLocationPoint)
     }
   }
@@ -68,7 +84,16 @@ internal class SdkSourceRedirectLinkInfo(
         .createPopupChooserBuilder(files)
         .setRenderer(GotoFileCellRenderer(width))
         .setTitle(LogcatBundle.message("popup.title.choose.target.file"))
-        .setItemChosenCallback { file: VirtualFile -> openFile(map.getValue(file), descriptor.withFile(file)) }
+        .setItemChosenCallback { file: VirtualFile ->
+          if (project.isDisposed || descriptor.project.isDisposed || !file.isValid) {
+            return@setItemChosenCallback
+          }
+          val psiFile = map[file] ?: return@setItemChosenCallback
+          if (!psiFile.isValid) {
+            return@setItemChosenCallback
+          }
+          openFile(psiFile, descriptor.withFile(file))
+        }
         .createPopup()
     if (hyperlinkLocationPoint != null) {
       popup.show(hyperlinkLocationPoint)
@@ -79,12 +104,25 @@ internal class SdkSourceRedirectLinkInfo(
 
   /** Opens a file using [OpenFileDescriptor.navigate] */
   private fun openFile(psiFile: PsiFile, descriptor: OpenFileDescriptor) {
+    val targetProject = descriptor.project
+    if (project.isDisposed || targetProject.isDisposed || !psiFile.isValid) {
+      return
+    }
     val androidSdks = AndroidSdks.getInstance()
     val newDescriptor =
       when {
-        androidSdks.isInAndroidSdk(psiFile) -> descriptor.withFile(psiFile.getAndroidSdkFile().virtualFile)
+        androidSdks.isInAndroidSdk(psiFile) -> {
+          val sdkFile = psiFile.getAndroidSdkFile().virtualFile ?: return
+          if (targetProject.isDisposed || !sdkFile.isValid) {
+            return
+          }
+          descriptor.withFile(sdkFile)
+        }
         else -> descriptor
       }
+    if (targetProject.isDisposed || !newDescriptor.file.isValid) {
+      return
+    }
     newDescriptor.navigate(true)
   }
 
@@ -101,9 +139,11 @@ internal class SdkSourceRedirectLinkInfo(
    */
   private fun OpenFileDescriptor.withFile(newFile: VirtualFile): OpenFileDescriptor {
     return when {
-      line >= 0 -> OpenFileDescriptor(project, newFile, line, column)
-      else -> OpenFileDescriptor(project, newFile, offset)
-    }
+        line >= 0 -> OpenFileDescriptor(this.project, newFile, line, column)
+        else -> OpenFileDescriptor(this.project, newFile, offset)
+      }
+      .setUseCurrentWindow(isUseCurrentWindow)
+      .setUsePreviewTab(isUsePreviewTab)
   }
 
   override fun getDescriptor(): OpenFileDescriptor = descriptor
