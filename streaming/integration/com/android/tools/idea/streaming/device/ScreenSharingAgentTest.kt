@@ -24,6 +24,8 @@ import com.android.tools.idea.streaming.DeviceMirroringSettings
 import com.android.tools.idea.streaming.actions.HardwareInputStateStorage
 import com.android.tools.idea.streaming.core.ANDROID_SCROLL_ADJUSTMENT_FACTOR
 import com.android.tools.idea.streaming.core.AbstractDisplayView
+import com.android.tools.idea.streaming.core.DisplayDescriptor
+import com.android.tools.idea.streaming.core.DisplayType
 import com.android.tools.testlib.Adb
 import com.android.tools.testlib.Emulator
 import com.android.tools.tests.IdeaTestSuiteBase
@@ -55,6 +57,7 @@ import kotlin.math.sign
 import kotlin.random.Random
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.runBlocking
 import org.junit.ClassRule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -390,6 +393,20 @@ class ScreenSharingAgentTest {
         }
       }
     }
+  }
+
+  @Test
+  fun displayConfiguration() {
+    waitForFirstFrame()
+
+    val displays = runBlocking { deviceView.deviceController!!.getDisplayConfigurations() }
+    lateinit var expectedSize: Dimension
+    adb.runCommand("shell", "wm", "size", emulator = emulator) {
+      val match = waitForLog("Physical size: (\\d+)x(\\d+)", LONG_DEVICE_OPERATION_TIMEOUT)
+      expectedSize = Dimension(match.group(1).toInt(), match.group(2).toInt())
+    }
+    assertThat(displays).containsExactly(DisplayDescriptor(PRIMARY_DISPLAY_ID, expectedSize, 0, DisplayType.INTERNAL))
+    assertThat(deviceView.deviceDisplaySize).isEqualTo(expectedSize)
   }
 
   @Test
