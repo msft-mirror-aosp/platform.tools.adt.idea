@@ -400,10 +400,6 @@
       "path": "ActionManager"
     },
     {
-      "hit": "Explain Code",
-      "path": "ActionManager"
-    },
-    {
       "hit": "Floating Code Toolbar",
       "path": "ActionManager"
     },
@@ -585,10 +581,6 @@
     },
     {
       "hit": "Suggest Commit Message",
-      "path": "ActionManager"
-    },
-    {
-      "hit": "Suggest Improvements",
       "path": "ActionManager"
     },
     {
