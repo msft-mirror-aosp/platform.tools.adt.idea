@@ -660,7 +660,13 @@ public class ColumnTreeBuilder {
       myScrollbar.getModel().setValue(value);
       myScrollbar.getModel().setExtent(extent);
       myScrollbar.revalidate();
-      setVisible(extent < max);
+      boolean visible = extent < max;
+      if (visible != isVisible()) {
+        setVisible(visible);
+        // The tree can call this while this panel's parent is being laid out and validated. The parent is marked valid when that ends,
+        // which discards the layout that setVisible() asked for, so ask again afterwards.
+        SwingUtilities.invokeLater(this::revalidate);
+      }
     }
   }
 
@@ -905,6 +911,11 @@ public class ColumnTreeBuilder {
               myTreeWidths.add(0);
             }
             myTreeWidths.set(row, realWidth);
+            // A large model measures rows only as they come into view, so a wider row can turn up between two updates of the tree's size.
+            if (isLargeModel() && realWidth > getPreferredTreeWidth(tree)) {
+              setPreferredTreeWidth(tree, realWidth);
+              myHScrollBarPanel.updateScrollBar();
+            }
           }
           int secondColumnStart = getTreeColumnWidth(myTable) - tree.getInsets().left;
           // If the second column start point is less that the current x, we should use that.
@@ -923,6 +934,11 @@ public class ColumnTreeBuilder {
 
     @Override
     protected void updateCachedPreferredSize() {
+      if (isLargeModel()) {
+        // A large model measures only the rows in view again, so the widths recorded for the other rows may be those of nodes that have
+        // since moved or gone.
+        myTreeWidths.clear();
+      }
       super.updateCachedPreferredSize();
       int treePreferredWidth = 0;
       for (int r = 0; r < tree.getRowCount() && r < myTreeWidths.size(); r++) {

@@ -389,6 +389,9 @@ public final class MemoryClassifierView extends AspectObserver implements Captur
     // Renderer tooltips are only shown for trees registered with the ToolTipManager, and this tree never sets a tooltip on itself.
     ToolTipManager.sharedInstance().registerComponent(myTree);
     // Keep the look and feel's row height, which follows the IDE font size. A fixed height would clip larger text.
+    // All rows share that height, so let the tree measure only the rows it shows. Otherwise, it measures every class each time the tree is
+    // rebuilt or shown again, which freezes the UI for heap dumps with tens of thousands of classes.
+    myTree.setLargeModel(true);
     myTree.setBorder(TABLE_ROW_BORDER);
     myTree.setRootVisible(true);
     myTree.setShowsRootHandles(false);
