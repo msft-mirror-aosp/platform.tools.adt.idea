@@ -102,6 +102,11 @@ public abstract class NewKeyForm {
   }
 
   @VisibleForTesting
+  void setCountryCodeForTesting(@NotNull String countryCode) {
+    myCountryCodeField.setText(countryCode);
+  }
+
+  @VisibleForTesting
   @NotNull
   static String formatKeySize(@NotNull Integer keySize) {
     if (keySize.intValue() == KeystoreHelper.DEFAULT_KEY_SIZE) {
@@ -140,6 +145,10 @@ public abstract class NewKeyForm {
     AndroidUtils.checkNewPassword(myKeyPasswordField, myConfirmKeyPasswordField);
     if (!findNonEmptyCertificateField()) {
       throw new CommitStepException(AndroidBundle.message("android.export.package.specify.certificate.field.error"));
+    }
+    String countryCode = myCountryCodeField.getText().trim();
+    if (!countryCode.isEmpty() && countryCode.length() != 2) {
+      throw new CommitStepException(AndroidBundle.message("android.export.package.invalid.country.code.error"));
     }
     doCreateKey();
   }

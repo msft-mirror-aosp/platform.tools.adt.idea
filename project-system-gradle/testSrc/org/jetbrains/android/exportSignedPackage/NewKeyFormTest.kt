@@ -25,6 +25,7 @@ import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.RunsInEdt
 import java.io.File
 import java.security.interfaces.RSAPublicKey
+import org.jetbrains.android.util.AndroidBundle
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
@@ -145,6 +146,60 @@ class NewKeyFormTest {
     assertThat(form.certificate).isNull()
     assertThat(form.privateKey).isNull()
     assertThat(form.keyStore).isNull()
+  }
+
+  @Test
+  fun createKeyWithInvalidCountryCodeLengthThrowsCommitStepException() {
+    val expectedMessage = AndroidBundle.message("android.export.package.invalid.country.code.error")
+    assertThat(expectedMessage).isEqualTo("Country Code must be 2 characters")
+
+    for ((index, invalidCountryCode) in listOf("1", " 1 ", "USA").withIndex()) {
+      val keystoreFile = File(tempFolder.root, "invalid_$index.jks")
+      val form = createForm(keystoreFile)
+      form.setKeySize(2048)
+      form.setKeyFieldsForTesting("key0", "keypass123", "Test Developer")
+      form.setCountryCodeForTesting(invalidCountryCode)
+
+      val error = assertThrows(CommitStepException::class.java) { form.createKey() }
+      assertThat(error).hasMessageThat().isEqualTo(expectedMessage)
+      assertThat(keystoreFile.exists()).isFalse()
+      assertThat(form.certificate).isNull()
+      assertThat(form.privateKey).isNull()
+      assertThat(form.keyStore).isNull()
+    }
+  }
+
+  @Test
+  fun createKeyWithTwoCharCountryCodeSucceeds() {
+    for (countryCode in listOf("US", " 11 ")) {
+      val trimmed = countryCode.trim()
+      val keystoreFile = File(tempFolder.root, "valid_$trimmed.jks")
+      val form = createForm(keystoreFile)
+      form.setKeySize(2048)
+      form.setKeyFieldsForTesting("key0", "keypass123", "Test Developer")
+      form.setCountryCodeForTesting(countryCode)
+
+      form.createKey()
+
+      val cert = form.certificate!!
+      assertThat(cert.subjectX500Principal.name).contains("C=$trimmed")
+      assertThat(keystoreFile.exists()).isTrue()
+    }
+  }
+
+  @Test
+  fun createKeyWithBlankCountryCodeSucceeds() {
+    val keystoreFile = File(tempFolder.root, "blank_country.jks")
+    val form = createForm(keystoreFile)
+    form.setKeySize(2048)
+    form.setKeyFieldsForTesting("key0", "keypass123", "Test Developer")
+    form.setCountryCodeForTesting("   ")
+
+    form.createKey()
+
+    val cert = form.certificate!!
+    assertThat(cert.subjectX500Principal.name).doesNotContain("C=")
+    assertThat(keystoreFile.exists()).isTrue()
   }
 
   private fun createForm(
