@@ -15,8 +15,6 @@
  */
 package com.android.tools.idea.uibuilder.surface.interaction;
 
-import static com.android.resources.Density.DEFAULT_DENSITY;
-
 import com.android.sdklib.devices.Device;
 import com.android.sdklib.devices.State;
 import com.android.tools.configurations.Configuration;
@@ -110,9 +108,9 @@ public class CanvasResizeInteraction implements Interaction {
 
     myCurrentDpi = configuration.getDensity().getDpiValue();
 
-    // Convert the min/max dp values to pixels for the current device's density.
-    myMaxAndroidSizePx = (int)(1.0 * MAX_ANDROID_SIZE_DP * myCurrentDpi / DEFAULT_DENSITY);
-    myMinAndroidSizePx = (int)(1.0 * MIN_ANDROID_SIZE_DP * myCurrentDpi / DEFAULT_DENSITY);
+    // Convert the min/max dp values to pixels using the same rounding as ResizePanel.
+    myMaxAndroidSizePx = ConversionUtil.INSTANCE.dpToPx(MAX_ANDROID_SIZE_DP, myCurrentDpi);
+    myMinAndroidSizePx = Math.max(1, ConversionUtil.INSTANCE.dpToPx(MIN_ANDROID_SIZE_DP, myCurrentDpi));
 
     DeviceSize deviceSize = ConfigurationUtilKt.deviceSizePx(myScreenView.getConfiguration());
     myCurrentAndroidWidth = deviceSize.getWidth();

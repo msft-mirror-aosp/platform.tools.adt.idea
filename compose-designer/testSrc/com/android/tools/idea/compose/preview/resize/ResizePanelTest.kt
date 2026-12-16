@@ -17,6 +17,7 @@ package com.android.tools.idea.compose.preview.resize
 
 import com.android.SdkConstants
 import com.android.flags.junit.FlagRule
+import com.android.resources.Density
 import com.android.resources.NightMode
 import com.android.sdklib.SystemImageTags
 import com.android.sdklib.devices.Device
@@ -47,6 +48,7 @@ import com.android.tools.idea.uibuilder.NlModelBuilderUtil
 import com.android.tools.idea.uibuilder.scene.LayoutlibSceneManager
 import com.android.tools.idea.uibuilder.surface.NlSurfaceBuilder
 import com.android.tools.preview.MAX_DIMENSION_DP
+import com.android.tools.preview.MIN_DIMENSION_DP
 import com.android.tools.preview.PreviewConfiguration
 import com.android.tools.preview.SingleComposePreviewElementInstance
 import com.android.tools.preview.UNSET_UI_MODE_VALUE
@@ -444,6 +446,33 @@ class ResizePanelTest {
     fakeUi.layoutAndDispatchEvents()
 
     assertEquals(DeviceSize(777, 1333), DeviceSize(widthTextField.value, heightTextField.value))
+  }
+
+  @Test
+  fun `px fields accept rounded minimum size and keep updating on later resizes`() = runInEdtAndGet {
+    setupAndShowPanel()
+    val roundingDevice =
+      configuration.settings.devices.first { device ->
+        val dpi = device.dpi() ?: return@first false
+        ConversionUtil.dpToPx(MIN_DIMENSION_DP, dpi) > maxOf(1, MIN_DIMENSION_DP * dpi / Density.DEFAULT_DENSITY)
+      }
+    configuration.setDevice(roundingDevice, true)
+    selectUnit(SdkConstants.UNIT_PX)
+    val minPx = maxOf(1, ConversionUtil.dpToPx(MIN_DIMENSION_DP, configuration.dpi()))
+
+    configuration.updateScreenSize(minPx, minPx)
+    @Suppress("DEPRECATION") fakeUi.updateToolbars()
+    fakeUi.layoutAndDispatchEvents()
+
+    assertEquals(DeviceSize(minPx, minPx), DeviceSize(widthTextField.value, heightTextField.value))
+    assertNull(widthTextField.getClientProperty(OUTLINE_PROPERTY))
+    assertNull(heightTextField.getClientProperty(OUTLINE_PROPERTY))
+
+    configuration.updateScreenSize(200, 400)
+    @Suppress("DEPRECATION") fakeUi.updateToolbars()
+    fakeUi.layoutAndDispatchEvents()
+
+    assertEquals(DeviceSize(200, 400), DeviceSize(widthTextField.value, heightTextField.value))
   }
 
   @Test

@@ -17,6 +17,7 @@ package com.android.tools.idea.uibuilder.surface.interaction
 
 import com.android.SdkConstants
 import com.android.resources.Density
+import com.android.tools.configurations.ConversionUtil
 import com.android.tools.idea.common.fixtures.ModelBuilder
 import com.android.tools.idea.common.fixtures.MouseEventBuilder
 import com.android.tools.idea.common.scene.SceneManager
@@ -28,6 +29,8 @@ import com.android.tools.idea.uibuilder.analytics.ResizeTracker
 import com.android.tools.idea.uibuilder.scene.SceneTest
 import com.android.tools.idea.uibuilder.surface.NlDesignSurface
 import com.intellij.testFramework.ExtensionTestUtil
+import java.awt.Dimension
+import org.mockito.kotlin.whenever
 
 class CanvasResizeInteractionTest : SceneTest() {
   override fun createModel(): ModelBuilder =
@@ -64,19 +67,29 @@ class CanvasResizeInteractionTest : SceneTest() {
 
   fun testResizeCappedAtMax() {
     val configuration = mySceneManager.model.configuration
-    val density = configuration.density
-    val dpi = density.dpiValue
-    val scale = dpi.toDouble() / Density.DEFAULT_DENSITY
-
     // Current limit is 3000dp
     val expectedMaxDp = 3000
-    val expectedMaxPx = (expectedMaxDp * scale).toInt()
+    val roundingDevice =
+      configuration.settings.devices.first { device ->
+        val dpi = device.defaultHardware.screen?.pixelDensity?.dpiValue ?: return@first false
+        ConversionUtil.dpToPx(expectedMaxDp, dpi) > expectedMaxDp * dpi / Density.DEFAULT_DENSITY
+      }
+    configuration.setDevice(roundingDevice, true)
+    val dpi = configuration.density.dpiValue
+    val scale = dpi.toDouble() / Density.DEFAULT_DENSITY
+    val expectedMaxPx = ConversionUtil.dpToPx(expectedMaxDp, dpi)
+    assertTrue(
+      "Expected a density where dpToPx($expectedMaxDp, $dpi) rounds above truncation",
+      expectedMaxPx > expectedMaxDp * dpi / Density.DEFAULT_DENSITY,
+    )
 
     // Drag target > 3000dp. e.g. 5000dp
     val targetDp = 5000
     val targetPx = (targetDp * scale).toInt()
 
-    val interaction = CanvasResizeInteraction(myScene.designSurface as NlDesignSurface, myScreen.screen, configuration)
+    val surface = myScene.designSurface as NlDesignSurface
+    whenever(surface.viewSize).thenReturn(Dimension(1000, 1000))
+    val interaction = CanvasResizeInteraction(surface, myScreen.screen, configuration)
 
     val startX = 0
     val startY = 0
@@ -87,16 +100,37 @@ class CanvasResizeInteractionTest : SceneTest() {
 
     interaction.commit(dragEvent)
 
-    val device = configuration.device
-    val state = configuration.deviceState
-    val screenSize = device!!.getScreenSize(state!!.orientation)!!
-    val widthPx = screenSize.width
-    val heightPx = screenSize.height
+    val screenSize = configuration.device!!.getScreenSize(configuration.deviceState!!.orientation)!!
+    assertEquals(expectedMaxPx, screenSize.width)
+    assertEquals(expectedMaxPx, screenSize.height)
+  }
 
-    assertTrue("Width should be capped at $expectedMaxPx but was $widthPx", widthPx <= expectedMaxPx + 1)
-    assertTrue("Width should be close to $expectedMaxPx but was $widthPx", widthPx >= expectedMaxPx - 1)
+  fun testResizeCappedAtMin() {
+    val configuration = mySceneManager.model.configuration
+    val roundingDevice =
+      configuration.settings.devices.first { device ->
+        val dpi = device.defaultHardware.screen?.pixelDensity?.dpiValue ?: return@first false
+        ConversionUtil.dpToPx(1, dpi) > maxOf(1, dpi / Density.DEFAULT_DENSITY)
+      }
+    configuration.setDevice(roundingDevice, true)
+    val dpi = configuration.density.dpiValue
+    val expectedMinPx = maxOf(1, ConversionUtil.dpToPx(1, dpi))
+    assertTrue(
+      "Expected a density where dpToPx(1, $dpi) rounds above truncation",
+      expectedMinPx > maxOf(1, dpi / Density.DEFAULT_DENSITY),
+    )
 
-    assertTrue("Height should be capped at $expectedMaxPx but was $heightPx", heightPx <= expectedMaxPx + 1)
-    assertTrue("Height should be close to $expectedMaxPx but was $heightPx", heightPx >= expectedMaxPx - 1)
+    val surface = myScene.designSurface as NlDesignSurface
+    whenever(surface.viewSize).thenReturn(Dimension(1000, 1000))
+    val interaction = CanvasResizeInteraction(surface, myScreen.screen, configuration)
+    val startInfo = InteractionInformation(0, 0, 0)
+    interaction.begin(MousePressedEvent(MouseEventBuilder(0, 0).build(), startInfo))
+    val dragEvent = MouseDraggedEvent(MouseEventBuilder(-1000, -1000).build(), startInfo)
+    interaction.update(dragEvent)
+    interaction.commit(dragEvent)
+
+    val screenSize = configuration.device!!.getScreenSize(configuration.deviceState!!.orientation)!!
+    assertEquals(expectedMinPx, screenSize.width)
+    assertEquals(expectedMinPx, screenSize.height)
   }
 }
