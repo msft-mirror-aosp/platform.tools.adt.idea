@@ -85,11 +85,15 @@ private:
   enum class OutputBufferResult { READY, RETRY, STOP };
 
   void Run();
-  // Returns true if the streaming should continue, otherwise false.
-  FrameStreamStopReason ProcessFramesUntilCodecStopped(VideoPacketHeader* packet_header, const AMediaFormat* sync_frame_request);
+  // Registers a rotation watcher if not yet registered and retry backoff/limit allows.
+  // Returns the current rotation (>= 0) on success, or -1 if registration was skipped or failed.
+  int32_t TryWatchRotation(Jni jni);
+  FrameStreamStopReason ProcessFramesUntilCodecStopped(
+      Jni jni, const DisplayInfo& display_info, VideoPacketHeader* packet_header, const AMediaFormat* sync_frame_request);
   OutputBufferResult AcquireOutputBufferAsync(
       CodecOutputBuffer* codec_buffer, std::chrono::steady_clock::time_point deadline,
-      bool* logged_wait, int32_t* error_count, FrameStreamStopReason* stop_reason);
+      std::chrono::steady_clock::time_point wake_time, bool* logged_wait, int32_t* error_count,
+      FrameStreamStopReason* stop_reason);
   OutputBufferResult AcquireOutputBufferSync(
       CodecOutputBuffer* codec_buffer, std::chrono::steady_clock::time_point deadline,
       bool* logged_dequeue, int32_t* error_count, int32_t* premature_timeout_count, FrameStreamStopReason* stop_reason);
@@ -117,6 +121,10 @@ private:
 
   DisplayRotationWatcher display_rotation_watcher_;
   int display_id_;
+  bool watching_rotation_ = false;  // Accessed only on the streamer thread.
+  int watch_rotation_attempts_ = 0;  // Accessed only on the streamer thread.
+  std::chrono::milliseconds watch_rotation_retry_delay_;  // Accessed only on the streamer thread.
+  std::chrono::steady_clock::time_point next_watch_rotation_time_;  // Accessed only on the streamer thread.
   uint32_t frame_number_ = 0;
   std::chrono::milliseconds frame_timeout_;
   const CodecInfo* codec_info_ = nullptr;  // Not owned.

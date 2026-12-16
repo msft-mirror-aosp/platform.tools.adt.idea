@@ -18,6 +18,9 @@
 
 #include <android/native_window.h>
 
+#include <optional>
+#include <vector>
+
 #include "accessors/display_info.h"
 #include "accessors/virtual_display.h"
 #include "concurrent_list.h"
@@ -35,9 +38,13 @@ public:
     virtual ~DisplayListener() = default;
   };
 
-  // If the requested display does not exist, returns a DisplayInfo structure with zero logical_size.
+  // If the requested display does not exist or the query fails, returns a DisplayInfo with zero logical_size.
   static DisplayInfo GetDisplayInfo(Jni jni, int32_t display_id);
-  static std::vector<int32_t> GetDisplayIds(Jni jni);
+  // Returns std::nullopt if the display-ID query fails.
+  static std::optional<std::vector<int32_t>> GetDisplayIds(Jni jni);
+  // Returns true if DisplayManagerService may defer DisplayListener callbacks for SHELL_UID,
+  // requiring periodic display polling and bypassing DisplayManagerGlobal's display-ID cache (b/597878155).
+  static bool NeedsDisplayPolling();
   static void AddDisplayListener(Jni jni, DisplayListener* listener);
   static void RemoveDisplayListener(DisplayListener* listener);
   static void RemoveAllDisplayListeners();
@@ -58,6 +65,7 @@ private:
   // DisplayManagerGlobal class.
   static JClass display_manager_global_class_;
   static JObject display_manager_global_;
+  static JObject display_manager_service_;
   static jmethodID get_display_info_method_;
   static jmethodID get_display_ids_method_;
   // DisplayInfo class.

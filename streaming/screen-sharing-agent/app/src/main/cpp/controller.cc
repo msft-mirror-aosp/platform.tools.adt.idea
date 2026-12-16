@@ -51,6 +51,7 @@ constexpr duration SOCKET_RECEIVE_POLL_TIMEOUT = 250ms;
 constexpr duration SOCKET_READ_TIMEOUT = 5s;
 constexpr duration SOCKET_WRITE_TIMEOUT = 10s;
 constexpr duration DISPLAY_POLLING_DURATION = 500ms;
+constexpr duration DISPLAY_POLLING_INTERVAL = 500ms;
 
 constexpr int FINGER_TOUCH_SIZE = 1;
 
@@ -223,7 +224,12 @@ void Controller::Initialize() {
   }
 
   DisplayManager::AddDisplayListener(jni_, this);
-  current_displays_ = GetDisplays();
+  if (auto displays = GetDisplays()) {
+    current_displays_ = std::move(*displays);
+  }
+  if (DisplayManager::NeedsDisplayPolling()) {
+    next_display_poll_time_ = steady_clock::now() + DISPLAY_POLLING_INTERVAL;
+  }
 
   KeyguardManager::AddKeyguardLockedStateListener(jni_, this);
 
@@ -286,12 +292,14 @@ void Controller::Run() {
         }
         SendLockScreenStateNotification();
 
-        if (poll_displays_until_ != steady_clock::time_point()) {
-          PollDisplays();
-          socket_timeout /= 5;  // Reduce socket timeout to increase polling frequency.
-        }
-
         SendPendingDisplayEvents();
+        if (poll_displays_until_ != steady_clock::time_point() || steady_clock::now() >= next_display_poll_time_) {
+          PollDisplays();
+          SendPendingDisplayEvents();
+          if (poll_displays_until_ != steady_clock::time_point()) {
+            socket_timeout /= 5;  // Reduce socket timeout to increase polling frequency.
+          }
+        }
       }
 
       if (input_stream_.BufferedBytesAvailable() == 0 && !WaitForIncomingData(socket_timeout, socket_fd_)) {
@@ -1107,8 +1115,10 @@ void Controller::SendDeviceStateNotification() {
 }
 
 void Controller::SendDisplayConfigurations(const DisplayConfigurationRequest& request) {
-  auto displays = GetDisplays();
-  current_displays_ = displays;
+  if (auto displays = GetDisplays()) {
+    current_displays_ = std::move(*displays);
+  }
+  auto displays = current_displays_;
   if (Log::IsEnabled(Log::Level::DEBUG)) {
     Log::D("Returning display configuration: %s", DisplayInfo::ToDebugString(displays).c_str());
   }
@@ -1204,9 +1214,7 @@ void Controller::SendPendingDisplayEvents() {
   for (DisplayEvent event : display_events) {
     int32_t display_id = event.display_id;
     if (event.type == DisplayEvent::Type::REMOVED) {
-      auto it = current_displays_.find(display_id);
-      if (it != current_displays_.end()) {
-        current_displays_.erase(display_id);
+      if (display_id != PRIMARY_DISPLAY_ID && current_displays_.erase(display_id) > 0) {
         SendControlMessage(DisplayRemovedNotification(display_id));
         Log::D("Sent DisplayRemovedNotification(%d)", display_id);
       }
@@ -1230,6 +1238,9 @@ void Controller::SendPendingDisplayEvents() {
             Log::D("Sent %s", notification.ToDebugString().c_str());
           }
         }
+      } else if (current_displays_.erase(display_id) > 0) {
+        SendControlMessage(DisplayRemovedNotification(display_id));
+        Log::D("Sent DisplayRemovedNotification(%d)", display_id);
       }
     }
   }
@@ -1237,8 +1248,9 @@ void Controller::SendPendingDisplayEvents() {
 
 void Controller::StartDisplayPolling() {
   Log::D("Controller::StartDisplayPolling current_displays_: %s", DisplayInfo::ToDebugString(current_displays_).c_str());
-  poll_displays_until_ = steady_clock::now() + DISPLAY_POLLING_DURATION;
-  PollDisplays();
+  auto now = steady_clock::now();
+  poll_displays_until_ = now + DISPLAY_POLLING_DURATION;
+  next_display_poll_time_ = now;
 }
 
 void Controller::StopDisplayPolling() {
@@ -1247,41 +1259,56 @@ void Controller::StopDisplayPolling() {
 }
 
 void Controller::PollDisplays() {
-  auto old_displays = current_displays_;
-  current_displays_ = GetDisplays();
-  Log::D("Controller::PollDisplays: displays: %s", DisplayInfo::ToDebugString(current_displays_).c_str());
-  for (auto d1 = current_displays_.begin(), d2 = old_displays.begin(); d1 != current_displays_.end() || d2 != old_displays.end();) {
-    if (d2 == current_displays_.end()) {
-      // Due to uncertain timing of events we have to assume that the display was both added and changed.
-      DisplayManager::OnDisplayAdded(jni_, d1->first);
-      DisplayManager::OnDisplayChanged(jni_, d1->first);
-      d1++;
-    } else if (d1 == current_displays_.end() || d1->first > d2->first) {
-      DisplayManager::OnDisplayRemoved(jni_, d2->first);
-      d2++;
-    } else if (d1->first < d2->first) {
-      // Due to uncertain timing of events we have to assume that the display was both added and changed.
-      DisplayManager::OnDisplayAdded(jni_, d1->first);
-      DisplayManager::OnDisplayChanged(jni_, d1->first);
-      d1++;
-    } else {
-      if (d1->second != d2->second) {
-        DisplayManager::OnDisplayChanged(jni_, d1->first);
+  if (auto new_displays = GetDisplays()) {
+    auto primary_it = current_displays_.find(PRIMARY_DISPLAY_ID);
+    if (primary_it != current_displays_.end() && new_displays->find(PRIMARY_DISPLAY_ID) == new_displays->end()) {
+      // Never remove the primary display (e.g., while turned off or on a transient lookup failure).
+      DisplayInfo primary_info = DisplayManager::GetDisplayInfo(jni_, PRIMARY_DISPLAY_ID);
+      new_displays->emplace(PRIMARY_DISPLAY_ID, primary_info.IsValid() ? primary_info : primary_it->second);
+    }
+    if (*new_displays != current_displays_) {
+      Log::D("Controller::PollDisplays: displays: %s", DisplayInfo::ToDebugString(*new_displays).c_str());
+      for (auto d1 = new_displays->begin(), d2 = current_displays_.begin();
+           d1 != new_displays->end() || d2 != current_displays_.end();) {
+        if (d2 == current_displays_.end() || (d1 != new_displays->end() && d1->first < d2->first)) {
+          // Due to uncertain timing of events we have to assume that the display was both added and changed.
+          DisplayManager::OnDisplayAdded(jni_, d1->first);
+          DisplayManager::OnDisplayChanged(jni_, d1->first);
+          ++d1;
+        } else if (d1 == new_displays->end() || d1->first > d2->first) {
+          DisplayManager::OnDisplayRemoved(jni_, d2->first);
+          ++d2;
+        } else {
+          if (d1->second != d2->second) {
+            DisplayManager::OnDisplayChanged(jni_, d1->first);
+          }
+          ++d1;
+          ++d2;
+        }
       }
-      d1++;
-      d2++;
     }
   }
 
-  if (steady_clock::now() > poll_displays_until_) {
+  auto now = steady_clock::now();
+  if (poll_displays_until_ != steady_clock::time_point() && now > poll_displays_until_) {
     StopDisplayPolling();
+  }
+  if (poll_displays_until_ != steady_clock::time_point()) {
+    next_display_poll_time_ = now;
+  } else if (DisplayManager::NeedsDisplayPolling()) {
+    next_display_poll_time_ = now + DISPLAY_POLLING_INTERVAL;
+  } else {
+    next_display_poll_time_ = steady_clock::time_point::max();
   }
 }
 
-map<int32_t, DisplayInfo> Controller::GetDisplays() {
-  vector<int32_t> display_ids = DisplayManager::GetDisplayIds(jni_);
+optional<map<int32_t, DisplayInfo>> Controller::GetDisplays() {
+  optional<vector<int32_t>> display_ids = DisplayManager::GetDisplayIds(jni_);
+  if (!display_ids) {
+    return nullopt;
+  }
   map<int32_t, DisplayInfo> displays;
-  for (auto display_id: display_ids) {
+  for (auto display_id: *display_ids) {
     DisplayInfo display_info = DisplayManager::GetDisplayInfo(jni_, display_id);
     if (IsMirrorableDisplay(display_info)) {
       displays[display_id] = display_info;

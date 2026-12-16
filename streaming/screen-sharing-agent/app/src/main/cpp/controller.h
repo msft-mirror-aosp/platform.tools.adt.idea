@@ -20,6 +20,7 @@
 #include <chrono>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "accessors/clipboard_manager.h"
@@ -141,7 +142,8 @@ private:
   void StartDisplayPolling();
   void StopDisplayPolling();
   void PollDisplays();
-  std::map<int32_t, DisplayInfo> GetDisplays();
+  // Returns std::nullopt if DisplayManager::GetDisplayIds() fails.
+  std::optional<std::map<int32_t, DisplayInfo>> GetDisplays();
 
   Jni jni_ = nullptr;
   int socket_fd_;  // Owned.
@@ -188,6 +190,7 @@ private:
   bool sent_keyguard_locked_ = false;
 
   std::chrono::steady_clock::time_point poll_displays_until_;
+  std::chrono::steady_clock::time_point next_display_poll_time_ = std::chrono::steady_clock::time_point::max();
 
   DISALLOW_COPY_AND_ASSIGN(Controller);
 };

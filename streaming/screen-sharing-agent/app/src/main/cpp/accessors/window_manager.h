@@ -30,6 +30,8 @@ namespace screensharing {
 class WindowManager {
 public:
   struct RotationWatcher {
+    // Called on a Binder thread while holding WindowManager's lock; must not call WatchRotation()
+    // or RemoveRotationWatcher(), and should not block.
     virtual void OnRotationChanged(int rotation) = 0;
     virtual ~RotationWatcher() = default;
   };
@@ -37,7 +39,9 @@ public:
   static void FreezeRotation(Jni jni, int32_t display_id, int32_t rotation);
   static void ThawRotation(Jni jni, int32_t display_id);
   static bool IsRotationFrozen(Jni jni, int32_t display_id);
-  static int32_t WatchRotation(Jni jni, int32_t display_id, RotationWatcher* watcher);
+  // Registers a rotation watcher for the given display and returns its current rotation, or -1 on
+  // failure. If error is non-null, any cleared Java exception is stored there instead of logged.
+  static int32_t WatchRotation(Jni jni, int32_t display_id, RotationWatcher* watcher, JThrowable* error = nullptr);
   static void RemoveRotationWatcher(Jni jni, int32_t display_id, RotationWatcher* watcher);
 
   static void OnRotationChanged(int32_t display_id, int32_t rotation);

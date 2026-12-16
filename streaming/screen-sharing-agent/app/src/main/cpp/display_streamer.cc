@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 #include "accessors/surface_control.h"
 #include "agent.h"
@@ -37,11 +38,13 @@ namespace {
 
 constexpr int NUM_DEQUE_ATTEMPTS = 2;
 constexpr int MAX_SUBSEQUENT_ERRORS = 5;
+constexpr int MAX_WATCH_ROTATION_ATTEMPTS = 8;
 constexpr int MIN_VIDEO_RESOLUTION = 128;
 constexpr duration INITIAL_FRAME_TIMEOUT = 500ms;
 constexpr duration MAX_FRAME_TIMEOUT = 30s;
 constexpr duration DEQUEUE_POLL_TIMEOUT = 20ms;  // Used only on API < 28, before AMediaCodec_setAsyncNotifyCallback.
 constexpr duration DEQUEUE_TIMEOUT_TOLERANCE = 2ms;
+constexpr duration INITIAL_WATCH_ROTATION_RETRY_DELAY = 100ms;
 constexpr int COLOR_FormatSurface = 0x7F000789;  // See android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface.
 constexpr int MAX_FRAME_RATE = 60;
 constexpr int REDUCED_FRAME_RATE = 30;  // Frame rate used for watches.
@@ -204,6 +207,7 @@ DisplayStreamer::DisplayStreamer(int32_t display_id, const CodecInfo* codec_info
                                  int32_t initial_video_orientation, int32_t max_bit_rate, SocketWriter* writer)
     : display_rotation_watcher_(this),
       display_id_(display_id),
+      watch_rotation_retry_delay_(INITIAL_WATCH_ROTATION_RETRY_DELAY),
       frame_timeout_(INITIAL_FRAME_TIMEOUT),
       codec_info_(codec_info),
       writer_(writer),
@@ -232,17 +236,21 @@ void DisplayStreamer::OnDisplayRemoved(int32_t display_id) {
 }
 
 void DisplayStreamer::OnDisplayChanged(int32_t display_id) {
-  if (display_id == display_id_ &&
-      // Ignore primary display changes on non-foldable phones. See b/348562991.
-      (display_id != PRIMARY_DISPLAY_ID || !DeviceStateManager::GetSupportedDeviceStates(Jvm::GetJni()).empty())) {
-    Log::D("DisplayStreamer::OnDisplayChanged(%d)", display_id);
-    RequestStopCodec();
+  if (display_id == display_id_) {
+    Jni jni = Jvm::GetJni();
+    // Ignore primary display changes on non-foldable phones. See b/348562991.
+    if (display_id != PRIMARY_DISPLAY_ID || !DeviceStateManager::GetSupportedDeviceStates(jni).empty()) {
+      DisplayInfo display_info = DisplayManager::GetDisplayInfo(jni, display_id);
+      if (display_info != GetDisplayInfo()) {
+        Log::D("DisplayStreamer::OnDisplayChanged(%d)", display_id);
+        RequestStopCodec();
+      }
+    }
   }
 }
 
 void DisplayStreamer::Run() {
   Jni jni = Jvm::GetJni();
-  WindowManager::WatchRotation(jni, display_id_, &display_rotation_watcher_);
   // Don't listen to display events on non-foldable HONOR phones. HONOR 90 is producing bogus display change events (b/348562991).
   if (!DeviceStateManager::GetSupportedDeviceStates(jni).empty() || Agent::device_manufacturer() != HONOR) {
     DisplayManager::AddDisplayListener(jni, this);
@@ -252,7 +260,10 @@ void DisplayStreamer::Run() {
   VideoPacketHeader packet_header = { .display_id = display_id_, .frame_number = frame_number_};
   FrameStreamStopReason stop_reason = FrameStreamStopReason::CODEC_STOPPED;
   int error_count = 0;
-  uint32_t frame_before_timeout = 0;
+  optional<uint32_t> frame_before_timeout;
+  watch_rotation_attempts_ = 0;
+  watch_rotation_retry_delay_ = INITIAL_WATCH_ROTATION_RETRY_DELAY;
+  next_watch_rotation_time_ = steady_clock::time_point();
 
   NativeWindow surface;
   VirtualDisplay virtual_display;
@@ -271,16 +282,24 @@ void DisplayStreamer::Run() {
         break;
       }
     }
+    if (!watching_rotation_ && display_info.IsValid()) {
+      // WindowManagerService may not have registered a newly added display's DisplayContent yet; retries happen with backoff.
+      int32_t rotation = TryWatchRotation(jni);
+      if (rotation >= 0 && rotation != display_info.rotation) {
+        continue;  // Refresh display_info to match the rotation observed when registering the watcher.
+      }
+    }
     Log::D("Display %d: display_info: %s", display_id_, display_info.ToDebugString().c_str());
     if (stop_reason == FrameStreamStopReason::TIMEOUT) {
       frame_before_timeout = frame_number_;
       frame_timeout_ = min<std::chrono::milliseconds>(frame_timeout_ * 2, MAX_FRAME_TIMEOUT);  // Exponential backoff.
     } else {
-      frame_before_timeout = 0;
+      frame_before_timeout.reset();
       frame_timeout_ = INITIAL_FRAME_TIMEOUT;
     }
-    Log::D("Display %d: stop_reason=%d, frame_number_=%u frame_before_timeout=%u frame_timeout_=%lld ms",
-           display_id_, stop_reason, frame_number_, frame_before_timeout, frame_timeout_.count());
+    Log::D("Display %d: stop_reason=%d, frame_number_=%u frame_before_timeout=%lld frame_timeout_=%lld ms",
+           display_id_, stop_reason, frame_number_,
+           frame_before_timeout ? static_cast<long long>(*frame_before_timeout) : -1LL, frame_timeout_.count());
     {
       unique_lock lock(mutex_);
       if (ConsumeCodecStopPending()) {
@@ -338,7 +357,7 @@ void DisplayStreamer::Run() {
     }
     MediaFormat sync_frame_request = AMediaFormat_new();
     AMediaFormat_setInt32(sync_frame_request, AMEDIACODEC_KEY_REQUEST_SYNC_FRAME, 0);
-    stop_reason = ProcessFramesUntilCodecStopped(&packet_header, sync_frame_request);
+    stop_reason = ProcessFramesUntilCodecStopped(jni, display_info, &packet_header, sync_frame_request);
     Log::D("Display %d: ProcessFramesUntilCodecStopped returned %d", display_id_, stop_reason);
     if (stop_reason == FrameStreamStopReason::TIMEOUT && frame_timeout_ == MAX_FRAME_TIMEOUT) {
       // Keep the virtual display alive across idle timeouts, but detach the old codec's surface
@@ -379,7 +398,10 @@ void DisplayStreamer::Run() {
   }
 
   release_virtual_display();
-  WindowManager::RemoveRotationWatcher(jni, display_id_, &display_rotation_watcher_);
+  if (watching_rotation_) {
+    WindowManager::RemoveRotationWatcher(jni, display_id_, &display_rotation_watcher_);
+    watching_rotation_ = false;
+  }
   DisplayManager::RemoveDisplayListener(this);
 
   if (stop_reason == FrameStreamStopReason::END_OF_STREAM) {
@@ -387,8 +409,38 @@ void DisplayStreamer::Run() {
   }
 }
 
+int32_t DisplayStreamer::TryWatchRotation(Jni jni) {
+  if (watching_rotation_ || watch_rotation_attempts_ >= MAX_WATCH_ROTATION_ATTEMPTS) {
+    return -1;
+  }
+  if (watch_rotation_attempts_ > 0 && steady_clock::now() < next_watch_rotation_time_) {
+    return -1;
+  }
+  ++watch_rotation_attempts_;
+  JThrowable error;
+  int32_t rotation = WindowManager::WatchRotation(jni, display_id_, &display_rotation_watcher_, &error);
+  if (rotation >= 0) {
+    watching_rotation_ = true;
+    if (watch_rotation_attempts_ > 1) {
+      Log::I("Display %d: started watching rotation on attempt %d", display_id_, watch_rotation_attempts_);
+    }
+    return rotation;
+  }
+  if (watch_rotation_attempts_ == MAX_WATCH_ROTATION_ATTEMPTS) {
+    Log::W(std::move(error), "Display %d: unable to watch rotation after %d attempts; giving up",
+           display_id_, watch_rotation_attempts_);
+  } else {
+    if (watch_rotation_attempts_ == 1) {
+      Log::W(std::move(error), "Display %d: unable to watch rotation; will retry", display_id_);
+    }
+    next_watch_rotation_time_ = steady_clock::now() + watch_rotation_retry_delay_;
+    watch_rotation_retry_delay_ *= 2;
+  }
+  return -1;
+}
+
 DisplayStreamer::FrameStreamStopReason DisplayStreamer::ProcessFramesUntilCodecStopped(
-    VideoPacketHeader* packet_header, const AMediaFormat* sync_frame_request) {
+    Jni jni, const DisplayInfo& display_info, VideoPacketHeader* packet_header, const AMediaFormat* sync_frame_request) {
   bool continue_streaming = true;
   bool request_sync_frame = true;
   bool logged_dequeue = false;
@@ -398,11 +450,21 @@ DisplayStreamer::FrameStreamStopReason DisplayStreamer::ProcessFramesUntilCodecS
   string log_prefix = StringPrintf("Display %d: ", display_id_);
   steady_clock::time_point deadline = steady_clock::now() + frame_timeout_;
   while (continue_streaming && !IsCodecStopPending()) {
+    steady_clock::time_point wake_time = deadline;
+    if (!watching_rotation_ && display_info.IsValid()) {
+      int32_t rotation = TryWatchRotation(jni);
+      if (rotation >= 0 && rotation != display_info.rotation) {
+        return FrameStreamStopReason::CODEC_STOPPED;
+      }
+      if (!watching_rotation_ && watch_rotation_attempts_ < MAX_WATCH_ROTATION_ATTEMPTS) {
+        wake_time = min(wake_time, next_watch_rotation_time_);
+      }
+    }
     CodecOutputBuffer codec_buffer(codec_, log_prefix);
     bool log_first_wait = frame_number_ == initial_frame_number && !logged_dequeue;
     FrameStreamStopReason stop_reason = FrameStreamStopReason::CODEC_STOPPED;
     OutputBufferResult result = use_async_callback_
-        ? AcquireOutputBufferAsync(&codec_buffer, deadline, log_first_wait ? &logged_dequeue : nullptr, &error_count, &stop_reason)
+        ? AcquireOutputBufferAsync(&codec_buffer, deadline, wake_time, log_first_wait ? &logged_dequeue : nullptr, &error_count, &stop_reason)
         : AcquireOutputBufferSync(
             &codec_buffer, deadline, log_first_wait ? &logged_dequeue : nullptr, &error_count, &premature_timeout_count, &stop_reason);
     if (result == OutputBufferResult::STOP) {
@@ -468,7 +530,7 @@ DisplayStreamer::FrameStreamStopReason DisplayStreamer::ProcessFramesUntilCodecS
 }
 
 DisplayStreamer::OutputBufferResult DisplayStreamer::AcquireOutputBufferAsync(
-    CodecOutputBuffer* codec_buffer, steady_clock::time_point deadline,
+    CodecOutputBuffer* codec_buffer, steady_clock::time_point deadline, steady_clock::time_point wake_time,
     bool* logged_wait, int32_t* error_count, FrameStreamStopReason* stop_reason) {
   if (logged_wait != nullptr) {
     Log::D("Display %d: waiting for first video frame", display_id_);
@@ -477,7 +539,7 @@ DisplayStreamer::OutputBufferResult DisplayStreamer::AcquireOutputBufferAsync(
   PendingOutputBuffer pending;
   {
     unique_lock lock(codec_event_mutex_);
-    codec_event_cv_.wait_until(lock, deadline, [&]() {
+    codec_event_cv_.wait_until(lock, wake_time, [&]() {
       return codec_stop_pending_ || async_error_ != AMEDIA_OK || !output_buffers_.empty();
     });
     if (codec_stop_pending_) {
@@ -489,9 +551,12 @@ DisplayStreamer::OutputBufferResult DisplayStreamer::AcquireOutputBufferAsync(
       return OutputBufferResult::STOP;
     }
     if (output_buffers_.empty()) {
-      Log::W("Display %d: AMediaCodec output timed out after %lld ms", display_id_, frame_timeout_.count());
-      *stop_reason = FrameStreamStopReason::TIMEOUT;
-      return OutputBufferResult::STOP;
+      if (steady_clock::now() >= deadline) {
+        Log::W("Display %d: AMediaCodec output timed out after %lld ms", display_id_, frame_timeout_.count());
+        *stop_reason = FrameStreamStopReason::TIMEOUT;
+        return OutputBufferResult::STOP;
+      }
+      return OutputBufferResult::RETRY;
     }
     pending = output_buffers_.front();
     output_buffers_.pop_front();

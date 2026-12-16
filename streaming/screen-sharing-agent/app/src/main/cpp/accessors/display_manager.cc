@@ -56,7 +56,15 @@ void DisplayManager::InitializeStatics(Jni jni) {
     display_manager_global_ = display_manager_global_class_.CallStaticObjectMethod(jni, get_instance_method);
 
     get_display_info_method_ = display_manager_global_class_.GetMethod("getDisplayInfo", "(I)Landroid/view/DisplayInfo;");
-    get_display_ids_method_ = display_manager_global_class_.GetMethod("getDisplayIds", "()[I");
+    if (NeedsDisplayPolling()) {
+      // Bypass DisplayManagerGlobal's callback-driven mDisplayIdsCache, which can stay stale when
+      // DisplayManagerService defers callbacks for SHELL_UID (b/597878155).
+      display_manager_service_ =
+          ServiceManager::GetServiceAsInterface(jni, "display", "android/hardware/display/IDisplayManager");
+      get_display_ids_method_ = display_manager_service_.GetClass().GetMethod("getDisplayIds", "(Z)[I");
+    } else {
+      get_display_ids_method_ = display_manager_global_class_.GetMethod("getDisplayIds", "()[I");
+    }
 
     JClass display_info_class = jni.GetClass("android/view/DisplayInfo");
     logical_width_field_ = display_info_class.GetFieldId("logicalWidth", "I");
@@ -123,6 +131,7 @@ void DisplayManager::InitializeStatics(Jni jni) {
 
     display_manager_global_class_.MakeGlobal();
     display_manager_global_.MakeGlobal();
+    display_manager_service_.MakeGlobal();
     display_manager_class_.MakeGlobal();
   }
 }
@@ -131,7 +140,8 @@ DisplayInfo DisplayManager::GetDisplayInfo(Jni jni, int32_t display_id) {
   InitializeStatics(jni);
   JObject display_info = display_manager_global_.CallObjectMethod(jni, get_display_info_method_, display_id);
   if (display_info.IsNull()) {
-    // Null result means that the display no longer exists.
+    jni.CheckAndClearException();
+    // Null result means that the display no longer exists or the query failed.
     return DisplayInfo();
   }
   if (Log::IsEnabled(Log::Level::VERBOSE)) {
@@ -151,12 +161,14 @@ DisplayInfo DisplayManager::GetDisplayInfo(Jni jni, int32_t display_id) {
   return DisplayInfo(logical_width, logical_height, logical_density_dpi, rotation, layer_stack, flags, type, state);
 }
 
-vector<int32_t> DisplayManager::GetDisplayIds(Jni jni) {
+optional<vector<int32_t>> DisplayManager::GetDisplayIds(Jni jni) {
   InitializeStatics(jni);
-  JObject display_ids = display_manager_global_.CallObjectMethod(jni, get_display_ids_method_);
+  JObject display_ids = display_manager_service_.IsNotNull() ?
+      display_manager_service_.CallObjectMethod(jni, get_display_ids_method_, JNI_FALSE) :
+      display_manager_global_.CallObjectMethod(jni, get_display_ids_method_);
   if (display_ids.IsNull()) {
     jni.CheckAndClearException();
-    return {};
+    return nullopt;
   }
   auto id_array = down_cast<jintArray>(display_ids.ref());
   jsize size = jni->GetArrayLength(id_array);
@@ -165,6 +177,13 @@ vector<int32_t> DisplayManager::GetDisplayIds(Jni jni) {
   vector<int32_t> result(ids, ids + size);
   jni->ReleaseIntArrayElements(id_array, ids, 0);
   return result;
+}
+
+bool DisplayManager::NeedsDisplayPolling() {
+  // Workaround for b/597878155: on Android 16+, DisplayManagerService marks callbacks for
+  // SHELL_UID (2000) as cached when com.android.shell is cached or killed, deferring callbacks
+  // for this unmanaged app_process.
+  return Agent::feature_level() >= 36;
 }
 
 void DisplayManager::AddDisplayListener(Jni jni, DisplayListener* listener) {
@@ -213,6 +232,7 @@ VirtualDisplay DisplayManager::CreateVirtualDisplay(
 
 JClass DisplayManager::display_manager_global_class_;
 JObject DisplayManager::display_manager_global_;
+JObject DisplayManager::display_manager_service_;
 jmethodID DisplayManager::get_display_info_method_ = nullptr;
 jmethodID DisplayManager::get_display_ids_method_ = nullptr;
 jfieldID DisplayManager::logical_width_field_ = nullptr;

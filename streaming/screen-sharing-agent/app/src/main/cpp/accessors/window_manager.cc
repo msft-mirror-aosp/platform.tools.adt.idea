@@ -16,6 +16,8 @@
 
 #include "window_manager.h"
 
+#include <utility>
+
 #include "accessors/display_manager.h"
 #include "accessors/service_manager.h"
 #include "agent.h"
@@ -105,18 +107,29 @@ bool WindowManager::IsRotationFrozen(Jni jni, int32_t display_id) {
   }
 }
 
-int32_t WindowManager::WatchRotation(Jni jni, int32_t display_id, RotationWatcher* watcher) {
+int32_t WindowManager::WatchRotation(Jni jni, int32_t display_id, RotationWatcher* watcher, JThrowable* error) {
   InitializeStatics(jni);
   unique_lock lock(mutex_);
-  auto res = rotation_trackers_.try_emplace(display_id);
-  auto& tracker = res.first->second;
-  if (res.second) {
-    tracker.watcher_adapter = rotation_watcher_class_.NewObject(jni, rotation_watcher_constructor_, display_id);
-    tracker.rotation = Agent::feature_level() >= 26 ?
-                window_manager_.CallIntMethod(jni, watch_rotation_method_, tracker.watcher_adapter.ref(), display_id) :
-                window_manager_.CallIntMethod(jni, watch_rotation_method_, tracker.watcher_adapter.ref());
-    tracker.watcher_adapter.MakeGlobal();
+  auto pos = rotation_trackers_.find(display_id);
+  if (pos == rotation_trackers_.end()) {
+    JObject watcher_adapter = rotation_watcher_class_.NewObject(jni, rotation_watcher_constructor_, display_id);
+    int32_t rotation = Agent::feature_level() >= 26 ?
+        window_manager_.CallIntMethod(jni, watch_rotation_method_, watcher_adapter.ref(), display_id) :
+        window_manager_.CallIntMethod(jni, watch_rotation_method_, watcher_adapter.ref());
+    if (JThrowable exception = jni.GetAndClearException(); exception.IsNotNull()) {
+      if (error != nullptr) {
+        *error = std::move(exception);
+      } else {
+        Log::W(std::move(exception), "Unable to watch rotation of display %d", display_id);
+      }
+      return -1;
+    }
+    pos = rotation_trackers_.try_emplace(display_id).first;
+    pos->second.watcher_adapter = std::move(watcher_adapter);
+    pos->second.watcher_adapter.MakeGlobal();
+    pos->second.rotation = rotation;
   }
+  DisplayRotationTracker& tracker = pos->second;
   tracker.rotation_watchers.Add(watcher);
   return tracker.rotation;
 }
@@ -139,12 +152,14 @@ void WindowManager::RemoveRotationWatcher(Jni jni, int32_t display_id, RotationW
     jmethodID remove_rotation_watcher_method =
         window_manager_class_.GetMethod(jni, "removeRotationWatcher", "(Landroid/view/IRotationWatcher;)V");
     window_manager_.CallVoidMethod(jni, remove_rotation_watcher_method, tracker.watcher_adapter.ref());
+    jni.CheckAndClearException();
     rotation_trackers_.erase(pos);
   }
 }
 
 void WindowManager::OnRotationChanged(int32_t display_id, int32_t rotation) {
   Log::D("WindowManager::OnRotationChanged(%d, %d)", display_id, rotation);
+  unique_lock lock(mutex_);
   auto tracker = rotation_trackers_.find(display_id);
   if (tracker != rotation_trackers_.end()) {
     int i = 0;
