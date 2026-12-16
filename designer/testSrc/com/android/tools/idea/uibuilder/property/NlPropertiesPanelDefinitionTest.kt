@@ -44,7 +44,9 @@ import com.intellij.openapi.application.ex.ApplicationManagerEx
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.util.ui.ColorIcon
 import java.awt.BorderLayout
+import java.awt.Color
 import java.awt.Graphics
 import java.awt.image.BufferedImage
 import javax.swing.JPanel
@@ -64,6 +66,24 @@ class NlPropertiesPanelDefinitionTest {
   fun testPaintDoesNotAcquireReadLock() {
     addManifest(projectRule.fixture)
     Dependencies.add(projectRule.fixture, "constraint")
+    projectRule.fixture.addFileToProject(
+      "res/values/strings.xml",
+      """
+      <resources>
+        <string name="hello">Hello</string>
+      </resources>
+      """
+        .trimIndent(),
+    )
+    projectRule.fixture.addFileToProject(
+      "res/values/colors.xml",
+      """
+      <resources>
+        <color name="accent">#00FF00</color>
+      </resources>
+      """
+        .trimIndent(),
+    )
 
     val nlModel =
       model(
@@ -81,8 +101,8 @@ class NlPropertiesPanelDefinitionTest {
                 .id("@+id/textView")
                 .width("100dp")
                 .height("50dp")
-                .withAttribute(ANDROID_URI, ATTR_TEXT, "Hello")
-                .withAttribute(ANDROID_URI, ATTR_TEXT_COLOR, "#FF0000")
+                .withAttribute(ANDROID_URI, ATTR_TEXT, "@string/hello")
+                .withAttribute(ANDROID_URI, ATTR_TEXT_COLOR, "@color/accent")
                 .withAttribute(ANDROID_URI, ATTR_VISIBILITY, "visible")
                 .withAttribute(SHERPA_URI, ATTR_LAYOUT_TOP_TO_TOP_OF, "parent"),
               component(BUTTON)
@@ -138,6 +158,46 @@ class NlPropertiesPanelDefinitionTest {
         ui.render()
       }
       assertThat(violations).isEmpty()
+
+      // Toggle "Show Resolved Values" on -> off -> on and verify painting uses cached resolved values and color icons without read locks.
+      val allTable = tables.maxBy { it.rowCount }
+      val textProperty = allTable.tableModel.items.single { it.name == ATTR_TEXT } as NlPropertyItem
+      val textColorProperty = allTable.tableModel.items.single { it.name == ATTR_TEXT_COLOR } as NlPropertyItem
+      PlatformTestUtil.waitWithEventsDispatching("ResourceResolver was not loaded", { textProperty.model.resolver != null }, 10)
+      textProperty.model.showResolvedValues = true
+      ApplicationManagerEx.getApplicationEx().withLocksSoftlyProhibited("Locks are not allowed during paint", { violations.add(it) }) {
+        ui.render()
+      }
+      assertThat(violations).isEmpty()
+
+      PlatformTestUtil.waitWithEventsDispatching(
+        "Resolved value and swatch icon did not refresh",
+        { textProperty.value == "Hello" && textProperty.model.lastValueRefresh?.isDone != false },
+        10,
+      )
+      assertThat(textProperty.rawValue).isEqualTo("@string/hello")
+      assertThat(textColorProperty.value).isEqualTo("#00FF00")
+      ApplicationManagerEx.getApplicationEx().withLocksSoftlyProhibited("Locks are not allowed during paint", { violations.add(it) }) {
+        assertThat(textProperty.resolvedValue).isEqualTo("Hello")
+        assertThat(textColorProperty.colorButton?.actionIcon).isEqualTo(ColorIcon(16, Color(0x00FF00)))
+        ui.render()
+      }
+      assertThat(violations).isEmpty()
+
+      textProperty.model.showResolvedValues = false
+      assertThat(textProperty.value).isEqualTo("@string/hello")
+      ApplicationManagerEx.getApplicationEx().withLocksSoftlyProhibited("Locks are not allowed during paint", { violations.add(it) }) {
+        ui.render()
+      }
+      assertThat(violations).isEmpty()
+
+      textProperty.model.showResolvedValues = true
+      PlatformTestUtil.waitWithEventsDispatching("Resolved value did not refresh again", { textProperty.value == "Hello" }, 10)
+      ApplicationManagerEx.getApplicationEx().withLocksSoftlyProhibited("Locks are not allowed during paint", { violations.add(it) }) {
+        ui.render()
+      }
+      assertThat(violations).isEmpty()
+      textProperty.model.showResolvedValues = false
     }
 
     // Modify PSI directly (including adding a previously unset attribute) and verify painting

@@ -17,6 +17,7 @@ package com.android.tools.idea.uibuilder.property
 
 import com.android.SdkConstants.ANDROID_URI
 import com.android.SdkConstants.ATTR_TEXT
+import com.android.SdkConstants.ATTR_TEXT_COLOR
 import com.android.SdkConstants.FD_RES_LAYOUT
 import com.android.SdkConstants.LINEAR_LAYOUT
 import com.android.SdkConstants.TEXT_VIEW
@@ -52,7 +53,7 @@ class PropertyValueCacheTest {
     val cache = PropertyValueCache(projectRule.testRootDisposable) { valueChanges++ }
 
     cache.show(snapshot(textView, text, "Shown"))
-    cache.refresh(properties)
+    cache.refresh(properties, readSnapshot = ::readValueSnapshotWithoutIcons)
     val staleRefresh = cache.lastRefresh!!
     // The same component is shown again before the refresh delivers its result, e.g. after a quick A -> B -> A selection change.
     cache.show(snapshot(textView, text, "ShownAgain"))
@@ -74,8 +75,8 @@ class PropertyValueCacheTest {
     cache.show(snapshot(textView, text, "FromXml"))
 
     // The values are unchanged, but a refresh after a write must still notify, even if a newer refresh replaces it.
-    cache.refresh(properties, alwaysNotify = true)
-    cache.refresh(properties)
+    cache.refresh(properties, alwaysNotify = true, readSnapshot = ::readValueSnapshotWithoutIcons)
+    cache.refresh(properties, readSnapshot = ::readValueSnapshotWithoutIcons)
     val refresh = cache.lastRefresh!!
 
     PlatformTestUtil.waitWithEventsDispatching("The refresh did not finish", { refresh.isDone }, 10)
@@ -83,7 +84,7 @@ class PropertyValueCacheTest {
     assertThat(valueChanges).isEqualTo(1)
 
     // Without alwaysNotify, an unchanged refresh does not notify.
-    cache.refresh(properties)
+    cache.refresh(properties, readSnapshot = ::readValueSnapshotWithoutIcons)
     val secondRefresh = cache.lastRefresh!!
     PlatformTestUtil.waitWithEventsDispatching("The refresh did not finish", { secondRefresh.isDone }, 10)
     PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
@@ -118,6 +119,61 @@ class PropertyValueCacheTest {
     val write = cache.beginWrite(listOf(text), listOf(textView), "Edited")
     cache.endWrite(write, written = true)
     assertThat(cache.value(text)).isEqualTo("Edited")
+  }
+
+  @Test
+  fun testResolvedValueFallsBackToNewRawValueOnWrite() {
+    val textView = createTextView(xmlText = "@string/hello")
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val properties = NlPropertiesProvider(facet).getProperties(NlPropertiesModel(projectRule.testRootDisposable, facet), listOf(textView))
+    val text = properties[ANDROID_URI, ATTR_TEXT]
+    val cache = PropertyValueCache(projectRule.testRootDisposable) {}
+    cache.show(snapshot(textView, text, value = "@string/hello", resolvedValue = "Hello"))
+    assertThat(cache.resolvedValue(text)).isEqualTo("Hello")
+
+    val write = cache.beginWrite(listOf(text), listOf(textView), "@string/world")
+    assertThat(cache.resolvedValue(text)).isEqualTo("@string/world")
+
+    cache.endWrite(write, written = true)
+    assertThat(cache.resolvedValue(text)).isEqualTo("@string/world")
+  }
+
+  @Test
+  fun testRemovingColorAttributeFallsBackToDefaultColorIcon() {
+    val textView = createTextView(xmlText = "FromXml")
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val properties = NlPropertiesProvider(facet).getProperties(NlPropertiesModel(projectRule.testRootDisposable, facet), listOf(textView))
+    val textColor = properties[ANDROID_URI, ATTR_TEXT_COLOR]
+    val explicitIcon = parseLiteralColorIcon("#FF0000")!!
+    val defaultIcon = parseLiteralColorIcon("#000000")!!
+    val cache = PropertyValueCache(projectRule.testRootDisposable) {}
+    cache.show(
+      PropertyValueSnapshot(
+        listOf(textView),
+        mapOf(textColor to CachedPropertyValue(rawValue = "#FF0000", defaultValue = "#000000", colorIcon = explicitIcon)),
+        ResourceNamespace.Resolver.EMPTY_RESOLVER,
+      )
+    )
+    assertThat(cache.colorIcon(textColor)).isEqualTo(explicitIcon)
+
+    val write = cache.beginWrite(listOf(textColor), listOf(textView), null)
+    assertThat(cache.colorIcon(textColor)).isEqualTo(defaultIcon)
+
+    cache.endWrite(write, written = true)
+    assertThat(cache.colorIcon(textColor)).isEqualTo(defaultIcon)
+
+    // Without a literal default, clearing the attribute clears the swatch icon.
+    cache.show(
+      PropertyValueSnapshot(
+        listOf(textView),
+        mapOf(textColor to CachedPropertyValue(rawValue = "#FF0000", defaultValue = null, colorIcon = explicitIcon)),
+        ResourceNamespace.Resolver.EMPTY_RESOLVER,
+      )
+    )
+    val clearWithoutDefault = cache.beginWrite(listOf(textColor), listOf(textView), null)
+    assertThat(cache.colorIcon(textColor)).isNull()
+    cache.endWrite(clearWithoutDefault, written = true)
+    assertThat(cache.colorIcon(textColor)).isNull()
   }
 
   @Test
@@ -179,8 +235,12 @@ class PropertyValueCacheTest {
     assertThat(cache.value(text)).isEqualTo("Second")
   }
 
-  private fun snapshot(component: NlComponent, property: NlPropertyItem, value: String) =
-    PropertyValueSnapshot(listOf(component), mapOf(property to value), ResourceNamespace.Resolver.EMPTY_RESOLVER)
+  private fun snapshot(component: NlComponent, property: NlPropertyItem, value: String, resolvedValue: String? = null) =
+    PropertyValueSnapshot(
+      listOf(component),
+      mapOf(property to CachedPropertyValue(rawValue = value, resolvedValue = resolvedValue)),
+      ResourceNamespace.Resolver.EMPTY_RESOLVER,
+    )
 
   private fun createTextView(xmlText: String): NlComponent {
     val nlModel =

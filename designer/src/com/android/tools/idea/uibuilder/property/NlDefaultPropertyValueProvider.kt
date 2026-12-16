@@ -39,9 +39,9 @@ class NlDefaultPropertyValueProvider(private val sceneManager: SceneManager) : D
   // Store the default style values requested so far. Use this to detect default value changes.
   @GuardedBy("styleLookupPerformed") private val styleLookupPerformed = mutableMapOf<NlComponent, ResourceReference>()
 
-  override fun provideDefaultValue(property: NlPropertyItem): String? {
+  override fun provideDefaultValue(property: NlPropertyItem, resolve: (ResourceValue?) -> String?): String? {
     val defValue = provideDefaultValueAsResourceValue(property) ?: return null
-    return property.resolveDefaultValue(defValue)
+    return resolve(defValue)
   }
 
   /**

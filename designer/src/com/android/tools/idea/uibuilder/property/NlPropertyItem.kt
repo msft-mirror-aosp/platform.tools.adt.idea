@@ -31,9 +31,7 @@ import com.android.ide.common.resources.ResourceItemWithVisibility
 import com.android.ide.common.resources.ResourceResolver
 import com.android.ide.common.resources.ResourceVisitor
 import com.android.ide.common.resources.configuration.FolderConfiguration
-import com.android.ide.common.resources.parseColor
 import com.android.resources.ResourceType
-import com.android.resources.ResourceUrl
 import com.android.resources.ResourceVisibility
 import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
 import com.android.tools.adtui.model.stdui.EditingErrorCategory
@@ -45,10 +43,7 @@ import com.android.tools.fonts.Fonts.Companion.AVAILABLE_FAMILIES
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.common.model.NlModel
 import com.android.tools.idea.psi.TagToClassMapper
-import com.android.tools.idea.res.RESOURCE_ICON_SIZE
 import com.android.tools.idea.res.StudioResourceRepositoryManager
-import com.android.tools.idea.res.resolveAsIcon
-import com.android.tools.idea.res.resolveColor
 import com.android.tools.idea.uibuilder.property.support.ColorSelectionAction
 import com.android.tools.idea.uibuilder.property.support.EmptyBrowseActionIconButton
 import com.android.tools.idea.uibuilder.property.support.HelpActions
@@ -62,7 +57,6 @@ import com.android.utils.HashCodes
 import com.intellij.codeHighlighting.HighlightDisplayLevel
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.command.undo.UndoManager
 import com.intellij.openapi.keymap.KeymapUtil
@@ -70,17 +64,11 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.xml.XmlTag
-import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.text.nullize
-import com.intellij.util.ui.ColorIcon
 import icons.StudioIcons
 import java.awt.Color
-import java.util.concurrent.atomic.AtomicReference
 import javax.swing.Icon
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.jetbrains.android.dom.AndroidDomUtil
 import org.jetbrains.annotations.VisibleForTesting
 
@@ -135,10 +123,7 @@ internal constructor(
   }
 
   override var value: String?
-    get() {
-      val rawValue = rawValue
-      return if (model.showResolvedValues) resolveValue(rawValue) else rawValue
-    }
+    get() = if (model.showResolvedValues) model.getResolvedPropertyValue(this) else rawValue
     set(value) {
       val undoManager = UndoManager.getInstance(project)
       if (undoManager.isUndoInProgress || undoManager.isRedoInProgress) {
@@ -152,9 +137,7 @@ internal constructor(
   override val defaultValue: String?
     get() = model.provideDefaultValue(this)
 
-  fun resolveDefaultValue(defValue: ResourceValue?): String? {
-    return resolveValue(asResourceValue(defValue?.reference) ?: defValue)
-  }
+  fun resolveDefaultValue(defValue: ResourceValue?): String? = createValueResolver().resolveDefaultValue(defValue)
 
   override val namespaceIcon: Icon?
     get() =
@@ -176,7 +159,7 @@ internal constructor(
     get() = model.getPropertyValue(this)
 
   override val resolvedValue: String?
-    get() = resolveValue(rawValue)
+    get() = model.getResolvedPropertyValue(this)
 
   open val delegate: NlPropertyItem?
     get() = this
@@ -250,86 +233,19 @@ internal constructor(
 
   override fun hashCode() = HashCodes.mix(namespace.hashCode(), name.hashCode())
 
-  protected fun resolveValue(value: String?): String? {
-    return resolveValue(asResourceValue(value)) ?: value
-  }
+  internal fun createValueResolver(resolver: ResourceResolver? = model.resolver): PropertyValueResolver =
+    PropertyValueResolver.forComponent(firstComponent, model.facet, namespaceResolver, resolver)
 
-  fun resolveValueAsReference(value: String?): ResourceReference? {
-    if (value == null) return null
-    return ResourceUrl.parse(value)?.resolve(ResourceNamespace.RES_AUTO, namespaceResolver)
-  }
+  internal fun resolveValue(value: String?): String? = createValueResolver().resolveValue(value)
 
-  fun resolveValueAsColor(value: String?): Color? {
-    if (value != null && !isReferenceValue(value)) {
-      return parseColor(value)
-    }
-    val resValue = asResourceValue(value) ?: return null
-    return model.resolver?.resolveColor(resValue, project)
-  }
+  fun resolveValueAsReference(value: String?): ResourceReference? = createValueResolver(resolver = null).resolveValueAsReference(value)
 
-  private fun asResourceValue(value: String?): ResourceValue? {
-    return asResourceValue(resolveValueAsReference(value))
-  }
+  fun resolveValueAsColor(value: String?): Color? = createValueResolver().resolveValueAsColor(value)
 
-  /**
-   * Resolves the [reference] from a theme overlay IF the component declares one via the "android:theme" attribute. If there is no overlay
-   * in the component for this [NlPropertyItem] the method returns null.
-   */
-  private fun asResourceValueFromOverlay(reference: ResourceReference?): ResourceValue? {
-    if (reference?.resourceType != ResourceType.ATTR) return null
-    val themeOverlayAttribute = firstComponent?.getAttribute(ANDROID_URI, SdkConstants.ATTR_THEME) ?: return null
-    val themeOverlayUrl = ResourceUrl.parse(themeOverlayAttribute) ?: return null
-
-    val namespace =
-      ResourceNamespace.fromNamespacePrefix(
-        themeOverlayUrl.namespace,
-        ResourceNamespace.RES_AUTO,
-        ResourceNamespace.Resolver.EMPTY_RESOLVER,
-      )
-    val themeReference =
-      themeOverlayUrl.resolve(namespace ?: ResourceNamespace.RES_AUTO, ResourceNamespace.Resolver.EMPTY_RESOLVER) ?: return null
-
-    val themeOverlayStyle = model.resolver?.getStyle(themeReference) ?: return null
-    return model.resolver?.findItemInStyle(themeOverlayStyle, reference)
-  }
-
-  private fun asResourceValue(reference: ResourceReference?): ResourceValue? {
-    if (reference == null) {
-      return null
-    }
-    if (reference.resourceType == ResourceType.ATTR) {
-      val resValue = asResourceValueFromOverlay(reference) ?: model.resolver?.findItemInTheme(reference) ?: return null
-      return model.resolver?.resolveResValue(resValue)
-    } else {
-      return model.resolver?.getResolvedResource(reference)
-    }
-  }
+  private fun asResourceValue(value: String?): ResourceValue? = createValueResolver().asResourceValue(value)
 
   fun getFolderConfiguration(): FolderConfiguration? {
     return nlModel?.configuration?.fullConfig
-  }
-
-  private fun resolveValue(resValue: ResourceValue?): String? {
-    if (resValue == null) {
-      return null
-    }
-    when (resValue.resourceType) {
-      ResourceType.BOOL,
-      ResourceType.DIMEN,
-      ResourceType.FRACTION,
-      ResourceType.STYLE_ITEM, // Hack for default values from LayoutLib
-      ResourceType.INTEGER,
-      ResourceType.STRING ->
-        (resValue.rawXmlValue ?: resValue.value)?.let {
-          return it
-        }
-      ResourceType.COLOR -> if (resValue.value?.startsWith("#") == true) return resValue.value
-      else -> {}
-    }
-    // The value of the remaining resource types are file names or ids.
-    // We don't want to show the file names and the ids don't have a value.
-    // Instead show the url of this resolved resource.
-    return resValue.asReference().getRelativeResourceUrl(ResourceNamespace.RES_AUTO, namespaceResolver).toString()
   }
 
   val tagName: String
@@ -354,15 +270,6 @@ internal constructor(
 
   private val nlModel: NlModel?
     get() = firstComponent?.model
-
-  private fun isReferenceValue(value: String?): Boolean {
-    return value != null && (value.startsWith("?") || value.startsWith("@") && !isId(value))
-  }
-
-  private fun isId(value: String): Boolean {
-    val url = ResourceUrl.parse(value)
-    return url?.type == ResourceType.ID
-  }
 
   private fun computeTooltipForValue(): String {
     val currentValue = rawValue
@@ -563,16 +470,11 @@ internal constructor(
   }
 
   private inner class ColorActionIconButton : ActionIconButton {
-    private var cachedIcon: AtomicReference<Pair<String, Icon>?> = AtomicReference(null)
-
     override val actionButtonFocusable
       get() = true
 
     override val actionIcon: Icon
-      get() {
-        val value = rawValue ?: defaultValue
-        return resolveValueAsIcon(value) ?: getActionIconFromUnfinishedValue(value)
-      }
+      get() = model.getPropertyColorIcon(this@NlPropertyItem) ?: getActionIconFromUnfinishedValue(rawValue ?: defaultValue)
 
     private fun getActionIconFromUnfinishedValue(value: String?): Icon =
       if (isColor(value)) StudioIcons.LayoutEditor.Extras.PIPETTE else StudioIcons.LayoutEditor.Properties.IMAGE_PICKER
@@ -595,37 +497,6 @@ internal constructor(
         val value = rawValue
         return if (isColor(value)) ColorSelectionAction else OpenResourceManagerAction
       }
-
-    private fun resolveValueAsIcon(value: String?): Icon? {
-      if (value != null && !isReferenceValue(value)) {
-        val color = parseColor(value) ?: return null
-        return JBUIScale.scaleIcon(ColorIcon(RESOURCE_ICON_SIZE, color, false))
-      }
-      val resValue = asResourceValue(value) ?: return null
-      cachedIcon.get()?.let {
-        if (rawValue != null && rawValue == it.first) {
-          return it.second
-        }
-      }
-
-      cachedIcon.set(null)
-      val rawValueToCalculate = rawValue
-      if (rawValueToCalculate != null) {
-        supervisorScope.launch(Dispatchers.Default) {
-          val icon = model.resolver?.resolveAsIcon(resValue, model.facet)
-          if (icon != null) {
-            withContext(Dispatchers.EDT) {
-              if (rawValue == rawValueToCalculate) {
-                cachedIcon.set(rawValueToCalculate to icon)
-                // Trigger refresh of the properties to show the new cached icon
-                model.firePropertyValueChanged()
-              }
-            }
-          }
-        }
-      }
-      return null
-    }
   }
 
   // endregion

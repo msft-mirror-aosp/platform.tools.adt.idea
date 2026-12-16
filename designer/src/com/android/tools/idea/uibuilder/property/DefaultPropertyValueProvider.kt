@@ -15,11 +15,16 @@
  */
 package com.android.tools.idea.uibuilder.property
 
+import com.android.ide.common.rendering.api.ResourceValue
+
 /** Specifies how default property values are provided. */
 interface DefaultPropertyValueProvider {
 
   /** Return the default value of the specified [property] as a string. */
-  fun provideDefaultValue(property: NlPropertyItem): String? = null
+  fun provideDefaultValue(property: NlPropertyItem): String? = provideDefaultValue(property, property::resolveDefaultValue)
+
+  /** Return the default value of [property], resolving its [ResourceValue] with [resolve]. */
+  fun provideDefaultValue(property: NlPropertyItem, resolve: (ResourceValue?) -> String?): String? = null
 
   /** Return true if the default values may have changed since they were generated last. */
   fun hasDefaultValuesChanged(): Boolean = false

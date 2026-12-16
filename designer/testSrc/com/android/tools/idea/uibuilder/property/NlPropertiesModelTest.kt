@@ -18,6 +18,7 @@ package com.android.tools.idea.uibuilder.property
 import com.android.SdkConstants
 import com.android.SdkConstants.ANDROID_URI
 import com.android.SdkConstants.ATTR_CONTEXT
+import com.android.SdkConstants.ATTR_GRAVITY
 import com.android.SdkConstants.ATTR_ID
 import com.android.SdkConstants.ATTR_TEXT
 import com.android.SdkConstants.ATTR_TEXT_APPEARANCE
@@ -152,13 +153,14 @@ class NlPropertiesModelTest {
     waitUntilLastSelectionUpdateCompleted(model)
     nlModel.surface.selectionModel.setSelection(listOf(textView))
     waitUntilLastSelectionUpdateCompleted(model)
+    waitForResolverAndRefresh(model)
     model.addListener(listener)
 
     (nlModel.surface.getSceneManager(nlModel) as SyncLayoutlibSceneManager).simulateResourceChanged(
       ImmutableSet.of(ResourceNotificationManager.Reason.EDIT)
     )
     PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-    verify(listener).propertyValuesChanged(model)
+    verify(listener, atLeast(1)).propertyValuesChanged(model)
   }
 
   @Test
@@ -173,6 +175,7 @@ class NlPropertiesModelTest {
 
     nlModel.surface.selectionModel.setSelection(listOf(textView))
     waitUntilLastSelectionUpdateCompleted(model)
+    waitForResolverAndRefresh(model)
     model.addListener(listener)
 
     nlModel.notifyLiveUpdate()
@@ -191,6 +194,7 @@ class NlPropertiesModelTest {
     waitUntilLastSelectionUpdateCompleted(model)
     nlModel.surface.selectionModel.setSelection(listOf(textView))
     waitUntilLastSelectionUpdateCompleted(model)
+    waitForResolverAndRefresh(model)
     model.addListener(listener)
 
     textView.fireLiveChangeEvent()
@@ -210,6 +214,8 @@ class NlPropertiesModelTest {
     manager.putDefaultPropertyValue(textView, ResourceNamespace.ANDROID, ATTR_TEXT_APPEARANCE, "?attr/textAppearanceSmall")
     model.surface = nlModel.surface
     model.setResolver(nlModel.configuration.resourceResolver)
+    waitUntilLastSelectionUpdateCompleted(model)
+    nlModel.surface.selectionModel.setSelection(listOf(textView))
     waitUntilLastSelectionUpdateCompleted(model)
 
     // test
@@ -232,6 +238,7 @@ class NlPropertiesModelTest {
     waitUntilLastSelectionUpdateCompleted(model)
     nlModel.surface.selectionModel.setSelection(listOf(textView))
     waitUntilLastSelectionUpdateCompleted(model)
+    waitForValueRefresh(model)
     assertThat(model.provideDefaultValue(property)).isEqualTo("@android:style/TextAppearance.Small")
     model.addListener(listener)
 
@@ -342,6 +349,56 @@ class NlPropertiesModelTest {
   }
 
   @Test
+  fun testFlagPropertyResolvedValueAndTooltipOnEdt() {
+    val model = createModel()
+    val nlModel = createNlModel(TEXT_VIEW)
+    val textView = nlModel.treeReader.find(TEXT_VIEW)!!
+    WriteCommandAction.runWriteCommandAction(projectRule.project) {
+      textView.backend.tag!!.setAttribute(ATTR_GRAVITY, ANDROID_URI, "center")
+    }
+    selectAndWait(model, nlModel, textView)
+
+    val gravity = model.properties[ANDROID_URI, ATTR_GRAVITY] as NlFlagsPropertyItem
+    val centerFlag = gravity.flag("center")
+    assertThat(centerFlag.rawValue).isEqualTo("true")
+    assertThat(centerFlag.resolvedValue).isEqualTo("true")
+    assertThat(centerFlag.tooltipForValue).isEmpty()
+  }
+
+  @Test
+  fun testEditWhileShowingResolvedValuesUpdatesWithoutStaleResolvedValue() {
+    projectRule.fixture.addFileToProject(
+      "res/values/strings.xml",
+      """
+      <resources>
+        <string name="hello">Hello</string>
+        <string name="world">World</string>
+      </resources>
+      """
+        .trimIndent(),
+    )
+    val model = createModel()
+    val nlModel = createNlModel(TEXT_VIEW)
+    val textView = nlModel.treeReader.find(TEXT_VIEW)!!
+    WriteCommandAction.runWriteCommandAction(projectRule.project) {
+      textView.backend.tag!!.setAttribute(ATTR_TEXT, ANDROID_URI, "@string/hello")
+    }
+    selectAndWait(model, nlModel, textView)
+    model.setResolver(nlModel.configuration.resourceResolver)
+    model.showResolvedValues = true
+    val text = model.properties[ANDROID_URI, ATTR_TEXT]
+    PlatformTestUtil.waitWithEventsDispatching("Resolved value did not load", { text.value == "Hello" }, 10)
+
+    text.value = "@string/world"
+    // Before the write and refresh finish, the stale resolved value "Hello" must not be shown.
+    assertThat(text.value).isEqualTo("@string/world")
+
+    waitForValueRefresh(model)
+    assertThat(text.rawValue).isEqualTo("@string/world")
+    assertThat(text.value).isEqualTo("World")
+  }
+
+  @Test
   fun testEditIsShownBeforeAndAfterTheXmlIsWritten() {
     val model = createModel()
     val nlModel = createNlModel(TEXT_VIEW)
@@ -400,6 +457,29 @@ class NlPropertiesModelTest {
 
     selectAndWait(model, nlModel, button)
     assertThat(model.properties.getOrNull(ANDROID_URI, ATTR_TEXT)!!.value).isEqualTo("ButtonText")
+  }
+
+  @Test
+  fun testOverlappingSelectionUpdatesShowLatestSelection() {
+    val model = createModel()
+    val nlModel = createNlModel(TEXT_VIEW, BUTTON)
+    val textView = nlModel.treeReader.find(TEXT_VIEW)!!
+    val button = nlModel.treeReader.find(BUTTON)!!
+    WriteCommandAction.runWriteCommandAction(projectRule.project) {
+      textView.backend.tag!!.setAttribute(ATTR_TEXT, ANDROID_URI, "TextViewText")
+      button.backend.tag!!.setAttribute(ATTR_TEXT, ANDROID_URI, "ButtonText")
+    }
+    model.surface = nlModel.surface
+    waitUntilLastSelectionUpdateCompleted(model)
+
+    // Trigger two selection updates back to back before the first load completes.
+    nlModel.surface.selectionModel.setSelection(listOf(textView))
+    nlModel.surface.selectionModel.setSelection(listOf(button))
+    waitUntilLastSelectionUpdateCompleted(model)
+
+    assertThat(model.lastUpdateCompleted).isTrue()
+    assertThat(model.properties[ANDROID_URI, ATTR_TEXT].components).containsExactly(button)
+    assertThat(model.properties[ANDROID_URI, ATTR_TEXT].value).isEqualTo("ButtonText")
   }
 
   @Test
@@ -469,6 +549,7 @@ class NlPropertiesModelTest {
       { refreshesOnChange(model, newNlModel) },
       10,
     )
+    waitForResolverAndRefresh(model)
     // Changes to the old model no longer do.
     assertThat(refreshesOnChange(model, nlModel)).isFalse()
   }
@@ -510,6 +591,18 @@ class NlPropertiesModelTest {
 
   private fun readXmlText(component: NlComponent): String? = runReadAction {
     component.backend.tag?.getAttributeValue(ATTR_TEXT, ANDROID_URI)
+  }
+
+  private fun waitForResolverAndRefresh(model: NlPropertiesModel) {
+    PlatformTestUtil.waitWithEventsDispatching(
+      "Resolver did not load",
+      {
+        model.resolver
+        model.hasResolverSnapshot
+      },
+      10,
+    )
+    waitForValueRefresh(model)
   }
 
   private fun waitForValueRefresh(model: NlPropertiesModel) {

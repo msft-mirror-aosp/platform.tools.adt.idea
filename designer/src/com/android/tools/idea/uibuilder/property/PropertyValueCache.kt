@@ -23,33 +23,33 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.util.Disposer
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.concurrency.ThreadingAssertions
 import com.intellij.util.concurrency.annotations.RequiresEdt
-import com.intellij.util.concurrency.annotations.RequiresReadLock
+import java.util.concurrent.CancellationException
+import javax.swing.Icon
 import org.jetbrains.annotations.TestOnly
+import org.jetbrains.concurrency.AsyncPromise
 import org.jetbrains.concurrency.CancellablePromise
 
-/** Property values and XML namespace declarations read from the XML of [components] on a background thread. */
-internal data class PropertyValueSnapshot(
-  val components: List<NlComponent>,
-  val values: Map<NlPropertyItem, String>,
-  val namespaceResolver: ResourceNamespace.Resolver,
+/** Values and swatch icon of a single [NlPropertyItem] read on a background thread for EDT painting. */
+internal data class CachedPropertyValue(
+  val rawValue: String? = null,
+  val resolvedValue: String? = null,
+  val defaultValue: String? = null,
+  val colorIcon: Icon? = null,
 )
 
-/** Reads a [PropertyValueSnapshot] of [properties] for [components]. */
-@RequiresReadLock
-internal fun readValueSnapshot(components: List<NlComponent>, properties: PropertiesTable<NlPropertyItem>): PropertyValueSnapshot {
-  if (components.isEmpty()) {
-    return PropertyValueSnapshot(emptyList(), emptyMap(), ResourceNamespace.Resolver.EMPTY_RESOLVER)
-  }
-  val values = buildMap {
-    for (property in properties.values) {
-      readXmlValue(property)?.let { put(property, it) }
-    }
-  }
-  return PropertyValueSnapshot(components.toList(), values, readNamespaceResolver(components.first()))
-}
+/** Property values, swatch icons, and XML namespace declarations read for [components] on a background thread. */
+internal data class PropertyValueSnapshot(
+  val components: List<NlComponent>,
+  val values: Map<NlPropertyItem, CachedPropertyValue>,
+  val namespaceResolver: ResourceNamespace.Resolver,
+  val hasResolver: Boolean = false,
+)
 
 /**
  * Values of the properties shown in the Attributes panel, for use on the EDT.
@@ -62,8 +62,8 @@ internal fun readValueSnapshot(components: List<NlComponent>, properties: Proper
  * [NlPropertiesModel.setPropertyValue], and on explicit [NlPropertiesModel.refreshValues] calls.
  *
  * Every method except [clear] must be called on the EDT. Background threads read the live component value directly (see [readLiveValue])
- * and never use this class. [value] and [namespaceResolver] check the thread at run time instead of using `@RequiresEdt`: their callers
- * also run on background threads and only use this class on the EDT, which lint cannot see.
+ * and never use this class. [value], [resolvedValue], [defaultValue], [colorIcon], and [namespaceResolver] check the thread at run time
+ * instead of using `@RequiresEdt`: their callers also run on background threads and only use this class on the EDT, which lint cannot see.
  *
  * @param parentDisposable cancels pending refreshes when disposed
  * @param onValuesChanged called on the EDT when a refresh found different values
@@ -87,17 +87,45 @@ internal class PropertyValueCache(private val parentDisposable: Disposable, priv
   /** Set when a refresh must call [onValuesChanged] even if the values did not change. Kept across refreshes that replace each other. */
   private var notifyPending = false
 
+  @Volatile private var isDisposed = false
+
   /** The most recent refresh, so tests can wait for it. */
   @get:TestOnly
+  @Volatile
   var lastRefresh: CancellablePromise<PropertyValueSnapshot>? = null
     private set
 
-  /** Start caching values for [snapshot], which was just read for newly selected components. */
+  init {
+    Disposer.register(parentDisposable) {
+      isDisposed = true
+      lastRefresh?.cancel()
+    }
+  }
+
+  /** True if the current snapshot was computed with a loaded [ResourceResolver]. */
+  val hasResolver: Boolean
+    get() = snapshot?.hasResolver == true
+
+  /**
+   * Start caching values for [snapshot], which was just read for newly selected components.
+   *
+   * If [valueResolver] is provided and [snapshot] contains color/drawable references, their `@Slow` swatch icons are resolved
+   * asynchronously on a background thread and patched into the cache without delaying initial display.
+   */
   @RequiresEdt
-  fun show(snapshot: PropertyValueSnapshot) {
+  fun show(snapshot: PropertyValueSnapshot, valueResolver: PropertyValueResolver? = null) {
     replaceValues()
     components = snapshot.components
     this.snapshot = snapshot
+    if (!isDisposed && valueResolver != null && hasUnresolvedColorIcons(snapshot)) {
+      val resultPromise = AsyncPromise<PropertyValueSnapshot>()
+      lastRefresh = resultPromise
+      if (isDisposed) {
+        resultPromise.cancel()
+        return
+      }
+      resolveIconsAsync(snapshot, valueResolver, generation, ModalityState.defaultModalityState(), resultPromise)
+    }
   }
 
   /**
@@ -129,7 +157,7 @@ internal class PropertyValueCache(private val parentDisposable: Disposable, priv
   }
 
   /**
-   * Returns the value of [property] with pending transaction values applied.
+   * Returns the raw value of [property] with pending transaction values applied.
    *
    * Before the first snapshot for the components of [property] is available, the value is read from the render snapshot of the components.
    * This never reads PSI or takes a read lock.
@@ -141,9 +169,52 @@ internal class PropertyValueCache(private val parentDisposable: Disposable, priv
     }
     val snapshot = snapshot
     if (snapshot != null && snapshot.components == property.components) {
-      return applyPendingValues(property, snapshot.values[property])
+      return applyPendingValues(property, snapshot.values[property]?.rawValue)
     }
     return readValueWithoutPsi(property)
+  }
+
+  /**
+   * Returns the resolved display value of [property] with pending transaction values applied, falling back to the raw value until a
+   * snapshot with resolved values arrives. Never reads PSI or takes a read lock.
+   */
+  fun resolvedValue(property: NlPropertyItem): String? {
+    ThreadingAssertions.assertEventDispatchThread()
+    pendingWrites[property to property.components]?.let {
+      return applyPendingValues(property, it.value)
+    }
+    val snapshot = snapshot
+    if (snapshot != null && snapshot.components == property.components) {
+      val entry = snapshot.values[property]
+      return applyPendingValues(property, entry?.resolvedValue ?: entry?.rawValue)
+    }
+    return readValueWithoutPsi(property)
+  }
+
+  /** Returns the cached default value of [property], or null if unset or not cached. Must be called on the EDT. */
+  fun defaultValue(property: NlPropertyItem): String? {
+    ThreadingAssertions.assertEventDispatchThread()
+    val snapshot = snapshot
+    if (snapshot != null && snapshot.components == property.components) {
+      return snapshot.values[property]?.defaultValue
+    }
+    return null
+  }
+
+  /**
+   * Returns the cached swatch icon of [property], or a synchronously parsed color icon for a literal hex color. Never reads PSI or takes a
+   * read lock.
+   */
+  fun colorIcon(property: NlPropertyItem): Icon? {
+    ThreadingAssertions.assertEventDispatchThread()
+    pendingWrites[property to property.components]?.let {
+      return parseLiteralColorIcon(it.value ?: defaultValue(property))
+    }
+    val snapshot = snapshot
+    if (snapshot != null && snapshot.components == property.components) {
+      return snapshot.values[property]?.colorIcon
+    }
+    return parseLiteralColorIcon(readValueWithoutPsi(property))
   }
 
   /** Returns the XML namespace declarations visible from [component], or null if they are not cached. Must be called on the EDT. */
@@ -175,7 +246,20 @@ internal class PropertyValueCache(private val parentDisposable: Disposable, priv
     if (snapshot.components == write.components) {
       val values = snapshot.values.toMutableMap()
       for (property in write.properties) {
-        if (write.value != null) values[property] = write.value else values.remove(property)
+        val previous = values[property]
+        val newColorIcon = if (property.colorButton != null) parseLiteralColorIcon(write.value ?: previous?.defaultValue) else null
+        val updated =
+          CachedPropertyValue(
+            rawValue = write.value,
+            resolvedValue = null,
+            defaultValue = previous?.defaultValue,
+            colorIcon = newColorIcon,
+          )
+        if (updated.rawValue != null || updated.defaultValue != null) {
+          values[property] = updated
+        } else {
+          values.remove(property)
+        }
       }
       this.snapshot = snapshot.copy(values = values)
     }
@@ -184,26 +268,186 @@ internal class PropertyValueCache(private val parentDisposable: Disposable, priv
   /**
    * Re-reads the values of [properties] for the shown components on a background thread and calls [onValuesChanged] if they changed.
    *
-   * A newer refresh cancels an older one. IntelliJ restarts the read if a write action happens before the result is delivered, so a refresh
-   * never delivers XML that was read before a write.
+   * A newer refresh cancels an older one. IntelliJ restarts the read if a write action happens before the result is delivered on the EDT,
+   * so refreshed raw, resolved, and default values appear immediately without waiting for `@Slow` swatch icon rendering. Any reference
+   * swatch icons are resolved asynchronously afterward outside the read lock.
    *
    * If [alwaysNotify] is true, [onValuesChanged] is called even if the values are unchanged. Use it after a write: the cache already holds
    * the written value, but editors other than the one that made the change have not been updated, and a failed write must be undone.
    */
   @RequiresEdt
-  fun refresh(properties: PropertiesTable<NlPropertyItem>, alwaysNotify: Boolean = false) {
+  fun refresh(
+    properties: PropertiesTable<NlPropertyItem>,
+    alwaysNotify: Boolean = false,
+    readSnapshot: (List<NlComponent>, PropertiesTable<NlPropertyItem>) -> Pair<PropertyValueSnapshot, PropertyValueResolver?>,
+  ) {
     val components = components
-    if (components.isEmpty() || properties.isEmpty) {
+    if (isDisposed || components.isEmpty() || properties.isEmpty) {
       return
     }
     notifyPending = notifyPending || alwaysNotify
     val refreshGeneration = generation
-    lastRefresh =
-      ReadAction.nonBlocking<PropertyValueSnapshot> { readValueSnapshot(components, properties) }
+    val modality = ModalityState.defaultModalityState()
+    lastRefresh?.cancel()
+    val resultPromise = AsyncPromise<PropertyValueSnapshot>()
+    lastRefresh = resultPromise
+    if (isDisposed) {
+      resultPromise.cancel()
+      return
+    }
+    val readPromise =
+      ReadAction.nonBlocking<Pair<PropertyValueSnapshot, PropertyValueResolver?>> { readSnapshot(components, properties) }
         .coalesceBy(this)
         .expireWith(parentDisposable)
-        .finishOnUiThread(ModalityState.defaultModalityState()) { if (generation == refreshGeneration) apply(it) }
+        .finishOnUiThread(modality) { (newSnapshot, valueResolver) ->
+          if (generation != refreshGeneration || resultPromise.isCancelled) {
+            resultPromise.cancel()
+            return@finishOnUiThread
+          }
+          val carriedSnapshot = carryOverColorIcons(newSnapshot)
+          apply(carriedSnapshot)
+          if (valueResolver != null && hasUnresolvedColorIcons(newSnapshot)) {
+            resolveIconsAsync(newSnapshot, valueResolver, refreshGeneration, modality, resultPromise)
+          } else {
+            resultPromise.setResult(carriedSnapshot)
+          }
+        }
         .submit(AppExecutorUtil.getAppExecutorService())
+    resultPromise.onProcessed {
+      if (resultPromise.isCancelled) {
+        readPromise.cancel()
+      }
+    }
+    readPromise.onError { t ->
+      if (t is CancellationException || t is ProcessCanceledException) {
+        resultPromise.cancel()
+      } else {
+        resultPromise.setError(t)
+      }
+    }
+  }
+
+  /**
+   * Resolves `@Slow` reference swatch icons for [baseSnapshot] outside any read lock and patches them into the current snapshot on the EDT.
+   * Non-cancellation failures are logged without dropping already-applied property values; transient cancellations retry once.
+   */
+  private fun resolveIconsAsync(
+    baseSnapshot: PropertyValueSnapshot,
+    valueResolver: PropertyValueResolver,
+    expectedGeneration: Int,
+    modality: ModalityState,
+    resultPromise: AsyncPromise<PropertyValueSnapshot>,
+    retryOnCancel: Boolean = true,
+  ) {
+    AppExecutorUtil.getAppExecutorService().execute {
+      val isCancelled = { isDisposed || generation != expectedGeneration || resultPromise.isCancelled }
+      if (isCancelled()) {
+        resultPromise.cancel()
+        return@execute
+      }
+      var iconsCancelled = false
+      val withIcons =
+        try {
+          resolveSnapshotColorIcons(baseSnapshot, valueResolver, isCancelled)
+        } catch (_: CancellationException) {
+          if (isCancelled()) {
+            resultPromise.cancel()
+            return@execute
+          }
+          iconsCancelled = true
+          null
+        } catch (_: ProcessCanceledException) {
+          if (isCancelled()) {
+            resultPromise.cancel()
+            return@execute
+          }
+          iconsCancelled = true
+          null
+        } catch (t: Throwable) {
+          Logger.getInstance(PropertyValueCache::class.java).warn("Failed to resolve property color icons", t)
+          null
+        }
+      if (isCancelled()) {
+        resultPromise.cancel()
+        return@execute
+      }
+      ApplicationManager.getApplication()
+        .invokeLater(
+          {
+            if (generation != expectedGeneration || resultPromise.isCancelled) {
+              resultPromise.cancel()
+              return@invokeLater
+            }
+            if (iconsCancelled && retryOnCancel) {
+              resolveIconsAsync(baseSnapshot, valueResolver, expectedGeneration, modality, resultPromise, retryOnCancel = false)
+            } else {
+              if (withIcons != null) {
+                applyIcons(withIcons)
+              }
+              resultPromise.setResult(snapshot ?: baseSnapshot)
+            }
+          },
+          modality,
+          { isDisposed },
+        )
+    }
+  }
+
+  /**
+   * Keeps previously resolved reference swatch icons when their underlying value has not changed, so refreshes do not flash swatches to
+   * empty while asynchronous icon resolution runs.
+   */
+  private fun carryOverColorIcons(newSnapshot: PropertyValueSnapshot): PropertyValueSnapshot {
+    val previousValues = snapshot?.takeIf { it.components == newSnapshot.components }?.values ?: return newSnapshot
+    var changed = false
+    val merged =
+      buildMap(newSnapshot.values.size) {
+        for ((property, entry) in newSnapshot.values) {
+          val iconValue = if (property.colorButton != null) entry.rawValue ?: entry.defaultValue else null
+          val previous = previousValues[property]
+          val previousIconValue = previous?.let { it.rawValue ?: it.defaultValue }
+          if (entry.colorIcon == null && iconValue != null && isReferenceValue(iconValue) && previousIconValue == iconValue) {
+            val previousIcon = previous.colorIcon
+            if (previousIcon != null) {
+              changed = true
+              put(property, entry.copy(colorIcon = previousIcon))
+              continue
+            }
+          }
+          put(property, entry)
+        }
+      }
+    return if (changed) newSnapshot.copy(values = merged) else newSnapshot
+  }
+
+  /** Patches asynchronously resolved [colorIcon] entries into the current snapshot and notifies listeners if any icon changed. */
+  private fun applyIcons(withIcons: PropertyValueSnapshot) {
+    val current = snapshot ?: return
+    if (current.components != withIcons.components) {
+      return
+    }
+    var changed = false
+    val merged =
+      buildMap(current.values.size) {
+        for ((property, currentEntry) in current.values) {
+          val iconEntry = withIcons.values[property]
+          if (
+            iconEntry != null &&
+              currentEntry.rawValue == iconEntry.rawValue &&
+              currentEntry.defaultValue == iconEntry.defaultValue &&
+              currentEntry.colorIcon != iconEntry.colorIcon
+          ) {
+            changed = true
+            put(property, currentEntry.copy(colorIcon = iconEntry.colorIcon))
+          } else {
+            put(property, currentEntry)
+          }
+        }
+      }
+    if (changed) {
+      snapshot = current.copy(values = merged)
+      onValuesChanged()
+    }
   }
 
   private fun apply(newSnapshot: PropertyValueSnapshot) {

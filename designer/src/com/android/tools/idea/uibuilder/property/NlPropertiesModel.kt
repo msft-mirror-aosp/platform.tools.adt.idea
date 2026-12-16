@@ -59,8 +59,10 @@ import com.intellij.util.ui.update.MergingUpdateQueue
 import com.intellij.util.ui.update.Update
 import java.util.Collections
 import java.util.concurrent.Callable
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Consumer
+import javax.swing.Icon
 import javax.swing.event.ChangeListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +96,7 @@ class NlPropertiesModel(
 
   private val updateIdentity = Any()
   private val refreshIdentity = Any()
+  private val loadGeneration = AtomicInteger(0)
   private val listeners: MutableList<PropertiesModelListener<NlPropertyItem>> = mutableListOf()
   private val designSurfaceListener = PropertiesDesignSurfaceListener()
   private val modelListener = NlModelListener()
@@ -104,7 +107,7 @@ class NlPropertiesModel(
   /** Follows model replacements on [activeSurface]. */
   private val surfaceModelsJob = AtomicReference<Job?>(null)
   @Volatile private var activeSceneView: SceneView? = null
-  private var defaultValueProvider: DefaultPropertyValueProvider? = null
+  @Volatile private var defaultValueProvider: DefaultPropertyValueProvider? = null
   private val liveComponents = mutableListOf<NlComponent>()
   private val liveChangeListener: ChangeListener = ChangeListener { firePropertyValueChangeIfNeeded() }
   private val valueCache = PropertyValueCache(this) { firePropertyValueChanged() }
@@ -132,10 +135,17 @@ class NlPropertiesModel(
     get() = surface?.selectionModel?.selection ?: emptyList()
 
   /** If true the value in an editor should show the resolved value of a property. */
+  @Volatile
   var showResolvedValues = false
     set(value) {
+      if (field == value) return
       field = value
-      firePropertyValueChangeIfNeeded()
+      val app = ApplicationManager.getApplication()
+      if (app.isDispatchThread) {
+        firePropertyValueChangeIfNeeded()
+      } else {
+        app.invokeLater({ firePropertyValueChangeIfNeeded() }, { isDisposed })
+      }
     }
 
   @Volatile private var cachedResolver: LazyCachedValue<ResourceResolver?> = createResolverCache(null)
@@ -180,7 +190,10 @@ class NlPropertiesModel(
   }
 
   override fun deactivate() {
+    loadGeneration.incrementAndGet()
+    lastUpdateCompleted = true
     valueCache.clear()
+    defaultValueProvider = null
     updateLiveListeners(Collections.emptyList())
     properties = PropertiesTable.emptyTable()
   }
@@ -202,7 +215,11 @@ class NlPropertiesModel(
   fun setPropertiesInTest(testProperties: PropertiesTable<NlPropertyItem>) {
     val components = testProperties.first?.components.orEmpty()
     if (components.isNotEmpty() && ApplicationManager.getApplication().isDispatchThread) {
-      valueCache.show(runReadAction { readValueSnapshot(components, testProperties) })
+      val (snapshot, valueResolver) =
+        runReadAction {
+          readValueSnapshotWithoutIcons(components, testProperties, defaultValueProvider, resolver)
+        }
+      valueCache.show(resolveSnapshotColorIcons(snapshot, valueResolver))
     } else {
       valueCache.clear()
     }
@@ -214,26 +231,91 @@ class NlPropertiesModel(
   val lastValueRefresh: CancellablePromise<*>?
     get() = valueCache.lastRefresh
 
+  /** True if the cached property snapshot was computed with a loaded [ResourceResolver]. */
+  @get:TestOnly
+  internal val hasResolverSnapshot: Boolean
+    get() = valueCache.hasResolver
+
   private fun logPropertyValueChanged(property: NlPropertyItem) {
     NlUsageTracker.getInstance(activeSurface).logPropertyChange(property, -1)
   }
 
   private fun createResolverCache(surface: DesignSurface<*>?): LazyCachedValue<ResourceResolver?> {
-    return LazyCachedValue(
-      supervisorScope,
-      loader = { runInterruptible(Dispatchers.Default) { surface?.model?.configuration?.resourceResolver } },
-      onValueLoaded = { _ ->
-        withContext(Dispatchers.EDT) {
-          // Trigger refresh of all properties due to the resolver being available
-          firePropertyValueChanged()
-        }
-      },
-      null,
-    )
+    lateinit var cache: LazyCachedValue<ResourceResolver?>
+    cache =
+      LazyCachedValue(
+        supervisorScope,
+        loader = { runInterruptible(Dispatchers.Default) { surface?.model?.configuration?.resourceResolver } },
+        onValueLoaded = { _ ->
+          withContext(Dispatchers.EDT) {
+            if (!isDisposed && cachedResolver === cache && lastUpdateCompleted && !valueCache.hasResolver) {
+              // Trigger refresh of all properties due to the resolver being available.
+              // If a selection update is in flight, its notifyUI will schedule the refresh after firePropertiesGenerated().
+              refreshValues()
+            }
+          }
+        },
+        null,
+      )
+    return cache
   }
 
   fun provideDefaultValue(property: NlPropertyItem): String? {
+    if (ApplicationManager.getApplication().isDispatchThread) {
+      return valueCache.defaultValue(property)
+    }
     return defaultValueProvider?.provideDefaultValue(property)
+  }
+
+  /**
+   * Returns the resolved display value of [property].
+   *
+   * On the EDT the value comes from [PropertyValueCache] and never from PSI. On other threads the live component value is resolved under a
+   * read action if needed.
+   */
+  internal fun getResolvedPropertyValue(property: NlPropertyItem): String? {
+    if (property.components.isEmpty()) {
+      return null
+    }
+    val app = ApplicationManager.getApplication()
+    return when {
+      app.isDispatchThread -> valueCache.resolvedValue(property)
+      app.isReadAccessAllowed -> property.resolveValue(readLiveValue(property))
+      else -> runReadAction { property.resolveValue(readLiveValue(property)) }
+    }
+  }
+
+  /**
+   * Returns the color/drawable swatch icon of [property], or null if none is resolved yet.
+   *
+   * On the EDT the icon comes from [PropertyValueCache] and never reads PSI.
+   */
+  internal fun getPropertyColorIcon(property: NlPropertyItem): Icon? {
+    if (property.components.isEmpty()) {
+      return null
+    }
+    val app = ApplicationManager.getApplication()
+    if (app.isDispatchThread) {
+      return valueCache.colorIcon(property)
+    }
+    val readInputs = {
+      val firstComponent = property.components.firstOrNull()
+      val value = readLiveValue(property) ?: defaultValueProvider?.provideDefaultValue(property)
+      val themeOverlay = readThemeOverlay(firstComponent)
+      val namespaceResolver = firstComponent?.let(::readNamespaceResolver) ?: ResourceNamespace.Resolver.EMPTY_RESOLVER
+      val valueResolver =
+        PropertyValueResolver.forComponent(
+          component = firstComponent,
+          facet = facet,
+          namespaceResolver = namespaceResolver,
+          resolver = resolver,
+          themeOverlayAttribute = { themeOverlay },
+        )
+      value to valueResolver
+    }
+    val (value, valueResolver) = if (app.isReadAccessAllowed) readInputs() else runReadAction(readInputs)
+    // Resolve swatch icons outside our read action so GutterIconCache cannot deadlock against pending write actions.
+    return valueResolver.resolveColorIcon(value)
   }
 
   /**
@@ -262,7 +344,10 @@ class NlPropertiesModel(
    * is true. Must be called on the EDT.
    */
   internal fun refreshValues(alwaysNotify: Boolean = false) {
-    valueCache.refresh(properties, alwaysNotify)
+    val currentDefaultValueProvider = defaultValueProvider
+    valueCache.refresh(properties, alwaysNotify) { components, props ->
+      readValueSnapshotWithoutIcons(components, props, currentDefaultValueProvider, resolver)
+    }
   }
 
   fun setPropertyValue(property: NlPropertyItem, newValue: String?) {
@@ -338,7 +423,10 @@ class NlPropertiesModel(
   private fun useDesignSurface(surface: DesignSurface<*>?) {
     val targetSurface = if (isDisposed) null else surface
     if (targetSurface == null) {
+      loadGeneration.incrementAndGet()
+      lastUpdateCompleted = true
       valueCache.clear()
+      defaultValueProvider = null
       updateLiveListeners(Collections.emptyList())
     }
     if (targetSurface != activeSurface) {
@@ -465,32 +553,53 @@ class NlPropertiesModel(
       return
     }
     lastUpdateCompleted = false
+    val currentLoadGeneration = loadGeneration.incrementAndGet()
+    val modality = ModalityState.defaultModalityState()
+    val newDefaultValueProvider = createDefaultPropertyValueProvider()
     val getProperties = Callable {
       val newProperties = provider.getProperties(this@NlPropertiesModel, components)
-      val newSnapshot = readValueSnapshot(components, newProperties)
-      defaultValueProvider?.clearCache()
-      Pair(newProperties, newSnapshot)
+      val (newSnapshot, valueResolver) = readValueSnapshotWithoutIcons(components, newProperties, newDefaultValueProvider, resolver)
+      Triple(newProperties, newSnapshot, valueResolver)
     }
     val notifyUI =
-      Consumer<Pair<PropertiesTable<NlPropertyItem>, PropertyValueSnapshot>> { (newProperties, newSnapshot) ->
+      Consumer<Triple<PropertiesTable<NlPropertyItem>, PropertyValueSnapshot, PropertyValueResolver?>> {
+        (newProperties, newSnapshot, valueResolver) ->
         try {
-          if (wantUpdate()) {
+          if (wantUpdate() && loadGeneration.get() == currentLoadGeneration) {
             updateLiveListeners(components)
             properties = newProperties
-            valueCache.show(newSnapshot)
-            defaultValueProvider = createDefaultPropertyValueProvider()
+            defaultValueProvider = newDefaultValueProvider
+            valueCache.show(newSnapshot, valueResolver)
             firePropertiesGenerated()
+            if (!newSnapshot.hasResolver && cachedResolver.getCachedValueOrUpdate() != null) {
+              refreshValues()
+            }
           }
         } finally {
-          updateCount++
-          lastUpdateCompleted = true
+          if (loadGeneration.get() == currentLoadGeneration) {
+            updateCount++
+            lastUpdateCompleted = true
+          }
         }
       }
     ReadAction.nonBlocking(getProperties)
       .inSmartMode(project)
+      .coalesceBy(this, updateIdentity)
       .expireWith(this)
-      .finishOnUiThread(ModalityState.defaultModalityState(), notifyUI)
+      .finishOnUiThread(modality, notifyUI)
       .submit(AppExecutorUtil.getAppExecutorService())
+      .onError {
+        ApplicationManager.getApplication()
+          .invokeLater(
+            {
+              if (loadGeneration.get() == currentLoadGeneration) {
+                lastUpdateCompleted = true
+              }
+            },
+            modality,
+            { isDisposed },
+          )
+      }
   }
 
   fun firePropertiesGenerated() {

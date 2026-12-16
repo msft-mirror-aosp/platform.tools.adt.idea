@@ -71,7 +71,9 @@ import com.android.tools.idea.uibuilder.property.testutils.SupportTestUtil
 import com.android.tools.idea.uibuilder.scene.SyncLayoutlibSceneManager
 import com.android.tools.property.panel.api.PropertiesModel
 import com.android.tools.property.panel.api.PropertiesModelListener
+import com.android.tools.property.panel.api.PropertiesTable
 import com.android.tools.rendering.parsers.TagSnapshot
+import com.google.common.collect.HashBasedTable
 import com.google.common.truth.Truth.assertThat
 import com.intellij.codeHighlighting.HighlightDisplayLevel
 import com.intellij.openapi.application.EDT
@@ -88,7 +90,6 @@ import com.intellij.util.ui.ColorIcon
 import com.intellij.util.ui.ColorsIcon
 import icons.StudioIcons
 import java.awt.Color
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.launch
@@ -250,41 +251,27 @@ class NlPropertyItemTest {
   }
 
   @Test
-  fun testColorPropertyWithColorStateList() =
-    testScope.runTest {
-      val util = SupportTestUtil(projectRule, createTextViewWithTextColor("@android:color/primary_text_dark"))
-      val property = util.makeProperty(ANDROID_URI, ATTR_TEXT_COLOR, NlPropertyType.COLOR_STATE_LIST)
-      withContext(Dispatchers.EDT) {
-        property.model.showResolvedValues = false
-        assertThat(property.name).isEqualTo(ATTR_TEXT_COLOR)
-        assertThat(property.namespace).isEqualTo(ANDROID_URI)
-        assertThat(property.type).isEqualTo(NlPropertyType.COLOR_STATE_LIST)
-        assertThat(property.value).isEqualTo("@android:color/primary_text_dark")
-        assertThat(property.isReference).isTrue()
-      }
-      val colorIcon = ColorsIcon(16, Color(0xFFFFFF), Color(0x000000))
-      val colorButton = property.colorButton!!
-      val updatedPropertiesDeferrable = CompletableDeferred<Unit>()
-
-      // Wait for the resolver to be loaded
-      delayUntilCondition(100L) { property.model.resolver != null }
-
-      property.model.addListener(
-        object : PropertiesModelListener<NlPropertyItem> {
-          override fun propertyValuesChanged(model: PropertiesModel<NlPropertyItem>, childElementChanges: Boolean) {
-            updatedPropertiesDeferrable.complete(Unit)
-          }
-        }
-      )
-
-      // The first check will trigger the update of the cache and a property values changed
-      // trigger once the icon is available.
-      val ignored = readAction { colorButton.actionIcon }
-      updatedPropertiesDeferrable.await()
-      delayUntilCondition(100L) { readAction { colorButton.actionIcon } == colorIcon }
-      val browseButton = property.browseButton!!
-      assertThat(readAction { browseButton.actionIcon }).isEqualTo(StudioIcons.Common.PROPERTY_BOUND)
+  fun testColorPropertyWithColorStateList() = testScope.runTest {
+    val util = SupportTestUtil(projectRule, createTextViewWithTextColor("@android:color/primary_text_dark"))
+    val property = util.makeProperty(ANDROID_URI, ATTR_TEXT_COLOR, NlPropertyType.COLOR_STATE_LIST)
+    withContext(Dispatchers.EDT) {
+      property.model.showResolvedValues = false
+      assertThat(property.name).isEqualTo(ATTR_TEXT_COLOR)
+      assertThat(property.namespace).isEqualTo(ANDROID_URI)
+      assertThat(property.type).isEqualTo(NlPropertyType.COLOR_STATE_LIST)
+      assertThat(property.value).isEqualTo("@android:color/primary_text_dark")
+      assertThat(property.isReference).isTrue()
     }
+    val colorIcon = ColorsIcon(16, Color(0xFFFFFF), Color(0x000000))
+    val colorButton = property.colorButton!!
+
+    // Wait for the resolver to be loaded
+    delayUntilCondition(100L) { property.model.resolver != null }
+
+    assertThat(readAction { colorButton.actionIcon }).isEqualTo(colorIcon)
+    val browseButton = property.browseButton!!
+    assertThat(readAction { browseButton.actionIcon }).isEqualTo(StudioIcons.Common.PROPERTY_BOUND)
+  }
 
   @RunsInEdt
   @Test
@@ -754,26 +741,24 @@ class NlPropertyItemTest {
   }
 
   @Test
-  fun testLazyResolverLoading() =
-    testScope.runTest {
-      val util = SupportTestUtil(projectRule, createTextViewWithTextColor("@android:color/primary_text_dark"), initResolver = false)
-      val property = util.makeProperty(ANDROID_URI, ATTR_TEXT_COLOR, NlPropertyType.COLOR_STATE_LIST)
-      // The resolver: "property.model.resolver" will usually be null at this point.
+  fun testLazyResolverLoading() = testScope.runTest {
+    val util = SupportTestUtil(projectRule, createTextViewWithTextColor("@android:color/primary_text_dark"), initResolver = false)
+    val property = util.makeProperty(ANDROID_URI, ATTR_TEXT_COLOR, NlPropertyType.COLOR_STATE_LIST)
+    // The resolver: "property.model.resolver" will usually be null at this point.
 
-      // The resolver must eventually be loaded:
-      delayUntilCondition(100L) { property.model.resolver != null }
-    }
+    // The resolver must eventually be loaded:
+    delayUntilCondition(100L) { property.model.resolver != null }
+  }
 
   @Test
-  fun testNavigationItems() =
-    testScope.runTest {
-      val util = SupportTestUtil(projectRule, parentTag = "action", resourceFolder = FD_RES_NAVIGATION, fileName = "navigation.xml")
-      val property = util.makeProperty(ANDROID_URI, NavigationSchema.ATTR_ENTER_ANIM, NlPropertyType.ANIMATOR)
-      withContext(Dispatchers.EDT) {
-        assertThat(property.editingSupport.validation("@android:anim/accelerate_interpolator")).isEqualTo(EDITOR_NO_ERROR)
-        assertThat(property.editingSupport.validation("@android:animator/fade_in")).isEqualTo(EDITOR_NO_ERROR)
-      }
+  fun testNavigationItems() = testScope.runTest {
+    val util = SupportTestUtil(projectRule, parentTag = "action", resourceFolder = FD_RES_NAVIGATION, fileName = "navigation.xml")
+    val property = util.makeProperty(ANDROID_URI, NavigationSchema.ATTR_ENTER_ANIM, NlPropertyType.ANIMATOR)
+    withContext(Dispatchers.EDT) {
+      assertThat(property.editingSupport.validation("@android:anim/accelerate_interpolator")).isEqualTo(EDITOR_NO_ERROR)
+      assertThat(property.editingSupport.validation("@android:animator/fade_in")).isEqualTo(EDITOR_NO_ERROR)
     }
+  }
 
   @Test
   fun testFontFamilyProperty() {
@@ -899,6 +884,9 @@ class NlPropertyItemTest {
     val property = util.makeProperty(ANDROID_URI, "name", type)
     property.value = value
     PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+    val table = HashBasedTable.create<String, String, NlPropertyItem>()
+    table.put(property.namespace, property.name, property)
+    util.model.setPropertiesInTest(PropertiesTable.create(table))
     return property.resolvedValue
   }
 

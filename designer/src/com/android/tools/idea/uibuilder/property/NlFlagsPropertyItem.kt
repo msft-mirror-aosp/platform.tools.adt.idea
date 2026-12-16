@@ -226,6 +226,9 @@ class NlFlagPropertyItem(override val flags: NlFlagsPropertyItem, name: String, 
   override val rawValue: String?
     get() = if (actualValue) SdkConstants.VALUE_TRUE else SdkConstants.VALUE_FALSE
 
+  override val resolvedValue: String?
+    get() = rawValue
+
   override var value: String?
     get() = rawValue
     set(value) {

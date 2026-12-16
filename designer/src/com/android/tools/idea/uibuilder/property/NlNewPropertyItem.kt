@@ -117,6 +117,9 @@ class NlNewPropertyItem(
   override val resolvedValue: String?
     get() = delegate?.resolvedValue
 
+  override val defaultValue: String?
+    get() = delegate?.defaultValue
+
   override val rawValue: String?
     get() = delegate?.rawValue
 
