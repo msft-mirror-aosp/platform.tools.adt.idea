@@ -12,7 +12,6 @@ iml_module(
     deps = [
         "@intellij//:intellij-sdk",
         "@intellij//:intellij.kotlin.base.projectStructure",
-        "@intellij//:intellij.kotlin.base.util",
         "@intellij//:intellij.xml.dom",
         "@intellij//:intellij.xml.dom.impl",
         "@intellij//:intellij.xml.psi",
