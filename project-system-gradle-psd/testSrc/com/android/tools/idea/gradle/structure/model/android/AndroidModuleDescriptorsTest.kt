@@ -658,4 +658,76 @@ class AndroidModuleDescriptorsTest {
       )
     }
   }
+
+  @Test
+  fun testGetCatalogCompileSdkVersionWithMinorKts() {
+    val latestAgpCompileSdk = AgpVersionSoftwareEnvironmentDescriptor.AGP_LATEST.compileSdk
+    val preparedProject =
+      projectRule.prepareTestProject(
+        AndroidCoreTestProject.PSD_SAMPLE_KOTLIN.withAdditionalPatch { root ->
+          root.resolve("gradle").mkdirs()
+          root.resolve("gradle/libs.versions.toml").writeText("[versions]\ncompileSdk = \"$latestAgpCompileSdk\"\n")
+          root
+            .resolve("app/build.gradle.kts")
+            .replaceCompileSdk(
+              """
+              compileSdk = libs.versions.compileSdk.get().toInt()
+              compileSdkMinor = 0
+              """
+                .trimIndent()
+            )
+        }
+      )
+    preparedProject.open(updateOptions = OpenPreparedProjectOptions::withoutKtsRelatedIndexing) { resolvedProject ->
+      val project = PsProjectImpl(resolvedProject).also { it.testResolve() }
+      val appModule = project.findModuleByName("app") as PsAndroidModule
+
+      val compileSdkVersion = AndroidModuleDescriptors.compileSdkVersion.bind(appModule).getValue()
+      assertThat(
+        compileSdkVersion.parsedValue.value,
+        equalTo<ParsedValue<String>>(
+          ParsedValue.Set.Parsed(
+            value = "android-${latestAgpCompileSdk}.0",
+            dslText = DslText.Reference("libs.versions.compileSdk.get().toInt()"),
+          )
+        ),
+      )
+    }
+  }
+
+  @Test
+  fun testGetCatalogCompileSdkVersionWithMinorGroovy() {
+    val latestAgpCompileSdk = AgpVersionSoftwareEnvironmentDescriptor.AGP_LATEST.compileSdk
+    val preparedProject =
+      projectRule.prepareTestProject(
+        AndroidCoreTestProject.PSD_SAMPLE_GROOVY.withAdditionalPatch { root ->
+          root.resolve("gradle").mkdirs()
+          root.resolve("gradle/libs.versions.toml").writeText("[versions]\ncompileSdk = \"$latestAgpCompileSdk\"\n")
+          root
+            .resolve("app/build.gradle")
+            .replaceCompileSdk(
+              """
+              compileSdk = libs.versions.compileSdk.get().toInteger()
+              compileSdkMinor = 0
+              """
+                .trimIndent()
+            )
+        }
+      )
+    preparedProject.open(updateOptions = OpenPreparedProjectOptions::withoutKtsRelatedIndexing) { resolvedProject ->
+      val project = PsProjectImpl(resolvedProject).also { it.testResolve() }
+      val appModule = project.findModuleByName("app") as PsAndroidModule
+
+      val compileSdkVersion = AndroidModuleDescriptors.compileSdkVersion.bind(appModule).getValue()
+      assertThat(
+        compileSdkVersion.parsedValue.value,
+        equalTo<ParsedValue<String>>(
+          ParsedValue.Set.Parsed(
+            value = "android-${latestAgpCompileSdk}.0",
+            dslText = DslText.Reference("libs.versions.compileSdk.get().toInteger()"),
+          )
+        ),
+      )
+    }
+  }
 }

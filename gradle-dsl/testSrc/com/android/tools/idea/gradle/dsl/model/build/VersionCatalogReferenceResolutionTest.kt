@@ -20,6 +20,7 @@ import com.android.tools.idea.gradle.dsl.api.android.CompileSdkPreviewModel
 import com.android.tools.idea.gradle.dsl.api.android.CompileSdkReleaseModel
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel
 import com.android.tools.idea.gradle.dsl.model.GradleFileModelTestCase
+import com.android.tools.idea.gradle.dsl.model.android.CompileSdkPropertyModelImpl.Companion.asCompileSdkString
 import com.android.tools.idea.gradle.dsl.model.android.android
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.command.WriteCommandAction
@@ -204,8 +205,7 @@ class VersionCatalogReferenceResolutionTest : GradleFileModelTestCase() {
       }
     )
 
-    val expectedReferenceText =
-      if (isGroovy) "libs.versions.compileSdk.get().toInteger()" else "libs.versions.compileSdk.get().toInt()"
+    val expectedReferenceText = if (isGroovy) "libs.versions.compileSdk.get().toInteger()" else "libs.versions.compileSdk.get().toInt()"
 
     val android = getGradleBuildModel().android()
     assertNotNull(android)
@@ -216,5 +216,108 @@ class VersionCatalogReferenceResolutionTest : GradleFileModelTestCase() {
     assertThat(propertyModel.getRawValue(GradlePropertyModel.OBJECT_TYPE)?.toString()).isEqualTo(expectedReferenceText)
     assertThat(propertyModel.unresolvedModel.valueType).isEqualTo(GradlePropertyModel.ValueType.REFERENCE)
     assertThat(propertyModel.unresolvedModel.getValue(GradlePropertyModel.STRING_TYPE)).isEqualTo(expectedReferenceText)
+  }
+
+  @Test
+  @Throws(Exception::class)
+  fun testResolveCatalogReferenceInAssignmentIntAsStringAndWithMinor() {
+    writeToVersionCatalogFile(
+      """
+      [versions]
+      compileSdk = "36"
+      compileSdkMinor = "2"
+      """
+        .trimIndent()
+    )
+    writeToBuildFile(
+      if (isGroovy) {
+        """
+        android {
+          compileSdk = libs.versions.compileSdk.get().toInteger()
+          compileSdkMinor = 2
+        }
+        """
+          .trimIndent()
+      } else {
+        """
+        android {
+          compileSdk = libs.versions.compileSdk.get().toInt()
+          compileSdkMinor = 2
+        }
+        """
+          .trimIndent()
+      }
+    )
+
+    val android = getGradleBuildModel().android()
+    assertNotNull(android)
+    val propertyModel = android.compileSdkVersion()
+    assertThat(propertyModel.valueType).isEqualTo(GradlePropertyModel.ValueType.INTEGER)
+    assertThat(propertyModel.getValue(GradlePropertyModel.INTEGER_TYPE)).isNull()
+    assertThat(propertyModel.getValue(GradlePropertyModel.STRING_TYPE)).isEqualTo("android-36.2")
+    assertThat(propertyModel.asCompileSdkString()).isEqualTo("android-36.2")
+
+    // Both compileSdk and compileSdkMinor resolved from version catalog.
+    writeToBuildFile(
+      if (isGroovy) {
+        """
+        android {
+          compileSdk = libs.versions.compileSdk.get().toInteger()
+          compileSdkMinor = libs.versions.compileSdkMinor.get().toInteger()
+        }
+        """
+          .trimIndent()
+      } else {
+        """
+        android {
+          compileSdk = libs.versions.compileSdk.get().toInt()
+          compileSdkMinor = libs.versions.compileSdkMinor.get().toInt()
+        }
+        """
+          .trimIndent()
+      }
+    )
+
+    val catalogBothModel = getGradleBuildModel().android().compileSdkVersion()
+    assertThat(catalogBothModel.valueType).isEqualTo(GradlePropertyModel.ValueType.INTEGER)
+    assertThat(catalogBothModel.getValue(GradlePropertyModel.STRING_TYPE)).isEqualTo("android-36.2")
+    assertThat(catalogBothModel.asCompileSdkString()).isEqualTo("android-36.2")
+    assertThat(getGradleBuildModel().android().compileSdkMinor().valueAsString()).isEqualTo("2")
+  }
+
+  @Test
+  @Throws(Exception::class)
+  fun testUnresolvedCatalogReferenceWithMinorDoesNotProduceAndroidNull() {
+    writeToVersionCatalogFile(
+      """
+      [versions]
+      notAnInt = "invalid"
+      """
+        .trimIndent()
+    )
+    writeToBuildFile(
+      if (isGroovy) {
+        """
+        android {
+          compileSdk = libs.versions.notAnInt.get().toInteger()
+          compileSdkMinor = 2
+        }
+        """
+          .trimIndent()
+      } else {
+        """
+        android {
+          compileSdk = libs.versions.notAnInt.get().toInt()
+          compileSdkMinor = 2
+        }
+        """
+          .trimIndent()
+      }
+    )
+
+    val propertyModel = getGradleBuildModel().android().compileSdkVersion()
+    assertThat(propertyModel.getValue(GradlePropertyModel.INTEGER_TYPE)).isNull()
+    assertThat(propertyModel.getValue(GradlePropertyModel.STRING_TYPE)).isNull()
+    assertThat(propertyModel.asCompileSdkString()).isNull()
   }
 }

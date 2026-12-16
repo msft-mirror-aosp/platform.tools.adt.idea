@@ -44,6 +44,9 @@ public class CompileSdkAddonModelImpl implements CompileSdkAddonModel {
     String vendorName = getVendorName().valueAsString();
     String addonName = getAddonName().valueAsString();
     Integer apiLevel = getVersion().toInt();
+    if (vendorName == null || addonName == null || apiLevel == null) {
+      return null;
+    }
     return vendorName + ":" + addonName + ":" + apiLevel;
   }
 

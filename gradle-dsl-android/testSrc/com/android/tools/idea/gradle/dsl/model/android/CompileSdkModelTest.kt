@@ -460,22 +460,19 @@ class CompileSdkModelTest : AndroidGradleFileModelTestCase() {
   @Test
   fun testReadCompileSdkReleaseBlockAsObject() {
     val blockModel = initTest(TestFile.READ_RELEASE_BLOCK)
-    assertThat(blockModel.android().compileSdkVersion().getValue(GradlePropertyModel.OBJECT_TYPE))
-      .isEqualTo("android-33.1-ext18")
+    assertThat(blockModel.android().compileSdkVersion().getValue(GradlePropertyModel.OBJECT_TYPE)).isEqualTo("android-33.1-ext18")
   }
 
   @Test
   fun testReadCompileSdkReleaseMethodAsObject() {
     val releaseModel = initTest(TestFile.READ_RELEASE_METHOD)
-    assertThat(releaseModel.android().compileSdkVersion().getValue(GradlePropertyModel.OBJECT_TYPE))
-      .isEqualTo(33)
+    assertThat(releaseModel.android().compileSdkVersion().getValue(GradlePropertyModel.OBJECT_TYPE)).isEqualTo(33)
   }
 
   @Test
   fun testReadCompileSdkPreviewMethodAsObject() {
     val previewModel = initTest(TestFile.READ_PREVIEW_METHOD)
-    assertThat(previewModel.android().compileSdkVersion().getValue(GradlePropertyModel.OBJECT_TYPE))
-      .isEqualTo("android-Tiramisu")
+    assertThat(previewModel.android().compileSdkVersion().getValue(GradlePropertyModel.OBJECT_TYPE)).isEqualTo("android-Tiramisu")
   }
 
   @Test
@@ -488,8 +485,62 @@ class CompileSdkModelTest : AndroidGradleFileModelTestCase() {
 
     applyChangesAndReparse(buildModel)
     verifyFileContents(myBuildFile, TestFile.CREATE_MAJOR_VERSION_ONLY_EXPECTED)
-    assertThat(buildModel.android().compileSdkVersion().getValue(GradlePropertyModel.OBJECT_TYPE))
-      .isEqualTo(33)
+    assertThat(buildModel.android().compileSdkVersion().getValue(GradlePropertyModel.OBJECT_TYPE)).isEqualTo(33)
+  }
+
+  @Test
+  fun testUnresolvedReleaseAndAddonDoNotProduceNullHashes() {
+    writeToBuildFile(
+      """
+      android {
+        compileSdk {
+          version = release(unknownVersion) {
+            minorApiLevel = 2
+          }
+        }
+      }
+      """
+        .trimIndent()
+    )
+    val releaseBuildModel = gradleBuildModel
+    val releaseCompileSdk = releaseBuildModel.android().compileSdkVersion()
+    assertThat(releaseCompileSdk.toCompileSdkConfig()?.getVersion()?.toHash()).isNull()
+    assertThat(releaseCompileSdk.getValue(GradlePropertyModel.STRING_TYPE)).isNull()
+    assertThat(releaseCompileSdk.getRawValue(GradlePropertyModel.OBJECT_TYPE)).isNull()
+    assertThat(releaseCompileSdk.valueType).isEqualTo(ValueType.NONE)
+
+    writeToBuildFile(
+      """
+      android {
+        compileSdk {
+          version = addon("vendor", "addon", unknownVersion)
+        }
+      }
+      """
+        .trimIndent()
+    )
+    val addonBuildModel = gradleBuildModel
+    val addonCompileSdk = addonBuildModel.android().compileSdkVersion()
+    assertThat(addonCompileSdk.toCompileSdkConfig()?.getVersion()?.toHash()).isNull()
+    assertThat(addonCompileSdk.getValue(GradlePropertyModel.STRING_TYPE)).isNull()
+    assertThat(addonCompileSdk.valueType).isEqualTo(ValueType.NONE)
+  }
+
+  @Test
+  fun testCompileSdkMinorWithoutCompileSdkReturnsNullString() {
+    writeToBuildFile(
+      """
+      android {
+        compileSdkMinor = 2
+      }
+      """
+        .trimIndent()
+    )
+    val buildModel = gradleBuildModel
+    buildModel.context.agpVersion = AndroidGradlePluginVersion.parse("8.12.0")
+    val compileSdkVersion = buildModel.android().compileSdkVersion()
+    assertThat(compileSdkVersion.getValue(GradlePropertyModel.STRING_TYPE)).isNull()
+    assertThat(compileSdkVersion.getValue(GradlePropertyModel.INTEGER_TYPE)).isNull()
   }
 
   private fun initTest(testFileName: TestFileName): GradleBuildModel {

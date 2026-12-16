@@ -55,7 +55,11 @@ class CatalogTransformedPropertyModelImpl(realModel: GradlePropertyModelImpl, va
         STRING -> strValue
         else -> null
       } ?: return null
-    return typeReference.castTo(result)
+    return typeReference.castTo(result) ?: if (typeReference.type == String::class.java) typeReference.castTo(result.toString()) else null
+  }
+
+  override fun valueAsString(): String? {
+    return getValue(STRING_TYPE)
   }
 
   override fun toInt(): Int? {

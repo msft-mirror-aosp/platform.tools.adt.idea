@@ -61,6 +61,9 @@ public class CompileSdkReleaseModelImpl implements CompileSdkReleaseModel {
   @Override
   public @Nullable String toHash() {
     Integer apiLevel = getVersion().toInt();
+    if (apiLevel == null) {
+      return null;
+    }
     var compileSdkString = "android-" + apiLevel;
     Integer minorApiLevel = getMinorApiLevel().toInt();
     if (minorApiLevel != null) {

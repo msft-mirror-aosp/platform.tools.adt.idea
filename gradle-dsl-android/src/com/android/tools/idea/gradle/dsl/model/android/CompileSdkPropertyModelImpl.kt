@@ -123,7 +123,7 @@ class CompileSdkPropertyModelImpl(
     GradlePropertyModelImpl(dslElement), ResolvedPropertyModel {
     val sdkBlockModel = CompileSdkBlockModelImpl(dslElement)
 
-    override fun getValueType(): ValueType = if (sdkBlockModel.getVersion() == null) ValueType.NONE else ValueType.CUSTOM
+    override fun getValueType(): ValueType = if (sdkBlockModel.getVersion()?.toHash() == null) ValueType.NONE else ValueType.CUSTOM
 
     override fun getResultModel(): GradlePropertyModel = PropertyUtil.resolveModel(this)
 
@@ -229,11 +229,12 @@ class CompileSdkPropertyModelImpl(
         if (minor == null && extension == null) internalModel.getValue(typeReference) else null
       }
       GradlePropertyModel.STRING_TYPE -> {
+        val baseValue = internalModel.getValue(typeReference) ?: return null
         if (minor != null || extension != null) {
           val minorSuffix = if (minor != null) ".$minor" else ""
           val extensionSuffix = if (extension != null) "-ext$extension" else ""
-          "android-${internalModel.getValue(typeReference)}$minorSuffix$extensionSuffix" as T?
-        } else internalModel.getValue(typeReference)
+          "android-$baseValue$minorSuffix$extensionSuffix" as T?
+        } else baseValue
       }
       else -> internalModel.getValue(typeReference)
     }
