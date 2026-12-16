@@ -52,6 +52,7 @@ import com.android.tools.idea.avdmanager.AvdScannerService
 import com.android.tools.idea.avdmanager.RunningAvdTracker
 import com.android.tools.idea.concurrency.AndroidExecutors
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
+import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.protobuf.TextFormat
 import com.android.tools.idea.run.DeviceHeadsUpListener
 import com.android.tools.idea.streaming.DeviceMirroringSettings
@@ -72,6 +73,7 @@ import com.android.tools.idea.streaming.emulator.getEmptyObserver
 import com.android.tools.idea.streaming.emulator.sendKeyEvent
 import com.android.tools.idea.testing.AndroidExecutorsRule
 import com.android.tools.idea.testing.DisposerExplorer
+import com.android.tools.idea.testing.flags.overrideForTest
 import com.android.tools.idea.testing.override
 import com.android.tools.idea.testing.ui.FakeToolWindow
 import com.android.tools.idea.testing.ui.createFakeToolWindow
@@ -339,8 +341,12 @@ class StreamingToolWindowManagerTest {
     assertThat(contentManager.contents[0].component).isInstanceOf(EmptyStatePanel::class.java)
   }
 
-  @Test
-  fun testUiStatePreservation() {
+  @Test fun testUiStatePreservation() = doTestUiStatePreservation(extendedControlsInStudio = true)
+
+  @Test fun testUiStatePreservationWithNativeExtendedControls() = doTestUiStatePreservation(extendedControlsInStudio = false)
+
+  private fun doTestUiStatePreservation(extendedControlsInStudio: Boolean) {
+    StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.overrideForTest(extendedControlsInStudio, testRootDisposable)
     val tempFolder = emulatorRule.avdRoot
     val emulator = emulatorRule.newEmulator(FakeEmulator.createPhoneAvd(tempFolder))
 
@@ -358,9 +364,11 @@ class StreamingToolWindowManagerTest {
     assertThat(contentManager.contents[0].displayName).isEqualTo(emulator.avdName)
 
     assertThat(emulator.extendedControlsVisible).isFalse()
-    emulatorController.showExtendedControls(PaneEntry.newBuilder().setIndex(PaneIndex.KEEP_CURRENT).build(), getEmptyObserver())
-    // Wait for the extended controls to show.
-    waitForCondition(2.seconds) { emulator.extendedControlsVisible }
+    if (!extendedControlsInStudio) {
+      emulatorController.showExtendedControls(PaneEntry.newBuilder().setIndex(PaneIndex.KEEP_CURRENT).build(), getEmptyObserver())
+      // Wait for the native extended controls to show.
+      waitForCondition(2.seconds) { emulator.extendedControlsVisible }
+    }
 
     val batteryDialog = BatteryDialog(emulatorController).show(project)
     assertThat(batteryDialog.isShowing).isTrue()
@@ -368,16 +376,25 @@ class StreamingToolWindowManagerTest {
     val panel = contentManager.contents[0].component as EmulatorToolWindowPanel
 
     toolWindow.hide()
-    // Wait for the extended controls and the extended controls dialog to close.
+    // Wait for the native extended controls and the extended controls dialog to close.
     waitForCondition(4.seconds) { !emulator.extendedControlsVisible && !batteryDialog.isShowing }
-    // Wait for the prior visibility state of the extended controls to propagate to Studio.
-    waitForCondition(2.seconds) { panel.lastUiState?.extendedControlsShown ?: false }
+    if (extendedControlsInStudio) {
+      // The native extended controls are not used, so their visibility state is not preserved.
+      dispatchAllEventsInIdeEventQueue()
+      assertThat(panel.lastUiState?.extendedControlsShown).isFalse()
+    } else {
+      // Wait for the prior visibility state of the native extended controls to propagate to Studio.
+      waitForCondition(2.seconds) { panel.lastUiState?.extendedControlsShown ?: false }
+    }
 
     toolWindow.show()
-    // Wait for the extended controls and the extended controls dialog to show.
-    waitForCondition(2.seconds) { emulator.extendedControlsVisible && findModelessDialog<DialogWrapper>() != null }
+    // Wait for the native extended controls and the extended controls dialog to show.
+    waitForCondition(2.seconds) {
+      emulator.extendedControlsVisible == !extendedControlsInStudio && findModelessDialog<DialogWrapper>() != null
+    }
     val restoredDialog = findModelessDialog<DialogWrapper>()!!
     assertThat(restoredDialog.title).isEqualTo("Battery (${emulator.avdName})")
+    assertThat(emulator.extendedControlsVisible).isEqualTo(!extendedControlsInStudio)
   }
 
   @Test

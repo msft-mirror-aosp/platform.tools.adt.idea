@@ -284,7 +284,7 @@ internal class EmulatorToolWindowPanel(
       extendedControlsDialog.close()
     }
 
-    if (connected) {
+    if (!StudioFlags.EMBEDDED_EMULATOR_EXTENDED_CONTROLS_IN_STUDIO.get() && connected) {
       emulator.closeExtendedControls(
         object : EmptyStreamObserver<ExtendedControlsStatus>() {
           override fun onNext(message: ExtendedControlsStatus) {
