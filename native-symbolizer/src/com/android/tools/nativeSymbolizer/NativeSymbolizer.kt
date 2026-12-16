@@ -19,6 +19,7 @@ import com.android.tools.idea.util.StudioPathManager
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.util.SystemInfo
+import com.intellij.util.system.CpuArch
 import java.io.File
 import java.io.IOException
 import java.nio.file.Paths
@@ -61,7 +62,7 @@ fun getLlvmSymbolizerPath(): String {
     os = "linux-x86_64"
     exe = "llvm-symbolizer"
   } else if (SystemInfo.isMac) {
-    os = "darwin-x86_64"
+    os = if (CpuArch.isArm64()) "darwin-arm64" else "darwin-x86_64"
     exe = "llvm-symbolizer"
   } else if (SystemInfo.isWindows) {
     os = "windows-x86_64"
