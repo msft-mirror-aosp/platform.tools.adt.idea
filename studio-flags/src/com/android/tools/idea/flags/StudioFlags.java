@@ -2268,16 +2268,6 @@ public final class StudioFlags {
                     "Enable Prompt Library",
                     "When enabled, add prompt library settings screen.");
 
-  public static final Flag<Boolean> STUDIOBOT_PROMPT_LIBRARY_RULES_ENABLED =
-    new BooleanFlag(STUDIOBOT, "prompt.library.rules",
-                    "Enable Rules Prompt Library",
-                    "When enabled, add Rules section to prompt library settings screen.");
-
-  public static final Flag<Boolean> STUDIOBOT_PROMPT_LIBRARY_CHAT_LOOKUP_ENABLED =
-    new BooleanFlag(STUDIOBOT, "prompt.library.chat.lookup",
-                    "Show Saved Prompts in chat lookup",
-                    "When enabled, add Rules section to lookup popup.");
-
   public static final Flag<Boolean> STUDIOBOT_MCP_HOST_ENABLED =
     new BooleanFlag(STUDIOBOT, "mcp.host.enabled",
                     "Enable Model Context Protocol (MCP) support",

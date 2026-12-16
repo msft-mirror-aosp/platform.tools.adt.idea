@@ -305,30 +305,6 @@
   ]
 }
 {
-  "id": "com.android.studio.ml.templates",
-  "name": "Prompt Library",
-  "entries": [
-    {
-      "hit": "\nCreate a prompt by clicking the '+' button or select existing one"
-    },
-    {
-      "hit": "IDE"
-    },
-    {
-      "hit": "More"
-    },
-    {
-      "hit": "Project"
-    },
-    {
-      "hit": "Prompt Library"
-    },
-    {
-      "hit": "Scope:"
-    }
-  ]
-}
-{
   "id": "editor.breadcrumbs",
   "name": "Breadcrumbs",
   "entries": [
@@ -516,10 +492,6 @@
     },
     {
       "hit": "Previous Chat",
-      "path": "ActionManager"
-    },
-    {
-      "hit": "Prompt Library",
       "path": "ActionManager"
     },
     {
