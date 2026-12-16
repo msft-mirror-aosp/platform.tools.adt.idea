@@ -95,7 +95,7 @@ object PsAndroidModuleDefaultConfigDescriptors : ModelDescriptor<PsAndroidModule
       getter = { asInt() },
       setter = { setValue(it) },
       parser = ::parseInt,
-      knownValuesGetter = ::maxSdkValues,
+      knownValuesGetter = { model -> maxSdkValues(model.module) },
     )
 
   val minSdkVersion: SimpleProperty<PsAndroidModuleDefaultConfig, String> =
@@ -108,7 +108,7 @@ object PsAndroidModuleDefaultConfigDescriptors : ModelDescriptor<PsAndroidModule
       setter = { setValue(it.toIntOrNull() ?: it) },
       parser = ::parseString,
       matcher = ::matchHashStrings,
-      knownValuesGetter = ::minSdkValues,
+      knownValuesGetter = { model -> minSdkValues(model.module) },
     )
 
   val multiDexEnabled: SimpleProperty<PsAndroidModuleDefaultConfig, Boolean> =
@@ -145,7 +145,7 @@ object PsAndroidModuleDefaultConfigDescriptors : ModelDescriptor<PsAndroidModule
       setter = { setValue(it.toIntOrNull() ?: it) },
       parser = ::parseString,
       matcher = ::matchHashStrings,
-      knownValuesGetter = ::targetSdkValues,
+      knownValuesGetter = { model -> targetSdkValues(model.module) },
     )
 
   val testApplicationId: SimpleProperty<PsAndroidModuleDefaultConfig, String> =

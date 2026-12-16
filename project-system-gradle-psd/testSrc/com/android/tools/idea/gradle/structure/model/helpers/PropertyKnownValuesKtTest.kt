@@ -16,7 +16,12 @@
 package com.android.tools.idea.gradle.structure.model.helpers
 
 import com.android.ide.common.gradle.Version
+import com.android.ide.common.repository.AgpVersion
+import com.android.tools.idea.gradle.dsl.api.ProjectBuildModel
+import com.android.tools.idea.gradle.dsl.model.BuildModelContext
+import com.android.tools.idea.gradle.dsl.parser.semantics.AndroidGradlePluginVersion
 import com.android.tools.idea.gradle.plugin.AgpVersions
+import com.android.tools.idea.gradle.project.model.GradleAndroidDependencyModelImpl
 import com.android.tools.idea.gradle.project.sync.snapshots.AndroidCoreTestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProjectDefinition.Companion.prepareTestProject
 import com.android.tools.idea.gradle.repositories.search.ArtifactRepositorySearchService
@@ -28,6 +33,9 @@ import com.android.tools.idea.gradle.repositories.search.SingleModuleSearchQuery
 import com.android.tools.idea.gradle.repositories.search.combine
 import com.android.tools.idea.gradle.structure.model.PsProject
 import com.android.tools.idea.gradle.structure.model.PsProjectImpl
+import com.android.tools.idea.gradle.structure.model.android.PsAndroidModule
+import com.android.tools.idea.gradle.structure.model.android.asParsed
+import com.android.tools.idea.gradle.structure.model.meta.ParsedValue
 import com.android.tools.idea.gradle.structure.model.meta.ValueDescriptor
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.IntegrationTestEnvironmentRule
@@ -142,5 +150,39 @@ class PropertyKnownValuesKtTest {
 
     assertThat(capturedRequest?.query, equalTo(SingleModuleSearchQuery("com.android.tools.build", "gradle")))
     assertThat(values, equalTo(listOf(ValueDescriptor(latestKnown))))
+  }
+
+  @Test
+  fun testAgpVersionExtraction() {
+    val preparedProject = projectRule.prepareTestProject(AndroidCoreTestProject.PSD_SAMPLE_GROOVY, "p")
+    preparedProject.open { resolvedProject ->
+      val project = PsProjectImpl(resolvedProject)
+      project.androidGradlePluginVersion = "8.5.0".asParsed()
+
+      val appModule = project.findModuleByName("app") as PsAndroidModule
+      assertThat(appModule.agpVersion(), equalTo(AgpVersion.parse("8.5.0")))
+    }
+  }
+
+  @Test
+  fun testAgpVersionFallbackToResolvedModelAndContext() {
+    val psProject = mock<PsProject>()
+    whenever(psProject.androidGradlePluginVersion).thenReturn(ParsedValue.NotSet)
+    val resolvedModel = mock<GradleAndroidDependencyModelImpl>()
+    whenever(resolvedModel.agpVersion).thenReturn(AgpVersion.parse("8.5.0"))
+    val module = mock<PsAndroidModule>()
+    whenever(module.parent).thenReturn(psProject)
+    whenever(module.resolvedModel).thenReturn(resolvedModel)
+
+    assertThat(module.agpVersion(), equalTo(AgpVersion.parse("8.5.0")))
+
+    whenever(module.resolvedModel).thenReturn(null)
+    val parsedModel = mock<ProjectBuildModel>()
+    val context = mock<BuildModelContext>()
+    whenever(context.agpVersion).thenReturn(AndroidGradlePluginVersion.parse("8.6.0"))
+    whenever(parsedModel.context).thenReturn(context)
+    whenever(psProject.parsedModel).thenReturn(parsedModel)
+
+    assertThat(module.agpVersion(), equalTo(AgpVersion.parse("8.6.0")))
   }
 }

@@ -54,21 +54,31 @@ import java.io.File
 fun booleanValues(model: Any?): ListenableFuture<List<ValueDescriptor<Boolean>>> =
   immediateFuture(listOf(ValueDescriptor(value = false), ValueDescriptor(value = true)))
 
-fun minSdkValues(model: Any?): ListenableFuture<List<ValueDescriptor<String>>> = immediateFuture(androidSdkSuggestions().minSdks)
+fun minSdkValues(module: PsAndroidModule): ListenableFuture<List<ValueDescriptor<String>>> =
+  immediateFuture(androidSdkSuggestions(module.agpVersion()).minSdks)
 
-fun targetSdkValues(model: Any?): ListenableFuture<List<ValueDescriptor<String>>> = immediateFuture(androidSdkSuggestions().targetSdks)
+fun targetSdkValues(module: PsAndroidModule): ListenableFuture<List<ValueDescriptor<String>>> =
+  immediateFuture(androidSdkSuggestions(module.agpVersion()).targetSdks)
 
-fun maxSdkValues(model: Any?): ListenableFuture<List<ValueDescriptor<Int>>> = immediateFuture(androidSdkSuggestions().maxSdks)
+fun maxSdkValues(module: PsAndroidModule): ListenableFuture<List<ValueDescriptor<Int>>> =
+  immediateFuture(androidSdkSuggestions(module.agpVersion()).maxSdks)
 
-fun buildToolsVersionValues(model: Any?): ListenableFuture<List<ValueDescriptor<String>>> =
-  immediateFuture(androidSdkSuggestions().buildTools)
+fun buildToolsVersionValues(module: PsAndroidModule): ListenableFuture<List<ValueDescriptor<String>>> =
+  immediateFuture(androidSdkSuggestions(module.agpVersion()).buildTools)
 
-fun ndkVersionValues(model: PsAndroidModule?): ListenableFuture<List<ValueDescriptor<String>>> {
-  val defaultNdkVersion = model?.resolvedNativeModel?.defaultNdkVersion?.let { ValueDescriptor(it) }
-  return immediateFuture((listOfNotNull(defaultNdkVersion) + androidSdkSuggestions().ndks).distinct())
+fun ndkVersionValues(module: PsAndroidModule): ListenableFuture<List<ValueDescriptor<String>>> {
+  val defaultNdkVersion = module.resolvedNativeModel?.defaultNdkVersion?.let { ValueDescriptor(it) }
+  return immediateFuture((listOfNotNull(defaultNdkVersion) + androidSdkSuggestions(module.agpVersion()).ndks).distinct())
 }
 
-fun compileSdkValues(model: Any?): ListenableFuture<List<ValueDescriptor<String>>> = immediateFuture(androidSdkSuggestions().compileSdks)
+fun compileSdkValues(module: PsAndroidModule): ListenableFuture<List<ValueDescriptor<String>>> =
+  immediateFuture(androidSdkSuggestions(module.agpVersion()).compileSdks)
+
+@VisibleForTesting
+fun PsAndroidModule.agpVersion(): AgpVersion? =
+  parent.androidGradlePluginVersion.maybeValue?.let { AgpVersion.tryParse(it) }
+    ?: resolvedModel?.agpVersion
+    ?: parent.parsedModel.context.agpVersion?.let { AgpVersion.tryParse(it.toString()) }
 
 fun languageLevels(model: PsAndroidModule): ListenableFuture<List<ValueDescriptor<LanguageLevel>>> {
   val languageLevels =

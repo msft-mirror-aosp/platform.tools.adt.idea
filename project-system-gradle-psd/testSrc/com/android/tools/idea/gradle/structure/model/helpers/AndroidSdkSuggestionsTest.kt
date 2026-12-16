@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.gradle.structure.model.helpers
 
+import com.android.ide.common.repository.AgpVersion
 import com.android.repository.Revision
 import com.android.repository.api.LocalPackage
 import com.android.repository.api.RepoManager
@@ -26,6 +27,7 @@ import com.android.sdklib.IAndroidTarget
 import com.android.sdklib.internal.androidTarget.MockAddonTarget
 import com.android.sdklib.internal.androidTarget.MockPlatformTarget
 import com.android.tools.idea.gradle.structure.model.meta.ValueDescriptor
+import com.android.tools.idea.gradle.structure.model.meta.maybeValue
 import org.hamcrest.CoreMatchers.equalTo
 import org.hamcrest.MatcherAssert.assertThat
 import org.junit.Before
@@ -76,7 +78,7 @@ class AndroidSdkSuggestionsTest {
   @Test
   fun installedEnvironment_minSdks() {
     assertThat(
-      androidSdkSuggestions(sdkManager, targets, staticallyKnownAndroidVersions).minSdks,
+      androidSdkSuggestions(sdkManager, targets, staticallyKnownAndroidVersions, agpVersion = null).minSdks,
       equalTo(
         listOf(
           ValueDescriptor("24", "API 24 (\"Nougat\"; Android 7.0)"),
@@ -93,7 +95,7 @@ class AndroidSdkSuggestionsTest {
   @Test
   fun installedEnvironment_targetSdks() {
     assertThat(
-      androidSdkSuggestions(sdkManager, targets, staticallyKnownAndroidVersions).targetSdks,
+      androidSdkSuggestions(sdkManager, targets, staticallyKnownAndroidVersions, agpVersion = null).targetSdks,
       equalTo(
         listOf(
           ValueDescriptor("24", "API 24 (\"Nougat\"; Android 7.0)"),
@@ -110,7 +112,7 @@ class AndroidSdkSuggestionsTest {
   @Test
   fun installedEnvironment_maxSdks() {
     assertThat(
-      androidSdkSuggestions(sdkManager, targets, staticallyKnownAndroidVersions).maxSdks,
+      androidSdkSuggestions(sdkManager, targets, staticallyKnownAndroidVersions, agpVersion = null).maxSdks,
       equalTo(
         listOf(
           ValueDescriptor(24, "API 24 (\"Nougat\"; Android 7.0)"),
@@ -126,7 +128,7 @@ class AndroidSdkSuggestionsTest {
   @Test
   fun installedEnvironment_buildTools() {
     assertThat(
-      androidSdkSuggestions(sdkManager, targets, setOf()).buildTools,
+      androidSdkSuggestions(sdkManager, targets, setOf(), agpVersion = null).buildTools,
       equalTo(listOf(ValueDescriptor("24.0.3", null), ValueDescriptor("27.0.0", null), ValueDescriptor("4109860.0.0", null))),
     )
   }
@@ -134,7 +136,7 @@ class AndroidSdkSuggestionsTest {
   @Test
   fun installedEnvironment_compileSdks() {
     assertThat(
-      androidSdkSuggestions(sdkManager, targets, setOf()).compileSdks,
+      androidSdkSuggestions(sdkManager, targets, setOf(), agpVersion = null).compileSdks,
       equalTo(
         listOf(
           ValueDescriptor("24", "API 24 (\"Nougat\"; Android 7.0)"),
@@ -148,5 +150,59 @@ class AndroidSdkSuggestionsTest {
         )
       ),
     )
+  }
+
+  @Test
+  fun olderAgpFiltersDateBasedCanaryAndBetaSdks() {
+    val legacyCanaryTarget: IAndroidTarget = MockPlatformTarget(AndroidVersion(36, "CANARY"), 0)
+    val dateCanaryTarget: IAndroidTarget = MockPlatformTarget(AndroidVersion(36, 1).withCanaryNumber(20261209), 0)
+    val betaTarget: IAndroidTarget = MockPlatformTarget(AndroidVersion(37, 1).withBetaNumber(2), 0)
+    val allTargets = listOf(target6, target7, legacyCanaryTarget, dateCanaryTarget, betaTarget)
+
+    for (agpVersion in listOf(AgpVersion.parse("8.5.0"), AgpVersion.parse("9.1.0"), AgpVersion.parse("9.2.0-alpha05"))) {
+      val suggestions = androidSdkSuggestions(sdkManager, allTargets, setOf(), agpVersion)
+      assertThat(
+        "AGP $agpVersion compileSdks",
+        suggestions.compileSdks.map { it.value.maybeValue },
+        equalTo(listOf("android-Baklava", "36", "android-CANARY")),
+      )
+      assertThat(
+        "AGP $agpVersion minSdks",
+        suggestions.minSdks.map { it.value.maybeValue },
+        equalTo(listOf("android-Baklava", "36", "android-CANARY")),
+      )
+      assertThat(
+        "AGP $agpVersion targetSdks",
+        suggestions.targetSdks.map { it.value.maybeValue },
+        equalTo(listOf("android-Baklava", "36", "android-CANARY")),
+      )
+    }
+  }
+
+  @Test
+  fun supportedOrUnknownAgpIncludesDateBasedCanaryAndBetaSdks() {
+    val legacyCanaryTarget: IAndroidTarget = MockPlatformTarget(AndroidVersion(36, "CANARY"), 0)
+    val dateCanaryTarget: IAndroidTarget = MockPlatformTarget(AndroidVersion(36, 1).withCanaryNumber(20261209), 0)
+    val betaTarget: IAndroidTarget = MockPlatformTarget(AndroidVersion(37, 1).withBetaNumber(2), 0)
+    val allTargets = listOf(target6, target7, legacyCanaryTarget, dateCanaryTarget, betaTarget)
+
+    for (agpVersion in listOf(null, AgpVersion.parse("9.2.0-alpha06"), AgpVersion.parse("9.2.0-dev"), AgpVersion.parse("9.2.0"))) {
+      val suggestions = androidSdkSuggestions(sdkManager, allTargets, setOf(), agpVersion)
+      assertThat(
+        "AGP $agpVersion compileSdks",
+        suggestions.compileSdks.map { it.value.maybeValue },
+        equalTo(listOf("android-Baklava", "36", "android-CANARY", "android-canary-20261209", "android-37.1-beta2")),
+      )
+      assertThat(
+        "AGP $agpVersion minSdks",
+        suggestions.minSdks.map { it.value.maybeValue },
+        equalTo(listOf("android-Baklava", "36", "android-CANARY", "android-canary-20261209", "android-37.1-beta2")),
+      )
+      assertThat(
+        "AGP $agpVersion targetSdks",
+        suggestions.targetSdks.map { it.value.maybeValue },
+        equalTo(listOf("android-Baklava", "36", "android-CANARY", "android-canary-20261209", "android-37.1-beta2")),
+      )
+    }
   }
 }
