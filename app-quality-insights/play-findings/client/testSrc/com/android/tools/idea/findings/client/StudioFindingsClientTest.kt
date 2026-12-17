@@ -27,37 +27,20 @@ import com.android.tools.idea.findings.model.FindingOccurrence
 import com.android.tools.idea.findings.model.FindingSeverity
 import com.android.tools.idea.findings.model.StackTrace
 import com.android.tools.idea.findings.model.VisualEvidence
-import com.android.tools.idea.findings.proto.AppOptimizationBadBehaviorFindingData
-import com.android.tools.idea.findings.proto.AppOptimizationWeakFindingData
-import com.android.tools.idea.findings.proto.DrmAppCompatFindingData
-import com.android.tools.idea.findings.proto.EdgeToEdgeCompatFindingData
-import com.android.tools.idea.findings.proto.LabCrashFindingData
-import com.android.tools.idea.findings.proto.LargeScreensCameraFindingData
 import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData
 import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData.ContinuityEvent
 import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData.ContinuityStep
-import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData.StateLossType
 import com.android.tools.idea.findings.proto.LargeScreensCrashFindingData
 import com.android.tools.idea.findings.proto.LargeScreensDeviceInfo as ProtoLargeScreensDeviceInfo
 import com.android.tools.idea.findings.proto.LargeScreensLayoutFindingData
 import com.android.tools.idea.findings.proto.LargeScreensScreenCapture
 import com.android.tools.idea.findings.proto.LargeScreensVisualEvent
-import com.android.tools.idea.findings.proto.VitalsAnomalyFindingData
-import com.android.tools.idea.findings.proto.VitalsBadBehaviorFindingData
-import com.android.tools.idea.findings.proto.VitalsDeviceBadBehaviorFindingData
 import com.android.tools.idea.insights.LoadingState
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.gson.JsonParser
-import com.google.play.androidpublisher.v3.ComputeFindingsResponse
-import com.google.play.developer.findings.v2main.ChecksState
-import com.google.play.developer.findings.v2main.DocumentationLink
 import com.google.play.developer.findings.v2main.Finding as ProtoFinding
-import com.google.play.developer.findings.v2main.InAppLocation as ProtoInAppLocation
 import com.google.protobuf.MessageOrBuilder
-import com.google.protobuf.Timestamp
-import com.google.protobuf.util.JsonFormat
-import com.google.type.Date
 import io.ktor.client.plugins.ResponseException
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.HttpStatusCode
@@ -92,37 +75,51 @@ class StudioFindingsClientTest {
     client = StudioFindingsClient(mockPlayClient, parentDisposable)
   }
 
+  /** Feeds a raw server [jsonResponse] through [StudioFindingsClient.fetchFindings] and returns the parsed findings. */
+  private suspend fun fetchFindingsFromJson(jsonResponse: String): List<AppFinding> {
+    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(jsonResponse)
+    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
+    assertThat(result).isInstanceOf(LoadingState.Ready::class.java)
+    return (result as LoadingState.Ready).value
+  }
+
   @Test
   fun testFetchFindings_Success() = runBlocking {
-    val responseProto =
-      ComputeFindingsResponse.newBuilder()
-        .setChecksState(ChecksState.newBuilder().setCompletionState(ChecksState.CompletionState.COMPLETE))
-        .addFindings(
-          createDrmFinding(
-            name = "applications/com.example.app/findings/1",
-            severity = ProtoFinding.Severity.WARNING,
-            recommendedVersion = "1.1",
-            learnMoreUrl = "https://example.com/drm?token=abc&sig=123",
-            inAppLocations = listOf(createArtifactLocation("101")),
-          )
-        )
-        .addFindings(
-          createDrmFinding(
-            name = "applications/com.example.app/findings/2",
-            severity = ProtoFinding.Severity.INFO,
-            inAppLocations = listOf(createReleaseLocation("release-v2.0")),
-          )
-        )
-        .build()
+    val jsonResponse =
+      """
+      {
+        "checksState": { "completionState": "COMPLETE" },
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/1",
+            "findingType": "DRM_APP_COMPAT",
+            "findingSeverity": "WARNING",
+            "findingData": {
+              "drmPackageName": "com.bad.sdk",
+              "drmDisplayName": "Bad SDK",
+              "drmVersion": "1.0",
+              "recommendedDrmVersion": "1.1",
+              "learnMoreUrl": "https://example.com/drm?token=abc&sig=123"
+            },
+            "inAppLocations": [{ "artifact": { "versionCode": "101" } }]
+          },
+          {
+            "name": "applications/com.example.app/findings/2",
+            "findingType": "DRM_APP_COMPAT",
+            "findingSeverity": "INFO",
+            "findingData": {
+              "drmPackageName": "com.bad.sdk",
+              "drmDisplayName": "Bad SDK",
+              "drmVersion": "1.0"
+            },
+            "inAppLocations": [{ "release": { "displayName": "release-v2.0" } }]
+          }
+        ]
+      }
+      """
+        .trimIndent()
 
-    val jsonResponse = JsonFormat.printer().print(responseProto)
-
-    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(jsonResponse)
-
-    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
-
-    assertThat(result).isInstanceOf(LoadingState.Ready::class.java)
-    val findings = (result as LoadingState.Ready).value
+    val findings = fetchFindingsFromJson(jsonResponse)
     assertThat(findings).hasSize(2)
 
     val finding1 = findings[0]
@@ -153,23 +150,23 @@ class StudioFindingsClientTest {
 
   @Test
   fun testFetchFindings_EdgeToEdgeCompat() = runBlocking {
-    val responseProto =
-      ComputeFindingsResponse.newBuilder()
-        .addFindings(
-          ProtoFinding.newBuilder()
-            .setName("applications/com.example.app/findings/e2e")
-            .setFindingType(ProtoFinding.Type.EDGE_TO_EDGE_COMPAT)
-            .setFindingSeverity(ProtoFinding.Severity.WARNING)
-            .setFindingDataFromTyped(EdgeToEdgeCompatFindingData.newBuilder().setReviewMessage("Draw edge to edge"))
-            .addInAppLocations(createArtifactLocation("105"))
-        )
-        .build()
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/e2e",
+            "findingType": "EDGE_TO_EDGE_COMPAT",
+            "findingSeverity": "WARNING",
+            "findingData": { "reviewMessage": "Draw edge to edge" },
+            "inAppLocations": [{ "artifact": { "versionCode": "105" } }]
+          }
+        ]
+      }
+      """
+        .trimIndent()
 
-    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(JsonFormat.printer().print(responseProto))
-
-    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
-    assertThat(result).isInstanceOf(LoadingState.Ready::class.java)
-    val findings = (result as LoadingState.Ready).value
+    val findings = fetchFindingsFromJson(jsonResponse)
     assertThat(findings).hasSize(1)
     assertThat(findings[0].category).isEqualTo(FindingCategory.USER_EXPERIENCE)
     assertThat(findings[0].severity).isEqualTo(FindingSeverity.WARNING)
@@ -179,41 +176,38 @@ class StudioFindingsClientTest {
 
   @Test
   fun testFetchFindings_VitalsAnomaly() = runBlocking {
-    val responseProto =
-      ComputeFindingsResponse.newBuilder()
-        .addFindings(
-          ProtoFinding.newBuilder()
-            .setName("applications/com.example.app/findings/anomaly-hourly")
-            .setFindingType(ProtoFinding.Type.VITALS_ANOMALY)
-            .setFindingSeverity(ProtoFinding.Severity.INFO)
-            .setFindingDataFromTyped(
-              VitalsAnomalyFindingData.newBuilder()
-                .setMetricSet("vitals.crashrate")
-                .setMetric("userPerceivedCrashRate")
-                .setHourlyTime(Timestamp.newBuilder().setSeconds(1700000000L))
-                .setMetricValue(0.045)
-            )
-        )
-        .addFindings(
-          ProtoFinding.newBuilder()
-            .setName("applications/com.example.app/findings/anomaly-daily")
-            .setFindingType(ProtoFinding.Type.VITALS_ANOMALY)
-            .setFindingSeverity(ProtoFinding.Severity.INFO)
-            .setFindingDataFromTyped(
-              VitalsAnomalyFindingData.newBuilder()
-                .setMetricSet("vitals.anrrate")
-                .setMetric("userPerceivedAnrRate")
-                .setDailyDate(Date.newBuilder().setYear(2026).setMonth(10).setDay(1))
-                .setMetricValue(0.012)
-            )
-        )
-        .build()
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/anomaly-hourly",
+            "findingType": "VITALS_ANOMALY",
+            "findingSeverity": "INFO",
+            "findingData": {
+              "metricSet": "vitals.crashrate",
+              "metric": "userPerceivedCrashRate",
+              "hourlyTime": "2023-11-14T22:13:20Z",
+              "metricValue": 0.045
+            }
+          },
+          {
+            "name": "applications/com.example.app/findings/anomaly-daily",
+            "findingType": "VITALS_ANOMALY",
+            "findingSeverity": "INFO",
+            "findingData": {
+              "metricSet": "vitals.anrrate",
+              "metric": "userPerceivedAnrRate",
+              "dailyDate": { "year": 2026, "month": 10, "day": 1 },
+              "metricValue": 0.012
+            }
+          }
+        ]
+      }
+      """
+        .trimIndent()
 
-    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(JsonFormat.printer().print(responseProto))
-
-    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
-    assertThat(result).isInstanceOf(LoadingState.Ready::class.java)
-    val findings = (result as LoadingState.Ready).value
+    val findings = fetchFindingsFromJson(jsonResponse)
     assertThat(findings).hasSize(2)
 
     assertThat(findings[0].category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
@@ -229,28 +223,27 @@ class StudioFindingsClientTest {
 
   @Test
   fun testFetchFindings_VitalsBadBehavior() = runBlocking {
-    val responseProto =
-      ComputeFindingsResponse.newBuilder()
-        .addFindings(
-          ProtoFinding.newBuilder()
-            .setName("applications/com.example.app/findings/bad-behavior")
-            .setFindingType(ProtoFinding.Type.VITALS_BAD_BEHAVIOR)
-            .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setFindingDataFromTyped(
-              VitalsBadBehaviorFindingData.newBuilder()
-                .setMetricSet("vitals.crashrate")
-                .setMetric("userPerceivedCrashRate")
-                .setThreshold(0.0109)
-                .setMetricValue(0.032)
-            )
-        )
-        .build()
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/bad-behavior",
+            "findingType": "VITALS_BAD_BEHAVIOR",
+            "findingSeverity": "SEVERE",
+            "findingData": {
+              "metricSet": "vitals.crashrate",
+              "metric": "userPerceivedCrashRate",
+              "threshold": 0.0109,
+              "metricValue": 0.032
+            }
+          }
+        ]
+      }
+      """
+        .trimIndent()
 
-    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(JsonFormat.printer().print(responseProto))
-
-    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
-    assertThat(result).isInstanceOf(LoadingState.Ready::class.java)
-    val findings = (result as LoadingState.Ready).value
+    val findings = fetchFindingsFromJson(jsonResponse)
     assertThat(findings).hasSize(1)
     assertThat(findings[0].category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
     assertThat(findings[0].severity).isEqualTo(FindingSeverity.SEVERE)
@@ -260,30 +253,29 @@ class StudioFindingsClientTest {
 
   @Test
   fun testFetchFindings_VitalsDeviceBadBehavior() = runBlocking {
-    val responseProto =
-      ComputeFindingsResponse.newBuilder()
-        .addFindings(
-          ProtoFinding.newBuilder()
-            .setName("applications/com.example.app/findings/device-bad-behavior")
-            .setFindingType(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR)
-            .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setFindingDataFromTyped(
-              VitalsDeviceBadBehaviorFindingData.newBuilder()
-                .setMetricSet("vitals.crashrate")
-                .setMetric("userPerceivedCrashRate")
-                .setThreshold(0.02)
-                .setAffectedDeviceModelCount(4)
-                .setBadBehaviorType(VitalsDeviceBadBehaviorFindingData.Type.EMERGING_BAD_BEHAVIOR)
-                .setAffectedInstallsRatio(0.07)
-            )
-        )
-        .build()
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/device-bad-behavior",
+            "findingType": "VITALS_DEVICE_BAD_BEHAVIOR",
+            "findingSeverity": "SEVERE",
+            "findingData": {
+              "metricSet": "vitals.crashrate",
+              "metric": "userPerceivedCrashRate",
+              "threshold": 0.02,
+              "affectedDeviceModelCount": "4",
+              "badBehaviorType": "EMERGING_BAD_BEHAVIOR",
+              "affectedInstallsRatio": 0.07
+            }
+          }
+        ]
+      }
+      """
+        .trimIndent()
 
-    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(JsonFormat.printer().print(responseProto))
-
-    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
-    assertThat(result).isInstanceOf(LoadingState.Ready::class.java)
-    val findings = (result as LoadingState.Ready).value
+    val findings = fetchFindingsFromJson(jsonResponse)
     assertThat(findings).hasSize(1)
     assertThat(findings[0].category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
     assertThat(findings[0].severity).isEqualTo(FindingSeverity.SEVERE)
@@ -296,22 +288,22 @@ class StudioFindingsClientTest {
 
   @Test
   fun testFetchFindings_SdkHasCrashAnnotation() = runBlocking {
-    val responseProto =
-      ComputeFindingsResponse.newBuilder()
-        .addFindings(
-          ProtoFinding.newBuilder()
-            .setName("applications/com.example.app/findings/sdk-crash-annotation")
-            .setFindingType(ProtoFinding.Type.SDK_HAS_CRASH_ANNOTATION)
-            .setFindingSeverity(ProtoFinding.Severity.INFO)
-            .addInAppLocations(createReleaseLocation("release-v1.0"))
-        )
-        .build()
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/sdk-crash-annotation",
+            "findingType": "SDK_HAS_CRASH_ANNOTATION",
+            "findingSeverity": "INFO",
+            "inAppLocations": [{ "release": { "displayName": "release-v1.0" } }]
+          }
+        ]
+      }
+      """
+        .trimIndent()
 
-    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(JsonFormat.printer().print(responseProto))
-
-    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
-    assertThat(result).isInstanceOf(LoadingState.Ready::class.java)
-    val findings = (result as LoadingState.Ready).value
+    val findings = fetchFindingsFromJson(jsonResponse)
     assertThat(findings).hasSize(1)
     assertThat(findings[0].category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
     assertThat(findings[0].severity).isEqualTo(FindingSeverity.INFO)
@@ -320,31 +312,30 @@ class StudioFindingsClientTest {
 
   @Test
   fun testFetchFindings_LabCrash(): Unit = runBlocking {
-    val responseProto =
-      ComputeFindingsResponse.newBuilder()
-        .addFindings(
-          ProtoFinding.newBuilder()
-            .setName("applications/com.example.app/findings/lab-crash-no-telemetry")
-            .setFindingType(ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY)
-            .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setFindingDataFromTyped(LabCrashFindingData.newBuilder().setErrorMessage("java.lang.NullPointerException: crash in lab"))
-            .addInAppLocations(createArtifactLocation("101"))
-        )
-        .addFindings(
-          ProtoFinding.newBuilder()
-            .setName("applications/com.example.app/findings/lab-crash-16kb")
-            .setFindingType(ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB)
-            .setFindingSeverity(ProtoFinding.Severity.BLOCKING)
-            .setFindingDataFromTyped(LabCrashFindingData.newBuilder().setErrorMessage("dlopen failed: alignment error in libnative.so"))
-            .addInAppLocations(createArtifactLocation("102"))
-        )
-        .build()
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/lab-crash-no-telemetry",
+            "findingType": "LAB_CRASH_NO_TELEMETRY",
+            "findingSeverity": "SEVERE",
+            "findingData": { "errorMessage": "java.lang.NullPointerException: crash in lab" },
+            "inAppLocations": [{ "artifact": { "versionCode": "101" } }]
+          },
+          {
+            "name": "applications/com.example.app/findings/lab-crash-16kb",
+            "findingType": "LAB_CRASH_SIXTEEN_KB",
+            "findingSeverity": "BLOCKING",
+            "findingData": { "errorMessage": "dlopen failed: alignment error in libnative.so" },
+            "inAppLocations": [{ "artifact": { "versionCode": "102" } }]
+          }
+        ]
+      }
+      """
+        .trimIndent()
 
-    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(JsonFormat.printer().print(responseProto))
-
-    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
-    assertThat(result).isInstanceOf(LoadingState.Ready::class.java)
-    val findings = (result as LoadingState.Ready).value
+    val findings = fetchFindingsFromJson(jsonResponse)
     assertThat(findings).hasSize(2)
 
     assertThat(findings[0].name).isEqualTo("applications/com.example.app/findings/lab-crash-no-telemetry")
@@ -370,47 +361,52 @@ class StudioFindingsClientTest {
 
   @Test
   fun testFetchFindings_AppOptimization(): Unit = runBlocking {
-    val responseProto =
-      ComputeFindingsResponse.newBuilder()
-        .setChecksState(ChecksState.newBuilder().setCompletionState(ChecksState.CompletionState.COMPLETE))
-        .addFindings(
-          ProtoFinding.newBuilder()
-            .setName("applications/com.example.app/findings/r8-not-enabled")
-            .setFindingType(ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED)
-            .setFindingSeverity(ProtoFinding.Severity.WARNING)
-            .addInAppLocations(createArtifactLocation("101"))
-        )
-        .addFindings(
-          ProtoFinding.newBuilder()
-            .setName("applications/com.example.app/findings/r8-weak")
-            .setFindingType(ProtoFinding.Type.APP_OPTIMIZATION_WEAK)
-            .setFindingSeverity(ProtoFinding.Severity.WARNING)
-            .setFindingDataFromTyped(
-              AppOptimizationWeakFindingData.newBuilder()
-                .setCompatibilityMode(true)
-                .setOptimizationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setLowScorePercent(40))
-                .setResourceShrinkingIssue(AppOptimizationWeakFindingData.ResourceShrinkingIssue.newBuilder().setNotEnabled(true))
-            )
-            .addInAppLocations(createArtifactLocation("101"))
-        )
-        .addFindings(
-          ProtoFinding.newBuilder()
-            .setName("applications/com.example.app/findings/r8-bad-behavior")
-            .setFindingType(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR)
-            .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setFindingDataFromTyped(
-              AppOptimizationBadBehaviorFindingData.newBuilder().setOptimizationScorePercent(12).setShrinkingScorePercent(18)
-            )
-            .addInAppLocations(createArtifactLocation("102"))
-        )
-        .build()
+    val jsonResponse =
+      """
+      {
+        "checksState": { "completionState": "COMPLETE" },
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/r8-not-enabled",
+            "findingType": "APP_OPTIMIZATION_NOT_ENABLED",
+            "findingSeverity": "WARNING",
+            "inAppLocations": [{ "artifact": { "versionCode": "101" } }]
+          },
+          {
+            "name": "applications/com.example.app/findings/r8-weak",
+            "findingType": "APP_OPTIMIZATION_WEAK",
+            "findingSeverity": "WARNING",
+            "findingData": {
+              "compatibilityMode": true,
+              "optimizationIssue": { "lowScorePercent": 40 },
+              "resourceShrinkingIssue": { "notEnabled": true }
+            },
+            "inAppLocations": [{ "artifact": { "versionCode": "101" } }]
+          },
+          {
+            "name": "applications/com.example.app/findings/r8-bad-behavior",
+            "findingType": "APP_OPTIMIZATION_BAD_BEHAVIOR",
+            "findingSeverity": "SEVERE",
+            "findingData": {
+              "optimizationScorePercent": 12,
+              "shrinkingScorePercent": 18
+            },
+            "inAppLocations": [{ "artifact": { "versionCode": "102" } }]
+          },
+          {
+            "name": "applications/com.example.app/findings/r8-bad-behavior-zero",
+            "findingType": "APP_OPTIMIZATION_BAD_BEHAVIOR",
+            "findingSeverity": "SEVERE",
+            "findingData": { "obfuscationScorePercent": 0 },
+            "inAppLocations": [{ "artifact": { "versionCode": "103" } }]
+          }
+        ]
+      }
+      """
+        .trimIndent()
 
-    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(JsonFormat.printer().print(responseProto))
-
-    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
-    assertThat(result).isInstanceOf(LoadingState.Ready::class.java)
-    val findings = (result as LoadingState.Ready).value
-    assertThat(findings).hasSize(3)
+    val findings = fetchFindingsFromJson(jsonResponse)
+    assertThat(findings).hasSize(4)
 
     assertThat(findings[0].category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
     assertThat(findings[0].displayName).isEqualTo("App optimization not enabled")
@@ -426,34 +422,43 @@ class StudioFindingsClientTest {
     assertThat(findings[2].displayName).isEqualTo("DEX code optimization below threshold")
     assertThat(findings[2].description).contains("code optimization (12%)")
     assertThat(findings[2].description).contains("code shrinking (18%)")
-  }
 
-  /** Fetches a single Large Screens finding of [type] that the server sends with [data]. */
-  private suspend fun fetchLargeScreensFinding(type: ProtoFinding.Type, data: MessageOrBuilder): AppFinding {
-    val response = ComputeFindingsResponse.newBuilder().addFindings(largeScreensFinding(type, data)).build()
-    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(JsonFormat.printer().print(response))
-    return (client.fetchFindings(FetchFindingsRequest("com.example.app")) as LoadingState.Ready).value.single()
+    assertThat(findings[3].description).contains("code obfuscation score (0%)")
+    assertThat(findings[3].description).doesNotContain("code optimization")
   }
 
   @Test
   fun testFetchFindings_LargeScreensLayout(): Unit = runBlocking {
-    val finding =
-      fetchLargeScreensFinding(
-        ProtoFinding.Type.LARGE_SCREENS_LAYOUT,
-        LargeScreensLayoutFindingData.newBuilder()
-          .setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN)
-          .addEvents(
-            LargeScreensVisualEvent.newBuilder()
-              .setDeviceInfo(PROTO_DEVICE)
-              .addCaptures(
-                capture(
-                  "https://lh3.googleusercontent.com/layout-screenshot=s0",
-                  uiHierarchyUrl = "https://lh3.googleusercontent.com/layout-hierarchy.xml?token=abc&sig=123",
-                )
-              )
-              .addCaptures(capture("https://lh3.googleusercontent.com/layout-screenshot-2"))
-          ),
-      )
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/large-screens",
+            "findingType": "LARGE_SCREENS_LAYOUT",
+            "findingSeverity": "WARNING",
+            "findingData": {
+              "layoutIssueType": "DOES_NOT_USE_ENTIRE_SCREEN",
+              "events": [
+                {
+                  "deviceInfo": $DEVICE_JSON,
+                  "captures": [
+                    {
+                      "screenshotUrl": "https://lh3.googleusercontent.com/layout-screenshot=s0",
+                      "uiHierarchyDownloadUrl": "https://lh3.googleusercontent.com/layout-hierarchy.xml?token=abc&sig=123"
+                    },
+                    { "screenshotUrl": "https://lh3.googleusercontent.com/layout-screenshot-2" }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+      """
+        .trimIndent()
+
+    val finding = fetchFindingsFromJson(jsonResponse).single()
 
     assertThat(finding.category).isEqualTo(FindingCategory.USER_EXPERIENCE)
     assertThat(finding.displayName).isEqualTo("App does not use the entire screen")
@@ -480,14 +485,33 @@ class StudioFindingsClientTest {
 
   @Test
   fun testFetchFindings_LargeScreensCamera(): Unit = runBlocking {
-    val event = LargeScreensVisualEvent.newBuilder().setDeviceInfo(PROTO_DEVICE).addCaptures(capture("https://example.com/camera.png"))
-    val data = LargeScreensCameraFindingData.newBuilder().addEvents(event)
+    for (type in listOf("LARGE_SCREENS_CAMERA_STRETCHED", "LARGE_SCREENS_CAMERA_SIDEWAYS")) {
+      val jsonResponse =
+        """
+        {
+          "findings": [
+            {
+              "name": "applications/com.example.app/findings/large-screens",
+              "findingType": "$type",
+              "findingSeverity": "WARNING",
+              "findingData": {
+                "events": [
+                  {
+                    "deviceInfo": $DEVICE_JSON,
+                    "captures": [{ "screenshotUrl": "https://example.com/camera.png" }]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+        """
+          .trimIndent()
 
-    for (type in listOf(ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED, ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS)) {
-      val finding = fetchLargeScreensFinding(type, data)
+      val finding = fetchFindingsFromJson(jsonResponse).single()
 
-      assertWithMessage(type.name).that(finding.category).isEqualTo(FindingCategory.USER_EXPERIENCE)
-      assertWithMessage(type.name)
+      assertWithMessage(type).that(finding.category).isEqualTo(FindingCategory.USER_EXPERIENCE)
+      assertWithMessage(type)
         .that(finding.details.occurrences)
         .containsExactly(
           FindingOccurrence(deviceInfo = DEVICE, visualEvidences = listOf(VisualEvidence(url = "https://example.com/camera.png")))
@@ -497,25 +521,41 @@ class StudioFindingsClientTest {
 
   @Test
   fun testFetchFindings_LargeScreensContinuity(): Unit = runBlocking {
-    val finding =
-      fetchLargeScreensFinding(
-        ProtoFinding.Type.LARGE_SCREENS_CONTINUITY,
-        LargeScreensContinuityFindingData.newBuilder()
-          .setStateLossType(StateLossType.SELECTION)
-          .addEvents(
-            ContinuityEvent.newBuilder()
-              .setDeviceInfo(PROTO_DEVICE)
-              .addSteps(
-                ContinuityStep.newBuilder()
-                  .setCapture(capture("https://example.com/folded.png", uiHierarchyUrl = "https://example.com/folded.xml"))
-              )
-              .addSteps(
-                ContinuityStep.newBuilder()
-                  .setConfigChange(ContinuityStep.ConfigChange.UNFOLD)
-                  .setCapture(capture("https://example.com/unfolded.png"))
-              )
-          ),
-      )
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/large-screens",
+            "findingType": "LARGE_SCREENS_CONTINUITY",
+            "findingSeverity": "WARNING",
+            "findingData": {
+              "stateLossType": "SELECTION",
+              "events": [
+                {
+                  "deviceInfo": $DEVICE_JSON,
+                  "steps": [
+                    {
+                      "capture": {
+                        "screenshotUrl": "https://example.com/folded.png",
+                        "uiHierarchyDownloadUrl": "https://example.com/folded.xml"
+                      }
+                    },
+                    {
+                      "configChange": "UNFOLD",
+                      "capture": { "screenshotUrl": "https://example.com/unfolded.png" }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+      """
+        .trimIndent()
+
+    val finding = fetchFindingsFromJson(jsonResponse).single()
 
     assertThat(finding.category).isEqualTo(FindingCategory.USER_EXPERIENCE)
     assertThat(finding.displayName).isEqualTo("Selection lost on configuration change")
@@ -538,16 +578,29 @@ class StudioFindingsClientTest {
 
   @Test
   fun testFetchFindings_LargeScreensCrash(): Unit = runBlocking {
-    val finding =
-      fetchLargeScreensFinding(
-        ProtoFinding.Type.LARGE_SCREENS_CRASH,
-        LargeScreensCrashFindingData.newBuilder()
-          .addEvents(
-            LargeScreensCrashFindingData.CrashEvent.newBuilder()
-              .setStackTrace("java.lang.IllegalStateException: Crash on fold")
-              .setDeviceInfo(PROTO_DEVICE)
-          ),
-      )
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/large-screens",
+            "findingType": "LARGE_SCREENS_CRASH",
+            "findingSeverity": "WARNING",
+            "findingData": {
+              "events": [
+                {
+                  "deviceInfo": $DEVICE_JSON,
+                  "stackTrace": "java.lang.IllegalStateException: Crash on fold"
+                }
+              ]
+            }
+          }
+        ]
+      }
+      """
+        .trimIndent()
+
+    val finding = fetchFindingsFromJson(jsonResponse).single()
 
     assertThat(finding.category).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
     assertThat(finding.displayName).isEqualTo("App crash on large screens")
@@ -652,7 +705,7 @@ class StudioFindingsClientTest {
               LargeScreensVisualEvent.newBuilder()
                 .setDeviceInfo(PROTO_DEVICE)
                 .addCaptures(LargeScreensScreenCapture.newBuilder().setUiHierarchyDownloadUrl("https://example.com/0.xml"))
-                .addCaptures(capture("https://example.com/1.png"))
+                .addCaptures(LargeScreensScreenCapture.newBuilder().setScreenshotUrl("https://example.com/1.png"))
             )
             // An event with only a device is kept.
             .addEvents(LargeScreensVisualEvent.newBuilder().setDeviceInfo(PROTO_DEVICE)),
@@ -686,53 +739,6 @@ class StudioFindingsClientTest {
         FindingOccurrence(stackTrace = StackTrace(raw = "java.lang.IllegalStateException: boom")),
       )
       .inOrder()
-  }
-
-  @Test
-  fun testFetchFindings_LargeScreensFindingDataJson(): Unit = runBlocking {
-    // The JSON is written as the Play Developer API documents finding_data for this type, and not made from the typed messages.
-    val jsonResponse =
-      """
-      {
-        "findings": [
-          {
-            "name": "applications/com.example.app/findings/layout",
-            "findingType": "LARGE_SCREENS_LAYOUT",
-            "findingSeverity": "WARNING",
-            "findingData": {
-              "layoutIssueType": "OVERLAPPING",
-              "events": [
-                {
-                  "deviceInfo": { "deviceBrand": "google", "deviceModel": "pixel_tablet", "androidVersion": "15", "androidSdkVersion": 35 },
-                  "captures": [
-                    { "screenshotUrl": "https://example.com/1.png", "uiHierarchyDownloadUrl": "https://example.com/1.xml" },
-                    { "screenshotUrl": "https://example.com/2.png" }
-                  ]
-                }
-              ]
-            }
-          }
-        ]
-      }
-      """
-        .trimIndent()
-    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(jsonResponse)
-
-    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
-
-    val finding = (result as LoadingState.Ready).value.single()
-    assertThat(finding.displayName).isEqualTo("UI components overlap each other")
-    assertThat(finding.details.occurrences)
-      .containsExactly(
-        FindingOccurrence(
-          deviceInfo = DeviceInfo(deviceBrandName = "google", deviceModel = "pixel_tablet", androidVersion = "15", androidSdkVersion = 35),
-          visualEvidences =
-            listOf(
-              VisualEvidence(url = "https://example.com/1.png", uiHierarchyUrl = "https://example.com/1.xml"),
-              VisualEvidence(url = "https://example.com/2.png"),
-            ),
-        )
-      )
   }
 
   @Test
@@ -980,21 +986,27 @@ class StudioFindingsClientTest {
 
   @Test
   fun testFetchFindings_PreservesDocumentationLinks(): Unit = runBlocking {
-    val responseProto =
-      ComputeFindingsResponse.newBuilder()
-        .addFindings(
-          ProtoFinding.newBuilder()
-            .setName("applications/com.example.app/findings/doc-link")
-            .setFindingType(ProtoFinding.Type.EDGE_TO_EDGE_COMPAT)
-            .setFindingSeverity(ProtoFinding.Severity.WARNING)
-            .addDocumentationLinks(DocumentationLink.newBuilder().setLabel("Example docs").setUri("https://example.com/docs"))
-        )
-        .build()
-    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(JsonFormat.printer().print(responseProto))
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/doc-link",
+            "findingType": "EDGE_TO_EDGE_COMPAT",
+            "findingSeverity": "WARNING",
+            "documentationLinks": [
+              {
+                "label": "Example docs",
+                "uri": "https://example.com/docs"
+              }
+            ]
+          }
+        ]
+      }
+      """
+        .trimIndent()
 
-    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
-
-    val finding = (result as LoadingState.Ready).value.single()
+    val finding = fetchFindingsFromJson(jsonResponse).single()
     assertThat(finding.rawFindingJson).contains(""""documentationLinks":[{"label":"Example docs","uri":"https://example.com/docs"}]""")
   }
 
@@ -1045,43 +1057,8 @@ class StudioFindingsClientTest {
   }
 }
 
-private fun createDrmFinding(
-  name: String,
-  severity: ProtoFinding.Severity,
-  packageName: String = "com.bad.sdk",
-  displayName: String = "Bad SDK",
-  version: String = "1.0",
-  recommendedVersion: String? = null,
-  learnMoreUrl: String? = null,
-  inAppLocations: List<ProtoInAppLocation> = emptyList(),
-): ProtoFinding {
-  val drmDataBuilder =
-    DrmAppCompatFindingData.newBuilder().apply {
-      drmPackageName = packageName
-      drmDisplayName = displayName
-      drmVersion = version
-      recommendedVersion?.let { recommendedDrmVersion = it }
-      learnMoreUrl?.let { this.learnMoreUrl = it }
-    }
-
-  return ProtoFinding.newBuilder()
-    .apply {
-      setName(name)
-      setFindingType(ProtoFinding.Type.DRM_APP_COMPAT)
-      setFindingSeverity(severity)
-      setFindingDataFromTyped(drmDataBuilder)
-      addAllInAppLocations(inAppLocations)
-    }
-    .build()
-}
-
-private fun createArtifactLocation(versionCode: String): ProtoInAppLocation {
-  return ProtoInAppLocation.newBuilder().setArtifact(ProtoInAppLocation.Artifact.newBuilder().setVersionCode(versionCode.toLong())).build()
-}
-
-private fun createReleaseLocation(releaseName: String): ProtoInAppLocation {
-  return ProtoInAppLocation.newBuilder().setRelease(ProtoInAppLocation.Release.newBuilder().setDisplayName(releaseName)).build()
-}
+private const val DEVICE_JSON =
+  """{ "deviceBrand": "samsung", "deviceModel": "sm-f946b", "androidVersion": "14", "androidSdkVersion": 34 }"""
 
 private val PROTO_DEVICE: ProtoLargeScreensDeviceInfo =
   ProtoLargeScreensDeviceInfo.newBuilder()
@@ -1091,7 +1068,7 @@ private val PROTO_DEVICE: ProtoLargeScreensDeviceInfo =
     .setAndroidSdkVersion(34)
     .build()
 
-/** [PROTO_DEVICE] in the client model. */
+/** [PROTO_DEVICE] / [DEVICE_JSON] in the client model. */
 private val DEVICE = DeviceInfo(deviceBrandName = "samsung", deviceModel = "sm-f946b", androidVersion = "14", androidSdkVersion = 34)
 
 private fun largeScreensFinding(type: ProtoFinding.Type, data: MessageOrBuilder): ProtoFinding.Builder =
@@ -1100,9 +1077,6 @@ private fun largeScreensFinding(type: ProtoFinding.Type, data: MessageOrBuilder)
     .setFindingType(type)
     .setFindingSeverity(ProtoFinding.Severity.WARNING)
     .setFindingDataFromTyped(data)
-
-private fun capture(screenshotUrl: String, uiHierarchyUrl: String? = null): LargeScreensScreenCapture.Builder =
-  LargeScreensScreenCapture.newBuilder().setScreenshotUrl(screenshotUrl).apply { uiHierarchyUrl?.let { setUiHierarchyDownloadUrl(it) } }
 
 /** Converts this finding the way the client converts a finding from the server: from its JSON. */
 private fun ProtoFinding.toDomain(): AppFinding = toFindingJson().toDomain()
