@@ -111,13 +111,15 @@ class NlEditorProviderTest {
     Disposer.register(projectRule.testRootDisposable, editor)
     createdEditors.add(editor)
 
+    val surface =
+      withContext(Dispatchers.EDT) {
+        editor.selectSplitMode(userExplicitlyTriggered = false)
+        assertTrue(editor.isSplitMode())
+        editor.designerEditor.component.surface
+      }
+    val model = waitForAndReplaceWithSyncedModel(editor, file)
+
     withContext(Dispatchers.EDT) {
-      editor.selectSplitMode(userExplicitlyTriggered = false)
-      assertTrue(editor.isSplitMode())
-
-      val surface = editor.designerEditor.component.surface
-      val model = attachSyncedModelToSurface(editor, file)
-
       val textViewComponent = model.treeReader.find("textView")!!
       val buttonComponent = model.treeReader.find("button")!!
 
@@ -158,15 +160,9 @@ class NlEditorProviderTest {
         editor.selectSplitMode(userExplicitlyTriggered = false)
         editor.designerEditor.component.surface
       }
-    // Wait for DesignToolsSplitEditor's async model initialization before replacing it with a
-    // SyncNlModel that does not depend on RenderExecutor.
-    delayUntilCondition(delayPerIterationMs = 50, timeout = 30.seconds) {
-      withContext(Dispatchers.EDT) { surface.models.isNotEmpty() }
-    }
+    val model = waitForAndReplaceWithSyncedModel(editor, file)
     val (buttonComponent, buttonOffset) =
       withContext(Dispatchers.EDT) {
-        surface.removeModels(surface.models)
-        val model = attachSyncedModelToSurface(editor, file)
         model.treeReader.find("button")!! to editor.textEditor.editor.document.text.indexOf("<Button") + 1
       }
 
@@ -317,9 +313,10 @@ class NlEditorProviderTest {
       assertTrue(editor.isTextMode())
       assertFalse(editor.isDesignMode())
       assertFalse(editor.isSplitMode())
+    }
+    val model = waitForAndReplaceWithSyncedModel(editor, file)
 
-      val model = attachSyncedModelToSurface(editor, file)
-
+    withContext(Dispatchers.EDT) {
       val rootComponent = model.treeReader.components.first()
       NlWriteCommandActionUtil.run(rootComponent, "Add Button") {
         val button = rootComponent.createChild(BUTTON, null, InsertType.CREATE)
@@ -331,6 +328,21 @@ class NlEditorProviderTest {
       val documentText = editor.textEditor.editor.document.text
       assertThat(documentText).contains("<Button")
       assertThat(documentText).contains("android:text=\"@string/app_name\"")
+    }
+  }
+
+  /**
+   * Waits for [DesignToolsSplitEditor]'s async model initialization before replacing it with a [SyncNlModel] that does not depend on
+   * RenderExecutor, so the surface has a single synced model.
+   */
+  private suspend fun waitForAndReplaceWithSyncedModel(editor: DesignToolsSplitEditor, file: XmlFile): SyncNlModel {
+    val surface = editor.designerEditor.component.surface
+    delayUntilCondition(delayPerIterationMs = 50, timeout = 30.seconds) {
+      withContext(Dispatchers.EDT) { surface.models.isNotEmpty() }
+    }
+    return withContext(Dispatchers.EDT) {
+      surface.removeModels(surface.models)
+      attachSyncedModelToSurface(editor, file)
     }
   }
 
