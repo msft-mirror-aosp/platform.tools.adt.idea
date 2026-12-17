@@ -59,7 +59,8 @@ private enum class Setting(
   val alternateDefaultOutput: List<String> = emptyList(),
   val trimFunction: (String) -> String? = ::trimValue,
 ) {
-  DARK_THEME("cmd uimode night", listOf("Night mode: no")),
+  // Digital Wellbeing may switch the night mode to "custom_bedtime" shortly after the first boot of the device.
+  DARK_THEME("cmd uimode night", listOf("Night mode: no"), listOf("Night mode: custom_bedtime")),
   LOCALE("cmd locale get-app-locales $APPLICATION_ID", listOf("Locales for $APPLICATION_ID for user 0 are []")),
   FONT_SCALE("settings get system font_scale", listOf("1.0"), emptyList(), ::trimFontScaleValue),
   DENSITY("wm density", listOf("Physical density: 480")),
