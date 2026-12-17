@@ -38,12 +38,27 @@ CodecOutputBuffer::~CodecOutputBuffer() {
 bool CodecOutputBuffer::Deque(int64_t timeout_us) {
   index_ = AMediaCodec_dequeueOutputBuffer(codec_, &info_, timeout_us);
   if (index_ < 0) {
-    Log::W("%sAMediaCodec_dequeueOutputBuffer(..., %" PRId64 ") returned %ld", log_prefix_.c_str(), timeout_us, static_cast<long>(index_));
+    if (index_ != AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
+      Log::W("%sAMediaCodec_dequeueOutputBuffer(..., %" PRId64 ") returned %ld", log_prefix_.c_str(), timeout_us, static_cast<long>(index_));
+    }
     return false;
   }
+  return FetchBuffer("Deque");
+}
+
+bool CodecOutputBuffer::Acquire(int32_t index, const AMediaCodecBufferInfo& info) {
+  if (index < 0) {
+    return false;
+  }
+  index_ = index;
+  info_ = info;
+  return FetchBuffer("Acquire");
+}
+
+bool CodecOutputBuffer::FetchBuffer(const char* method) {
   if (Log::IsEnabled(Log::Level::VERBOSE)) {
-    Log::V("%sCodecOutputBuffer::Deque: index:%ld offset:%d size:%d flags:0x%x, presentationTimeUs:%" PRId64,
-           log_prefix_.c_str(), static_cast<long>(index_), info_.offset, info_.size, info_.flags, info_.presentationTimeUs);
+    Log::V("%sCodecOutputBuffer::%s: index:%ld offset:%d size:%d flags:0x%x, presentationTimeUs:%" PRId64,
+           log_prefix_.c_str(), method, static_cast<long>(index_), info_.offset, info_.size, info_.flags, info_.presentationTimeUs);
   }
   buffer_ = AMediaCodec_getOutputBuffer(codec_, static_cast<size_t>(index_), nullptr);
   if (buffer_ == nullptr) {

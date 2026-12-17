@@ -33,6 +33,8 @@ public:
   // Returns true if successful. If not, the error_code method can be used to get the error code
   // returned by AMediaCodec_dequeueOutputBuffer.
   [[nodiscard]] bool Deque(int64_t timeout_us);
+  // Attaches an output buffer index delivered by AMediaCodecOnAsyncOutputAvailable and fetches its data pointer.
+  [[nodiscard]] bool Acquire(int32_t index, const AMediaCodecBufferInfo& info);
 
   [[nodiscard]] bool IsEndOfStream() const { return (info_.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0; }
   [[nodiscard]] bool IsConfig() const { return (info_.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) != 0; }
@@ -44,6 +46,8 @@ public:
   [[nodiscard]] int error_code() const { return std::min(static_cast<int>(index_), 0); }
 
 private:
+  [[nodiscard]] bool FetchBuffer(const char* method);
+
   AMediaCodec* codec_;
   std::string log_prefix_;
   uint8_t* buffer_ = nullptr;

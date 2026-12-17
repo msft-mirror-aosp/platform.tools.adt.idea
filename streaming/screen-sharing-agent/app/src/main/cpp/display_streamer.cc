@@ -16,6 +16,8 @@
 
 #include "display_streamer.h"
 
+#include <dlfcn.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -38,6 +40,8 @@ constexpr int MAX_SUBSEQUENT_ERRORS = 5;
 constexpr int MIN_VIDEO_RESOLUTION = 128;
 constexpr duration INITIAL_FRAME_TIMEOUT = 500ms;
 constexpr duration MAX_FRAME_TIMEOUT = 30s;
+constexpr duration DEQUEUE_POLL_TIMEOUT = 20ms;  // Used only on API < 28, before AMediaCodec_setAsyncNotifyCallback.
+constexpr duration DEQUEUE_TIMEOUT_TOLERANCE = 2ms;
 constexpr int COLOR_FormatSurface = 0x7F000789;  // See android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface.
 constexpr int MAX_FRAME_RATE = 60;
 constexpr int REDUCED_FRAME_RATE = 30;  // Frame rate used for watches.
@@ -50,6 +54,14 @@ constexpr char const* AMEDIAFORMAT_KEY_COLOR_STANDARD = "color-standard";  // In
 constexpr int COLOR_STANDARD_BT601_NTSC = 4;  // See android.media.MediaFormat.COLOR_STANDARD_BT601_NTSC.
 constexpr double SQRT_2 = 1.41421356237;
 constexpr double SQRT_10 = 3.16227766017;
+
+// Resolved via dlsym because the agent targets API 26 while AMediaCodec_setAsyncNotifyCallback was added in API 28.
+using SetAsyncNotifyCallbackFn = media_status_t (*)(AMediaCodec*, AMediaCodecOnAsyncNotifyCallback, void*);
+
+SetAsyncNotifyCallbackFn ResolveSetAsyncNotifyCallback() {
+  static auto fn = reinterpret_cast<SetAsyncNotifyCallbackFn>(dlsym(RTLD_DEFAULT, "AMediaCodec_setAsyncNotifyCallback"));
+  return fn;
+}
 
 // Rounds the given number to the closest on logarithmic scale value of the for n * 10^k,
 // where n is one of 1, 2 or 5 and k is integer number.
@@ -208,7 +220,7 @@ void DisplayStreamer::Start() {
 
 void DisplayStreamer::Stop() {
   thread_handle_.Stop();
-  StopCodec();
+  RequestStopCodec();
   thread_handle_.Join();
   DeleteCodec();
 }
@@ -224,7 +236,7 @@ void DisplayStreamer::OnDisplayChanged(int32_t display_id) {
       // Ignore primary display changes on non-foldable phones. See b/348562991.
       (display_id != PRIMARY_DISPLAY_ID || !DeviceStateManager::GetSupportedDeviceStates(Jvm::GetJni()).empty())) {
     Log::D("DisplayStreamer::OnDisplayChanged(%d)", display_id);
-    StopCodec();
+    RequestStopCodec();
   }
 }
 
@@ -271,8 +283,7 @@ void DisplayStreamer::Run() {
            display_id_, stop_reason, frame_number_, frame_before_timeout, frame_timeout_.count());
     {
       unique_lock lock(mutex_);
-      if (codec_stop_pending_) {
-        codec_stop_pending_ = false;
+      if (ConsumeCodecStopPending()) {
         release_virtual_display();
         continue;  // Start another loop to refresh display information.
       }
@@ -314,8 +325,7 @@ void DisplayStreamer::Run() {
         SurfaceControl::ConfigureProjection(jni, display_token, new_surface, display_info, { 0, y, video_size.width, height });
       }
       surface = std::move(new_surface);
-      StartCodecUnlocked();
-      codec_running_ = true;
+      StartCodec();
       Size display_size = display_info.NaturalSize();  // The display dimensions in the canonical orientation.
       packet_header.display_width = display_size.width;
       packet_header.display_height = display_size.height;
@@ -381,29 +391,34 @@ DisplayStreamer::FrameStreamStopReason DisplayStreamer::ProcessFramesUntilCodecS
     VideoPacketHeader* packet_header, const AMediaFormat* sync_frame_request) {
   bool continue_streaming = true;
   bool request_sync_frame = true;
+  bool logged_dequeue = false;
   int32_t error_count = 0;
+  int32_t premature_timeout_count = 0;
   auto initial_frame_number = frame_number_;
-  while (continue_streaming && IsCodecRunning()) {
-    CodecOutputBuffer codec_buffer(codec_, StringPrintf("Display %d: ", display_id_));
-    if (frame_number_ == initial_frame_number) {
-      Log::D("Display %d: calling AMediaCodec_dequeueOutputBuffer", display_id_);
+  string log_prefix = StringPrintf("Display %d: ", display_id_);
+  steady_clock::time_point deadline = steady_clock::now() + frame_timeout_;
+  while (continue_streaming && !IsCodecStopPending()) {
+    CodecOutputBuffer codec_buffer(codec_, log_prefix);
+    bool log_first_wait = frame_number_ == initial_frame_number && !logged_dequeue;
+    FrameStreamStopReason stop_reason = FrameStreamStopReason::CODEC_STOPPED;
+    OutputBufferResult result = use_async_callback_
+        ? AcquireOutputBufferAsync(&codec_buffer, deadline, log_first_wait ? &logged_dequeue : nullptr, &error_count, &stop_reason)
+        : AcquireOutputBufferSync(
+            &codec_buffer, deadline, log_first_wait ? &logged_dequeue : nullptr, &error_count, &premature_timeout_count, &stop_reason);
+    if (result == OutputBufferResult::STOP) {
+      return stop_reason;
     }
-    steady_clock::time_point start_time = steady_clock::now();
-    if (!codec_buffer.Deque(duration_cast<microseconds>(frame_timeout_).count())) {
-      if (!IsCodecRunning()) {
-        return FrameStreamStopReason::CODEC_STOPPED;
-      }
-      if (codec_buffer.error_code() == AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
-        return steady_clock::now() - start_time >= frame_timeout_ ? FrameStreamStopReason::TIMEOUT : FrameStreamStopReason::CODEC_ERROR;
-      }
-      if (codec_buffer.error_code() <= AMEDIA_ERROR_BASE || ++error_count >= NUM_DEQUE_ATTEMPTS) {
-        return FrameStreamStopReason::CODEC_ERROR;
-      }
+    if (result == OutputBufferResult::RETRY) {
       continue;
     }
 
+    if (IsCodecStopPending()) {
+      return FrameStreamStopReason::CODEC_STOPPED;
+    }
     error_count = 0;
+    premature_timeout_count = 0;
     frame_timeout_ = MAX_FRAME_TIMEOUT;  // Use a lenient timeout for frames after the initial one.
+    deadline = steady_clock::now() + frame_timeout_;
     continue_streaming = !codec_buffer.IsEndOfStream();
     // Skip an AV1-specific data packet that is not a part of AV1 bitstream.
     // See https://aomediacodec.github.io/av1-spec/#obu-header-semantics.
@@ -452,6 +467,91 @@ DisplayStreamer::FrameStreamStopReason DisplayStreamer::ProcessFramesUntilCodecS
   return continue_streaming ? FrameStreamStopReason::CODEC_STOPPED : FrameStreamStopReason::END_OF_STREAM;
 }
 
+DisplayStreamer::OutputBufferResult DisplayStreamer::AcquireOutputBufferAsync(
+    CodecOutputBuffer* codec_buffer, steady_clock::time_point deadline,
+    bool* logged_wait, int32_t* error_count, FrameStreamStopReason* stop_reason) {
+  if (logged_wait != nullptr) {
+    Log::D("Display %d: waiting for first video frame", display_id_);
+    *logged_wait = true;
+  }
+  PendingOutputBuffer pending;
+  {
+    unique_lock lock(codec_event_mutex_);
+    codec_event_cv_.wait_until(lock, deadline, [&]() {
+      return codec_stop_pending_ || async_error_ != AMEDIA_OK || !output_buffers_.empty();
+    });
+    if (codec_stop_pending_) {
+      *stop_reason = FrameStreamStopReason::CODEC_STOPPED;
+      return OutputBufferResult::STOP;
+    }
+    if (async_error_ != AMEDIA_OK) {
+      *stop_reason = FrameStreamStopReason::CODEC_ERROR;
+      return OutputBufferResult::STOP;
+    }
+    if (output_buffers_.empty()) {
+      Log::W("Display %d: AMediaCodec output timed out after %lld ms", display_id_, frame_timeout_.count());
+      *stop_reason = FrameStreamStopReason::TIMEOUT;
+      return OutputBufferResult::STOP;
+    }
+    pending = output_buffers_.front();
+    output_buffers_.pop_front();
+  }
+  if (!codec_buffer->Acquire(pending.index, pending.info)) {
+    if (IsCodecStopPending()) {
+      *stop_reason = FrameStreamStopReason::CODEC_STOPPED;
+      return OutputBufferResult::STOP;
+    }
+    if (HasAsyncError() || ++(*error_count) >= NUM_DEQUE_ATTEMPTS) {
+      *stop_reason = FrameStreamStopReason::CODEC_ERROR;
+      return OutputBufferResult::STOP;
+    }
+    return OutputBufferResult::RETRY;
+  }
+  return OutputBufferResult::READY;
+}
+
+DisplayStreamer::OutputBufferResult DisplayStreamer::AcquireOutputBufferSync(
+    CodecOutputBuffer* codec_buffer, steady_clock::time_point deadline,
+    bool* logged_dequeue, int32_t* error_count, int32_t* premature_timeout_count, FrameStreamStopReason* stop_reason) {
+  if (logged_dequeue != nullptr) {
+    Log::D("Display %d: calling AMediaCodec_dequeueOutputBuffer", display_id_);
+    *logged_dequeue = true;
+  }
+  steady_clock::time_point start_time = steady_clock::now();
+  auto remaining = max(duration_cast<microseconds>(deadline - start_time), microseconds(0));
+  auto poll_timeout = min(remaining, duration_cast<microseconds>(DEQUEUE_POLL_TIMEOUT));
+  if (!codec_buffer->Deque(poll_timeout.count())) {
+    if (IsCodecStopPending()) {
+      *stop_reason = FrameStreamStopReason::CODEC_STOPPED;
+      return OutputBufferResult::STOP;
+    }
+    if (codec_buffer->error_code() == AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
+      steady_clock::time_point now = steady_clock::now();
+      if (now >= deadline) {
+        Log::W("Display %d: AMediaCodec_dequeueOutputBuffer timed out after %lld ms", display_id_, frame_timeout_.count());
+        *stop_reason = FrameStreamStopReason::TIMEOUT;
+        return OutputBufferResult::STOP;
+      }
+      if (poll_timeout > DEQUEUE_TIMEOUT_TOLERANCE && now - start_time < poll_timeout - DEQUEUE_TIMEOUT_TOLERANCE) {
+        if (++(*premature_timeout_count) >= NUM_DEQUE_ATTEMPTS) {
+          Log::W("Display %d: AMediaCodec_dequeueOutputBuffer returned AMEDIACODEC_INFO_TRY_AGAIN_LATER prematurely", display_id_);
+          *stop_reason = FrameStreamStopReason::CODEC_ERROR;
+          return OutputBufferResult::STOP;
+        }
+      } else {
+        *premature_timeout_count = 0;
+      }
+      return OutputBufferResult::RETRY;
+    }
+    if (codec_buffer->error_code() <= AMEDIA_ERROR_BASE || ++(*error_count) >= NUM_DEQUE_ATTEMPTS) {
+      *stop_reason = FrameStreamStopReason::CODEC_ERROR;
+      return OutputBufferResult::STOP;
+    }
+    return OutputBufferResult::RETRY;
+  }
+  return OutputBufferResult::READY;
+}
+
 void DisplayStreamer::SetVideoOrientation(int32_t orientation) {
   Log::D("Display %d: setting video orientation %d", display_id_, orientation);
   if (orientation == CURRENT_DISPLAY_ORIENTATION) {
@@ -459,7 +559,7 @@ void DisplayStreamer::SetVideoOrientation(int32_t orientation) {
     if (video_orientation_ >= 0) {
       Agent::GetSessionEnvironment().RestoreAccelerometerRotation();
       video_orientation_ = -1;
-      StopCodecUnlocked();
+      RequestStopCodec();
     }
     return;
   }
@@ -482,7 +582,7 @@ void DisplayStreamer::SetVideoOrientation(int32_t orientation) {
 
     if (video_orientation_ != orientation) {
       video_orientation_ = orientation;
-      StopCodecUnlocked();
+      RequestStopCodec();
     }
   }
 }
@@ -491,7 +591,7 @@ void DisplayStreamer::SetMaxVideoResolution(Size max_video_resolution) {
   unique_lock lock(mutex_);
   if (max_video_resolution_ != max_video_resolution) {
     max_video_resolution_ = max_video_resolution;
-    StopCodecUnlocked();
+    RequestStopCodec();
   }
 }
 
@@ -510,6 +610,30 @@ void DisplayStreamer::CreateCodec() {
     Log::Fatal(VIDEO_ENCODER_INITIALIZATION_ERROR, "Display %d: unable to create a %s video encoder",
                display_id_, codec_info_->name.c_str());
   }
+  use_async_callback_ = false;
+  if (Agent::feature_level() >= 28) {
+    if (SetAsyncNotifyCallbackFn set_async_callback = ResolveSetAsyncNotifyCallback()) {
+      AMediaCodecOnAsyncNotifyCallback callback = {
+          .onAsyncInputAvailable = nullptr,
+          .onAsyncOutputAvailable = OnAsyncOutputAvailable,
+          .onAsyncFormatChanged = OnAsyncFormatChanged,
+          .onAsyncError = OnAsyncError,
+      };
+      media_status_t status = set_async_callback(codec_, callback, this);
+      if (status == AMEDIA_OK) {
+        use_async_callback_ = true;
+      } else {
+        Log::W("Display %d: AMediaCodec_setAsyncNotifyCallback returned %d; falling back to polling", display_id_, status);
+        // Recreate the codec so libmediandk's internal mAsyncNotify does not stay non-null after a failed setCallback().
+        codec_.Reset();
+        codec_ = AMediaCodec_createCodecByName(codec_info_->name.c_str());
+        if (codec_.IsNull()) {
+          Log::Fatal(VIDEO_ENCODER_INITIALIZATION_ERROR, "Display %d: unable to create a %s video encoder",
+                     display_id_, codec_info_->name.c_str());
+        }
+      }
+    }
+  }
 }
 
 void DisplayStreamer::DeleteCodec() {
@@ -517,9 +641,13 @@ void DisplayStreamer::DeleteCodec() {
     Log::D("Display %d: deleting codec", display_id_);
     codec_.Reset();
   }
+  use_async_callback_ = false;
+  lock_guard lock(codec_event_mutex_);
+  output_buffers_.clear();
+  async_error_ = AMEDIA_OK;
 }
 
-void DisplayStreamer::StartCodecUnlocked() {
+void DisplayStreamer::StartCodec() {
   Log::D("Display %d: starting codec", display_id_);
   media_status_t status = AMediaCodec_start(codec_);
   if (status != AMEDIA_OK) {
@@ -529,11 +657,6 @@ void DisplayStreamer::StartCodecUnlocked() {
 }
 
 void DisplayStreamer::StopCodec() {
-  unique_lock lock(mutex_);
-  StopCodecUnlocked();
-}
-
-void DisplayStreamer::StopCodecUnlocked() {
   if (codec_running_) {
     Log::D("Display %d: stopping codec", display_id_);
     media_status_t status = AMediaCodec_stop(codec_);
@@ -541,21 +664,73 @@ void DisplayStreamer::StopCodecUnlocked() {
       Log::W("Display %d: AMediaCodec_stop returned %d", display_id_, status);
     }
     codec_running_ = false;
-  } else {
+  }
+  lock_guard lock(codec_event_mutex_);
+  codec_stop_pending_ = false;
+}
+
+void DisplayStreamer::RequestStopCodec() {
+  {
+    lock_guard lock(codec_event_mutex_);
     codec_stop_pending_ = true;
+  }
+  codec_event_cv_.notify_one();
+}
+
+bool DisplayStreamer::IsCodecStopPending() {
+  lock_guard lock(codec_event_mutex_);
+  return codec_stop_pending_;
+}
+
+bool DisplayStreamer::ConsumeCodecStopPending() {
+  lock_guard lock(codec_event_mutex_);
+  bool pending = codec_stop_pending_;
+  codec_stop_pending_ = false;
+  return pending;
+}
+
+bool DisplayStreamer::HasAsyncError() {
+  lock_guard lock(codec_event_mutex_);
+  return async_error_ != AMEDIA_OK;
+}
+
+void DisplayStreamer::OnAsyncOutputAvailable(AMediaCodec*, void* userdata, int32_t index, AMediaCodecBufferInfo* buffer_info) {
+  if (index < 0 || buffer_info == nullptr) {
+    return;
+  }
+  auto* streamer = static_cast<DisplayStreamer*>(userdata);
+  {
+    lock_guard lock(streamer->codec_event_mutex_);
+    streamer->output_buffers_.push_back({ index, *buffer_info });
+  }
+  streamer->codec_event_cv_.notify_one();
+}
+
+void DisplayStreamer::OnAsyncFormatChanged(AMediaCodec*, void* userdata, AMediaFormat* format) {
+  auto* streamer = static_cast<DisplayStreamer*>(userdata);
+  Log::D("Display %d: output format changed", streamer->display_id_);
+  if (format != nullptr) {
+    AMediaFormat_delete(format);
   }
 }
 
-bool DisplayStreamer::IsCodecRunning() {
-  unique_lock lock(mutex_);
-  return codec_running_;
+void DisplayStreamer::OnAsyncError(AMediaCodec*, void* userdata, media_status_t error, int32_t action_code, const char* detail) {
+  auto* streamer = static_cast<DisplayStreamer*>(userdata);
+  Log::W("Display %d: AMediaCodec error %d (action=%d): %s",
+         streamer->display_id_, error, action_code, detail != nullptr ? detail : "");
+  {
+    lock_guard lock(streamer->codec_event_mutex_);
+    if (streamer->async_error_ == AMEDIA_OK) {
+      streamer->async_error_ = error != AMEDIA_OK ? error : AMEDIA_ERROR_UNKNOWN;
+    }
+  }
+  streamer->codec_event_cv_.notify_one();
 }
 
 bool DisplayStreamer::ReduceBitRate() {
   if (bit_rate_ <= MIN_BIT_RATE) {
     return false;
   }
-  StopCodec();
   bit_rate_ = RoundToOneTwoFiveScale(bit_rate_ / 2); // NOLINT(*-integer-division)
   bit_rate_reduced_ = true;
   Log::I("Display %d: bit rate reduced to %d", display_id_, bit_rate_);
@@ -572,7 +747,7 @@ void DisplayStreamer::DisplayRotationWatcher::OnRotationChanged(int32_t new_rota
   Log::D("Display %d: DisplayRotationWatcher::OnRotationChanged: new_rotation=%d old_rotation=%d",
          display_streamer->display_id_, new_rotation, old_rotation);
   if (new_rotation != old_rotation) {
-    display_streamer->StopCodec();
+    display_streamer->RequestStopCodec();
   }
 }
 

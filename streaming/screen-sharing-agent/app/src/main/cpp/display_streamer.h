@@ -17,6 +17,8 @@
 #pragma once
 
 #include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <mutex>
 
 #include "accessors/display_manager.h"
@@ -31,6 +33,8 @@
 #include "video_packet_header.h"
 
 namespace screensharing {
+
+class CodecOutputBuffer;
 
 // Processes control socket commands.
 class DisplayStreamer : private DisplayManager::DisplayListener {
@@ -72,21 +76,40 @@ private:
     DISALLOW_COPY_AND_ASSIGN(DisplayRotationWatcher);
   };
 
+  struct PendingOutputBuffer {
+    int32_t index;
+    AMediaCodecBufferInfo info;
+  };
+
   enum class FrameStreamStopReason { CODEC_ERROR, TIMEOUT, CODEC_STOPPED, END_OF_STREAM };
+  enum class OutputBufferResult { READY, RETRY, STOP };
 
   void Run();
   // Returns true if the streaming should continue, otherwise false.
   FrameStreamStopReason ProcessFramesUntilCodecStopped(VideoPacketHeader* packet_header, const AMediaFormat* sync_frame_request);
+  OutputBufferResult AcquireOutputBufferAsync(
+      CodecOutputBuffer* codec_buffer, std::chrono::steady_clock::time_point deadline,
+      bool* logged_wait, int32_t* error_count, FrameStreamStopReason* stop_reason);
+  OutputBufferResult AcquireOutputBufferSync(
+      CodecOutputBuffer* codec_buffer, std::chrono::steady_clock::time_point deadline,
+      bool* logged_dequeue, int32_t* error_count, int32_t* premature_timeout_count, FrameStreamStopReason* stop_reason);
   void CreateCodec();
-  // Deletes the codec if it was created. The codec should not be running when this method is called. Safe to call multiple times.
+  // Deletes the codec if it was created and clears queued async events. The codec should not be running when this method is called.
   void DeleteCodec();
-  void StartCodecUnlocked();  // GUARDED_BY(mutex_)
-  // Stops the codec before deleting if it is running. Safe to call multiple times.
+  void StartCodec();
+  // Stops the codec if it is running and clears any pending stop request. Must be called only on the streamer thread.
   void StopCodec();
-  void StopCodecUnlocked();  // GUARDED_BY(mutex_)
-  bool IsCodecRunning();
+  // Requests the streamer thread to stop the codec and wakes any async wait. Safe to call from any thread.
+  void RequestStopCodec();
+  bool IsCodecStopPending();
+  bool ConsumeCodecStopPending();
+  bool HasAsyncError();
   // Returns true if the bit rate was deduced, false if it already reached allowed minimum.
   bool ReduceBitRate();
+
+  static void OnAsyncOutputAvailable(AMediaCodec* codec, void* userdata, int32_t index, AMediaCodecBufferInfo* buffer_info);
+  static void OnAsyncFormatChanged(AMediaCodec* codec, void* userdata, AMediaFormat* format);
+  static void OnAsyncError(AMediaCodec* codec, void* userdata, media_status_t error, int32_t action_code, const char* detail);
 
   void OnDisplayAdded(int32_t display_id) override;
   void OnDisplayRemoved(int32_t display_id) override;
@@ -103,12 +126,18 @@ private:
   bool bit_rate_reduced_ = false;
 
   MediaCodec codec_;
+  bool codec_running_ = false;  // Accessed only on the streamer thread.
+  bool use_async_callback_ = false;  // Accessed only on the streamer thread.
   std::recursive_mutex mutex_;
   DisplayInfo display_info_;  // GUARDED_BY(mutex_)
   Size max_video_resolution_;  // GUARDED_BY(mutex_)
   int32_t video_orientation_;  // GUARDED_BY(mutex_)
-  bool codec_running_ = false;  // GUARDED_BY(mutex_)
-  bool codec_stop_pending_ = false;  // GUARDED_BY(mutex_)
+  // Leaf lock: never acquire mutex_ or call AMediaCodec_* while holding codec_event_mutex_.
+  std::mutex codec_event_mutex_;
+  std::condition_variable codec_event_cv_;
+  bool codec_stop_pending_ = false;  // GUARDED_BY(codec_event_mutex_)
+  media_status_t async_error_ = AMEDIA_OK;  // GUARDED_BY(codec_event_mutex_)
+  std::deque<PendingOutputBuffer> output_buffers_;  // GUARDED_BY(codec_event_mutex_)
   ThreadHandle thread_handle_;
 
   DISALLOW_COPY_AND_ASSIGN(DisplayStreamer);
