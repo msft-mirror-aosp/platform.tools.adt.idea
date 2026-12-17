@@ -34,9 +34,7 @@ import com.intellij.openapi.actionSystem.ActionToolbarPosition
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
-import com.intellij.openapi.fileChooser.FileChooserDialog
-import com.intellij.openapi.fileChooser.ex.FileChooserDialogImpl
-import com.intellij.openapi.project.Project
+import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.util.Disposer
@@ -44,7 +42,6 @@ import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.util.text.HtmlChunk
 import com.intellij.openapi.util.text.StringUtil
-import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.ToolbarDecorator
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
@@ -61,7 +58,6 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.ListTableModel
 import java.awt.BorderLayout
 import java.awt.CardLayout
-import java.awt.Component
 import java.awt.KeyboardFocusManager
 import java.awt.event.ItemEvent
 import java.io.IOException
@@ -84,32 +80,23 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.annotations.NonNls
+import org.jetbrains.annotations.TestOnly
 import org.jetbrains.annotations.VisibleForTesting
 
 /** Extended controls dialog for replaying recorded Automotive sensor, GPS, and Vehicle HAL (VHAL) sessions. */
-internal class SensorReplayDialog(emulator: EmulatorController) :
-  AbstractExtendedControlsDialog(
-    emulator,
-    message("sensor.replay.dialog.title", emulator.emulatorId.avdName),
-    ::SensorReplayDialog,
-  ) {
+internal class SensorReplayDialog
+private constructor(
+  emulator: EmulatorController,
+  private val sessionLoaderOverride: ((Path, () -> Unit) -> SensorSessionItem)?,
+  private val recordSenderOverride: (suspend (SensorRecord, SessionMetadata) -> Unit)?,
+) : AbstractExtendedControlsDialog(emulator, message("sensor.replay.dialog.title", emulator.emulatorId.avdName), ::SensorReplayDialog) {
+
+  constructor(emulator: EmulatorController) : this(emulator, null, null)
 
   private val dialogJob = SupervisorJob(coroutineScope.coroutineContext[Job])
   private val dialogScope = CoroutineScope(coroutineScope.coroutineContext + dialogJob)
 
   private val savedSessions: MutableList<SensorSessionItem> = getOrCreateSavedSessions(emulator)
-
-  @VisibleForTesting
-  var sessionLoader: (Path, () -> Unit) -> SensorSessionItem = { path, checkCancelled ->
-    loadSensorSession(path, checkCancelled = checkCancelled)
-  }
-
-  @VisibleForTesting var recordSenderOverride: (suspend (SensorRecord, SessionMetadata) -> Unit)? = null
-
-  @VisibleForTesting
-  var fileChooserCreator: (FileChooserDescriptor, Component?, Project?) -> FileChooserDialog = { descriptor, parentComponent, project ->
-    if (parentComponent != null) FileChooserDialogImpl(descriptor, parentComponent, project) else FileChooserDialogImpl(descriptor, project)
-  }
 
   private var dictionary: VhalPropertyDictionary = VhalPropertyDictionary.DEFAULT
 
@@ -263,7 +250,7 @@ internal class SensorReplayDialog(emulator: EmulatorController) :
               if (!Files.isRegularFile(path)) {
                 null
               } else {
-                sessionLoader(path) { coroutineContext.ensureActive() }
+                loadSession(path) { coroutineContext.ensureActive() }
               }
             }
           } catch (_: EmptySensorSessionException) {
@@ -449,7 +436,8 @@ internal class SensorReplayDialog(emulator: EmulatorController) :
     val descriptor = createSensorFileChooserDescriptor()
     val parentComponent =
       (parent ?: dialogWrapper?.window ?: KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow)?.takeIf { it.isShowing }
-    val virtualFile = fileChooserCreator(descriptor, parentComponent, project).choose(project).firstOrNull() ?: return
+    val fileChooser = FileChooserFactory.getInstance().createFileChooser(descriptor, project, parentComponent)
+    val virtualFile = fileChooser.choose(project).firstOrNull() ?: return
     importSensorFile(virtualFile.toNioPath())
   }
 
@@ -467,7 +455,7 @@ internal class SensorReplayDialog(emulator: EmulatorController) :
       val sessionItem =
         try {
           withContext(Dispatchers.IO) {
-            sessionLoader(normalizedPath) { coroutineContext.ensureActive() }
+            loadSession(normalizedPath) { coroutineContext.ensureActive() }
           }
         } catch (_: EmptySensorSessionException) {
           withContext(Dispatchers.EdtAnyModality) {
@@ -646,6 +634,11 @@ internal class SensorReplayDialog(emulator: EmulatorController) :
     ActivityTracker.getInstance().inc()
   }
 
+  private fun loadSession(path: Path, checkCancelled: () -> Unit): SensorSessionItem {
+    val override = sessionLoaderOverride
+    return if (override != null) override(path, checkCancelled) else loadSensorSession(path, checkCancelled = checkCancelled)
+  }
+
   private suspend fun dispatchSensorRecord(record: SensorRecord, metadata: SessionMetadata) {
     val override = recordSenderOverride
     if (override != null) {
@@ -675,6 +668,17 @@ internal class SensorReplayDialog(emulator: EmulatorController) :
     )
 
   companion object {
+    /**
+     * Creates a dialog that uses [sessionLoader] instead of [loadSensorSession] to load session files, and [recordSender] instead of
+     * [sendSensorRecordToEmulator] to dispatch sensor records. A null value keeps the production behavior.
+     */
+    @TestOnly
+    fun createForTest(
+      emulator: EmulatorController,
+      sessionLoader: ((Path, () -> Unit) -> SensorSessionItem)? = null,
+      recordSender: (suspend (SensorRecord, SessionMetadata) -> Unit)? = null,
+    ): SensorReplayDialog = SensorReplayDialog(emulator, sessionLoader, recordSender)
+
     @NonNls @VisibleForTesting const val SAVED_SENSOR_FILES_PROPERTY = "com.android.tools.idea.streaming.emulator.sensor.replay.saved.files"
 
     private val SAVED_SESSIONS_KEY =
@@ -689,13 +693,19 @@ internal class SensorReplayDialog(emulator: EmulatorController) :
     private const val MAX_SENSORS_PREVIEW_CHARS = 48
 
     private fun createSensorFileChooserDescriptor(): FileChooserDescriptor =
+      @Suppress("UnstableApiUsage")
       FileChooserDescriptorFactory.singleFile()
         .withTitle(message("sensor.replay.dialog.import.chooser.title"))
         .withDescription(message("sensor.replay.dialog.import.chooser.description"))
-        .withFileFilter(::isSupportedSensorFile)
+        // The path filter controls visibility and selectability of files in the universal file chooser.
+        .withPathFilter { path -> isSupportedSensorFileName(path.fileName?.toString() ?: "") }
+        // The file filter is only a backup. It is used for the final eligibility check of the chosen files
+        // and for filtering in case the platform substitutes a file chooser that ignores the path filter.
+        .withFileFilter { file -> isSupportedSensorFileName(file.name) }
+        // Native file choosers ignore the path filter.
+        .apply { isForcedToUseIdeaFileChooser = true }
 
-    private fun isSupportedSensorFile(file: VirtualFile): Boolean {
-      val name = file.name
+    private fun isSupportedSensorFileName(name: String): Boolean {
       val dotIndex = name.lastIndexOf('.')
       if (dotIndex <= 0 || dotIndex == name.lastIndex) {
         return true

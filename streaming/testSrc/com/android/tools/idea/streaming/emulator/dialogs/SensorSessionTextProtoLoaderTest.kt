@@ -198,7 +198,7 @@ class SensorSessionTextProtoLoaderTest {
 
     textProtoFile.writeText(TextFormat.printer().printToString(session))
 
-    importSensorFile(ui, dialogController, textProtoFile)
+    importSensorFile(ui, textProtoFile)
     val savedTable = ui.getComponent<TableView<*>> { it.name == "savedSessionsTable" }
     waitForCondition(5.seconds) { savedTable.rowCount == 1 }
 
@@ -249,17 +249,20 @@ class SensorSessionTextProtoLoaderTest {
   @Test
   fun testTextProtoDialectsStreamingSkipAndDiskSpill() {
     val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator(emulatorRule)
-    val dialogController = SensorReplayDialog(emulatorController)
     // Force external k-way merge sort spillover to DiskBackedRecordStore on textproto input.
-    dialogController.sessionLoader = { path, checkCancelled ->
-      loadSensorSession(
-        file = path,
-        maxInMemoryBytes = 256,
-        checkpointIntervalBytes = 96,
-        maxMergeFanIn = 2,
-        checkCancelled = checkCancelled,
+    val dialogController =
+      SensorReplayDialog.createForTest(
+        emulatorController,
+        sessionLoader = { path, checkCancelled ->
+          loadSensorSession(
+            file = path,
+            maxInMemoryBytes = 256,
+            checkpointIntervalBytes = 96,
+            maxMergeFanIn = 2,
+            checkCancelled = checkCancelled,
+          )
+        },
       )
-    }
 
     val dialog = dialogController.show(projectRule.project)
     val ui = FakeUi(dialog.rootPane)
@@ -340,7 +343,7 @@ class SensorSessionTextProtoLoaderTest {
       writer.write("]\n")
     }
 
-    importSensorFile(ui, dialogController, txtpbFile)
+    importSensorFile(ui, txtpbFile)
     val savedTable = ui.getComponent<TableView<SensorSessionItem>> { it.name == "savedSessionsTable" }
     waitForCondition(10.seconds) { savedTable.rowCount == 1 }
 
@@ -375,7 +378,7 @@ class SensorSessionTextProtoLoaderTest {
       """
         .trimIndent()
     )
-    importSensorFile(ui, dialogController, extensionlessFile)
+    importSensorFile(ui, extensionlessFile)
     waitForCondition(5.seconds) { savedTable.rowCount == 2 }
 
     // Removing the disk-backed textproto session deletes its temporary backing file.
@@ -397,13 +400,13 @@ class SensorSessionTextProtoLoaderTest {
     // 1. 0-byte .textproto file -> Empty file error.
     val emptyTextProto = tempDir.resolve("empty.textproto")
     emptyTextProto.writeBytes(ByteArray(0))
-    importSensorFile(ui, dialogController, emptyTextProto)
+    importSensorFile(ui, emptyTextProto)
     waitForCondition(5.seconds) { hasValidationError(ui, "Sensor file 'empty.textproto' is empty") }
 
     // 2. HTML page saved with .textproto extension -> Invalid file error.
     val htmlTextProto = tempDir.resolve("gothenburg_hamburg_dummy_detection.textproto")
     htmlTextProto.writeText("<!DOCTYPE html><html lang=\"en\"><head><title>Sign in</title></head><body></body></html>")
-    importSensorFile(ui, dialogController, htmlTextProto)
+    importSensorFile(ui, htmlTextProto)
     waitForCondition(5.seconds) {
       hasValidationError(ui, "Unable to parse sensor file 'gothenburg_hamburg_dummy_detection.textproto'")
     }
@@ -411,37 +414,37 @@ class SensorSessionTextProtoLoaderTest {
     // 3. Wrong-schema .textproto (valid textproto syntax for a different proto message without session_metadata or sensor_records).
     val wrongSchemaFile = tempDir.resolve("wrong_schema.textproto")
     wrongSchemaFile.writeText("packets { id: 1 payload: \"abc\" }\n")
-    importSensorFile(ui, dialogController, wrongSchemaFile)
+    importSensorFile(ui, wrongSchemaFile)
     waitForCondition(5.seconds) { hasValidationError(ui, "Unable to parse sensor file 'wrong_schema.textproto'") }
 
     // 4. Comment-only .textproto with neither metadata nor records.
     val commentOnlyFile = tempDir.resolve("comments_only.textproto")
     commentOnlyFile.writeText("# Just a comment\n   \n")
-    importSensorFile(ui, dialogController, commentOnlyFile)
+    importSensorFile(ui, commentOnlyFile)
     waitForCondition(5.seconds) { hasValidationError(ui, "Unable to parse sensor file 'comments_only.textproto'") }
 
     // 5. Truncated .textproto missing closing brace.
     val truncatedTextProto = tempDir.resolve("truncated.textproto")
     truncatedTextProto.writeText("sensor_records { timestamp_ns: 100000")
-    importSensorFile(ui, dialogController, truncatedTextProto)
+    importSensorFile(ui, truncatedTextProto)
     waitForCondition(5.seconds) { hasValidationError(ui, "Unable to parse sensor file 'truncated.textproto'") }
 
     // 6. Invalid scalar type and invalid escape sequence in skipped string.
     val badEscapeFile = tempDir.resolve("bad_escape.pbtxt")
     badEscapeFile.writeText("sensor_records { timestamp_ns: 100 image: \"\\xZZ\" }")
-    importSensorFile(ui, dialogController, badEscapeFile)
+    importSensorFile(ui, badEscapeFile)
     waitForCondition(5.seconds) { hasValidationError(ui, "Unable to parse sensor file 'bad_escape.pbtxt'") }
 
     // 7. Out-of-range > 32-bit coordinate in lat_e7/lng_e7 fails cleanly.
     val overflowCoordFile = tempDir.resolve("overflow_coord.textproto")
     overflowCoordFile.writeText("sensor_records { timestamp_ns: 100 locations { provider: GPS point { lat_e7: 0 lng_e7: 4294967296 } } }")
-    importSensorFile(ui, dialogController, overflowCoordFile)
+    importSensorFile(ui, overflowCoordFile)
     waitForCondition(5.seconds) { hasValidationError(ui, "Unable to parse sensor file 'overflow_coord.textproto'") }
 
     // 8. Deeply nested unknown messages (>64 levels) fail cleanly without StackOverflowError.
     val deepTextProto = tempDir.resolve("deep_nested.textproto")
     deepTextProto.writeText("u {".repeat(100) + "a: 1" + "}".repeat(100))
-    importSensorFile(ui, dialogController, deepTextProto)
+    importSensorFile(ui, deepTextProto)
     waitForCondition(5.seconds) { hasValidationError(ui, "Unable to parse sensor file 'deep_nested.textproto'") }
 
     dialog.close(DialogWrapper.CLOSE_EXIT_CODE)

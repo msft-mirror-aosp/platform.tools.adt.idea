@@ -33,11 +33,11 @@ import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.Ses
 import com.google.common.truth.Truth.assertThat
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileChooser.FileChooserDialog
-import com.intellij.openapi.fileChooser.ex.FileChooserDialogImpl
-import com.intellij.openapi.fileChooser.ex.FileSystemTreeImpl
+import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.fileChooser.impl.FileChooserUtil
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
@@ -46,10 +46,10 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.LoggedErrorProcessor
-import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.RuleChain
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.testFramework.replaceService
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
@@ -70,6 +70,10 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
 /** Tests for [SensorReplayDialog]. */
 @RunsInEdt
@@ -142,7 +146,7 @@ class SensorReplayDialogTest {
         .build()
     sessionFile1.writeBytes(session1.toByteArray())
 
-    importSensorFile(ui, dialogController, sessionFile1)
+    importSensorFile(ui, sessionFile1)
     waitForCondition(5.seconds) { (savedTable.rowCount == 1) && detailsPanel.isVisible }
 
     assertThat(emptyStatePanel.isVisible).isFalse()
@@ -183,7 +187,7 @@ class SensorReplayDialogTest {
     val session2 = SensorSession.newBuilder().addSensorRecords(SensorRecord.newBuilder().setTimestampNs(500_000_000L)).build()
     sessionFile2.writeBytes(session2.toByteArray())
 
-    importSensorFile(ui, dialogController, sessionFile2)
+    importSensorFile(ui, sessionFile2)
     waitForCondition(5.seconds) { savedTable.rowCount == 2 }
     assertThat(savedTable.selectedRow).isEqualTo(1)
     assertThat(ui.getComponent<JBLabel> { it.name == "fileNameValueLabel" }.text).isEqualTo("minimal_session.pb")
@@ -242,13 +246,13 @@ class SensorReplayDialogTest {
     // Empty file.
     val emptyFile = tempDir.resolve("empty.pb")
     Files.createFile(emptyFile)
-    importSensorFile(ui, dialogController, emptyFile)
+    importSensorFile(ui, emptyFile)
     waitForCondition(5.seconds) { hasValidationError(ui, "Sensor file 'empty.pb' is empty") }
 
     // Corrupt file.
     val corruptFile = tempDir.resolve("corrupt.pb")
     corruptFile.writeText("This is not a valid binary SensorSession protobuf")
-    importSensorFile(ui, dialogController, corruptFile)
+    importSensorFile(ui, corruptFile)
     waitForCondition(5.seconds) { hasValidationError(ui, "Unable to parse sensor file 'corrupt.pb'") }
 
     // Valid file followed by duplicate import.
@@ -256,11 +260,11 @@ class SensorReplayDialogTest {
     validFile.writeBytes(
       SensorSession.newBuilder().addSensorRecords(SensorRecord.newBuilder().setTimestampNs(100_000_000L)).build().toByteArray()
     )
-    importSensorFile(ui, dialogController, validFile)
+    importSensorFile(ui, validFile)
     val savedTable = ui.getComponent<TableView<*>> { it.name == "savedSessionsTable" }
     waitForCondition(5.seconds) { savedTable.rowCount == 1 }
 
-    importSensorFile(ui, dialogController, validFile)
+    importSensorFile(ui, validFile)
     waitForCondition(5.seconds) { hasValidationError(ui, "Sensor file 'valid.pb' has already been imported") }
     assertThat(savedTable.rowCount).isEqualTo(1)
 
@@ -288,13 +292,13 @@ class SensorReplayDialogTest {
         .build()
         .toByteArray()
     truncatedFile.writeBytes(validBytes.copyOf(validBytes.size - 5))
-    importSensorFile(ui, dialogController, truncatedFile)
+    importSensorFile(ui, truncatedFile)
     waitForCondition(5.seconds) { hasValidationError(ui, "Unable to parse sensor file 'truncated.pb'") }
 
     // Deeply nested START_GROUP tags (0x0B) must fail cleanly without StackOverflowError.
     val deepGroupFile = tempDir.resolve("deep_groups.pb")
     deepGroupFile.writeBytes(ByteArray(500) { 0x0B })
-    importSensorFile(ui, dialogController, deepGroupFile)
+    importSensorFile(ui, deepGroupFile)
     waitForCondition(5.seconds) { hasValidationError(ui, "Unable to parse sensor file 'deep_groups.pb'") }
 
     dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
@@ -303,8 +307,8 @@ class SensorReplayDialogTest {
   @Test
   fun testErrorsAndUncheckedExceptionsAreNotSwallowed() {
     val (_, emulatorController) = createAndStartAutomotiveEmulator(emulatorRule)
-    val dialogController = SensorReplayDialog(emulatorController)
-    val dialog = dialogController.show(projectRule.project)
+    val testDialog = TestSensorReplayDialog(emulatorController)
+    val dialog = testDialog.controller.show(projectRule.project)
     val ui = FakeUi(dialog.rootPane)
 
     val tempDir = Files.createTempDirectory("sensor-replay-uncaught")
@@ -333,8 +337,8 @@ class SensorReplayDialogTest {
 
     LoggedErrorProcessor.executeWith<RuntimeException>(processor) {
       // Unchecked RuntimeException during import must propagate to Logger.error rather than being swallowed as a parse error.
-      dialogController.sessionLoader = { _, _ -> throw IllegalStateException("Simulated unchecked import bug") }
-      importSensorFile(ui, dialogController, dummyFile)
+      testDialog.sessionLoader = { _, _ -> throw IllegalStateException("Simulated unchecked import bug") }
+      importSensorFile(ui, dummyFile)
       waitForCondition(5.seconds) {
         loggedThrowables.any { it is IllegalStateException && it.message == "Simulated unchecked import bug" }
       }
@@ -342,15 +346,15 @@ class SensorReplayDialogTest {
 
       // Error during import must propagate to Logger.error rather than being swallowed as a parse error.
       loggedThrowables.clear()
-      dialogController.sessionLoader = { _, _ -> throw AssertionError("Simulated import error") }
-      importSensorFile(ui, dialogController, dummyFile)
+      testDialog.sessionLoader = { _, _ -> throw AssertionError("Simulated import error") }
+      importSensorFile(ui, dummyFile)
       waitForCondition(5.seconds) { loggedThrowables.any { it is AssertionError && it.message == "Simulated import error" } }
       assertThat(hasValidationError(ui, "Unable to parse sensor file")).isFalse()
 
       // Import a real session, then verify expected gRPC StatusRuntimeException vs unexpected RuntimeException/Error during playback.
       loggedThrowables.clear()
-      dialogController.sessionLoader = { path, checkCancelled -> loadSensorSession(path, checkCancelled = checkCancelled) }
-      importSensorFile(ui, dialogController, dummyFile)
+      testDialog.sessionLoader = null
+      importSensorFile(ui, dummyFile)
       val savedTable = ui.getComponent<TableView<*>> { it.name == "savedSessionsTable" }
       waitForCondition(5.seconds) { savedTable.rowCount == 1 }
 
@@ -359,7 +363,7 @@ class SensorReplayDialogTest {
       speedCombo.selectSpeed("100X")
 
       // Expected gRPC StatusRuntimeException shows error in dialog and does NOT log Logger.error.
-      dialogController.recordSenderOverride = { _, _ ->
+      testDialog.recordSender = { _, _ ->
         throw StatusRuntimeException(Status.UNAVAILABLE.withDescription("Simulated gRPC disconnect"))
       }
       ui.clickOn(playPauseButton)
@@ -367,7 +371,7 @@ class SensorReplayDialogTest {
       assertThat(loggedThrowables).isEmpty()
 
       // Unchecked RuntimeException during playback resets UI controls and propagates to Logger.error.
-      dialogController.recordSenderOverride = { _, _ -> throw IllegalStateException("Simulated playback bug") }
+      testDialog.recordSender = { _, _ -> throw IllegalStateException("Simulated playback bug") }
       ui.clickOn(playPauseButton)
       waitForCondition(5.seconds) {
         !playPauseButton.isPlayingState && loggedThrowables.any { it is IllegalStateException && it.message == "Simulated playback bug" }
@@ -377,7 +381,7 @@ class SensorReplayDialogTest {
 
       // Error during seek propagates to Logger.error rather than showing a validation message.
       loggedThrowables.clear()
-      dialogController.recordSenderOverride = { _, _ -> throw AssertionError("Simulated seek error") }
+      testDialog.recordSender = { _, _ -> throw AssertionError("Simulated seek error") }
       val slider = ui.getComponent<JSlider> { it.name == "playbackSlider" }
       slider.value = 1000
       waitForCondition(5.seconds) { loggedThrowables.any { it is AssertionError && it.message == "Simulated seek error" } }
@@ -436,46 +440,36 @@ class SensorReplayDialogTest {
     val pngVirtualFile = checkNotNull(localFs.refreshAndFindFileByNioFile(tempDir.resolve("image.png")))
     val speedBumpVirtualFile = checkNotNull(localFs.refreshAndFindFileByNioFile(tempDir.resolve("2024-03-14_02.59.23_speed-bump")))
 
-    val defaultChooserCreator = dialogController.fileChooserCreator
     var capturedDescriptor: FileChooserDescriptor? = null
-    dialogController.fileChooserCreator = { descriptor, parentComponent, project ->
+    val fileChooserFactory = mock<FileChooserFactory>()
+    whenever(fileChooserFactory.createFileChooser(any(), anyOrNull(), anyOrNull())).thenAnswer { invocation ->
+      val descriptor = invocation.getArgument<FileChooserDescriptor>(0)
       capturedDescriptor = descriptor
-      val defaultChooser = defaultChooserCreator(descriptor, parentComponent, project)
-      try {
-        assertThat(defaultChooser).isInstanceOf(FileChooserDialogImpl::class.java)
-      } finally {
-        Disposer.dispose((defaultChooser as DialogWrapper).disposable)
-      }
       FileChooserDialog { _, _ ->
         FileChooserUtil.getChosenFiles(descriptor, listOf(pngVirtualFile, speedBumpVirtualFile)).toTypedArray()
       }
     }
-    performAddAction(ui)
+    val fileChooserFactoryDisposable = Disposer.newDisposable("fileChooserFactory")
+    try {
+      ApplicationManager.getApplication().replaceService(FileChooserFactory::class.java, fileChooserFactory, fileChooserFactoryDisposable)
+      performAddAction(ui)
+    } finally {
+      Disposer.dispose(fileChooserFactoryDisposable)
+    }
 
     val savedTable = ui.getComponent<TableView<SensorSessionItem>> { it.name == "savedSessionsTable" }
     waitForCondition(5.seconds) { savedTable.rowCount == 1 }
     assertThat(savedTable.items.single().fileName).isEqualTo("2024-03-14_02.59.23_speed-bump")
 
     val descriptor = checkNotNull(capturedDescriptor)
-    val tempDirVirtualFile = checkNotNull(localFs.refreshAndFindFileByNioFile(tempDir))
-    val fileSystemTree = FileSystemTreeImpl(projectRule.project, FileChooserDescriptor(descriptor).withRoots(tempDirVirtualFile))
-    Disposer.register(dialog.disposable, fileSystemTree)
-
-    var pngSelectDone = false
-    fileSystemTree.select(pngVirtualFile) { pngSelectDone = true }
-    waitForCondition(5.seconds) {
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-      pngSelectDone
+    assertThat(descriptor.isForcedToUseIdeaFileChooser).isTrue()
+    @Suppress("UnstableApiUsage") val pathFilter = checkNotNull(descriptor.pathFilter)
+    for (name in allowedNames + ".hidden_session") {
+      assertThat(pathFilter.test(tempDir.resolve(name))).named("pathFilter($name)").isTrue()
     }
-    assertThat(fileSystemTree.selectedFile).isNotEqualTo(pngVirtualFile)
-
-    var speedBumpSelectDone = false
-    fileSystemTree.select(speedBumpVirtualFile) { speedBumpSelectDone = true }
-    waitForCondition(5.seconds) {
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-      speedBumpSelectDone
+    for (name in disallowedNames + ".hidden.txt") {
+      assertThat(pathFilter.test(tempDir.resolve(name))).named("pathFilter($name)").isFalse()
     }
-    assertThat(fileSystemTree.selectedFile).isEqualTo(speedBumpVirtualFile)
 
     for (name in allowedNames) {
       val vf = checkNotNull(localFs.refreshAndFindFileByNioFile(tempDir.resolve(name))) { "Missing VirtualFile for $name" }
@@ -573,9 +567,9 @@ class SensorReplayDialogTest {
     val ui1 = FakeUi(dialog1.rootPane)
     val savedTable1 = ui1.getComponent<TableView<SensorSessionItem>> { it.name == "savedSessionsTable" }
 
-    importSensorFile(ui1, dialogController1, tempDir.resolve("./first_drive.pb"))
+    importSensorFile(ui1, tempDir.resolve("./first_drive.pb"))
     waitForCondition(5.seconds) { savedTable1.rowCount == 1 }
-    importSensorFile(ui1, dialogController1, file2)
+    importSensorFile(ui1, file2)
     waitForCondition(5.seconds) { savedTable1.rowCount == 2 }
 
     val properties = PropertiesComponent.getInstance()
@@ -595,14 +589,17 @@ class SensorReplayDialogTest {
     val (_, emulatorControllerCancel) = createAndStartAutomotiveEmulator(emulatorRule)
     val startedLatch = CountDownLatch(1)
     val releaseLatch = CountDownLatch(1)
-    val dialogControllerCancel = SensorReplayDialog(emulatorControllerCancel)
-    dialogControllerCancel.sessionLoader = { path, checkCancelled ->
-      startedLatch.countDown()
-      while (!releaseLatch.await(10, TimeUnit.MILLISECONDS)) {
-        checkCancelled()
-      }
-      loadSensorSession(path, checkCancelled = checkCancelled)
-    }
+    val dialogControllerCancel =
+      SensorReplayDialog.createForTest(
+        emulatorControllerCancel,
+        sessionLoader = { path, checkCancelled ->
+          startedLatch.countDown()
+          while (!releaseLatch.await(10, TimeUnit.MILLISECONDS)) {
+            checkCancelled()
+          }
+          loadSensorSession(path, checkCancelled = checkCancelled)
+        },
+      )
     val dialogCancel = dialogControllerCancel.show(projectRule.project)
     waitForCondition(5.seconds) { startedLatch.count == 0L }
     dialogCancel.close(DialogWrapper.CLOSE_EXIT_CODE)

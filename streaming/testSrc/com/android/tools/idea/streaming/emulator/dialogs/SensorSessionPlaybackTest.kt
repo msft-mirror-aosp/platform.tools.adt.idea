@@ -100,8 +100,8 @@ class SensorSessionPlaybackTest {
   @Test
   fun testSeekPlayPauseAndResume() {
     val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator(emulatorRule)
-    val dialogController = SensorReplayDialog(emulatorController)
-    val dialog = dialogController.show(projectRule.project)
+    val testDialog = TestSensorReplayDialog(emulatorController)
+    val dialog = testDialog.controller.show(projectRule.project)
     val ui = FakeUi(dialog.rootPane)
 
     val tempDir = Files.createTempDirectory("sensor-replay-playback")
@@ -198,7 +198,7 @@ class SensorSessionPlaybackTest {
         .build()
     sessionFile.writeBytes(session.toByteArray())
 
-    importSensorFile(ui, dialogController, sessionFile)
+    importSensorFile(ui, sessionFile)
     val savedTable = ui.getComponent<TableView<*>> { it.name == "savedSessionsTable" }
     waitForCondition(5.seconds) { savedTable.rowCount == 1 }
 
@@ -275,7 +275,7 @@ class SensorSessionPlaybackTest {
         .build()
         .toByteArray()
     )
-    importSensorFile(ui, dialogController, pauseResumeSessionFile)
+    importSensorFile(ui, pauseResumeSessionFile)
     waitForCondition(5.seconds) { savedTable.rowCount == 2 }
 
     speedCombo.selectSpeed("1X")
@@ -314,7 +314,7 @@ class SensorSessionPlaybackTest {
 
     // Verify Play -> Pause -> Play does not re-dispatch already-played records on resume.
     val dispatchedTimestamps = CopyOnWriteArrayList<Long>()
-    dialogController.recordSenderOverride = { record, _ -> dispatchedTimestamps.add(record.timestampNs) }
+    testDialog.recordSender = { record, _ -> dispatchedTimestamps.add(record.timestampNs) }
     speedCombo.selectSpeed("1X")
     ui.clickOn(playPauseButton)
     waitForCondition(5.seconds) { dispatchedTimestamps.contains(50_000_000L) && slider.value > 25 }
@@ -327,7 +327,7 @@ class SensorSessionPlaybackTest {
     assertThat(dispatchedTimestamps).containsExactly(50_000_000L, 2_000_000_000L).inOrder()
 
     // Test changing playback speed live while playing (0.1X -> 100X and 10X -> 0.1X).
-    dialogController.recordSenderOverride = null
+    testDialog.recordSender = null
     val liveSpeedSessionFile = tempDir.resolve("live_speed_session.pb")
     liveSpeedSessionFile.writeBytes(
       SensorSession.newBuilder()
@@ -349,7 +349,7 @@ class SensorSessionPlaybackTest {
         .build()
         .toByteArray()
     )
-    importSensorFile(ui, dialogController, liveSpeedSessionFile)
+    importSensorFile(ui, liveSpeedSessionFile)
     waitForCondition(5.seconds) { savedTable.rowCount == 3 }
 
     // Start at 0.1X (10s session would take 100s wall time), then switch to 100X while playing so it finishes within ~100ms.
@@ -406,8 +406,8 @@ class SensorSessionPlaybackTest {
   @Test
   fun testHighSpeedPlaybackCoalescesDenseRecords() {
     val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator(emulatorRule)
-    val dialogController = SensorReplayDialog(emulatorController)
-    val dialog = dialogController.show(projectRule.project)
+    val testDialog = TestSensorReplayDialog(emulatorController)
+    val dialog = testDialog.controller.show(projectRule.project)
     val ui = FakeUi(dialog.rootPane)
 
     val tempDir = Files.createTempDirectory("sensor-replay-100x")
@@ -466,7 +466,7 @@ class SensorSessionPlaybackTest {
     }
     denseFile.writeBytes(sessionBuilder.build().toByteArray())
 
-    importSensorFile(ui, dialogController, denseFile)
+    importSensorFile(ui, denseFile)
     val savedTable = ui.getComponent<TableView<*>> { it.name == "savedSessionsTable" }
     waitForCondition(5.seconds) { savedTable.rowCount == 1 }
 
@@ -475,7 +475,7 @@ class SensorSessionPlaybackTest {
     speedCombo.selectSpeed("100X")
 
     val dispatchedBatches = CopyOnWriteArrayList<SensorRecord>()
-    dialogController.recordSenderOverride = { record, _ ->
+    testDialog.recordSender = { record, _ ->
       delay(3.milliseconds)
       dispatchedBatches.add(record)
     }
@@ -492,7 +492,7 @@ class SensorSessionPlaybackTest {
     assertThat(finalBatch.locationsList.any { it.provider == PositionProvider.GPS }).isTrue()
 
     // Also verify end-to-end 100X playback against FakeEmulator over real gRPC calls.
-    dialogController.recordSenderOverride = null
+    testDialog.recordSender = null
     ui.clickOn(playPauseButton)
     waitForCondition(2.seconds) {
       !playPauseButton.isPlayingState && fakeEmulator.getVehicleProperty(VehicleProperty.PERF_VEHICLE_SPEED)?.getFloatValues(0) == 100f
@@ -544,7 +544,7 @@ class SensorSessionPlaybackTest {
 
       assertThat(Files.size(hugeFile)).isGreaterThan(Int.MAX_VALUE.toLong())
 
-      importSensorFile(ui, dialogController, hugeFile)
+      importSensorFile(ui, hugeFile)
       val savedTable = ui.getComponent<TableView<SensorSessionItem>> { it.name == "savedSessionsTable" }
       waitForCondition(5.seconds) { savedTable.rowCount == 1 }
 
@@ -568,17 +568,20 @@ class SensorSessionPlaybackTest {
   @Test
   fun testDiskBackedExternalSortCheckpointsAndTempFileCleanup() {
     val (fakeEmulator, emulatorController) = createAndStartAutomotiveEmulator(emulatorRule)
-    val dialogController = SensorReplayDialog(emulatorController)
     // Force external k-way merge sort with small in-memory chunk size, small checkpoint interval, and multi-pass fan-in of 2.
-    dialogController.sessionLoader = { path, checkCancelled ->
-      loadSensorSession(
-        file = path,
-        maxInMemoryBytes = 256,
-        checkpointIntervalBytes = 96,
-        maxMergeFanIn = 2,
-        checkCancelled = checkCancelled,
+    val dialogController =
+      SensorReplayDialog.createForTest(
+        emulatorController,
+        sessionLoader = { path, checkCancelled ->
+          loadSensorSession(
+            file = path,
+            maxInMemoryBytes = 256,
+            checkpointIntervalBytes = 96,
+            maxMergeFanIn = 2,
+            checkCancelled = checkCancelled,
+          )
+        },
       )
-    }
     val dialog = dialogController.show(projectRule.project)
     val ui = FakeUi(dialog.rootPane)
 
@@ -629,7 +632,7 @@ class SensorSessionPlaybackTest {
     }
     sessionFile.writeBytes(sessionBuilder.build().toByteArray())
 
-    importSensorFile(ui, dialogController, sessionFile)
+    importSensorFile(ui, sessionFile)
     val savedTable = ui.getComponent<TableView<SensorSessionItem>> { it.name == "savedSessionsTable" }
     waitForCondition(5.seconds) { savedTable.rowCount == 1 }
 
@@ -666,7 +669,7 @@ class SensorSessionPlaybackTest {
     // Import a second disk-backed file and verify EmulatorController disposal also cleans up the temporary file.
     val sessionFile2 = tempDir.resolve("spilled_dispose_cleanup.pb")
     sessionFile2.writeBytes(sessionBuilder.build().toByteArray())
-    importSensorFile(ui, dialogController, sessionFile2)
+    importSensorFile(ui, sessionFile2)
     waitForCondition(5.seconds) { savedTable.rowCount == 1 }
     val disposeTempFile = savedTable.items.single().tempFileForTesting!!
     assertThat(Files.exists(disposeTempFile)).isTrue()

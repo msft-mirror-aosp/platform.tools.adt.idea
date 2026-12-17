@@ -22,9 +22,12 @@ import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.tools.idea.streaming.emulator.FakeEmulator
 import com.android.tools.idea.streaming.emulator.FakeEmulatorRule
 import com.android.tools.idea.streaming.emulator.RunningEmulatorCatalog
+import com.android.tools.idea.testing.file.registerFakeFileChooserFactory
+import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SensorRecord
+import com.google.android.apps.automotive.sensing.sensorreplay.SensorSession.SessionMetadata
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.AnAction
-import com.intellij.openapi.fileChooser.FileChooserDialog
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.AnActionButton
 import com.intellij.ui.CommonActionsPanel
@@ -36,6 +39,23 @@ import javax.swing.JLabel
 import javax.swing.JLayeredPane
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
+
+/** Wraps a [SensorReplayDialog] with mutable, thread-safe overrides for tests that swap hooks after construction. */
+internal class TestSensorReplayDialog(emulator: EmulatorController) {
+  @Volatile var sessionLoader: ((Path, () -> Unit) -> SensorSessionItem)? = null
+  @Volatile var recordSender: (suspend (SensorRecord, SessionMetadata) -> Unit)? = null
+
+  val controller: SensorReplayDialog =
+    SensorReplayDialog.createForTest(
+      emulator,
+      sessionLoader = { path, checkCancelled ->
+        sessionLoader?.invoke(path, checkCancelled) ?: loadSensorSession(path, checkCancelled = checkCancelled)
+      },
+      recordSender = { record, metadata ->
+        recordSender?.invoke(record, metadata) ?: sendSensorRecordToEmulator(emulator, record, metadata)
+      },
+    )
+}
 
 /** Checks whether the play/pause button is currently in the playing state (displaying the pause icon). */
 internal val JButton.isPlayingState: Boolean
@@ -62,18 +82,18 @@ internal fun createAndStartAutomotiveEmulator(emulatorRule: FakeEmulatorRule): P
 internal fun hasValidationError(ui: FakeUi, expectedSubstring: String): Boolean =
   ui.findAllComponents<JLabel>().any { it.isVisible && it.text?.contains(expectedSubstring) == true }
 
-/** Imports [file] into [dialogController] by stubbing its file chooser and invoking the toolbar Add action in [ui]. */
-internal fun importSensorFile(ui: FakeUi, dialogController: SensorReplayDialog, file: Path) {
+/** Imports [file] into the sensor replay dialog by faking the file chooser and invoking the toolbar Add action in [ui]. */
+internal fun importSensorFile(ui: FakeUi, file: Path) {
   val virtualFile =
     checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(file.toAbsolutePath().normalize())) {
       "Missing VirtualFile for $file"
     }
-  val previousCreator = dialogController.fileChooserCreator
-  dialogController.fileChooserCreator = { _, _, _ -> FileChooserDialog { _, _ -> arrayOf(virtualFile) } }
+  val disposable = Disposer.newDisposable("importSensorFile")
   try {
+    disposable.registerFakeFileChooserFactory(virtualFile)
     performAddAction(ui)
   } finally {
-    dialogController.fileChooserCreator = previousCreator
+    Disposer.dispose(disposable)
   }
 }
 
