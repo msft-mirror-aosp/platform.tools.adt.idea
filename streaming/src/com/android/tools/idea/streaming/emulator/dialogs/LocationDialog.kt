@@ -39,10 +39,8 @@ import com.intellij.openapi.actionSystem.CommonShortcuts
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
-import com.intellij.openapi.fileChooser.FileChooserDialog
-import com.intellij.openapi.fileChooser.universal.UniversalFileChooser
+import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.project.DumbAwareAction
-import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.ui.popup.JBPopupFactory
@@ -90,6 +88,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.annotations.TestOnly
 import org.jetbrains.annotations.VisibleForTesting
 import org.xml.sax.SAXException
 
@@ -174,8 +173,10 @@ private class SavedRoutesTableModel : ListTableModel<SavedRouteItem>(NAME_COLUMN
 /**
  * Extended controls dialog for importing and playing back GPX and KML GPS routes on an emulator without requiring any external Maps API.
  */
-internal class LocationDialog(emulator: EmulatorController) :
+internal class LocationDialog private constructor(emulator: EmulatorController, private val playbackUpdateInterval: Duration) :
   AbstractExtendedControlsDialog(emulator, message("location.dialog.title", emulator.emulatorId.avdName), ::LocationDialog) {
+
+  constructor(emulator: EmulatorController) : this(emulator, PLAYBACK_UPDATE_INTERVAL)
 
   private val dialogJob = SupervisorJob(coroutineScope.coroutineContext[Job])
   private val dialogScope = CoroutineScope(coroutineScope.coroutineContext + dialogJob)
@@ -198,13 +199,6 @@ internal class LocationDialog(emulator: EmulatorController) :
 
   private val isPlaying: Boolean
     get() = playbackJob != null || resumePlaybackAfterAdjusting
-
-  @VisibleForTesting internal var playbackUpdateInterval: Duration = PLAYBACK_UPDATE_INTERVAL
-
-  @VisibleForTesting
-  var fileChooserCreator: (FileChooserDescriptor, Component?, Project?) -> FileChooserDialog = { descriptor, parentComponent, project ->
-    UniversalFileChooser.create(project, parentComponent, descriptor)
-  }
 
   private val routesTableModel = SavedRoutesTableModel()
   private val routesTable =
@@ -568,7 +562,8 @@ internal class LocationDialog(emulator: EmulatorController) :
     val descriptor = createGpxKmlFileChooserDescriptor()
     val parentComponent =
       (parent ?: dialogWrapper?.window ?: KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow)?.takeIf { it.isShowing }
-    val virtualFile = fileChooserCreator(descriptor, parentComponent, project).choose(project).firstOrNull() ?: return
+    val fileChooser = FileChooserFactory.getInstance().createFileChooser(descriptor, project, parentComponent)
+    val virtualFile = fileChooser.choose(project).firstOrNull() ?: return
     val nioPath = virtualFile.fileSystem.getNioPath(virtualFile)
     if (nioPath != null) {
       importGpxKmlFile(nioPath)
@@ -785,7 +780,7 @@ internal class LocationDialog(emulator: EmulatorController) :
 
   /** Starts or resumes playing the selected route along its interpolated path. */
   @VisibleForTesting
-  internal fun startRoutePlayback(updateInterval: Duration = playbackUpdateInterval, fromSeek: Boolean = false) {
+  internal fun startRoutePlayback(fromSeek: Boolean = false) {
     if (!gpsInitialized) return
     val route = selectedRoute ?: return
     val points = route.points
@@ -820,7 +815,7 @@ internal class LocationDialog(emulator: EmulatorController) :
                 reachedDestination = true
                 break
               }
-              delay(updateInterval)
+              delay(playbackUpdateInterval)
             } while (isActive && repeatPlayback)
           } else {
             var lastTick = TimeSource.Monotonic.markNow()
@@ -833,7 +828,7 @@ internal class LocationDialog(emulator: EmulatorController) :
                 if (repeatPlayback) {
                   pos = Duration.ZERO
                   lastTick = TimeSource.Monotonic.markNow()
-                  delay(updateInterval)
+                  delay(playbackUpdateInterval)
                   continue
                 } else {
                   reachedDestination = true
@@ -843,7 +838,7 @@ internal class LocationDialog(emulator: EmulatorController) :
 
               val remainingRouteTime = totalDuration - pos
               val remainingWallTime = remainingRouteTime / playbackSpeed.multiplier.toDouble()
-              val stepWall = minOf(updateInterval, remainingWallTime.coerceAtLeast(1.milliseconds))
+              val stepWall = minOf(playbackUpdateInterval, remainingWallTime.coerceAtLeast(1.milliseconds))
               delay(stepWall)
 
               val elapsedWall = lastTick.elapsedNow().coerceAtLeast(Duration.ZERO)
@@ -983,6 +978,11 @@ internal class LocationDialog(emulator: EmulatorController) :
   }
 
   companion object {
+    /** Creates a dialog that updates the location every [playbackUpdateInterval] during route playback. */
+    @TestOnly
+    fun createForTest(emulator: EmulatorController, playbackUpdateInterval: Duration): LocationDialog =
+      LocationDialog(emulator, playbackUpdateInterval)
+
     private const val DEFAULT_SATELLITES = 4
     private val PLAYBACK_UPDATE_INTERVAL = 200.milliseconds
     private val gson = Gson()
@@ -996,6 +996,8 @@ internal class LocationDialog(emulator: EmulatorController) :
         .withExtensionFilter("GPX/KML files", "gpx", "kml")
         .withTitle(message("location.dialog.import.chooser.title"))
         .withDescription(message("location.dialog.import.chooser.description"))
+        // Always use the IDE file chooser, never a native one.
+        .apply { isForcedToUseIdeaFileChooser = true }
 
     @VisibleForTesting
     internal data class RouteSample(

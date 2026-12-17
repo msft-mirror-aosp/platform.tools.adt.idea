@@ -29,15 +29,17 @@ import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.tools.idea.streaming.emulator.FakeEmulator
 import com.android.tools.idea.streaming.emulator.FakeEmulatorRule
 import com.android.tools.idea.streaming.emulator.RunningEmulatorCatalog
+import com.android.tools.idea.testing.file.registerFakeFileChooserFactory
 import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.actionSystem.ActionToolbar
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileChooser.FileChooserDialog
+import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.fileChooser.impl.FileChooserUtil
-import com.intellij.openapi.fileChooser.universal.UniversalFileChooser
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.util.Disposer
@@ -49,6 +51,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.RuleChain
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.testFramework.replaceService
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
@@ -57,7 +60,6 @@ import com.intellij.ui.popup.PopupFactoryImpl
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.ui.table.TableView
 import java.awt.Cursor
-import java.awt.GraphicsEnvironment
 import java.awt.geom.Line2D
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -78,6 +80,10 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
 /** Tests for [LocationDialog]. */
 @RunsInEdt
@@ -321,24 +327,24 @@ class LocationDialogTest {
     val routeGpxVf = checkNotNull(localFs.refreshAndFindFileByNioFile(routeGpx))
     val notesTxtVf = checkNotNull(localFs.refreshAndFindFileByNioFile(notesTxt))
 
-    val defaultChooserCreator = locationDialog.fileChooserCreator
     var capturedDescriptor: FileChooserDescriptor? = null
-    locationDialog.fileChooserCreator = { descriptor, parentComponent, project ->
+    val fileChooserFactory = mock<FileChooserFactory>()
+    whenever(fileChooserFactory.createFileChooser(any(), anyOrNull(), anyOrNull())).thenAnswer { invocation ->
+      val descriptor = invocation.getArgument<FileChooserDescriptor>(0)
       capturedDescriptor = descriptor
-      if (!GraphicsEnvironment.isHeadless()) {
-        val defaultChooser = defaultChooserCreator(descriptor, parentComponent, project)
-        try {
-          @Suppress("UnstableApiUsage") assertThat(defaultChooser).isInstanceOf(UniversalFileChooser.Dialog::class.java)
-        } finally {
-          Disposer.dispose((defaultChooser as DialogWrapper).disposable)
-        }
-      }
       FileChooserDialog { _, _ -> FileChooserUtil.getChosenFiles(descriptor, listOf(notesTxtVf, routeGpxVf)).toTypedArray() }
     }
-    performAddPopupAction(ui, "Import GPX or KML File...")
+    val fileChooserFactoryDisposable = Disposer.newDisposable("fileChooserFactory")
+    try {
+      ApplicationManager.getApplication().replaceService(FileChooserFactory::class.java, fileChooserFactory, fileChooserFactoryDisposable)
+      performAddPopupAction(ui, "Import GPX or KML File...")
+    } finally {
+      Disposer.dispose(fileChooserFactoryDisposable)
+    }
     waitForCondition(5.seconds) { routesTable.rowCount == 1 }
 
     val descriptor = checkNotNull(capturedDescriptor)
+    assertThat(descriptor.isForcedToUseIdeaFileChooser).isTrue()
     assertThat(FileChooserUtil.getChosenFiles(descriptor, listOf(routeGpxVf, notesTxtVf))).containsExactly(routeGpxVf)
 
     assertThat(routesTable.items[0].name).isEqualTo("Bike Trail")
@@ -546,8 +552,13 @@ class LocationDialogTest {
           .trimIndent(),
       )
     assertThrows(UnsupportedOperationException::class.java) { nonLocalVf.toNioPath() }
-    locationDialog.fileChooserCreator = { _, _, _ -> FileChooserDialog { _, _ -> arrayOf(nonLocalVf) } }
-    performAddPopupAction(ui, "Import GPX or KML File...")
+    val nonLocalFileDisposable = Disposer.newDisposable("nonLocalFile")
+    try {
+      nonLocalFileDisposable.registerFakeFileChooserFactory(nonLocalVf)
+      performAddPopupAction(ui, "Import GPX or KML File...")
+    } finally {
+      Disposer.dispose(nonLocalFileDisposable)
+    }
     waitForCondition(5.seconds) { routesTable.rowCount == 6 }
 
     val nanGpx = tempFolder.newFile("nan_lat.gpx").toPath()
@@ -748,8 +759,7 @@ class LocationDialogTest {
 
   @Test
   fun testRoutePlaybackSeekPauseRepeatAndClose() {
-    val locationDialog = LocationDialog(emulatorController)
-    locationDialog.playbackUpdateInterval = 20.milliseconds
+    val locationDialog = LocationDialog.createForTest(emulatorController, playbackUpdateInterval = 20.milliseconds)
     val dialogWrapper = locationDialog.show(projectRule.project)
     val ui = FakeUi(dialogWrapper.rootPane)
 
@@ -808,7 +818,7 @@ class LocationDialogTest {
     assertThat(routesTable.isEnabled).isFalse()
 
     // Pause mid-playback or restart playback while already running and verify canceled job does not reset new state.
-    locationDialog.startRoutePlayback(updateInterval = 20.milliseconds)
+    locationDialog.startRoutePlayback()
     PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
     assertThat(playPauseButton.icon).isEqualTo(AllIcons.Actions.Pause)
     assertThat(routesTable.isEnabled).isFalse()
