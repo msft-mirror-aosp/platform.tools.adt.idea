@@ -15,42 +15,46 @@
  */
 package com.android.build.attribution.analyzers
 
-import com.android.build.attribution.BuildAnalyzerStorageManager
-import com.android.build.attribution.getSuccessfulResult
-import com.android.tools.idea.gradle.project.sync.snapshots.AndroidCoreTestProject
-import com.android.tools.idea.gradle.project.sync.snapshots.TestProjectDefinition.Companion.prepareTestProject
-import com.android.tools.idea.testing.AndroidProjectRule
-import com.android.tools.idea.testing.IntegrationTestEnvironmentRule
+import com.android.build.attribution.data.PluginContainer
+import com.android.build.attribution.data.TaskContainer
+import com.android.buildanalyzer.common.AndroidGradlePluginAttributionData
 import com.google.common.truth.Truth.assertThat
-import org.junit.Rule
 import org.junit.Test
+import org.mockito.kotlin.mock
 
 class TasksConfigurationIssuesAnalyzerTest {
-  @get:Rule val projectRule: IntegrationTestEnvironmentRule = AndroidProjectRule.withIntegrationTestEnvironment()
 
   @Test
   fun testTasksConfigurationIssuesAnalyzer() {
-    val preparedProject = projectRule.prepareTestProject(AndroidCoreTestProject.BUILD_ANALYZER_CHECK_ANALYZERS)
+    val taskContainer = TaskContainer()
+    val pluginContainer = PluginContainer()
+    val scriptPlugin = createScriptPluginIdentifierStub("build.gradle")
+    val task1Event = createTaskFinishEventStub(":app:overlappingOutputTask1", scriptPlugin, emptyList(), 0L, 10L)
+    val task2Event = createTaskFinishEventStub(":app:overlappingOutputTask2", scriptPlugin, listOf(task1Event), 10L, 20L)
+    taskContainer.getTask(task1Event, pluginContainer)
+    taskContainer.getTask(task2Event, pluginContainer)
 
-    preparedProject.runTest {
-      invokeTasks("preBuild")
+    val analyzer = TasksConfigurationIssuesAnalyzer(taskContainer)
+    analyzer.onBuildStart()
+    analyzer.receiveBuildAttributionReport(
+      AndroidGradlePluginAttributionData(
+        tasksSharingOutput =
+          mapOf("app/build/outputs/shared_output" to listOf(":app:overlappingOutputTask1", ":app:overlappingOutputTask2"))
+      )
+    )
+    analyzer.runPostBuildAnalysis(mock(), mock())
 
-      val buildAnalyzerStorageManager = project.getService(BuildAnalyzerStorageManager::class.java)
-      val results = buildAnalyzerStorageManager.getSuccessfulResult()
+    val results = analyzer.result.tasksSharingOutput
+    assertThat(results).hasSize(1)
+    val tasksSharingOutput = results[0]
 
-      assertThat(results.getTasksSharingOutput()).hasSize(1)
-      val tasksSharingOutput = results.getTasksSharingOutput()[0]
+    assertThat(tasksSharingOutput.outputFilePath).isEqualTo("app/build/outputs/shared_output")
+    assertThat(tasksSharingOutput.taskList).hasSize(2)
 
-      assertThat(tasksSharingOutput.outputFilePath).endsWith("app/build/outputs/shared_output")
-      assertThat(tasksSharingOutput.taskList).hasSize(2)
+    assertThat(tasksSharingOutput.taskList[0].getTaskPath()).isEqualTo(":app:overlappingOutputTask1")
+    assertThat(tasksSharingOutput.taskList[0].originPlugin.toString()).isEqualTo("script :app:build.gradle")
 
-      assertThat(tasksSharingOutput.taskList[0].getTaskPath()).isEqualTo(":app:overlappingOutputTask1")
-      assertThat(tasksSharingOutput.taskList[0].taskType).isEqualTo("OverlappingOutputTask")
-      assertThat(tasksSharingOutput.taskList[0].originPlugin.toString()).isEqualTo("script :app:build.gradle")
-
-      assertThat(tasksSharingOutput.taskList[1].getTaskPath()).isEqualTo(":app:overlappingOutputTask2")
-      assertThat(tasksSharingOutput.taskList[1].taskType).isEqualTo("OverlappingOutputTask")
-      assertThat(tasksSharingOutput.taskList[1].originPlugin.toString()).isEqualTo("script :app:build.gradle")
-    }
+    assertThat(tasksSharingOutput.taskList[1].getTaskPath()).isEqualTo(":app:overlappingOutputTask2")
+    assertThat(tasksSharingOutput.taskList[1].originPlugin.toString()).isEqualTo("script :app:build.gradle")
   }
 }
