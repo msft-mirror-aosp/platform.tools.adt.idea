@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.welcome.wizard
 
+import com.android.annotations.concurrency.Slow
 import com.android.prefs.AndroidLocationsSingleton
 import com.android.repository.api.RemotePackage
 import com.android.repository.api.RepoManager
@@ -23,7 +24,6 @@ import com.android.tools.idea.avdmanager.HardwareAccelerationCheck.isChromeOSAnd
 import com.android.tools.idea.observable.ObservableValue
 import com.android.tools.idea.observable.core.ObjectValueProperty
 import com.android.tools.idea.progress.StudioLoggerProgressIndicator
-import com.android.tools.idea.progress.StudioProgressRunner
 import com.android.tools.idea.sdk.StudioDownloader
 import com.android.tools.idea.sdk.StudioSettingsController
 import com.android.tools.idea.sdk.wizard.SdkQuickfixUtils
@@ -38,9 +38,13 @@ import com.android.tools.idea.welcome.install.SdkComponentInstaller
 import com.android.tools.idea.welcome.install.SdkComponentTreeNode
 import com.android.tools.idea.welcome.install.WizardException
 import com.android.tools.idea.wizard.model.WizardModel
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.util.io.FileUtil
+import com.intellij.platform.ide.progress.ModalTaskOwner
+import com.intellij.platform.ide.progress.TaskCancellation
+import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.util.containers.orNull
 import java.io.File
 import java.io.IOException
@@ -48,6 +52,8 @@ import java.nio.file.Path
 import java.util.Optional
 import java.util.function.Supplier
 import kotlin.io.path.isDirectory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // Contains all the data which Studio should collect in the First Run Wizard
 class FirstRunWizardModel(
@@ -65,15 +71,6 @@ class FirstRunWizardModel(
   val isStandardInstallSupported = initialSdkLocation.toString().isNotEmpty()
   var installationType: InstallationType? = null
 
-  val initialSdkExists =
-    if (initialSdkLocation.isDirectory()) {
-      val sdkHandler = AndroidSdkHandler.getInstance(AndroidLocationsSingleton, initialSdkLocation)
-      val progress = StudioLoggerProgressIndicator(javaClass)
-      sdkHandler.getRepoManagerAndLoadSynchronously(progress).packages.localPackages.isNotEmpty()
-    } else {
-      false
-    }
-
   val localHandlerProperty: ObjectValueProperty<AndroidSdkHandler> =
     ObjectValueProperty(AndroidSdkHandler.getInstance(AndroidLocationsSingleton, initialSdkLocation))
   private val localHandler
@@ -84,40 +81,69 @@ class FirstRunWizardModel(
     get() = sdkInstallLocationProperty.get().orNull()
 
   /** Should store the root node of the component tree. */
-  val componentTree = createComponentTree(!isChromeOSAndIsNotHWAccelerated() && mode.shouldCreateAvd(), installUpdates)
+  val componentTree: SdkComponentTreeNode
+
+  val initialSdkExists: Boolean
 
   init {
-    componentTree.updateState(localHandler)
+    val handler = localHandler
+    val createAvd = !isChromeOSAndIsNotHWAccelerated() && mode.shouldCreateAvd()
+    val (tree, sdkExists) =
+      runOffEdt("Finding Available SDK Components") {
+        val progress = StudioLoggerProgressIndicator(javaClass)
+        handler
+          .getRepoManager(progress)
+          .loadSynchronously(
+            cacheExpirationMs = RepoManager.DEFAULT_EXPIRATION_PERIOD_MS,
+            progress = progress,
+            downloader = StudioDownloader(),
+            settings = StudioSettingsController.getInstance(),
+          )
+        val root = createComponentTree(handler, createAvd, installUpdates)
+        root.updateState(handler)
+        val exists = initialSdkLocation.isDirectory() && handler.getRepoManager(progress).packages.localPackages.isNotEmpty()
+        root to exists
+      }
+    componentTree = tree
+    initialSdkExists = sdkExists
   }
 
   fun getPackagesToInstallSupplier(): Supplier<Collection<RemotePackage>?> = Supplier {
+    val handler = localHandler
     val components: Iterable<InstallableSdkComponentTreeNode> = componentTree.childrenToInstall
     try {
-      sdkComponentInstaller.getPackagesToInstall(localHandler, components)
+      runOffEdt("Fetching packages to install") { sdkComponentInstaller.getPackagesToInstall(handler, components) }
     } catch (e: SdkQuickfixUtils.PackageResolutionException) {
       logger<StudioFirstRunWelcomeScreen>().warn(e)
       null
     }
   }
 
-  private fun createComponentTree(createAvd: Boolean, installUpdates: Boolean): SdkComponentTreeNode {
-    val components: MutableList<SdkComponentTreeNode> = mutableListOf(AndroidSdkComponentTreeNode(installUpdates))
-
-    val sdkManager =
-      localHandler.getRepoManager(StudioLoggerProgressIndicator(javaClass)).apply {
-        loadSynchronously(
-          cacheExpirationMs = RepoManager.DEFAULT_EXPIRATION_PERIOD_MS,
-          runner = StudioProgressRunner(false, "Finding Available SDK Components", null),
-          downloader = StudioDownloader(),
-          settings = StudioSettingsController.getInstance(),
-        )
+  private fun <T> runOffEdt(title: String, action: () -> T): T {
+    return if (ApplicationManager.getApplication().isDispatchThread) {
+      runWithModalProgressBlocking(
+        owner = ModalTaskOwner.guess(),
+        title = title,
+        cancellation = TaskCancellation.nonCancellable(),
+      ) {
+        withContext(Dispatchers.IO) { action() }
       }
+    } else {
+      action()
+    }
+  }
 
-    components.add(AndroidPlatformSdkComponentTreeNode.createSubtree(installUpdates))
+  @Slow
+  private fun createComponentTree(handler: AndroidSdkHandler, createAvd: Boolean, installUpdates: Boolean): SdkComponentTreeNode {
+    val components: MutableList<SdkComponentTreeNode> =
+      mutableListOf(
+        AndroidSdkComponentTreeNode(installUpdates),
+        AndroidPlatformSdkComponentTreeNode.createSubtree(installUpdates),
+      )
 
     if (createAvd) {
       val avdSdkComponent = AndroidVirtualDeviceSdkComponentTreeNode(installUpdates)
-      if (avdSdkComponent.isAvdCreationNeeded(localHandler)) {
+      if (avdSdkComponent.isAvdCreationNeeded(handler)) {
         components.add(avdSdkComponent)
       }
     }

@@ -15,44 +15,24 @@
  */
 package com.android.tools.profilers.sessions
 
-import com.android.tools.adtui.model.AspectModel
-import com.android.tools.adtui.model.formatter.TimeFormatter
 import com.android.tools.profiler.proto.Common
-import com.android.tools.profiler.proto.Common.AgentData
 import com.android.tools.profiler.proto.Common.SessionMetaData
-import com.android.tools.profilers.ProfilerAspect
 import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.tasks.ProfilerTaskType
 import com.android.tools.profilers.tasks.TaskSupportUtils
 import com.android.tools.profilers.tasks.TaskTypeMappingUtils
-import com.google.common.annotations.VisibleForTesting
 import java.io.OutputStream
-import java.util.concurrent.TimeUnit
 
 /** A model corresponding to a [Common.Session]. */
 class SessionItem(override val profilers: StudioProfilers, initialSession: Common.Session, override val sessionMetaData: SessionMetaData) :
-  AspectModel<SessionItem.Aspect>(), SessionArtifact<Common.Session> {
-  enum class Aspect {
-    MODEL
-  }
+  SessionArtifact<Common.Session> {
 
   private var activeSession: Common.Session = initialSession
-
-  private var durationNs: Long = 0
-  private var waitingForAgent = false
 
   /** The list of artifacts (e.g. cpu capture, hprof, etc) that belongs to this session. */
   private val childArtifacts = mutableListOf<SessionArtifact<*>>()
 
   override val name = parseName(sessionMetaData)
-
-  init {
-    if (!SessionsManager.isSessionAlive(activeSession)) {
-      durationNs = activeSession.endTimestamp - activeSession.startTimestamp
-    }
-    profilers.addDependency(this).onChange(ProfilerAspect.AGENT) { agentStatusChanged() }
-    agentStatusChanged()
-  }
 
   override val session
     get() = activeSession
@@ -89,47 +69,8 @@ class SessionItem(override val profilers: StudioProfilers, initialSession: Commo
     profilers.ideServices.featureTracker.trackSessionArtifactSelected(this, profilers.sessionsManager.isSessionAlive)
   }
 
-  override fun update(elapsedNs: Long) {
-    if (SessionsManager.isSessionAlive(activeSession)) {
-      durationNs += elapsedNs
-      changed(Aspect.MODEL)
-    }
-  }
-
-  private fun agentStatusChanged() {
-    val oldValue = waitingForAgent
-    waitingForAgent =
-      if (SessionsManager.isSessionAlive(activeSession) && activeSession == profilers.sessionsManager.selectedSession) {
-        val agentData = profilers.agentData
-        agentData.status == AgentData.Status.UNSPECIFIED
-      } else {
-        false
-      }
-    if (oldValue != waitingForAgent) {
-      changed(Aspect.MODEL)
-    }
-  }
-
   fun deleteSession() {
     profilers.sessionsManager.deleteSession(activeSession)
-  }
-
-  fun getSubtitle(): String {
-    if (sessionMetaData.type != SessionMetaData.SessionType.FULL) {
-      return if (childArtifacts.isNotEmpty()) {
-        assert(childArtifacts.size == 1)
-        childArtifacts[0].name
-      } else {
-        SESSION_LOADING
-      }
-    }
-
-    return if (waitingForAgent) {
-      SESSION_INITIALIZING
-    } else {
-      val durationUs = TimeUnit.NANOSECONDS.toMicros(durationNs)
-      TimeFormatter.getMultiUnitDurationString(durationUs)
-    }
   }
 
   fun getChildArtifacts(): List<SessionArtifact<*>> {
@@ -139,8 +80,6 @@ class SessionItem(override val profilers: StudioProfilers, initialSession: Commo
   fun setChildArtifacts(artifacts: List<SessionArtifact<*>>) {
     childArtifacts.clear()
     childArtifacts.addAll(artifacts)
-
-    changed(Aspect.MODEL)
   }
 
   /** Indicates whether this session contains a legacy allocation recording rather than a live/streaming allocation tracking session. */
@@ -184,10 +123,6 @@ class SessionItem(override val profilers: StudioProfilers, initialSession: Commo
   }
 
   companion object {
-    private const val SESSION_INITIALIZING = "Starting..."
-
-    @VisibleForTesting const val SESSION_LOADING = "Loading..."
-
     private fun parseName(metaData: SessionMetaData): String {
       val nameRegex = "(?<package>.+) \\((?<device>.+)\\)".toRegex()
 

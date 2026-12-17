@@ -213,6 +213,44 @@ class GradientEditorStateMeshTest {
   }
 
   @Test
+  fun removePaletteColorReturnsRemovalCountsAndFallback() {
+    val state = stateWith(expressionMesh())
+    val greenIndex = state.availableColors.indexOf(green)
+    val fallback = state.availableColors.first()
+
+    assertEquals(
+      PaletteColorRemoval(removedColor = green, fallbackColor = fallback, reassignedVertexCount = 0),
+      state.removePaletteColor(greenIndex),
+    )
+
+    state.updateVertexColor(1, 1, orange)
+    state.addAvailableColors(listOf(orange))
+    assertEquals(
+      PaletteColorRemoval(removedColor = orange, fallbackColor = fallback, reassignedVertexCount = 1),
+      state.removePaletteColor(state.availableColors.indexOf(orange)),
+    )
+
+    val meshWithFiveRed = stateWith(expressionMesh())
+    val expectedFallbackForRed = meshWithFiveRed.availableColors.first { it != red }
+    assertEquals(
+      PaletteColorRemoval(removedColor = red, fallbackColor = expectedFallbackForRed, reassignedVertexCount = 5),
+      meshWithFiveRed.removePaletteColor(meshWithFiveRed.availableColors.indexOf(red)),
+    )
+  }
+
+  @Test
+  fun removePaletteColorReturnsNullWhenOutOfBoundsOrLastColor() {
+    val state = GradientEditorState()
+
+    assertNull(state.removePaletteColor(-1))
+    assertNull(state.removePaletteColor(state.availableColors.size))
+
+    repeat(state.availableColors.size - 1) { assertNotNull(state.removePaletteColor(0)) }
+
+    assertNull(state.removePaletteColor(0))
+  }
+
+  @Test
   fun lastPaletteColorCannotBeRemoved() {
     val state = GradientEditorState()
 

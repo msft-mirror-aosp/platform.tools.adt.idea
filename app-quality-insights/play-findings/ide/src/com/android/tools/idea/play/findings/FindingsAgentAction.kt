@@ -130,10 +130,10 @@ internal data class ResolvedPayload(
 )
 
 /**
- * Downloads screenshots and UI hierarchy dumps from [AppFinding.details] and replaces their URLs in [AppFinding.jsonPayload] with numbered
- * `[Image N]` and `[Text Attachment N]` placeholders (keeping the original URL if an asset fails to load). Assets are pre-downloaded here
- * rather than left as URLs for the agent because URL fetching across built-in and ACP agents is restricted or agent-dependent (e.g.,
- * per-URL approval, no image fetching, or stripped XML).
+ * Downloads screenshots and UI hierarchy dumps from [AppFinding.details] and replaces their URLs in [AppFinding.rawFindingJson] with
+ * numbered `[Image N]` and `[Text Attachment N]` placeholders (keeping the original URL if an asset fails to load). Assets are
+ * pre-downloaded here rather than left as URLs for the agent because URL fetching across built-in and ACP agents is restricted or
+ * agent-dependent (e.g., per-URL approval, no image fetching, or stripped XML).
  *
  * Returned text is sanitized for prompts. Runs on [Dispatchers.Default], so it is safe to call from the EDT.
  */
@@ -145,18 +145,18 @@ internal suspend fun AppFinding.resolvePayload(assetLoader: FindingsAssetLoader)
     //  the details panel instead of the first one, and cap per-file text size.
     val assetUrls = details.occurrences.take(OCCURRENCE_ASSET_LIMIT).collectAssetUrls()
     if (assetUrls.isEmpty()) {
-      return@withContext ResolvedPayload(json = jsonPayload.sanitizeForPrompt(), textAttachments = emptyList(), images = emptyList())
+      return@withContext ResolvedPayload(json = rawFindingJson.sanitizeForPrompt(), textAttachments = emptyList(), images = emptyList())
     }
 
     val permits = Semaphore(MAX_CONCURRENT_ASSET_LOADS)
     val loadedAssets =
       assetUrls.map { (url, kind) -> async { url to permits.withPermit { loadFindingAsset(url, kind, assetLoader) } } }.awaitAll()
 
-    var resolvedJson = jsonPayload.sanitizeForPrompt()
+    var resolvedJson = rawFindingJson.sanitizeForPrompt()
     val textAttachments = mutableListOf<TextAttachment>()
     val images = mutableListOf<LlmBlob>()
     // Match each URL with its surrounding quotes so only JSON values that are exactly this URL get replaced, not URLs inside text or
-    // longer URLs that start with it. StudioFindingsClient keeps characters like '=' as-is in jsonPayload (instead of writing them as
+    // longer URLs that start with it. StudioFindingsClient keeps characters like '=' as-is in rawFindingJson (instead of writing them as
     // \u003d), so these values are the same text as VisualEvidence.url.
     for ((url, asset) in loadedAssets) {
       when (asset) {

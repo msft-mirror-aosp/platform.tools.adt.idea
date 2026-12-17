@@ -27,6 +27,9 @@ import com.android.tools.adtui.swing.popup.JBPopupRule
 import com.android.tools.asdriver.tests.AndroidSystem
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
 import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.idea.streaming.PIXEL_10_PRO_XL_DENSITY
+import com.android.tools.idea.streaming.PIXEL_10_PRO_XL_HEIGHT
+import com.android.tools.idea.streaming.PIXEL_10_PRO_XL_WIDTH
 import com.android.tools.idea.streaming.core.AbstractDevicePanel
 import com.android.tools.idea.streaming.device.DeviceClient
 import com.android.tools.idea.streaming.device.DeviceConfiguration
@@ -35,6 +38,9 @@ import com.android.tools.idea.streaming.device.DeviceView
 import com.android.tools.idea.streaming.emulator.EmulatorController
 import com.android.tools.idea.streaming.emulator.EmulatorToolWindowPanel
 import com.android.tools.idea.streaming.emulator.RunningEmulatorCatalog
+import com.android.tools.idea.streaming.startAdbAndWait
+import com.android.tools.idea.streaming.startQemuNextEmulator
+import com.android.tools.idea.streaming.stopAndWait
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.createAndroidProjectBuilderForDefaultTestProjectStructure
 import com.android.tools.testlib.Adb
@@ -121,9 +127,8 @@ internal class UiSettingsIntegrationRule : ExternalResource() {
     HeadlessDataManager.fallbackToProductionDataManager(testRootDisposable) // Necessary to properly update toolbar button states.
     (DataManager.getInstance() as HeadlessDataManager).setTestDataProvider(TestDataProvider(project), testRootDisposable)
 
-    adb = initAdb()
-    emulator = system.runEmulator(Emulator.SystemImage.API_35, listOf("-qt-hide-window", "-grpc-use-token"))
-    emulator.waitForBoot()
+    adb = system.startAdbAndWait()
+    emulator = system.startQemuNextEmulator(adb, listOf("-qt-hide-window", "-grpc-use-token"))
     installTestApplication()
     devicePanel = createStreamingDevicePanel()
     startRunningDeviceWindowUi()
@@ -149,10 +154,6 @@ internal class UiSettingsIntegrationRule : ExternalResource() {
     val button = fakeUi.getComponent<ActionButton> { it.action.templateText == SETTINGS_BUTTON_TEXT }
     button.click()
     return waitForPopup()
-  }
-
-  private fun initAdb(): Adb {
-    return system.runAdb()
   }
 
   private fun installTestApplication() {
@@ -197,8 +198,8 @@ internal class UiSettingsIntegrationRule : ExternalResource() {
       DeviceConfiguration(
         DeviceProperties.buildForTest {
           icon = StudioIcons.DeviceExplorer.PHYSICAL_DEVICE_PHONE
-          resolution = Resolution(1080, 1920)
-          density = 480
+          resolution = Resolution(PIXEL_10_PRO_XL_WIDTH, PIXEL_10_PRO_XL_HEIGHT)
+          density = PIXEL_10_PRO_XL_DENSITY
         }
       )
     val deviceProvisioner = project.getService(DeviceProvisionerService::class.java).deviceProvisioner
@@ -244,6 +245,7 @@ internal class UiSettingsIntegrationRule : ExternalResource() {
     ThreadLeakTracker.longRunningThreadCreated(
       ApplicationManager.getApplication(),
       ProcessIOExecutorService.POOLED_THREAD_PREFIX,
+      "DefaultDispatcher-worker-",
       "JavaCPP Deallocator",
       "InnocuousThread-",
     )
@@ -273,8 +275,7 @@ internal class UiSettingsIntegrationRule : ExternalResource() {
   }
 
   private fun killAdbServer() {
-    adb.runCommand("kill-server")
-    adb.close()
-    adb = system.runAdb()
+    adb.stopAndWait()
+    adb = system.startAdbAndWait()
   }
 }

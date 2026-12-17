@@ -36,7 +36,7 @@ namespace {
 constexpr int NUM_DEQUE_ATTEMPTS = 2;
 constexpr int MAX_SUBSEQUENT_ERRORS = 5;
 constexpr int MIN_VIDEO_RESOLUTION = 128;
-constexpr duration INITIAL_FRAME_TIMEOUT = 200ms;
+constexpr duration INITIAL_FRAME_TIMEOUT = 500ms;
 constexpr duration MAX_FRAME_TIMEOUT = 30s;
 constexpr int COLOR_FormatSurface = 0x7F000789;  // See android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface.
 constexpr int MAX_FRAME_RATE = 60;
@@ -266,7 +266,6 @@ void DisplayStreamer::Run() {
     } else {
       frame_before_timeout = 0;
       frame_timeout_ = INITIAL_FRAME_TIMEOUT;
-      release_virtual_display();
     }
     Log::D("Display %d: stop_reason=%d, frame_number_=%u frame_before_timeout=%u frame_timeout_=%lld ms",
            display_id_, stop_reason, frame_number_, frame_before_timeout, frame_timeout_.count());
@@ -331,6 +330,17 @@ void DisplayStreamer::Run() {
     AMediaFormat_setInt32(sync_frame_request, AMEDIACODEC_KEY_REQUEST_SYNC_FRAME, 0);
     stop_reason = ProcessFramesUntilCodecStopped(&packet_header, sync_frame_request);
     Log::D("Display %d: ProcessFramesUntilCodecStopped returned %d", display_id_, stop_reason);
+    if (stop_reason == FrameStreamStopReason::TIMEOUT && frame_timeout_ == MAX_FRAME_TIMEOUT) {
+      // Keep the virtual display alive across idle timeouts, but detach the old codec's surface
+      // before deleting the codec so SurfaceFlinger and WindowManager don't see a dead surface.
+      if (virtual_display.IsNotNull()) {
+        virtual_display.SetSurface(nullptr);
+      } else if (display_token.IsNotNull()) {
+        SurfaceControl::SetSurface(jni, display_token.ref(), nullptr);
+      }
+    } else {
+      release_virtual_display();
+    }
     StopCodec();
     DeleteCodec();
     if (stop_reason == FrameStreamStopReason::CODEC_ERROR) {

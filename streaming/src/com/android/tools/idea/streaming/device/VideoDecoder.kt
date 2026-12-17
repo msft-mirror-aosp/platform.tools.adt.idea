@@ -103,6 +103,7 @@ internal constructor(
 ) {
 
   private val decodingContexts = ConcurrentHashMap<Int, DecodingContext>()
+  private val frameListeners = ConcurrentHashMap<Int, MutableList<FrameListener>>()
   private val codec = CompletableDeferred<AVCodec?>()
   @Volatile private var codecName = ""
   @Volatile private var useOsDecoder = false
@@ -130,14 +131,23 @@ internal constructor(
   /** Disables video decoding for the given display if it is active. Returns true if video decoding was disabled after being active. */
   fun disableDecodingForDisplay(displayId: Int): Boolean = decodingContexts.remove(displayId)?.closeAsynchronously() != null
 
+  /**
+   * Registers a [listener] for video frames of the display with the given [displayId]. The listener remains registered across
+   * [disableDecodingForDisplay] and [enableDecodingForDisplay] calls (and may be added while decoding for the display is inactive) until
+   * removed via [removeFrameListener] or the video channel ends, at which point [FrameListener.onEndOfVideoStream] is called and all
+   * listeners are cleared. Does nothing if the video stream has already ended.
+   */
   fun addFrameListener(displayId: Int, listener: FrameListener) {
     if (!endOfVideoStream) {
-      decodingContexts[displayId]?.addFrameListener(listener) ?: throw IllegalStateException("Not processing video from display $displayId")
+      frameListeners.computeIfAbsent(displayId) { ContainerUtil.createLockFreeCopyOnWriteList() }.add(listener)
+      if (endOfVideoStream) {
+        frameListeners.remove(displayId)
+      }
     }
   }
 
   fun removeFrameListener(displayId: Int, listener: FrameListener) {
-    decodingContexts[displayId]?.removeFrameListener(listener)
+    frameListeners[displayId]?.remove(listener)
   }
 
   @AnyThread
@@ -173,6 +183,21 @@ internal constructor(
             decodingContext.close()
           }
           decodingContexts.clear()
+        }
+        try {
+          for (listeners in frameListeners.values) {
+            for (listener in listeners) {
+              try {
+                listener.onEndOfVideoStream()
+              } catch (e: CancellationException) {
+                throw e
+              } catch (e: Throwable) {
+                logger.error(e)
+              }
+            }
+          }
+        } finally {
+          frameListeners.clear()
         }
       }
     }
@@ -278,7 +303,6 @@ internal constructor(
 
     private val imageLock = Any()
     private val bitRateLock = Any()
-    private val frameListeners = ContainerUtil.createLockFreeCopyOnWriteList<FrameListener>()
     @GuardedBy("imageLock") private var lastDisplayImage: BufferedImage? = null
     @GuardedBy("imageLock") private var lastDisplayHeader: VideoPacketHeader? = null
     @GuardedBy("imageLock") private var lastCameraImage: BufferedImage? = null
@@ -300,14 +324,6 @@ internal constructor(
       }
     }
 
-    fun addFrameListener(listener: FrameListener) {
-      frameListeners.add(listener)
-    }
-
-    fun removeFrameListener(listener: FrameListener) {
-      frameListeners.remove(listener)
-    }
-
     fun consumeDisplayFrame(consumer: Consumer<VideoFrame>) {
       synchronized(imageLock) { displayFrame?.let { consumer.accept(it) } }
     }
@@ -326,12 +342,7 @@ internal constructor(
         cameraDecoder = cameraStreamDecoder
         cameraStreamDecoder = null
       }
-      try {
-        onEndOfVideoStream()
-      } finally {
-        frameListeners.clear()
-        cameraDecoder.use { displayStreamDecoder.close() }
-      }
+      cameraDecoder.use { displayStreamDecoder.close() }
     }
 
     fun processPacket(packet: AVPacket, header: VideoPacketHeader) {
@@ -431,25 +442,13 @@ internal constructor(
     }
 
     private fun onNewFrameAvailable() {
-      for (listener in frameListeners) {
+      for (listener in frameListeners[displayId].orEmpty()) {
         listener.onNewFrameAvailable()
       }
     }
 
-    private fun onEndOfVideoStream() {
-      for (listener in frameListeners) {
-        try {
-          listener.onEndOfVideoStream()
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: Throwable) {
-          logger.error(e)
-        }
-      }
-    }
-
     private fun onInvalidFrame(e: InvalidFrameException) {
-      for (listener in frameListeners) {
+      for (listener in frameListeners[displayId].orEmpty()) {
         listener.onInvalidFrame(e)
       }
     }

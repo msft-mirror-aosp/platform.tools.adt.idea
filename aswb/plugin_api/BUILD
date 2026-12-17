@@ -31,6 +31,7 @@ java_library(
         "//tools/adt/idea/render-resources:intellij.android.render-resources",
         "//tools/adt/idea/rendering:intellij.android.rendering",
         "//tools/adt/idea/sdk-updates:intellij.android.sdkUpdates",
+        "//tools/adt/idea/testartifacts:intellij.android.testartifacts",
         "//tools/analytics-library/shared:analytics-shared",
         "//tools/analytics-library/tracker:analytics-tracker",
         "//tools/base/apkparser/analyzer:studio.android.sdktools.analyzer",

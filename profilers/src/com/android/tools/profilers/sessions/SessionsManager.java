@@ -48,7 +48,6 @@ import com.android.tools.profilers.tasks.TaskTypeMappingUtils;
 import com.google.common.collect.Lists;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.util.text.StringUtil;
-import com.intellij.util.containers.ContainerUtil;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -63,6 +62,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 import org.jetbrains.annotations.VisibleForTesting;
 
 /**
@@ -73,14 +73,6 @@ public class SessionsManager extends AspectModel<SessionAspect> {
   private static Logger getLogger() { return Logger.getInstance(SessionsManager.class); }
 
   /**
-   * For usage tracking purposes - specify where a session creation was originated from.
-   */
-  public enum SessionCreationSource {
-    MANUAL, // Session is created by user selecting a process from the dropdown.
-    // TODO add enums for sessions created via the toolbar's profile button, or via opening the profiler UI manually
-  }
-
-  /**
    * An interface for querying artifacts that belong to a session (e.g. heap dump, cpu capture, bookmarks).
    */
   private interface ArtifactFetcher {
@@ -89,7 +81,14 @@ public class SessionsManager extends AspectModel<SessionAspect> {
                                    @NotNull Common.SessionMetaData sessionMetaData);
   }
 
-  private static final SessionArtifactComparator ARTIFACT_COMPARATOR = new SessionArtifactComparator();
+  private static final Comparator<SessionItem> SESSION_ITEM_COMPARATOR =
+    Comparator.comparingLong((SessionItem item) -> item.getSessionMetaData().getStartTimestampEpochMs())
+      .thenComparingLong(item -> item.getSession().getStartTimestamp())
+      .thenComparingLong(item -> item.getSession().getSessionId())
+      .reversed();
+
+  private static final Comparator<SessionArtifact<?>> CHILD_ARTIFACT_COMPARATOR =
+    Comparator.comparingLong((SessionArtifact<?> artifact) -> artifact.getTimestampNs()).reversed();
 
   @NotNull private final StudioProfilers myProfilers;
 
@@ -107,19 +106,19 @@ public class SessionsManager extends AspectModel<SessionAspect> {
   @NotNull public Map<Long, Common.SessionMetaData> mySessionMetaDatas;
 
   /**
-   * A list of session-related items for display in the Sessions panel.
+   * A reverse-chronologically ordered list of {@link SessionItem}s.
    */
-  @NotNull private List<SessionArtifact> mySessionArtifacts;
+  @NotNull private List<SessionItem> mySortedSessionItems;
+
+  /**
+   * Snapshot of session and child artifact protos from the last {@link SessionAspect#SESSIONS} notification, used to detect changes.
+   */
+  @NotNull private List<GeneratedMessageV3> mySessionArtifactProtos;
 
   /**
    * The currently selected session.
    */
   @NotNull private Common.Session mySelectedSession;
-
-  /**
-   * The currently selected artifact's proto
-   */
-  private GeneratedMessageV3 mySelectedArtifactProto;
 
   /**
    * The session that is actively being profiled. Note that there can only be one profiling session at a time, but it does not have to be
@@ -161,7 +160,8 @@ public class SessionsManager extends AspectModel<SessionAspect> {
     mySessionMetaDatas = new ConcurrentHashMap<>();
     // Always return the SessionMetaData default instance for a Session default instance.
     mySessionMetaDatas.put(Common.Session.getDefaultInstance().getSessionId(), Common.SessionMetaData.getDefaultInstance());
-    mySessionArtifacts = new ArrayList<>();
+    mySortedSessionItems = Collections.emptyList();
+    mySessionArtifactProtos = Collections.emptyList();
     mySessionViewRangeMap = new HashMap<>();
 
     myArtifactsFetchers = new ArrayList<>();
@@ -202,14 +202,6 @@ public class SessionsManager extends AspectModel<SessionAspect> {
   }
 
   /**
-   * Return the currently selected artifact's proto
-   */
-  @VisibleForTesting
-  public GeneratedMessageV3 getSelectedArtifactProto() {
-    return mySelectedArtifactProto;
-  }
-
-  /**
    * Return the metadata of current selected session
    */
   @NotNull
@@ -234,8 +226,9 @@ public class SessionsManager extends AspectModel<SessionAspect> {
   }
 
   @NotNull
-  public List<SessionArtifact> getSessionArtifacts() {
-    return mySessionArtifacts;
+  @Unmodifiable
+  public List<SessionItem> getSessionItems() {
+    return mySortedSessionItems;
   }
 
   public boolean isSessionAlive() {
@@ -282,8 +275,7 @@ public class SessionsManager extends AspectModel<SessionAspect> {
    * Update or add to the list of {@link SessionItem} based on the queried {@link EventGroup}.
    */
   private void updateSessionItemsByGroup(List<EventGroup> groups) {
-    List<SessionArtifact> sessionArtifacts = new ArrayList<>();
-    List previousArtifactProtos = ContainerUtil.map(mySessionArtifacts, artifact -> artifact.getArtifactProto());
+    List<SessionItem> sessionItems = new ArrayList<>(groups.size());
 
     // Note: we only add to a growing list of sessions at the moment.
     // If there are multiple groups being updated (e.g., one session ends and another one starts), we want to
@@ -338,26 +330,42 @@ public class SessionsManager extends AspectModel<SessionAspect> {
       }
 
       final SessionItem item = sessionItem;
-      sessionArtifacts.add(item);
-      List<SessionArtifact<?>> artifacts = new ArrayList<>();
-      myArtifactsFetchers.forEach(fetcher -> artifacts.addAll(fetcher.fetch(myProfilers, item.getSession(), item.getSessionMetaData())));
-      item.setChildArtifacts(artifacts);
-      if (item.getSessionMetaData().getType() == Common.SessionMetaData.SessionType.FULL) {
-        sessionArtifacts.addAll(artifacts);
-      }
-      Collections.sort(sessionArtifacts, ARTIFACT_COMPARATOR);
+      sessionItems.add(item);
+      fetchAndSetChildArtifacts(item);
     });
 
-    // Trigger artifact updates.
-    List newArtifactProtos = ContainerUtil.map(sessionArtifacts, artifact -> artifact.getArtifactProto());
-    if (!previousArtifactProtos.equals(newArtifactProtos)) {
-      mySessionArtifacts.forEach(artifact -> myProfilers.getUpdater().unregister(artifact));
-      mySessionArtifacts = sessionArtifacts;
-      changed(SessionAspect.SESSIONS);
-      mySessionArtifacts.forEach(artifact -> myProfilers.getUpdater().register(artifact));
+    updateSessionItemsState(sessionItems);
+  }
 
-      registerImplicitlySelectedArtifactProto(mySessionArtifacts, previousArtifactProtos);
+  private void fetchAndSetChildArtifacts(@NotNull SessionItem item) {
+    List<SessionArtifact<?>> artifacts = new ArrayList<>();
+    myArtifactsFetchers.forEach(fetcher -> artifacts.addAll(fetcher.fetch(myProfilers, item.getSession(), item.getSessionMetaData())));
+    if (artifacts.size() > 1) {
+      artifacts.sort(CHILD_ARTIFACT_COMPARATOR);
     }
+    item.setChildArtifacts(artifacts);
+  }
+
+  private void updateSessionItemsState(@NotNull List<SessionItem> sessionItems) {
+    sessionItems.sort(SESSION_ITEM_COMPARATOR);
+    List<GeneratedMessageV3> newArtifactProtos = collectArtifactProtos(sessionItems);
+    if (!mySessionArtifactProtos.equals(newArtifactProtos)) {
+      mySortedSessionItems = Collections.unmodifiableList(sessionItems);
+      mySessionArtifactProtos = newArtifactProtos;
+      changed(SessionAspect.SESSIONS);
+    }
+  }
+
+  @NotNull
+  private static List<GeneratedMessageV3> collectArtifactProtos(@NotNull List<SessionItem> sessionItems) {
+    List<GeneratedMessageV3> protos = new ArrayList<>(sessionItems.size() * 2);
+    for (SessionItem item : sessionItems) {
+      protos.add(item.getSession());
+      for (SessionArtifact<?> artifact : item.getChildArtifacts()) {
+        protos.add(artifact.getArtifactProto());
+      }
+    }
+    return protos;
   }
 
   /**
@@ -380,44 +388,6 @@ public class SessionsManager extends AspectModel<SessionAspect> {
     return !isSessionImported(session) &&
            myCurrentTaskType != ProfilerTaskType.UNSPECIFIED &&
            ((newSessionFound && !sessionNewlyEnded) || isCurrentSessionEnding);
-  }
-
-  /**
-   * Attempt to register the implicit selection of newly added
-   * artifacts done by the UI. These registered selections prevent reparsing
-   * on reselection of an artifact.
-   */
-  private void registerImplicitlySelectedArtifactProto(List<SessionArtifact> sessionArtifacts,
-                                                       List<GeneratedMessageV3> previousArtifactProtos) {
-    // Get the newly added artifacts based off their backing proto
-    SessionArtifact[] newlyAddedArtifacts =
-      (sessionArtifacts.stream().filter(i -> !previousArtifactProtos.contains(i.getArtifactProto()))).toArray(SessionArtifact[]::new);
-    if (newlyAddedArtifacts.length >= 1) {
-      // Registers the implicit UI selections of a newly started session,
-      // most recently recording's generated artifact (non-imported or session container),
-      // or the first displayed imported session.
-      SessionArtifact artifact = newlyAddedArtifacts[0];
-      boolean onlyOneArtifactIsNew = newlyAddedArtifacts.length == 1;
-
-      // User started new session
-      if (onlyOneArtifactIsNew && artifact.isTopLevelArtifact() && artifact.isOngoing() ||
-          // User recording/capture ends and artifact is generated, and is non-api initiated.
-          // Api-initiated selections are not registered here because in most cases the profiler
-          // does not jump to the captured trace in the UI. If we registered it here as the selected
-          // artifact, then in these aforementioned cases, the ui and state of selection would be out
-          // of sync. Thus, we only register the selection of an api-initiated trace when the ui
-          // transitions to the capture stage in CpuProfilerStage's InProgressTraceHandler.
-          onlyOneArtifactIsNew && !artifact.isTopLevelArtifact() && !artifact.isOngoing() && !artifact.isInitiatedByApi() ||
-          // User's current session ends or user is importing session(s)
-          // Also checks to make sure that the current selection is not a child
-          // artifact of ending session. This avoids the selection being
-          // overriden by its parent session on session end.
-          artifact.isTopLevelArtifact() && !artifact.isOngoing() &&
-          ((SessionItem)artifact).getChildArtifacts().stream().noneMatch(x -> x.getArtifactProto().equals(getSelectedArtifactProto()))
-      ) {
-        registerSelectedArtifactProto(artifact.getArtifactProto());
-      }
-    }
   }
 
   /**
@@ -520,14 +490,7 @@ public class SessionsManager extends AspectModel<SessionAspect> {
     myCurrentTaskType = taskType;
   }
 
-  public void registerSelectedArtifactProto(GeneratedMessageV3 selectedArtifactProto) {
-    mySelectedArtifactProto = selectedArtifactProto;
-  }
-
-  public void resetSelectedArtifactProto() {
-    registerSelectedArtifactProto(null);
-  }
-
+  @VisibleForTesting
   public void beginSession(long streamId, @NotNull Common.Device device, @NotNull Common.Process process) {
     beginSession(streamId, device, process, Common.ProfilerTaskType.UNSPECIFIED_TASK, false);
   }
@@ -642,7 +605,9 @@ public class SessionsManager extends AspectModel<SessionAspect> {
     // TODO b/141261422 the main update loop does not handle removing items at the moment. For now we manually remove the SessionItem and
     // force an update so any artifacts (e.g. heap dump, cpu captures) are also removed from being displayed.
     mySessionItems.remove(session.getSessionId());
-    updateSessionItems(Collections.emptyList());
+    List<SessionItem> sessionItems = new ArrayList<>(mySessionItems.values());
+    sessionItems.forEach(this::fetchAndSetChildArtifacts);
+    updateSessionItemsState(sessionItems);
   }
 
   /**
@@ -659,7 +624,7 @@ public class SessionsManager extends AspectModel<SessionAspect> {
    *
    * @param sessionName           the name of the session to be created.
    * @param sessionType           the type of the session (e.g. HPROF, CPU_CAPTURE).
-   * @param startTimestampEpochMs epoch timestamp of the session - this is used for ordering in the sessions panel.
+   * @param startTimestampEpochMs epoch timestamp of the session - this is used for ordering in the past recordings list.
    * @param filePathCacheMap      A map of artifact ID to the absolute path of the file on disk.
    * @param events                the list of events which can be queried for the session.
    */
@@ -688,8 +653,6 @@ public class SessionsManager extends AspectModel<SessionAspect> {
                             false,
                             Common.Process.ExposureLevel.UNKNOWN,
                             events);
-
-    // New imported session will be auto selected once it is queried in the update loop.
   }
 
   /**
@@ -793,58 +756,6 @@ public class SessionsManager extends AspectModel<SessionAspect> {
   }
 
   /**
-   * Update or add to the list of {@link SessionItem} based on the input list.
-   *
-   * @param sessions the list of {@link Common.Session} objects that have been added/updated.
-   */
-  private void updateSessionItems(@NotNull List<Common.Session> sessions) {
-    List previousProtos = ContainerUtil.map(mySessionArtifacts, artifact -> artifact.getArtifactProto());
-
-    // Note: we only add to a growing list of sessions at the moment.
-    sessions.forEach(session -> {
-      SessionItem sessionItem = mySessionItems.get(session.getSessionId());
-      if (sessionItem != null) {
-        sessionItem.setSession(session);
-      }
-    });
-
-    List<SessionArtifact> sessionArtifacts = new ArrayList<>();
-    for (SessionItem item : mySessionItems.values()) {
-      sessionArtifacts.add(item);
-      List<SessionArtifact<?>> artifacts = new ArrayList<>();
-      myArtifactsFetchers.forEach(fetcher -> artifacts.addAll(fetcher.fetch(myProfilers, item.getSession(), item.getSessionMetaData())));
-      item.setChildArtifacts(artifacts);
-      if (item.getSessionMetaData().getType() == Common.SessionMetaData.SessionType.FULL) {
-        sessionArtifacts.addAll(artifacts);
-      }
-    }
-    Collections.sort(sessionArtifacts, ARTIFACT_COMPARATOR);
-
-    List newProtos = ContainerUtil.map(sessionArtifacts, artifact -> artifact.getArtifactProto());
-    if (!previousProtos.equals(newProtos)) {
-      mySessionArtifacts.forEach(artifact -> myProfilers.getUpdater().unregister(artifact));
-      mySessionArtifacts = sessionArtifacts;
-      changed(SessionAspect.SESSIONS);
-      mySessionArtifacts.forEach(artifact -> myProfilers.getUpdater().register(artifact));
-    }
-  }
-
-  /**
-   * Attempt to register selection of artifact (through its backing proto).
-   * If attempted selection is already selected, return false indicating reselection
-   * has occurred, otherwise return true.
-   */
-  public boolean selectArtifactProto(GeneratedMessageV3 artifactProto) {
-    if (artifactProto.equals(getSelectedArtifactProto())) {
-      return false;
-    }
-
-    // If it was not reselected, register this current selection
-    registerSelectedArtifactProto(artifactProto);
-    return true;
-  }
-
-  /**
    * For a given session, looks up the corresponding database file and tells transport to associate it with the task.
    */
   public void setTaskDb(@NotNull Common.Session session) {
@@ -868,27 +779,5 @@ public class SessionsManager extends AspectModel<SessionAspect> {
     myProfilers.getClient().getTransportClient().unsetTaskDb(Transport.UnsetTaskDbRequest.newBuilder()
                                                              .setSessionId(session.getSessionId())
                                                              .build());
-  }
-
-  private static class SessionArtifactComparator implements Comparator<SessionArtifact> {
-    @Override
-    public int compare(SessionArtifact artifact1, SessionArtifact artifact2) {
-      // More recent session should appear at the top.
-      int result =
-        Long.compare(artifact2.getSessionMetaData().getStartTimestampEpochMs(), artifact1.getSessionMetaData().getStartTimestampEpochMs());
-      if (result != 0) {
-        return result;
-      }
-      // Within a session: a) The session item itself always comes first
-      if (artifact1 instanceof SessionItem) {
-        return -1;
-      }
-      if (artifact2 instanceof SessionItem) {
-        return 1;
-      }
-
-      // b) more recent artifacts should appear at the top.
-      return Long.compare(artifact2.getTimestampNs(), artifact1.getTimestampNs());
-    }
   }
 }

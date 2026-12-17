@@ -47,6 +47,7 @@ import com.android.tools.idea.concurrency.AndroidCoroutineScope
 import com.android.tools.idea.devicemanagerv2.DeviceTableColumns.columns
 import com.android.tools.idea.devicemanagerv2.details.DeviceDetailsPanel
 import com.android.tools.idea.deviceprovisioner.DeviceProvisionerService
+import com.android.tools.idea.deviceprovisioner.NotificationBanner
 import com.android.tools.idea.deviceprovisioner.NotificationBannersExtension
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.wearpairing.WearPairingManager
@@ -109,7 +110,7 @@ constructor(
   val uiContext: CoroutineContext,
   private val devices: StateFlow<List<DeviceHandle>>,
   private val templates: StateFlow<List<DeviceTemplate>>,
-  private val notificationBanners: Flow<List<EditorNotificationPanel>>,
+  private val notificationBanners: Flow<List<NotificationBanner>>,
   createDeviceActions: List<CreateDeviceAction>,
   createTemplateActions: List<CreateDeviceTemplateAction>,
   pairedDevicesFlow: Flow<Map<String, List<PairingStatus>>>,
@@ -308,12 +309,15 @@ constructor(
   }
 
   private suspend fun trackNotificationBanners() {
+    val activePanels = mutableMapOf<NotificationBanner, EditorNotificationPanel>()
     notificationBanners.distinctUntilChanged().collect { banners ->
+      activePanels.keys.retainAll(banners.toSet())
       notificationHolderPanel.removeAll()
       for (notificationBanner in banners) {
-        notificationHolderPanel.add(notificationBanner)
+        notificationHolderPanel.add(activePanels.computeIfAbsent(notificationBanner) { it.createPanel() })
       }
       revalidate()
+      repaint()
     }
   }
 
@@ -446,7 +450,7 @@ constructor(
   }
 }
 
-private fun DeviceProvisioner.notificationBanners(): Flow<List<EditorNotificationPanel>> =
+private fun DeviceProvisioner.notificationBanners(): Flow<List<NotificationBanner>> =
   combine(extensions(NotificationBannersExtension::class.java).map { it.notificationBanners }) { it.flatMap { it } }
 
 @UiThread

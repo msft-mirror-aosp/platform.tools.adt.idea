@@ -22,7 +22,6 @@ import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
 import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.adtui.stdui.CommonTextField
 import com.android.tools.dom.attrs.AttributeDefinition
-import com.android.tools.idea.AndroidPsiUtils
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.lint.detector.api.stripIdPrefix
 import com.android.tools.property.panel.impl.model.BasePropertyEditorModel
@@ -30,12 +29,11 @@ import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.command.undo.UndoManager
+import com.intellij.psi.xml.XmlAttribute
 import com.intellij.psi.xml.XmlAttributeValue
 import com.intellij.refactoring.actions.RenameElementAction
-import com.intellij.util.SlowOperations
 import com.intellij.util.concurrency.annotations.RequiresReadLock
 import com.intellij.util.text.nullize
 import java.awt.KeyboardFocusManager
@@ -58,23 +56,7 @@ class NlIdPropertyItem(
     listOf(components.first()),
   ) {
 
-  // TODO(b/120919869): The snapshot value in NlComponent may be stale.
-  // The snapshot stored in an NlComponent can get stale when something else
-  // modifies the XML attributes directly i.e. not through an NlComponent.
-  // The RenameProcessor used here is one example.
-  // Workaround for now: read the attribute directly from the XmlAttribute.
-  override val rawValue: String?
-    get() {
-      if (model.hasCachedValueFor(this)) {
-        return model.getPropertyValue(this)
-      }
-      val app = ApplicationManager.getApplication()
-      if (app.isDispatchThread && !app.isReadAccessAllowed) {
-        return model.getPropertyValue(this)
-      }
-      return runReadAction { readIdFromPsi() }
-    }
-
+  // An ID is shown as written, without resolving it.
   override val resolvedValue: String?
     get() = rawValue
 
@@ -90,15 +72,15 @@ class NlIdPropertyItem(
       val newValue = toValue(newId)
       val (oldId, xmlValue) =
         runReadAction {
-          val tag = firstTag
-          val attribute = if (tag != null && tag.isValid) tag.getAttribute(ATTR_ID, ANDROID_URI) else null
+          val attribute = readIdAttribute()
           Pair(stripIdPrefix(attribute?.value), attribute?.valueElement)
         }
 
       if (!renameRefactoring(xmlValue, oldId, newId, newValue)) {
         super.value = newValue
       } else {
-        model.scheduleValueSnapshotRefresh(forceNotify = true)
+        // Notify even if the XML did not change: after a cancelled or previewed rename, the editor must show the current ID again.
+        model.refreshValues(alwaysNotify = true)
       }
     }
 
@@ -107,10 +89,9 @@ class NlIdPropertyItem(
     get() = ""
 
   @RequiresReadLock
-  private fun readIdFromPsi(): String? {
-    return SlowOperations.knownIssue("b/382307133").use {
-      firstTag?.let { if (AndroidPsiUtils.isValid(it)) AndroidPsiUtils.getAttributeSafely(it, ANDROID_URI, ATTR_ID) else null }
-    }
+  private fun readIdAttribute(): XmlAttribute? {
+    val tag = firstTag
+    return if (tag != null && tag.isValid) tag.getAttribute(ATTR_ID, ANDROID_URI) else null
   }
 
   private fun toValue(id: String): String? {
@@ -155,10 +136,10 @@ class NlIdPropertyItem(
     ActionUtil.invokeAction(action, simpleContext, ActionPlaces.UNKNOWN, null, null)
     // CommonTextField preserves the user's typed text while focused (b/341537014). Because the
     // modal rename dialog restores focus to the text field on close, cancelling or previewing
-    // would otherwise leave the unapplied ID in the editor. Sync it directly to the current XML ID
-    // (which also makes text == lastModelValue so a later "Do Refactor" from preview updates it).
+    // would otherwise leave the unapplied ID in the editor. Show the ID from the XML instead: the
+    // cached value is only refreshed later, so it would still hold the old ID after a rename.
     if (focusOwner != null && focusOwner.isShowing) {
-      val currentId = runReadAction { stripIdPrefix(readIdFromPsi()) }
+      val currentId = stripIdPrefix(runReadAction { readIdAttribute()?.value })
       if (focusOwner.text != currentId) {
         focusOwner.text = currentId
       }

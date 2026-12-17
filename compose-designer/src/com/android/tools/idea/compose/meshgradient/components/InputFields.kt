@@ -25,12 +25,14 @@ import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -52,15 +54,46 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.android.tools.idea.compose.meshgradient.formatFloat
 import com.android.tools.idea.compose.preview.message
+import kotlinx.coroutines.delay
 import org.jetbrains.jewel.foundation.theme.JewelTheme
 import org.jetbrains.jewel.ui.Outline
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
+import org.jetbrains.jewel.ui.typography
 
 @Composable
 internal fun ParameterSwatch(text: String, modifier: Modifier = Modifier) {
   Box(modifier = modifier.clearAndSetSemantics {}.clip(RoundedCornerShape(4.dp)), contentAlignment = Alignment.Center) {
     Text(text, color = JewelTheme.globalColors.text.info)
+  }
+}
+
+/**
+ * Displays a validation [errorMessage] below an input field or group of fields, or nothing when `null`.
+ *
+ * Active errors are announced to screen readers after [ERROR_ANNOUNCEMENT_DELAY]. Callers can pass a stable [announcementKey] so label-only
+ * updates do not re-trigger an announcement for the same error.
+ */
+@Composable
+internal fun FieldErrorText(
+  errorMessage: String?,
+  modifier: Modifier = Modifier,
+  announcementKey: Any? = errorMessage,
+) {
+  val currentAnnouncer by rememberUpdatedState(LocalAccessibilityAnnouncer.current)
+  val currentErrorMessage by rememberUpdatedState(errorMessage)
+  LaunchedEffect(announcementKey, errorMessage != null) {
+    if (currentErrorMessage == null) return@LaunchedEffect
+    delay(ERROR_ANNOUNCEMENT_DELAY)
+    currentErrorMessage?.let(currentAnnouncer)
+  }
+  if (errorMessage != null) {
+    Text(
+      text = errorMessage,
+      color = JewelTheme.globalColors.text.error,
+      style = JewelTheme.typography.labelTextStyle,
+      modifier = modifier,
+    )
   }
 }
 
@@ -83,15 +116,28 @@ internal sealed interface NumericCommit<out T : Any> {
  * @param formatValue formats a value for display. Two values with the same formatted text are considered equal.
  * @param coerce brings a parsed value into the accepted range.
  * @param isAcceptedChar whether a character can be typed into the field. Other characters are rejected as they are typed.
+ * @param min minimum accepted value, or `null` if unbounded below; used in [invalidMessage].
+ * @param max maximum accepted value, or `null` if unbounded above; used in [invalidMessage].
  */
 internal class NumericFormat<T : Any>(
   private val parseValue: (String) -> T?,
   private val formatValue: (T) -> String,
   private val coerce: (T) -> T,
   private val isAcceptedChar: (Char) -> Boolean,
+  val min: T? = null,
+  val max: T? = null,
 ) {
   /** Whether [text] only contains characters that can be typed into the field. */
   fun accepts(text: CharSequence): Boolean = text.all(isAcceptedChar)
+
+  /** Returns a localized message describing valid values for this format, including bounds when configured. */
+  fun invalidMessage(): String =
+    when {
+      min != null && max != null -> message("gradient.editor.input.invalid.range", formatValue(min), formatValue(max))
+      min != null -> message("gradient.editor.input.invalid.min", formatValue(min))
+      max != null -> message("gradient.editor.input.invalid.max", formatValue(max))
+      else -> message("gradient.editor.input.invalid")
+    }
 
   /** Parses and coerces [text], or returns `null` if it is not a valid value. */
   fun parse(text: String): T? = parseUncoerced(text)?.let(coerce)
@@ -143,6 +189,8 @@ internal fun intFormat(min: Int? = null, max: Int? = null): NumericFormat<Int> =
     formatValue = Int::toString,
     coerce = { it.coerceIn(min ?: Int.MIN_VALUE, max ?: Int.MAX_VALUE) },
     isAcceptedChar = { isAsciiDigit(it) || (it == '-' && (min == null || min < 0)) },
+    min = min,
+    max = max,
   )
 
 /**
@@ -155,6 +203,8 @@ internal fun floatFormat(min: Float? = null, max: Float? = null): NumericFormat<
     formatValue = ::formatFloat,
     coerce = { it.coerceIn(min ?: -Float.MAX_VALUE, max ?: Float.MAX_VALUE) },
     isAcceptedChar = { isAsciiDigit(it) || it == '.' || it == ',' || (it == '-' && (min == null || min < 0f)) },
+    min = min,
+    max = max,
   )
 
 /** Rejects edits that would introduce characters not accepted by [format]. */
@@ -209,18 +259,12 @@ internal class NumericFieldController<T : Any>(
   /** Value when the field gained focus, restored by [revert]. */
   private var valueAtFocus: T? = initialValue
 
-  /** Whether an explicit [commit] while focused found invalid text. Cleared when the user edits or reverts the text. */
-  private var showInvalidWhileFocused: Boolean by mutableStateOf(false)
-
   private val text: String
     get() = textState.text.toString()
 
-  /**
-   * Whether the text is not a valid value. Only reported when the field is not focused or after an explicit [commit], so typing is not
-   * interrupted.
-   */
+  /** Whether the text is not a valid value. */
   val isInvalid: Boolean
-    get() = (!isFocused || showInvalidWhileFocused) && format.commit(text, value, allowAuto) == NumericCommit.Invalid
+    get() = format.commit(text, value, allowAuto) == NumericCommit.Invalid
 
   /** Reports a new current value, updating the text unless the user is editing it. */
   fun onValueChanged(newValue: T?) {
@@ -233,7 +277,6 @@ internal class NumericFieldController<T : Any>(
 
   /** Called after every change of the text. */
   fun onTextChanged() {
-    showInvalidWhileFocused = false
     if (!commitWhileEditing || !isFocused) return
     val next = format.editCommit(text, value) ?: return
     syncedText = text
@@ -245,7 +288,6 @@ internal class NumericFieldController<T : Any>(
     if (focused == isFocused) return
     isFocused = focused
     if (focused) {
-      showInvalidWhileFocused = false
       valueAtFocus = value
     } else {
       commit()
@@ -254,7 +296,6 @@ internal class NumericFieldController<T : Any>(
 
   /** Discards the edits made since the field gained focus (or since the last explicit [commit]). */
   fun revert() {
-    showInvalidWhileFocused = false
     val original = if (isFocused) valueAtFocus else value
     display(original)
     if (format.format(original) != format.format(value)) {
@@ -266,14 +307,12 @@ internal class NumericFieldController<T : Any>(
   /** Commits the current text, updating the baseline restored by a subsequent [revert]. */
   fun commit() {
     when (val result = format.commit(text, value, allowAuto)) {
-      NumericCommit.Invalid -> showInvalidWhileFocused = true
+      NumericCommit.Invalid -> Unit
       NumericCommit.Unchanged -> {
-        showInvalidWhileFocused = false
         display(value)
         valueAtFocus = value
       }
       is NumericCommit.Changed -> {
-        showInvalidWhileFocused = false
         display(result.value)
         valueAtFocus = result.value
         onUpdate(result.value)
@@ -293,14 +332,18 @@ internal class NumericFieldController<T : Any>(
  * A text field editing a number.
  *
  * The text is committed when the field loses focus or when Enter is pressed; Escape discards the edits while keeping focus on the field.
- * The field displays [value] and follows its changes unless the user is editing the text. Text that cannot be parsed is kept and
- * highlighted with an error outline instead of being silently reverted.
+ * The field displays [value] and follows its changes unless the user is editing the text. Text that cannot be parsed is kept, highlighted
+ * with an error outline, and reported as a localized validation error message via [onErrorChanged] instead of being silently reverted.
+ *
+ * When the field leaves composition, a `DisposableEffect` calls `onErrorChanged(null)` so parent error maps do not retain stale entries.
  *
  * @param value the current value, or `null` for the automatic value, which is displayed as the [autoPlaceholder].
  * @param autoPlaceholder text shown when the value is automatic. When set, clearing the field commits the automatic value.
  * @param paramName optional short label shown at the start of the field.
  * @param contentDescription accessible label of the field for screen readers; defaults to [paramName].
  * @param commitWhileEditing whether valid values are also committed as they are typed, so their effect can be seen immediately.
+ * @param onErrorChanged callback receiving the current validation error message, or `null` when valid or disposed. Callers render the
+ *   message via [FieldErrorText].
  */
 @Composable
 internal fun <T : Any> NumericInputField(
@@ -313,6 +356,7 @@ internal fun <T : Any> NumericInputField(
   contentDescription: String? = paramName,
   autoPlaceholder: String? = null,
   commitWhileEditing: Boolean = false,
+  onErrorChanged: (String?) -> Unit = {},
 ) {
   val controller = remember { NumericFieldController(value, format) }
   SideEffect {
@@ -324,8 +368,11 @@ internal fun <T : Any> NumericInputField(
   LaunchedEffect(value, format, controller.focusLossCommits) { controller.onValueChanged(value) }
   LaunchedEffect(controller) { snapshotFlow { controller.textState.text.toString() }.collect { controller.onTextChanged() } }
   val inputTransformation = remember(controller) { NumericInputTransformation { controller.format } }
-  val invalidMessage = message("gradient.editor.input.invalid")
   val isShowingPlaceholder = autoPlaceholder != null && controller.textState.text.isEmpty()
+  val activeError = if (controller.isInvalid) format.invalidMessage() else null
+  val currentOnErrorChanged by rememberUpdatedState(onErrorChanged)
+  LaunchedEffect(activeError) { currentOnErrorChanged(activeError) }
+  DisposableEffect(Unit) { onDispose { currentOnErrorChanged(null) } }
 
   TextField(
     state = controller.textState,
@@ -345,8 +392,8 @@ internal fun <T : Any> NumericInputField(
           if (isShowingPlaceholder && autoPlaceholder != null) {
             stateDescription = autoPlaceholder
           }
-          if (controller.isInvalid) {
-            error(invalidMessage)
+          if (activeError != null) {
+            error(activeError)
           }
         }
         .onFocusChanged { controller.onFocusChanged(it.isFocused) }
@@ -371,6 +418,7 @@ internal fun DimensionInputField(
   enabled: Boolean = true,
   paramName: String,
   contentDescription: String? = paramName,
+  onErrorChanged: (String?) -> Unit = {},
   onUpdate: (Int) -> Unit,
 ) {
   val format = remember(min, max) { intFormat(min, max) }
@@ -382,6 +430,7 @@ internal fun DimensionInputField(
     enabled = enabled,
     paramName = paramName,
     contentDescription = contentDescription,
+    onErrorChanged = onErrorChanged,
   )
 }
 
@@ -400,6 +449,7 @@ internal fun FloatInputField(
   paramName: String? = null,
   contentDescription: String? = paramName,
   commitWhileEditing: Boolean = true,
+  onErrorChanged: (String?) -> Unit = {},
   onUpdate: (Float) -> Unit,
 ) {
   val format = remember(min, max) { floatFormat(min, max) }
@@ -412,6 +462,7 @@ internal fun FloatInputField(
     paramName = paramName,
     contentDescription = contentDescription,
     commitWhileEditing = commitWhileEditing,
+    onErrorChanged = onErrorChanged,
   )
 }
 
@@ -429,6 +480,7 @@ internal fun OptionalFloatInputField(
   enabled: Boolean = true,
   paramName: String? = null,
   contentDescription: String? = paramName,
+  onErrorChanged: (String?) -> Unit = {},
   onUpdate: (Float?) -> Unit,
 ) {
   val format = remember(min, max) { floatFormat(min, max) }
@@ -442,5 +494,6 @@ internal fun OptionalFloatInputField(
     contentDescription = contentDescription,
     autoPlaceholder = autoPlaceholder,
     commitWhileEditing = true,
+    onErrorChanged = onErrorChanged,
   )
 }

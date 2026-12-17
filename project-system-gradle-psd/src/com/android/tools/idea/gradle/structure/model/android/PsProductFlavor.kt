@@ -177,7 +177,7 @@ open class PsProductFlavor(
         getter = { asInt() },
         setter = { setValue(it) },
         parser = ::parseInt,
-        knownValuesGetter = ::maxSdkValues,
+        knownValuesGetter = { model -> maxSdkValues(model.parent) },
       )
 
     val minSdkVersion: SimpleProperty<PsProductFlavor, String> =
@@ -189,7 +189,7 @@ open class PsProductFlavor(
         getter = { asString() },
         setter = { setValue(it.toIntOrString()) },
         parser = ::parseString,
-        knownValuesGetter = ::minSdkValues,
+        knownValuesGetter = { model -> minSdkValues(model.parent) },
       )
 
     val multiDexEnabled: SimpleProperty<PsProductFlavor, Boolean> =
@@ -225,7 +225,7 @@ open class PsProductFlavor(
         getter = { asString() },
         setter = { setValue(it.toIntOrString()) },
         parser = ::parseString,
-        knownValuesGetter = ::targetSdkValues,
+        knownValuesGetter = { model -> targetSdkValues(model.parent) },
       )
 
     val testApplicationId: SimpleProperty<PsProductFlavor, String> =

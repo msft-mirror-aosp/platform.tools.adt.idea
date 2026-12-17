@@ -23,7 +23,6 @@ import com.android.tools.profilers.cpu.CpuCaptureMetadata
 import com.android.tools.profilers.cpu.config.ProfilingConfiguration
 import com.android.tools.profilers.memory.adapters.instancefilters.CaptureObjectInstanceFilter
 import com.android.tools.profilers.sessions.SessionArtifact
-import com.android.tools.profilers.sessions.SessionsManager.SessionCreationSource
 import com.android.tools.profilers.tasks.analytics.LeakCanaryLeakAnalysis
 import com.android.tools.profilers.tasks.analytics.LeakCanaryPreStartCheckResult
 import com.android.tools.profilers.tasks.analytics.LeakCanaryUiAction
@@ -83,8 +82,8 @@ interface FeatureTracker {
   /** Track when the user takes an action to change the current process. This will only be tracked if the process actually changes. */
   fun trackChangeProcess(process: Common.Process)
 
-  /** Track when the user explicitly creates a new session via the Sessions UI. */
-  fun trackCreateSession(sessionType: SessionMetaData.SessionType, sourceType: SessionCreationSource)
+  /** Track when the user explicitly creates a new session. */
+  fun trackCreateSession(sessionType: SessionMetaData.SessionType)
 
   /** Track when the user selects a session item in the UI, and whether the associated session is currently active. */
   fun trackSessionArtifactSelected(artifact: SessionArtifact<*>, isSessionLive: Boolean)

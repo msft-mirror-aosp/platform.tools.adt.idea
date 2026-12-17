@@ -38,6 +38,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.ConfigurationException;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.projectRoots.Sdk;
 import com.intellij.openapi.ui.DetailsComponent;
@@ -139,14 +140,15 @@ public class IdeSdksConfigurable implements Place.Navigator, Configurable {
     if (!errors.isEmpty()) {
       throw new ConfigurationException(errors.get(0).getDescription().toString());
     }
-    ApplicationManager.getApplication().runWriteAction(() -> {
-      IdeSdks ideSdks = IdeSdks.getInstance();
-      ideSdks.setAndroidSdkPath(getSdkLocation());
-
-      if (!ApplicationManager.getApplication().isUnitTestMode()) {
-        IdeSdks.updateWelcomeRunAndroidSdkAction();
-      }
-    });
+    File sdkLocation = getSdkLocation();
+    ProgressManager.getInstance().runProcessWithProgressSynchronously(
+      () -> IdeSdks.getInstance().setAndroidSdkPath(sdkLocation),
+      "Updating Android SDK Location",
+      false,
+      null);
+    if (!ApplicationManager.getApplication().isUnitTestMode()) {
+      IdeSdks.updateWelcomeRunAndroidSdkAction();
+    }
   }
 
   private void createUIComponents() {

@@ -24,23 +24,32 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import com.android.tools.idea.compose.meshgradient.components.GRADIENT_HANDLE_SIZE
 import com.android.tools.idea.compose.meshgradient.components.GradientHandle
+import com.android.tools.idea.compose.meshgradient.components.formatGradientColorsSummary
 import com.android.tools.idea.compose.meshgradient.components.handleDrag
+import com.android.tools.idea.compose.meshgradient.components.tryRequestFocus
 import com.android.tools.idea.compose.preview.message
 import kotlin.math.roundToInt
 import org.jetbrains.jewel.foundation.theme.JewelTheme
@@ -63,7 +72,10 @@ internal fun StandardGradientCanvas(state: GradientEditorState, modifier: Modifi
       // Radius of a handle, in canvas pixels. Handles are centered on points clamped to the preview, so they can stick out of it by this
       // much: the drag detector extends past the preview by the same amount so the whole handle can be grabbed.
       val handleRadius = with(density) { (GRADIENT_HANDLE_SIZE / 2).roundToPx() }
-      val points = brushPoints(state)
+      val startFocusRequester = remember { FocusRequester() }
+      val endFocusRequester = remember { FocusRequester() }
+      val centerFocusRequester = remember { FocusRequester() }
+      val points = brushPoints(state, startFocusRequester, endFocusRequester, centerFocusRequester)
       val dragOrigin = remember { PointDragOrigin() }
 
       // Position of the handle of a point, in brush pixels.
@@ -84,6 +96,7 @@ internal fun StandardGradientCanvas(state: GradientEditorState, modifier: Modifi
                 .minByOrNull { (_, distance) -> distance }
                 ?.first
             },
+            onPress = { point -> point.focusRequester.tryRequestFocus() },
             onDragStart = { point ->
               dragOrigin.point = point.value()
               dragOrigin.handlePosition = handlePosition(point, dragOrigin.point)
@@ -95,43 +108,60 @@ internal fun StandardGradientCanvas(state: GradientEditorState, modifier: Modifi
           .padding(with(density) { handleRadius.toDp() })
       ) {
         Box(
-          Modifier.fillMaxSize().clip(PREVIEW_SHAPE).border(1.dp, JewelTheme.globalColors.borders.normal, PREVIEW_SHAPE).drawWithCache {
-            val brushSize = state.previewSize
-            val brush = state.toBrushGradient()?.let(::createPreviewBrush)
-            onDrawBehind {
-              if (brush != null) {
-                // DrawScope.drawRect resolves automatic brush values (Offset.Unspecified, Float.POSITIVE_INFINITY) against
-                // drawContext.size rather than its size argument, and scale only transforms the canvas matrix. Setting
-                // drawContext.size here makes the brush resolve against brushSize; scale (via withTransform) restores it afterwards.
-                scale(size.width / brushSize.width, size.height / brushSize.height, pivot = Offset.Zero) {
-                  drawContext.size = brushSize
-                  drawRect(brush)
+          Modifier.fillMaxSize()
+            .clip(PREVIEW_SHAPE)
+            .border(1.dp, JewelTheme.globalColors.borders.normal, PREVIEW_SHAPE)
+            .semantics {
+              role = Role.Image
+              contentDescription = brushPreviewDescription(state.currentType, state.colors)
+            }
+            .drawWithCache {
+              val brushSize = state.previewSize
+              val brush = state.toBrushGradient()?.let(::createPreviewBrush)
+              onDrawBehind {
+                if (brush != null) {
+                  // DrawScope.drawRect resolves automatic brush values (Offset.Unspecified, Float.POSITIVE_INFINITY) against
+                  // drawContext.size rather than its size argument, and scale only transforms the canvas matrix. Setting
+                  // drawContext.size here makes the brush resolve against brushSize; scale (via withTransform) restores it afterwards.
+                  scale(size.width / brushSize.width, size.height / brushSize.height, pivot = Offset.Zero) {
+                    drawContext.size = brushSize
+                    drawRect(brush)
+                  }
                 }
               }
             }
-          }
         )
         for (point in points) {
-          GradientHandle(
-            glyph = point.glyph,
-            contentDescription = point.contentDescription,
-            color = point.color,
-            stateDescription = { formatPointState(point.value()) },
-            onMove = { delta ->
-              val current = point.value()
-              point.onValueChange(movedPoint(current, handlePosition(point, current), delta, previewSize))
-            },
-            modifier =
-              Modifier.offset {
-                val center = handlePosition(point) * canvasScale
-                IntOffset(center.x.roundToInt() - handleRadius, center.y.roundToInt() - handleRadius)
+          key(point.id) {
+            GradientHandle(
+              glyph = point.glyph,
+              contentDescription = point.contentDescription,
+              color = point.color,
+              stateDescription = { formatPointState(point.value()) },
+              onMove = { delta ->
+                val current = point.value()
+                point.onValueChange(movedPoint(current, handlePosition(point, current), delta, previewSize))
               },
-          )
+              modifier =
+                Modifier.offset {
+                    val center = handlePosition(point) * canvasScale
+                    IntOffset(center.x.roundToInt() - handleRadius, center.y.roundToInt() - handleRadius)
+                  }
+                  .focusRequester(point.focusRequester),
+            )
+          }
         }
       }
     }
   }
 }
+
+/**
+ * Returns the accessible description of a standard Brush gradient preview of [type] with [colors]. Duplicate stop colors are preserved in
+ * order because stop order defines the brush gradient.
+ */
+private fun brushPreviewDescription(type: GradientType, colors: List<Color>): String =
+  message("gradient.editor.canvas.brush.preview.description", type.displayName, formatGradientColorsSummary(colors))
 
 private fun formatPointState(point: Offset): String =
   message("gradient.editor.canvas.point.state", formatCoordinate(point.x), formatCoordinate(point.y))
@@ -150,6 +180,12 @@ private fun Modifier.outset(outset: Int): Modifier = layout { measurable, constr
   layout(placeable.width - 2 * outset, placeable.height - 2 * outset) { placeable.place(-outset, -outset) }
 }
 
+private enum class BrushPointId {
+  START,
+  END,
+  CENTER,
+}
+
 /**
  * A draggable point of a Brush gradient.
  *
@@ -158,6 +194,8 @@ private fun Modifier.outset(outset: Int): Modifier = layout { measurable, constr
  * @property resolve resolves automatic values of the point against the preview size to place the handle.
  */
 private class BrushPoint(
+  val id: BrushPointId,
+  val focusRequester: FocusRequester,
   val glyph: String,
   val contentDescription: String,
   val color: Color,
@@ -167,7 +205,12 @@ private class BrushPoint(
 )
 
 /** Returns the draggable points of the Brush gradient of [state], in drawing order. */
-private fun brushPoints(state: GradientEditorState): List<BrushPoint> {
+private fun brushPoints(
+  state: GradientEditorState,
+  startFocusRequester: FocusRequester,
+  endFocusRequester: FocusRequester,
+  centerFocusRequester: FocusRequester,
+): List<BrushPoint> {
   val stops = state.stops
   val firstColor = stops.firstOrNull()?.color ?: Color.White
   val lastColor = stops.lastOrNull()?.color ?: Color.White
@@ -175,6 +218,8 @@ private fun brushPoints(state: GradientEditorState): List<BrushPoint> {
     GradientType.LINEAR ->
       listOf(
         BrushPoint(
+          id = BrushPointId.START,
+          focusRequester = startFocusRequester,
           glyph = message("gradient.editor.canvas.start.glyph"),
           contentDescription = message("gradient.editor.canvas.start"),
           color = firstColor,
@@ -183,6 +228,8 @@ private fun brushPoints(state: GradientEditorState): List<BrushPoint> {
           onValueChange = { state.start = it },
         ),
         BrushPoint(
+          id = BrushPointId.END,
+          focusRequester = endFocusRequester,
           glyph = message("gradient.editor.canvas.end.glyph"),
           contentDescription = message("gradient.editor.canvas.end"),
           color = lastColor,
@@ -195,6 +242,8 @@ private fun brushPoints(state: GradientEditorState): List<BrushPoint> {
     GradientType.SWEEP ->
       listOf(
         BrushPoint(
+          id = BrushPointId.CENTER,
+          focusRequester = centerFocusRequester,
           glyph = message("gradient.editor.canvas.center.glyph"),
           contentDescription = message("gradient.editor.canvas.center"),
           color = firstColor,

@@ -20,6 +20,7 @@ import com.android.adblib.DeviceInfo
 import com.android.adblib.utils.createChildScope
 import com.android.sdklib.deviceprovisioner.ActivationAction
 import com.android.sdklib.deviceprovisioner.DeactivationAction
+import com.android.sdklib.deviceprovisioner.DeviceAction
 import com.android.sdklib.deviceprovisioner.DeviceActionDisabledException
 import com.android.sdklib.deviceprovisioner.DeviceActionException
 import com.android.sdklib.deviceprovisioner.DeviceHandle
@@ -27,10 +28,11 @@ import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceProperties
 import com.android.sdklib.deviceprovisioner.DeviceState
 import com.android.sdklib.deviceprovisioner.DeviceTemplate
-import com.android.sdklib.deviceprovisioner.RepairDeviceAction
 import com.android.tools.analytics.UsageTrackerRule
 import com.android.tools.idea.deviceprovisioner.DeletableDeviceHandle
+import com.android.tools.idea.deviceprovisioner.RepairableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.StudioDefaultDeviceActionPresentation
+import com.android.tools.idea.deviceprovisioner.WipeableDeviceHandle
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent
 import com.google.wireless.android.sdk.stats.DeviceManagerEvent
 import com.intellij.openapi.project.Project
@@ -47,13 +49,11 @@ internal class FakeDeviceHandle(
   override val scope: CoroutineScope,
   override val sourceTemplate: DeviceTemplate? = null,
   initialProperties: DeviceProperties = DeviceProperties.buildForTest { icon = StudioIcons.DeviceExplorer.PHYSICAL_DEVICE_PHONE },
-) : DeviceHandle, DeletableDeviceHandle {
+) : DeviceHandle, DeletableDeviceHandle, WipeableDeviceHandle, RepairableDeviceHandle {
   override val id = DeviceId("Fake", false, initialProperties.title)
   override val stateFlow = MutableStateFlow<DeviceState>(DeviceState.Disconnected(initialProperties))
   override val activationAction = FakeActivationAction()
   override val deactivationAction = FakeDeactivationAction()
-  override val repairDeviceAction = FakeRepairDeviceAction()
-  override val wipeDataAction = FakeWipeDataAction()
   override val coldBootAction = FakeColdBootAction()
 
   /**
@@ -103,23 +103,20 @@ internal class FakeDeviceHandle(
     override val presentation = MutableStateFlow(StudioDefaultDeviceActionPresentation.fromContext())
   }
 
-  inner class FakeRepairDeviceAction : RepairDeviceAction {
-    var invoked = 0
-    override val presentation = MutableStateFlow(StudioDefaultDeviceActionPresentation.fromContext())
+  var repairCount = 0
+  override val repairPresentation = MutableStateFlow(DeviceAction.Presentation("Repair", StudioIcons.Misc.BUILD_TYPE, false))
 
-    override suspend fun repair() {
-      invoked++
-    }
+  override suspend fun repair(project: Project?) {
+    repairCount++
   }
 
-  inner class FakeWipeDataAction : com.android.sdklib.deviceprovisioner.WipeDataAction {
-    var invoked = 0
+  var wipeDataEnabled = true
+  var wipeDataCount = 0
 
-    override suspend fun wipeData() {
-      invoked++
-    }
+  override fun isWipeDataEnabled(): Boolean = wipeDataEnabled
 
-    override val presentation = MutableStateFlow(StudioDefaultDeviceActionPresentation.fromContext())
+  override suspend fun wipeData(project: Project?) {
+    wipeDataCount++
   }
 
   var deleteCount = 0

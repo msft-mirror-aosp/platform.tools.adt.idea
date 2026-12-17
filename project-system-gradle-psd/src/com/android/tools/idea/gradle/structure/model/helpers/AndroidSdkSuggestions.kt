@@ -16,6 +16,7 @@
 package com.android.tools.idea.gradle.structure.model.helpers
 
 import com.android.SdkConstants
+import com.android.ide.common.repository.AgpVersion
 import com.android.repository.api.RepoManager
 import com.android.sdklib.AndroidTargetHash
 import com.android.sdklib.AndroidVersion
@@ -41,7 +42,28 @@ data class AndroidSdkSuggestions(
 private fun knownStableAndroidVersions() =
   (SdkVersionInfo.LOWEST_ACTIVE_API..SdkVersionInfo.HIGHEST_KNOWN_API).map { AndroidVersion(it, 0) }.toSet()
 
-fun androidSdkSuggestions(): AndroidSdkSuggestions {
+/**
+ * Minimum AGP version supporting date-based Canary (`android-canary-YYYYMMDD`) and Beta (`android-X.Y-betaN`) SDK hash strings (added in
+ * AGP 9.2.0-alpha06).
+ */
+private val CANARY_AND_BETA_SDK_MIN_AGP_VERSION = AgpVersion.parse("9.2.0-alpha06")
+
+private fun AndroidVersion.isSupportedByAgp(agpVersion: AgpVersion?): Boolean {
+  if (agpVersion == null) return true
+  if (canaryNumber != null || betaNumber != null) {
+    return agpVersion >= CANARY_AND_BETA_SDK_MIN_AGP_VERSION
+  }
+  return true
+}
+
+/**
+ * Returns SDK suggestions for PSD.
+ *
+ * @param agpVersion the project's AGP version, or `null` when it cannot be determined (for example, before a first successful sync in a
+ *   project whose AGP version is declared via a convention plugin or dynamic version expression). When `null`, AGP-version-gated SDK
+ *   filtering is skipped.
+ */
+fun androidSdkSuggestions(agpVersion: AgpVersion?): AndroidSdkSuggestions {
   val sdkHandler = AndroidSdks.getInstance().tryToChooseAndroidSdk()?.sdkHandler
   return if (sdkHandler != null) {
     val logger = StudioLoggerProgressIndicator(PsProductFlavor::class.java)
@@ -49,6 +71,7 @@ fun androidSdkSuggestions(): AndroidSdkSuggestions {
       sdkHandler.getRepoManagerAndLoadSynchronously(logger),
       sdkHandler.getAndroidTargetManager(logger).getTargets(logger),
       knownStableAndroidVersions(),
+      agpVersion,
     )
   } else {
     AndroidSdkSuggestions(
@@ -67,6 +90,7 @@ fun androidSdkSuggestions(
   sdkManager: RepoManager,
   targets: Collection<IAndroidTarget>,
   knownAndroidVersions: Set<AndroidVersion>,
+  agpVersion: AgpVersion?,
 ): AndroidSdkSuggestions {
   fun platformName(target: IAndroidTarget) =
     if (target.isPlatform)
@@ -74,16 +98,18 @@ fun androidSdkSuggestions(
       else target.version.apiStringWithExtension.takeIf { it.toIntOrNull() != null } ?: target.version.platformHashString
     else AndroidTargetHash.getAddonHashString(target.vendor, target.name, target.version)
 
+  val compatibleTargets = targets.filter { it.version.isSupportedByAgp(agpVersion) }
+
   val buildToolsLocalPackages = sdkManager.packages.getLocalPackagesForPrefix(SdkConstants.FD_BUILD_TOOLS)
   val ndkLocalPackages = sdkManager.packages.getLocalPackagesForPrefix(SdkConstants.FD_NDK_SIDE_BY_SIDE)
 
   val buildToolsMap = buildToolsLocalPackages.map { it.version.toString() }.toSet()
-  val compiledApisMap = targets.associate { platformName(it) to getTargetLabel(it) }
+  val compiledApisMap = compatibleTargets.associate { platformName(it) to getTargetLabel(it) }
   val ndksMap = ndkLocalPackages.map { it.version.toString() }.toSet()
 
   val majorVersions = buildSet {
     addAll(knownAndroidVersions)
-    targets.stream().filter { it.isPlatform }.map { it.version }.forEach { add(it) }
+    compatibleTargets.stream().filter { it.isPlatform }.map { it.version }.forEach { add(it) }
   }
     .filter { it.isBaseExtension && (it.androidApiLevel.minorVersion == 0 || it.isPreview) }
     .sorted()

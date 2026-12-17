@@ -29,6 +29,7 @@ import java.net.URLEncoder;
 import javax.swing.event.HyperlinkEvent;
 import javax.swing.event.HyperlinkListener;
 import com.android.utils.HtmlBuilder;
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.CommonBundle;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.actions.ConfigurationContext;
@@ -62,7 +63,9 @@ import com.intellij.psi.util.PsiUtil;
 import com.intellij.psi.xml.XmlFile;
 import com.intellij.ui.ScrollPaneFactory;
 import com.intellij.ui.components.JBHtmlPane;
+import com.intellij.ui.components.JBHtmlPaneConfiguration;
 import com.intellij.util.IncorrectOperationException;
+import com.intellij.util.ui.JBUI;
 import com.intellij.util.xml.DomElement;
 import com.intellij.util.xml.DomFileElement;
 import com.intellij.util.xml.DomManager;
@@ -120,6 +123,9 @@ public class AndroidUtils extends CommonAndroidUtil {
    * Having a sane length for the package also seems a good thing
    */
   private static final int PACKAGE_LENGTH_LIMIT = 100;
+
+  private static final String EXCEPTION_HEADER_CSS_CLASS = "exception-header";
+  private static final String STACK_FRAMES_CSS_CLASS = "stack-frames";
 
   private AndroidUtils() {
   }
@@ -242,7 +248,7 @@ public class AndroidUtils extends CommonAndroidUtil {
   @Nullable
   public static TargetSelectionMode getDefaultTargetSelectionMode(@NotNull Project project,
                                                                   @NotNull ConfigurationType type,
-                                                                  @NonNls ConfigurationType alternativeType) {
+                                                                  @Nullable ConfigurationType alternativeType) {
     RunManager runManager = RunManager.getInstance(project);
     List<RunConfiguration> configurations = runManager.getConfigurationsList(type);
 
@@ -257,6 +263,9 @@ public class AndroidUtils extends CommonAndroidUtil {
     }
     if (alternative != null) {
       return alternative;
+    }
+    if (alternativeType == null) {
+      return null;
     }
     configurations = runManager.getConfigurationsList(alternativeType);
     if (!configurations.isEmpty()) {
@@ -345,24 +354,78 @@ public class AndroidUtils extends CommonAndroidUtil {
   }
 
   /**
+   * Splits a {@code PluginClassLoader(...)} description inside an exception message onto indented lines, one attribute
+   * or parent module per line. IntelliJ puts the full class loader description, which can list hundreds of parent
+   * modules, on a single line in {@link ClassNotFoundException} messages. Other messages are returned unchanged.
+   */
+  @VisibleForTesting
+  @NotNull
+  static String formatExceptionHeader(@NotNull String header) {
+    int start = header.indexOf("PluginClassLoader(");
+    if (start < 0) {
+      return header;
+    }
+    StringBuilder out = new StringBuilder(header.length() + 128);
+    String prefix = header.substring(0, start).trim();
+    if (!prefix.isEmpty()) {
+      out.append(prefix).append('\n');
+    }
+    int openParen = start + "PluginClassLoader".length();
+    out.append("PluginClassLoader(\n  ");
+    int depth = 1;
+    // "parents=" is the last attribute, so every top-level ", " after it separates two parents.
+    boolean inParents = false;
+    for (int i = openParen + 1; i < header.length(); i++) {
+      if (depth == 0) {
+        out.append(header, i, header.length());
+        break;
+      }
+      char c = header.charAt(i);
+      if (c == '(') {
+        depth++;
+        out.append(c);
+      }
+      else if (c == ')') {
+        depth--;
+        out.append(depth == 0 ? "\n)" : ")");
+      }
+      else if (depth == 1 && header.startsWith("parents=", i)) {
+        inParents = true;
+        out.append("parents=\n    ");
+        i += "parents=".length() - 1;
+      }
+      else if (depth == 1 && header.startsWith(", ", i)) {
+        out.append(inParents ? ",\n    " : ",\n  ");
+        i += ", ".length() - 1;
+      }
+      else {
+        out.append(c);
+      }
+    }
+    return out.toString();
+  }
+
+  /**
    * Generates an HTML representation of a stack trace with clickable links for file locations.
-   * Each stack frame that includes a file name and line number will be rendered as a clickable link
-   * that can be used to navigate to the corresponding source code location.
+   * The exception header and the stack frames are rendered as separate preformatted blocks, so that long lines are
+   * not wrapped in the middle of a name. Each stack frame that includes a file name and line number is rendered as a
+   * clickable link that can be used to navigate to the corresponding source code location.
    *
    * @param throwable The {@link Throwable} object whose stack trace is to be converted to HTML.
    * @param builder   The {@link HtmlBuilder} to which the HTML representation of the stack trace will be appended.
    * @return The {@link HtmlBuilder} instance with the stack trace appended.
    */
   private static HtmlBuilder getClickableStackTrace(Throwable throwable, HtmlBuilder builder) {
-    int indent = 2;
-    builder.addMultiline(throwable.toString());
+    builder.beginPre(EXCEPTION_HEADER_CSS_CLASS).add(formatExceptionHeader(throwable.toString())).endPre();
     StackTraceElement[] frames = throwable.getStackTrace();
-    for (int i = 0; i < frames.length; i++) {
-      StackTraceElement frame = frames[i];
+    if (frames.length == 0) {
+      return builder;
+    }
+    builder.addHtml("<hr/>").beginPre(STACK_FRAMES_CSS_CLASS);
+    for (StackTraceElement frame : frames) {
       String className = frame.getClassName();
       String methodName = frame.getMethodName();
-      builder.addNbsps(indent);
-      builder.add("at ").add(className).add(".").add(methodName);
+      builder.add("  at ").add(className).add(".").add(methodName);
       String fileName = frame.getFileName();
       if (fileName != null && !fileName.isEmpty()) {
         int lineNumber = frame.getLineNumber();
@@ -370,11 +433,43 @@ public class AndroidUtils extends CommonAndroidUtil {
         String url = createOpenStackUrl(className, methodName, fileName, lineNumber);
         builder.add("(").addLink(location, url).add(")");
       }
-      builder.newline();
+      builder.add("\n");
     }
+    builder.endPre();
     return builder;
   }
 
+  /** Returns the HTML shown in the "Stack Trace" dialog for the given throwables, separated by horizontal rules. */
+  @VisibleForTesting
+  @NotNull
+  static String buildStackTraceHtml(@NotNull Throwable[] throwables) {
+    HtmlBuilder htmlBuilder = new HtmlBuilder();
+    htmlBuilder.openHtmlBody();
+    for (int i = 0; i < throwables.length; i++) {
+      if (i > 0) {
+        htmlBuilder.addHtml("<hr/>");
+      }
+      getClickableStackTrace(throwables[i], htmlBuilder);
+    }
+    htmlBuilder.closeHtmlBody();
+    return htmlBuilder.getHtml();
+  }
+
+  /** Creates the pane of the "Stack Trace" dialog, with padding and spacing between the header and the frames. */
+  @VisibleForTesting
+  @NotNull
+  static JBHtmlPane createStackTracePane() {
+    JBHtmlPane pane = new JBHtmlPane() {
+      @Override
+      protected void initializePaneConfiguration(@NotNull JBHtmlPaneConfiguration.Builder builder) {
+        builder.customStyleSheet(
+          "pre." + EXCEPTION_HEADER_CSS_CLASS + " { margin: 0 0 8px 0; padding: 0; }" +
+          "pre." + STACK_FRAMES_CSS_CLASS + " { margin: 8px 0 0 0; padding: 0; }");
+      }
+    };
+    pane.setBorder(JBUI.Borders.empty(12));
+    return pane;
+  }
 
   /**
    * Displays a dialog showing the stack traces of multiple {@link Throwable} objects.
@@ -392,16 +487,7 @@ public class AndroidUtils extends CommonAndroidUtil {
     HyperlinkListener hyperlinkListener = new LinkHandler(
       linkManager, null, module, file);
     Project project = module.getProject();
-    HtmlBuilder htmlBuilder = new HtmlBuilder();
-    htmlBuilder.openHtmlBody();
-    for (Throwable t : throwables) {
-      if (htmlBuilder.toString().length() > 0) {
-        htmlBuilder.add("\n\n");
-      }
-      htmlBuilder = getClickableStackTrace(t, htmlBuilder);
-    }
-    htmlBuilder.closeHtmlBody();
-    HtmlBuilder finalHtmlBuilder = htmlBuilder;
+    String html = buildStackTraceHtml(throwables);
 
     DialogWrapper wrapper = new DialogWrapper(project, false) {
       {
@@ -423,7 +509,7 @@ public class AndroidUtils extends CommonAndroidUtil {
       @Override
       protected JComponent createCenterPanel() {
         JPanel contentPanel = new JPanel(new BorderLayout());
-        JBHtmlPane descriptionEditorPane = new JBHtmlPane();
+        JBHtmlPane descriptionEditorPane = createStackTracePane();
         descriptionEditorPane.addHyperlinkListener(e -> {
           // Let the original link manager handle the event (e.g., to open a file).
           hyperlinkListener.hyperlinkUpdate(e);
@@ -432,9 +518,8 @@ public class AndroidUtils extends CommonAndroidUtil {
             close(DialogWrapper.OK_EXIT_CODE);
           }
         });
-        contentPanel.add(descriptionEditorPane, BorderLayout.NORTH);
-        contentPanel.add(ScrollPaneFactory.createScrollPane(descriptionEditorPane));
-        descriptionEditorPane.setText(finalHtmlBuilder.getHtml());
+        contentPanel.add(ScrollPaneFactory.createScrollPane(descriptionEditorPane), BorderLayout.CENTER);
+        descriptionEditorPane.setText(html);
         return contentPanel;
       }
     };

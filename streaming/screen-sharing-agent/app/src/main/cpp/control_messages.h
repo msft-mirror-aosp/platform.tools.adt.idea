@@ -345,17 +345,29 @@ private:
 };
 
 // Sets contents of the clipboard and requests notifications of clipboard changes.
+//
+// When the agent is launched with CLIPBOARD_SYNC_GENERATION set, `generation` carries a positive,
+// per-connection token starting at 1, incremented for each StartClipboardSyncMessage and wrapping
+// back to 1 on 32-bit overflow (never 0 or negative), persisting across stop/start cycles. The
+// agent stores the latest generation and echoes it in subsequent ClipboardChangedNotifications
+// (resetting its stored generation to 0 on StopClipboardSyncMessage and clearing any pending change
+// flag when starting from the stopped state), allowing clients to ignore stale in-flight
+// notifications from earlier updates or prior sync sessions. When CLIPBOARD_SYNC_GENERATION is
+// unset, `generation` is omitted from both messages on the wire for backward compatibility and
+// defaults to 0 internally.
 class StartClipboardSyncMessage : ControlMessage {
 public:
-  StartClipboardSyncMessage(int max_synced_length, std::string&& text)
+  StartClipboardSyncMessage(int max_synced_length, std::string&& text, int32_t generation = 0)
       : ControlMessage(TYPE),
         max_synced_length_(max_synced_length),
-        text_(text) {
+        text_(std::move(text)),
+        generation_(generation) {
   }
   ~StartClipboardSyncMessage() override = default;
 
   [[nodiscard]] const std::string& text() const { return text_; }
   [[nodiscard]] int max_synced_length() const { return max_synced_length_; }
+  [[nodiscard]] int32_t generation() const { return generation_; }
 
   static constexpr int TYPE = 10;
 
@@ -366,6 +378,7 @@ private:
 
   int max_synced_length_;
   std::string text_;
+  int32_t generation_;
 
   DISALLOW_COPY_AND_ASSIGN(StartClipboardSyncMessage);
 };
@@ -663,19 +676,27 @@ private:
 };
 
 // Notification of clipboard content change.
+//
+// `generation` echoes the generation from the most recent StartClipboardSyncMessage processed by
+// the agent (defaults to 0 internally and is omitted on the wire when CLIPBOARD_SYNC_GENERATION is
+// unset; notifications are not sent while sync is stopped). See StartClipboardSyncMessage for the
+// full generation protocol.
 class ClipboardChangedNotification : public ControlMessage {
 public:
-  explicit ClipboardChangedNotification(const std::string& text)
+  explicit ClipboardChangedNotification(const std::string& text, int32_t generation = 0)
       : ControlMessage(TYPE),
-        text_(text) {
+        text_(text),
+        generation_(generation) {
   }
-  explicit ClipboardChangedNotification(std::string&& text)
+  explicit ClipboardChangedNotification(std::string&& text, int32_t generation = 0)
       : ControlMessage(TYPE),
-        text_(text) {
+        text_(std::move(text)),
+        generation_(generation) {
   }
   ~ClipboardChangedNotification() override = default;
 
   [[nodiscard]] const std::string& text() const { return text_; }
+  [[nodiscard]] int32_t generation() const { return generation_; }
 
   void Serialize(Base128OutputStream& stream) const override;
 
@@ -685,6 +706,7 @@ private:
   friend class ControlMessage;
 
   std::string text_;
+  int32_t generation_;
 
   DISALLOW_COPY_AND_ASSIGN(ClipboardChangedNotification);
 };

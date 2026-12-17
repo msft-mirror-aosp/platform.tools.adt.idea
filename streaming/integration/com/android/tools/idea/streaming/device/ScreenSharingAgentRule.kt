@@ -26,6 +26,8 @@ import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.asdriver.tests.AndroidSystem
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.streaming.core.DisplayType
+import com.android.tools.idea.streaming.startAdbAndWait
+import com.android.tools.idea.streaming.startQemuNextEmulator
 import com.android.tools.idea.testing.flags.overrideForTest
 import com.android.tools.testlib.Adb
 import com.android.tools.testlib.Emulator
@@ -43,11 +45,7 @@ import com.intellij.util.ui.EDT
 import icons.StudioIcons
 import java.awt.Component
 import java.awt.Dimension
-import java.io.IOException
-import java.net.InetAddress
-import java.net.Socket
 import java.nio.file.Files
-import java.util.concurrent.TimeUnit
 import javax.swing.JScrollPane
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.minutes
@@ -91,7 +89,7 @@ class ScreenSharingAgentRule : TestRule {
     DeviceConfiguration(
       DeviceProperties.buildForTest {
         icon = StudioIcons.DeviceExplorer.PHYSICAL_DEVICE_PHONE
-        androidVersion = AndroidVersion(37, 0)
+        androidVersion = AndroidVersion(37, 2)
         manufacturer = "Google"
         model = "Pixel 10 Pro XL"
         isRemote = false
@@ -152,38 +150,10 @@ class ScreenSharingAgentRule : TestRule {
 
     val disposable = Disposer.newDisposable("ScreenSharingAgentRule").also { flagDisposable = it }
     StudioFlags.DEVICE_MIRRORING_AGENT_LOG_LEVEL.overrideForTest("debug", disposable)
+    StudioFlags.DEVICE_MIRRORING_TRACE_CLIPBOARD_SYNCHRONIZATION.overrideForTest(true, disposable)
 
-    adb = system.runAdb()
-    // Wait for the ADB server to bind port 5037 and generate ~/.android/adbkey before starting
-    // the emulator or running adb client commands, so neither races with server startup.
-    val adbKey = system.fileSystem.home.resolve(".android/adbkey")
-    waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
-      Files.exists(adbKey) &&
-        Files.size(adbKey) > 0 &&
-        try {
-          Socket(InetAddress.getLoopbackAddress(), 5037).use { true }
-        } catch (_: IOException) {
-          false
-        }
-    }
-    emulator =
-      system.runEmulator(
-        Emulator.SystemImage.API_37,
-        emptyList(),
-        mapOf(
-          "hw.audioInput" to "no",
-          "hw.cpu.ncore" to "4",
-          "hw.device.manufacturer" to "Google",
-          "hw.device.name" to "pixel_10_pro_xl",
-          "hw.gps" to "no",
-          "hw.lcd.density" to "480",
-          "hw.lcd.height" to "2992",
-          "hw.lcd.width" to "1344",
-          "hw.ramSize" to "4096",
-        ),
-      )
-    emulator.waitForBoot(3, TimeUnit.MINUTES)
-    adb.waitForDevice(emulator)
+    adb = system.startAdbAndWait(LONG_DEVICE_OPERATION_TIMEOUT)
+    emulator = system.startQemuNextEmulator(adb, adbTimeout = LONG_DEVICE_OPERATION_TIMEOUT)
 
     // Wait for post-boot broadcasts and resource overlays (e.g. device cutout overlay) to finish applying
     // so EventLoggingActivity isn't relaunched mid-test.

@@ -46,5 +46,6 @@
     <orderEntry type="library" scope="TEST" name="studio-plugin-intellij.xml.dom" level="project" />
     <orderEntry type="library" scope="TEST" name="studio-plugin-intellij.xml.analysis" level="project" />
     <orderEntry type="library" scope="TEST" name="studio-plugin-intellij.kotlin.codeInsight.api" level="project" />
+    <orderEntry type="module" module-name="intellij.android.testartifacts" scope="TEST" />
   </component>
 </module>

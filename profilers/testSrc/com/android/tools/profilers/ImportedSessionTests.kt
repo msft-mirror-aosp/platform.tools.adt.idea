@@ -23,7 +23,6 @@ import com.android.tools.profilers.cpu.CpuCaptureStage
 import com.android.tools.profilers.cpu.CpuProfilerTestUtils
 import com.android.tools.profilers.memory.MainMemoryProfilerStage
 import com.android.tools.profilers.sessions.SessionAspect
-import com.android.tools.profilers.sessions.SessionItem
 import com.android.tools.profilers.sessions.SessionsManager
 import com.android.tools.profilers.sessions.SessionsManagerTest
 import com.google.common.truth.Truth
@@ -59,7 +58,7 @@ class ImportedSessionTests(private val sessionType: Common.SessionData.SessionSt
       .onChange(SessionAspect.PROFILING_SESSION) { myObserver.profilingSessionChanged() }
       .onChange(SessionAspect.SESSIONS) { myObserver.sessionsChanged() }
 
-    Truth.assertThat(myManager.sessionArtifacts).isEmpty()
+    Truth.assertThat(myManager.sessionItems).isEmpty()
     Truth.assertThat(myManager.selectedSession).isEqualTo(Common.Session.getDefaultInstance())
     Truth.assertThat(myManager.profilingSession).isEqualTo(Common.Session.getDefaultInstance())
   }
@@ -88,8 +87,8 @@ class ImportedSessionTests(private val sessionType: Common.SessionData.SessionSt
 
     myManager.update()
 
-    Truth.assertThat(myManager.sessionArtifacts.size).isEqualTo(1)
-    val cpuTraceSessionItem = myManager.sessionArtifacts[0] as SessionItem
+    Truth.assertThat(myManager.sessionItems.size).isEqualTo(1)
+    val cpuTraceSessionItem = myManager.sessionItems[0]
 
     if (sessionType == Common.SessionData.SessionStarted.SessionType.CPU_CAPTURE) {
       Truth.assertThat(cpuTraceSessionItem.sessionMetaData.type).isEqualTo(Common.SessionMetaData.SessionType.CPU_CAPTURE)

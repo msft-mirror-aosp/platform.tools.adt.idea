@@ -44,14 +44,17 @@ open class FakeComponentPopupBuilder(
 ) : ComponentPopupBuilder {
   private var isFocusable = false
   private var isRequestFocus = false
+  private var minSize: Dimension? = null
 
   // Section for implemented overrides
   override fun createPopup(): JBPopup =
-    FakeComponentPopup(content, preferableFocusComponent, isFocusable, isRequestFocus).also(factory::addPopup)
+    FakeComponentPopup(content, preferableFocusComponent, isFocusable, isRequestFocus, minSize).also(factory::addPopup)
 
   override fun setFocusable(focusable: Boolean) = this.also { isFocusable = focusable }
 
   override fun setRequestFocus(requestFocus: Boolean) = this.also { isRequestFocus = requestFocus }
+
+  override fun setMinSize(minSize: Dimension?) = this.also { this.minSize = minSize?.let(::Dimension) }
 
   // Section for unimplemented overrides
   override fun setHeaderAlwaysFocusable(headerAlwaysFocusable: Boolean): ComponentPopupBuilder = this
@@ -113,8 +116,6 @@ open class FakeComponentPopupBuilder(
   override fun setCancelCallback(shouldProceed: Computable<Boolean>) = this
 
   override fun setShowBorder(show: Boolean) = this
-
-  override fun setMinSize(minSize: Dimension?) = this
 
   override fun setStretchToOwnerWidth(stretchToOwnerWidth: Boolean) = this
 

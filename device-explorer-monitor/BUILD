@@ -71,6 +71,7 @@ iml_module(
         "//tools/adt/idea/android-adb:intellij.android.adb.testUtil",
         "//tools/base/adblib-ddmlibcompatibility:studio.android.sdktools.adblib.ddmlibcompatibility",
         "//tools/base/adblib:studio.android.sdktools.adblib.tests",
+        "//tools/adt/idea/testartifacts:intellij.android.testartifacts",
     ],
     test_srcs = ["testSrc"],
     visibility = ["//visibility:public"],

@@ -135,8 +135,7 @@ public class CpuProfiler implements StudioProfiler {
 
     importFileWithArtifactEvent(profilers.getSessionsManager(), file, Common.SessionData.SessionStarted.SessionType.CPU_CAPTURE, makeEvent);
 
-    profilers.getIdeServices().getFeatureTracker().trackCreateSession(Common.SessionMetaData.SessionType.CPU_CAPTURE,
-                                                                      SessionsManager.SessionCreationSource.MANUAL);
+    profilers.getIdeServices().getFeatureTracker().trackCreateSession(Common.SessionMetaData.SessionType.CPU_CAPTURE);
   }
 
   @Override

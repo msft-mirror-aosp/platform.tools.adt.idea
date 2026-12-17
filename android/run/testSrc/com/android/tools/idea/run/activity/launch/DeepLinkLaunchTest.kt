@@ -58,4 +58,27 @@ class DeepLinkLaunchTest {
         ArgumentMatchers.eq(TimeUnit.SECONDS),
       )
   }
+
+  @Test
+  fun testLaunchWithActivityEscapesShellMetacharacters() {
+    val state = DeepLinkLaunch.State()
+    state.DEEP_LINK = "https://example.com/path"
+    state.ACTIVITY = ".MainActivity; echo 'pwned' && \$(id)"
+    val device = mock<IDevice>()
+
+    val app = createApp("com.example.myapplication", emptyList(), ArrayList(setOf("com.example.myapplication.MainActivity")))
+    val stats = RunStats(projectRule.project)
+    state.launch(device, DeviceHolder("1234", null), app, { emptyList() }, false, "", EmptyTestConsoleView(), stats)
+
+    Mockito.verify(device)
+      .executeShellCommand(
+        ArgumentMatchers.eq(
+          "am start -n 'com.example.myapplication/.MainActivity; echo '\\''pwned'\\'' && \$(id)'" +
+            " -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://example.com/path'"
+        ),
+        ArgumentMatchers.any(IShellOutputReceiver::class.java),
+        ArgumentMatchers.eq(15L),
+        ArgumentMatchers.eq(TimeUnit.SECONDS),
+      )
+  }
 }

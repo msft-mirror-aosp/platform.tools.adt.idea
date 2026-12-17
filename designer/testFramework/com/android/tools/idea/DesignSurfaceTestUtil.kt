@@ -45,6 +45,7 @@ import java.awt.Dimension
 import javax.swing.JLayeredPane
 import javax.swing.JPanel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.mockito.ArgumentMatchers.anyInt
@@ -108,6 +109,7 @@ object DesignSurfaceTestUtil {
 
     whenever(surface.model).thenReturn(model)
     whenever(surface.models).thenReturn(ImmutableList.of(model))
+    whenever(surface.modelChanged).thenReturn(MutableSharedFlow())
     whenever(surface.addModelsWithoutRender(any())).thenReturn(emptyList())
     whenever(surface.configurations).thenReturn(ImmutableList.of(model.configuration))
 

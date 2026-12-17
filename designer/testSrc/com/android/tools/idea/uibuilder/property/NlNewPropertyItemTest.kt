@@ -296,7 +296,9 @@ class NlNewPropertyItemTest {
     add(table, property4)
     add(table, property5)
     add(table, property6)
-    return PropertiesTable.create(table)
+    val result = PropertiesTable.create(table)
+    util.model.setPropertiesInTest(result)
+    return result
   }
 
   private fun add(table: Table<String, String, NlPropertyItem>, property: NlPropertyItem) {

@@ -50,56 +50,39 @@ import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.pom.Navigatable
-import com.intellij.psi.util.PsiModificationTracker
-import com.intellij.psi.util.PsiTreeUtil
-import com.intellij.psi.xml.XmlTag
+import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiManager
+import com.intellij.psi.PsiTreeAnyChangeAbstractAdapter
 import com.intellij.util.Alarm
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.update.MergingUpdateQueue
 import com.intellij.util.ui.update.Update
 import java.util.Collections
 import java.util.concurrent.Callable
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Consumer
 import javax.swing.event.ChangeListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.jetbrains.android.facet.AndroidFacet
 import org.jetbrains.annotations.TestOnly
+import org.jetbrains.concurrency.CancellablePromise
 
 private const val UPDATE_QUEUE_NAME = "propertysheet"
 private const val UPDATE_DELAY_MILLI_SECONDS = 250
-private val VALUE_SNAPSHOT_COALESCE_KEY = Any()
 
 /**
- * Immutable [ResourceNamespace.Resolver] backed by XML namespace declarations captured on a background thread so EDT/paint lookups never
- * touch PSI or acquire read locks.
+ * [PropertiesModel] for Nele design surface properties.
+ *
+ * Threading: property values are read on the EDT from [PropertyValueCache] and never from PSI, because the panel is painted on the EDT
+ * where read locks are not allowed. Background threads read live component values directly. Values are written on the EDT with
+ * [setPropertyValue].
  */
-private data class SnapshotNamespaceResolver(
-  private val prefixToUri: Map<String, String>,
-  private val uriToPrefix: Map<String, String>,
-) : ResourceNamespace.Resolver {
-  override fun uriToPrefix(namespaceUri: String): String? = uriToPrefix[namespaceUri]
-
-  override fun prefixToUri(namespacePrefix: String): String? = prefixToUri[namespacePrefix]
-}
-
-/**
- * Immutable snapshot of declared property values and XML namespace mappings for [components], captured at [psiModificationCount] so
- * property reads during paint avoid PSI access and read locks.
- */
-private data class PropertyValueSnapshot(
-  val components: List<NlComponent>,
-  val values: Map<NlPropertyItem, String>,
-  val namespaceResolver: ResourceNamespace.Resolver,
-  val psiModificationCount: Long,
-)
-
-/** [PropertiesModel] for Nele design surface properties. */
 class NlPropertiesModel(
   parentDisposable: Disposable,
   val facet: AndroidFacet,
@@ -110,23 +93,24 @@ class NlPropertiesModel(
   private val provider = NlPropertiesProvider(facet)
 
   private val updateIdentity = Any()
+  private val refreshIdentity = Any()
   private val listeners: MutableList<PropertiesModelListener<NlPropertyItem>> = mutableListOf()
   private val designSurfaceListener = PropertiesDesignSurfaceListener()
   private val modelListener = NlModelListener()
-  private var activeSurface: DesignSurface<*>? = null
-  private var activeSceneView: SceneView? = null
+  @Volatile private var isDisposed = false
+  @Volatile private var activeSurface: DesignSurface<*>? = null
+  /** The model that [modelListener] is registered on: the model of [activeSurface]. */
+  private val listenedModel = AtomicReference<NlModel?>(null)
+  /** Follows model replacements on [activeSurface]. */
+  private val surfaceModelsJob = AtomicReference<Job?>(null)
+  @Volatile private var activeSceneView: SceneView? = null
   private var defaultValueProvider: DefaultPropertyValueProvider? = null
   private val liveComponents = mutableListOf<NlComponent>()
   private val liveChangeListener: ChangeListener = ChangeListener { firePropertyValueChangeIfNeeded() }
-  private val bypassCacheForCurrentThread: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
-  @Volatile private var valueSnapshot: PropertyValueSnapshot? = null
-  @Volatile private var lastScheduledPsiModCount: Long = -1L
-  private val snapshotGeneration = AtomicLong(0L)
-  private val pendingForceNotify = AtomicBoolean(false)
-  private val pendingOptimisticWrites = AtomicInteger(0)
+  private val valueCache = PropertyValueCache(this) { firePropertyValueChanged() }
 
   /** [CoroutineScope] to be used by any operations constrained to the lifetime of the model. */
-  internal val supervisorScope: CoroutineScope = AndroidCoroutineScope(parentDisposable)
+  internal val supervisorScope: CoroutineScope = AndroidCoroutineScope(this)
 
   constructor(
     parentDisposable: Disposable,
@@ -154,7 +138,7 @@ class NlPropertiesModel(
       firePropertyValueChangeIfNeeded()
     }
 
-  private var cachedResolver: LazyCachedValue<ResourceResolver?> = createResolverCache(null)
+  @Volatile private var cachedResolver: LazyCachedValue<ResourceResolver?> = createResolverCache(null)
   val resolver: ResourceResolver?
     get() = cachedResolver.getCachedValueOrUpdate()
 
@@ -173,24 +157,32 @@ class NlPropertiesModel(
 
   init {
     Disposer.register(parentDisposable, this)
+    // ProjectPsiTreeChangeListener drops some XML edits (e.g. incomplete references like "@string/" or empty attributes) because they do
+    // not need a re-render. Listen to PSI changes on the active layout file directly so the cache still refreshes for those edits.
+    PsiManager.getInstance(project)
+      .addPsiTreeChangeListener(
+        object : PsiTreeAnyChangeAbstractAdapter() {
+          override fun onChange(file: PsiFile?) {
+            val changedFile = file?.virtualFile ?: return
+            if (changedFile == activeSurface?.model?.virtualFile) {
+              scheduleRefreshValues()
+            }
+          }
+        },
+        this,
+      )
   }
 
   override fun dispose() {
-    clearValueSnapshot()
+    isDisposed = true
     properties = PropertiesTable.emptyTable()
     useDesignSurface(null)
   }
 
   override fun deactivate() {
-    clearValueSnapshot()
+    valueCache.clear()
+    updateLiveListeners(Collections.emptyList())
     properties = PropertiesTable.emptyTable()
-  }
-
-  private fun clearValueSnapshot() {
-    valueSnapshot = null
-    lastScheduledPsiModCount = -1L
-    pendingForceNotify.set(false)
-    snapshotGeneration.incrementAndGet()
   }
 
   override fun addListener(listener: PropertiesModelListener<NlPropertyItem>) {
@@ -201,15 +193,26 @@ class NlPropertiesModel(
     listeners.remove(listener)
   }
 
+  // Volatile: set on the EDT, but also read on background threads, for example by the documentation popup.
   @Volatile
   override var properties: PropertiesTable<NlPropertyItem> = PropertiesTable.emptyTable()
     private set
 
   @TestOnly
   fun setPropertiesInTest(testProperties: PropertiesTable<NlPropertyItem>) {
-    clearValueSnapshot()
+    val components = testProperties.first?.components.orEmpty()
+    if (components.isNotEmpty() && ApplicationManager.getApplication().isDispatchThread) {
+      valueCache.show(runReadAction { readValueSnapshot(components, testProperties) })
+    } else {
+      valueCache.clear()
+    }
     properties = testProperties
   }
+
+  /** The most recent background refresh of property values, so tests can wait for it. */
+  @get:TestOnly
+  val lastValueRefresh: CancellablePromise<*>?
+    get() = valueCache.lastRefresh
 
   private fun logPropertyValueChanged(property: NlPropertyItem) {
     NlUsageTracker.getInstance(activeSurface).logPropertyChange(property, -1)
@@ -233,246 +236,33 @@ class NlPropertiesModel(
     return defaultValueProvider?.provideDefaultValue(property)
   }
 
-  internal fun hasCachedValueFor(property: NlPropertyItem): Boolean {
-    val snapshot = valueSnapshot ?: return false
-    if (!hasSameComponentSelection(snapshot, property)) {
-      return false
-    }
-    if (ApplicationManager.getApplication().isReadAccessAllowed && snapshot.psiModificationCount != getPsiModificationCount()) {
-      scheduleRefreshIfPsiChanged(snapshot)
-      return false
-    }
-    return true
-  }
-
-  private fun hasSameComponentSelection(snapshot: PropertyValueSnapshot, property: NlPropertyItem): Boolean =
-    snapshot.components == property.components
-
-  internal fun getCachedNamespaceResolver(component: NlComponent?): ResourceNamespace.Resolver? {
-    if (bypassCacheForCurrentThread.get()) {
-      return null
-    }
-    val snapshot = valueSnapshot ?: return null
-    if (component == null || snapshot.components.firstOrNull() != component) {
-      return null
-    }
-    scheduleRefreshIfPsiChanged(snapshot)
-    if (ApplicationManager.getApplication().isReadAccessAllowed && snapshot.psiModificationCount != getPsiModificationCount()) {
-      return null
-    }
-    return snapshot.namespaceResolver
-  }
-
-  private fun scheduleRefreshIfPsiChanged(snapshot: PropertyValueSnapshot) {
-    if (pendingOptimisticWrites.get() > 0) {
-      return
-    }
-    val modCount = getPsiModificationCount()
-    if (modCount != snapshot.psiModificationCount && modCount != lastScheduledPsiModCount) {
-      scheduleValueSnapshotRefresh(snapshot.components)
-    }
-  }
-
-  internal fun updateCachedPropertyValue(property: NlPropertyItem, newValue: String?) {
-    val snapshot = valueSnapshot ?: return
-    if (!hasSameComponentSelection(snapshot, property)) {
-      return
-    }
-    val updated = snapshot.values.toMutableMap()
-    if (newValue != null) {
-      updated[property] = newValue
-    } else {
-      updated.remove(property)
-    }
-    val compatibleAttribute = compatibleMarginAttribute(property)
-    if (compatibleAttribute != null) {
-      val compatibleProperty = properties.getOrNull(property.namespace, compatibleAttribute)
-      if (compatibleProperty != null) {
-        if (newValue != null) updated[compatibleProperty] = newValue else updated.remove(compatibleProperty)
-      }
-    }
-    snapshotGeneration.incrementAndGet()
-    valueSnapshot = snapshot.copy(values = updated)
-  }
-
+  /**
+   * Returns the value of [property].
+   *
+   * On the EDT the value comes from [PropertyValueCache] and never from PSI. On other threads the live component value is read, under a
+   * read action if needed.
+   */
   fun getPropertyValue(property: NlPropertyItem): String? {
-    val components = property.components
-    if (components.isEmpty()) {
+    if (property.components.isEmpty()) {
       return null
-    }
-    if (bypassCacheForCurrentThread.get()) {
-      return readPropertyValue(property)
     }
     val app = ApplicationManager.getApplication()
-    val snapshot = valueSnapshot
-    if (snapshot != null && hasSameComponentSelection(snapshot, property)) {
-      scheduleRefreshIfPsiChanged(snapshot)
-      if (app.isReadAccessAllowed && snapshot.psiModificationCount != getPsiModificationCount()) {
-        return readPropertyValue(property)
-      }
-      return readLiveValueFromSnapshot(property, snapshot.values[property])
-    }
-    if (app.isReadAccessAllowed) {
-      return readPropertyValue(property)
-    }
-    if (app.isDispatchThread) {
-      // Never acquire a read lock on the EDT (e.g., during paint after deactivate or surface change).
-      return readLiveValueWithoutPsi(property)
-    }
-    return runReadAction { readPropertyValue(property) }
-  }
-
-  private fun readLiveValueWithoutPsi(property: NlPropertyItem): String? {
-    var prev: String? = null
-    for (component in property.components) {
-      val snapshotValue = component.getSnapshotAttribute(property.namespace, property.name)
-      val transaction = component.attributeTransaction
-      val value =
-        (if (transaction != null) transaction.getPendingAttributeOrDefault(property.namespace, property.name, snapshotValue)
-        else snapshotValue) ?: return null
-      prev = prev ?: value
-      if (value != prev) return null
-    }
-    return prev
-  }
-
-  private fun readPropertyValue(property: NlPropertyItem): String? {
-    var prev: String? = null
-    for (component in property.components) {
-      val value = component.getLiveAttributeWithoutStyleResolution(property.namespace, property.name) ?: return null
-      prev = prev ?: value
-      if (value != prev) return null
-    }
-    return prev
-  }
-
-  private fun readPsiPropertyValue(property: NlPropertyItem): String? {
-    var prev: String? = null
-    for (component in property.components) {
-      val tag = component.backend.tag
-      val value =
-        (if (tag != null && tag.isValid) {
-          tag.getAttributeValue(property.name, property.namespace)
-        } else {
-          component.getLiveAttributeWithoutStyleResolution(property.namespace, property.name)
-        }) ?: return null
-      prev = prev ?: value
-      if (value != prev) return null
-    }
-    return prev
-  }
-
-  private fun readPropertyValues(props: PropertiesTable<NlPropertyItem>): Map<NlPropertyItem, String> = buildMap {
-    for (property in props.values) {
-      val value = readPsiPropertyValue(property) ?: continue
-      put(property, value)
+    return when {
+      app.isDispatchThread -> valueCache.value(property)
+      app.isReadAccessAllowed -> readLiveValue(property)
+      else -> runReadAction { readLiveValue(property) }
     }
   }
 
-  private fun readLiveValueFromSnapshot(property: NlPropertyItem, cachedValue: String?): String? {
-    val components = property.components
-    if (components.size == 1) {
-      val transaction = components[0].attributeTransaction
-      return if (transaction != null) transaction.getPendingAttributeOrDefault(property.namespace, property.name, cachedValue)
-      else cachedValue
-    }
-    if (components.none { it.attributeTransaction != null }) {
-      return cachedValue
-    }
-    var prev: String? = null
-    for (component in components) {
-      val transaction = component.attributeTransaction
-      val value =
-        (if (transaction != null) transaction.getPendingAttributeOrDefault(property.namespace, property.name, cachedValue) else cachedValue)
-          ?: return null
-      prev = prev ?: value
-      if (value != prev) return null
-    }
-    return prev
-  }
+  /** Returns the cached XML namespace declarations visible from [component], or null if they are not cached. Must be called on the EDT. */
+  internal fun getCachedNamespaceResolver(component: NlComponent?): ResourceNamespace.Resolver? = valueCache.namespaceResolver(component)
 
-  private fun getPsiModificationCount(): Long {
-    if (project.isDisposed) return -1L
-    return PsiModificationTracker.getInstance(project).modificationCount
-  }
-
-  private fun readValueSnapshot(components: List<NlComponent>, props: PropertiesTable<NlPropertyItem>): PropertyValueSnapshot {
-    val psiModCount = getPsiModificationCount()
-    if (components.isEmpty()) {
-      return PropertyValueSnapshot(emptyList(), emptyMap(), ResourceNamespace.Resolver.EMPTY_RESOLVER, psiModCount)
-    }
-    val values = readPropertyValues(props)
-    val resolver = readNamespaceResolver(components.first())
-    return PropertyValueSnapshot(components.toList(), values, resolver, psiModCount)
-  }
-
-  private fun readNamespaceResolver(component: NlComponent): ResourceNamespace.Resolver {
-    val tag = component.backend.tag
-    if (tag == null || !tag.isValid) {
-      return ResourceNamespace.Resolver.EMPTY_RESOLVER
-    }
-    val prefixToUri = mutableMapOf<String, String>()
-    val uriToPrefix = mutableMapOf<String, String>()
-    var current: XmlTag? = PsiTreeUtil.getParentOfType(tag, XmlTag::class.java, false)
-    while (current != null) {
-      for ((prefix, uri) in current.localNamespaceDeclarations) {
-        if (prefix.isNotEmpty() && uri.isNotEmpty() && prefixToUri.putIfAbsent(prefix, uri) == null) {
-          uriToPrefix.putIfAbsent(uri, prefix)
-        }
-      }
-      current = current.parentTag
-    }
-    if (prefixToUri.isEmpty()) {
-      return ResourceNamespace.Resolver.EMPTY_RESOLVER
-    }
-    return SnapshotNamespaceResolver(prefixToUri, uriToPrefix)
-  }
-
-  internal fun scheduleValueSnapshotRefresh(
-    components: List<NlComponent> = synchronized(liveComponents) { liveComponents.toList() },
-    forceNotify: Boolean = false,
-  ) {
-    val currentProperties = properties
-    if (components.isEmpty() || currentProperties.isEmpty || Disposer.isDisposed(this) || project.isDisposed) {
-      return
-    }
-    if (forceNotify) {
-      pendingForceNotify.set(true)
-    }
-    if (pendingOptimisticWrites.get() > 0) {
-      return
-    }
-    val expectedGeneration = snapshotGeneration.get()
-    lastScheduledPsiModCount = getPsiModificationCount()
-    ReadAction.nonBlocking<PropertyValueSnapshot?> {
-        if (Disposer.isDisposed(this) || project.isDisposed) return@nonBlocking null
-        readValueSnapshot(components, currentProperties)
-      }
-      .coalesceBy(this, VALUE_SNAPSHOT_COALESCE_KEY, expectedGeneration)
-      .expireWith(this)
-      .finishOnUiThread(ModalityState.defaultModalityState()) { snapshot ->
-        if (
-          snapshot != null &&
-            !properties.isEmpty &&
-            expectedGeneration == snapshotGeneration.get() &&
-            sameAsTheCurrentLiveListeners(snapshot.components)
-        ) {
-          val previous = valueSnapshot
-          valueSnapshot = snapshot
-          val shouldForceNotify = pendingForceNotify.getAndSet(false)
-          if (
-            shouldForceNotify ||
-              previous == null ||
-              previous.values != snapshot.values ||
-              previous.namespaceResolver != snapshot.namespaceResolver
-          ) {
-            firePropertyValueChanged()
-          }
-        } else {
-          lastScheduledPsiModCount = -1L
-        }
-      }
-      .submit(AppExecutorUtil.getAppExecutorService())
+  /**
+   * Re-reads the values of the shown properties on a background thread, and notifies listeners if they changed, or always if [alwaysNotify]
+   * is true. Must be called on the EDT.
+   */
+  internal fun refreshValues(alwaysNotify: Boolean = false) {
+    valueCache.refresh(properties, alwaysNotify)
   }
 
   fun setPropertyValue(property: NlPropertyItem, newValue: String?) {
@@ -481,18 +271,20 @@ class NlPropertiesModel(
       return
     }
     val componentName = if (property.components.size == 1) property.components[0].tagName else "Multiple"
+    val compatibleAttribute = compatibleMarginAttribute(property)
+    val compatibleProperty = compatibleAttribute?.let { properties.getOrNull(property.namespace, it) }
 
     @Suppress("DEPRECATION") property.components.forEach { it.snapshot?.setAttribute(property.name, property.namespace, null, newValue) }
-    updateCachedPropertyValue(property, newValue)
-    pendingOptimisticWrites.incrementAndGet()
+    // The XML is written later, so show the new value until then.
+    val pendingWrite = valueCache.beginWrite(listOfNotNull(property, compatibleProperty), property.components, newValue)
 
     ApplicationManager.getApplication()
       .invokeLater(
         {
+          var written = false
           try {
             NlWriteCommandActionUtil.run(property.components, "Set $componentName.${property.name} to $newValue") {
               property.components.forEach { it.setAttribute(property.namespace, property.name, newValue) }
-              val compatibleAttribute = compatibleMarginAttribute(property)
               if (compatibleAttribute != null) {
                 property.components.forEach { it.setAttribute(property.namespace, compatibleAttribute, newValue) }
               }
@@ -514,13 +306,15 @@ class NlPropertiesModel(
                   firePropertiesGenerated()
                 }
               }
+              written = true
             }
           } finally {
-            pendingOptimisticWrites.decrementAndGet()
+            valueCache.endWrite(pendingWrite, written)
+            // Update all editors: others may show the same property, and a failed write must be undone in the editor that made it.
+            refreshValues(alwaysNotify = true)
           }
-          scheduleValueSnapshotRefresh(property.components)
         },
-        { Disposer.isDisposed(this) },
+        { isDisposed },
       )
   }
 
@@ -542,26 +336,88 @@ class NlPropertiesModel(
     get() = activeSceneView?.scene?.isInRTL ?: false
 
   private fun useDesignSurface(surface: DesignSurface<*>?) {
-    if (surface == null) {
-      clearValueSnapshot()
+    val targetSurface = if (isDisposed) null else surface
+    if (targetSurface == null) {
+      valueCache.clear()
+      updateLiveListeners(Collections.emptyList())
     }
-    if (surface != activeSurface) {
-      updateDesignSurface(activeSurface, surface)
-      activeSurface = surface
-      activeSceneView = surface?.focusedSceneView
-      activeSceneView?.let { Disposer.register(it, WeakReferenceDisposableWrapper { activeSceneView = null }) }
+    if (targetSurface != activeSurface) {
+      val old = activeSurface
+      activeSurface = targetSurface
+      updateDesignSurface(old, targetSurface)
+      updateActiveSceneView(targetSurface)
     }
-    if (surface != null) {
-      designSurfaceListener.componentSelectionChanged(surface, selection)
-    }
+    targetSurface?.let { active -> designSurfaceListener.componentSelectionChanged(active, selection) }
+  }
+
+  private fun updateActiveSceneView(surface: DesignSurface<*>?) {
+    val sceneView = surface?.focusedSceneView
+    activeSceneView = sceneView
+    sceneView?.let { Disposer.register(it, WeakReferenceDisposableWrapper { activeSceneView = null }) }
   }
 
   private fun updateDesignSurface(old: DesignSurface<*>?, new: DesignSurface<*>?) {
-    old?.model?.removeListener(modelListener)
-    new?.model?.addListener(modelListener)
+    listenToModel(new?.model, expectedSurface = new)
+    // The surface may get its model later, or replace it, while it stays the active surface.
+    // Re-check surface.model in onSubscription so a model set while the collector is starting is not missed.
+    val newJob = new?.let { surface ->
+      supervisorScope.launch {
+        surface.modelChanged
+          .onSubscription { emit(emptyList()) }
+          .collect {
+            withContext(Dispatchers.EDT) {
+              if (listenToModel(surface.model, expectedSurface = surface)) {
+                updateActiveSceneView(surface)
+                cachedResolver = createResolverCache(surface)
+                // When selection is empty the panel shows the root component, and replacing the model does not fire selectionChanged.
+                designSurfaceListener.componentSelectionChanged(surface, selection)
+              }
+            }
+          }
+      }
+    }
+    surfaceModelsJob.getAndSet(newJob)?.cancel()
     old?.removeListener(designSurfaceListener)
     new?.addListener(designSurfaceListener)
     cachedResolver = createResolverCache(new)
+  }
+
+  /**
+   * Registers [modelListener] on [model] instead of the previous model. Returns true if the listened model changed. The cached values are
+   * refreshed on model changes, so the listener must always be on the model of the active surface.
+   */
+  private fun listenToModel(model: NlModel?, expectedSurface: DesignSurface<*>?): Boolean {
+    if (expectedSurface != activeSurface || (model != null && isDisposed)) {
+      return false
+    }
+    if (model == listenedModel.get()) {
+      return false
+    }
+    listenedModel.getAndSet(model)?.removeListener(modelListener)
+    if (model != null) {
+      model.addListener(modelListener)
+      // Re-check in case dispose() or useDesignSurface() raced with attaching the listener.
+      if (expectedSurface != activeSurface || isDisposed) {
+        listenedModel.compareAndSet(model, null)
+        model.removeListener(modelListener)
+        return false
+      }
+    }
+    return true
+  }
+
+  private fun scheduleRefreshValues() {
+    updateQueue.queue(
+      object : Update(refreshIdentity) {
+        override fun run() {
+          if (ApplicationManager.getApplication().isDispatchThread) {
+            refreshValues()
+          } else {
+            ApplicationManager.getApplication().invokeLater({ refreshValues() }, { isDisposed })
+          }
+        }
+      }
+    )
   }
 
   private fun scheduleSelectionUpdate(surface: DesignSurface<*>?, components: List<NlComponent>) {
@@ -610,13 +466,7 @@ class NlPropertiesModel(
     }
     lastUpdateCompleted = false
     val getProperties = Callable {
-      val newProperties =
-        try {
-          bypassCacheForCurrentThread.set(true)
-          provider.getProperties(this@NlPropertiesModel, components)
-        } finally {
-          bypassCacheForCurrentThread.remove()
-        }
+      val newProperties = provider.getProperties(this@NlPropertiesModel, components)
       val newSnapshot = readValueSnapshot(components, newProperties)
       defaultValueProvider?.clearCache()
       Pair(newProperties, newSnapshot)
@@ -627,9 +477,7 @@ class NlPropertiesModel(
           if (wantUpdate()) {
             updateLiveListeners(components)
             properties = newProperties
-            snapshotGeneration.incrementAndGet()
-            lastScheduledPsiModCount = -1L
-            valueSnapshot = newSnapshot
+            valueCache.show(newSnapshot)
             defaultValueProvider = createDefaultPropertyValueProvider()
             firePropertiesGenerated()
           }
@@ -690,17 +538,21 @@ class NlPropertiesModel(
   }
 
   private inner class NlModelListener : ModelListener {
+    // The XML of the model changed. The panel only needs an update if a shown value changed.
+    override fun modelChanged(model: NlModel) {
+      scheduleRefreshValues()
+    }
+
     override fun modelDerivedDataChanged(model: NlModel) = notifyModelUpdated()
 
     override fun modelLiveUpdate(model: NlModel) = notifyModelUpdated()
 
+    // Rendering or a live edit may have changed default values or live values, so always update the panel.
     private fun notifyModelUpdated() {
+      scheduleRefreshValues()
       // Move the handling onto the event dispatch thread in case this notification is sent from a
       // different thread:
-      ApplicationManager.getApplication().invokeLater {
-        scheduleValueSnapshotRefresh()
-        firePropertyValueChangeIfNeeded()
-      }
+      ApplicationManager.getApplication().invokeLater({ firePropertyValueChangeIfNeeded() }, { isDisposed })
     }
   }
 }

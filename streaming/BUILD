@@ -1,4 +1,4 @@
-load("//tools/adt/idea/emulator-snapshots:emulator_test_env.bzl", "emulator_snapshot_data", "emulator_snapshot_jvm_flags", "emulator_test_jvm_flags")
+load("//tools/adt/idea/emulator-snapshots:emulator_test_env.bzl", "emulator_test_jvm_flags")
 load("//tools/base/bazel:bazel.bzl", "iml_module", "iml_test")
 load("//tools/base/bazel:proto.bzl", "android_java_proto_library")
 
@@ -168,13 +168,13 @@ iml_test(
     data = [
         "//prebuilts/studio/sdk:emulator_next",
         "//prebuilts/studio/sdk:platform-tools",
-        "//prebuilts/studio/sdk:system_image_android-37_default",
+        "//prebuilts/studio/sdk:system_image_android-37.2_default",
         "//tools/adt/idea/streaming/integration/event-logger",
         "//tools/adt/idea/streaming/screen-sharing-agent",
         "//tools/adt/idea/streaming/screen-sharing-agent:native/x86_64/libscreen-sharing-agent.so",
     ],
     jvm_flags = emulator_test_jvm_flags(
-        "//prebuilts/studio/sdk:system_image_android-37_default",
+        "//prebuilts/studio/sdk:system_image_android-37.2_default",
         is_emu_next = True,
     ),
     module = ":intellij.android.streaming.integration",
@@ -191,22 +191,26 @@ iml_test(
     name = "EmulatorUiSettingsIntegrationTest",
     size = "large",  # Involves starting an emulator, and running a test on that emulator
     data = [
-        "//prebuilts/studio/sdk:emulator",
+        "//prebuilts/studio/sdk:emulator_next",
         "//prebuilts/studio/sdk:platform-tools",
         "//prebuilts/studio/sdk:platforms/latest",
-        "//prebuilts/studio/sdk:system_image_android-35_default",
+        "//prebuilts/studio/sdk:system_image_android-37.2_default",
         "//tools/adt/idea/streaming/integration/languages",
         "//tools/adt/idea/streaming/integration/languages:resource-files",
         "//tools/adt/idea/streaming/screen-sharing-agent",
         "//tools/adt/idea/streaming/screen-sharing-agent:native/x86_64/libscreen-sharing-agent.so",
-    ] + emulator_snapshot_data("//prebuilts/studio/sdk:system_image_android-35_default"),
-    jvm_flags = emulator_snapshot_jvm_flags("//prebuilts/studio/sdk:system_image_android-35_default"),
+    ],
+    jvm_flags = emulator_test_jvm_flags(
+        "//prebuilts/studio/sdk:system_image_android-37.2_default",
+        is_emu_next = True,
+    ),
     module = ":intellij.android.streaming.integration",
     tags = [
         "noci:studio-win",
     ],
     tags_linux = ["block-network"],
-    tags_windows = ["block-network"],
+    tags_mac = ["manual"],
+    tags_windows = ["manual"],
     test_class = "com.android.tools.idea.streaming.uisettings.EmulatorUiSettingsIntegrationTestSuite",
 )
 
@@ -214,24 +218,28 @@ iml_test(
     name = "DeviceUiSettingsIntegrationTest",
     size = "large",  # Involves starting an emulator, and running a test on that emulator
     data = [
-        "//prebuilts/studio/sdk:emulator",
+        "//prebuilts/studio/sdk:emulator_next",
         "//prebuilts/studio/sdk:platform-tools",
         "//prebuilts/studio/sdk:platforms/latest",
-        "//prebuilts/studio/sdk:system_image_android-35_default",
+        "//prebuilts/studio/sdk:system_image_android-37.2_default",
         "//tools/adt/idea/streaming/integration/languages",
         "//tools/adt/idea/streaming/integration/languages:resource-files",
         "//tools/adt/idea/streaming/screen-sharing-agent",
         "//tools/adt/idea/streaming/screen-sharing-agent:native/x86_64/libscreen-sharing-agent.so",
-    ] + emulator_snapshot_data("//prebuilts/studio/sdk:system_image_android-35_default"),
-    jvm_flags = emulator_snapshot_jvm_flags("//prebuilts/studio/sdk:system_image_android-35_default"),
+    ],
+    jvm_flags = emulator_test_jvm_flags(
+        "//prebuilts/studio/sdk:system_image_android-37.2_default",
+        is_emu_next = True,
+    ),
     module = ":intellij.android.streaming.integration",
     tags = [
-        "ci:studio-linux_very_flaky",  # b/271008444
+        "ci:studio-linux_very_flaky",
         "noci:studio-linux",
         "noci:studio-win",
     ],
     tags_linux = ["block-network"],
-    tags_windows = ["block-network"],
+    tags_mac = ["manual"],
+    tags_windows = ["manual"],
     test_class = "com.android.tools.idea.streaming.uisettings.DeviceUiSettingsIntegrationTestSuite",
 )
 

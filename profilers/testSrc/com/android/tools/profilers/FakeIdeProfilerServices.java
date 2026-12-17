@@ -532,12 +532,18 @@ public class FakeIdeProfilerServices implements IdeProfilerServices {
   }
 
   private List<String> myNativeSymbolsDirectories = Collections.singletonList(FAKE_SYMBOL_DIR);
+  private int myNativeSymbolsDirectoriesRequestCount = 0;
   private Map<String, String> myProguardMappings = Collections.emptyMap();
 
   @NotNull
   @Override
   public List<String> getNativeSymbolsDirectories() {
+    myNativeSymbolsDirectoriesRequestCount++;
     return myNativeSymbolsDirectories;
+  }
+
+  public int getNativeSymbolsDirectoriesRequestCount() {
+    return myNativeSymbolsDirectoriesRequestCount;
   }
 
   public void setNativeSymbolsDirectories(@NotNull List<String> dirs) {

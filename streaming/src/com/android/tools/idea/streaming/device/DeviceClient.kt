@@ -102,6 +102,7 @@ internal const val DEVICE_IS_XR = 0x10
 internal const val MIRROR_GLASSES_DISPLAY = 0x20
 internal const val TRACE_CLIPBOARD_SYNCHRONIZATION = 0x40
 internal const val ALLOW_AVC_ENCODING = 0x80
+internal const val CLIPBOARD_SYNC_GENERATION = 0x100
 
 /** Maximum cumulative length of agent messages to remember. */
 private const val MAX_TOTAL_AGENT_MESSAGE_LENGTH = 10_000
@@ -430,7 +431,8 @@ class DeviceClient(
       if (maxVideoSize.width > 0 && maxVideoSize.height > 0) " --max_size=${maxVideoSize.width},${maxVideoSize.height}" else ""
     val orientationArg = if (initialDisplayOrientation == UNKNOWN_ORIENTATION) "" else " --orientation=$initialDisplayOrientation"
     val flags =
-      (if (startVideoStream) START_VIDEO_STREAM else 0) or
+      CLIPBOARD_SYNC_GENERATION or
+        (if (startVideoStream) START_VIDEO_STREAM else 0) or
         (if (isAudioStreamingEnabled()) STREAM_AUDIO else 0) or
         (if (shouldTurnOffDisplay()) TURN_OFF_DISPLAY_WHILE_MIRRORING else 0) or
         (if (StudioFlags.DEVICE_MIRRORING_USE_UINPUT.get()) USE_UINPUT else 0) or

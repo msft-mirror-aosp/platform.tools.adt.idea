@@ -15,7 +15,6 @@
  */
 package com.android.tools.idea.avd.glassespairing
 
-import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -29,6 +28,7 @@ import com.android.adblib.DeviceList
 import com.android.adblib.DeviceSelector
 import com.android.adblib.DeviceState as AdbDeviceState
 import com.android.adblib.connectedDevicesTracker
+import com.android.adblib.serialNumber
 import com.android.adblib.testing.FakeAdbSession
 import com.android.adblib.testingutils.CoroutineTestUtils.runBlockingWithTimeout
 import com.android.adblib.testingutils.CoroutineTestUtils.yieldUntil
@@ -43,24 +43,31 @@ import com.android.sdklib.deviceprovisioner.ActivationAction
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceProperties
+import com.android.sdklib.deviceprovisioner.DeviceProvisioner
 import com.android.sdklib.deviceprovisioner.DeviceState
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.EmptyIcon
+import com.android.sdklib.deviceprovisioner.FakeAvdManager
+import com.android.sdklib.deviceprovisioner.FakeAvdScanner
 import com.android.sdklib.deviceprovisioner.LocalEmulatorDeviceHandle
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProperties
 import com.android.sdklib.deviceprovisioner.LocalEmulatorProvisionerPlugin
+import com.android.sdklib.deviceprovisioner.PairedGlassesInfo
 import com.android.sdklib.deviceprovisioner.makeAvdInfo
 import com.android.sdklib.deviceprovisioner.testContext
 import com.android.sdklib.deviceprovisioner.testing.FakeDeviceProvisionerPlugin
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.sdklib.internal.avd.ConfigKey
+import com.android.sdklib.internal.avd.QuickBoot
 import com.android.sdklib.internal.avd.UserSettingsKey
 import com.android.sdklib.repository.AndroidSdkHandler
 import com.android.tools.adtui.compose.TestComposeWizard
 import com.android.tools.adtui.compose.utils.StudioComposeTestRule.Companion.createStudioComposeTestRule
 import com.android.tools.analytics.UsageTracker
 import com.android.tools.analytics.UsageTrackerWriter
+import com.android.tools.idea.avd.LocalEmulatorProvisionerFactory
 import com.android.tools.idea.avd.StudioLocalEmulatorDeviceHandle
+import com.android.tools.idea.avd.StudioLocalEmulatorProvisionerPlugin
 import com.android.tools.idea.avd.glassespairing.LaunchState.Booting
 import com.android.tools.idea.avd.glassespairing.LaunchState.Launching
 import com.android.tools.idea.avd.glassespairing.LaunchState.Ready
@@ -88,10 +95,12 @@ import com.intellij.testFramework.runInEdtAndWait
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.assertFailsWith
 import kotlin.time.Duration
@@ -131,6 +140,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
@@ -1001,101 +1012,6 @@ class GlassesPairingWizardTest {
   }
 
   @Test
-  fun testGlassesPairingWizard_withPreselectedPhone() = runTest {
-    val coroutineScope = CoroutineScope(UnconfinedTestDispatcher())
-    val tracker = TestTracker()
-    UsageTracker.setWriterForTest(tracker)
-
-    try {
-      val phone =
-        FakeDeviceProvisionerPlugin.FakeDeviceHandle(
-          "p1",
-          coroutineScope,
-          DeviceState.Connected(
-            properties =
-              DeviceProperties.buildForTest {
-                icon = EmptyIcon.DEFAULT
-                manufacturer = "Google"
-                model = "Pixel 9"
-                deviceType = DeviceType.HANDHELD
-                androidVersion = AndroidVersion(36, 1)
-              },
-            connectedDevice = mock<ConnectedDevice>(),
-            isTransitioning = false,
-            isReady = true,
-            status = "Online",
-          ),
-        )
-      val glasses =
-        FakeDeviceProvisionerPlugin.FakeDeviceHandle(
-          "g1",
-          coroutineScope,
-          DeviceState.Connected(
-            properties =
-              DeviceProperties.buildForTest {
-                icon = EmptyIcon.DEFAULT
-                manufacturer = "Google"
-                model = "Audio glasses"
-                deviceType = DeviceType.AI_GLASSES
-                androidVersion = AndroidVersion(36, 1)
-              },
-            connectedDevice = mock<ConnectedDevice>(),
-            isTransitioning = false,
-            isReady = true,
-            status = "Online",
-          ),
-        )
-      val devicesFlow = MutableStateFlow(listOf(phone, glasses))
-
-      val pairingFlow = MutableStateFlow<PairingState>(PairingState.NotStarted)
-      var pairCalled = false
-      val pairer =
-        object : GlassesPairer {
-          override fun pair(g: DeviceHandle, p: DeviceHandle, project: Project?, onMacRetrieved: (String) -> Unit): Flow<PairingState> {
-            assertThat(g).isSameAs(glasses)
-            assertThat(p).isSameAs(phone)
-            pairCalled = true
-            return pairingFlow
-          }
-        }
-
-      val glassesWizard =
-        GlassesPairingWizard(
-          project = null,
-          coroutineScope = coroutineScope,
-          devicesFlow = devicesFlow,
-          initialGlassesHandle = glasses,
-          initialPhoneHandle = phone,
-          pairer = pairer,
-          isCompatible = { true },
-        )
-      val wizard = TestComposeWizard { with(glassesWizard) { PreselectedPairingPage(glassesHandle = glasses, phoneHandle = phone) } }
-
-      composeTestRule.setContent { wizard.Content() }
-
-      composeTestRule.onNodeWithText("Select a device", substring = true).assertDoesNotExist()
-      composeTestRule.onNodeWithText("Preparing", substring = true).assertIsDisplayed()
-
-      yieldUntil { pairCalled }
-      assertThat(pairCalled).isTrue()
-
-      pairingFlow.value = PairingState.Pairing("Initiating pairing...")
-      composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithText("Establishing pairing...", substring = true).assertIsDisplayed()
-
-      pairingFlow.value = PairingState.Complete("Pixel 9", "Audio glasses")
-      composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithText("Successfully paired Pixel 9 with Audio glasses").assertIsDisplayed()
-
-      composeTestRule.onNodeWithText("Finish").assertIsEnabled().performClick()
-      wizard.awaitClose()
-    } finally {
-      coroutineScope.cancel()
-      UsageTracker.cleanAfterTesting()
-    }
-  }
-
-  @Test
   fun testSelectGlassesPage_greysOutAlreadyPairedGlasses() = runTest {
     val coroutineScope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
     val tracker = TestTracker()
@@ -1451,122 +1367,6 @@ class GlassesPairingWizardTest {
       composeTestRule.waitForIdle()
       composeTestRule.onNodeWithText("Finish").assertIsEnabled().performClick()
       wizard.awaitClose()
-    } finally {
-      TestDialogManager.setTestDialog(null)
-      coroutineScope.cancel()
-      UsageTracker.cleanAfterTesting()
-    }
-  }
-
-  @OptIn(ExperimentalTestApi::class)
-  @Test
-  fun testShowCore_preselectedPairedGlasses_unpairsAfterConfirmation() = runTest {
-    val coroutineScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
-    val tracker = TestTracker()
-    UsageTracker.setWriterForTest(tracker)
-    val events = CopyOnWriteArrayList<String>()
-    val dialogAnswers = ArrayDeque(listOf(Messages.NO, Messages.YES))
-    TestDialogManager.setTestDialog(
-      TestDialog {
-        events.add("asked")
-        dialogAnswers.removeFirst()
-      }
-    )
-
-    try {
-      val phone = connectedTestDevice("p1", "emulator-5554", "Pixel 9", DeviceType.HANDHELD, coroutineScope)
-      val unpairGate = CompletableDeferred<Unit>()
-      val glasses =
-        FakeGlassesInteractivePairableDeviceHandle(
-          FakeDeviceProvisionerPlugin.FakeDeviceHandle(
-            "g1",
-            coroutineScope,
-            DeviceState.Disconnected(
-              DeviceProperties.buildForTest {
-                icon = EmptyIcon.DEFAULT
-                manufacturer = "Google"
-                model = "Audio glasses"
-                deviceType = DeviceType.AI_GLASSES
-                androidVersion = AndroidVersion(36, 1)
-                pairedPhoneId = DeviceId("Test", false, "old_phone")
-              }
-            ),
-          )
-        ) {
-          events.add("unpair started")
-          unpairGate.await()
-          events.add("unpaired")
-        }
-      val devicesFlow = MutableStateFlow<List<DeviceHandle>>(listOf(phone, glasses))
-      val pairingFlow = MutableStateFlow<PairingState>(PairingState.NotStarted)
-      val pairer =
-        object : GlassesPairer {
-          override fun pair(g: DeviceHandle, p: DeviceHandle, project: Project?, onMacRetrieved: (String) -> Unit): Flow<PairingState> {
-            assertThat(g).isSameAs(glasses)
-            assertThat(p).isSameAs(phone)
-            events.add("pair")
-            onMacRetrieved("00:11:22:33:44:55")
-            return pairingFlow
-          }
-        }
-      val controller = TestWizardController()
-      val testWizard = CompletableDeferred<TestComposeWizard>()
-      // With both devices given, showCore asks before re-pairing the glasses, then opens straight on the pair page.
-      fun showCoreAsync() =
-        coroutineScope.async(Dispatchers.EDT) {
-          GlassesPairingWizard.showCore(
-            parent = null,
-            project = null,
-            devicesFlow = devicesFlow,
-            glassesHandle = glasses,
-            phoneHandle = phone,
-            pairer = pairer,
-            isCompatible = { true },
-          ) { _, _, _, _, _, content ->
-            testWizard.complete(TestComposeWizard { content() })
-            controller
-          }
-        }
-
-      // Declining the warning returns before the wizard opens, so the glasses are neither unpaired nor paired.
-      assertThat(showCoreAsync().await()).isNull()
-      assertThat(testWizard.isCompleted).isFalse()
-      assertThat(events).containsExactly("asked")
-
-      // Accepting it unpairs the glasses before pairing, with Previous and Next disabled and Cancel still available.
-      val resultDeferred = showCoreAsync()
-      val wizard = testWizard.await()
-      composeTestRule.setContent { wizard.Content() }
-      composeTestRule.waitUntil(10_000) { "unpair started" in events }
-      composeTestRule.waitUntilAtLeastOneExists(hasText("Unpairing..."), 10_000)
-      composeTestRule.onNodeWithText("Previous").assertIsNotEnabled()
-      composeTestRule.onNodeWithText("Cancel").assertIsEnabled()
-      composeTestRule.onNodeWithText("Next").assertIsNotEnabled()
-      assertThat(events).doesNotContain("pair")
-
-      // A phone state change gives the page a new phone row and restarts LaunchedEffect(phoneRow). That must not start a second
-      // attempt, which would cancel this unpair and wipe the glasses again. Nothing on screen shows the new row, so wait up to
-      // 1 second for another unpair to start while this one is still held.
-      phone.stateFlow.value = (phone.state as DeviceState.Connected).copy(status = "Online, updated")
-      assertFailsWith<ComposeTimeoutException>("A second unpair started") {
-        composeTestRule.waitUntil(1_000) { events.count { it == "unpair started" } > 1 }
-      }
-      assertThat(events.count { it == "unpair started" }).isEqualTo(1)
-
-      unpairGate.complete(Unit)
-      composeTestRule.waitUntilDoesNotExist(hasText("Unpairing..."), 10_000)
-      assertThat(events).containsExactly("asked", "asked", "unpair started", "unpaired", "pair").inOrder()
-      composeTestRule.onNodeWithText("Preparing").assertIsDisplayed()
-      composeTestRule.onNodeWithText("Previous").assertIsNotEnabled()
-      composeTestRule.onNodeWithText("Cancel").assertIsEnabled()
-
-      pairingFlow.value = PairingState.Complete("Pixel 9", "Audio glasses")
-      composeTestRule.waitUntilAtLeastOneExists(hasText("Successfully paired Pixel 9 with Audio glasses"), 10_000)
-      controller.close(true)
-      val result = resultDeferred.await()
-      assertThat(result).isEqualTo(GlassesPairingResult(glasses = glasses, phone = phone, glassesMacAddress = "00:11:22:33:44:55"))
-      // Only the first attempt was started, even after the phone state changed.
-      assertThat(tracker.events.count { it == GlassesPairingEvent.EventKind.PAIRING_INITIATED }).isEqualTo(1)
     } finally {
       TestDialogManager.setTestDialog(null)
       coroutineScope.cancel()
@@ -2523,61 +2323,24 @@ class GlassesPairingWizardTest {
     }
   }
 
+  @OptIn(ExperimentalTestApi::class)
   @Test
   fun testShowCoreReturnsResultWhenWindowClosedInCompleteState() = runTest {
     val coroutineScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+    var wizard: TestComposeWizard? = null
     try {
-      val phone =
-        FakeDeviceProvisionerPlugin.FakeDeviceHandle(
-          "phone_1",
-          coroutineScope,
-          DeviceState.Connected(
-            properties =
-              DeviceProperties.buildForTest {
-                icon = EmptyIcon.DEFAULT
-                manufacturer = "Google"
-                model = "Pixel Phone"
-                deviceType = DeviceType.HANDHELD
-                androidVersion = AndroidVersion(37, 0)
-              },
-            connectedDevice = mock<ConnectedDevice>(),
-            isTransitioning = false,
-            isReady = true,
-            status = "Online",
-          ),
-        )
+      val phone = makePickerPhone(coroutineScope, "phone_1", "Pixel Phone", connected = true)
       val glasses =
         FakeDeviceProvisionerPlugin.FakeDeviceHandle(
           "glasses_1",
           coroutineScope,
-          DeviceState.Connected(
-            properties =
-              DeviceProperties.buildForTest {
-                icon = EmptyIcon.DEFAULT
-                manufacturer = "Google"
-                model = "Display Glasses"
-                deviceType = DeviceType.AI_GLASSES
-                androidVersion = AndroidVersion(36, 1)
-              },
-            connectedDevice = mock<ConnectedDevice>(),
-            isTransitioning = false,
-            isReady = true,
-            status = "Online",
-          ),
+          makeGlassesState(model = "Display Glasses", connected = true),
         )
       val devicesFlow = MutableStateFlow(listOf<DeviceHandle>(phone, glasses))
-      val pairer =
-        object : GlassesPairer {
-          override fun pair(
-            glasses: DeviceHandle,
-            phone: DeviceHandle,
-            project: Project?,
-            onMacRetrieved: (String) -> Unit,
-          ): Flow<PairingState> = flow {
-            onMacRetrieved("00:11:22:33:44:55")
-            emit(PairingState.Complete("Pixel Phone", "Display Glasses"))
-          }
-        }
+      val pairer = pairerEmitting { _, _, onMacRetrieved ->
+        onMacRetrieved("00:11:22:33:44:55")
+        PairingState.Complete("Pixel Phone", "Display Glasses")
+      }
       val controller = TestWizardController()
       val testWizard = CompletableDeferred<TestComposeWizard>()
       // showCore is @UiThread (production calls it on the EDT); the compose test rule is still driven from the test thread.
@@ -2588,22 +2351,29 @@ class GlassesPairingWizardTest {
             project = null,
             devicesFlow = devicesFlow,
             glassesHandle = glasses,
-            phoneHandle = phone,
             pairer = pairer,
             isCompatible = { true },
           ) { _, _, _, _, _, content ->
-            testWizard.complete(TestComposeWizard { content() })
+            TestComposeWizard { content() }
+              .also {
+                wizard = it
+                testWizard.complete(it)
+              }
             controller
           }
         }
-      val wizard = testWizard.await()
-      composeTestRule.setContent { wizard.Content() }
-      composeTestRule.waitForIdle()
+      val createdWizard = testWizard.await()
+      composeTestRule.setContent { createdWizard.Content() }
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Google Pixel Phone"), 10_000)
+      composeTestRule.onNodeWithText("Google Pixel Phone").performClick()
+      composeTestRule.onNodeWithText("Next").performClick()
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Successfully paired Pixel Phone with Display Glasses"), 10_000)
       // Simulate closing the wizard window via the titlebar X button (controller.show() returns false)
       controller.close(false)
       val result = resultDeferred.await()
       assertThat(result).isEqualTo(GlassesPairingResult(glasses = glasses, phone = phone, glassesMacAddress = "00:11:22:33:44:55"))
     } finally {
+      wizard?.close()
       coroutineScope.cancel()
     }
   }
@@ -3111,6 +2881,197 @@ class GlassesPairingWizardTest {
     }
   }
 
+  @OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
+  @Test
+  fun testPairPage_unpairAndRetry_tier3TrulyBondedLookupUnpairsOnlyBondedPhone() = runBlockingWithTimeout {
+    val adbSession = FakeAdbSession()
+    val avdRoot = temporaryDirectoryRule.newPath()
+    val avdManager = FakeAvdManager(adbSession, avdRoot)
+    val wizardScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher())
+    mockAndroidSdks(avdRoot)
+    var ui: TestComposeWizard? = null
+
+    try {
+      val infos =
+        (1..3).map { i ->
+          makeAvdInfo(avdRoot, i, tag = if (i == 3) SystemImageTags.AI_GLASSES_TAG else SystemImageTags.AI_GLASSES_COMPATIBLE_TAG)
+        }
+      for (info in infos) {
+        Files.createDirectories(info.dataFolderPath)
+        Files.write(info.dataFolderPath.resolve("user-settings.ini"), emptyList())
+        avdManager.createAvd(info)
+        avdManager.startAvd(info, QuickBoot)
+      }
+      val plugin =
+        LocalEmulatorProvisionerFactory()
+          .create(adbSession.scope, adbSession, null, avdScanner = FakeAvdScanner(avdManager, adbSession.scope))
+          as StudioLocalEmulatorProvisionerPlugin
+      DeviceProvisioner.create(adbSession.scope, adbSession, listOf(plugin))
+      plugin.refreshDevices()
+      yieldUntil { plugin.devices.value.size == 3 && plugin.devices.value.all { it.state.isReady } }
+      val (phone1, phone2, glasses) = (1..3).map { i -> plugin.devices.value.first { it.state.properties.title.endsWith("$i") } }
+      val phone1Serial = checkNotNull(phone1.state.connectedDevice).serialNumber
+      val phone2Serial = checkNotNull(phone2.state.connectedDevice).serialNumber
+      val initialGlassesSerial = checkNotNull(glasses.state.connectedDevice).serialNumber
+
+      fun configureGlasses(serial: String, bondedCount: Int) {
+        val sel = DeviceSelector.fromSerialNumber(serial)
+        listOf(
+            "cmd location set-location-enabled true" to "",
+            "cmd bluetooth_manager enable" to "",
+            "cmd bluetooth_manager wait-for-state:STATE_ON" to "",
+            "dumpsys bluetooth_manager | grep 'Bonded devices:'" to "Bonded devices: $bondedCount\n",
+            "settings get secure bluetooth_address" to "$GLASSES_MAC\n",
+          )
+          .forEach { (cmd, out) -> adbSession.deviceServices.configureShellCommand(sel, cmd, out) }
+      }
+      configureGlasses(initialGlassesSerial, bondedCount = 1)
+      val checkCmd = "am broadcast -a $COMPANION_PKG.CHECK_BOND_STATE --es address \"$GLASSES_MAC\" -p $COMPANION_PKG"
+      val phone1Sel = DeviceSelector.fromSerialNumber(phone1Serial)
+      adbSession.deviceServices.configureShellCommand(phone1Sel, checkCmd, "Broadcast completed: result=-1, data=\"TRULY_BONDED\"\n")
+      adbSession.deviceServices.configureShellCommand(phone1Sel, UNPAIR_COMMAND, "")
+      val phone2Sel = DeviceSelector.fromSerialNumber(phone2Serial)
+      listOf(
+          checkCmd to "Broadcast completed: result=-1, data=\"NOT_TRULY_BONDED\"\n",
+          UNPAIR_COMMAND to "",
+          "pm list packages com.google.android.glasses" to "package:$COMPANION_PKG\npackage:com.google.android.glasses.core\n",
+          "settings get secure bluetooth_address" to "11:22:33:44:55:66\n",
+          "pm grant $COMPANION_PKG android.permission.NEARBY_WIFI_DEVICES" to "",
+          "pm grant $COMPANION_PKG android.permission.BLUETOOTH_CONNECT" to "",
+          "pm grant com.google.android.glasses.core android.permission.ACCESS_FINE_LOCATION" to "",
+          "cmd location set-location-enabled true" to "",
+          "cmd bluetooth_manager enable" to "",
+          "cmd bluetooth_manager wait-for-state:STATE_ON" to "",
+          "monkey -p $COMPANION_PKG -c android.intent.category.LAUNCHER 1" to "",
+          "cmd companiondevice disassociate 0 $COMPANION_PKG --mac-address $GLASSES_MAC" to "",
+          "cmd companiondevice associate 0 $COMPANION_PKG --mac-address $GLASSES_MAC --profile android.app.role.COMPANION_DEVICE_GLASSES" to
+            "",
+          ASSISTED_PAIR_COMMAND to "",
+          "dumpsys window displays" to "  mCurrentFocus=Window{1 u0 $COMPANION_PKG/$COMPANION_PKG.MainActivity}\n",
+          "am broadcast -a $COMPANION_PKG.GET_PAIRING_STATE -p $COMPANION_PKG" to "Broadcast completed: result=-1, data=\"state=PAIRED\"\n",
+        )
+        .forEach { (cmd, out) -> adbSession.deviceServices.configureShellCommand(phone2Sel, cmd, out) }
+
+      val postUnpairPhone1Cmds = AtomicReference<List<String>>(emptyList())
+      val postUnpairPhone2Cmds = AtomicReference<List<String>>(emptyList())
+      val fakeProcess = mock<Process> { on { onExit() } doReturn CompletableFuture<Process>() }
+      val fakeConn =
+        mock<AvdManagerConnection> {
+          on { wipeUserData(any()) } doReturn true
+          onBlocking { startAvdProcess(anyOrNull(), any(), any(), any()) } doAnswer
+            { inv ->
+              postUnpairPhone1Cmds.set(adbSession.shellCommandsSentTo(phone1Serial))
+              postUnpairPhone2Cmds.set(adbSession.shellCommandsSentTo(phone2Serial))
+              avdManager.startAvd(inv.getArgument(1), inv.getArgument(3))
+              configureGlasses("emulator-${avdManager.runningDevices.last().port}", bondedCount = 0)
+              fakeProcess
+            }
+        }
+      AvdManagerConnection.setConnectionFactory { _, _ -> fakeConn }
+
+      val wizard = GlassesPairingWizard(null, wizardScope, plugin.devices, null, DefaultGlassesPairer, initialPhoneHandle = phone2)
+      val createdUi = TestComposeWizard { with(wizard) { SelectGlassesPage() } }.also { ui = it }
+      composeTestRule.setContent { createdUi.Content() }
+
+      composeTestRule.onNodeWithText("Fake Device 3").performClick()
+      composeTestRule.onNodeWithText("Next").performClick()
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Fake Device 3 is already paired"), 10_000)
+
+      composeTestRule.onNodeWithText("Unpair and Retry").assertIsEnabled().performClick()
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Successfully paired Fake Device 2 with Fake Device 3"), 15_000)
+      assertThat(postUnpairPhone1Cmds.get()).contains(UNPAIR_COMMAND)
+      assertThat(postUnpairPhone2Cmds.get()).contains(checkCmd)
+      assertThat(postUnpairPhone2Cmds.get()).doesNotContain(UNPAIR_COMMAND)
+    } finally {
+      ui?.close()
+      AvdManagerConnection.resetConnectionFactory()
+      avdManager.close()
+      adbSession.closeAndJoin()
+      wizardScope.cancel()
+    }
+  }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  @Test
+  fun testWizardAndShowCore_requireExactlyOneDeviceHandle() = runTest {
+    val coroutineScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+    val lockService = service<GlassesPairingLockService>()
+    try {
+      val phone = connectedTestDevice("p1", "emulator-5554", "Pixel 9", DeviceType.HANDHELD, coroutineScope)
+      val glasses = connectedTestDevice("g1", "emulator-5556", "Audio glasses", DeviceType.AI_GLASSES, coroutineScope)
+      val devicesFlow = MutableStateFlow<List<DeviceHandle>>(listOf(phone, glasses))
+
+      for ((g, p) in listOf(glasses to phone, null to null)) {
+        assertFailsWith<IllegalArgumentException> {
+          GlassesPairingWizard(null, coroutineScope, devicesFlow, initialGlassesHandle = g, initialPhoneHandle = p)
+        }
+        var factoryCalled = false
+        withContext(Dispatchers.EDT) {
+          assertFailsWith<IllegalArgumentException> {
+            GlassesPairingWizard.showCore(null, null, devicesFlow, g, p) { _, _, _, _, _, _ ->
+              factoryCalled = true
+              TestWizardController()
+            }
+          }
+        }
+        assertThat(factoryCalled).isFalse()
+        assertThat(lockService.isWizardOpen.value).isFalse()
+      }
+    } finally {
+      coroutineScope.cancel()
+    }
+  }
+
+  @OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
+  @Test
+  fun testPairGlasses_singleHandleFlowClosedOnComplete_writesBothIniFiles() = runTest {
+    val coroutineScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+    val avdRoot = temporaryDirectoryRule.newPath()
+    val phoneInfo = makeAvdInfo(avdRoot, 1, tag = SystemImageTags.AI_GLASSES_COMPATIBLE_TAG)
+    val glassesInfo = makeAvdInfo(avdRoot, 2, tag = SystemImageTags.AI_GLASSES_TAG)
+    val fixture = createProvisionerHandlesFixture(avdRoot, Dispatchers.IO, phoneInfo, glassesInfo)
+    var ui: TestComposeWizard? = null
+    try {
+      val (phone, glasses) = fixture.handles
+      val pairer = pairerEmitting { g, p, onMacRetrieved ->
+        onMacRetrieved("00:11:22:33:44:55")
+        PairingState.Complete(p.state.properties.title, g.state.properties.title)
+      }
+      val controller = TestWizardController()
+      val testWizard = CompletableDeferred<TestComposeWizard>()
+      glasses.wizardProvider = { parent, proj, devices, g, p ->
+        GlassesPairingWizard.showCore(parent, proj, devices, g, p, pairer, { true }) { _, _, _, _, _, content ->
+          TestComposeWizard { content() }
+            .also {
+              ui = it
+              testWizard.complete(it)
+            }
+          controller
+        }
+      }
+      val pairJob = coroutineScope.async { glasses.pairGlasses(null, null) }
+      val createdUi = testWizard.await()
+      composeTestRule.setContent { createdUi.Content() }
+
+      // Single-handle launch via pairGlasses + selecting phone + closing window [x] in Complete writes both .ini files.
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Fake Device 1"), 10_000)
+      composeTestRule.onNodeWithText("Fake Device 1").performClick()
+      composeTestRule.onNodeWithText("Next").performClick()
+      composeTestRule.waitUntilAtLeastOneExists(hasText("Successfully paired Fake Device 1 with Fake Device 2"), 10_000)
+      controller.close(false)
+
+      assertThat(pairJob.await()).isTrue()
+      assertThat(Files.readAllLines(phoneInfo.dataFolderPath.resolve("user-settings.ini")))
+        .contains("${UserSettingsKey.PAIRED_GLASSES_AVD_MAC_PREFIX}1=00:11:22:33:44:55")
+      assertThat(Files.readAllLines(glassesInfo.dataFolderPath.resolve("user-settings.ini")))
+        .contains("${UserSettingsKey.PAIRED_PHONE_AVD_ID_PREFIX}1=${phone.id}")
+    } finally {
+      ui?.close()
+      fixture.close()
+      coroutineScope.cancel()
+    }
+  }
+
   private fun createRepairAvdInfos(
     avdRoot: Path,
     extraOldPhoneSettings: Map<String, String> = emptyMap(),
@@ -3134,6 +3095,45 @@ class GlassesPairingWizardTest {
     val newPhoneInfo = makeAvdInfo(avdRoot, 3, tag = SystemImageTags.AI_GLASSES_COMPATIBLE_TAG)
     return Triple(oldPhoneInfo, glassesInfo, newPhoneInfo)
   }
+
+  private fun makePickerPhone(
+    scope: CoroutineScope,
+    id: String,
+    model: String,
+    connected: Boolean,
+    pairedGlassesIds: List<DeviceId> = emptyList(),
+  ): FakeDeviceProvisionerPlugin.FakeDeviceHandle {
+    val props = DeviceProperties.buildForTest {
+      icon = EmptyIcon.DEFAULT
+      manufacturer = "Google"
+      this.model = model
+      deviceType = DeviceType.HANDHELD
+      androidVersion = AndroidVersion(36, 1)
+      pairedGlassesInfos = pairedGlassesIds.map { PairedGlassesInfo(it, null) }
+    }
+    val state =
+      if (connected) DeviceState.Connected(props, isTransitioning = false, isReady = true, status = "Online", connectedDevice = mock())
+      else DeviceState.Disconnected(props)
+    return FakeDeviceProvisionerPlugin.FakeDeviceHandle(id, scope, state)
+  }
+
+  private fun makeGlassesState(paired: DeviceId? = null, model: String = "Audio glasses", connected: Boolean = false): DeviceState {
+    val props = DeviceProperties.buildForTest {
+      icon = EmptyIcon.DEFAULT
+      manufacturer = "Google"
+      this.model = model
+      deviceType = DeviceType.AI_GLASSES
+      androidVersion = AndroidVersion(36, 1)
+      pairedPhoneId = paired
+    }
+    return if (connected) DeviceState.Connected(props, isTransitioning = false, isReady = true, status = "Online", connectedDevice = mock())
+    else DeviceState.Disconnected(props)
+  }
+
+  private fun pairerEmitting(stateFor: (DeviceHandle, DeviceHandle, (String) -> Unit) -> PairingState): GlassesPairer =
+    object : GlassesPairer {
+      override fun pair(g: DeviceHandle, p: DeviceHandle, project: Project?, onMac: (String) -> Unit) = flow { emit(stateFor(g, p, onMac)) }
+    }
 
   private fun mockAndroidSdks(avdRoot: Path) {
     val mockSdkHandler = mock<AndroidSdkHandler> { on { location } doReturn avdRoot }
@@ -3164,6 +3164,7 @@ class GlassesPairingWizardTest {
         null,
         LocalEmulatorDeviceHandle(testContext(this), scanner, handleScope, info),
         handlesFlow,
+        MutableStateFlow(emptySet()),
         ioDispatcher,
         Dispatchers.EDT,
       )

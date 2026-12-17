@@ -21,13 +21,16 @@ import io.grpc.StatusRuntimeException
 import io.grpc.protobuf.StatusProto
 import java.io.IOException
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.logging.Logger
+import javax.net.ssl.SSLException
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -137,13 +140,19 @@ suspend fun <T> runGrpcCatching(
     } catch (exception: IOException) {
       when (exception) {
         is UnknownHostException,
-        is SocketException -> LoadingState.NetworkFailure(exception.message, exception)
+        is SocketException,
+        is SocketTimeoutException,
+        is SSLException -> LoadingState.NetworkFailure(exception.message, exception)
 
         else -> LoadingState.UnknownFailure(exception.message, exception)
       }
     } catch (exception: TimeoutCancellationException) {
       LoadingState.NetworkFailure(exception.message, exception)
     } catch (exception: Exception) {
+      // A cancelled coroutine stops with its cancellation, which is not a failure to report. A CancellationException thrown
+      // while the coroutine is still active is not its cancellation, though. Like the timeout above it is reported, as
+      // rethrowing it would end the caller without a result.
+      ensureActive()
       log().warning("$name - Got exception: ${exception.message}")
       LoadingState.UnknownFailure(exception.message, exception)
     }

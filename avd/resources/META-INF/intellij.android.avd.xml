@@ -14,6 +14,9 @@
   ~ limitations under the License.
   -->
 <idea-plugin>
+  <extensions defaultExtensionNs="com.android.ide">
+    <sdkEventListener implementation="com.android.tools.idea.avd.LocalEmulatorSdkEventListener"/>
+  </extensions>
   <extensions defaultExtensionNs="com.android.tools.idea">
     <deviceProvisioner implementation="com.android.tools.idea.avd.LocalEmulatorProvisionerFactory"/>
   </extensions>

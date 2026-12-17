@@ -15,9 +15,21 @@
  */
 package com.android.tools.idea.deviceprovisioner
 
+import com.android.annotations.concurrency.UiThread
 import com.android.sdklib.deviceprovisioner.Extension
 import com.intellij.ui.EditorNotificationPanel
 import kotlinx.coroutines.flow.StateFlow
 
+/**
+ * A notification banner to display at the top of the Device Manager.
+ *
+ * Implementations should provide structural [equals] and [hashCode] (or retain the same instance while the banner is unchanged) so the UI
+ * can reuse an already-created panel across updates from other banners.
+ */
+fun interface NotificationBanner {
+  /** Creates the Swing panel for this banner. */
+  @UiThread fun createPanel(): EditorNotificationPanel
+}
+
 /** An [Extension] class that provides a list of notification banners to display on the top of device manager. */
-class NotificationBannersExtension(val notificationBanners: StateFlow<List<EditorNotificationPanel>>) : Extension
+class NotificationBannersExtension(val notificationBanners: StateFlow<List<NotificationBanner>>) : Extension

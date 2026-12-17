@@ -19,8 +19,8 @@ import com.android.sdklib.deviceprovisioner.ActivationAction
 import com.android.sdklib.deviceprovisioner.DeactivationAction
 import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.sdklib.deviceprovisioner.DeviceState.Disconnected
-import com.android.sdklib.deviceprovisioner.RepairDeviceAction
 import com.android.tools.adtui.categorytable.IconButton
+import com.android.tools.idea.deviceprovisioner.RepairableDeviceHandle
 import com.android.tools.idea.deviceprovisioner.runCatchingDeviceActionException
 import com.google.wireless.android.sdk.stats.DeviceManagerEvent.EventKind.VIRTUAL_LAUNCH_ACTION
 import com.google.wireless.android.sdk.stats.DeviceManagerEvent.EventKind.VIRTUAL_STOP_ACTION
@@ -39,13 +39,13 @@ internal class StartStopButton(
   private val handle: DeviceHandle,
   activationAction: ActivationAction,
   deactivationAction: DeactivationAction,
-  repairDeviceAction: RepairDeviceAction?,
   private val uiContext: CoroutineContext = Dispatchers.EDT,
 ) : IconButton(StudioIcons.Avd.RUN) {
   init {
     val activationPresentation = activationAction.presentation
     val deactivationPresentation = deactivationAction.presentation
-    val repairPresentation = repairDeviceAction?.presentation
+    val repairableHandle = handle as? RepairableDeviceHandle
+    val repairPresentation = repairableHandle?.repairPresentation
 
     addActionListener {
       val project = projectFromComponentContext(this@StartStopButton)
@@ -68,7 +68,9 @@ internal class StartStopButton(
             runCatchingDeviceActionException(project, handle.state.properties.title) { deactivationAction.deactivate() }
           }
         repairPresentation?.value?.icon -> {
-          handle.scope.launch { runCatchingDeviceActionException(project, handle.state.properties.title) { repairDeviceAction?.repair() } }
+          handle.scope.launch {
+            runCatchingDeviceActionException(project, handle.state.properties.title) { repairableHandle?.repair(project) }
+          }
         }
         else -> {}
       }

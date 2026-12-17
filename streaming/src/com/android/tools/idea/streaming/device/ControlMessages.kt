@@ -390,16 +390,27 @@ internal class StopAudioStreamMessage : ControlMessage(TYPE) {
   }
 }
 
-/** Sets device clipboard and requests clipboard updates from the device. */
-internal data class StartClipboardSyncMessage(val maxSyncedLength: Int, val text: String) : ControlMessage(TYPE) {
+/**
+ * Sets device clipboard and requests clipboard updates from the device.
+ *
+ * [generation] is a positive per-[DeviceController] token starting at 1, incremented for each [StartClipboardSyncMessage] and wrapping back
+ * to 1 on 32-bit overflow (never 0 or negative), persisting across stop/start cycles. The agent stores the latest [generation] and echoes
+ * it in subsequent [ClipboardChangedNotification]s (resetting its stored generation to 0 on [StopClipboardSyncMessage] and clearing any
+ * pending change flag when starting from the stopped state), allowing [DeviceClipboardSynchronizer] to ignore stale in-flight notifications
+ * from earlier updates or prior sync sessions. The agent only reads and writes the wire `generation` field when launched with
+ * [CLIPBOARD_SYNC_GENERATION] (omitting it otherwise for backward compatibility); Studio always passes that flag and unconditionally
+ * serializes and deserializes [generation].
+ */
+internal data class StartClipboardSyncMessage(val maxSyncedLength: Int, val text: String, val generation: Int = 0) : ControlMessage(TYPE) {
 
   override fun serialize(stream: Base128OutputStream) {
     super.serialize(stream)
     stream.writeInt(maxSyncedLength)
     stream.writeBytes(text.toByteArray(UTF_8))
+    stream.writeInt(generation)
   }
 
-  override fun toString(): String = "StartClipboardSyncMessage(maxSyncedLength=$maxSyncedLength, text='$text')"
+  override fun toString(): String = "StartClipboardSyncMessage(maxSyncedLength=$maxSyncedLength, text='$text', generation=$generation)"
 
   companion object : Deserializer {
     const val TYPE = 10
@@ -407,7 +418,8 @@ internal data class StartClipboardSyncMessage(val maxSyncedLength: Int, val text
     override fun deserialize(stream: Base128InputStream): StartClipboardSyncMessage {
       val maxSyncedLength = stream.readInt()
       val bytes = stream.readBytes()
-      return StartClipboardSyncMessage(maxSyncedLength, bytes.toString(UTF_8))
+      val generation = stream.readInt()
+      return StartClipboardSyncMessage(maxSyncedLength, bytes.toString(UTF_8), generation)
     }
   }
 }
@@ -677,22 +689,30 @@ internal data class DisplayConfigurationResponse(override val requestId: Int, va
   }
 }
 
-/** A clipboard update from the device. */
-internal data class ClipboardChangedNotification(val text: String) : ControlMessage(TYPE) {
+/**
+ * A clipboard update from the device.
+ *
+ * [generation] echoes the generation from the most recent [StartClipboardSyncMessage] processed by the agent (0 when
+ * [CLIPBOARD_SYNC_GENERATION] is unset; notifications are not sent while sync is stopped). See [StartClipboardSyncMessage] for the full
+ * generation protocol.
+ */
+internal data class ClipboardChangedNotification(val text: String, val generation: Int = 0) : ControlMessage(TYPE) {
 
   override fun serialize(stream: Base128OutputStream) {
     super.serialize(stream)
     stream.writeBytes(text.toByteArray(UTF_8))
+    stream.writeInt(generation)
   }
 
-  override fun toString(): String = "ClipboardChangedNotification(text=\"$text\")"
+  override fun toString(): String = "ClipboardChangedNotification(text=\"$text\", generation=$generation)"
 
   companion object : Deserializer {
     const val TYPE = 23
 
     override fun deserialize(stream: Base128InputStream): ClipboardChangedNotification {
       val bytes = stream.readBytes()
-      return ClipboardChangedNotification(bytes.toString(UTF_8))
+      val generation = stream.readInt()
+      return ClipboardChangedNotification(bytes.toString(UTF_8), generation)
     }
   }
 }

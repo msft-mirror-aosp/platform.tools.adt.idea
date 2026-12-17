@@ -127,6 +127,13 @@ public class InstallComponentsProgressStep extends AbstractProgressStep<FirstRun
         }
       }
     };
-    ProgressManager.getInstance().runProcessWithProgressAsynchronously(task, getProgressIndicator());
+    // ProgressIndicatorBase defaults to ModalityState.nonModal() and has no modality setter.
+    // Calling setModalityProgress(null) on the EDT snapshots ModalityState.defaultModalityState()
+    // without making the indicator itself modal, so off-EDT VFS refreshes and
+    // WriteAction.computeAndWait inside IdeSdks.setAndroidSdkPath run under the wizard dialog's
+    // write-safe modality instead of deadlocking when shown inside a modal dialog.
+    ProgressIndicator progressIndicator = getProgressIndicator();
+    progressIndicator.setModalityProgress(null);
+    ProgressManager.getInstance().runProcessWithProgressAsynchronously(task, progressIndicator);
   }
 }

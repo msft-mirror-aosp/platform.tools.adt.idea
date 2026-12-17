@@ -52,6 +52,7 @@ import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBLoadingPanel;
 import com.intellij.ui.components.JBPanel;
+import com.intellij.util.ui.JBUI;
 import icons.StudioIcons;
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -333,20 +334,25 @@ public class StringResourceViewPanel implements Disposable {
     layout.linkSize(SwingConstants.VERTICAL, myDefaultValueLabel, myDefaultValueTextField);
     layout.linkSize(SwingConstants.VERTICAL, myTranslationLabel, myTranslationTextField);
 
+    int leadingGap = JBUI.scale(8);
     Group horizontalGroup = layout.createParallelGroup()
       .addComponent(myToolbarComponent)
       .addComponent(myScrollPane)
       .addGroup(layout.createSequentialGroup()
-                  .addComponent(myXmlLabel)
+                  .addGap(leadingGap)
+                  .addComponent(myXmlLabel, GroupLayout.PREFERRED_SIZE, GroupLayout.DEFAULT_SIZE, GroupLayout.PREFERRED_SIZE)
                   .addComponent(myXmlTextField))
       .addGroup(layout.createSequentialGroup()
-                  .addComponent(myKeyLabel)
+                  .addGap(leadingGap)
+                  .addComponent(myKeyLabel, GroupLayout.PREFERRED_SIZE, GroupLayout.DEFAULT_SIZE, GroupLayout.PREFERRED_SIZE)
                   .addComponent(myKeyTextField))
       .addGroup(layout.createSequentialGroup()
-                  .addComponent(myDefaultValueLabel)
+                  .addGap(leadingGap)
+                  .addComponent(myDefaultValueLabel, GroupLayout.PREFERRED_SIZE, GroupLayout.DEFAULT_SIZE, GroupLayout.PREFERRED_SIZE)
                   .addComponent(myDefaultValueTextField))
       .addGroup(layout.createSequentialGroup()
-                  .addComponent(myTranslationLabel)
+                  .addGap(leadingGap)
+                  .addComponent(myTranslationLabel, GroupLayout.PREFERRED_SIZE, GroupLayout.DEFAULT_SIZE, GroupLayout.PREFERRED_SIZE)
                   .addComponent(myTranslationTextField));
 
     Group verticalGroup = layout.createSequentialGroup()

@@ -19,6 +19,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -90,5 +92,21 @@ class GradientEditorStateBrushTest {
         .trimIndent(),
       state.generatedCode,
     )
+  }
+
+  @Test
+  fun removeColorStopReturnsWhetherAStopWasRemoved() {
+    val state = GradientEditorState()
+    state.loadColorStops(listOf(Color.Red, Color.Green, Color.Blue), colorStops = null)
+    val initialStops = state.stops
+
+    assertFalse(state.removeColorStop(-1L))
+    assertEquals(3, state.stops.size)
+
+    assertTrue(state.removeColorStop(initialStops[1].id))
+    assertEquals(listOf(Color.Red, Color.Blue), state.colors)
+
+    assertFalse(state.removeColorStop(initialStops[0].id))
+    assertEquals(listOf(Color.Red, Color.Blue), state.colors)
   }
 }

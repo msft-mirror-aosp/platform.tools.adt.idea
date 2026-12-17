@@ -32,7 +32,6 @@ import com.android.tools.profilers.Utils.onlineDevice
 import com.android.tools.profilers.tasks.ProfilerTaskType
 import com.android.tools.profilers.tasks.taskhandlers.ProfilerTaskHandlerFactory
 import com.google.common.truth.Truth
-import java.util.concurrent.TimeUnit
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -54,7 +53,7 @@ class SessionItemTest {
   }
 
   @Test
-  fun testImportedHprofSessionName() {
+  fun testImportedHprofSessionChildArtifacts() {
     val device = onlineDevice { deviceId = NEW_DEVICE_ID }
     val process = debuggableProcess {
       deviceId = NEW_DEVICE_ID
@@ -62,48 +61,20 @@ class SessionItemTest {
     }
     generateMemoryCaptureEvents()
     val sessionsManager = myProfilers.sessionsManager
-    Truth.assertThat(sessionsManager.sessionArtifacts.size).isEqualTo(1)
-    val sessionItem = sessionsManager.sessionArtifacts[0] as SessionItem
-    Truth.assertThat(sessionItem.getSubtitle()).isEqualTo(SessionItem.SESSION_LOADING)
+    var sessionsChangedCount = 0
+    val observer = AspectObserver()
+    sessionsManager.addDependency(observer).onChange(SessionAspect.SESSIONS) { sessionsChangedCount++ }
+    Truth.assertThat(sessionsManager.sessionItems.size).isEqualTo(1)
+    val sessionItem = sessionsManager.sessionItems[0]
+    Truth.assertThat(sessionItem.getChildArtifacts()).isEmpty()
 
     val heapDumpInfo = HeapDumpInfo.newBuilder().setStartTime(10).setEndTime(Long.MAX_VALUE).build()
     val heapDumpEvent = ProfilersTestData.generateMemoryHeapDumpData(heapDumpInfo.startTime, heapDumpInfo.startTime, heapDumpInfo)
     myTransportService.addEventToStream(device.deviceId, heapDumpEvent.setPid(process.pid).build())
     sessionsManager.update()
-    Truth.assertThat(sessionItem.getSubtitle()).isEqualTo("Heap Dump")
-  }
-
-  @Test
-  fun testDurationUpdates() {
-    var aspectChangeCount1 = 0
-    val observer1 = AspectObserver()
-    val finishedSession =
-      Common.Session.newBuilder().setStartTimestamp(TimeUnit.SECONDS.toNanos(5)).setEndTimestamp(TimeUnit.SECONDS.toNanos(10)).build()
-    val finishedSessionItem =
-      SessionItem(
-        myProfilers,
-        finishedSession,
-        Common.SessionMetaData.newBuilder().setType(Common.SessionMetaData.SessionType.FULL).build(),
-      )
-    finishedSessionItem.addDependency(observer1).onChange(SessionItem.Aspect.MODEL) { aspectChangeCount1++ }
-    Truth.assertThat(finishedSessionItem.getSubtitle()).isEqualTo("5 sec")
-    Truth.assertThat(aspectChangeCount1).isEqualTo(0)
-    // Updating should not affect finished sessions.
-    finishedSessionItem.update(TimeUnit.SECONDS.toNanos(1))
-    Truth.assertThat(finishedSessionItem.getSubtitle()).isEqualTo("5 sec")
-    Truth.assertThat(aspectChangeCount1).isEqualTo(0)
-
-    var aspectChangeCount2 = 0
-    val observer2 = AspectObserver()
-    val ongoingSession = Common.Session.newBuilder().setStartTimestamp(TimeUnit.SECONDS.toNanos(5)).setEndTimestamp(Long.MAX_VALUE).build()
-    val ongoingSessionItem =
-      SessionItem(myProfilers, ongoingSession, Common.SessionMetaData.newBuilder().setType(Common.SessionMetaData.SessionType.FULL).build())
-    ongoingSessionItem.addDependency(observer2).onChange(SessionItem.Aspect.MODEL) { aspectChangeCount2++ }
-    Truth.assertThat(ongoingSessionItem.getSubtitle()).isEqualTo("0 sec")
-    Truth.assertThat(aspectChangeCount2).isEqualTo(0)
-    ongoingSessionItem.update(TimeUnit.SECONDS.toNanos(2))
-    Truth.assertThat(ongoingSessionItem.getSubtitle()).isEqualTo("2 sec")
-    Truth.assertThat(aspectChangeCount2).isEqualTo(1)
+    Truth.assertThat(sessionsChangedCount).isEqualTo(1)
+    Truth.assertThat(sessionItem.getChildArtifacts()).hasSize(1)
+    Truth.assertThat(sessionItem.getChildArtifacts()[0].name).isEqualTo("Heap Dump")
   }
 
   @Test

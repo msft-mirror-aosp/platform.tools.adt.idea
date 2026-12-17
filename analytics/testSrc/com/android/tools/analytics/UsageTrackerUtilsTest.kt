@@ -13,10 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.android.analytics
+package com.android.tools.analytics
 
-import com.android.tools.analytics.isMdnsAutoConnectTls
-import com.android.tools.analytics.isMdnsAutoConnectUnencrypted
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test

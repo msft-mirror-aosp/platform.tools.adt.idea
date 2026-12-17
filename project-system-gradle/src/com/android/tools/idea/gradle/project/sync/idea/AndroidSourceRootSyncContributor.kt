@@ -78,6 +78,7 @@ import com.intellij.openapi.roots.ExternalProjectSystemRegistry
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.getAndUpdateUserData
 import com.intellij.openapi.util.io.CanonicalPathPrefixTree
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VfsUtilCore.pathToUrl
 import com.intellij.platform.backend.workspace.workspaceModel
 import com.intellij.platform.workspace.jps.entities.ContentRootEntity
@@ -449,14 +450,14 @@ internal class AndroidSourceRootSyncAdditionalPhaseContributor : GradleSyncContr
     storage: MutableEntityStorage,
     ideaModule: IdeaModule,
   ) {
-    val excludeDirectories = ideaModule.contentRoots.flatMap { it.excludeDirectories }.toSet()
-    if (excludeDirectories.isEmpty()) return
-    // Not using content root index in this case because it specifically avoids settings the project root as a root, but we want that
-    val typeToDirsMap = mapOf(ExternalSystemSourceType.EXCLUDED to excludeDirectories)
-    val contentRootUrl = excludeDirectories.reduce { acc, file -> findCommonAncestor(acc, file) }
+    // Not using content root index in this case because it specifically avoids setting the project root as a root, but we want that.
+    val excludedByContentRoot = resolveHolderModuleExcludedDirectories(ideaModule)
+    if (excludedByContentRoot.isEmpty()) return
 
-    val newContentRoots =
-      listOf(createContentRootEntity(holderModuleEntity.name, createProjectEntitySource(phase), contentRootUrl, typeToDirsMap))
+    val entitySource = createProjectEntitySource(phase)
+    val newContentRoots = excludedByContentRoot.map { (rootDir, excludedDirs) ->
+      createContentRootEntity(holderModuleEntity.name, entitySource, rootDir, mapOf(ExternalSystemSourceType.EXCLUDED to excludedDirs))
+    }
     // It could be expensive to call modifyModuleEntity even if nothing has changed, so avoiding it if possible
     if (holderModuleEntity.contentRoots != newContentRoots) {
       storage.modifyModuleEntity(holderModuleEntity) { contentRoots = newContentRoots }
@@ -858,6 +859,23 @@ private fun Boolean.logDebugIfFalse(msg: () -> String) =
       LOG.debug(msg())
     }
   }
+
+@VisibleForTesting
+fun resolveHolderModuleExcludedDirectories(ideaModule: IdeaModule): Map<File, Set<File>> {
+  val excludedByRoot = linkedMapOf<File, MutableSet<File>>()
+  ideaModule.contentRoots.orEmpty().forEach { contentRoot ->
+    val rootDir = contentRoot?.rootDirectory ?: return@forEach
+    val canonicalRoot = FileUtil.toCanonicalPath(rootDir.path)
+    val excludedDirs = excludedByRoot.getOrPut(File(FileUtil.toSystemDependentName(canonicalRoot))) { linkedSetOf() }
+    contentRoot.excludeDirectories.orEmpty().forEach { excludedDir ->
+      val canonicalExclude = FileUtil.toCanonicalPath(excludedDir.path)
+      if (FileUtil.isAncestor(canonicalRoot, canonicalExclude, false)) {
+        excludedDirs += File(FileUtil.toSystemDependentName(canonicalExclude))
+      }
+    }
+  }
+  return excludedByRoot
+}
 
 private fun IdeaProject.getAllChildren() = modules.flatMap { it.getAllChildren { it.children.filterIsInstance<IdeaModule>().toList() } }
 

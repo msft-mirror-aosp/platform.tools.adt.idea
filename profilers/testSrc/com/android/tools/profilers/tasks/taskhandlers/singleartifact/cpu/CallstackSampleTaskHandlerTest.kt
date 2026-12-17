@@ -68,7 +68,7 @@ class CallstackSampleTaskHandlerTest(private val myExposureLevel: ExposureLevel)
     myManager = myProfilers.sessionsManager
     myCallstackSampleTaskHandler = CallstackSampleTaskHandler(myManager)
     myProfilers.addTaskHandler(ProfilerTaskType.CALLSTACK_SAMPLE, myCallstackSampleTaskHandler)
-    assertThat(myManager.sessionArtifacts).isEmpty()
+    assertThat(myManager.sessionItems).isEmpty()
     assertThat(myManager.selectedSession).isEqualTo(Common.Session.getDefaultInstance())
     assertThat(myManager.profilingSession).isEqualTo(Common.Session.getDefaultInstance())
   }

@@ -15,6 +15,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.intellij.credentialStore.CredentialAttributes;
 import com.intellij.credentialStore.CredentialAttributesKt;
 import com.intellij.credentialStore.Credentials;
+import com.intellij.diagnostic.ControlFlowExceptionsKt;
 import com.intellij.ide.passwordSafe.PasswordSafe;
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.ide.wizard.CommitStepCancelledException;
@@ -56,7 +57,9 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -102,9 +105,13 @@ class KeystoreStep extends ExportSignedPackageWizardStep implements ApkSigningSe
   @VisibleForTesting FileSystem myFileSystem = FileSystems.getDefault();
   private final Executor myBackgroundExecutor;
 
+  @VisibleForTesting
+  static final ExecutorService PASSWORD_SAFE_EXECUTOR =
+    AppExecutorUtil.createBoundedApplicationPoolExecutor("KeystoreStep PasswordSafe", 1);
+
   public KeystoreStep(@NotNull ExportSignedPackageWizard wizard,
                       @NotNull List<AndroidFacet> facets) {
-    this(wizard, facets, AppExecutorUtil.getAppExecutorService());
+    this(wizard, facets, PASSWORD_SAFE_EXECUTOR);
   }
 
   @VisibleForTesting
@@ -384,7 +391,12 @@ class KeystoreStep extends ExportSignedPackageWizardStep implements ApkSigningSe
             }
           }));
       }
+      catch (CancellationException e) {
+        // Includes ProcessCanceledException and AlreadyDisposedException.
+        throw e;
+      }
       catch (Throwable t) {
+        ControlFlowExceptionsKt.rethrowControlFlowException(t);
         Logger.getInstance(KeystoreStep.class).error("Unable to use password safe", t);
       }
     });
@@ -405,6 +417,7 @@ class KeystoreStep extends ExportSignedPackageWizardStep implements ApkSigningSe
       .orElse(Optional.empty());
   }
 
+  @Slow
   @VisibleForTesting
   static void trySavePasswords(@NotNull String keyStoreLocation,
                                char[] keyStorePassword,
@@ -434,7 +447,12 @@ class KeystoreStep extends ExportSignedPackageWizardStep implements ApkSigningSe
       passwordSafe.set(createKeystoreDeprecatedAttributesPre_2021_1_1_3(keyStorePasswordKey), null);
       passwordSafe.set(createKeyDeprecatedAttributesPre_2021_1_1_3(keyPasswordKey), null);
     }
+    catch (CancellationException e) {
+      // Includes ProcessCanceledException and AlreadyDisposedException.
+      throw e;
+    }
     catch (Throwable t) {
+      ControlFlowExceptionsKt.rethrowControlFlowException(t);
       Logger.getInstance(KeystoreStep.class).error("Unable to use password safe", t);
     }
   }
@@ -568,7 +586,10 @@ class KeystoreStep extends ExportSignedPackageWizardStep implements ApkSigningSe
     boolean rememberPasswords = myRememberPasswordCheckBox.isSelected();
     settings.REMEMBER_PASSWORDS = rememberPasswords;
 
-    trySavePasswords(keyStoreLocation, keyStorePassword, keyAlias, keyPassword, rememberPasswords);
+    char[] keyStorePasswordCopy = keyStorePassword.clone();
+    char[] keyPasswordCopy = keyPassword.clone();
+    myBackgroundExecutor.execute(() ->
+      trySavePasswords(keyStoreLocation, keyStorePasswordCopy, keyAlias, keyPasswordCopy, rememberPasswords));
 
     myWizard.setFacet(getSelectedFacet());
   }

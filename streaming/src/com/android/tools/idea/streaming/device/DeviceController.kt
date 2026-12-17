@@ -16,6 +16,7 @@
 package com.android.tools.idea.streaming.device
 
 import com.android.annotations.concurrency.AnyThread
+import com.android.annotations.concurrency.UiThread
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.io.grpc.Status
@@ -91,6 +92,7 @@ internal class DeviceController(disposableParent: Disposable, private val contro
   @Volatile private var xrEnvironment: XrEnvironment? = null
   private val responseCallbacks = ResponseCallbackMap()
   private val requestIdCounter = AtomicInteger()
+  private var clipboardGenerationCounter = 0 // Accessed only on the UI thread.
   private val requestIdGenerator: () -> Int
     get() = { requestIdCounter.getAndIncrement() }
 
@@ -223,6 +225,15 @@ internal class DeviceController(disposableParent: Disposable, private val contro
     }
   }
 
+  /** Returns the next positive clipboard synchronization generation for this controller (starting at 1, wrapping to 1 on overflow). */
+  @UiThread
+  internal fun nextClipboardGeneration(): Int {
+    if (++clipboardGenerationCounter < 0) {
+      clipboardGenerationCounter = 1
+    }
+    return clipboardGenerationCounter
+  }
+
   internal fun addDeviceClipboardListener(listener: DeviceClipboardListener) {
     deviceClipboardListeners.add(listener)
   }
@@ -320,10 +331,10 @@ internal class DeviceController(disposableParent: Disposable, private val contro
   private fun onDeviceClipboardChanged(message: ClipboardChangedNotification) {
     val text = message.text
     if (StudioFlags.DEVICE_MIRRORING_TRACE_CLIPBOARD_SYNCHRONIZATION.get()) {
-      thisLogger().debug { "DeviceController.onDeviceClipboardChanged: message.text=\"text\"" }
+      thisLogger().debug { "DeviceController.onDeviceClipboardChanged: message.text=\"$text\", generation=${message.generation}" }
     }
     for (listener in deviceClipboardListeners) {
-      listener.onDeviceClipboardChanged(text)
+      listener.onDeviceClipboardChanged(text, message.generation)
     }
   }
 
@@ -407,7 +418,7 @@ internal class DeviceController(disposableParent: Disposable, private val contro
 
   @AnyThread
   internal interface DeviceClipboardListener {
-    fun onDeviceClipboardChanged(text: String)
+    fun onDeviceClipboardChanged(text: String, generation: Int)
   }
 
   @AnyThread

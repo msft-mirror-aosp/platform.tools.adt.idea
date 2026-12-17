@@ -31,7 +31,7 @@ import com.android.tools.idea.findings.model.toFindingCategory
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.insights.LoadingState
 import com.google.gct.login2.fstLoginFeature
-import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.play.androidpublisher.v3.ComputeFindingsResponse as ProtoComputeFindingsResponse
 import com.google.play.developer.findings.v2main.Finding as ProtoFinding
@@ -54,8 +54,12 @@ import kotlinx.coroutines.withContext
 
 private val LOG = Logger.getInstance(StudioFindingsClient::class.java)
 
-/** Serializes JSON without HTML escaping, so characters such as '=' in URLs are not written as `\u003d`. */
-private val UNESCAPED_GSON = GsonBuilder().disableHtmlEscaping().create()
+// JSON name of the findings field read from the response as JSON, taken from the proto so that it follows proto changes.
+private val FINDINGS_JSON_NAME =
+  ProtoComputeFindingsResponse.getDescriptor().findFieldByNumber(ProtoComputeFindingsResponse.FINDINGS_FIELD_NUMBER).jsonName
+
+// JSON names of the fields of a finding that are deprecated in the API, taken from the proto so that they follow proto changes.
+private val DEPRECATED_FINDING_JSON_NAMES = ProtoFinding.getDescriptor().fields.filter { it.options.deprecated }.map { it.jsonName }
 
 /** Reads JSON into a proto, skipping the fields that Studio's compiled proto does not have. */
 private val JSON_PARSER = JsonFormat.parser().ignoringUnknownFields()
@@ -91,24 +95,29 @@ class StudioFindingsClient(private val playClient: PlayFindingsClient, parentDis
       )
   }
 
-  /** Fetches the findings for the specified application package from the Play Console. Logs any unknown finding types encountered. */
+  /**
+   * Fetches the findings for the specified application package from the Play Console.
+   *
+   * Each finding is kept in two forms:
+   * - The JSON that the server sent, for Ask AI. It keeps what Studio does not know yet, without the deprecated fields.
+   * - The generated proto ([ProtoFinding]) parsed from that JSON, for what Studio shows.
+   */
   override suspend fun fetchFindings(request: FetchFindingsRequest): LoadingState.Done<List<AppFinding>> {
     val filterStr = request.filters.toFilterString()
 
     return withContext(Dispatchers.IO) {
       try {
         val responseBody = playClient.fetchFindings(request.packageName, filterStr.takeIf { it.isNotEmpty() })
-        val builder = ProtoComputeFindingsResponse.newBuilder()
-        JSON_PARSER.merge(responseBody, builder)
-        val responseProto = builder.build()
-
-        val findings = responseProto.findingsList.map { protoFinding -> protoFinding.toDomain() }
+        val findings = responseBody.toFindingJsons().map(JsonObject::toDomain)
 
         LoadingState.Ready(findings)
       } catch (e: ResponseException) {
         // TODO(b/517599039): Narrow down error categorization and map to more specific LoadingState.Failure subclasses (e.g. Unauthorized,
         // PermissionDenied, ServerFailure) based on the HTTP status code for better error handling and display.
         LoadingState.NetworkFailure("Failed to fetch findings: ${e.response.status.value} ${e.message}", e)
+      } catch (e: InvalidProtocolBufferException) {
+        // This is an IOException, but a finding that cannot be read as the proto is not a network failure.
+        LoadingState.UnknownFailure("Failed to read the findings response", e)
       } catch (e: IOException) {
         // TODO(b/517599039): Handle TokenResponseException to return LoadingState.Unauthorized if token fetching/refresh fails.
         LoadingState.NetworkFailure("Network error fetching findings", e)
@@ -118,6 +127,33 @@ class StudioFindingsClient(private val playClient: PlayFindingsClient, parentDis
     }
   }
 }
+
+/**
+ * Splits this ComputeFindings response body into its findings, each as the JSON object that the server sent.
+ *
+ * The response is read as JSON and not as the generated proto, so that fields and finding types that Studio's compiled proto does not know
+ * are kept.
+ */
+private fun String.toFindingJsons(): List<JsonObject> {
+  val findings = JsonParser.parseString(this).asJsonObject.get(FINDINGS_JSON_NAME)
+  return if (findings == null || findings.isJsonNull) emptyList() else findings.asJsonArray.map { it.asJsonObject }
+}
+
+/**
+ * Returns a copy of this finding JSON without fields deprecated in the API, or this object if none are present.
+ *
+ * Stripping deprecated fields only from the JSON kept for Ask AI avoids sending duplicate payload data (such as `deprecatedFindingData`
+ * alongside `findingData`) while still letting [toProtoFinding] read deprecated fields normally until Studio UI migrates off them.
+ */
+private fun JsonObject.withoutDeprecatedFields(): JsonObject =
+  if (DEPRECATED_FINDING_JSON_NAMES.none(::has)) this else deepCopy().apply { DEPRECATED_FINDING_JSON_NAMES.forEach(::remove) }
+
+/**
+ * Parses this JSON of a single finding into the generated proto.
+ *
+ * Fields that Studio's compiled proto does not have are ignored, and a finding type that it does not know is not kept.
+ */
+private fun String.toProtoFinding(): ProtoFinding = ProtoFinding.newBuilder().also { JSON_PARSER.merge(this, it) }.build()
 
 /**
  * Returns the data of this finding as a typed [ProtoFindingData], or `null` if the finding has no data, its type has no typed message, or
@@ -161,33 +197,27 @@ private fun ProtoFinding.toTypedFindingData(): ProtoFindingData? {
 }
 
 /**
- * Converts a Protobuf [ProtoFinding] to its domain [AppFinding] counterpart.
+ * Converts this finding, as the JSON object that the server sent, to its domain [AppFinding] counterpart.
  *
- * The display name, description and details of the finding are made from its `finding_data`.
+ * The JSON is passed on as the JSON payload for Ask AI (with deprecated API fields stripped), so that fields and finding types unknown to
+ * Studio's compiled proto still reach the agent. [JsonObject.toString] does not escape HTML characters, so characters such as '=' in asset
+ * URLs are not written as `\u003d`.
+ *
+ * What is shown is made from the generated proto parsed from the full server JSON (before stripping deprecated fields). The display name,
+ * description and details of the finding are made from its `finding_data`.
  */
-internal fun ProtoFinding.toDomain(): AppFinding {
-  val typedData = toTypedFindingData()
-  // TODO(b/517599039): Because the HTTP response is parsed into ProtoComputeFindingsResponse with
-  //  ignoringUnknownFields(), re-serializing ProtoFinding here drops any new fields not yet in
-  //  Studio's compiled proto. Revisit how to better support forward-compatibility for new API
-  //  finding types/details.
-  val jsonPayload = runCatching {
-    val json = JSON_PRINTER.print(this)
-    // Protobuf's JSON printer HTML-escapes characters such as '=' (as \u003d); re-serialize without that escaping so asset URLs
-    // (e.g. screenshot URLs ending in "=s0") stay intact and readable in prompts.
-    UNESCAPED_GSON.toJson(JsonParser.parseString(json))
-  }
-    .getOrDefault("")
-
+internal fun JsonObject.toDomain(): AppFinding {
+  val protoFinding = toString().toProtoFinding()
+  val typedData = protoFinding.toTypedFindingData()
   return AppFinding(
-    name = name,
-    category = findingType.toFindingCategory(),
-    severity = findingSeverity.toDomain(),
-    displayName = getFindingDisplayName(findingType, typedData),
-    description = getFindingDescription(findingType, typedData) ?: "",
-    affectedScopes = inAppLocationsList.mapNotNull { it.toDomain() },
+    name = protoFinding.name,
+    category = protoFinding.findingType.toFindingCategory(),
+    severity = protoFinding.findingSeverity.toDomain(),
+    displayName = getFindingDisplayName(protoFinding.findingType, typedData),
+    description = getFindingDescription(protoFinding.findingType, typedData) ?: "",
+    affectedScopes = protoFinding.inAppLocationsList.mapNotNull { it.toDomain() },
     details = typedData?.toFindingDetails() ?: FindingDetails.EMPTY,
-    jsonPayload = jsonPayload,
+    rawFindingJson = withoutDeprecatedFields().toString(),
   )
 }
 
@@ -206,7 +236,7 @@ private fun ProtoFindingData.toFindingDetails(): FindingDetails =
               event.stepsList.mapIndexedNotNull { stepIndex, step ->
                 val isIssueStep = stepIndex > 0 && stepIndex == lastStepIndex
                 step.capture.toVisualEvidence(
-                  label = if (stepIndex == 0) "Initial screen" else formatContinuityStepLabel(stepIndex, step, isIssueStep),
+                  label = formatContinuityStepLabel(stepIndex, step, isIssueStep),
                   highlighted = isIssueStep,
                 )
               }
@@ -273,17 +303,21 @@ private fun ProtoLargeScreensScreenCapture.toVisualEvidence(label: String? = nul
       )
     }
 
-private fun formatContinuityStepLabel(stepNumber: Int, step: ProtoContinuityStep, isIssueStep: Boolean): String {
-  val changeText =
-    when (step.configChange) {
-      ProtoContinuityStep.ConfigChange.FOLD -> "Fold"
-      ProtoContinuityStep.ConfigChange.UNFOLD -> "Unfold"
-      ProtoContinuityStep.ConfigChange.ROTATE -> "Rotate"
-      ProtoContinuityStep.ConfigChange.RESIZE -> "Resize"
-      ProtoContinuityStep.ConfigChange.CONFIG_CHANGE_UNSPECIFIED,
-      ProtoContinuityStep.ConfigChange.UNRECOGNIZED -> null
+private fun formatContinuityStepLabel(stepIndex: Int, step: ProtoContinuityStep, isIssueStep: Boolean): String {
+  val description =
+    if (stepIndex == 0) {
+      "Initial screen"
+    } else {
+      when (step.configChange) {
+        ProtoContinuityStep.ConfigChange.FOLD -> "After folding"
+        ProtoContinuityStep.ConfigChange.UNFOLD -> "After unfolding"
+        ProtoContinuityStep.ConfigChange.ROTATE -> "After rotating"
+        ProtoContinuityStep.ConfigChange.RESIZE -> "After resizing"
+        ProtoContinuityStep.ConfigChange.CONFIG_CHANGE_UNSPECIFIED,
+        ProtoContinuityStep.ConfigChange.UNRECOGNIZED -> "After configuration change"
+      }
     }
-  val base = if (changeText != null) "Step $stepNumber: $changeText" else "Step $stepNumber"
+  val base = "${stepIndex + 1}. $description"
   return if (isIssueStep) "$base (Issue detected)" else base
 }
 

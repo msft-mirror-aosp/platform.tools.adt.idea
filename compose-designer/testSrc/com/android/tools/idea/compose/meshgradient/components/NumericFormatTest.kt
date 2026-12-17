@@ -115,4 +115,18 @@ class NumericFormatTest {
     assertNull(format.editCommit("0.25", 0.25f))
     assertNull(format.editCommit(".", 0.25f))
   }
+
+  @Test
+  fun invalidMessageIncludesConfiguredBounds() {
+    assertEquals("Enter a number between 2 and 10", intFormat(min = 2, max = 10).invalidMessage())
+    assertEquals("Enter a number of at least 1", intFormat(min = 1).invalidMessage())
+    assertEquals("Enter a number of at most 10", intFormat(max = 10).invalidMessage())
+    assertEquals("Enter a valid number", intFormat().invalidMessage())
+
+    assertEquals("Enter a number between 0 and 1", floatFormat(min = 0f, max = 1f).invalidMessage())
+    assertEquals("Enter a number between 1 and 100000", floatFormat(min = 1f, max = 100_000f).invalidMessage())
+    assertEquals("Enter a number of at least 0.01", floatFormat(min = 0.01f).invalidMessage())
+    assertEquals("Enter a number of at most 1", floatFormat(max = 1f).invalidMessage())
+    assertEquals("Enter a valid number", floatFormat().invalidMessage())
+  }
 }

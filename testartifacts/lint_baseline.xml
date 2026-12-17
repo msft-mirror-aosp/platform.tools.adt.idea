@@ -12,4 +12,26 @@
             column="9"/>
     </issue>
 
+    <issue
+        id="VisibleForTests"
+        message="This method should only be accessed from tests or within private scope"
+        errorLine1="        !androidTestSources.isContainedBy(virtualFile) &amp;&amp;"
+        errorLine2="                            ~~~~~~~~~~~~~">
+        <location
+            file="src/com/android/tools/idea/testartifacts/instrumented/AndroidTestConfigurationProducer.kt"
+            line="193"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="VisibleForTests"
+        message="This method should only be accessed from tests or within private scope"
+        errorLine1="        !generatedAndroidTestSources.isContainedBy(virtualFile)"
+        errorLine2="                                     ~~~~~~~~~~~~~">
+        <location
+            file="src/com/android/tools/idea/testartifacts/instrumented/AndroidTestConfigurationProducer.kt"
+            line="195"
+            column="38"/>
+    </issue>
+
 </issues>

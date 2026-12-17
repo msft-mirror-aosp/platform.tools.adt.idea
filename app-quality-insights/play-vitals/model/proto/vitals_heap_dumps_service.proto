@@ -13,20 +13,22 @@ option java_package = "com.google.play.developer.reporting";
 
 service VitalsHeapDumpsService {
   rpc GetHeapDump(GetHeapDumpRequest) returns (HeapDump) {}
+  rpc GetHeapDumpDownloadUrl(GetHeapDumpDownloadUrlRequest)
+      returns (HeapDumpDownloadUrl) {}
   rpc ListHeapDumps(ListHeapDumpsRequest) returns (ListHeapDumpsResponse) {}
 }
 message HeapDump {
   string name = 1;
   AppVersion app_version = 2;
   OsVersion os_version = 3;
-  DeviceModelSummary device_model = 4;
+  DeviceId device_model = 4;
   int64 device_ram_mib = 5;
   string process_name = 6;
   HeapDumpMetrics metrics = 7;
   google.protobuf.Duration process_uptime = 8;
   google.protobuf.Timestamp collection_time = 9;
   DeobfuscationState deobfuscation_state = 10;
-  string download_url = 11;
+  string download_url = 11 [deprecated = true];
   enum DeobfuscationState {
     DEOBFUSCATION_STATE_UNSPECIFIED = 0;
     SUCCEEDED = 1;
@@ -40,6 +42,13 @@ message HeapDumpMetrics {
 }
 message GetHeapDumpRequest {
   string name = 1;
+}
+message GetHeapDumpDownloadUrlRequest {
+  string name = 1;
+}
+message HeapDumpDownloadUrl {
+  string name = 1;
+  string download_url = 2;
 }
 message ListHeapDumpsRequest {
   string parent = 1;

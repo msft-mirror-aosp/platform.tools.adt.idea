@@ -35,6 +35,25 @@ iml_module(
         "@intellij//:intellij.java.execution.impl",
         "@intellij//:intellij.java",
         "@intellij//:intellij.platform.testRunner",
+        "//tools/adt/idea/android:intellij.android.core",
+        "//tools/adt/idea/execution/common:intellij.android.execution.common",
+        "//tools/adt/idea/deploy:intellij.android.deploy",
+        "//tools/base/deploy/deployer:studio.android.sdktools.deployer",
+        "//tools/adt/idea/observable:intellij.android.observable",
+        "//tools/adt/idea/observable-ui:intellij.android.observable.ui",
+        "//tools/adt/idea/jps-model:intellij.android.jps.model",
+        "@intellij//:intellij.platform.smRunner",
+        "@intellij//:intellij.platform.debugger",
+        "@intellij//:intellij.platform.buildView",
+        "@intellij//:intellij.platform.externalSystem",
+        "@intellij//:intellij.platform.externalSystem.impl",
+        "@intellij//:JUnit",
+        "@intellij//:com.intellij.gradle",
+        "@intellij//:intellij.kotlin.base.facet",
+        "@intellij//:intellij.java.execution",
+        "@intellij//:intellij.java.impl",
+        "@intellij//:intellij.java.ui",
+        "@intellij//:intellij.xml.psi.impl",
     ],
 )
 
@@ -110,6 +129,7 @@ iml_module(
     test_jvm_flags = [
         "-Djdk.attach.allowAttachSelf=true",
     ],
+    test_resources = ["testResources"],
     test_shard_count = 3,
     test_srcs = ["testSrc"],
     test_tags = [

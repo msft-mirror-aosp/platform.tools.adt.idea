@@ -17,6 +17,7 @@ package com.android.tools.idea.findings.client
 
 import com.android.tools.findings.client.PlayFindingsClient
 import com.android.tools.idea.findings.client.utils.setFindingDataFromTyped
+import com.android.tools.idea.findings.client.utils.toFindingJson
 import com.android.tools.idea.findings.model.AffectedScope
 import com.android.tools.idea.findings.model.AppFinding
 import com.android.tools.idea.findings.model.DeviceInfo
@@ -131,10 +132,10 @@ class StudioFindingsClientTest {
     assertThat(finding1.displayName).isEqualTo("Bad version of your app protection service")
     assertThat(finding1.description).contains("Version 1.0 of the com.bad.sdk app protection service")
     assertThat(finding1.description).contains("version 1.1 or later")
-    assertThat(finding1.jsonPayload).contains("\"drmPackageName\":\"com.bad.sdk\"")
-    assertThat(finding1.jsonPayload).contains("\"recommendedDrmVersion\":\"1.1\"")
+    assertThat(finding1.rawFindingJson).contains("\"drmPackageName\":\"com.bad.sdk\"")
+    assertThat(finding1.rawFindingJson).contains("\"recommendedDrmVersion\":\"1.1\"")
     // JSON payload keeps URLs unescaped ('=' and '&' are not written as \u003d / \u0026).
-    assertThat(finding1.jsonPayload).contains("\"learnMoreUrl\":\"https://example.com/drm?token=abc&sig=123\"")
+    assertThat(finding1.rawFindingJson).contains("\"learnMoreUrl\":\"https://example.com/drm?token=abc&sig=123\"")
     assertThat(finding1.affectedScopes).hasSize(1)
     val location1 = finding1.affectedScopes[0]
     assertThat(location1).isInstanceOf(AffectedScope.Artifact::class.java)
@@ -176,7 +177,7 @@ class StudioFindingsClientTest {
     assertThat(findings[0].category).isEqualTo(FindingCategory.USER_EXPERIENCE)
     assertThat(findings[0].severity).isEqualTo(FindingSeverity.WARNING)
     assertThat(findings[0].description).isEqualTo("Draw edge to edge")
-    assertThat(findings[0].jsonPayload).contains("\"reviewMessage\":\"Draw edge to edge\"")
+    assertThat(findings[0].rawFindingJson).contains("\"reviewMessage\":\"Draw edge to edge\"")
   }
 
   @Test
@@ -507,8 +508,8 @@ class StudioFindingsClientTest {
         )
       )
     // The JSON payload keeps asset URLs unescaped ('=' is not written as \u003d) so they match VisualEvidence.
-    assertThat(finding.jsonPayload).contains("\"https://lh3.googleusercontent.com/layout-screenshot=s0\"")
-    assertThat(finding.jsonPayload).contains("https://lh3.googleusercontent.com/layout-hierarchy.xml?token=abc&sig=123")
+    assertThat(finding.rawFindingJson).contains("\"https://lh3.googleusercontent.com/layout-screenshot=s0\"")
+    assertThat(finding.rawFindingJson).contains("https://lh3.googleusercontent.com/layout-hierarchy.xml?token=abc&sig=123")
   }
 
   @Test
@@ -570,10 +571,10 @@ class StudioFindingsClientTest {
             listOf(
               VisualEvidence(
                 url = "https://example.com/folded.png",
-                label = "Initial screen",
+                label = "1. Initial screen",
                 uiHierarchyUrl = "https://example.com/folded.xml",
               ),
-              VisualEvidence(url = "https://example.com/unfolded.png", label = "Step 1: Unfold (Issue detected)", highlighted = true),
+              VisualEvidence(url = "https://example.com/unfolded.png", label = "2. After unfolding (Issue detected)", highlighted = true),
             ),
         )
       )
@@ -634,11 +635,11 @@ class StudioFindingsClientTest {
 
     assertThat(finding.details.occurrences.single().visualEvidences)
       .containsExactly(
-        VisualEvidence(url = "https://example.com/0", label = "Initial screen"),
-        VisualEvidence(url = "https://example.com/1", label = "Step 1: Fold"),
-        VisualEvidence(url = "https://example.com/2", label = "Step 2: Rotate"),
-        VisualEvidence(url = "https://example.com/3", label = "Step 3: Resize"),
-        VisualEvidence(url = "https://example.com/4", label = "Step 4 (Issue detected)", highlighted = true),
+        VisualEvidence(url = "https://example.com/0", label = "1. Initial screen"),
+        VisualEvidence(url = "https://example.com/1", label = "2. After folding"),
+        VisualEvidence(url = "https://example.com/2", label = "3. After rotating"),
+        VisualEvidence(url = "https://example.com/3", label = "4. After resizing"),
+        VisualEvidence(url = "https://example.com/4", label = "5. After configuration change (Issue detected)", highlighted = true),
       )
       .inOrder()
   }
@@ -846,9 +847,9 @@ class StudioFindingsClientTest {
     assertThat(continuity.displayName).isEqualTo("Large screens continuity issue")
     assertThat(continuity.details.occurrences.single().visualEvidences)
       .containsExactly(
-        VisualEvidence(url = "https://example.com/0.png", label = "Initial screen"),
-        VisualEvidence(url = "https://example.com/1.png", label = "Step 1"),
-        VisualEvidence(url = "https://example.com/2.png", label = "Step 2: Fold (Issue detected)", highlighted = true),
+        VisualEvidence(url = "https://example.com/0.png", label = "1. Initial screen"),
+        VisualEvidence(url = "https://example.com/1.png", label = "2. After configuration change"),
+        VisualEvidence(url = "https://example.com/2.png", label = "3. After folding (Issue detected)", highlighted = true),
       )
       .inOrder()
   }
@@ -949,6 +950,9 @@ class StudioFindingsClientTest {
     assertThat(finding.category).isEqualTo(FindingCategory.OTHER)
     assertThat(finding.displayName).isEqualTo("Unknown Finding")
     assertThat(finding.details).isEqualTo(FindingDetails.EMPTY)
+    // The JSON payload is the finding as sent by the server, so data unknown to Studio's compiled proto is kept for AI context.
+    assertThat(finding.rawFindingJson).contains("\"findingType\":\"NEW_UNKNOWN_TYPE\"")
+    assertThat(finding.rawFindingJson).contains("\"someNewData\":{\"someKey\":\"someValue\"}")
   }
 
   @Test
@@ -979,6 +983,99 @@ class StudioFindingsClientTest {
     assertThat(finding.severity).isEqualTo(FindingSeverity.INFO)
     assertThat(finding.details).isEqualTo(FindingDetails.EMPTY)
     assertThat(finding.affectedScopes).isEmpty()
+  }
+
+  @Test
+  fun testFetchFindings_KnownTypeWithUnknownFields(): Unit = runBlocking {
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/1",
+            "findingType": "EDGE_TO_EDGE_COMPAT",
+            "findingSeverity": "WARNING",
+            "futureField": { "key": "value" },
+            "findingData": { "reviewMessage": "Review message", "futureKey": "future value" }
+          }
+        ]
+      }
+      """
+        .trimIndent()
+    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(jsonResponse)
+
+    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
+
+    val finding = (result as LoadingState.Ready).value.single()
+    // What Studio knows of the finding is shown, and what it does not know is kept in the JSON for Ask AI.
+    assertThat(finding.severity).isEqualTo(FindingSeverity.WARNING)
+    assertThat(finding.description).isEqualTo("Review message")
+    assertThat(finding.rawFindingJson).contains("\"futureField\":{\"key\":\"value\"}")
+    assertThat(finding.rawFindingJson).contains("\"futureKey\":\"future value\"")
+  }
+
+  @Test
+  fun testFetchFindings_DeprecatedFieldsAreLeftOutOfRawJson(): Unit = runBlocking {
+    val jsonResponse =
+      """
+      {
+        "findings": [
+          {
+            "name": "applications/com.example.app/findings/1",
+            "findingType": "EDGE_TO_EDGE_COMPAT",
+            "findingSeverity": "WARNING",
+            "deprecatedFindingData": { "edgeToEdgeCompat": { "reviewMessage": "Review message" } },
+            "findingData": { "reviewMessage": "Review message" }
+          }
+        ]
+      }
+      """
+        .trimIndent()
+    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(jsonResponse)
+
+    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
+
+    val finding = (result as LoadingState.Ready).value.single()
+    assertThat(finding.description).isEqualTo("Review message")
+    assertThat(finding.rawFindingJson)
+      .isEqualTo(
+        """{"name":"applications/com.example.app/findings/1","findingType":"EDGE_TO_EDGE_COMPAT","findingSeverity":"WARNING",""" +
+          """"findingData":{"reviewMessage":"Review message"}}"""
+      )
+  }
+
+  @Test
+  fun testFetchFindings_NoFindings(): Unit = runBlocking {
+    // The server leaves out the findings field when there are no findings.
+    for (responseBody in listOf("{}", """{ "checksState": {} }""", """{ "findings": null }""", """{ "findings": [] }""")) {
+      whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(responseBody)
+
+      val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
+
+      assertWithMessage(responseBody).that(result).isEqualTo(LoadingState.Ready(emptyList<AppFinding>()))
+    }
+  }
+
+  @Test
+  fun testFetchFindings_UnreadableResponse(): Unit = runBlocking {
+    val responseBodies =
+      listOf(
+        "not JSON",
+        "",
+        "[]",
+        """{ "findings": {} }""",
+        """{ "findings": [null] }""",
+        // A finding that is JSON, but cannot be read as the proto.
+        """{ "findings": [{ "findingData": "not an object" }] }""",
+      )
+    for (responseBody in responseBodies) {
+      whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(responseBody)
+
+      val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
+
+      // A response that cannot be read is not reported as a network failure.
+      assertWithMessage(responseBody).that(result).isInstanceOf(LoadingState.UnknownFailure::class.java)
+    }
   }
 
   @Test
@@ -1052,3 +1149,6 @@ private fun largeScreensFinding(type: ProtoFinding.Type, data: ProtoFindingData.
 
 private fun capture(screenshotUrl: String, uiHierarchyUrl: String? = null): LargeScreensScreenCapture.Builder =
   LargeScreensScreenCapture.newBuilder().setScreenshotUrl(screenshotUrl).apply { uiHierarchyUrl?.let { setUiHierarchyDownloadUrl(it) } }
+
+/** Converts this finding the way the client converts a finding from the server: from its JSON. */
+private fun ProtoFinding.toDomain(): AppFinding = toFindingJson().toDomain()

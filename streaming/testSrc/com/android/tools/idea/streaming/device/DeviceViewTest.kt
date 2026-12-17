@@ -2326,15 +2326,39 @@ internal class DeviceViewTest {
   fun testClipboardSynchronization() {
     createDeviceView(100, 200, retinaMode = true)
     waitForFrame()
+    assertThat(extractAgentFlags(agent.commandLine!!) and CLIPBOARD_SYNC_GENERATION).isEqualTo(CLIPBOARD_SYNC_GENERATION)
 
     val settings = DeviceMirroringSettings.getInstance()
+    val receivedHostClips = mutableListOf<String>()
+    CopyPasteManager.getInstance()
+      .addContentChangedListener(
+        { _, newTransferable ->
+          if (newTransferable?.isDataFlavorSupported(DataFlavor.stringFlavor) == true) {
+            (newTransferable.getTransferData(DataFlavor.stringFlavor) as? String)?.let(receivedHostClips::add)
+          }
+        },
+        testRootDisposable,
+      )
     settings.synchronizeClipboard = true
-    assertThat(agent.getNextControlMessage(2.seconds)).isEqualTo(StartClipboardSyncMessage(settings.maxSyncedClipboardLength, ""))
+    assertThat(agent.getNextControlMessage(2.seconds)).isEqualTo(StartClipboardSyncMessage(settings.maxSyncedClipboardLength, "", 1))
     CopyPasteManager.getInstance().setContents(StringSelection("host clipboard"))
     assertThat(agent.getNextControlMessage(2.seconds))
-      .isEqualTo(StartClipboardSyncMessage(settings.maxSyncedClipboardLength, "host clipboard"))
+      .isEqualTo(StartClipboardSyncMessage(settings.maxSyncedClipboardLength, "host clipboard", 2))
+    agent.sendClipboardChanged("stale before update", 1)
     agent.clipboard = "device clipboard"
     waitForCondition(2.seconds) { ClipboardSynchronizer.getInstance().getData(DataFlavor.stringFlavor) == "device clipboard" }
+    settings.synchronizeClipboard = false
+    assertThat(agent.getNextControlMessage(2.seconds)).isEqualTo(StopClipboardSyncMessage.instance)
+
+    // Re-enabling advances the generation across synchronizer instances so stale notifications from the prior session are ignored.
+    settings.synchronizeClipboard = true
+    assertThat(agent.getNextControlMessage(2.seconds))
+      .isEqualTo(StartClipboardSyncMessage(settings.maxSyncedClipboardLength, "device clipboard", 3))
+    agent.sendClipboardChanged("stale from old session", 2)
+    agent.clipboard = "after toggle"
+    waitForCondition(2.seconds) { ClipboardSynchronizer.getInstance().getData(DataFlavor.stringFlavor) == "after toggle" }
+    assertThat(receivedHostClips).doesNotContain("stale before update")
+    assertThat(receivedHostClips).doesNotContain("stale from old session")
     settings.synchronizeClipboard = false
     assertThat(agent.getNextControlMessage(2.seconds)).isEqualTo(StopClipboardSyncMessage.instance)
   }

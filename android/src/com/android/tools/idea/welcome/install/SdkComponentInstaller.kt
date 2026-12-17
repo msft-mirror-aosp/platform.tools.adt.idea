@@ -35,6 +35,7 @@ import java.io.File
 
 /** Installs SDK components. */
 class SdkComponentInstaller {
+  @Slow
   @Throws(PackageResolutionException::class)
   fun getPackagesToInstall(sdkHandler: AndroidSdkHandler, components: Iterable<InstallableSdkComponentTreeNode>): List<RemotePackage> {
     // TODO: Prompt about connection in handoff case?
@@ -80,8 +81,8 @@ class SdkComponentInstaller {
         .execute()
 
       installContext.checkCanceled()
+      IdeSdks.getInstance().setAndroidSdkPath(destination)
       ApplicationUtils.invokeWriteActionAndWait(modalityState) {
-        IdeSdks.getInstance().setAndroidSdkPath(destination)
         AndroidFirstRunPersistentData.getInstance().markSdkUpToDate(installerTimestamp)
       }
 

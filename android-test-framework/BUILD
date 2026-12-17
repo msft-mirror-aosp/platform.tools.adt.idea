@@ -60,10 +60,15 @@ iml_module(
         "//tools/adt/idea/adt-ui:intellij.android.adt.ui.tests",
         "//tools/base/repository:studio.android.sdktools.repository.tests",
         "@intellij//:intellij.platform.buildView",
+        "//tools/adt/idea/testartifacts:intellij.android.testartifacts",
     ],
     test_srcs = ["testSrc"],
     visibility = ["//visibility:public"],
-    exports = ["@intellij//:test-framework"],
+    # do not sort: must match IML order
+    exports = [
+        "@intellij//:test-framework",
+        "//tools/adt/idea/testartifacts:intellij.android.testartifacts",
+    ],
     # do not sort: must match IML order
     deps = [
         "@intellij//:com.intellij.java",

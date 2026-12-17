@@ -20,15 +20,28 @@ import static android.view.View.VISIBLE;
 
 import android.app.ActionBar;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Log;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.window.OnBackInvokedDispatcher;
@@ -47,6 +60,14 @@ public class EventLoggingActivity extends Activity {
   // to stream events to. Used by integration tests for reliable, lossless event delivery since
   // logd/adb logcat can drop lines under load.
   private static final String EXTRA_PORT = "port";
+  // Optional boolean intent extra requesting a text field with input focus.
+  private static final String EXTRA_TEXT_INPUT = "text_input";
+  // Optional boolean intent extra requesting a 4-quadrant solid color background (red, green, blue, yellow).
+  private static final String EXTRA_COLOR_QUADRANTS = "color_quadrants";
+  // Optional boolean intent extra requesting logging of clipboard changes while focused.
+  private static final String EXTRA_LOG_CLIPBOARD = "log_clipboard";
+  // Optional string intent extra specifying text to write to the device clipboard once focused.
+  private static final String EXTRA_SET_CLIPBOARD = "set_clipboard";
   private static final String END_OF_STREAM = "\0";
   private static final long POINTER_HIDE_DELAY_MILLIS = 5000;
   private final Runnable pointerHider = () -> this.crosshair.setVisibility(INVISIBLE);
@@ -54,6 +75,11 @@ public class EventLoggingActivity extends Activity {
   private ImageView crosshair;
   private Handler scheduler;
   private volatile BlockingQueue<String> eventQueue;
+  private boolean textInput;
+  private boolean imeVisible;
+  private ClipboardManager clipboardManager;
+  private ClipboardManager.OnPrimaryClipChangedListener clipboardListener;
+  private String pendingClipboardText;
 
   @Override
   public void onCreate(Bundle savedInstanceState) {
@@ -74,15 +100,65 @@ public class EventLoggingActivity extends Activity {
     }
     layout = new FrameLayout(this);
     setContentView(layout);
+    if (getIntent().getBooleanExtra(EXTRA_COLOR_QUADRANTS, false)) {
+      layout.addView(
+        new ColorQuadrantsView(this),
+        new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
     crosshair = new ImageView(this);
     crosshair.setImageResource(R.drawable.crosshair);
     crosshair.setScaleType(ImageView.ScaleType.CENTER);
     crosshair.setVisibility(INVISIBLE);
     layout.addView(crosshair);
 
+    // If launched with `--ez text_input true`, show a text field that has input focus. Every change of the contents of the field
+    // is logged.
+    textInput = getIntent().getBooleanExtra(EXTRA_TEXT_INPUT, false);
+    if (textInput) {
+      EditText textField = new EditText(this);
+      textField.addTextChangedListener(new TextWatcher() {
+        @Override
+        public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+
+        @Override
+        public void onTextChanged(CharSequence text, int start, int before, int count) {}
+
+        @Override
+        public void afterTextChanged(Editable text) {
+          logEvent("TEXT: " + text);
+        }
+      });
+      layout.addView(textField, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+      textField.requestFocus();
+      // Show the soft keyboard and log changes of its visibility. The input method may not process key events until it is shown.
+      getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        layout.setOnApplyWindowInsetsListener((view, insets) -> {
+          boolean visible = insets.isVisible(WindowInsets.Type.ime());
+          if (visible != imeVisible) {
+            imeVisible = visible;
+            logEvent(visible ? "IME SHOWN" : "IME HIDDEN");
+          }
+          return view.onApplyWindowInsets(insets);
+        });
+      }
+    } else {
+      // Prevent the IME from intercepting or asynchronously reordering key events when no text field is shown.
+      getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+    }
+
     // Apps targeting recent API levels don't receive key events for the Back button.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> logEvent("BACK INVOKED"));
+    }
+
+    pendingClipboardText = getIntent().getStringExtra(EXTRA_SET_CLIPBOARD);
+    if (getIntent().getBooleanExtra(EXTRA_LOG_CLIPBOARD, false)) {
+      clipboardManager = getSystemService(ClipboardManager.class);
+      if (clipboardManager != null) {
+        clipboardListener = this::logClipboardText;
+        clipboardManager.addPrimaryClipChangedListener(clipboardListener);
+      }
     }
 
     // If launched with `--ei port <port>`, stream events over a loopback TCP socket in addition to
@@ -101,6 +177,10 @@ public class EventLoggingActivity extends Activity {
 
   @Override
   protected void onDestroy() {
+    if (clipboardManager != null && clipboardListener != null) {
+      clipboardManager.removePrimaryClipChangedListener(clipboardListener);
+      clipboardListener = null;
+    }
     BlockingQueue<String> queue = eventQueue;
     if (queue != null) {
       queue.offer(END_OF_STREAM);
@@ -136,11 +216,40 @@ public class EventLoggingActivity extends Activity {
     }
   }
 
+  private void logClipboardText() {
+    if (clipboardManager == null) {
+      return;
+    }
+    ClipData clip = clipboardManager.getPrimaryClip();
+    if (clip != null && clip.getItemCount() > 0) {
+      CharSequence text = clip.getItemAt(0).getText();
+      if (text != null) {
+        logEvent("CLIPBOARD: " + text);
+      }
+    }
+  }
+
   private void logEvent(String message) {
     Log.i(TAG, message);
     BlockingQueue<String> queue = eventQueue;
     if (queue != null) {
       queue.offer(message);
+    }
+  }
+
+  @Override
+  public void onAttachedToWindow() {
+    super.onAttachedToWindow();
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      getWindow().getDecorView().requestUnbufferedDispatch(InputDevice.SOURCE_ANY);
+    }
+  }
+
+  @Override
+  public void onConfigurationChanged(Configuration newConfig) {
+    super.onConfigurationChanged(newConfig);
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      logEvent("ROTATION: " + getDisplay().getRotation());
     }
   }
 
@@ -154,6 +263,13 @@ public class EventLoggingActivity extends Activity {
   public void onWindowFocusChanged(boolean hasFocus) {
     super.onWindowFocusChanged(hasFocus);
     if (hasFocus) {
+      if (pendingClipboardText != null) {
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        if (cm != null) {
+          cm.setPrimaryClip(ClipData.newPlainText("", pendingClipboardText));
+        }
+        pendingClipboardText = null;
+      }
       logEvent("FOCUSED");
     }
   }
@@ -161,42 +277,42 @@ public class EventLoggingActivity extends Activity {
   @Override
   public boolean onKeyDown(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
-    logEvent("KEY DOWN: " + keyCode);
-    return true;
+    logEvent("KEY DOWN: " + keyCode + " meta=0x" + Integer.toHexString(event.getMetaState()));
+    return textInput ? super.onKeyDown(keyCode, event) : true;
   }
 
   @Override
   public boolean onKeyLongPress(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
     logEvent("KEY LONG PRESS: " + keyCode);
-    return true;
+    return textInput ? super.onKeyLongPress(keyCode, event) : true;
   }
 
   @Override
   public boolean onKeyMultiple(int keyCode, int count, KeyEvent event) {
     Log.d(TAG, event.toString());
     logEvent("KEY MULTIPLE: " + keyCode + " (count=" + count + ")");
-    return true;
+    return textInput ? super.onKeyMultiple(keyCode, count, event) : true;
   }
 
   @Override
   public boolean onKeyShortcut(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
     logEvent("KEY SHORTCUT: " + keyCode);
-    return true;
+    return textInput ? super.onKeyShortcut(keyCode, event) : true;
   }
 
   @Override
   public boolean onKeyUp(int keyCode, KeyEvent event) {
     Log.d(TAG, event.toString());
-    logEvent("KEY UP: " + keyCode);
-    return true;
+    logEvent("KEY UP: " + keyCode + " meta=0x" + Integer.toHexString(event.getMetaState()));
+    return textInput ? super.onKeyUp(keyCode, event) : true;
   }
 
   @Override
   public boolean onTouchEvent(MotionEvent event) {
     Log.d(TAG, event.toString());
-    logEvent("TOUCH EVENT: " + MotionEvent.actionToString(event.getAction()) + pointersToString(event));
+    logEvent("TOUCH EVENT: " + MotionEvent.actionToString(event.getAction()) + pointersToString(event) + motionMetadataToString(event));
     if (event.getAction() == MotionEvent.ACTION_DOWN) {
       crosshair.setImageResource(R.drawable.crosshair_filled);
     }
@@ -220,6 +336,7 @@ public class EventLoggingActivity extends Activity {
       buf.append(pointersToString(event));
       showPointer(event.getX(0), event.getY(0));
     }
+    buf.append(motionMetadataToString(event));
     logEvent(buf.toString());
     return true;
   }
@@ -239,9 +356,19 @@ public class EventLoggingActivity extends Activity {
   private String pointersToString(MotionEvent event) {
     StringBuilder result = new StringBuilder();
     for (int i = 0; i < event.getPointerCount(); ++i) {
-      result.append(" (").append(getDisplayX(event, i)).append(",").append(getDisplayY(event, i)).append(") p=").append(event.getPressure(i));
+      result
+        .append(" (").append(getDisplayX(event, i)).append(",").append(getDisplayY(event, i)).append(")")
+        .append(" p=").append(event.getPressure(i))
+        .append(" t=").append(event.getToolType(i));
     }
     return result.toString();
+  }
+
+  private static String motionMetadataToString(MotionEvent event) {
+    int actionButton = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? event.getActionButton() : 0;
+    return " src=0x" + Integer.toHexString(event.getSource())
+      + " btn=0x" + Integer.toHexString(event.getButtonState())
+      + " abtn=0x" + Integer.toHexString(actionButton);
   }
 
   private static float getDisplayX(MotionEvent event, int pointerIndex) {
@@ -260,5 +387,27 @@ public class EventLoggingActivity extends Activity {
     crosshair.setTranslationY(y - offset[1] - layout.getHeight() / 2F);
     crosshair.setVisibility(VISIBLE);
     scheduler.postDelayed(pointerHider, POINTER_HIDE_DELAY_MILLIS);
+  }
+
+  private static final class ColorQuadrantsView extends View {
+    private final Paint paint = new Paint();
+
+    ColorQuadrantsView(Context context) {
+      super(context);
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+      float halfWidth = getWidth() / 2F;
+      float halfHeight = getHeight() / 2F;
+      paint.setColor(Color.RED);
+      canvas.drawRect(0, 0, halfWidth, halfHeight, paint);
+      paint.setColor(Color.GREEN);
+      canvas.drawRect(halfWidth, 0, getWidth(), halfHeight, paint);
+      paint.setColor(Color.BLUE);
+      canvas.drawRect(0, halfHeight, halfWidth, getHeight(), paint);
+      paint.setColor(Color.YELLOW);
+      canvas.drawRect(halfWidth, halfHeight, getWidth(), getHeight(), paint);
+    }
   }
 }

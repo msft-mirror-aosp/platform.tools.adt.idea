@@ -1,4 +1,0 @@
-# Bug component: 326962
-include platform/tools/base:/owners/testing_tools_OWNERS
-karimai@google.com
-include platform/tools/base:/owners/android_studio_OWNERS

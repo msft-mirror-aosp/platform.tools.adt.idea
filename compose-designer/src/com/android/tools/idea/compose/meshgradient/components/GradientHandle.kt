@@ -40,13 +40,13 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.DrawStyle
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -72,6 +72,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.pow
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.focusOutline
 
@@ -100,6 +102,24 @@ private val INNER_BORDER_COLOR = Color.Black.copy(alpha = 0.18f)
 private val CHECKERBOARD_LIGHT_COLOR = Color.White
 private val CHECKERBOARD_DARK_COLOR = Color(0xFFDCDFE4)
 private val CHECKERBOARD_AVERAGE_COLOR = Color(0xFFEEF0F2)
+
+// APCA 0.0.98G-4g constants (W3C WCAG 3.0 draft).
+private const val APCA_MAIN_TRC = 2.4
+private const val APCA_S_RCO = 0.2126729
+private const val APCA_S_GCO = 0.7151522
+private const val APCA_S_BCO = 0.0721750
+private const val APCA_BLK_THRS = 0.022
+private const val APCA_BLK_CLMP = 1.414
+private const val APCA_DELTA_Y_MIN = 0.0005
+private const val APCA_NORM_BG = 0.56
+private const val APCA_NORM_TXT = 0.57
+private const val APCA_REV_BG = 0.65
+private const val APCA_REV_TXT = 0.62
+private const val APCA_SCALE_BOW = 1.14
+private const val APCA_SCALE_WOB = 1.14
+private const val APCA_LO_CLIP = 0.1
+private const val APCA_LO_BOW_OFFSET = 0.027
+private const val APCA_LO_WOB_OFFSET = 0.027
 
 /**
  * A circular handle drawn over a gradient preview, filled with [color] and showing a short [glyph].
@@ -206,18 +226,52 @@ internal fun GradientHandleBox(
 }
 
 /**
- * Returns [Color.Black] or [Color.White], whichever provides higher WCAG 2.x contrast against [color].
+ * Returns [Color.Black] or [Color.White], whichever provides higher APCA perceptual contrast (W3C WCAG 3.0 draft, 0.0.98G-4g) against
+ * [background].
  *
- * Semi-transparent colors are first composited over [CHECKERBOARD_AVERAGE_COLOR] so the contrast reflects the checkerboard backing drawn
- * behind translucent fills rather than ignoring [Color.alpha]. Comparing WCAG contrast ratios places the relative-luminance crossover at
- * `sqrt(1.05 * 0.05) - 0.05` (~0.179), guaranteeing at least ~4.58:1 contrast for every color.
+ * Semi-transparent colors are first composited over [surface] so the contrast reflects the backing drawn behind translucent fills rather
+ * than ignoring [Color.alpha]. Switching from WCAG 2.x luminance ratio to APCA intentionally trades away the WCAG 2.x AA 4.5:1 floor
+ * (lowering the WCAG 2.x minimum from ~4.58:1 to ~2.5:1 near the crossover, for example, 2.63:1 on `#03A9F4` and 2.78:1 on `#4CAF50`) and
+ * picks whichever of black or white yields higher APCA perceptual contrast (`|Lc| >= 54.5` across sRGB). Comparing APCA `|Lc|` places the
+ * luminance crossover around `Y_s ≈ 0.342`, avoiding low-legibility black foregrounds on mid-dark saturated colors.
  */
-internal fun contrastingHandleTextColor(color: Color): Color {
-  val effectiveColor = if (color.alpha < 1f) color.compositeOver(CHECKERBOARD_AVERAGE_COLOR) else color
-  val luminance = effectiveColor.luminance()
-  val whiteContrast = 1.05f / (luminance + 0.05f)
-  val blackContrast = (luminance + 0.05f) / 0.05f
+internal fun contrastingForegroundColor(background: Color, surface: Color = CHECKERBOARD_AVERAGE_COLOR): Color {
+  val effectiveColor = if (background.alpha < 1f) background.compositeOver(surface) else background
+  val blackContrast = abs(apcaContrast(Color.Black, effectiveColor))
+  val whiteContrast = abs(apcaContrast(Color.White, effectiveColor))
   return if (blackContrast >= whiteContrast) Color.Black else Color.White
+}
+
+/**
+ * Returns [Color.Black] or [Color.White], whichever provides higher APCA perceptual contrast (W3C WCAG 3.0 draft, 0.0.98G-4g) against a
+ * [GradientHandle] filled with [color] over its checkerboard backing.
+ */
+internal fun contrastingHandleTextColor(color: Color): Color = contrastingForegroundColor(color)
+
+/**
+ * Computes the signed APCA (0.0.98G-4g) lightness contrast (`Lc`) for [text] over [background]. Positive values indicate dark text on a
+ * light background; negative values indicate light text on a dark background.
+ */
+internal fun apcaContrast(text: Color, background: Color): Float {
+  val textLuminance = text.apcaLuminance()
+  val backgroundLuminance = background.apcaLuminance()
+  if (abs(backgroundLuminance - textLuminance) < APCA_DELTA_Y_MIN) return 0f
+  if (backgroundLuminance > textLuminance) {
+    val sapc = (backgroundLuminance.pow(APCA_NORM_BG) - textLuminance.pow(APCA_NORM_TXT)) * APCA_SCALE_BOW
+    return if (sapc < APCA_LO_CLIP) 0f else ((sapc - APCA_LO_BOW_OFFSET) * 100.0).toFloat()
+  }
+  val sapc = (backgroundLuminance.pow(APCA_REV_BG) - textLuminance.pow(APCA_REV_TXT)) * APCA_SCALE_WOB
+  return if (sapc > -APCA_LO_CLIP) 0f else ((sapc + APCA_LO_WOB_OFFSET) * 100.0).toFloat()
+}
+
+private fun Color.apcaLuminance(): Double {
+  // Converting to sRGB packs 8-bit channels, clamping wide-gamut inputs into [0, 1].
+  val srgb = convert(ColorSpaces.Srgb)
+  val r = srgb.red.toDouble()
+  val g = srgb.green.toDouble()
+  val b = srgb.blue.toDouble()
+  val y = APCA_S_RCO * r.pow(APCA_MAIN_TRC) + APCA_S_GCO * g.pow(APCA_MAIN_TRC) + APCA_S_BCO * b.pow(APCA_MAIN_TRC)
+  return if (y >= APCA_BLK_THRS) y else y + (APCA_BLK_THRS - y).pow(APCA_BLK_CLMP)
 }
 
 private fun Modifier.drawGradientHandleBackground(color: Color, pinned: Boolean): Modifier = drawWithCache {
@@ -330,25 +384,28 @@ private fun DrawScope.drawCheckerboard(inset: Float, cellSizePx: Float) {
  * start with the primary button.
  *
  * The gesture is not restarted when the callbacks change, so an ongoing drag survives recompositions (e.g. a resize of the canvas); the
- * latest callbacks are always used.
+ * latest callbacks are always used. [onPress] is invoked on primary pointer press before drag/click resolution.
  */
 internal fun <T : Any> Modifier.handleDrag(
   findHandle: (position: Offset) -> T?,
   onDragStart: (handle: T) -> Unit,
   onDrag: (handle: T, totalDelta: Offset) -> Unit,
-): Modifier = this then HandleDragElement(findHandle, onDragStart, onDrag)
+  onPress: (handle: T) -> Unit,
+): Modifier = this then HandleDragElement(findHandle, onDragStart, onDrag, onPress)
 
 private data class HandleDragElement<T : Any>(
   val findHandle: (Offset) -> T?,
   val onDragStart: (T) -> Unit,
   val onDrag: (T, Offset) -> Unit,
+  val onPress: (T) -> Unit,
 ) : ModifierNodeElement<HandleDragNode<T>>() {
-  override fun create() = HandleDragNode(findHandle, onDragStart, onDrag)
+  override fun create() = HandleDragNode(findHandle, onDragStart, onDrag, onPress)
 
   override fun update(node: HandleDragNode<T>) {
     node.findHandle = findHandle
     node.onDragStart = onDragStart
     node.onDrag = onDrag
+    node.onPress = onPress
   }
 
   override fun InspectorInfo.inspectableProperties() {
@@ -360,6 +417,7 @@ private class HandleDragNode<T : Any>(
   var findHandle: (Offset) -> T?,
   var onDragStart: (T) -> Unit,
   var onDrag: (T, Offset) -> Unit,
+  var onPress: (T) -> Unit,
 ) : DelegatingNode(), PointerInputModifierNode {
   private val pointerInputNode = delegate(SuspendingPointerInputModifierNode { detectHandleDrag() })
 
@@ -384,6 +442,7 @@ private class HandleDragNode<T : Any>(
       val down = awaitFirstDown()
       if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
       val handle = findHandle(down.position) ?: return@awaitEachGesture
+      onPress(handle)
       val downInRoot = toRoot(down.position)
       val dragStart = awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } ?: return@awaitEachGesture
       // The slop detector follows another pointer if the first one is lifted; dragging with it would make the handle jump.

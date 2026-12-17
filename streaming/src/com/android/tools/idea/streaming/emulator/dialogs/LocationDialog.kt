@@ -130,11 +130,12 @@ internal data class SavedRouteItem(
     get() = (cumulativeTimesSeconds.lastOrNull() ?: 0.0).seconds
 }
 
+private const val EM_DASH = "\u2014"
+
 /** Table model for saved routes. */
 private class SavedRoutesTableModel : ListTableModel<SavedRouteItem>(NAME_COLUMN, POINTS_COLUMN, DURATION_COLUMN) {
 
   companion object {
-    private const val EM_DASH = "\u2014"
     private val collator = Collator.getInstance()
 
     private val NAME_COLUMN =
@@ -521,7 +522,7 @@ internal class LocationDialog(emulator: EmulatorController) :
       }
     if (confirmed && dialogWrapper != null) {
       val item = dialog.toSavedRouteItem()
-      if (item in savedRoutes) {
+      if (hasSavedRoute(item)) {
         showError(message("location.dialog.error.duplicate.location", item.name))
         return
       }
@@ -620,8 +621,19 @@ internal class LocationDialog(emulator: EmulatorController) :
         }
         val routePoints = GpxKmlParser.fixesToRoutePoints(fixes)
         val totalDuration = routePoints.sumOf { it.delaySeconds }.roundToLong().toInt()
-        val defaultName = fixes.firstOrNull { it.name.isNotBlank() }?.name ?: fileName.substringBeforeLast('.').ifBlank { fileName }
-        val description = fixes.firstOrNull { it.description.isNotBlank() }?.description ?: fileName
+        val routeName = fixes.firstOrNull { it.name.isNotBlank() }?.name
+        val routeDescription = fixes.firstOrNull { it.description.isNotBlank() }?.description
+        val defaultName = routeName ?: fileName.substringBeforeLast('.').ifBlank { fileName }
+        val description =
+          when {
+            routeName != null -> {
+              val label =
+                if (routeDescription != null && routeDescription != routeName) "$routeName $EM_DASH $routeDescription" else routeName
+              if (label == fileName) fileName else "$label ($fileName)"
+            }
+            routeDescription != null -> routeDescription
+            else -> fileName
+          }
         val item =
           SavedRouteItem(
             name = defaultName,
@@ -629,13 +641,17 @@ internal class LocationDialog(emulator: EmulatorController) :
             durationSeconds = totalDuration,
             points = routePoints,
           )
-        if (item in savedRoutes) {
+        if (hasSavedRoute(item)) {
           showError(message("location.dialog.error.duplicate.route", item.name))
           return@withContext
         }
         addSavedRoute(item)
       }
     }
+  }
+
+  private fun hasSavedRoute(item: SavedRouteItem): Boolean = savedRoutes.any {
+    it.name == item.name && it.durationSeconds == item.durationSeconds && it.points == item.points
   }
 
   private suspend fun showImportError(error: Exception) {

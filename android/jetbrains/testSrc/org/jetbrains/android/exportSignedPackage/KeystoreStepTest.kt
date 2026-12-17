@@ -24,8 +24,11 @@ import com.android.tools.idea.help.AndroidWebHelpProvider
 import com.android.tools.idea.testing.IdeComponents
 import com.google.common.truth.Truth
 import com.intellij.credentialStore.CredentialAttributes
+import com.intellij.credentialStore.CredentialStore
+import com.intellij.credentialStore.Credentials
 import com.intellij.credentialStore.PasswordSafeSettings
 import com.intellij.credentialStore.ProviderType
+import com.intellij.credentialStore.keePass.InMemoryCredentialStore
 import com.intellij.facet.FacetManager
 import com.intellij.facet.FacetManagerFactory
 import com.intellij.ide.passwordSafe.PasswordSafe
@@ -33,12 +36,16 @@ import com.intellij.ide.passwordSafe.impl.TestPasswordSafeImpl
 import com.intellij.ide.wizard.CommitStepCancelledException
 import com.intellij.ide.wizard.CommitStepException
 import com.intellij.openapi.module.Module
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.ui.TestDialog
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.EmptyRunnable
+import com.intellij.serviceContainer.AlreadyDisposedException
 import com.intellij.testFramework.LightPlatformTestCase
 import com.intellij.util.concurrency.SameThreadExecutor
 import com.intellij.util.io.outputStream
+import com.intellij.util.ui.UIUtil
 import com.intellij.workspaceModel.ide.legacyBridge.ModuleBridge
 import java.io.File
 import java.math.BigInteger
@@ -49,6 +56,12 @@ import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.spec.ECGenParameterSpec
 import java.util.Date
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -59,6 +72,7 @@ import org.jetbrains.android.exportSignedPackage.KeystoreStep.KEY_STORE_PASSWORD
 import org.jetbrains.android.exportSignedPackage.KeystoreStep.trySavePasswords
 import org.jetbrains.android.facet.AndroidFacet
 import org.jetbrains.android.facet.AndroidFacetConfiguration
+import org.junit.Assert
 import org.junit.Assert.assertThrows
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
@@ -272,6 +286,158 @@ class KeystoreStepTest : LightPlatformTestCase() {
     assertEquals(KEY_ALIAS, keystoreStep2.keyAliasField.text)
     assertEquals(KEY_STORE_PASSWORD, String(keystoreStep2.keyStorePasswordField.password))
     assertEquals(KEY_PASSWORD, String(keystoreStep2.keyPasswordField.password))
+  }
+
+  fun testCommitForNextSavesPasswordsOnBackgroundExecutor() {
+    val wizard = setupWizardHelper()
+    whenever(wizard.targetType).thenReturn(ExportSignedPackageWizard.APK)
+
+    val queuedTasks = mutableListOf<Runnable>()
+    val keystoreStep = KeystoreStep(wizard, facets, Executor { queuedTasks.add(it) })
+    configureStepWithKeyStore(keystoreStep, keystore)
+    // Discard any password-loading tasks queued during construction/_init().
+    queuedTasks.clear()
+
+    keystoreStep.commitForNext()
+
+    // Password saving must be deferred to the background executor rather than running synchronously on the calling thread.
+    Truth.assertThat(queuedTasks).hasSize(1)
+    val beforeExecution = KeystoreStep(wizard, facets, SameThreadExecutor.INSTANCE)
+    assertEquals(0, beforeExecution.keyStorePasswordField.password.size)
+    assertEquals(0, beforeExecution.keyPasswordField.password.size)
+
+    queuedTasks.single().run()
+
+    val afterExecution = KeystoreStep(wizard, facets, SameThreadExecutor.INSTANCE)
+    assertEquals(KEY_STORE_PASSWORD, String(afterExecution.keyStorePasswordField.password))
+    assertEquals(KEY_PASSWORD, String(afterExecution.keyPasswordField.password))
+  }
+
+  fun testDefaultExecutorSerializesPasswordSafeOperations() {
+    val firstSaveStarted = CountDownLatch(1)
+    val allowFirstSaveToFinish = CountDownLatch(1)
+    val activeCalls = AtomicInteger(0)
+    val maxConcurrency = AtomicInteger(0)
+    val events = mutableListOf<String>()
+    val recordEvents = AtomicBoolean(false)
+
+    val passwordSafeSettings = PasswordSafeSettings()
+    passwordSafeSettings.providerType = ProviderType.MEMORY_ONLY
+    val backingStore = InMemoryCredentialStore()
+    val serializedStore =
+      object : CredentialStore by backingStore {
+        private val blockedFirstSet = AtomicBoolean(false)
+
+        private fun recordConcurrency() {
+          val current = activeCalls.incrementAndGet()
+          maxConcurrency.accumulateAndGet(current, Math::max)
+        }
+
+        override fun set(attributes: CredentialAttributes, credentials: Credentials?) {
+          recordConcurrency()
+          try {
+            if (recordEvents.get()) {
+              synchronized(events) { events.add(if (credentials != null) "save" else "clear") }
+            }
+            if (blockedFirstSet.compareAndSet(false, true)) {
+              firstSaveStarted.countDown()
+              Truth.assertThat(allowFirstSaveToFinish.await(10, TimeUnit.SECONDS)).isTrue()
+            }
+            backingStore.set(attributes, credentials)
+          } finally {
+            activeCalls.decrementAndGet()
+          }
+        }
+
+        override fun get(attributes: CredentialAttributes): Credentials? {
+          recordConcurrency()
+          try {
+            if (recordEvents.get()) {
+              synchronized(events) { events.add("load") }
+            }
+            return backingStore.get(attributes)
+          } finally {
+            activeCalls.decrementAndGet()
+          }
+        }
+      }
+    ideComponents.replaceApplicationService(PasswordSafe::class.java, TestPasswordSafeImpl(passwordSafeSettings, serializedStore))
+
+    val settings = GenerateSignedApkSettings()
+    settings.KEY_STORE_PATH = testKeyStorePath
+    settings.KEY_ALIAS = KEY_ALIAS
+    settings.REMEMBER_PASSWORDS = true
+    ideComponents.replaceProjectService(GenerateSignedApkSettings::class.java, settings)
+
+    val wizard = mock(ExportSignedPackageWizard::class.java)
+    whenever(wizard.project).thenReturn(project)
+    whenever(wizard.targetType).thenReturn(ExportSignedPackageWizard.APK)
+
+    try {
+      // Production 2-arg constructor uses the shared sequential PASSWORD_SAFE_EXECUTOR.
+      val step1 = KeystoreStep(wizard, facets)
+      awaitPasswordSafeExecutor()
+      maxConcurrency.set(0)
+      recordEvents.set(true)
+
+      configureStepWithKeyStore(step1, keystore)
+      // First commit saves passwords (remember=true) and blocks inside the first PasswordSafe.set().
+      step1.commitForNext()
+      Truth.assertThat(firstSaveStarted.await(10, TimeUnit.SECONDS)).isTrue()
+
+      // Simulate navigating Back -> unchecking "Remember passwords" -> Next while the first save is
+      // still in flight, then reopening the wizard to load saved passwords.
+      settings.REMEMBER_PASSWORDS = false
+      val step2 = KeystoreStep(wizard, facets)
+      configureStepWithKeyStore(step2, keystore)
+      step2.commitForNext()
+
+      settings.REMEMBER_PASSWORDS = true
+      val reloadedStep = KeystoreStep(wizard, facets)
+
+      allowFirstSaveToFinish.countDown()
+      awaitPasswordSafeExecutor()
+      UIUtil.dispatchAllInvocationEvents()
+
+      Truth.assertThat(maxConcurrency.get()).isEqualTo(1)
+      // FIFO order: step1 saves (2 saves + 4 deprecated clears), then step2 clears (6 clears), then reloadedStep loads.
+      Truth.assertThat(events.indexOfLast { it == "save" }).isLessThan(events.indexOfFirst { it == "load" })
+      Truth.assertThat(events.count { it == "save" }).isEqualTo(2)
+      Truth.assertThat(events.count { it == "clear" }).isEqualTo(10)
+      assertEquals(0, reloadedStep.keyStorePasswordField.password.size)
+      assertEquals(0, reloadedStep.keyPasswordField.password.size)
+    } finally {
+      allowFirstSaveToFinish.countDown()
+      awaitPasswordSafeExecutor()
+    }
+  }
+
+  fun testTrySavePasswordsRethrowsCancellationExceptions() {
+    val exceptions =
+      listOf(
+        ProcessCanceledException(),
+        AlreadyDisposedException("disposed"),
+        CancellationException("cancelled"),
+      )
+    for (exception in exceptions) {
+      val passwordSafeSettings = PasswordSafeSettings()
+      passwordSafeSettings.providerType = ProviderType.MEMORY_ONLY
+      val throwingStore =
+        object : CredentialStore {
+          override fun get(attributes: CredentialAttributes): Credentials? = null
+
+          override fun set(attributes: CredentialAttributes, credentials: Credentials?) {
+            throw exception
+          }
+        }
+      ideComponents.replaceApplicationService(PasswordSafe::class.java, TestPasswordSafeImpl(passwordSafeSettings, throwingStore))
+
+      val thrown =
+        Assert.assertThrows(exception::class.java) {
+          trySavePasswords(testKeyStorePath, KEY_STORE_PASSWORD.toCharArray(), KEY_ALIAS, KEY_PASSWORD.toCharArray(), true)
+        }
+      Truth.assertThat(thrown).isSameAs(exception)
+    }
   }
 
   fun testRemembersPasswordForAllKeystoresAndAliases() {
@@ -787,6 +953,11 @@ class KeystoreStepTest : LightPlatformTestCase() {
       settings.REMEMBER_PASSWORDS = false
       ideComponents.replaceProjectService(GenerateSignedApkSettings::class.java, settings)
 
+      val passwordSafeSettings = PasswordSafeSettings()
+      passwordSafeSettings.providerType = ProviderType.MEMORY_ONLY
+      val passwordSafe = TestPasswordSafeImpl(passwordSafeSettings)
+      ideComponents.replaceApplicationService(PasswordSafe::class.java, passwordSafe)
+
       val dialogMessages = mutableListOf<String>()
       var nextDialogReturnCode = 0 // 0 = Cancel (primary/default), -1 = Escape, 1 = Continue Anyway
       val previousDialog =
@@ -840,11 +1011,16 @@ class KeystoreStepTest : LightPlatformTestCase() {
         Truth.assertThat(wizard.certificate).isNotNull()
         Truth.assertThat(wizard.gradleSigningInfo).isNotNull()
       } finally {
+        awaitPasswordSafeExecutor()
         TestDialogManager.setTestDialog(previousDialog)
       }
     } finally {
       tempDir.toFile().deleteRecursively()
     }
+  }
+
+  private fun awaitPasswordSafeExecutor() {
+    KeystoreStep.PASSWORD_SAFE_EXECUTOR.submit(EmptyRunnable.getInstance()).get(10, TimeUnit.SECONDS)
   }
 
   private fun configureStepWithKeyStore(keystoreStep: KeystoreStep, keyStore: KeyStore) {

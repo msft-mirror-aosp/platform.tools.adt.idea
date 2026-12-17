@@ -76,7 +76,7 @@ class SystemTraceTaskHandlerTest(private val myExposureLevel: ExposureLevel) {
     myManager = myProfilers.sessionsManager
     mySystemTraceTaskHandler = SystemTraceTaskHandler(myManager, ideProfilerServices.featureConfig.isTraceboxEnabled)
     myProfilers.addTaskHandler(ProfilerTaskType.SYSTEM_TRACE, mySystemTraceTaskHandler)
-    assertThat(myManager.sessionArtifacts).isEmpty()
+    assertThat(myManager.sessionItems).isEmpty()
     assertThat(myManager.selectedSession).isEqualTo(Common.Session.getDefaultInstance())
     assertThat(myManager.profilingSession).isEqualTo(Common.Session.getDefaultInstance())
   }

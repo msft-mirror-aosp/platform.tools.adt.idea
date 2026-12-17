@@ -15,17 +15,14 @@
  */
 package com.android.tools.idea.devicemanagerv2
 
-import com.android.sdklib.deviceprovisioner.DeviceHandle
-import com.android.sdklib.deviceprovisioner.PairDeviceAction
 import com.android.tools.adtui.categorytable.IconButton
-import com.intellij.openapi.application.EDT
+import com.android.tools.idea.deviceprovisioner.WifiPairableDeviceHandle
+import com.intellij.openapi.project.Project
 import icons.StudioIcons
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
-class WifiPairButton(handle: DeviceHandle, wifiPairAction: PairDeviceAction) : IconButton(StudioIcons.Avd.PAIR_OVER_WIFI) {
+class WifiPairButton(handle: WifiPairableDeviceHandle, project: Project) : IconButton(StudioIcons.Avd.PAIR_OVER_WIFI) {
 
   init {
-    addActionListener { handle.scope.launch(Dispatchers.EDT) { wifiPairAction.pair() } }
+    addActionListener { handle.pairOverWifi(project) }
   }
 }

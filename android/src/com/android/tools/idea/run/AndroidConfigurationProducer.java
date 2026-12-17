@@ -18,11 +18,11 @@ package com.android.tools.idea.run;
 import static com.android.tools.idea.projectsystem.ProjectSystemUtil.getModuleSystem;
 
 import com.android.tools.idea.AndroidPsiUtils;
-import com.android.tools.idea.testartifacts.instrumented.AndroidTestRunConfigurationType;
 import com.intellij.execution.JavaExecutionUtil;
 import com.intellij.execution.Location;
 import com.intellij.execution.actions.ConfigurationContext;
 import com.intellij.execution.actions.ConfigurationFromContext;
+import com.intellij.execution.configurations.ConfigurationTypeUtil;
 import com.intellij.execution.junit.JavaRunConfigurationProducerBase;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.project.Project;
@@ -33,6 +33,7 @@ import com.intellij.psi.PsiElement;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.util.PsiTreeUtil;
 import java.util.Objects;
+import org.jetbrains.android.util.AndroidBuildCommonUtils;
 import org.jetbrains.android.util.AndroidUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -100,7 +101,9 @@ public class AndroidConfigurationProducer extends JavaRunConfigurationProducerBa
     Project project = context.getProject();
     if (project != null) {
       final TargetSelectionMode targetSelectionMode = AndroidUtils.getDefaultTargetSelectionMode(
-        project, AndroidRunConfigurationType.getInstance(), AndroidTestRunConfigurationType.getInstance());
+        project,
+        AndroidRunConfigurationType.getInstance(),
+        ConfigurationTypeUtil.findConfigurationType(AndroidBuildCommonUtils.ANDROID_TEST_RUN_CONFIGURATION_TYPE));
       if (targetSelectionMode != null) {
         configuration.getDeployTargetContext().setTargetSelectionMode(targetSelectionMode);
       }

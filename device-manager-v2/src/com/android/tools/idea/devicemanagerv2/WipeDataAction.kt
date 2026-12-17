@@ -15,8 +15,9 @@
  */
 package com.android.tools.idea.devicemanagerv2
 
-import com.android.sdklib.deviceprovisioner.DeviceHandle
 import com.android.tools.adtui.actions.componentToRestoreFocusTo
+import com.android.tools.idea.deviceprovisioner.WipeableDeviceHandle
+import com.android.tools.idea.deviceprovisioner.deviceHandle
 import com.android.tools.idea.deviceprovisioner.launchCatchingDeviceActionException
 import com.google.wireless.android.sdk.stats.DeviceManagerEvent.EventKind.VIRTUAL_WIPE_DATA_ACTION
 import com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -29,13 +30,18 @@ class WipeDataAction : DumbAwareAction("Wipe Data", "Wipe the user data of this 
   override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
   override fun update(e: AnActionEvent) {
-    e.updateFromDeviceActionOrDeactivateAction(DeviceHandle::wipeDataAction)
+    val handle = e.deviceHandle()
+    if (handle is WipeableDeviceHandle) {
+      e.presentation.isVisible = true
+      e.presentation.isEnabled = handle.isWipeDataEnabled() || handle.deactivationAction.isEnabled()
+    } else {
+      e.presentation.isEnabledAndVisible = false
+    }
   }
 
   override fun actionPerformed(e: AnActionEvent) {
     val deviceRowData = e.deviceRowData() ?: return
-    val deviceHandle = deviceRowData.handle ?: return
-    val wipeDataAction = deviceHandle.wipeDataAction ?: return
+    val deviceHandle = deviceRowData.handle as? WipeableDeviceHandle ?: return
 
     val isRunning = deviceRowData.status == DeviceRowData.Status.ONLINE
     val runningSuffix = " This will stop the device.".takeIf { isRunning } ?: ""
@@ -52,7 +58,7 @@ class WipeDataAction : DumbAwareAction("Wipe Data", "Wipe the user data of this 
         }
 
         DeviceManagerUsageTracker.logDeviceManagerEvent(VIRTUAL_WIPE_DATA_ACTION)
-        wipeDataAction.wipeData()
+        deviceHandle.wipeData(e.project)
       }
     }
   }

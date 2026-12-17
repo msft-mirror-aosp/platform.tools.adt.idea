@@ -25,14 +25,10 @@ import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
-import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
 import com.intellij.util.ui.JBUI
-import java.awt.BorderLayout
 import javax.swing.Action
 import javax.swing.JComponent
-import javax.swing.JPanel
 
 /** Opens the gradient editor playground, which edits a new gradient that is not backed by source code. */
 internal class GradientEditorAction : AnAction(), DumbAware {
@@ -53,15 +49,6 @@ internal class GradientEditorAction : AnAction(), DumbAware {
 internal class GradientEditorPlaygroundDialog(private val project: Project) : DialogWrapper(project, true) {
   @VisibleForTesting internal val state = GradientEditorState()
 
-  @VisibleForTesting
-  internal val typeSelector =
-    ComboBox(GradientType.entries.toTypedArray()).apply {
-      accessibleContext.accessibleName = message("gradient.editor.type.selector.description")
-      renderer = textListCellRenderer("") { it.displayName }
-      item = state.currentType
-      addActionListener { item?.let { state.currentType = it } }
-    }
-
   init {
     title = message("gradient.editor.title")
     setCancelButtonText(CommonBundle.getCloseButtonText())
@@ -69,20 +56,9 @@ internal class GradientEditorPlaygroundDialog(private val project: Project) : Di
   }
 
   override fun createCenterPanel(): JComponent {
-    val mainPanel = JPanel(BorderLayout())
-    mainPanel.add(typeSelector, BorderLayout.NORTH)
-
-    val panel = StudioComposePanel {
-      when (state.currentType) {
-        GradientType.MESH -> MeshGradientEditorScreen(project, state, isEditingExisting = false)
-        GradientType.LINEAR,
-        GradientType.RADIAL,
-        GradientType.SWEEP -> StandardGradientEditorScreen(project, state, isEditingExisting = false)
-      }
-    }
-    panel.preferredSize = JBUI.size(520, 650)
-    mainPanel.add(panel, BorderLayout.CENTER)
-    return mainPanel
+    val panel = StudioComposePanel { GradientEditorContent(project, state) }
+    panel.preferredSize = JBUI.size(520, 690)
+    return panel
   }
 
   override fun createActions(): Array<Action> = arrayOf(cancelAction)

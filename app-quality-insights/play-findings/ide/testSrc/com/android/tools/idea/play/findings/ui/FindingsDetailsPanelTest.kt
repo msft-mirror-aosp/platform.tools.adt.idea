@@ -304,7 +304,7 @@ class FindingsDetailsPanelTest {
                     listOf(
                       VisualEvidence(
                         url = "https://example.com/screenshot.png",
-                        label = "Step 1: Initial state",
+                        label = "1. Initial screen",
                       )
                     )
                 )
@@ -315,7 +315,7 @@ class FindingsDetailsPanelTest {
     panel.updateFinding(findingWithScreenshot)
 
     retryUntilPassing(5.seconds) {
-      composeTestRule.onNodeWithTag("visual_evidence_label", useUnmergedTree = true).assertTextEquals("Step 1: Initial state")
+      composeTestRule.onNodeWithTag("visual_evidence_label", useUnmergedTree = true).assertTextEquals("1. Initial screen")
       composeTestRule.onNodeWithTag("image_panel", useUnmergedTree = true).assertIsDisplayed()
       composeTestRule.onNodeWithTag("image_preview", useUnmergedTree = true).assertIsDisplayed()
     }
@@ -873,8 +873,8 @@ class FindingsDetailsPanelTest {
                 FindingOccurrence(
                   visualEvidences =
                     listOf(
-                      VisualEvidence(url = "https://example.com/1.png", label = "Step 1: Initial state"),
-                      VisualEvidence(url = "https://example.com/2.png", label = "Step 2: Unfold (Issue detected)", highlighted = true),
+                      VisualEvidence(url = "https://example.com/1.png", label = "1. Initial screen"),
+                      VisualEvidence(url = "https://example.com/2.png", label = "2. After unfolding (Issue detected)", highlighted = true),
                     )
                 )
               )
@@ -883,8 +883,8 @@ class FindingsDetailsPanelTest {
 
     panel.updateFinding(continuityStepFinding)
     retryUntilPassing(5.seconds) {
-      composeTestRule.onNodeWithText("Step 1: Initial state", useUnmergedTree = true).assertIsDisplayed()
-      composeTestRule.onNodeWithText("Step 2: Unfold (Issue detected)", useUnmergedTree = true).assertIsDisplayed()
+      composeTestRule.onNodeWithText("1. Initial screen", useUnmergedTree = true).assertIsDisplayed()
+      composeTestRule.onNodeWithText("2. After unfolding (Issue detected)", useUnmergedTree = true).assertIsDisplayed()
       composeTestRule.onNodeWithTag("screenshots_horizontal_scrollbar", useUnmergedTree = true).assertExists()
     }
     // Only the step that shows the issue is highlighted.

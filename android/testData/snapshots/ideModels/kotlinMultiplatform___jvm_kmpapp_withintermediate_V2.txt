@@ -77,6 +77,21 @@ KMP_LIBRARY_TABLE
         artifact                      : <M2>/org/jetbrains/annotations/13.0/annotations-13.0.jar
         artifactAddress               : org.jetbrains:annotations:13.0
         component                     : org.jetbrains:annotations:13.0
+    - library                     : :::app/androidMain (IdeModuleLibraryImpl)
+        buildId                       : :
+        projectPath                   : :app
+        sourceSet                     : androidMain (IdeModuleSourceSetImpl)
+            canBeConsumed                 : true
+    - library                     : :::app/commonMain (IdeModuleLibraryImpl)
+        buildId                       : :
+        projectPath                   : :app
+        sourceSet                     : commonMain (IdeModuleSourceSetImpl)
+            canBeConsumed                 : true
+    - library                     : :::app/commonTest (IdeModuleLibraryImpl)
+        buildId                       : :
+        projectPath                   : :app
+        sourceSet                     : commonTest (IdeModuleSourceSetImpl)
+            canBeConsumed                 : true
     - library                     : :::module2/androidMain (IdeModuleLibraryImpl)
         buildId                       : :
         projectPath                   : :module2
@@ -301,6 +316,232 @@ MODULE                        : kotlinMultiPlatform
                 testAndroidHostTest           : testAndroidHostTest (DefaultExternalTask)
                     qName                         : :app:testAndroidHostTest
 MODULE                        : kotlinMultiPlatform.app
+    CurrentVariantReportedVersions
+        minSdk
+            ApiLevel                      : 15
+            ApiString                     : 15
+        runtimeMinSdk
+            ApiLevel                      : 15
+            ApiString                     : 15
+        targetSdk
+            ApiLevel                      : 1
+            ApiString                     : 1
+    RootBuildId                   : <ROOT>
+    BuildId                       : <ROOT>
+    ProjectPath                   : :app
+    ModelVersion                  : <AGP_VERSION>
+    ProjectType                   : PROJECT_TYPE_KOTLIN_MULTIPLATFORM
+    CompileTarget                 : android-36
+    BuildFolder                   : <ROOT>/app/build
+    buildToolsVersion             : <CURRENT_BUILD_TOOLS_VERSION>
+    IsBaseSplit                   : false
+    GroupId                       : kotlinMultiPlatform
+    Namespace                     : com.example.android.kotlin
+    TestNamespace                 : com.example.android.kotlin.test
+    LintOptions
+        IsCheckTestSources            : false
+        IsCheckDependencies           : false
+        IsAbortOnError                : true
+        IsAbsolutePaths               : true
+        IsNoLines                     : false
+        IsQuiet                       : false
+        IsCheckAllWarnings            : false
+        IsIgnoreWarnings              : false
+        IsWarningsAsErrors            : false
+        IsIgnoreTestSources           : false
+        IsIgnoreTestFixturesSources   : false
+        IsCheckGeneratedSources       : false
+        IsCheckReleaseBuilds          : true
+        IsExplainIssues               : true
+        IsShowAll                     : false
+        TextReport                    : false
+        HtmlReport                    : true
+        XmlReport                     : true
+        SarifReport                   : false
+    JavaCompileOptions
+        Encoding                      : UTF-8
+        SourceCompatibility           : 25
+        TargetCompatibility           : 25
+        IsCoreLibraryDesugaringEnabled          : false
+    AgpFlags
+        ApplicationRClassConstantIds  : false
+        AestRClassConstantIds         : false
+        TransitiveRClasses            : false
+        UseAndroidX                   : true
+        UsesCompose                   : false
+        MlModelBindingEnabled         : false
+        AndroidResourcesEnabled       : false
+        DataBindingEnabled            : false
+        GenerateManifestClass         : false
+        BuiltInKotlinDefaultEnabled   : true
+    - basicVariant:               : androidMain
+        testApplicationId             : com.example.android.kotlin.test
+    BootClassPath                 : <ANDROID_SDK>/platforms/android-36/android.jar
+    DefaultConfig
+        ProductFlavor
+            Name                          :
+        SourceProvider
+            Name                          : androidMain
+            Manifest                      : <ROOT>/app/src/androidMain/AndroidManifest.xml [-]
+            KotlinDirectories             : <ROOT>/app/src/androidMain/kotlin [-]
+            KotlinDirectories             : <ROOT>/app/src/main/java
+            ResourcesDirectories          : <ROOT>/app/src/androidMain/resources [-]
+            ResDirectories                : <ROOT>/app/src/androidMain/res [-]
+            ResDirectories                : <ROOT>/app/src/main/res [-]
+            AssetsDirectories             : <ROOT>/app/src/androidMain/assets [-]
+            AssetsDirectories             : <ROOT>/app/src/main/assets [-]
+        ExtraSourceProviders
+            ExtraSourceProvider
+                ArtifactName                  : _unit_test_
+                SourceProvider
+                    Name                          : androidHostTest
+                    Manifest                      : <ROOT>/app/src/androidHostTest/AndroidManifest.xml [-]
+                    KotlinDirectories             : <ROOT>/app/src/androidHostTest/kotlin [-]
+                    KotlinDirectories             : <ROOT>/app/src/test/java
+                    ResourcesDirectories          : <ROOT>/app/src/androidHostTest/resources [-]
+                    ResDirectories                : <ROOT>/app/src/androidHostTest/res [-]
+                    ResDirectories                : <ROOT>/app/src/test/res [-]
+                    AssetsDirectories             : <ROOT>/app/src/androidHostTest/assets [-]
+                    AssetsDirectories             : <ROOT>/app/src/test/assets [-]
+            ExtraSourceProvider
+                ArtifactName                  : _android_test_
+                SourceProvider
+                    Name                          : androidDeviceTest
+                    Manifest                      : <ROOT>/app/src/androidDeviceTest/AndroidManifest.xml [-]
+                    KotlinDirectories             : <ROOT>/app/src/androidDeviceTest/kotlin [-]
+                    KotlinDirectories             : <ROOT>/app/src/androidTest/java
+                    ResourcesDirectories          : <ROOT>/app/src/androidDeviceTest/resources [-]
+                    ResDirectories                : <ROOT>/app/src/androidDeviceTest/res [-]
+                    ResDirectories                : <ROOT>/app/src/androidTest/res [-]
+                    AssetsDirectories             : <ROOT>/app/src/androidDeviceTest/assets [-]
+                    AssetsDirectories             : <ROOT>/app/src/androidTest/assets [-]
+    SigningConfigs
+        SigningConfig
+            Name                          : debug
+            StoreFile                     : debug.keystore
+            StorePassword                 :
+            KeyAlias                      : AndroidDebugKey
+            IsSigningReady                : true
+    VariantBuildInformation
+        VariantBuildInformation
+            VariantName                   : androidMain
+            BuildTasksAndOutputInformation
+                AssembleTaskName              : assembleAndroidMain
+    IdeVariants
+        IdeVariant
+            Name                          : androidMain
+            DisplayName                   : androidMain
+            InstantAppCompatible          : false
+            MinSdkVersion
+                ApiLevel                      : 15
+                CodeName                      :
+                ApiString                     :
+            MaxSdkVersion                 : 0
+            ProguardFiles                 : <ROOT>/app/build/intermediates/default_proguard_files/global/proguard-android-optimize.txt-<AGP_VERSION> [-]
+            TestInstrumentationRunner     : androidx.test.runner.AndroidJUnitRunner
+            MainArtifact
+                Name                          : MAIN
+                CompileTaskName               : compileAndroidMain
+                AssembleTaskName              : assembleAndroidMain
+                IsTestArtifact                : false
+                ClassesFolder                 : <ROOT>/app/build/classes/kotlin/android/main [-]
+                Dependencies
+                    compileClasspath
+                        module                        : :-:app-commonMain
+                        javaLibrary                   : org.jetbrains.kotlin:kotlin-stdlib:<KOTLIN_VERSION>
+                        javaLibrary                   : org.jetbrains:annotations:13.0
+                        module                        : :-:module2-jvmAndAndroid
+                        module                        : :-:module2-commonMain
+                        module                        : :-:module2-androidMain
+                    runtimeClasspath
+                        module                        : :-:app-commonMain
+                        javaLibrary                   : org.jetbrains.kotlin:kotlin-stdlib:<KOTLIN_VERSION>
+                        javaLibrary                   : org.jetbrains:annotations:13.0
+                        module                        : :-:module2-jvmAndAndroid
+                        module                        : :-:module2-commonMain
+                        module                        : :-:module2-androidMain
+                IsSigned                      : false
+                CodeShrinker                  : null
+                BuildTasksAndOutputInformation
+                    AssembleTaskName              : assembleAndroidMain
+                DesugaredMethodFiles          : <GRADLE>/caches/<GRADLE_VERSION>/transforms/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/transformed/D8BackportedDesugaredMethods.txt
+            AndroidTestArtifact
+                Name                          : ANDROID_TEST
+                CompileTaskName               : compileAndroidDeviceTest
+                AssembleTaskName              : assembleAndroidDeviceTest
+                IsTestArtifact                : true
+                ClassesFolder                 : <ROOT>/app/build/classes/kotlin/android/deviceTest [-]
+                Dependencies
+                    compileClasspath
+                        module                        : :-:app-androidMain
+                        module                        : :-:app-commonMain
+                        javaLibrary                   : org.jetbrains.kotlin:kotlin-stdlib:<KOTLIN_VERSION>
+                        androidLibrary                : com.android.support.test:runner:1.0.2@aar
+                        javaLibrary                   : org.jetbrains:annotations:13.0
+                        androidLibrary                : com.android.support.test:monitor:1.0.2@aar
+                        javaLibrary                   : com.android.support:support-annotations:27.1.1
+                        javaLibrary                   : junit:junit:4.12
+                        javaLibrary                   : net.sf.kxml:kxml2:2.3.0
+                        javaLibrary                   : org.hamcrest:hamcrest-core:1.3
+                        module                        : :-:module2-jvmAndAndroid
+                        module                        : :-:module2-commonMain
+                        module                        : :-:module2-androidMain
+                    runtimeClasspath
+                        module                        : :-:app-androidMain
+                        module                        : :-:app-commonMain
+                        androidLibrary                : com.android.support.test:runner:1.0.2@aar
+                        androidLibrary                : com.android.support.test:monitor:1.0.2@aar
+                        javaLibrary                   : com.android.support:support-annotations:27.1.1
+                        javaLibrary                   : junit:junit:4.12
+                        javaLibrary                   : net.sf.kxml:kxml2:2.3.0
+                        javaLibrary                   : org.jetbrains.kotlin:kotlin-stdlib:<KOTLIN_VERSION>
+                        javaLibrary                   : org.hamcrest:hamcrest-core:1.3
+                        javaLibrary                   : org.jetbrains:annotations:13.0
+                        module                        : :-:module2-jvmAndAndroid
+                        module                        : :-:module2-commonMain
+                        module                        : :-:module2-androidMain
+                ApplicationId                 : com.example.android.kotlin.test
+                SigningConfigName             : debug
+                IsSigned                      : true
+                CodeShrinker                  : null
+                BuildTasksAndOutputInformation
+                    AssembleTaskName              : assembleAndroidDeviceTest
+                    AssembleTaskOutputListingFile : <ROOT>/app/build/intermediates/apk_ide_redirect_file/androidDeviceTest/createAndroidDeviceTestApkListingFileRedirect/redirect.txt [-]
+                DesugaredMethodFiles          : <GRADLE>/caches/<GRADLE_VERSION>/transforms/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/transformed/D8BackportedDesugaredMethods.txt
+                TestOptions
+                    AnimationsDisabled            : false
+                    Execution                     : HOST
+                    InstrumentedTestTaskName      : connectedAndroidDeviceTest
+            UnitTestArtifact
+                Name                          : UNIT_TEST
+                CompileTaskName               : compileAndroidHostTest
+                AssembleTaskName              : assembleAndroidHostTest
+                IsTestArtifact                : true
+                ClassesFolder                 : <ROOT>/app/build/classes/kotlin/android/hostTest [-]
+                Dependencies
+                    compileClasspath
+                        module                        : :-:app-commonTest
+                        module                        : :-:app-androidMain
+                        module                        : :-:app-commonMain
+                        javaLibrary                   : org.jetbrains.kotlin:kotlin-stdlib:<KOTLIN_VERSION>
+                        javaLibrary                   : junit:junit:4.12
+                        javaLibrary                   : org.jetbrains:annotations:13.0
+                        javaLibrary                   : org.hamcrest:hamcrest-core:1.3
+                        module                        : :-:module2-jvmAndAndroid
+                        module                        : :-:module2-commonMain
+                        module                        : :-:module2-androidMain
+                    runtimeClasspath
+                        module                        : :-:app-commonTest
+                        module                        : :-:app-androidMain
+                        module                        : :-:app-commonMain
+                        javaLibrary                   : junit:junit:4.12
+                        javaLibrary                   : org.hamcrest:hamcrest-core:1.3
+                        javaLibrary                   : org.jetbrains.kotlin:kotlin-stdlib:<KOTLIN_VERSION>
+                        javaLibrary                   : org.jetbrains:annotations:13.0
+                        module                        : :-:module2-jvmAndAndroid
+                        module                        : :-:module2-commonMain
+                        module                        : :-:module2-androidMain
+                MockablePlatformJar           : <GRADLE>/caches/<GRADLE_VERSION>/transforms/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/transformed/android.jar
     kotlinMppGradleModel          : {androidDeviceTest=androidDeviceTest, androidHostTest=androidHostTest, androidMain=androidMain, commonMain=commonMain, commonTest=commonTest, jvmMain=jvmMain, jvmTest=jvmTest} (KotlinMPPGradleModelImpl)
         dependencies
             androidDeviceTest

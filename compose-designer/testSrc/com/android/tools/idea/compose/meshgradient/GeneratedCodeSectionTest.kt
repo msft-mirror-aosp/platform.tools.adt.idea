@@ -182,4 +182,20 @@ class GeneratedCodeSectionTest {
     assertEquals("secondCode()", CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor))
     composeTestRule.onNodeWithText(copiedLabel).assertIsDisplayed()
   }
+
+  @Test
+  fun generatedCodeTitleExposesHeadingSemantics() {
+    composeTestRule.setContent {
+      Column {
+        GeneratedCodeSection(project = projectRule.project, renderEditor = false, generatedCode = { "initialCode()" })
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    val titleNode = composeTestRule.onNodeWithText(message("gradient.editor.code.title")).assertIsDisplayed()
+    assertTrue(SemanticsProperties.Heading in titleNode.fetchSemanticsNode().config)
+
+    val copyButtonNode = composeTestRule.onNodeWithText(message("gradient.editor.code.copy")).assertIsDisplayed()
+    assertFalse(SemanticsProperties.Heading in copyButtonNode.fetchSemanticsNode().config)
+  }
 }

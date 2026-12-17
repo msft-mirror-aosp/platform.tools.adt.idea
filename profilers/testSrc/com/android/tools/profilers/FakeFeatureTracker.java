@@ -23,7 +23,6 @@ import com.android.tools.profilers.cpu.capturedetails.CaptureDetails;
 import com.android.tools.profilers.cpu.config.ProfilingConfiguration;
 import com.android.tools.profilers.memory.adapters.instancefilters.CaptureObjectInstanceFilter;
 import com.android.tools.profilers.sessions.SessionArtifact;
-import com.android.tools.profilers.sessions.SessionsManager;
 import com.android.tools.profilers.tasks.analytics.TaskFinishedState;
 import com.android.tools.profilers.tasks.analytics.TaskMetadata;
 import com.android.tools.profilers.tasks.analytics.TaskProcessingFailedMetadata;
@@ -187,7 +186,7 @@ public final class FakeFeatureTracker implements FeatureTracker {
   }
 
   @Override
-  public void trackCreateSession(Common.SessionMetaData.SessionType sessionType, SessionsManager.SessionCreationSource sourceType) {
+  public void trackCreateSession(Common.SessionMetaData.SessionType sessionType) {
 
   }
 

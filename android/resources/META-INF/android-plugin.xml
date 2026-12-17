@@ -265,7 +265,6 @@
     <projectTypesProvider implementation="com.android.tools.idea.project.AndroidProjectTypesProvider"/>
 
     <applicationService serviceImplementation="com.android.tools.idea.deploy.DeploymentConfiguration"/>
-    <projectService serviceImplementation="com.android.tools.idea.testartifacts.instrumented.testsuite.view.state.AndroidTestResultsUserPreferences"/>
     <projectConfigurable provider="com.android.tools.idea.flags.StudioExperimentalConfigurableProvider"
                          id ="experimental" displayName="Experimental" groupId="root" groupWeight="-999"/>
     <projectConfigurable provider="com.android.tools.idea.flags.PluginExperimentalConfigurableProvider"
@@ -328,8 +327,6 @@
     <fileEditorProvider implementation="com.android.tools.idea.editors.fonts.FontEditorProvider" fileType="Font"/>
 
     <runConfigurationProducer implementation="com.android.tools.idea.run.AndroidConfigurationProducer"/>
-    <runConfigurationProducer implementation="com.android.tools.idea.testartifacts.instrumented.AndroidTestConfigurationProducer"
-                              order="first"/>
     <runConfigurationProducer implementation="com.android.tools.idea.run.configuration.AndroidWatchFaceRunConfigurationProducer"/>
     <runConfigurationProducer implementation="com.android.tools.idea.run.configuration.AndroidTileRunConfigurationProducer"/>
     <runConfigurationProducer implementation="com.android.tools.idea.run.configuration.AndroidWearWidgetRunConfigurationProducer"/>
@@ -339,7 +336,6 @@
     <runLineMarkerContributor language="JAVA" implementationClass="com.android.tools.idea.run.AndroidActivityRunLineMarkerContributor"/>
     <runLineMarkerContributor language="kotlin" implementationClass="com.android.tools.idea.run.AndroidActivityRunLineMarkerContributor"/>
     <configurationType implementation="com.android.tools.idea.run.AndroidRunConfigurationType"/>
-    <configurationType implementation="com.android.tools.idea.testartifacts.instrumented.AndroidTestRunConfigurationType"/>
     <configurationType implementation="com.android.tools.idea.run.configuration.AndroidWatchFaceConfigurationType"/>
     <configurationType implementation="com.android.tools.idea.run.configuration.AndroidTileConfigurationType"/>
     <configurationType implementation="com.android.tools.idea.run.configuration.AndroidWearWidgetConfigurationType"/>
@@ -735,19 +731,12 @@
                     interface="org.jetbrains.android.refactoring.UnusedResourcesToken"/>
     <extensionPoint qualifiedName="com.android.tools.idea.actions.annotations.inferAnnotationsToken"
                     interface="com.android.tools.idea.actions.annotations.InferAnnotationsToken"/>
-    <extensionPoint qualifiedName="com.android.tools.idea.testartifacts.instrumented.testRunConfigurationOptions"
-                    interface="com.android.tools.idea.testartifacts.instrumented.TestRunConfigurationOptions"
-                    dynamic="true"/>
     <extensionPoint qualifiedName="com.android.tools.idea.flags.experimentalSettingsContributor"
                     interface="com.android.tools.idea.flags.ExperimentalSettingsContributor"/>
     <extensionPoint qualifiedName="com.android.tools.idea.rendering.tokens.buildSystemFilePreviewServices"
                     interface="com.android.tools.idea.rendering.tokens.BuildSystemFilePreviewServices"/>
     <extensionPoint qualifiedName="com.android.tools.idea.liveedit.tokens.buildSystemLiveEditServices"
                     interface="com.android.tools.idea.run.deployment.liveedit.tokens.BuildSystemLiveEditServices"/>
-    <extensionPoint qualifiedName="com.android.tools.idea.run.editor.testRunParametersToken"
-                    interface="com.android.tools.idea.run.editor.TestRunParameters$TestRunParametersToken"/>
-    <extensionPoint qualifiedName="com.android.tools.idea.testartifacts.instrumented.androidTestConfigurationProducerToken"
-                    interface="com.android.tools.idea.testartifacts.instrumented.AndroidTestConfigurationProducerToken"/>
     <extensionPoint qualifiedName="com.android.tools.idea.ui.resourcemanager.importer.createDefaultResDirectoryToken"
                     interface="com.android.tools.idea.ui.resourcemanager.importer.CreateDefaultResDirectoryToken"/>
     <extensionPoint qualifiedName="com.android.tools.idea.run.configuration.editors.androidWearConfigurationEditorToken"

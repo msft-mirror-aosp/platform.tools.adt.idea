@@ -34,6 +34,7 @@ import com.android.tools.idea.adb.wireless.PairDevicesUsingWiFiService
 import com.android.tools.idea.adb.wireless.PairingResult
 import com.android.tools.idea.adb.wireless.TrackingMdnsService
 import com.android.tools.idea.adb.wireless.WiFiPairingController
+import com.android.tools.idea.deviceprovisioner.WifiPairableDeviceHandle
 import com.android.tools.idea.testing.ProjectServiceRule
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.project.Project
@@ -89,7 +90,7 @@ class WifiPairableDeviceProvisionerPluginTest {
 
   private val mdnsFlow = MutableStateFlow(MdnsServices(emptyList(), emptyList(), emptyList()))
 
-  private val WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandle.mdnsService: MdnsTrackServiceInfo
+  private val WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandleImpl.mdnsService: MdnsTrackServiceInfo
     get() = (this.state.properties as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceProperties).mdnsService
 
   @Before
@@ -143,7 +144,7 @@ class WifiPairableDeviceProvisionerPluginTest {
     advanceTimeBy(6000) // Past initial delay
 
     assertThat(plugin.devices.value).hasSize(1)
-    val handle = plugin.devices.value.first() as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandle
+    val handle = plugin.devices.value.first() as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandleImpl
     assertThat(handle.mdnsService.serviceInstanceName.instance).isEqualTo("service1")
     assertThat(handle.state.properties.model).isEqualTo("Pixel 8 at 192.168.1.100:4321")
     assertThat(handle.state.error).isNull()
@@ -165,7 +166,7 @@ class WifiPairableDeviceProvisionerPluginTest {
     advanceTimeBy(6000) // Past initial delay
 
     assertThat(plugin.devices.value).hasSize(1)
-    val handle = plugin.devices.value.first() as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandle
+    val handle = plugin.devices.value.first() as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandleImpl
     assertThat(handle.mdnsService.serviceInstanceName.instance).isEqualTo("service1")
     assertThat(handle.state.properties.model).isEqualTo("Lynne's ‹Z› Fold7")
     assertThat(handle.state.properties.title).isEqualTo("Lynne's ‹Z› Fold7")
@@ -179,7 +180,7 @@ class WifiPairableDeviceProvisionerPluginTest {
     advanceTimeBy(6000) // Past initial delay
 
     assertThat(plugin.devices.value).hasSize(1)
-    val handle = plugin.devices.value.first() as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandle
+    val handle = plugin.devices.value.first() as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandleImpl
     assertThat(handle.mdnsService.serviceInstanceName.instance).isEqualTo("service1")
     assertThat(handle.state.properties.model).isEqualTo("Foo Pixel")
     assertThat(handle.state.error).isNull()
@@ -193,7 +194,7 @@ class WifiPairableDeviceProvisionerPluginTest {
         handle.state.error == null
     }
 
-    handle.wifiPairDeviceAction!!.pair()
+    handle.pairOverWifi(project)
 
     verify(pairDevicesService)
       .createPairingDialogController(argThat { s: TrackingMdnsService -> s.serviceName == "service1" && s.deviceName == "New Foo Pixel" })
@@ -207,7 +208,7 @@ class WifiPairableDeviceProvisionerPluginTest {
     advanceTimeBy(6000) // Past initial delay
 
     assertThat(plugin.devices.value).hasSize(1)
-    val handle = plugin.devices.value.first() as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandle
+    val handle = plugin.devices.value.first() as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandleImpl
     assertThat(handle.mdnsService.serviceInstanceName.instance).isEqualTo("service1")
     assertThat(handle.state.properties.model).isEqualTo("Pixel at 192.168.1.100:4321")
     assertThat(handle.state.error).isNull()
@@ -220,7 +221,7 @@ class WifiPairableDeviceProvisionerPluginTest {
     advanceTimeBy(6000) // Past initial delay
 
     assertThat(plugin.devices.value).hasSize(1)
-    val handle = plugin.devices.value.first() as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandle
+    val handle = plugin.devices.value.first() as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandleImpl
     assertThat(handle.mdnsService.serviceInstanceName.instance).isEqualTo("service1")
     assertThat(handle.state.properties.model).isEqualTo("Device at 192.168.1.100:4321")
     assertThat(handle.state.error).isNull()
@@ -233,7 +234,7 @@ class WifiPairableDeviceProvisionerPluginTest {
     advanceTimeBy(6000) // Past initial delay
 
     assertThat(plugin.devices.value).hasSize(1)
-    val handle = plugin.devices.value.first() as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandle
+    val handle = plugin.devices.value.first() as WifiPairableDeviceProvisionerPlugin.WifiPairableDeviceHandleImpl
     assertThat(handle.mdnsService.serviceInstanceName.instance).isEqualTo("service1")
     assertThat(handle.state.error!!.message).isEqualTo("Check for device software updates to improve Wi-Fi pairing.")
   }
@@ -271,7 +272,7 @@ class WifiPairableDeviceProvisionerPluginTest {
     advanceTimeBy(6000) // Past initial delay
 
     val handle = plugin.devices.value.first()
-    handle.wifiPairDeviceAction!!.pair()
+    (handle as WifiPairableDeviceHandle).pairOverWifi(project)
 
     verify(pairDevicesService)
       .createPairingDialogController(
@@ -289,7 +290,7 @@ class WifiPairableDeviceProvisionerPluginTest {
     advanceTimeBy(6000) // Past initial delay
 
     val handle = plugin.devices.value.first()
-    handle.wifiPairDeviceAction!!.pair()
+    (handle as WifiPairableDeviceHandle).pairOverWifi(project)
 
     verify(pairDevicesService)
       .createPairingDialogController(
@@ -311,7 +312,7 @@ class WifiPairableDeviceProvisionerPluginTest {
     advanceTimeBy(6000) // Past initial delay
 
     val handle = plugin.devices.value.first()
-    handle.wifiPairDeviceAction!!.pair()
+    (handle as WifiPairableDeviceHandle).pairOverWifi(project)
 
     verify(pairDevicesService)
       .createPairingDialogController(
@@ -333,7 +334,7 @@ class WifiPairableDeviceProvisionerPluginTest {
     advanceTimeBy(6000) // Past initial delay
 
     val handle = plugin.devices.value.first()
-    handle.wifiPairDeviceAction!!.pair()
+    (handle as WifiPairableDeviceHandle).pairOverWifi(project)
 
     verify(pairDevicesService)
       .createPairingDialogController(

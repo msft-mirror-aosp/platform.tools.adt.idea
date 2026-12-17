@@ -183,6 +183,12 @@ internal constructor(
   private val avdScanner: () -> AbstractAvdScanner = { AvdScannerService.instance },
   private val initialPhoneHandle: DeviceHandle? = null,
 ) {
+  init {
+    require((initialGlassesHandle == null) != (initialPhoneHandle == null)) {
+      "Exactly one of glassesHandle or phoneHandle must be provided."
+    }
+  }
+
   private val logger = logger<GlassesPairingWizard>()
 
   companion object {
@@ -192,9 +198,10 @@ internal constructor(
     }
 
     /**
-     * Shows the Glasses Pairing wizard dialog, returning the paired phone if pairing is successful.
+     * Shows the Glasses Pairing wizard dialog, returning the [GlassesPairingResult] if pairing succeeds.
      *
-     * Returns null if the wizard is cancelled or was already running.
+     * Exactly one of [glassesHandle] or [phoneHandle] must be non-null; otherwise throws [IllegalArgumentException]. Returns null if the
+     * wizard is cancelled or was already running.
      */
     @UiThread
     suspend fun show(
@@ -220,6 +227,9 @@ internal constructor(
       scopeJoinTimeout: Duration = WIZARD_SCOPE_JOIN_TIMEOUT,
       factory: (Project?, String, Component?, Dimension, Dimension, @Composable WizardPageScope.() -> Unit) -> WizardController,
     ): GlassesPairingResult? {
+      require((glassesHandle == null) != (phoneHandle == null)) {
+        "Exactly one of glassesHandle or phoneHandle must be provided."
+      }
       val lockService = service<GlassesPairingLockService>()
       // If a wizard is already running, return null.
       if (lockService.isWizardOpen.value) {
@@ -265,11 +275,7 @@ internal constructor(
           factory(project, "Glasses Pairing Assistant", parent, JBUI.size(400, 200), JBUI.size(800, 500)) {
             with(wizard) {
               if (glassesHandle != null) {
-                if (phoneHandle != null) {
-                  PreselectedPairingPage(glassesHandle = glassesHandle, phoneHandle = phoneHandle)
-                } else {
-                  SelectDevicePage()
-                }
+                SelectDevicePage()
               } else {
                 SelectGlassesPage()
               }
@@ -326,11 +332,12 @@ internal constructor(
         if (isGlassesFirst) {
           DeviceRow(handle, state)
         } else {
+          val phoneId = checkNotNull(initialPhoneHandle).id
           val pairedPhoneId = state.properties.pairedPhoneId
-          val isEnabled = pairedPhoneId == null || initialPhoneHandle == null || pairedPhoneId != initialPhoneHandle.id
+          val isEnabled = pairedPhoneId != phoneId
           val subtitle =
             if (pairedPhoneId != null) {
-              if (initialPhoneHandle != null && pairedPhoneId == initialPhoneHandle.id) {
+              if (pairedPhoneId == phoneId) {
                 AvdBundle.message("glasses.pairing.subtitle.paired.to.this.phone")
               } else {
                 val pairedPhone = allDevicesFlow.value.find { it.id == pairedPhoneId }
@@ -600,28 +607,6 @@ internal constructor(
       // Unpairing stops and wipes the glasses AVD. Previous would leave that running behind the device list, so it is off until the
       // step ends. Cancel stays on: closing the wizard cancels the step.
       prevButtonEnabled = pairingState !is PairingState.Unpairing
-    }
-  }
-
-  @Composable
-  internal fun WizardPageScope.PreselectedPairingPage(glassesHandle: DeviceHandle, phoneHandle: DeviceHandle) {
-    nextAction = WizardAction.Disabled
-    prevButtonEnabled = false
-
-    val devices by deviceRowFlow.collectAsState()
-    val phoneRow = remember(devices, phoneHandle) { devices.find { it.handle.id == phoneHandle.id } }
-
-    if (phoneRow == null) {
-      Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-    } else {
-      LaunchedEffect(phoneRow) {
-        if (selectedDevice == null) {
-          selectedDevice = phoneRow
-          // showCore already asked before re-pairing glasses that are still paired to a phone.
-          startPairing(glasses = glassesHandle, phone = phoneRow.handle, unpairFirst = glassesHandle.state.properties.pairedPhoneId != null)
-        }
-      }
-      PairPage(phoneRow)
     }
   }
 

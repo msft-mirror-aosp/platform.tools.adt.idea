@@ -102,13 +102,19 @@ public class DeepLinkLaunch extends LaunchOption<DeepLinkLaunch.State> {
       @NotNull App app,
       @NotNull String extraFlags
     ) {
-      String activityIfSpecified = (ACTIVITY == null || ACTIVITY.isBlank()) ? "" : (" -n " + app.getAppId() + "/" + ACTIVITY);
-      String quotedLink = "'" + DEEP_LINK.replace("'", "'\\''") + "'";
+      String activityIfSpecified =
+        (ACTIVITY == null || ACTIVITY.isBlank()) ? "" : (" -n " + quoteForShell(app.getAppId() + "/" + ACTIVITY));
+      String quotedLink = quoteForShell(DEEP_LINK);
       return "am start" +
              activityIfSpecified +
              " -a android.intent.action.VIEW" +
              " -c android.intent.category.BROWSABLE" +
              " -d " + quotedLink + (extraFlags.isEmpty() ? "" : " " + extraFlags);
+    }
+
+    @NotNull
+    private static String quoteForShell(@NotNull String value) {
+      return "'" + value.replace("'", "'\\''") + "'";
     }
 
     @NotNull

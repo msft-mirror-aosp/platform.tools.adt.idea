@@ -65,6 +65,7 @@ import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Predicate
 import kotlin.math.PI
@@ -175,6 +176,7 @@ class FakeScreenSharingAgent(
 
   private val clipboardInternal = AtomicReference("")
   private val clipboardSynchronizationActive = AtomicBoolean()
+  private val clipboardGeneration = AtomicInteger()
   var clipboard: String
     get() = clipboardInternal.get()
     set(value) {
@@ -182,11 +184,16 @@ class FakeScreenSharingAgent(
       if (value != oldValue) {
         agentsScope.launch {
           if (clipboardSynchronizationActive.get()) {
-            sendNotificationOrResponse(ClipboardChangedNotification(value))
+            sendNotificationOrResponse(ClipboardChangedNotification(value, clipboardGeneration.get()))
           }
         }
       }
     }
+
+  /** Sends a [ClipboardChangedNotification] with an explicit [generation] to simulate in-flight or stale notifications. */
+  fun sendClipboardChanged(text: String, generation: Int) {
+    agentsScope.launch { sendNotificationOrResponse(ClipboardChangedNotification(text, generation)) }
+  }
 
   private val supportedDeviceStates =
     when (foldedSize) {
@@ -722,12 +729,14 @@ class FakeScreenSharingAgent(
   }
 
   private fun startClipboardSync(message: StartClipboardSyncMessage) {
+    clipboardGeneration.set(message.generation)
     clipboardInternal.set(message.text)
     clipboardSynchronizationActive.set(true)
   }
 
   private fun stopClipboardSync() {
     clipboardSynchronizationActive.set(false)
+    clipboardGeneration.set(0)
   }
 
   private fun requestDeviceState(message: RequestDeviceStateMessage) {
@@ -823,7 +832,8 @@ class FakeScreenSharingAgent(
     private val channel: SuspendingSocketChannel,
   ) {
 
-    private val packetHeader = VideoPacketHeader(displayId, displaySize, initialBitRate, roundDisplay)
+    // The header gets its own copy of the display size because the size is updated in place for every frame.
+    private val packetHeader = VideoPacketHeader(displayId, Dimension(displaySize), initialBitRate, roundDisplay)
     var bitRate: Int
       get() = packetHeader.bitRate
       set(value) {

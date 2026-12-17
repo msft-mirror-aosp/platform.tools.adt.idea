@@ -21,6 +21,8 @@ import static org.jetbrains.android.util.AndroidUtils.isValidAndroidPackageName;
 import static org.jetbrains.android.util.AndroidUtils.isValidJavaPackageName;
 import static org.jetbrains.android.util.AndroidUtils.validateAndroidPackageName;
 
+import com.android.tools.idea.run.AndroidRunConfigurationType;
+import com.intellij.execution.RunManager;
 import com.intellij.psi.xml.XmlFile;
 import org.jetbrains.android.AndroidTestCase;
 
@@ -62,6 +64,60 @@ public class AndroidUtilsTest extends AndroidTestCase {
     assertNull(validateAndroidPackageName("Foo.Bar"));
   }
 
+  public void testFormatExceptionHeaderWithoutPluginClassLoaderIsUnchanged() {
+    String header = "java.lang.IllegalStateException: a, b (c)";
+    assertThat(AndroidUtils.formatExceptionHeader(header)).isEqualTo(header);
+  }
+
+  public void testFormatExceptionHeaderSplitsPluginClassLoader() {
+    String header = "java.lang.ClassNotFoundException: com.example.Foo PluginClassLoader(state=active, " +
+                    "plugin=PluginMainDescriptor(name=Design, id=com.android.tools.design), packagePrefix=null, " +
+                    "parents=module intellij.java, plugin 'Kotlin' (org.jetbrains.kotlin, 1.0), module intellij.xml.dom)" +
+                    " trailing";
+    assertThat(AndroidUtils.formatExceptionHeader(header)).isEqualTo(
+      "java.lang.ClassNotFoundException: com.example.Foo\n" +
+      "PluginClassLoader(\n" +
+      "  state=active,\n" +
+      "  plugin=PluginMainDescriptor(name=Design, id=com.android.tools.design),\n" +
+      "  packagePrefix=null,\n" +
+      "  parents=\n" +
+      "    module intellij.java,\n" +
+      "    plugin 'Kotlin' (org.jetbrains.kotlin, 1.0),\n" +
+      "    module intellij.xml.dom\n" +
+      ") trailing");
+  }
+
+  public void testFormatExceptionHeaderWithOnlyPluginClassLoader() {
+    assertThat(AndroidUtils.formatExceptionHeader("PluginClassLoader(state=active, parents=module intellij.java)")).isEqualTo(
+      "PluginClassLoader(\n" +
+      "  state=active,\n" +
+      "  parents=\n" +
+      "    module intellij.java\n" +
+      ")");
+  }
+
+  public void testBuildStackTraceHtml() {
+    Exception first = new Exception("<first> & more");
+    first.setStackTrace(new StackTraceElement[]{
+      new StackTraceElement("com.example.Foo", "bar", "Foo.kt", 12),
+      new StackTraceElement("com.example.Native", "run", null, -2),
+    });
+    Exception second = new Exception("second");
+    second.setStackTrace(new StackTraceElement[0]);
+
+    String html = AndroidUtils.buildStackTraceHtml(new Throwable[]{first, second});
+
+    assertThat(html).isEqualTo(
+      "<html><body>" +
+      "<pre class=\"exception-header\">\njava.lang.Exception: &lt;first> &amp; more</pre>\n" +
+      "<hr/><pre class=\"stack-frames\">\n" +
+      "  at com.example.Foo.bar(<A HREF=\"open:com.example.Foo#bar;Foo.kt:12\">Foo.kt:12</A>)\n" +
+      "  at com.example.Native.run\n" +
+      "</pre>\n" +
+      "<hr/><pre class=\"exception-header\">\njava.lang.Exception: second</pre>\n" +
+      "</body></html>");
+  }
+
   public void testGetUnqualifiedName() {
     assertEquals("View", AndroidUtils.getUnqualifiedName("android.view.View"));
     assertNull(AndroidUtils.getUnqualifiedName("android.view."));
@@ -98,5 +154,11 @@ public class AndroidUtilsTest extends AndroidTestCase {
 
   public void testValidatePackageNameWithLongPackage() {
     assertThat(AndroidUtils.validatePackageName(repeat("A", 200))).isEqualTo("Package name is too long");
+  }
+
+  public void testGetDefaultTargetSelectionModeWithNullAlternativeType() {
+    AndroidRunConfigurationType runConfigurationType = AndroidRunConfigurationType.getInstance();
+    assertThat(RunManager.getInstance(getProject()).getConfigurationsList(runConfigurationType)).isEmpty();
+    assertThat(AndroidUtils.getDefaultTargetSelectionMode(getProject(), runConfigurationType, null)).isNull();
   }
 }

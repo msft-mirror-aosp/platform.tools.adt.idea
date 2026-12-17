@@ -16,6 +16,7 @@
 package com.android.tools.idea.streaming.core
 
 import com.android.annotations.concurrency.AnyThread
+import com.android.annotations.concurrency.GuardedBy
 import com.android.annotations.concurrency.UiThread
 import com.android.annotations.concurrency.WorkerThread
 import com.intellij.openapi.Disposable
@@ -39,6 +40,12 @@ internal abstract class AbstractClipboardSynchronizer : CopyPasteManager.Content
   @Volatile
   protected var isDisposed = false
     private set
+
+  private val stateLock = Any()
+  @GuardedBy("stateLock") private var clipboardGeneration = 0
+  @GuardedBy("stateLock") private var syncGeneration = 0
+  @GuardedBy("stateLock") private var forceSendPending = false
+  private var settingHostTransferable: Transferable? = null // Accessed only on the EDT.
 
   private val copyPasteManager = CopyPasteManager.getInstance()
   private val focusOwnerListener = PropertyChangeListener { event ->
@@ -70,19 +77,34 @@ internal abstract class AbstractClipboardSynchronizer : CopyPasteManager.Content
   @Suppress("WrongThread")
   @AnyThread
   fun synchronizeDeviceClipboard(forceSend: Boolean = false) {
+    val generation: Int
+    val syncGen: Int
+    val effectiveForceSend: Boolean
+    synchronized(stateLock) {
+      if (forceSend) {
+        forceSendPending = true
+      }
+      // Preserve a pending forceSend so an overlapping forceSend = false call on an empty clipboard still dispatches to the EDT.
+      effectiveForceSend = forceSendPending
+      generation = clipboardGeneration
+      syncGen = ++syncGeneration
+    }
     val application = ApplicationManager.getApplication()
     if (application.isDispatchThread) {
-      application.executeOnPooledThread { doSynchronizeDeviceClipboard(forceSend) }
+      application.executeOnPooledThread { doSynchronizeDeviceClipboard(effectiveForceSend, generation, syncGen) }
     } else {
-      doSynchronizeDeviceClipboard(forceSend)
+      doSynchronizeDeviceClipboard(effectiveForceSend, generation, syncGen)
     }
   }
 
   @WorkerThread
-  private fun doSynchronizeDeviceClipboard(forceSend: Boolean) {
+  private fun doSynchronizeDeviceClipboard(forceSend: Boolean, generation: Int, syncGen: Int) {
     val text = copyPasteManager.getContents(DataFlavor.stringFlavor) ?: ""
     if (forceSend || text.isNotEmpty()) {
-      EventQueue.invokeLater { setDeviceClipboard(text, forceSend = forceSend) }
+      EventQueue.invokeLater {
+        val effectiveForceSend = consumeForceSendIfCurrent(generation, syncGen) ?: return@invokeLater
+        setDeviceClipboard(text, forceSend = effectiveForceSend)
+      }
     }
   }
 
@@ -90,18 +112,63 @@ internal abstract class AbstractClipboardSynchronizer : CopyPasteManager.Content
 
   @AnyThread
   override fun contentChanged(oldTransferable: Transferable?, newTransferable: Transferable?) {
+    if (newTransferable != null && EventQueue.isDispatchThread() && newTransferable === settingHostTransferable) {
+      return
+    }
+    val generation = synchronized(stateLock) { ++clipboardGeneration }
     UIUtil.invokeLaterIfNeeded { // This is safe because this code doesn't touch PSI or VFS.
-      newTransferable?.getText()?.let { setDeviceClipboard(it, forceSend = false) }
+      val forceSend = consumeForceSendIfCurrent(generation) ?: return@invokeLaterIfNeeded
+      val text = newTransferable?.getText()
+      if (text != null || forceSend) {
+        setDeviceClipboard(text ?: "", forceSend = forceSend)
+      }
     }
   }
 
   @AnyThread
-  fun onDeviceClipboardChanged(text: String) {
+  fun onDeviceClipboardChanged(text: String, isCurrent: () -> Boolean = { true }) {
+    val generation =
+      synchronized(stateLock) {
+        if (isDisposed || forceSendPending || !isCurrent()) {
+          return
+        }
+        ++clipboardGeneration
+      }
     UIUtil.invokeLaterIfNeeded { // This is safe because this code doesn't touch PSI or VFS.
+      synchronized(stateLock) {
+        if (isDisposed || clipboardGeneration != generation || forceSendPending || !isCurrent()) {
+          return@invokeLaterIfNeeded
+        }
+      }
       if (text != lastClipboardText) {
         lastClipboardText = text
-        copyPasteManager.setContents(StringSelection(text))
+        val selection = StringSelection(text)
+        settingHostTransferable = selection
+        try {
+          copyPasteManager.setContents(selection)
+        } finally {
+          settingHostTransferable = null
+          synchronized(stateLock) {
+            // Invalidate any in-flight synchronizeDeviceClipboard read that may have preceded setContents.
+            if (!forceSendPending) {
+              ++syncGeneration
+            }
+          }
+        }
       }
+    }
+  }
+
+  /**
+   * Returns and clears [forceSendPending] if [generation] (and [syncGen], when specified) still match the current state, or `null` if a
+   * newer update has superseded this callback.
+   */
+  private fun consumeForceSendIfCurrent(generation: Int, syncGen: Int? = null): Boolean? {
+    synchronized(stateLock) {
+      if (clipboardGeneration != generation || (syncGen != null && syncGeneration != syncGen)) {
+        return null
+      }
+      return forceSendPending.also { forceSendPending = false }
     }
   }
 

@@ -25,7 +25,6 @@ import com.android.tools.idea.run.configuration.AndroidTileConfigurationType
 import com.android.tools.idea.run.configuration.AndroidWatchFaceConfigurationType
 import com.android.tools.idea.run.configuration.AndroidWearWidgetConfigurationType
 import com.android.tools.idea.run.util.SwapInfo
-import com.android.tools.idea.testartifacts.instrumented.AndroidTestRunConfigurationType
 import com.google.common.annotations.VisibleForTesting
 import com.intellij.execution.configurations.RunConfiguration
 import com.intellij.execution.configurations.RunProfile
@@ -36,6 +35,7 @@ import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.project.Project
+import org.jetbrains.android.util.AndroidBuildCommonUtils
 import org.jetbrains.concurrency.Promise
 
 // TODO(b/266232023): define a better way for running ComposePreviewRunConfiguration and get rid of this constant.
@@ -82,7 +82,7 @@ class DefaultStudioProgramRunner : AndroidConfigurationProgramRunner {
   override val supportedConfigurationTypeIds =
     listOf(
       AndroidRunConfigurationType().id,
-      AndroidTestRunConfigurationType().id,
+      AndroidBuildCommonUtils.ANDROID_TEST_RUN_CONFIGURATION_TYPE,
       AndroidComplicationConfigurationType().id,
       AndroidWatchFaceConfigurationType().id,
       AndroidTileConfigurationType().id,

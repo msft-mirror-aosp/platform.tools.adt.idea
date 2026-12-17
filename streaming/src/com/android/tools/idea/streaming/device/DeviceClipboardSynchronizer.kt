@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.streaming.device
 
+import com.android.annotations.concurrency.AnyThread
 import com.android.annotations.concurrency.UiThread
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.streaming.DeviceMirroringSettings
@@ -23,12 +24,16 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.diagnostic.debug
 import com.intellij.openapi.diagnostic.thisLogger
 
+private const val INVALID_GENERATION = -1
+
 /** Synchronizes clipboards between the host and a connected device. */
 internal class DeviceClipboardSynchronizer(disposableParent: Disposable, private val deviceClient: DeviceClient) :
   AbstractClipboardSynchronizer(), DeviceController.DeviceClipboardListener, Disposable {
 
   private val deviceController: DeviceController?
     get() = deviceClient.deviceController
+
+  @Volatile private var expectedGeneration: Int = INVALID_GENERATION
 
   init {
     initialize(disposableParent)
@@ -38,6 +43,7 @@ internal class DeviceClipboardSynchronizer(disposableParent: Disposable, private
   }
 
   override fun dispose() {
+    expectedGeneration = INVALID_GENERATION
     deviceController?.removeDeviceClipboardListener(this)
     deviceController?.sendControlMessage(StopClipboardSyncMessage.instance)
     super.dispose()
@@ -59,9 +65,19 @@ internal class DeviceClipboardSynchronizer(disposableParent: Disposable, private
           forceSend -> ""
           else -> return
         }
-      val message = StartClipboardSyncMessage(maxSyncedClipboardLength, adjustedText)
-      deviceController?.sendControlMessage(message)
+      val controller = deviceController ?: return
+      val generation = controller.nextClipboardGeneration()
+      expectedGeneration = generation
+      val message = StartClipboardSyncMessage(maxSyncedClipboardLength, adjustedText, generation)
+      controller.sendControlMessage(message)
       lastClipboardText = adjustedText
+    }
+  }
+
+  @AnyThread
+  override fun onDeviceClipboardChanged(text: String, generation: Int) {
+    if (generation == expectedGeneration) {
+      onDeviceClipboardChanged(text) { generation == expectedGeneration }
     }
   }
 }

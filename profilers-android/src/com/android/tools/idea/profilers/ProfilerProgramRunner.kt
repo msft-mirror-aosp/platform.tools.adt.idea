@@ -28,7 +28,6 @@ import com.android.tools.idea.run.configuration.AndroidWatchFaceConfigurationTyp
 import com.android.tools.idea.run.profiler.AbstractProfilerExecutorGroup
 import com.android.tools.idea.run.profiler.ProfilingMode
 import com.android.tools.idea.run.util.SwapInfo
-import com.android.tools.idea.testartifacts.instrumented.AndroidTestRunConfigurationType
 import com.android.tools.profilers.SupportLevel
 import com.google.wireless.android.sdk.stats.RunWithProfilingMetadata
 import com.intellij.execution.ExecutionException
@@ -43,6 +42,7 @@ import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.wm.ToolWindowManager
+import org.jetbrains.android.util.AndroidBuildCommonUtils
 import org.jetbrains.annotations.VisibleForTesting
 import org.jetbrains.concurrency.Promise
 import org.jetbrains.concurrency.resolvedPromise
@@ -79,7 +79,7 @@ class ProfilerProgramRunner : AndroidConfigurationProgramRunner() {
   override val supportedConfigurationTypeIds =
     listOf(
       AndroidRunConfigurationType().id,
-      AndroidTestRunConfigurationType().id,
+      AndroidBuildCommonUtils.ANDROID_TEST_RUN_CONFIGURATION_TYPE,
       AndroidWatchFaceConfigurationType().id,
       AndroidTileConfigurationType().id,
     )

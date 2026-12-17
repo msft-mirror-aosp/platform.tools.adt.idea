@@ -66,6 +66,7 @@ import javax.swing.JPanel
 import javax.swing.JSlider
 import javax.swing.LayoutFocusTraversalPolicy
 import javax.swing.UIManager
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
@@ -343,7 +344,7 @@ class LocationDialogTest {
     assertThat(routesTable.items[0].name).isEqualTo("Bike Trail")
     assertThat(routesTable.getValueAt(0, 1)).isEqualTo("3")
     assertThat(routesTable.getValueAt(0, 2)).isEqualTo("45s")
-    assertThat(routesTable.items[0].description).isEqualTo("Morning ride")
+    assertThat(routesTable.items[0].description).isEqualTo("Bike Trail \u2014 Morning ride (track_route.gpx)")
     assertThat(timeLabel.text).isEqualTo("00:00 / 00:45")
     assertThat(playPauseButton.isEnabled).isTrue()
     assertThat(slider.isEnabled).isTrue()
@@ -376,6 +377,7 @@ class LocationDialogTest {
     locationDialog.importGpxKmlFile(singlePtGpx)
     waitForCondition(5.seconds) { routesTable.rowCount == 2 }
     assertThat(routesTable.items[1].name).isEqualTo("Redwood City")
+    assertThat(routesTable.items[1].description).isEqualTo("Redwood City \u2014 Peninsula stop (single_point.gpx)")
     assertThat(routesTable.getValueAt(1, 1)).isEqualTo("1")
     assertThat(routesTable.getValueAt(1, 2)).isEqualTo("\u2014")
     assertThat(slider.isEnabled).isFalse()
@@ -420,6 +422,7 @@ class LocationDialogTest {
     locationDialog.importGpxKmlFile(routeKml)
     waitForCondition(5.seconds) { routesTable.rowCount == 3 }
     assertThat(routesTable.items[2].name).isEqualTo("Bay Bridge Run")
+    assertThat(routesTable.items[2].description).isEqualTo("Bay Bridge Run \u2014 KML LineString test (placemark_route.kml)")
     assertThat(routesTable.getValueAt(0, 1)).isEqualTo("2")
 
     // 4. Import a KML gx:Track with <when> timestamps -> preserves recorded segment durations.
@@ -448,6 +451,7 @@ class LocationDialogTest {
     locationDialog.importGpxKmlFile(gxTrackKml)
     waitForCondition(5.seconds) { routesTable.rowCount == 4 }
     assertThat(routesTable.items[3].name).isEqualTo("Timed KML Track")
+    assertThat(routesTable.items[3].description).isEqualTo("Timed KML Track (gx_track.kml)")
     assertThat(routesTable.getValueAt(3, 1)).isEqualTo("3")
     assertThat(routesTable.getValueAt(3, 2)).isEqualTo("1m 5s")
     assertThat(timeLabel.text).isEqualTo("00:00 / 01:05")
@@ -476,11 +480,17 @@ class LocationDialogTest {
     waitForCondition(5.seconds) { routesTable.rowCount == 5 }
     val mixedRoute = routesTable.getRow(2) as SavedRouteItem
     assertThat(mixedRoute.name).isEqualTo("Mixed Timestamps")
+    assertThat(mixedRoute.description).isEqualTo("Mixed Timestamps (mixed_times.gpx)")
     assertThat(mixedRoute.points.map { it.latitude }).containsExactly(37.4000, 37.4050, 37.4100).inOrder()
     assertThat(mixedRoute.durationSeconds).isLessThan(3600)
 
-    // 6. Re-importing an already-imported file shows a duplicate error without adding a second entry.
+    // 6. Re-importing an already-imported file (even under a different filename) shows a duplicate error without adding a second entry.
     locationDialog.importGpxKmlFile(routeGpx)
+    waitForCondition(5.seconds) { hasValidationError(ui, "Route or location 'Bike Trail' has already been imported") }
+    assertThat(routesTable.rowCount).isEqualTo(5)
+
+    val renamedRouteGpx = tempFolder.newFile("track_route_copy.gpx").toPath().apply { writeText(routeGpx.readText()) }
+    locationDialog.importGpxKmlFile(renamedRouteGpx)
     waitForCondition(5.seconds) { hasValidationError(ui, "Route or location 'Bike Trail' has already been imported") }
     assertThat(routesTable.rowCount).isEqualTo(5)
 

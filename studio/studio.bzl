@@ -623,12 +623,13 @@ def _declare_stamped_file(ctx, files, platform, path):
 
 def _produce_manifest(ctx, platform, platform_files):
     out = ctx.outputs.manifest
+    unstamped = ctx.actions.declare_file(out.basename + ".unstamped", sibling = out)
     config = ctx.attr.configuration[_ConfigurationInfo]
     build_txt = platform_files[platform.resource_path + "build.txt"]
     resources_jar = platform_files[platform.base_path + "lib/resources.jar"]
 
     channel = _get_channel_info(config.version_type)
-    args = ["--out", out.path]
+    args = ["--out", unstamped.path]
     args += ["--build_txt", build_txt.path]
     args += ["--resources_jar", resources_jar.path]
     args += ["--channel", channel]
@@ -636,13 +637,18 @@ def _produce_manifest(ctx, platform, platform_files):
     args += ["--patch_name", _form_patch_name(ctx)]
 
     ctx.actions.run(
-        inputs = [build_txt, resources_jar, ctx.info_file, ctx.version_file],
-        outputs = [out],
+        inputs = [build_txt, resources_jar],
+        outputs = [unstamped],
         executable = ctx.executable._generate_build_metadata,
         arguments = args,
         progress_message = "Producing manifest for %s..." % ctx.attr.name,
         mnemonic = "stamper",
     )
+
+    stamp_args = ctx.actions.args()
+    stamp_args.add("--version_file", ctx.version_file)
+    stamp_args.add("--replace_build_day")
+    _stamp(ctx, stamp_args, [ctx.version_file], unstamped, out)
 
 def _produce_update_message_html(ctx):
     config = ctx.attr.configuration[_ConfigurationInfo]
@@ -882,7 +888,26 @@ def _android_studio_os(ctx, platform, added_plugins, out, lst_out):
         MAC_ARM: ctx.attr.properties_mac_arm,
         WIN: ctx.attr.properties_win,
     }[platform]
-    properties = ctx.attr.properties + platform_properties + config.properties
+
+    # Limit the IntelliJ SDK shaded gRPC-Netty thread pool and buffer arenas (b/594787200).
+    # Netty defaults target high-QPS backend RPC servers, not a desktop IDE with low-volume
+    # client traffic. Append these defaults after target/config properties so explicit overrides
+    # and -D flags take precedence (PathManager.loadProperties() is first-write-wins).
+    grpc_properties = [
+        # Cap the shared gRPC worker EventLoopGroup (defaults to 1 thread per CPU core).
+        # https://github.com/grpc/grpc-java/blob/master/netty/src/main/java/io/grpc/netty/Utils.java
+        "io.grpc.netty.shaded.io.netty.eventLoopThreads=4",
+        # Limit pooled direct (off-heap) buffer arenas (defaults to 2 per CPU core).
+        # https://netty.io/4.1/api/io/netty/buffer/PooledByteBufAllocator.html#defaultNumDirectArena()
+        "io.grpc.netty.shaded.io.netty.allocator.numDirectArenas=1",
+        # Limit pooled heap buffer arenas (defaults to 2 per CPU core).
+        # https://netty.io/4.1/api/io/netty/buffer/PooledByteBufAllocator.html#defaultNumHeapArena()
+        "io.grpc.netty.shaded.io.netty.allocator.numHeapArenas=1",
+        # Trim idle per-thread buffer caches every 10 minutes (defaults to 0, disabled).
+        # https://netty.io/4.1/api/io/netty/buffer/PooledByteBufAllocator.html#trimCurrentThreadCache()
+        "io.grpc.netty.shaded.io.netty.allocator.cacheTrimIntervalMillis=600000",
+    ]
+    properties = ctx.attr.properties + platform_properties + config.properties + grpc_properties
     _append(ctx, platform, all_files, platform_prefix + platform.base_path + "bin/idea.properties", properties)
 
     license_files = []
