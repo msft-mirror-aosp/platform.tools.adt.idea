@@ -32,18 +32,19 @@ import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnActionEvent.createEvent
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
 import java.awt.Color
 import java.awt.Component
 import java.awt.Point
+import javax.swing.SwingUtilities
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
 
-@RunsInEdt
 class ResourceActionsTest {
   private val projectRule = AndroidProjectRule.inMemory()
   private var colorPicker: TestColorPicker? = null
@@ -55,6 +56,7 @@ class ResourceActionsTest {
     colorPicker = null
   }
 
+  @RunsInEdt
   @Test
   fun testOpenResourceActionWithInvalidXmlTag() {
     val action = OpenResourceManagerAction
@@ -70,6 +72,21 @@ class ResourceActionsTest {
     action.actionPerformed(event)
   }
 
+  @Test
+  fun testOpenResourceActionWithoutReadActionOnEdt() {
+    val util = SupportTestUtil(projectRule, SdkConstants.TEXT_VIEW)
+    val property = util.makeProperty(SdkConstants.ANDROID_URI, SdkConstants.ATTR_TEXT, NlPropertyType.STRING)
+    val context = SimpleDataContext.getSimpleContext(HelpSupport.PROPERTY_ITEM, property)
+    val event = createEvent(context, null, "", ActionUiKind.NONE, null)
+    deleteXmlTag(property)
+
+    SwingUtilities.invokeAndWait {
+      assertThat(ApplicationManager.getApplication().isReadAccessAllowed).isFalse()
+      OpenResourceManagerAction.actionPerformed(event)
+    }
+  }
+
+  @RunsInEdt
   @Test
   fun testUseColorPicker() {
     val action = TestableColorSelectionAction(::createColorPicker)
@@ -94,6 +111,7 @@ class ResourceActionsTest {
     assertThat(property.value).isEqualTo("#0000FF")
   }
 
+  @RunsInEdt
   @Test
   fun testUseColorPickerWithNewProperty() {
     val action = TestableColorSelectionAction(::createColorPicker)
@@ -127,8 +145,7 @@ class ResourceActionsTest {
   }
 
   private fun deleteXmlTag(property: NlPropertyItem) {
-    val tag = property.components.first().backend.tag!!
-    WriteCommandAction.writeCommandAction(projectRule.project).run<Throwable> { tag.delete() }
+    WriteCommandAction.writeCommandAction(projectRule.project).run<Throwable> { property.components.first().backend.tag!!.delete() }
   }
 
   private fun createColorPicker(

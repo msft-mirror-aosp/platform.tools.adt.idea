@@ -83,7 +83,7 @@ object OpenResourceManagerAction : AnAction("Open Resource Manager", PICK_A_RESO
 
   private fun selectFromResourceDialog(property: NlPropertyItem): String? {
     val propertyName = property.name
-    val tag = property.components.firstOrNull()?.backend?.tag ?: return null
+    val file = property.components.firstOrNull()?.backend?.getAffectedFile() ?: return null
     val hasImageTag = property.components.stream().filter { component -> component.tagName == SdkConstants.IMAGE_VIEW }.findFirst()
     val defaultResourceType = getDefaultResourceType(propertyName)
     val isImageViewDrawable =
@@ -99,7 +99,7 @@ object OpenResourceManagerAction : AnAction("Open Resource Manager", PICK_A_RESO
         showColorStateLists = !isImageViewDrawable,
         showSampleData = showSampleData,
         showThemeAttributes = true,
-        file = tag.containingFile.virtualFile,
+        file = file,
       )
     return if (dialog.showAndGet()) dialog.resourceName else null
   }
