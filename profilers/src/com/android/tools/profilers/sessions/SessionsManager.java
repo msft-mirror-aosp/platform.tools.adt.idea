@@ -73,14 +73,6 @@ public class SessionsManager extends AspectModel<SessionAspect> {
   private static Logger getLogger() { return Logger.getInstance(SessionsManager.class); }
 
   /**
-   * For usage tracking purposes - specify where a session creation was originated from.
-   */
-  public enum SessionCreationSource {
-    MANUAL, // Session is created by user selecting a process from the dropdown.
-    // TODO add enums for sessions created via the toolbar's profile button, or via opening the profiler UI manually
-  }
-
-  /**
    * An interface for querying artifacts that belong to a session (e.g. heap dump, cpu capture, bookmarks).
    */
   private interface ArtifactFetcher {

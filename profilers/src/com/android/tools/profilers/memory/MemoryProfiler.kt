@@ -47,7 +47,6 @@ import com.android.tools.profilers.SupportLevel
 import com.android.tools.profilers.analytics.FeatureTracker
 import com.android.tools.profilers.memory.BaseStreamingMemoryProfilerStage.LiveAllocationSamplingMode.FULL
 import com.android.tools.profilers.perfetto.config.PerfettoTraceConfigBuilders.JAVA_HEAP_GRAPH_DATA_SOURCE_NAME
-import com.android.tools.profilers.sessions.SessionsManager
 import com.android.tools.profilers.tasks.ProfilerTaskType
 import com.intellij.openapi.diagnostic.Logger
 import java.io.File
@@ -140,7 +139,7 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
         )
       }
     }
-    featureTracker.trackCreateSession(Common.SessionMetaData.SessionType.MEMORY_CAPTURE, SessionsManager.SessionCreationSource.MANUAL)
+    featureTracker.trackCreateSession(Common.SessionMetaData.SessionType.MEMORY_CAPTURE)
   }
 
   private fun importLegacyAllocations(file: File) {
@@ -150,7 +149,7 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
         setMemoryAllocTracking(Memory.MemoryAllocTrackingData.newBuilder().setInfo(makeInfo(start, end)))
       }
     }
-    featureTracker.trackCreateSession(Common.SessionMetaData.SessionType.MEMORY_CAPTURE, SessionsManager.SessionCreationSource.MANUAL)
+    featureTracker.trackCreateSession(Common.SessionMetaData.SessionType.MEMORY_CAPTURE)
   }
 
   companion object {
@@ -168,10 +167,7 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
           setMemoryHeapdump(Memory.MemoryHeapDumpData.newBuilder().setInfo(makeInfo(start, end)))
         }
       }
-      profilers.ideServices.featureTracker.trackCreateSession(
-        Common.SessionMetaData.SessionType.MEMORY_CAPTURE,
-        SessionsManager.SessionCreationSource.MANUAL,
-      )
+      profilers.ideServices.featureTracker.trackCreateSession(Common.SessionMetaData.SessionType.MEMORY_CAPTURE)
     }
 
     @JvmStatic
@@ -193,10 +189,7 @@ class MemoryProfiler(private val profilers: StudioProfilers) : StudioProfiler {
           },
         )
       }
-      profilers.ideServices.featureTracker.trackCreateSession(
-        Common.SessionMetaData.SessionType.MEMORY_CAPTURE,
-        SessionsManager.SessionCreationSource.MANUAL,
-      )
+      profilers.ideServices.featureTracker.trackCreateSession(Common.SessionMetaData.SessionType.MEMORY_CAPTURE)
     }
 
     /** @return whether live allocation is active for the specified session. */

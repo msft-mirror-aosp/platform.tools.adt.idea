@@ -187,10 +187,7 @@ object ImportedSessionUtils {
           exposureLevel,
           *events,
         )
-        sessionsManager.studioProfilers.ideServices.featureTracker.trackCreateSession(
-          metaDataSessionType,
-          SessionsManager.SessionCreationSource.MANUAL,
-        )
+        sessionsManager.studioProfilers.ideServices.featureTracker.trackCreateSession(metaDataSessionType)
       }
     } catch (e: Exception) {
       getLogger().error("Failed to import artifact from database: ${file.path}", e)
