@@ -19,6 +19,7 @@ import com.android.tools.idea.databinding.module.LayoutBindingModuleCache
 import com.android.tools.idea.databinding.project.LayoutBindingEnabledFacetsProvider
 import com.android.tools.idea.databinding.psiclass.LightBrClass
 import com.android.tools.idea.databinding.util.DataBindingUtil
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiField
@@ -38,7 +39,7 @@ private val BR_CLASS_NAME_LIST = arrayOf(DataBindingUtil.BR)
  *
  * See [LightBrClass]
  */
-class BrShortNamesCache(project: Project) : PsiShortNamesCache() {
+class BrShortNamesCache(private val project: Project) : PsiShortNamesCache() {
   private val bindingFacetsProvider = LayoutBindingEnabledFacetsProvider.getInstance(project)
   private val allFieldNamesCache: CachedValue<Array<String>>
 
@@ -61,7 +62,7 @@ class BrShortNamesCache(project: Project) : PsiShortNamesCache() {
   }
 
   override fun getClassesByName(name: String, scope: GlobalSearchScope): Array<PsiClass> {
-    if (!isMyScope(scope) || DataBindingUtil.BR != name) {
+    if (DumbService.isDumb(project) || !isMyScope(scope) || DataBindingUtil.BR != name) {
       return PsiClass.EMPTY_ARRAY
     }
 
@@ -73,6 +74,7 @@ class BrShortNamesCache(project: Project) : PsiShortNamesCache() {
   }
 
   override fun getAllClassNames(): Array<String> {
+    if (DumbService.isDumb(project)) return ArrayUtil.EMPTY_STRING_ARRAY
     return BR_CLASS_NAME_LIST
   }
 
@@ -97,7 +99,7 @@ class BrShortNamesCache(project: Project) : PsiShortNamesCache() {
   }
 
   override fun getFieldsByName(name: String, scope: GlobalSearchScope): Array<PsiField> {
-    if (!isMyScope(scope)) {
+    if (DumbService.isDumb(project) || !isMyScope(scope)) {
       return PsiField.EMPTY_ARRAY
     }
 
@@ -105,6 +107,7 @@ class BrShortNamesCache(project: Project) : PsiShortNamesCache() {
   }
 
   override fun getAllFieldNames(): Array<String> {
+    if (DumbService.isDumb(project)) return ArrayUtil.EMPTY_STRING_ARRAY
     return allFieldNamesCache.value
   }
 

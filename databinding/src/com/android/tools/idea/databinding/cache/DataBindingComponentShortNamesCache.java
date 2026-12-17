@@ -20,6 +20,7 @@ import com.android.SdkConstants;
 import com.android.support.AndroidxName;
 import com.android.tools.idea.databinding.finders.DataBindingComponentClassFinder;
 import com.android.tools.idea.databinding.psiclass.LightDataBindingComponentClass;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElementFinder;
@@ -48,6 +49,10 @@ final class DataBindingComponentShortNamesCache extends PsiShortNamesCache {
   @NotNull
   @Override
   public PsiClass[] getClassesByName(@NotNull @NonNls String name, @NotNull GlobalSearchScope scope) {
+    if (DumbService.isDumb(myProject)) {
+      return PsiClass.EMPTY_ARRAY;
+    }
+
     Project project = scope.getProject();
     if (project == null || !check(name, scope)) {
       return PsiClass.EMPTY_ARRAY;
@@ -69,6 +74,9 @@ final class DataBindingComponentShortNamesCache extends PsiShortNamesCache {
   @NotNull
   @Override
   public String[] getAllClassNames() {
+    if (DumbService.isDumb(myProject)) {
+      return ArrayUtil.EMPTY_STRING_ARRAY;
+    }
     return ourClassNames;
   }
 

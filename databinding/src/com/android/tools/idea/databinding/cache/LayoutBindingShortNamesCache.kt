@@ -22,6 +22,7 @@ import com.android.tools.idea.databinding.psiclass.LightBindingClass
 import com.google.common.annotations.VisibleForTesting
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiClass
@@ -41,7 +42,7 @@ import com.intellij.util.Processor
  *
  * See also: [LightBindingClass]
  */
-class LayoutBindingShortNamesCache(project: Project) : PsiShortNamesCache() {
+class LayoutBindingShortNamesCache(private val project: Project) : PsiShortNamesCache() {
   private val lightBindingCache: CachedValue<Map<String, List<LightBindingClass>>>
   private val methodsByNameCache: CachedValue<Map<String, List<PsiMethod>>>
   private val fieldsByNameCache: CachedValue<Map<String, List<PsiField>>>
@@ -110,15 +111,18 @@ class LayoutBindingShortNamesCache(project: Project) : PsiShortNamesCache() {
     listOf(LayoutBindingEnabledFacetsProvider.getInstance(project), ProjectLayoutResourcesModificationTracker.getInstance(project))
 
   override fun getClassesByName(name: String, scope: GlobalSearchScope): Array<PsiClass> {
+    if (DumbService.isDumb(project)) return PsiClass.EMPTY_ARRAY
     val bindingClasses = lightBindingCache.value[name]?.takeUnless { it.isEmpty() } ?: return PsiClass.EMPTY_ARRAY
     return bindingClasses.filter { psiClass -> PsiSearchScopeUtil.isInScope(scope, psiClass) }.toTypedArray()
   }
 
   override fun getAllClassNames(): Array<String> {
+    if (DumbService.isDumb(project)) return ArrayUtil.EMPTY_STRING_ARRAY
     return allClassNamesCache.value
   }
 
   override fun getMethodsByName(name: String, scope: GlobalSearchScope): Array<PsiMethod> {
+    if (DumbService.isDumb(project)) return PsiMethod.EMPTY_ARRAY
     val methods = methodsByNameCache.value[name] ?: return PsiMethod.EMPTY_ARRAY
     return methods.filter { PsiSearchScopeUtil.isInScope(scope, it) }.toTypedArray()
   }
@@ -137,10 +141,12 @@ class LayoutBindingShortNamesCache(project: Project) : PsiShortNamesCache() {
   }
 
   override fun getAllMethodNames(): Array<String> {
+    if (DumbService.isDumb(project)) return ArrayUtil.EMPTY_STRING_ARRAY
     return allMethodNamesCache.value
   }
 
   override fun getFieldsByName(name: String, scope: GlobalSearchScope): Array<PsiField> {
+    if (DumbService.isDumb(project)) return PsiField.EMPTY_ARRAY
     val fields = fieldsByNameCache.value[name] ?: return PsiField.EMPTY_ARRAY
     return fields.filter { field -> PsiSearchScopeUtil.isInScope(scope, field) }.toTypedArray()
   }
@@ -150,16 +156,19 @@ class LayoutBindingShortNamesCache(project: Project) : PsiShortNamesCache() {
   }
 
   override fun getAllFieldNames(): Array<String> {
+    if (DumbService.isDumb(project)) return ArrayUtil.EMPTY_STRING_ARRAY
     return allFieldNamesCache.value
   }
 
   internal fun getFieldsByNameForSymbolSearch(name: String, scope: GlobalSearchScope): List<PsiField> {
+    if (DumbService.isDumb(project)) return emptyList()
     val fields = fieldsByNameCache.value[name] ?: return emptyList()
     val matchingFields = fields.filter { field -> isFieldInSymbolScope(scope, field) }
     return deduplicateFieldsForSymbolSearch(matchingFields, scope.project)
   }
 
   internal fun processFieldNamesForSymbolSearch(scope: GlobalSearchScope, processor: Processor<in String>): Boolean {
+    if (DumbService.isDumb(project)) return true
     for ((name, fields) in fieldsByNameCache.value) {
       ProgressManager.checkCanceled()
       if (fields.any { field -> isFieldInSymbolScope(scope, field) } && !processor.process(name)) {

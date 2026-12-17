@@ -15,6 +15,9 @@
  */
 package com.android.tools.idea.databinding
 
+import com.android.SdkConstants
+import com.android.tools.idea.databinding.cache.LayoutBindingShortNamesCache
+import com.android.tools.idea.databinding.index.BindingXmlIndex
 import com.android.tools.idea.databinding.module.LayoutBindingModuleCache
 import com.android.tools.idea.res.StudioResourceRepositoryManager
 import com.android.tools.idea.testing.AndroidProjectRule
@@ -24,9 +27,11 @@ import com.intellij.facet.FacetManager
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.PsiShortNamesCache
+import com.intellij.testFramework.DumbModeTestUtils
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.fixtures.JavaCodeInsightTestFixture
+import com.intellij.util.indexing.DumbModeAccessType
 import org.jetbrains.android.facet.AndroidFacet
 import org.junit.Before
 import org.junit.Rule
@@ -147,6 +152,100 @@ class DataBindingLayoutTests(private val mode: DataBindingMode) {
     assertThat(cache.getFieldsByName("firstValue", contextScope).toList().map { it.name }).contains("firstValue")
     assertThat(cache.getFieldsByNameIfNotMoreThan("firstValue", contextScope, 0).toList()).isEmpty()
     assertThat(cache.getFieldsByName("firstValue", invalidScope).toList()).isEmpty()
+  }
+
+  @Test
+  fun shortNamesCacheReturnsEmptyInDumbMode() {
+    val layoutFile =
+      fixture.addFileToProject(
+        "res/layout/first_layout.xml",
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <layout xmlns:android="http://schemas.android.com/apk/res/android">
+          <data>
+            <variable name="firstLayoutVar" type="String"/>
+          </data>
+          <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <TextView android:id="@+id/firstLayoutViewId" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+          </LinearLayout>
+        </layout>
+        """
+          .trimIndent(),
+      )
+
+    val context = fixture.addClass("public class FirstLayout {}")
+
+    // This has to be called to explicitly fetch resources as a side-effect, which are used by the
+    // LayoutBindingShortNamesCache class.
+    StudioResourceRepositoryManager.getInstance(androidFacet).moduleResources
+
+    val project = projectRule.project
+    val contextScope = context.resolveScope
+    val cache = PsiShortNamesCache.getInstance(project)
+    val layoutCache = PsiShortNamesCache.EP_NAME.getExtensionList(project).filterIsInstance<LayoutBindingShortNamesCache>().single()
+
+    // Ensure the layout is indexed before entering dumb mode (without warming the short names cache)
+    // so that dumb-mode queries exercise the LayoutBindingShortNamesCache guards.
+    assertThat(BindingXmlIndex.getDataForFile(layoutFile)).isNotNull()
+
+    DumbModeTestUtils.runInDumbModeSynchronously(project) {
+      DumbModeAccessType.RAW_INDEX_DATA_ACCEPTABLE.ignoreDumbMode {
+        assertThat(cache.allClassNames.asIterable()).containsNoneOf("FirstLayoutBinding", SdkConstants.CLASS_NAME_DATA_BINDING_COMPONENT)
+        assertThat(cache.allMethodNames.asIterable()).containsNoneOf("getFirstLayoutVar", "setFirstLayoutVar")
+        assertThat(cache.allFieldNames.asIterable()).containsNoneOf("firstLayoutViewId", "firstLayoutVar")
+
+        val classNames = mutableListOf<String>()
+        cache.processAllClassNames({ classNames.add(it) }, contextScope, null)
+        assertThat(classNames).containsNoneOf("FirstLayoutBinding", SdkConstants.CLASS_NAME_DATA_BINDING_COMPONENT)
+
+        val methodNames = mutableListOf<String>()
+        cache.processAllMethodNames({ methodNames.add(it) }, contextScope, null)
+        assertThat(methodNames).containsNoneOf("getFirstLayoutVar", "setFirstLayoutVar")
+
+        val fieldNames = mutableListOf<String>()
+        cache.processAllFieldNames({ fieldNames.add(it) }, contextScope, null)
+        assertThat(fieldNames).containsNoneOf("firstLayoutViewId", "firstLayoutVar")
+
+        assertThat(layoutCache.allClassNames).isEmpty()
+        assertThat(layoutCache.allMethodNames).isEmpty()
+        assertThat(layoutCache.allFieldNames).isEmpty()
+      }
+
+      DumbModeAccessType.RELIABLE_DATA_ONLY.ignoreDumbMode {
+        assertThat(cache.getClassesByName("FirstLayoutBinding", contextScope)).isEmpty()
+        assertThat(cache.getClassesByName(SdkConstants.CLASS_NAME_DATA_BINDING_COMPONENT, contextScope)).isEmpty()
+        assertThat(cache.getMethodsByName("getFirstLayoutVar", contextScope)).isEmpty()
+        assertThat(cache.getMethodsByNameIfNotMoreThan("getFirstLayoutVar", contextScope, 10)).isEmpty()
+        assertThat(cache.getFieldsByName("firstLayoutViewId", contextScope)).isEmpty()
+        assertThat(cache.getFieldsByNameIfNotMoreThan("firstLayoutViewId", contextScope, 10)).isEmpty()
+
+        assertThat(layoutCache.getClassesByName("FirstLayoutBinding", contextScope)).isEmpty()
+        assertThat(layoutCache.getClassesByName("Binding", contextScope)).isEmpty()
+        assertThat(layoutCache.getMethodsByName("inflate", contextScope)).isEmpty()
+        assertThat(layoutCache.getMethodsByNameIfNotMoreThan("inflate", contextScope, 10)).isEmpty()
+        var processedMethodCount = 0
+        val processed =
+          layoutCache.processMethodsWithName("inflate", contextScope) {
+            ++processedMethodCount
+            true
+          }
+        assertThat(processed).isTrue()
+        assertThat(processedMethodCount).isEqualTo(0)
+        assertThat(layoutCache.getFieldsByName("firstLayoutViewId", contextScope)).isEmpty()
+        assertThat(layoutCache.getFieldsByNameIfNotMoreThan("firstLayoutViewId", contextScope, 10)).isEmpty()
+      }
+    }
+
+    assertThat(cache.allClassNames.asIterable()).containsAllOf("FirstLayoutBinding", SdkConstants.CLASS_NAME_DATA_BINDING_COMPONENT)
+    assertThat(cache.getClassesByName("FirstLayoutBinding", contextScope).map { it.name }).contains("FirstLayoutBinding")
+    assertThat(cache.getClassesByName("Binding", contextScope).map { it.name }).contains("FirstLayoutBinding")
+    assertThat(cache.getClassesByName(SdkConstants.CLASS_NAME_DATA_BINDING_COMPONENT, contextScope).map { it.name })
+      .contains(SdkConstants.CLASS_NAME_DATA_BINDING_COMPONENT)
+    assertThat(cache.allMethodNames.asIterable()).containsAllOf("inflate", "bind", "getFirstLayoutVar", "setFirstLayoutVar")
+    assertThat(cache.getMethodsByName("inflate", contextScope).map { it.name }).contains("inflate")
+    assertThat(cache.getMethodsByName("getFirstLayoutVar", contextScope).map { it.name }).contains("getFirstLayoutVar")
+    assertThat(cache.allFieldNames.asIterable()).containsAllOf("firstLayoutViewId", "firstLayoutVar")
+    assertThat(cache.getFieldsByName("firstLayoutViewId", contextScope).map { it.name }).contains("firstLayoutViewId")
   }
 
   @Test

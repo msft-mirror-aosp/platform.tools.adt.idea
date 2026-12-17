@@ -15,6 +15,8 @@
  */
 package com.android.tools.idea.databinding
 
+import com.android.tools.idea.databinding.cache.BrShortNamesCache
+import com.android.tools.idea.databinding.index.BindingXmlIndex
 import com.android.tools.idea.databinding.module.LayoutBindingModuleCache
 import com.android.tools.idea.databinding.util.DataBindingUtil
 import com.android.tools.idea.res.StudioResourceRepositoryManager
@@ -22,11 +24,14 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.caret
 import com.google.common.truth.Truth.assertThat
 import com.intellij.facet.FacetManager
+import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.PsiShortNamesCache
+import com.intellij.testFramework.DumbModeTestUtils
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.fixtures.JavaCodeInsightTestFixture
+import com.intellij.util.indexing.DumbModeAccessType
 import org.jetbrains.android.facet.AndroidFacet
 import org.jetbrains.kotlin.idea.base.util.projectScope
 import org.junit.Before
@@ -292,5 +297,105 @@ class BrTests(private val mode: DataBindingMode) {
 
     val brClass = LayoutBindingModuleCache.getInstance(androidFacet).lightBrClass!!
     assertThat(brClass.allFieldNames).asList().containsAllOf("name", "interfaceProp")
+  }
+
+  @Test
+  fun shortNamesCacheReturnsEmptyInDumbMode() {
+    val layoutFile =
+      fixture.addFileToProject(
+        "res/layout/variables_layout.xml",
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <layout xmlns:android="http://schemas.android.com/apk/res/android">
+          <data>
+            <variable name="dumbModeLayoutVar" type="String" />
+          </data>
+        </layout>
+        """
+          .trimIndent(),
+      )
+
+    fixture.addClass(
+      """
+      package ${mode.packageName.removeSuffix(".")};
+
+      import java.lang.annotation.ElementType;
+      import java.lang.annotation.Retention;
+      import java.lang.annotation.RetentionPolicy;
+      import java.lang.annotation.Target;
+
+      @Target({ElementType.FIELD, ElementType.METHOD})
+      @Retention(RetentionPolicy.RUNTIME)
+      public @interface Bindable {}
+      """
+        .trimIndent()
+    )
+
+    fixture.addClass(
+      """
+      package test.db;
+
+      import ${mode.bindable};
+
+      public class UserBindableModel {
+        @Bindable
+        public String getDumbModeBindableProp() {
+          return "";
+        }
+      }
+      """
+        .trimIndent()
+    )
+
+    // This has to be called to explicitly fetch resources as a side-effect, which are used by the
+    // BrShortNamesCache class.
+    StudioResourceRepositoryManager.getInstance(androidFacet).moduleResources
+
+    val project = projectRule.project
+    val projectScope = project.projectScope()
+    val cache = PsiShortNamesCache.getInstance(project)
+    val brCache = PsiShortNamesCache.EP_NAME.getExtensionList(project).filterIsInstance<BrShortNamesCache>().single()
+
+    // Ensure the layout and @Bindable classes are indexed before entering dumb mode (without
+    // warming BrShortNamesCache or LightBrClass) so dumb-mode queries exercise the cache guards.
+    assertThat(BindingXmlIndex.getDataForFile(layoutFile)).isNotNull()
+    val javaPsiFacade = JavaPsiFacade.getInstance(project)
+    assertThat(javaPsiFacade.findClass(mode.bindable, projectScope)).isNotNull()
+    assertThat(javaPsiFacade.findClass("test.db.UserBindableModel", projectScope)).isNotNull()
+
+    DumbModeTestUtils.runInDumbModeSynchronously(project) {
+      DumbModeAccessType.RAW_INDEX_DATA_ACCEPTABLE.ignoreDumbMode {
+        assertThat(cache.allClassNames.asIterable()).doesNotContain(DataBindingUtil.BR)
+        assertThat(cache.allFieldNames.asIterable()).containsNoneOf("dumbModeLayoutVar", "dumbModeBindableProp")
+
+        val classNames = mutableListOf<String>()
+        cache.processAllClassNames({ classNames.add(it) }, projectScope, null)
+        assertThat(classNames).doesNotContain(DataBindingUtil.BR)
+
+        val fieldNames = mutableListOf<String>()
+        cache.processAllFieldNames({ fieldNames.add(it) }, projectScope, null)
+        assertThat(fieldNames).containsNoneOf("_all", "dumbModeLayoutVar", "dumbModeBindableProp")
+
+        assertThat(brCache.allClassNames).isEmpty()
+        assertThat(brCache.allFieldNames).isEmpty()
+      }
+
+      DumbModeAccessType.RELIABLE_DATA_ONLY.ignoreDumbMode {
+        assertThat(cache.getClassesByName(DataBindingUtil.BR, projectScope)).isEmpty()
+        assertThat(cache.getFieldsByName("dumbModeLayoutVar", projectScope)).isEmpty()
+        assertThat(cache.getFieldsByName("dumbModeBindableProp", projectScope)).isEmpty()
+        assertThat(cache.getFieldsByNameIfNotMoreThan("dumbModeLayoutVar", projectScope, 10)).isEmpty()
+
+        assertThat(brCache.getClassesByName(DataBindingUtil.BR, projectScope)).isEmpty()
+        assertThat(brCache.getFieldsByName("dumbModeLayoutVar", projectScope)).isEmpty()
+        assertThat(brCache.getFieldsByName("dumbModeBindableProp", projectScope)).isEmpty()
+      }
+    }
+
+    assertThat(cache.allClassNames.asIterable()).contains(DataBindingUtil.BR)
+    assertThat(cache.getClassesByName(DataBindingUtil.BR, projectScope).map { it.name }).containsExactly(DataBindingUtil.BR)
+    assertThat(cache.allFieldNames.asIterable()).containsAllOf("_all", "dumbModeLayoutVar", "dumbModeBindableProp")
+    assertThat(cache.getFieldsByName("dumbModeLayoutVar", projectScope).map { it.name }).containsExactly("dumbModeLayoutVar")
+    assertThat(cache.getFieldsByName("dumbModeBindableProp", projectScope).map { it.name }).containsExactly("dumbModeBindableProp")
   }
 }
