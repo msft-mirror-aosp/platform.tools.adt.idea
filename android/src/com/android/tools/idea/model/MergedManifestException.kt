@@ -38,10 +38,10 @@ internal sealed class MergedManifestException(
   class MergingError(module: Module, cause: Throwable) :
     MergedManifestException(null, "Manifest merger encountered an error processing module ${module.name}", cause)
 
-  class MissingAttribute(val element: String, val attribute: String, info: MergedManifestInfo) :
+  class MissingAttribute(element: String, attribute: String, info: MergedManifestInfo) :
     MergedManifestException(info, "Element \"$element\" missing attribute \"$attribute\"")
 
-  class MissingElement(val element: String, info: MergedManifestInfo) : MergedManifestException(info, "Missing element \"$element\"")
+  class MissingElement(element: String, info: MergedManifestInfo) : MergedManifestException(info, "Missing element \"$element\"")
 
   class ParsingError(cause: Throwable) : MergedManifestException(null, "Parsing document error", cause)
 

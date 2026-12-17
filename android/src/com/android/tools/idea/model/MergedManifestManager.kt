@@ -153,7 +153,6 @@ class MergedManifestSupplier(private val module: Module) : AsyncSupplier<MergedM
         is MergedManifestException.InfrastructureError -> throw e
       }
     } finally {
-      val endMillis = System.currentTimeMillis()
       ApplicationManager.getApplication()
         .messageBus
         .syncPublisher(MergedManifestSnapshotComputeListener.TOPIC)
