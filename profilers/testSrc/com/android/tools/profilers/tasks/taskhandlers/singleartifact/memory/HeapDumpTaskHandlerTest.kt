@@ -68,7 +68,7 @@ class HeapDumpTaskHandlerTest {
     myManager = myProfilers.sessionsManager
     myHeapDumpTaskHandler = HeapDumpTaskHandler(myManager)
     myProfilers.addTaskHandler(ProfilerTaskType.HEAP_DUMP, myHeapDumpTaskHandler)
-    assertThat(myManager.sessionArtifacts).isEmpty()
+    assertThat(myManager.sessionItems).isEmpty()
     assertThat(myManager.selectedSession).isEqualTo(Common.Session.getDefaultInstance())
     assertThat(myManager.profilingSession).isEqualTo(Common.Session.getDefaultInstance())
   }

@@ -23,7 +23,6 @@ import com.android.tools.profiler.proto.Memory.HeapDumpInfo;
 import com.android.tools.profilers.ProfilerCaptureFileUtils;
 import com.android.tools.profilers.ProfilerFormat;
 import com.android.tools.profilers.StudioProfilers;
-import com.android.tools.profilers.memory.adapters.CaptureObject;
 import com.android.tools.profilers.sessions.SessionArtifact;
 import com.android.tools.profilers.sessions.SessionsManager;
 import com.android.tools.profilers.tasks.ProfilerTaskType;
@@ -120,17 +119,5 @@ public final class HprofSessionArtifact extends MemorySessionArtifact<HeapDumpIn
     return isUnifiedEditorEnabled &&
            sessionMetaData.getType() == Common.SessionMetaData.SessionType.FULL &&
            !SessionsManager.isSessionImported(session);
-  }
-
-  @Override
-  public void onSelect() {
-    // Ignore if this heap dump is already loaded
-    if (getProfilers().getStage() instanceof BaseMemoryProfilerStage) {
-      CaptureObject loaded = ((BaseMemoryProfilerStage)getProfilers().getStage()).getCaptureSelection().getSelectedCapture();
-      if (loaded != null && loaded.getStartTimeNs() == getStartTime()) {
-        return;
-      }
-    }
-    super.onSelect();
   }
 }

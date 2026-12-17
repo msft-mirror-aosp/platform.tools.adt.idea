@@ -80,7 +80,7 @@ class SessionsManagerTest {
       .onChange(SessionAspect.SESSIONS) { myObserver.sessionsChanged() }
       .onChange(SessionAspect.ONGOING_SESSION_NEWLY_ENDED) { myObserver.ongoingSessionEnded() }
 
-    assertThat(myManager.sessionArtifacts).isEmpty()
+    assertThat(myManager.sessionItems).isEmpty()
     assertThat(myManager.selectedSession).isEqualTo(Common.Session.getDefaultInstance())
     assertThat(myManager.profilingSession).isEqualTo(Common.Session.getDefaultInstance())
   }
@@ -119,7 +119,7 @@ class SessionsManagerTest {
     val taskType = myManager.currentTaskType
     assertThat(taskType).isEqualTo(ProfilerTaskType.SYSTEM_TRACE)
 
-    val sessionItems = myManager.sessionArtifacts
+    val sessionItems = myManager.sessionItems
     assertThat(sessionItems).hasSize(1)
     assertThat(sessionItems.first().session).isEqualTo(session)
 
@@ -225,7 +225,7 @@ class SessionsManagerTest {
     myManager.endCurrentSession()
     assertThat(myManager.selectedSession).isEqualTo(Common.Session.getDefaultInstance())
     assertThat(myManager.profilingSession).isEqualTo(Common.Session.getDefaultInstance())
-    assertThat(myManager.sessionArtifacts).isEmpty()
+    assertThat(myManager.sessionItems).isEmpty()
     assertThat(myObserver.sessionsChangedCount).isEqualTo(0)
     assertThat(myObserver.selectedSessionChangedCount).isEqualTo(0)
 
@@ -236,7 +236,7 @@ class SessionsManagerTest {
     assertThat(myManager.profilingSession).isEqualTo(session)
     assertThat(myManager.isSessionAlive).isTrue()
 
-    var sessionItems = myManager.sessionArtifacts
+    var sessionItems = myManager.sessionItems
     assertThat(sessionItems).hasSize(1)
     assertThat(sessionItems.first().session).isEqualTo(session)
 
@@ -251,7 +251,7 @@ class SessionsManagerTest {
     assertThat(myManager.profilingSession).isEqualTo(Common.Session.getDefaultInstance())
     assertThat(myManager.isSessionAlive).isFalse()
 
-    sessionItems = myManager.sessionArtifacts
+    sessionItems = myManager.sessionItems
     assertThat(sessionItems).hasSize(1)
     assertThat(sessionItems.first().session).isEqualTo(session)
 
@@ -394,11 +394,10 @@ class SessionsManagerTest {
     myTransportService.addEventToStream(device.deviceId, nativeHeapData.setPid(session1.pid).build())
     manager.update()
 
-    // The Hprof and CPU capture artifacts are now included and sorted in ascending order
-    val sessionItems = manager.sessionArtifacts
-    assertThat(sessionItems).hasSize(2)
-    assertThat(sessionItems[0]).isInstanceOf(SessionItem::class.java)
-    assertThat(sessionItems[1]).isInstanceOf(HeapProfdSessionArtifact::class.java)
+    val sessionItems = manager.sessionItems
+    assertThat(sessionItems).hasSize(1)
+    assertThat(sessionItems[0].getChildArtifacts()).hasSize(1)
+    assertThat(sessionItems[0].getChildArtifacts()[0]).isInstanceOf(HeapProfdSessionArtifact::class.java)
   }
 
   @Test
@@ -421,11 +420,11 @@ class SessionsManagerTest {
     endSessionHelper()
     val session2 = myManager.selectedSession
 
-    var sessionItems = myManager.sessionArtifacts
+    var sessionItems = myManager.sessionItems
     assertThat(sessionItems).hasSize(2)
     // Sessions are sorted in descending order.
-    var sessionItem0 = sessionItems[0] as SessionItem
-    var sessionItem1 = sessionItems[1] as SessionItem
+    var sessionItem0 = sessionItems[0]
+    var sessionItem1 = sessionItems[1]
     assertThat(sessionItem0.session).isEqualTo(session2)
     assertThat(sessionItem0.timestampNs).isEqualTo(0)
     assertThat(sessionItem0.getChildArtifacts()).isEmpty()
@@ -483,23 +482,24 @@ class SessionsManagerTest {
 
     myManager.update()
 
-    // The Hprof and CPU capture artifacts are now included and sorted in ascending order
-    sessionItems = myManager.sessionArtifacts
-    assertThat(sessionItems).hasSize(10)
-    sessionItem0 = sessionItems[0] as SessionItem
-    val liveAllocationsItem0 = sessionItems[1] as AllocationSessionArtifact
-    val legacyAllocationsItem0 = sessionItems[2] as LegacyAllocationsSessionArtifact
-    val cpuCaptureItem0 = sessionItems[3] as CpuCaptureSessionArtifact
-    val hprofItem0 = sessionItems[4] as HprofSessionArtifact
-    sessionItem1 = sessionItems[5] as SessionItem
-    val liveAllocationsItem1 = sessionItems[6] as AllocationSessionArtifact
-    val legacyAllocationsItem1 = sessionItems[7] as LegacyAllocationsSessionArtifact
-    val cpuCaptureItem1 = sessionItems[8] as CpuCaptureSessionArtifact
-    val hprofItem1 = sessionItems[9] as HprofSessionArtifact
+    // Child artifacts are populated on each SessionItem and sorted in descending timestamp order.
+    sessionItems = myManager.sessionItems
+    assertThat(sessionItems).hasSize(2)
+    sessionItem0 = sessionItems[0]
+    sessionItem1 = sessionItems[1]
+    assertThat(sessionItem0.getChildArtifacts()).hasSize(4)
+    val liveAllocationsItem0 = sessionItem0.getChildArtifacts()[0] as AllocationSessionArtifact
+    val legacyAllocationsItem0 = sessionItem0.getChildArtifacts()[1] as LegacyAllocationsSessionArtifact
+    val cpuCaptureItem0 = sessionItem0.getChildArtifacts()[2] as CpuCaptureSessionArtifact
+    val hprofItem0 = sessionItem0.getChildArtifacts()[3] as HprofSessionArtifact
+    assertThat(sessionItem1.getChildArtifacts()).hasSize(4)
+    val liveAllocationsItem1 = sessionItem1.getChildArtifacts()[0] as AllocationSessionArtifact
+    val legacyAllocationsItem1 = sessionItem1.getChildArtifacts()[1] as LegacyAllocationsSessionArtifact
+    val cpuCaptureItem1 = sessionItem1.getChildArtifacts()[2] as CpuCaptureSessionArtifact
+    val hprofItem1 = sessionItem1.getChildArtifacts()[3] as HprofSessionArtifact
 
     assertThat(sessionItem0.session).isEqualTo(session2)
     assertThat(sessionItem0.timestampNs).isEqualTo(0)
-    assertThat(sessionItem0.getChildArtifacts()).containsExactly(liveAllocationsItem0, legacyAllocationsItem0, cpuCaptureItem0, hprofItem0)
     assertThat(hprofItem0.session).isEqualTo(session2)
     assertThat(hprofItem0.timestampNs).isEqualTo(heapDumpTimestamp - session2Timestamp)
     assertThat(cpuCaptureItem0.session).isEqualTo(session2)
@@ -510,7 +510,6 @@ class SessionsManagerTest {
     assertThat(liveAllocationsItem0.timestampNs).isEqualTo(liveAllocationsInfoTimestamp - session2Timestamp)
     assertThat(sessionItem1.session).isEqualTo(session1)
     assertThat(sessionItem1.timestampNs).isEqualTo(0)
-    assertThat(sessionItem1.getChildArtifacts()).containsExactly(liveAllocationsItem1, legacyAllocationsItem1, cpuCaptureItem1, hprofItem1)
     assertThat(hprofItem1.session).isEqualTo(session1)
     assertThat(hprofItem1.timestampNs).isEqualTo(heapDumpTimestamp - session1Timestamp)
     assertThat(cpuCaptureItem1.session).isEqualTo(session1)
@@ -528,15 +527,15 @@ class SessionsManagerTest {
       ProfilersTestData.generateSessionStartEvent(1, 1, 1, Common.SessionData.SessionStarted.SessionType.MEMORY_CAPTURE, 1).build(),
     )
     myManager.update()
-    assertThat(myManager.sessionArtifacts.size).isEqualTo(0)
+    assertThat(myManager.sessionItems.size).isEqualTo(0)
 
     myTransportService.addEventToStream(1, ProfilersTestData.generateSessionEndEvent(1, 1, 2).build())
     myManager.update()
-    assertThat(myManager.sessionArtifacts.size).isEqualTo(1)
+    assertThat(myManager.sessionItems.size).isEqualTo(1)
   }
 
   @Test
-  fun testImportedSessionDoesNotHaveChildren() {
+  fun testImportedSessionsPopulatedAndSorted() {
     val session1Timestamp = 1L
     val session2Timestamp = 2L
 
@@ -572,11 +571,40 @@ class SessionsManagerTest {
 
     myManager.update()
 
-    assertThat(myManager.sessionArtifacts.size).isEqualTo(2)
-    val cpuTraceSessionItem = myManager.sessionArtifacts[0] as SessionItem
+    assertThat(myManager.sessionItems.size).isEqualTo(2)
+    val cpuTraceSessionItem = myManager.sessionItems[0]
     assertThat(cpuTraceSessionItem.sessionMetaData.type).isEqualTo(Common.SessionMetaData.SessionType.CPU_CAPTURE)
-    val hprofSessionItem = myManager.sessionArtifacts[1] as SessionItem
+    assertThat(cpuTraceSessionItem.getChildArtifacts()).hasSize(1)
+    val hprofSessionItem = myManager.sessionItems[1]
     assertThat(hprofSessionItem.sessionMetaData.type).isEqualTo(Common.SessionMetaData.SessionType.MEMORY_CAPTURE)
+    assertThat(hprofSessionItem.getChildArtifacts()).hasSize(1)
+  }
+
+  @Test
+  fun testSessionItemsSortedByEpochThenStartTimestampThenSessionId() {
+    fun addSession(sessionId: Long, startTimestampNs: Long, startTimestampEpochMs: Long) {
+      myTransportService.addEventToStream(
+        1,
+        ProfilersTestData.generateSessionStartEvent(
+            1,
+            sessionId,
+            startTimestampNs,
+            Common.SessionData.SessionStarted.SessionType.FULL,
+            startTimestampEpochMs,
+          )
+          .build(),
+      )
+    }
+
+    // Add in non-sorted order to verify descending epochMs -> startTimestamp -> sessionId.
+    addSession(sessionId = 10L, startTimestampNs = 500L, startTimestampEpochMs = 100L)
+    addSession(sessionId = 20L, startTimestampNs = 500L, startTimestampEpochMs = 100L)
+    addSession(sessionId = 5L, startTimestampNs = 900L, startTimestampEpochMs = 100L)
+    addSession(sessionId = 1L, startTimestampNs = 100L, startTimestampEpochMs = 200L)
+
+    myManager.update()
+
+    assertThat(myManager.sessionItems.map { it.session.sessionId }).containsExactly(1L, 5L, 20L, 10L).inOrder()
   }
 
   @Test
@@ -586,11 +614,11 @@ class SessionsManagerTest {
       ProfilersTestData.generateSessionStartEvent(1, 1, 1, Common.SessionData.SessionStarted.SessionType.MEMORY_CAPTURE, 1).build(),
     )
     myManager.update()
-    assertThat(myManager.sessionArtifacts.size).isEqualTo(0)
+    assertThat(myManager.sessionItems.size).isEqualTo(0)
 
     myTransportService.addEventToStream(1, ProfilersTestData.generateSessionEndEvent(1, 1, 2).build())
     myManager.update()
-    assertThat(myManager.sessionArtifacts.size).isEqualTo(1)
+    assertThat(myManager.sessionItems.size).isEqualTo(1)
     // The imported session's id is 1, so we do not expect that to be the selected session's id.
     assertThat(myManager.selectedSession.sessionId).isEqualTo(0)
   }
@@ -602,11 +630,11 @@ class SessionsManagerTest {
       ProfilersTestData.generateSessionStartEvent(1, 1, 1, Common.SessionData.SessionStarted.SessionType.MEMORY_CAPTURE, 1).build(),
     )
     myManager.update()
-    assertThat(myManager.sessionArtifacts.size).isEqualTo(0)
+    assertThat(myManager.sessionItems.size).isEqualTo(0)
 
     myTransportService.addEventToStream(1, ProfilersTestData.generateSessionEndEvent(1, 1, 2).build())
     myManager.update()
-    assertThat(myManager.sessionArtifacts.size).isEqualTo(1)
+    assertThat(myManager.sessionItems.size).isEqualTo(1)
     // The imported session's id is 1, so we do not expect that to be the selected session's id.
     assertThat(myManager.selectedSession.sessionId).isEqualTo(0)
     // Aspect should not have been triggered at all with imported session.
@@ -740,7 +768,7 @@ class SessionsManagerTest {
     endSessionHelper()
     myProfilers.setProcess(device, process2, Common.ProfilerTaskType.LIVE_VIEW, false)
     myManager.update()
-    val session1 = myManager.sessionArtifacts[1].session
+    val session1 = myManager.sessionItems[1].session
     val session2 = myManager.selectedSession
 
     // Selects the first session so the profiling session is unselected, then delete the profiling session
@@ -756,8 +784,8 @@ class SessionsManagerTest {
     assertThat(myManager.selectedSession).isEqualTo(session1)
     assertThat(myManager.isSessionAlive).isFalse()
     assertThat(myProfilers.device).isNull()
-    assertThat(myManager.sessionArtifacts.size).isEqualTo(1)
-    assertThat(myManager.sessionArtifacts[0].session).isEqualTo(session1)
+    assertThat(myManager.sessionItems.size).isEqualTo(1)
+    assertThat(myManager.sessionItems[0].session).isEqualTo(session1)
 
     // Begin another profiling session and delete it while it is still selected
     myProfilers.setProcess(device, process3, Common.ProfilerTaskType.LIVE_VIEW, false)
@@ -773,8 +801,8 @@ class SessionsManagerTest {
     // Although deleted, the session remains selected.
     assertThat(myManager.selectedSession.sessionId).isEqualTo(session3.sessionId)
     assertThat(myProfilers.device).isNull()
-    assertThat(myManager.sessionArtifacts.size).isEqualTo(1)
-    assertThat(myManager.sessionArtifacts[0].session).isEqualTo(session1)
+    assertThat(myManager.sessionItems.size).isEqualTo(1)
+    assertThat(myManager.sessionItems[0].session).isEqualTo(session1)
   }
 
   @Test
@@ -794,10 +822,10 @@ class SessionsManagerTest {
     myManager.beginSession(1, device1, process1)
     myManager.endCurrentSession()
     // Because we haven't updated we should have 0 session data.
-    assertThat(myManager.sessionArtifacts).hasSize(0)
+    assertThat(myManager.sessionItems).hasSize(0)
     // Trigger an update to get both sesssions from both streams.
     myManager.update()
-    assertThat(myManager.sessionArtifacts).hasSize(2)
+    assertThat(myManager.sessionItems).hasSize(2)
   }
 
   @Test
@@ -820,7 +848,7 @@ class SessionsManagerTest {
     endSessionHelper()
     myProfilers.setProcess(device, process2, Common.ProfilerTaskType.LIVE_VIEW, false)
     myManager.update()
-    val session1 = myManager.sessionArtifacts[1].session
+    val session1 = myManager.sessionItems[1].session
     val session2 = myManager.selectedSession
     assertThat(myManager.profilingSession).isEqualTo(session2)
     assertThat(myManager.selectedSession).isEqualTo(session2)
@@ -828,15 +856,22 @@ class SessionsManagerTest {
     assertThat(myProfilers.device).isEqualTo(device)
     assertThat(myProfilers.process).isEqualTo(process2)
 
+    val sessionsChangedBeforeDelete = myObserver.sessionsChangedCount
     myManager.deleteSession(session1)
+    assertThat(myManager.sessionItems).hasSize(1)
+    assertThat(myManager.sessionItems[0].session).isEqualTo(session2)
+    assertThat(myObserver.sessionsChangedCount).isEqualTo(sessionsChangedBeforeDelete + 1)
+
+    // Subsequent update() should keep state in sync without re-firing SessionAspect.SESSIONS.
     myManager.update()
+    assertThat(myObserver.sessionsChangedCount).isEqualTo(sessionsChangedBeforeDelete + 1)
     assertThat(myManager.profilingSession).isEqualTo(session2)
     assertThat(myManager.selectedSession).isEqualTo(session2)
     assertThat(myManager.isSessionAlive).isTrue()
     assertThat(myProfilers.device).isEqualTo(device)
     assertThat(myProfilers.process).isEqualTo(process2)
-    assertThat(myManager.sessionArtifacts.size).isEqualTo(1)
-    assertThat(myManager.sessionArtifacts[0].session).isEqualTo(session2)
+    assertThat(myManager.sessionItems.size).isEqualTo(1)
+    assertThat(myManager.sessionItems[0].session).isEqualTo(session2)
   }
 
   @Test
@@ -872,7 +907,7 @@ class SessionsManagerTest {
     assertThat(myManager.isSessionAlive).isFalse()
     assertThat(myProfilers.device).isEqualTo(device)
     assertThat(myProfilers.process).isEqualTo(process)
-    assertThat(myManager.sessionArtifacts.size).isEqualTo(0)
+    assertThat(myManager.sessionItems.size).isEqualTo(0)
   }
 
   @Test

@@ -114,12 +114,11 @@ public final class CpuProfilerTest {
     // Importing a trace inserts a CPU_TRACE event at import time without automatically entering CpuCaptureStage.
     importSessionFromFile(myProfilers, myTimer, "simpleperf.trace");
     assertThat(myProfilers.getStage()).isNotInstanceOf(CpuCaptureStage.class);
-    List<SessionArtifact> sessionArtifacts = myProfilers.getSessionsManager().getSessionArtifacts();
-    assertThat(sessionArtifacts).hasSize(1);
-    SessionArtifact sessionArtifact = sessionArtifacts.get(0);
-    assertThat(sessionArtifact).isInstanceOf(SessionItem.class);
-    assertThat(((SessionItem)sessionArtifact).getChildArtifacts()).hasSize(1);
-    SessionArtifact childArtifact = ((SessionItem)sessionArtifact).getChildArtifacts().get(0);
+    List<SessionItem> sessionItems = myProfilers.getSessionsManager().getSessionItems();
+    assertThat(sessionItems).hasSize(1);
+    SessionItem sessionItem = sessionItems.get(0);
+    assertThat(sessionItem.getChildArtifacts()).hasSize(1);
+    SessionArtifact childArtifact = sessionItem.getChildArtifacts().get(0);
     assertThat(childArtifact).isInstanceOf(CpuCaptureSessionArtifact.class);
     // Check that the imported event respective artifact has a Simpleperf configuration.
     assertThat(((CpuCaptureSessionArtifact)(childArtifact)).getArtifactProto().getConfiguration().hasSimpleperfOptions()).isTrue();
@@ -130,12 +129,11 @@ public final class CpuProfilerTest {
     // Importing a trace inserts a CPU_TRACE event at import time without automatically entering CpuCaptureStage.
     importSessionFromFile(myProfilers, myTimer, "art_streaming.trace");
     assertThat(myProfilers.getStage()).isNotInstanceOf(CpuCaptureStage.class);
-    List<SessionArtifact> sessionArtifacts = myProfilers.getSessionsManager().getSessionArtifacts();
-    assertThat(sessionArtifacts).hasSize(1);
-    SessionArtifact sessionArtifact = sessionArtifacts.get(0);
-    assertThat(sessionArtifact).isInstanceOf(SessionItem.class);
-    assertThat(((SessionItem)sessionArtifact).getChildArtifacts()).hasSize(1);
-    SessionArtifact childArtifact = ((SessionItem)sessionArtifact).getChildArtifacts().get(0);
+    List<SessionItem> sessionItems = myProfilers.getSessionsManager().getSessionItems();
+    assertThat(sessionItems).hasSize(1);
+    SessionItem sessionItem = sessionItems.get(0);
+    assertThat(sessionItem.getChildArtifacts()).hasSize(1);
+    SessionArtifact childArtifact = sessionItem.getChildArtifacts().get(0);
     assertThat(childArtifact).isInstanceOf(CpuCaptureSessionArtifact.class);
     // Check that the imported event respective artifact has a ART configuration.
     assertThat(((CpuCaptureSessionArtifact)(childArtifact)).getArtifactProto().getConfiguration().hasArtOptions()).isTrue();
@@ -146,12 +144,11 @@ public final class CpuProfilerTest {
     // Importing a trace inserts a CPU_TRACE event at import time without automatically entering CpuCaptureStage.
     importSessionFromFile(myProfilers, myTimer, "perfetto.trace");
     assertThat(myProfilers.getStage()).isNotInstanceOf(CpuCaptureStage.class);
-    List<SessionArtifact> sessionArtifacts = myProfilers.getSessionsManager().getSessionArtifacts();
-    assertThat(sessionArtifacts).hasSize(1);
-    SessionArtifact sessionArtifact = sessionArtifacts.get(0);
-    assertThat(sessionArtifact).isInstanceOf(SessionItem.class);
-    assertThat(((SessionItem)sessionArtifact).getChildArtifacts()).hasSize(1);
-    SessionArtifact childArtifact = ((SessionItem)sessionArtifact).getChildArtifacts().get(0);
+    List<SessionItem> sessionItems = myProfilers.getSessionsManager().getSessionItems();
+    assertThat(sessionItems).hasSize(1);
+    SessionItem sessionItem = sessionItems.get(0);
+    assertThat(sessionItem.getChildArtifacts()).hasSize(1);
+    SessionArtifact childArtifact = sessionItem.getChildArtifacts().get(0);
     assertThat(childArtifact).isInstanceOf(CpuCaptureSessionArtifact.class);
     // Check that the imported event respective artifact has a Perfetto configuration.
     assertThat(((CpuCaptureSessionArtifact)(childArtifact)).getArtifactProto().getConfiguration().hasPerfettoOptions()).isTrue();
@@ -162,12 +159,11 @@ public final class CpuProfilerTest {
     // Importing a trace inserts a CPU_TRACE event at import time without automatically entering CpuCaptureStage.
     importSessionFromFile(myProfilers, myTimer, "atrace.trace");
     assertThat(myProfilers.getStage()).isNotInstanceOf(CpuCaptureStage.class);
-    List<SessionArtifact> sessionArtifacts = myProfilers.getSessionsManager().getSessionArtifacts();
-    assertThat(sessionArtifacts).hasSize(1);
-    SessionArtifact sessionArtifact = sessionArtifacts.get(0);
-    assertThat(sessionArtifact).isInstanceOf(SessionItem.class);
-    assertThat(((SessionItem)sessionArtifact).getChildArtifacts()).hasSize(1);
-    SessionArtifact childArtifact = ((SessionItem)sessionArtifact).getChildArtifacts().get(0);
+    List<SessionItem> sessionItems = myProfilers.getSessionsManager().getSessionItems();
+    assertThat(sessionItems).hasSize(1);
+    SessionItem sessionItem = sessionItems.get(0);
+    assertThat(sessionItem.getChildArtifacts()).hasSize(1);
+    SessionArtifact childArtifact = sessionItem.getChildArtifacts().get(0);
     assertThat(childArtifact).isInstanceOf(CpuCaptureSessionArtifact.class);
     // Check that the imported event respective artifact has a ATrace configuration.
     assertThat(((CpuCaptureSessionArtifact)(childArtifact)).getArtifactProto().getConfiguration().hasAtraceOptions()).isTrue();
@@ -194,9 +190,9 @@ public final class CpuProfilerTest {
 
     assertThat(sessionsManager.importSessionFromFile(trace)).isTrue();
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    List<SessionArtifact> sessionArtifacts = sessionsManager.getSessionArtifacts();
-    assertThat(sessionArtifacts).hasSize(1);
-    assertThat(sessionArtifacts.get(0).getSessionMetaData().getType()).isEqualTo(Common.SessionMetaData.SessionType.MEMORY_CAPTURE);
+    List<SessionItem> sessionItems = sessionsManager.getSessionItems();
+    assertThat(sessionItems).hasSize(1);
+    assertThat(sessionItems.get(0).getSessionMetaData().getType()).isEqualTo(Common.SessionMetaData.SessionType.MEMORY_CAPTURE);
   }
 
   @Test
@@ -206,9 +202,9 @@ public final class CpuProfilerTest {
 
     assertThat(sessionsManager.importSessionFromFile(trace)).isTrue();
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    List<SessionArtifact> sessionArtifacts = sessionsManager.getSessionArtifacts();
-    assertThat(sessionArtifacts).hasSize(1);
-    assertThat(sessionArtifacts.get(0).getSessionMetaData().getType()).isEqualTo(Common.SessionMetaData.SessionType.CPU_CAPTURE);
+    List<SessionItem> sessionItems = sessionsManager.getSessionItems();
+    assertThat(sessionItems).hasSize(1);
+    assertThat(sessionItems.get(0).getSessionMetaData().getType()).isEqualTo(Common.SessionMetaData.SessionType.CPU_CAPTURE);
   }
 
   @Test
@@ -221,9 +217,9 @@ public final class CpuProfilerTest {
 
     assertThat(sessionsManager.importSessionFromFile(trace)).isTrue();
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    List<SessionArtifact> sessionArtifacts = sessionsManager.getSessionArtifacts();
-    assertThat(sessionArtifacts).hasSize(1);
-    assertThat(sessionArtifacts.get(0).getSessionMetaData().getType()).isEqualTo(Common.SessionMetaData.SessionType.MEMORY_CAPTURE);
+    List<SessionItem> sessionItems = sessionsManager.getSessionItems();
+    assertThat(sessionItems).hasSize(1);
+    assertThat(sessionItems.get(0).getSessionMetaData().getType()).isEqualTo(Common.SessionMetaData.SessionType.MEMORY_CAPTURE);
   }
 
   /** Copies {@code source} to a {@code .perfetto} file, which only its content tells to import as a heap dump or a System Trace. */

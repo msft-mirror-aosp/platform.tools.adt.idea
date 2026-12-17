@@ -99,7 +99,7 @@ class RecordingListModel(
 
   private fun sessionItemsUpdated() {
     val sessionItems =
-      profilers.sessionsManager.sessionArtifacts.filterIsInstance<SessionItem>().filter {
+      profilers.sessionsManager.sessionItems.filter {
         !it.isOngoing && it.getTaskType() != ProfilerTaskType.UNSPECIFIED
       }
     val newRecordingList = mutableListOf<SessionItem>()

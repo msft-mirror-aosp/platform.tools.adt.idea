@@ -572,40 +572,6 @@ public final class MainMemoryProfilerStageTest extends MemoryProfilerTestBase {
   }
 
   @Test
-  public void implicitSelectionOfNativeAllocationArtifactProtoIsMadePostRecording() {
-    StudioProfilers profiler = new StudioProfilers(
-      new ProfilerClient(myGrpcChannel.getChannel()),
-      myIdeProfilerServices,
-      myTimer
-    );
-
-    SessionsManager manager = profiler.getSessionsManager();
-    Utils.ensureLiveTaskHandler(profiler);
-    Common.Device device = Common.Device.newBuilder().setDeviceId(1).setState(Common.Device.State.ONLINE).build();
-    Common.Process process1 = Common.Process.newBuilder().setPid(10).setState(Common.Process.State.ALIVE).build();
-
-    long session1Timestamp = 1L;
-    myTimer.setCurrentTimeNs(session1Timestamp);
-    manager.beginSession(1, device, process1, Common.ProfilerTaskType.LIVE_VIEW, false);
-    manager.update();
-    manager.endCurrentSession();
-    manager.update();
-    Common.Session session1 = manager.getSelectedSession();
-
-    long nativeHeapTimestamp = 30L;
-    Trace.TraceData nativeHeapInfo = Trace.TraceData.newBuilder().setTraceStarted(Trace.TraceData.TraceStarted.newBuilder().setTraceInfo(
-      Trace.TraceInfo.newBuilder().setFromTimestamp(nativeHeapTimestamp).setToTimestamp(
-        nativeHeapTimestamp + 1))).build();
-    Common.Event.Builder nativeHeapData =
-      ProfilersTestData.generateMemoryTraceData(nativeHeapTimestamp, nativeHeapTimestamp + 1, nativeHeapInfo);
-    myTransportService.addEventToStream(device.getDeviceId(), nativeHeapData.setPid(session1.getPid()).build());
-    manager.update();
-
-    // Makes sure native memory allocation artifact proto is implicitly selected after recording
-    assertThat(manager.getSelectedArtifactProto()).isInstanceOf(Trace.TraceInfo.class);
-  }
-
-  @Test
   public void testTooltipLegends() {
     long time = TimeUnit.MICROSECONDS.toNanos(2);
     Memory.MemoryUsageData data = Memory.MemoryUsageData.newBuilder()

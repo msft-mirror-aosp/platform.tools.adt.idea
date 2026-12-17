@@ -888,7 +888,7 @@ public final class StudioProfilersTest {
     long viewRangeMax = TimeUnit.MILLISECONDS.toMicros(1600);
 
     // selecting an ongoing session should use the default zoom with streaming enabled
-    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionArtifacts().get(0).getSession());
+    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionItems().get(0).getSession());
     assertThat(myProfilers.getTimeline().getViewRange().getMin()).isWithin(0).of(-StreamingTimeline.DEFAULT_VIEW_LENGTH_US);
     assertThat(myProfilers.getTimeline().getViewRange().getMax()).isWithin(0).of(0);
     assertThat(myProfilers.getTimeline().isStreaming()).isTrue();
@@ -896,7 +896,7 @@ public final class StudioProfilersTest {
     myProfilers.getTimeline().getViewRange().set(viewRangeMin, viewRangeMax);
 
     // selecting a finished session without a view range cache should use the entire data range
-    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionArtifacts().get(1).getSession());
+    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionItems().get(1).getSession());
     assertThat(myProfilers.getTimeline().getViewRange().getMin()).isWithin(0).of(TimeUnit.SECONDS.toMicros(1));
     assertThat(myProfilers.getTimeline().getViewRange().getMax()).isWithin(0).of(TimeUnit.SECONDS.toMicros(2));
     assertThat(myProfilers.getTimeline().isStreaming()).isFalse();
@@ -904,14 +904,14 @@ public final class StudioProfilersTest {
     myProfilers.getTimeline().getViewRange().set(viewRangeMin, viewRangeMax);
 
     // Navigate back to the ongoing session should still use the default zoom
-    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionArtifacts().get(0).getSession());
+    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionItems().get(0).getSession());
     assertThat(myProfilers.getTimeline().getViewRange().getMin()).isWithin(0).of(-StreamingTimeline.DEFAULT_VIEW_LENGTH_US);
     assertThat(myProfilers.getTimeline().getViewRange().getMax()).isWithin(0).of(0);
     assertThat(myProfilers.getTimeline().isStreaming()).isTrue();
     assertThat(myProfilers.getTimeline().isPaused()).isFalse();
 
     // Navigate again to the finished session should use the last view range
-    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionArtifacts().get(1).getSession());
+    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionItems().get(1).getSession());
     assertThat(myProfilers.getTimeline().getViewRange().getMin()).isWithin(0).of(viewRangeMin);
     assertThat(myProfilers.getTimeline().getViewRange().getMax()).isWithin(0).of(viewRangeMax);
     assertThat(myProfilers.getTimeline().isStreaming()).isFalse();
@@ -920,7 +920,7 @@ public final class StudioProfilersTest {
     // Arbitrarily setting the view range to something beyond the data range should force the timeline to clamp to data range.
     myProfilers.getTimeline().getViewRange().set(TimeUnit.SECONDS.toMicros(-10), TimeUnit.SECONDS.toMicros(10));
     myProfilers.getSessionsManager().setSession(Common.Session.getDefaultInstance());
-    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionArtifacts().get(1).getSession());
+    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionItems().get(1).getSession());
     assertThat(myProfilers.getTimeline().getViewRange().getMin()).isWithin(0).of(TimeUnit.SECONDS.toMicros(1));
     assertThat(myProfilers.getTimeline().getViewRange().getMax()).isWithin(0).of(TimeUnit.SECONDS.toMicros(2));
     assertThat(myProfilers.getTimeline().isStreaming()).isFalse();
@@ -949,12 +949,12 @@ public final class StudioProfilersTest {
     Utils.ensureLiveTaskHandler(myProfilers);
     myProfilers.getSessionsManager().setCurrentTaskType(ProfilerTaskType.LIVE_VIEW);
 
-    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionArtifacts().get(0).getSession());
+    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionItems().get(0).getSession());
     assertThat(myProfilers.getSessionsManager().getSelectedSession().getSessionId()).isEqualTo(ongoingSession.getSessionId());
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
     assertThat(myProfilers.getSessionsManager().getSelectedSession().getSessionId()).isEqualTo(ongoingSession.getSessionId());
 
-    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionArtifacts().get(1).getSession());
+    myProfilers.getSessionsManager().setSession(myProfilers.getSessionsManager().getSessionItems().get(1).getSession());
     assertThat(myProfilers.getSessionsManager().getSelectedSession().getSessionId()).isEqualTo(finishedSession.getSessionId());
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
     assertThat(myProfilers.getSessionsManager().getSelectedSession().getSessionId()).isEqualTo(finishedSession.getSessionId());

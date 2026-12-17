@@ -69,7 +69,7 @@ class NativeAllocationsTaskHandlerTest(private val myExposureLevel: ExposureLeve
     myProfilers.addTaskHandler(ProfilerTaskType.NATIVE_ALLOCATIONS, myNativeAllocationsTaskHandler)
     MemoryProfilerTestUtils.setMockStartTraceStatus(myTransportService, myTimer, Trace.TraceStartStatus.Status.SUCCESS)
 
-    assertThat(myManager.sessionArtifacts).isEmpty()
+    assertThat(myManager.sessionItems).isEmpty()
     assertThat(myManager.selectedSession).isEqualTo(Common.Session.getDefaultInstance())
     assertThat(myManager.profilingSession).isEqualTo(Common.Session.getDefaultInstance())
   }

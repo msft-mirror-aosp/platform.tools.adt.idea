@@ -63,7 +63,7 @@ class JavaKotlinMethodRecordingTaskHandlerTest(private val myExposureLevel: Expo
     myManager = myProfilers.sessionsManager
     myJavaKotlinMethodRecordingTaskHandler = JavaKotlinMethodRecordingTaskHandler(myManager)
     myProfilers.addTaskHandler(ProfilerTaskType.JAVA_KOTLIN_METHOD_RECORDING, myJavaKotlinMethodRecordingTaskHandler)
-    assertThat(myManager.sessionArtifacts).isEmpty()
+    assertThat(myManager.sessionItems).isEmpty()
     assertThat(myManager.selectedSession).isEqualTo(Common.Session.getDefaultInstance())
     assertThat(myManager.profilingSession).isEqualTo(Common.Session.getDefaultInstance())
   }

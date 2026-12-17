@@ -61,8 +61,8 @@ class CpuCaptureSessionArtifactTest {
       FakeTransportService.FAKE_PROCESS,
     )
     sessionsManager.update()
-    assertThat(sessionsManager.sessionArtifacts.size).isEqualTo(1)
-    sessionItem = sessionsManager.sessionArtifacts[0] as SessionItem
+    assertThat(sessionsManager.sessionItems.size).isEqualTo(1)
+    sessionItem = sessionsManager.sessionItems[0]
   }
 
   @Test
