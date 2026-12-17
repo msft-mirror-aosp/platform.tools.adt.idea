@@ -24,14 +24,17 @@ import com.android.tools.idea.gradle.util.LocalProperties
 import com.android.tools.idea.progress.StudioLoggerProgressIndicator
 import com.android.tools.idea.sdk.AndroidSdks
 import com.android.tools.idea.sdk.IdeSdks
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.invokeAndWaitIfNeeded
 import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.projectRoots.ProjectJdkTable
 import com.intellij.openapi.projectRoots.Sdk
 import com.intellij.openapi.roots.OrderRootType.CLASSES
+import com.intellij.openapi.util.ThrowableComputable
 import com.intellij.openapi.util.io.FileUtil.filesEqual
 import com.intellij.openapi.vfs.VfsUtilCore.virtualToIoFile
 import java.io.File
@@ -92,27 +95,37 @@ fun AndroidSdks.computeSdkReloadingAsNeeded(
 
   // 3 - We may have had an Sdk downloaded by AGP and it has not yet been registered by studio. Here we attempt to
   // find any unregistered sdks.
-  val progress = StudioLoggerProgressIndicator(SdkSync::class.java)
-  ProgressManager.getInstance()
-    .runProcessWithProgressSynchronously(
-      { tryToChooseSdkHandler().getRepoManager(progress).reloadLocalIfNeeded(progress) },
-      "Reloading SDKs",
-      false,
-      project,
-    )
+  val reloadAndCreateSdk = {
+    val progress = StudioLoggerProgressIndicator(SdkSync::class.java)
+    tryToChooseSdkHandler().getRepoManager(progress).reloadLocalIfNeeded(progress)
+    val androidSdkHomePath = ideSdks.androidSdkPath
+    if (androidSdkHomePath == null) {
+      false to null
+    } else {
+      true to tryToCreate(androidSdkHomePath, compileTarget)
+    }
+  }
+  val (androidSdkHomeFound, newSdk) =
+    if (ApplicationManager.getApplication().isDispatchThread) {
+      ProgressManager.getInstance()
+        .runProcessWithProgressSynchronously(
+          ThrowableComputable<Pair<Boolean, Sdk?>, RuntimeException> { reloadAndCreateSdk() },
+          "Reloading SDKs",
+          false,
+          project,
+        ) ?: throw ProcessCanceledException()
+    } else {
+      reloadAndCreateSdk()
+    }
 
-  val androidSdkHomePath = ideSdks.androidSdkPath
-  if (androidSdkHomePath == null) {
+  if (!androidSdkHomeFound) {
     logAndroidSdkHomeNotFound()
     return null
   }
 
-  var newSdk: Sdk? = null
-  invokeAndWaitIfNeeded { newSdk = runWriteAction { tryToCreate(androidSdkHomePath, compileTarget) } }
-
   if (newSdk != null) {
-    logSdkFound(newSdk as Sdk, moduleDisplayName)
-    return (newSdk as Sdk)
+    logSdkFound(newSdk, moduleDisplayName)
+    return newSdk
   }
 
   // 4 - We might have an SDK add-on being used attempt to find the SDK for an addon.

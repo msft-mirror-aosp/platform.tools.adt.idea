@@ -22,12 +22,19 @@ import com.android.tools.idea.sdk.IdeSdks
 import com.android.tools.idea.testing.AndroidGradleProjectRule
 import com.android.tools.idea.testing.TestProjectPaths
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.projectRoots.ProjectJdkTable
 import com.intellij.openapi.projectRoots.Sdk
+import com.intellij.openapi.roots.OrderRootType
 import com.intellij.openapi.roots.RootProvider
 import com.intellij.testFramework.replaceService
 import java.io.File
+import org.jetbrains.android.sdk.AndroidSdkAdditionalData
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -57,17 +64,48 @@ class SdkSyncUtilTest {
 
   @Test
   fun testComputeSdkRepoReloads() {
+    val callingThread = Thread.currentThread()
+    assertFalse(ApplicationManager.getApplication().isDispatchThread)
     val repoManager = mock<RepoManager>()
     val sdkHandler = AndroidSdkHandler(null, null, repoManager)
     whenever(androidSdks.findSuitableAndroidSdk("WantedCompileTarget")).thenReturn(null)
     whenever(androidSdks.tryToChooseSdkHandler()).thenReturn(sdkHandler)
+    whenever(repoManager.reloadLocalIfNeeded(any())).thenAnswer {
+      assertEquals(callingThread, Thread.currentThread())
+    }
     whenever(androidSdks.tryToCreate(any(), any())).thenAnswer {
-      ApplicationManager.getApplication().assertWriteAccessAllowed()
+      assertEquals(callingThread, Thread.currentThread())
+      assertFalse(ApplicationManager.getApplication().isDispatchThread)
+      assertFalse(ApplicationManager.getApplication().isWriteAccessAllowed)
       sdk
     }
 
     assertEquals(sdk, androidSdks.computeSdkReloadingAsNeeded(project, "ModuleName", "WatchedCompileTarget", listOf(), ideSdks))
 
+    verify(repoManager).reloadLocalIfNeeded(any())
+  }
+
+  @Test
+  fun testComputeSdkRepoReloadsFromEdt() {
+    val repoManager = mock<RepoManager>()
+    val sdkHandler = AndroidSdkHandler(null, null, repoManager)
+    whenever(androidSdks.findSuitableAndroidSdk("WantedCompileTarget")).thenReturn(null)
+    whenever(androidSdks.tryToChooseSdkHandler()).thenReturn(sdkHandler)
+    whenever(repoManager.reloadLocalIfNeeded(any())).thenAnswer {
+      assertFalse(ApplicationManager.getApplication().isDispatchThread)
+    }
+    whenever(androidSdks.tryToCreate(any(), any())).thenAnswer {
+      assertFalse(ApplicationManager.getApplication().isDispatchThread)
+      assertFalse(ApplicationManager.getApplication().isWriteAccessAllowed)
+      sdk
+    }
+
+    var result: Sdk? = null
+    ApplicationManager.getApplication().invokeAndWait {
+      result = androidSdks.computeSdkReloadingAsNeeded(project, "ModuleName", "WatchedCompileTarget", listOf(), ideSdks)
+    }
+
+    assertEquals(sdk, result)
     verify(repoManager).reloadLocalIfNeeded(any())
   }
 
@@ -82,7 +120,8 @@ class SdkSyncUtilTest {
     whenever(sdk.rootProvider).thenReturn(rootProvider)
     whenever(androidSdks.tryToChooseSdkHandler()).thenReturn(sdkHandler)
     whenever(androidSdks.tryToCreate(any(), any())).thenAnswer {
-      ApplicationManager.getApplication().assertWriteAccessAllowed()
+      assertFalse(ApplicationManager.getApplication().isDispatchThread)
+      assertFalse(ApplicationManager.getApplication().isWriteAccessAllowed)
       sdk
     }
 
@@ -114,5 +153,24 @@ class SdkSyncUtilTest {
         ideSdks,
       ),
     )
+  }
+
+  @Test
+  fun testComputeSdkCreatesMissingAndroidSdkWithRealAndroidSdks() {
+    val realAndroidSdks = AndroidSdks.getInstance()
+    val realIdeSdks = IdeSdks.getInstance()
+    val existingSdk = realAndroidSdks.allAndroidSdks.first()
+    val compileTarget = AndroidSdkAdditionalData.from(existingSdk)!!.buildTargetHashString!!
+    val removedSdks = realAndroidSdks.allAndroidSdks.filter { AndroidSdkAdditionalData.from(it)?.buildTargetHashString == compileTarget }
+
+    WriteAction.runAndWait<RuntimeException> { removedSdks.forEach { ProjectJdkTable.getInstance().removeJdk(it) } }
+    assertNull(realAndroidSdks.findSuitableAndroidSdk(compileTarget))
+
+    val createdSdk = realAndroidSdks.computeSdkReloadingAsNeeded(project, "ModuleName", compileTarget, listOf(), realIdeSdks)
+
+    assertNotNull(createdSdk)
+    assertEquals(compileTarget, AndroidSdkAdditionalData.from(createdSdk!!)?.buildTargetHashString)
+    assertTrue(createdSdk.rootProvider.getFiles(OrderRootType.CLASSES).isNotEmpty())
+    assertEquals(createdSdk, realAndroidSdks.findSuitableAndroidSdk(compileTarget))
   }
 }
