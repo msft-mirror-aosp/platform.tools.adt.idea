@@ -173,9 +173,7 @@ class DexBytecodeInspectorImpl : DexBytecodeInspector, BytecodeInspector {
     return instruction.opcode.isReturn() && instruction.index != bytecode.getLastInstructionOfLastLine()?.index
   }
 
-  // TODO(b/594208784): Add override and remove @Suppress("unused") once IDEA-396856 is merged.
-  @Suppress("unused")
-  fun removeSameLineLocations(method: Method, locations: List<Location>): List<Location> {
+  override fun removeSameLineLocations(method: Method, locations: List<Location>): List<Location> {
     if (locations.size < 2) {
       return locations
     }
