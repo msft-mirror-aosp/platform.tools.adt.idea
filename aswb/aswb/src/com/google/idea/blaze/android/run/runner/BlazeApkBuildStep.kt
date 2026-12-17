@@ -23,6 +23,8 @@ import com.google.idea.blaze.base.bazel.BuildSystem.BuildInvoker
 import com.google.idea.blaze.base.command.BlazeCommand
 import com.google.idea.blaze.base.command.BlazeCommandName
 import com.google.idea.blaze.base.command.buildresult.BuildResultParser
+import com.google.idea.blaze.base.model.primitives.WorkspaceRoot
+import com.google.idea.blaze.base.qsync.BuildDependenciesLockService
 import com.google.idea.blaze.base.scope.BlazeContext
 import com.google.idea.blaze.base.scope.output.StatusOutput
 import com.google.idea.blaze.base.sync.aspects.BlazeBuildOutputs
@@ -31,8 +33,12 @@ import com.google.idea.blaze.common.Interners
 import com.google.idea.blaze.common.Label
 import com.google.idea.blaze.exception.BuildException
 import com.google.idea.common.experiments.BoolExperiment
+import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.util.application
 
 /** Blaze specific build flow for android_binary builds. */
 class BlazeApkBuildStep(
@@ -69,10 +75,22 @@ class BlazeApkBuildStep(
       command.addBlazeFlags(NativeSymbolFinder.getInstances().map { it.additionalBuildFlags })
     }
 
-    liveEditDataExtractor?.prepareInvocation(context, buildInvoker, command)
-
-    val buildOutputs =
+    val workspaceLock =
+      if (liveEditDataExtractor != null) {
+        application.service<BuildDependenciesLockService>().lockWorkspace(WorkspaceRoot.fromProject(project).path().toString())
+      } else {
+        null
+      }
+    return workspaceLock.use {
+      val wasInterrupted = Thread.interrupted()
+      ProgressManager.checkCanceled()
+      if (context.isCancelled || wasInterrupted) {
+        context.setCancelled()
+        throw ProcessCanceledException()
+      }
       try {
+        liveEditDataExtractor?.prepareInvocation(context, buildInvoker, command)
+
         val buildOutputs =
           buildInvoker.invoke(command, context) { streamProvider ->
             BlazeBuildOutputs.fromParsedBepOutput(BuildResultParser.getBuildOutput(streamProvider, Interners.STRING))
@@ -86,8 +104,7 @@ class BlazeApkBuildStep(
         context.handleException("Failed to build APK", e)
         throw e
       }
-
-    return buildOutputs
+    }
   }
 
   companion object {
