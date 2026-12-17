@@ -19,6 +19,7 @@ import com.android.ide.common.resources.Locale
 import com.android.sdklib.AndroidVersion
 import com.android.sdklib.IAndroidTarget
 import com.android.sdklib.devices.Device
+import com.android.sdklib.getFullApiName
 import com.android.tools.idea.compose.pickers.base.enumsupport.EnumSupportValuesProvider
 import com.android.tools.idea.compose.pickers.base.enumsupport.EnumValuesProvider
 import com.android.tools.idea.compose.pickers.common.enumsupport.PsiCallEnumSupportValuesProvider
@@ -46,7 +47,9 @@ import com.intellij.util.text.nullize
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.annotations.VisibleForTesting
 
-@VisibleForTesting internal fun IAndroidTarget.displayName(): String = "${version.apiLevel}${versionName?.let { " (Android $it)" } ?: ""}"
+// Avoid versionName because preview targets resolve it from their base API level.
+@VisibleForTesting
+internal fun IAndroidTarget.displayName(): String = version.getFullApiName(includeReleaseName = true, includeMinorVersion = false)
 
 object PreviewPickerValuesProvider {
   @JvmStatic

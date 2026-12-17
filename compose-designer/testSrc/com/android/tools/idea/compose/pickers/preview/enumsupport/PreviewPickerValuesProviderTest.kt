@@ -16,6 +16,8 @@
 package com.android.tools.idea.compose.pickers.preview.enumsupport
 
 import com.android.SdkConstants
+import com.android.sdklib.AndroidVersion
+import com.android.sdklib.SdkVersionInfo
 import com.android.sdklib.internal.androidTarget.MockPlatformTarget
 import com.android.tools.idea.compose.preview.COMPOSABLE_ANNOTATION_FQN
 import com.android.tools.idea.compose.preview.PREVIEW_TOOLING_PACKAGE
@@ -195,16 +197,44 @@ class PreviewPickerValuesProviderTest {
 
   @Test
   fun testIAndroidTargetDisplayNameHandlesNulls() {
-    val target =
-      object : MockPlatformTarget(35, 1) {
-        override fun getVersionName(): String = "name"
+    val unknownApiLevel = SdkVersionInfo.HIGHEST_KNOWN_API + 1
+    val knownStableTarget = MockPlatformTarget(AndroidVersion(35), 1)
+    val unknownReleaseTarget = MockPlatformTarget(AndroidVersion(unknownApiLevel), 1)
+    assertEquals("API 35 (Android 15.0)", knownStableTarget.displayName())
+    assertEquals("API $unknownApiLevel", unknownReleaseTarget.displayName())
+  }
+
+  @Test
+  fun testIAndroidTargetDisplayNameForPreviewTargets() {
+    // Preview targets resolve versionName from their base API level, so displayName ignores
+    // getVersionName overrides and formats AndroidVersion directly.
+    val betaApi38Target =
+      object : MockPlatformTarget(AndroidVersion(38, 0, "DEV", null, true).withBetaNumber(1), 1) {
+        override fun getVersionName(): String = "17.0"
       }
-    val nullVersionTarget =
-      object : MockPlatformTarget(35, 1) {
-        override fun getVersionName(): String? = null
+    val betaApi37Target =
+      object : MockPlatformTarget(AndroidVersion(37, 0, "DEV", null, true).withBetaNumber(1), 1) {
+        override fun getVersionName(): String = "16.0"
       }
-    assertEquals("35 (Android name)", target.displayName())
-    assertEquals("35", nullVersionTarget.displayName())
+    val canaryTarget =
+      object : MockPlatformTarget(AndroidVersion(37).withCanaryNumber(20261004), 1) {
+        override fun getVersionName(): String = "17.0"
+      }
+    val stableApi37Target =
+      object : MockPlatformTarget(37, 1) {
+        override fun getVersionName(): String = "17.0"
+      }
+    val stableApi37MinorTarget = MockPlatformTarget(AndroidVersion(37, 2), 1)
+    val codenameOnlyPreviewTarget =
+      object : MockPlatformTarget(AndroidVersion(33, 0, "T", null, true), 1) {
+        override fun getVersionName(): String = "13.0"
+      }
+    assertEquals("API 38.0-beta1", betaApi38Target.displayName())
+    assertEquals("API 37.0-beta1", betaApi37Target.displayName())
+    assertEquals("API Canary Preview (20261004)", canaryTarget.displayName())
+    assertEquals("API 37 (Android 17.0)", stableApi37Target.displayName())
+    assertEquals("API 37 (Android 17.0)", stableApi37MinorTarget.displayName())
+    assertEquals("API T Preview", codenameOnlyPreviewTarget.displayName())
   }
 
   @RunsInEdt

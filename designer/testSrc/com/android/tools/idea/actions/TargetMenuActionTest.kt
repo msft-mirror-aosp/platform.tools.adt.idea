@@ -191,6 +191,23 @@ class TargetMenuActionTest {
     assertThat(newTarget!!.version.apiLevel).isEqualTo(30)
   }
 
+  @Test
+  fun testRenderingTargetLabelForPreviewTargets() {
+    val betaApi38Target = createPlatformTarget(AndroidVersion(38, 0, "DEV", null, true).withBetaNumber(1))
+    val betaApi37Target = createPlatformTarget(AndroidVersion(37, 0, "DEV", null, true).withBetaNumber(1))
+    val canaryTarget = createPlatformTarget(AndroidVersion(37).withCanaryNumber(20261004))
+    val stableApi37Target = createPlatformTarget(AndroidVersion(37))
+    val codenameOnlyPreviewTarget = createPlatformTarget(AndroidVersion(33, 0, "T", null, true))
+    val multiLetterCodenamePreviewTarget = createPlatformTarget(AndroidVersion(36, 0, "Baklava", null, true))
+
+    assertThat(TargetMenuAction.getRenderingTargetLabel(betaApi38Target, true)).isEqualTo("38.0-beta1")
+    assertThat(TargetMenuAction.getRenderingTargetLabel(betaApi37Target, true)).isEqualTo("37.0-beta1")
+    assertThat(TargetMenuAction.getRenderingTargetLabel(canaryTarget, true)).isEqualTo("canary-20261004")
+    assertThat(TargetMenuAction.getRenderingTargetLabel(stableApi37Target, true)).isEqualTo("37")
+    assertThat(TargetMenuAction.getRenderingTargetLabel(codenameOnlyPreviewTarget, true)).isEqualTo("T")
+    assertThat(TargetMenuAction.getRenderingTargetLabel(multiLetterCodenamePreviewTarget, true)).isEqualTo("Baklava")
+  }
+
   private fun createSpiedConfigurationManager(): ConfigurationManager {
     val manager = ConfigurationManager.getOrCreateInstance(projectRule.module)
     val spied = spy(manager)
@@ -218,6 +235,13 @@ class TargetMenuActionTest {
     whenever(target.version).thenReturn(AndroidVersion(level, minorLevel))
     whenever(target.revision).thenReturn(revision)
     whenever(target.hasRenderingLibrary()).thenReturn(true)
+    whenever(target.isPlatform).thenReturn(true)
+    return target
+  }
+
+  private fun createPlatformTarget(androidVersion: AndroidVersion): IAndroidTarget {
+    val target = mock<IAndroidTarget>()
+    whenever(target.version).thenReturn(androidVersion)
     whenever(target.isPlatform).thenReturn(true)
     return target
   }
