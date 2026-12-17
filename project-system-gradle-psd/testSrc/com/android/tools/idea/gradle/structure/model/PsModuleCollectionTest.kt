@@ -17,6 +17,7 @@ package com.android.tools.idea.gradle.structure.model
 
 import com.android.tools.idea.gradle.dsl.api.GradleModelProvider
 import com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.STRING_TYPE
+import com.android.tools.idea.gradle.project.sync.issues.SyncIssues
 import com.android.tools.idea.gradle.project.sync.snapshots.AndroidCoreTestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProjectDefinition.Companion.prepareTestProject
 import com.android.tools.idea.gradle.project.sync.snapshots.replaceContent
@@ -149,6 +150,73 @@ class PsModuleCollectionTest {
         )
 
       assertThat(project.findModuleByGradlePath(":nested2:trans")?.moduleKind).isEqualTo(ModuleKind.EMPTY)
+    }
+  }
+
+  @Test
+  fun testBrokenAndroidModuleInResilientSync_notDuplicated() {
+    val preparedProject = projectRule.prepareTestProject(AndroidCoreTestProject.PSD_PROJECT_DIR)
+    preparedProject.root
+      .resolve("module/lib/build.gradle")
+      .appendText(
+        "\n" +
+          """
+          android {
+            sourceSets.main.java.srcDir({ throw new RuntimeException("Broken model builder") })
+          }
+          """
+            .trimIndent()
+      )
+
+    projectRule.psTestWithProject(preparedProject, resolveModels = true, expectSyncFailing = true) {
+      assertThat(project.modules.map { it.gradlePath }).containsExactly(":app", ":lib", ":jav")
+
+      val appModule = project.findModuleByGradlePath(":app") as PsAndroidModule
+      assertThat(appModule.resolvedModel).isNotNull()
+
+      val javModule = project.findModuleByGradlePath(":jav") as PsJavaModule
+      assertThat(javModule.resolvedModel).isNotNull()
+
+      val libModule = project.findModuleByGradlePath(":lib") as PsAndroidModule
+      assertThat(libModule.projectType).isEqualTo(PsModuleType.ANDROID_LIBRARY)
+      assertThat(libModule.resolvedModel).isNull()
+      assertThat(libModule.parsedModel).isNotNull()
+    }
+  }
+
+  @Test
+  fun testResolvedAndParsedKindMismatch_notDuplicated() {
+    val preparedProject = projectRule.prepareTestProject(AndroidCoreTestProject.PSD_SAMPLE_GROOVY)
+    preparedProject.root.resolve("settings.gradle").writeText("include ':app', ':lib', ':jav'")
+    preparedProject.root.resolve("app/build.gradle").replaceContent { it.replace("dynamicFeatures = [\":dyn_feature\"]", "") }
+    projectRule.psTestWithProject(preparedProject, resolveModels = true) {
+      val appResolvedModel = (project.findModuleByGradlePath(":app") as PsAndroidModule).resolvedModel!!
+      val javResolvedModel = (project.findModuleByGradlePath(":jav") as PsJavaModule).resolvedModel!!
+      val libBuildFile = File(resolvedProject.basePath, "lib/build.gradle").absolutePath
+      val javBuildFile = File(resolvedProject.basePath, "jav/build.gradle").absolutePath
+      project.refreshFrom(
+        listOf(
+          PsResolvedModuleModel.PsJavaModuleResolvedModel(
+            gradlePath = ":lib",
+            buildFile = libBuildFile,
+            model = javResolvedModel,
+            dependencies = null,
+            syncIssues = SyncIssues.EMPTY,
+          ),
+          PsResolvedModuleModel.PsAndroidModuleResolvedModel(
+            gradlePath = ":jav",
+            buildFile = javBuildFile,
+            model = appResolvedModel,
+            nativeModel = null,
+            syncIssues = SyncIssues.EMPTY,
+          ),
+        )
+      )
+
+      assertThat(project.modules.map { it.gradlePath }).containsExactly(":app", ":lib", ":jav")
+      assertThat(project.findModuleByGradlePath(":lib")).isInstanceOf(PsAndroidModule::class.java)
+      assertThat((project.findModuleByGradlePath(":lib") as PsAndroidModule).resolvedModel).isNull()
+      assertThat(project.findModuleByGradlePath(":jav")).isInstanceOf(PsAndroidModule::class.java)
     }
   }
 }

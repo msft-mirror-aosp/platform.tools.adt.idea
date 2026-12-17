@@ -31,7 +31,6 @@ import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
-import com.intellij.util.containers.mapSmartSet
 import java.io.File
 
 enum class ModuleKind {
@@ -51,47 +50,59 @@ class PsModuleCollection(parent: PsProjectImpl) : PsMutableCollectionBase<PsModu
   }
 
   override fun getKeys(from: PsProjectImpl): Set<ModuleKey> {
-    val result = mutableSetOf<ModuleKey>()
+    val result = mutableMapOf<String, ModuleKind>()
     val projectParsedModel = from.parsedModel
     val resolvedModules = from.getResolvedModuleModelsByGradlePath()
     for ((gradlePath, resolvedModel) in resolvedModules) {
       val moduleParsedModel = gradleModuleParsedModel(resolvedModel, projectParsedModel, gradlePath)
-      when {
-        moduleParsedModel == null -> result.add(ModuleKey(ModuleKind.EMPTY, gradlePath))
-        resolvedModel is PsResolvedModuleModel.PsAndroidModuleResolvedModel -> result.add(ModuleKey(ModuleKind.ANDROID, gradlePath))
-        resolvedModel is PsResolvedModuleModel.PsJavaModuleResolvedModel -> result.add(ModuleKey(ModuleKind.JAVA, gradlePath))
-      }
-    }
-    parent.parsedModel.modules.forEach { path ->
-      val buildModel = projectParsedModel.getBuildModelByGradlePath(path)
-      val moduleType = buildModel?.parsedModelModuleType()
-      val moduleKey =
-        when (moduleType) {
-          PsModuleType.JAVA -> ModuleKey(ModuleKind.JAVA, path)
-          PsModuleType.ANDROID_APP,
-          PsModuleType.ANDROID_DYNAMIC_FEATURE,
-          PsModuleType.ANDROID_FEATURE,
-          PsModuleType.ANDROID_INSTANTAPP,
-          PsModuleType.ANDROID_LIBRARY,
-          PsModuleType.ANDROID_FUSED_LIBRARY,
-          PsModuleType.ANDROID_KMP_LIBRARY,
-          PsModuleType.ANDROID_TEST -> ModuleKey(ModuleKind.ANDROID, path)
-          null,
-          PsModuleType.UNKNOWN -> null
+      val kind =
+        if (moduleParsedModel == null) {
+          ModuleKind.EMPTY
+        } else {
+          when (resolvedModel) {
+            is PsResolvedModuleModel.PsAndroidModuleResolvedModel -> ModuleKind.ANDROID
+            is PsResolvedModuleModel.PsJavaModuleResolvedModel ->
+              // GradleResolver falls back to PsJavaModuleResolvedModel whenever GradleAndroidModelData is absent
+              // (e.g. a broken Android module in resilient sync); preserve ANDROID when the build file declares an Android plugin.
+              if (moduleParsedModel.parsedModelModuleType().toModuleKind() == ModuleKind.ANDROID) ModuleKind.ANDROID else ModuleKind.JAVA
+          }
         }
-      moduleKey?.let { result.add(it) }
+      result[gradlePath] = kind
+    }
+    projectParsedModel.modules.forEach { path ->
+      if (result.containsKey(path) && result[path] != ModuleKind.EMPTY) return@forEach
+      val buildModel = projectParsedModel.getBuildModelByGradlePath(path)
+      val kind = buildModel?.parsedModelModuleType().toModuleKind()
+      if (kind != null) {
+        result[path] = kind
+      }
     }
 
     // Add non-existing mid-hierarchy modules as empty modules.
-    val declaredPaths = result.mapSmartSet { it.gradlePath }
+    val declaredPaths = result.keys.toSet()
     declaredPaths
       .flatMap { GradleProjectSystemUtil.getAllParentModulesPaths(it) }
       .filterNot { declaredPaths.contains(it) }
       .distinct()
-      .forEach { result.add(ModuleKey(ModuleKind.EMPTY, it)) }
+      .forEach { result[it] = ModuleKind.EMPTY }
 
-    return result.sortedBy { it.gradlePath }.toSet()
+    return result.entries.sortedBy { it.key }.map { (gradlePath, kind) -> ModuleKey(kind, gradlePath) }.toSet()
   }
+
+  private fun PsModuleType?.toModuleKind(): ModuleKind? =
+    when (this) {
+      PsModuleType.JAVA -> ModuleKind.JAVA
+      PsModuleType.ANDROID_APP,
+      PsModuleType.ANDROID_DYNAMIC_FEATURE,
+      PsModuleType.ANDROID_FEATURE,
+      PsModuleType.ANDROID_INSTANTAPP,
+      PsModuleType.ANDROID_LIBRARY,
+      PsModuleType.ANDROID_FUSED_LIBRARY,
+      PsModuleType.ANDROID_KMP_LIBRARY,
+      PsModuleType.ANDROID_TEST -> ModuleKind.ANDROID
+      null,
+      PsModuleType.UNKNOWN -> null
+    }
 
   override fun create(key: ModuleKey): PsModule =
     when (key.kind) {
