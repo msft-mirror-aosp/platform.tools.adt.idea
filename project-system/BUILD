@@ -41,6 +41,7 @@ iml_module(
         "//tools/adt/idea/project-system:intellij.android.projectSystem",
         "//tools/base/common:studio.android.sdktools.common",
         "//tools/adt/idea/.idea/libraries:mockito-kotlin",
+        "@intellij//:intellij.java.ui",
     ],
     test_srcs = ["testSrc"],
     visibility = ["//visibility:public"],
