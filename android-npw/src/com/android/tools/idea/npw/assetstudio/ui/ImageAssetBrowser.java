@@ -19,17 +19,17 @@ import com.android.tools.idea.npw.assetstudio.assets.ImageAsset;
 import com.android.tools.idea.observable.BindingsManager;
 import com.android.tools.idea.observable.InvalidationListener;
 import com.android.tools.idea.observable.ui.TextProperty;
-import com.android.utils.SdkUtils;
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.openapi.util.text.StringUtil;
-import com.intellij.openapi.vfs.VirtualFile;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import javax.imageio.ImageIO;
 import org.jetbrains.annotations.NotNull;
 
@@ -45,7 +45,8 @@ public final class ImageAssetBrowser extends TextFieldWithBrowseButton implement
   @NotNull private final List<ActionListener> myListeners = new ArrayList<>(1);
 
   public ImageAssetBrowser() {
-    addBrowseFolderListener(null, FileChooserDescriptorFactory.createSingleFileNoJarsDescriptor().withFileFilter(ImageAssetBrowser::isImageFile));
+    addBrowseFolderListener(
+      null, FileChooserDescriptorFactory.createSingleFileNoJarsDescriptor().withExtensionFilter("Image files", IMAGE_FILE_SUFFIXES));
     // Set a fixed column count so long file paths do not inflate the preferred width of the parent scroll pane.
     getTextField().setColumns(15);
 
@@ -80,23 +81,15 @@ public final class ImageAssetBrowser extends TextFieldWithBrowseButton implement
     myListeners.clear();
   }
 
-  private static boolean isImageFile(@NotNull VirtualFile file) {
-    String path = file.getPath();
-    for (String suffix : IMAGE_FILE_SUFFIXES) {
-      if (SdkUtils.endsWithIgnoreCase(path, suffix) &&
-          path.length() > suffix.length() && path.charAt(path.length() - suffix.length() - 1) == '.') {
-        return true;
+  private static String[] getImageFileSuffixes() {
+    Set<String> suffixes = new LinkedHashSet<>();
+    suffixes.add("svg");
+    suffixes.add("xml");
+    for (String suffix : ImageIO.getReaderFileSuffixes()) {
+      if (!suffix.isEmpty()) {
+        suffixes.add(suffix);
       }
     }
-    return false;
-  }
-
-  private static String[] getImageFileSuffixes() {
-    String[] rasterSuffixes = ImageIO.getReaderFileSuffixes();
-    String[] suffixes = new String[rasterSuffixes.length + 2];
-    suffixes[0] = "svg";
-    suffixes[1] = "xml";
-    System.arraycopy(rasterSuffixes, 0, suffixes, 2, rasterSuffixes.length);
-    return suffixes;
+    return suffixes.toArray(new String[0]);
   }
 }
