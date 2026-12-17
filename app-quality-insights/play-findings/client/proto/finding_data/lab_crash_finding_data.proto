@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package com.android.tools.idea.findings.proto;
+
+option java_multiple_files = true;
+option java_outer_classname = "LabCrashFindingDataProto";
+option java_package = "com.android.tools.idea.findings.proto";
+
+// Representation of Finding.finding_data (Struct) for
+// Finding.Type.LAB_CRASH_NO_TELEMETRY and Finding.Type.LAB_CRASH_SIXTEEN_KB.
+message LabCrashFindingData {
+  // Error message of the crash cluster, typically the exception message from
+  // the stack trace.
+  string error_message = 1;
+}

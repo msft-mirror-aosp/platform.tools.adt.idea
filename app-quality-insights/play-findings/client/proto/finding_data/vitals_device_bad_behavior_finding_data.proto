@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package com.android.tools.idea.findings.proto;
+
+option java_multiple_files = true;
+option java_outer_classname = "VitalsDeviceBadBehaviorFindingDataProto";
+option java_package = "com.android.tools.idea.findings.proto";
+
+// Representation of Finding.finding_data (Struct) for
+// Finding.Type.VITALS_DEVICE_BAD_BEHAVIOR.
+message VitalsDeviceBadBehaviorFindingData {
+  // Play Developer Reporting API metric set containing the metric
+  // (for example, "vitals.crashrate").
+  string metric_set = 1;
+
+  // Name of the metric within the metric set.
+  string metric = 2;
+
+  // Exceeded per-device bad behavior threshold, in [0, 1].
+  double threshold = 3;
+
+  // Number of affected device models in the relevant period.
+  int64 affected_device_model_count = 4;
+
+  // Severity of the bad behavior.
+  enum Type {
+    // Default value. This value is unused.
+    TYPE_UNSPECIFIED = 0;
+
+    // Persistent bad behavior over 28 days.
+    BAD_BEHAVIOR = 1;
+
+    // Emerging bad behavior over 7 days.
+    EMERGING_BAD_BEHAVIOR = 2;
+  }
+
+  // Bad behavior severity type.
+  Type bad_behavior_type = 5;
+
+  // Fraction of app installs affected across these device models, in [0, 1].
+  double affected_installs_ratio = 6;
+}

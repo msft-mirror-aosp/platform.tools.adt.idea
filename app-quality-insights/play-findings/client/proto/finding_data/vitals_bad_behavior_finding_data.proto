@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package com.android.tools.idea.findings.proto;
+
+option java_multiple_files = true;
+option java_outer_classname = "VitalsBadBehaviorFindingDataProto";
+option java_package = "com.android.tools.idea.findings.proto";
+
+// Representation of Finding.finding_data (Struct) for
+// Finding.Type.VITALS_BAD_BEHAVIOR.
+message VitalsBadBehaviorFindingData {
+  // Play Developer Reporting API metric set containing the metric
+  // (for example, "vitals.crashrate").
+  string metric_set = 1;
+
+  // Name of the metric within the metric set.
+  string metric = 2;
+
+  // Exceeded bad behavior threshold, in [0, 1].
+  double threshold = 3;
+
+  // Actual detected metric value, in [0, 1].
+  double metric_value = 4;
+}

@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package com.android.tools.idea.findings.proto;
+
+import "google/protobuf/timestamp.proto";
+import "google/type/date.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "VitalsAnomalyFindingDataProto";
+option java_package = "com.android.tools.idea.findings.proto";
+
+// Representation of Finding.finding_data (Struct) for
+// Finding.Type.VITALS_ANOMALY.
+message VitalsAnomalyFindingData {
+  // Play Developer Reporting API metric set containing the anomalous metric
+  // (for example, "vitals.crashrate").
+  string metric_set = 1;
+
+  // Name of the anomalous metric within the metric set.
+  string metric = 2;
+
+  // Date/time of the anomaly.
+  oneof anomaly_time {
+    // For daily anomalies, the date of the anomaly.
+    google.type.Date daily_date = 3;
+
+    // For hourly anomalies, the timestamp of the anomaly.
+    google.protobuf.Timestamp hourly_time = 4;
+  }
+
+  // Anomalous metric value detected at the time of the anomaly, in [0, 1].
+  double metric_value = 5;
+}

@@ -15,14 +15,22 @@
  */
 package com.android.tools.idea.findings.model
 
-import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData.OptimizationFeatureIssue
-import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData.ResourceShrinkingIssue
+import com.android.tools.idea.findings.proto.AppOptimizationBadBehaviorFindingData
+import com.android.tools.idea.findings.proto.AppOptimizationWeakFindingData
+import com.android.tools.idea.findings.proto.AppOptimizationWeakFindingData.OptimizationFeatureIssue
+import com.android.tools.idea.findings.proto.AppOptimizationWeakFindingData.ResourceShrinkingIssue
+import com.android.tools.idea.findings.proto.DrmAppCompatFindingData
+import com.android.tools.idea.findings.proto.EdgeToEdgeCompatFindingData
+import com.android.tools.idea.findings.proto.LabCrashFindingData
+import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData
+import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData.StateLossType
+import com.android.tools.idea.findings.proto.LargeScreensLayoutFindingData
+import com.android.tools.idea.findings.proto.LargeScreensLayoutFindingData.LayoutIssueType
+import com.android.tools.idea.findings.proto.VitalsAnomalyFindingData
+import com.android.tools.idea.findings.proto.VitalsBadBehaviorFindingData
+import com.android.tools.idea.findings.proto.VitalsDeviceBadBehaviorFindingData
 import com.google.play.developer.findings.v2main.Finding as ProtoFinding
-import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
-import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.StateLossType
-import com.google.play.developer.findings.v2main.LargeScreensLayoutFindingData.LayoutIssueType
-import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
-import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
+import com.google.protobuf.Message
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
@@ -56,20 +64,20 @@ private fun formatAnomalyTime(anomaly: VitalsAnomalyFindingData): String? =
   }
 
 /** Returns a human-readable display name for the given [type] and optional [data]. */
-internal fun getFindingDisplayName(type: ProtoFinding.Type, data: ProtoFindingData? = null): String {
+internal fun getFindingDisplayName(type: ProtoFinding.Type, data: Message? = null): String {
   return when (type) {
     ProtoFinding.Type.DRM_APP_COMPAT -> "Bad version of your app protection service"
     ProtoFinding.Type.EDGE_TO_EDGE_COMPAT -> "Edge-to-edge display not supported"
     ProtoFinding.Type.VITALS_ANOMALY -> {
-      val metric = if (data?.hasVitalsAnomaly() == true) formatVitalsMetric(data.vitalsAnomaly.metric) else null
+      val metric = (data as? VitalsAnomalyFindingData)?.let { formatVitalsMetric(it.metric) }
       if (metric != null) "Spike in $metric" else "Unexpected vitals spike"
     }
     ProtoFinding.Type.VITALS_BAD_BEHAVIOR -> {
-      val metric = if (data?.hasVitalsBadBehavior() == true) formatVitalsMetric(data.vitalsBadBehavior.metric) else null
+      val metric = (data as? VitalsBadBehaviorFindingData)?.let { formatVitalsMetric(it.metric) }
       if (metric != null) "$metric exceeds threshold".replaceFirstChar { it.uppercase(Locale.US) } else "Vitals metric exceeds threshold"
     }
     ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR -> {
-      val metric = if (data?.hasVitalsDeviceBadBehavior() == true) formatVitalsMetric(data.vitalsDeviceBadBehavior.metric) else null
+      val metric = (data as? VitalsDeviceBadBehaviorFindingData)?.let { formatVitalsMetric(it.metric) }
       if (metric != null) "$metric exceeds threshold on some devices".replaceFirstChar { it.uppercase(Locale.US) }
       else "Vitals metric exceeds threshold on some devices"
     }
@@ -80,7 +88,7 @@ internal fun getFindingDisplayName(type: ProtoFinding.Type, data: ProtoFindingDa
     ProtoFinding.Type.APP_OPTIMIZATION_WEAK -> "Weak app optimization"
     ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR -> "DEX code optimization below threshold"
     ProtoFinding.Type.LARGE_SCREENS_LAYOUT -> {
-      val issueType = if (data?.hasLargeScreensLayout() == true) data.largeScreensLayout.layoutIssueType else null
+      val issueType = (data as? LargeScreensLayoutFindingData)?.layoutIssueType
       when (issueType) {
         LayoutIssueType.EXCESSIVE_WHITE_SPACE -> "Excessive empty or unused space"
         LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN -> "App does not use the entire screen"
@@ -101,7 +109,7 @@ internal fun getFindingDisplayName(type: ProtoFinding.Type, data: ProtoFindingDa
     ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED -> "Camera preview stretched on large screens"
     ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS -> "Camera preview sideways on large screens"
     ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> {
-      val stateLossType = if (data?.hasLargeScreensContinuity() == true) data.largeScreensContinuity.stateLossType else null
+      val stateLossType = (data as? LargeScreensContinuityFindingData)?.stateLossType
       when (stateLossType) {
         StateLossType.TEXT_INPUT -> "Entered text lost on configuration change"
         StateLossType.SELECTION -> "Selection lost on configuration change"
@@ -121,13 +129,13 @@ internal fun getFindingDisplayName(type: ProtoFinding.Type, data: ProtoFindingDa
 }
 
 /** Generates user-facing description and recommendations for a finding based on its [type] and optional [data]. */
-internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingData? = null): String? {
+internal fun getFindingDescription(type: ProtoFinding.Type, data: Message? = null): String? {
   return when (type) {
     ProtoFinding.Type.DRM_APP_COMPAT -> {
-      if (data?.hasDrmAppCompat() != true) {
+      val drm = data as? DrmAppCompatFindingData
+      if (drm == null) {
         "Your app uses a version of an app protection service with known compatibility issues that may cause crashes or ANRs."
       } else {
-        val drm = data.drmAppCompat
         val remediation =
           if (drm.recommendedDrmVersion.isNotEmpty()) {
             "Protect your app with version ${drm.recommendedDrmVersion} or later, or get in touch with your app protection service provider, ${drm.drmDisplayName}."
@@ -141,16 +149,16 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
     }
 
     ProtoFinding.Type.EDGE_TO_EDGE_COMPAT -> {
-      val customMsg = data?.takeIf { it.hasEdgeToEdgeCompat() }?.edgeToEdgeCompat?.reviewMessage?.takeIf { it.isNotEmpty() }
+      val customMsg = (data as? EdgeToEdgeCompatFindingData)?.reviewMessage?.takeIf { it.isNotEmpty() }
       customMsg
         ?: "Your app does not support edge-to-edge display properly. Update your app to target Android 15 (API level 35) or higher and configure window insets to draw content edge-to-edge."
     }
 
     ProtoFinding.Type.VITALS_ANOMALY -> {
-      if (data?.hasVitalsAnomaly() != true) {
+      val anomaly = data as? VitalsAnomalyFindingData
+      if (anomaly == null) {
         "An anomalous vitals spike was detected. Investigate recent releases or configuration changes affecting user experience."
       } else {
-        val anomaly = data.vitalsAnomaly
         val metric = formatVitalsMetric(anomaly.metric)
         val subject = if (metric != null) "An anomalous spike in $metric" else "An anomalous vitals spike"
         val rate = if (anomaly.metricValue > 0.0) " (${formatPercent(anomaly.metricValue)})" else ""
@@ -160,10 +168,10 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
     }
 
     ProtoFinding.Type.VITALS_BAD_BEHAVIOR -> {
-      if (data?.hasVitalsBadBehavior() != true) {
+      val badBehavior = data as? VitalsBadBehaviorFindingData
+      if (badBehavior == null) {
         "App vitals exceed the overall bad behavior threshold on Google Play."
       } else {
-        val badBehavior = data.vitalsBadBehavior
         val metric = formatVitalsMetric(badBehavior.metric) ?: "vitals"
         val actual = if (badBehavior.metricValue > 0.0) " (actual: ${formatPercent(badBehavior.metricValue)})" else ""
         "Your app's $metric exceeded the bad behavior threshold of ${formatPercent(badBehavior.threshold)}$actual. This negatively impacts discovery and user ratings on Google Play."
@@ -171,10 +179,10 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
     }
 
     ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR -> {
-      if (data?.hasVitalsDeviceBadBehavior() != true) {
+      val device = data as? VitalsDeviceBadBehaviorFindingData
+      if (device == null) {
         "App vitals exceed the bad behavior threshold on specific device models."
       } else {
-        val device = data.vitalsDeviceBadBehavior
         val count = device.affectedDeviceModelCount
         val devices = if (count == 1L) "1 device model exceeds" else "$count device models exceed"
         val kind =
@@ -195,7 +203,7 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
     }
 
     ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY -> {
-      val errorMessage = data?.takeIf { it.hasLabCrashNoTelemetry() }?.labCrashNoTelemetry?.errorMessage?.takeIf { it.isNotEmpty() }
+      val errorMessage = (data as? LabCrashFindingData)?.errorMessage?.takeIf { it.isNotEmpty() }
       if (errorMessage != null) {
         "Lab tests identified a crash without telemetry: $errorMessage."
       } else {
@@ -204,7 +212,7 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
     }
 
     ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB -> {
-      val errorMessage = data?.takeIf { it.hasLabCrashSixteenKb() }?.labCrashSixteenKb?.errorMessage?.takeIf { it.isNotEmpty() }
+      val errorMessage = (data as? LabCrashFindingData)?.errorMessage?.takeIf { it.isNotEmpty() }
       if (errorMessage != null) {
         "Lab test failed on 16 KB page size device: $errorMessage. Recompile native libraries with 16 KB alignment support."
       } else {
@@ -217,7 +225,7 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
     }
 
     ProtoFinding.Type.APP_OPTIMIZATION_WEAK -> {
-      val weak = data?.takeIf { it.hasAppOptimizationWeak() }?.appOptimizationWeak
+      val weak = data as? AppOptimizationWeakFindingData
       val details = buildList {
         if (weak != null) {
           if (weak.compatibilityMode) add("R8 is running in compatibility mode")
@@ -237,7 +245,7 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
 
     ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR -> {
       // The 25% bad behavior threshold is defined by AppOptimizationBadBehaviorFindingData's API contract (not sent as a field).
-      val badBehavior = data?.takeIf { it.hasAppOptimizationBadBehavior() }?.appOptimizationBadBehavior
+      val badBehavior = data as? AppOptimizationBadBehaviorFindingData
       val scores = buildList {
         if (badBehavior != null) {
           if (badBehavior.hasOptimizationScorePercent()) add("code optimization" to badBehavior.optimizationScorePercent)
@@ -267,7 +275,7 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
     }
 
     ProtoFinding.Type.LARGE_SCREENS_LAYOUT -> {
-      val issueType = if (data?.hasLargeScreensLayout() == true) data.largeScreensLayout.layoutIssueType else null
+      val issueType = (data as? LargeScreensLayoutFindingData)?.layoutIssueType
       val issueDesc =
         when (issueType) {
           LayoutIssueType.EXCESSIVE_WHITE_SPACE -> "Layout contains excessive empty or unused space."
@@ -297,7 +305,7 @@ internal fun getFindingDescription(type: ProtoFinding.Type, data: ProtoFindingDa
     }
 
     ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> {
-      val stateLossType = if (data?.hasLargeScreensContinuity() == true) data.largeScreensContinuity.stateLossType else null
+      val stateLossType = (data as? LargeScreensContinuityFindingData)?.stateLossType
       val stateLossDesc =
         when (stateLossType) {
           StateLossType.TEXT_INPUT -> "Text entered by the user is cleared across configuration changes."

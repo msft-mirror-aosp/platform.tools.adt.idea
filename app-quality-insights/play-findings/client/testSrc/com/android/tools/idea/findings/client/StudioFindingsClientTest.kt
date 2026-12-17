@@ -27,34 +27,34 @@ import com.android.tools.idea.findings.model.FindingOccurrence
 import com.android.tools.idea.findings.model.FindingSeverity
 import com.android.tools.idea.findings.model.StackTrace
 import com.android.tools.idea.findings.model.VisualEvidence
+import com.android.tools.idea.findings.proto.AppOptimizationBadBehaviorFindingData
+import com.android.tools.idea.findings.proto.AppOptimizationWeakFindingData
+import com.android.tools.idea.findings.proto.DrmAppCompatFindingData
+import com.android.tools.idea.findings.proto.EdgeToEdgeCompatFindingData
+import com.android.tools.idea.findings.proto.LabCrashFindingData
+import com.android.tools.idea.findings.proto.LargeScreensCameraFindingData
+import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData
+import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData.ContinuityEvent
+import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData.ContinuityStep
+import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData.StateLossType
+import com.android.tools.idea.findings.proto.LargeScreensCrashFindingData
+import com.android.tools.idea.findings.proto.LargeScreensDeviceInfo as ProtoLargeScreensDeviceInfo
+import com.android.tools.idea.findings.proto.LargeScreensLayoutFindingData
+import com.android.tools.idea.findings.proto.LargeScreensScreenCapture
+import com.android.tools.idea.findings.proto.LargeScreensVisualEvent
+import com.android.tools.idea.findings.proto.VitalsAnomalyFindingData
+import com.android.tools.idea.findings.proto.VitalsBadBehaviorFindingData
+import com.android.tools.idea.findings.proto.VitalsDeviceBadBehaviorFindingData
 import com.android.tools.idea.insights.LoadingState
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import com.google.gson.JsonParser
 import com.google.play.androidpublisher.v3.ComputeFindingsResponse
-import com.google.play.developer.findings.v2main.AppOptimizationBadBehaviorFindingData
-import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData
 import com.google.play.developer.findings.v2main.ChecksState
-import com.google.play.developer.findings.v2main.DrmAppCompatFindingData
-import com.google.play.developer.findings.v2main.EdgeToEdgeCompatFindingData
+import com.google.play.developer.findings.v2main.DocumentationLink
 import com.google.play.developer.findings.v2main.Finding as ProtoFinding
-import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
 import com.google.play.developer.findings.v2main.InAppLocation as ProtoInAppLocation
-import com.google.play.developer.findings.v2main.LabCrashNoTelemetryFindingData
-import com.google.play.developer.findings.v2main.LabCrashSixteenKbFindingData
-import com.google.play.developer.findings.v2main.LargeScreensCameraSidewaysFindingData
-import com.google.play.developer.findings.v2main.LargeScreensCameraStretchedFindingData
-import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData
-import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.ContinuityEvent
-import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.ContinuityStep
-import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.StateLossType
-import com.google.play.developer.findings.v2main.LargeScreensCrashFindingData
-import com.google.play.developer.findings.v2main.LargeScreensDeviceInfo as ProtoLargeScreensDeviceInfo
-import com.google.play.developer.findings.v2main.LargeScreensLayoutFindingData
-import com.google.play.developer.findings.v2main.LargeScreensScreenCapture
-import com.google.play.developer.findings.v2main.LargeScreensVisualEvent
-import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
-import com.google.play.developer.findings.v2main.VitalsBadBehaviorFindingData
-import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
+import com.google.protobuf.MessageOrBuilder
 import com.google.protobuf.Timestamp
 import com.google.protobuf.util.JsonFormat
 import com.google.type.Date
@@ -160,10 +160,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/e2e")
             .setFindingType(ProtoFinding.Type.EDGE_TO_EDGE_COMPAT)
             .setFindingSeverity(ProtoFinding.Severity.WARNING)
-            .setFindingDataFromTyped(
-              ProtoFindingData.newBuilder()
-                .setEdgeToEdgeCompat(EdgeToEdgeCompatFindingData.newBuilder().setReviewMessage("Draw edge to edge"))
-            )
+            .setFindingDataFromTyped(EdgeToEdgeCompatFindingData.newBuilder().setReviewMessage("Draw edge to edge"))
             .addInAppLocations(createArtifactLocation("105"))
         )
         .build()
@@ -190,14 +187,11 @@ class StudioFindingsClientTest {
             .setFindingType(ProtoFinding.Type.VITALS_ANOMALY)
             .setFindingSeverity(ProtoFinding.Severity.INFO)
             .setFindingDataFromTyped(
-              ProtoFindingData.newBuilder()
-                .setVitalsAnomaly(
-                  VitalsAnomalyFindingData.newBuilder()
-                    .setMetricSet("vitals.crashrate")
-                    .setMetric("userPerceivedCrashRate")
-                    .setHourlyTime(Timestamp.newBuilder().setSeconds(1700000000L))
-                    .setMetricValue(0.045)
-                )
+              VitalsAnomalyFindingData.newBuilder()
+                .setMetricSet("vitals.crashrate")
+                .setMetric("userPerceivedCrashRate")
+                .setHourlyTime(Timestamp.newBuilder().setSeconds(1700000000L))
+                .setMetricValue(0.045)
             )
         )
         .addFindings(
@@ -206,14 +200,11 @@ class StudioFindingsClientTest {
             .setFindingType(ProtoFinding.Type.VITALS_ANOMALY)
             .setFindingSeverity(ProtoFinding.Severity.INFO)
             .setFindingDataFromTyped(
-              ProtoFindingData.newBuilder()
-                .setVitalsAnomaly(
-                  VitalsAnomalyFindingData.newBuilder()
-                    .setMetricSet("vitals.anrrate")
-                    .setMetric("userPerceivedAnrRate")
-                    .setDailyDate(Date.newBuilder().setYear(2026).setMonth(10).setDay(1))
-                    .setMetricValue(0.012)
-                )
+              VitalsAnomalyFindingData.newBuilder()
+                .setMetricSet("vitals.anrrate")
+                .setMetric("userPerceivedAnrRate")
+                .setDailyDate(Date.newBuilder().setYear(2026).setMonth(10).setDay(1))
+                .setMetricValue(0.012)
             )
         )
         .build()
@@ -246,14 +237,11 @@ class StudioFindingsClientTest {
             .setFindingType(ProtoFinding.Type.VITALS_BAD_BEHAVIOR)
             .setFindingSeverity(ProtoFinding.Severity.SEVERE)
             .setFindingDataFromTyped(
-              ProtoFindingData.newBuilder()
-                .setVitalsBadBehavior(
-                  VitalsBadBehaviorFindingData.newBuilder()
-                    .setMetricSet("vitals.crashrate")
-                    .setMetric("userPerceivedCrashRate")
-                    .setThreshold(0.0109)
-                    .setMetricValue(0.032)
-                )
+              VitalsBadBehaviorFindingData.newBuilder()
+                .setMetricSet("vitals.crashrate")
+                .setMetric("userPerceivedCrashRate")
+                .setThreshold(0.0109)
+                .setMetricValue(0.032)
             )
         )
         .build()
@@ -280,16 +268,13 @@ class StudioFindingsClientTest {
             .setFindingType(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR)
             .setFindingSeverity(ProtoFinding.Severity.SEVERE)
             .setFindingDataFromTyped(
-              ProtoFindingData.newBuilder()
-                .setVitalsDeviceBadBehavior(
-                  VitalsDeviceBadBehaviorFindingData.newBuilder()
-                    .setMetricSet("vitals.crashrate")
-                    .setMetric("userPerceivedCrashRate")
-                    .setThreshold(0.02)
-                    .setAffectedDeviceModelCount(4)
-                    .setBadBehaviorType(VitalsDeviceBadBehaviorFindingData.Type.EMERGING_BAD_BEHAVIOR)
-                    .setAffectedInstallsRatio(0.07)
-                )
+              VitalsDeviceBadBehaviorFindingData.newBuilder()
+                .setMetricSet("vitals.crashrate")
+                .setMetric("userPerceivedCrashRate")
+                .setThreshold(0.02)
+                .setAffectedDeviceModelCount(4)
+                .setBadBehaviorType(VitalsDeviceBadBehaviorFindingData.Type.EMERGING_BAD_BEHAVIOR)
+                .setAffectedInstallsRatio(0.07)
             )
         )
         .build()
@@ -342,12 +327,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/lab-crash-no-telemetry")
             .setFindingType(ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY)
             .setFindingSeverity(ProtoFinding.Severity.SEVERE)
-            .setFindingDataFromTyped(
-              ProtoFindingData.newBuilder()
-                .setLabCrashNoTelemetry(
-                  LabCrashNoTelemetryFindingData.newBuilder().setErrorMessage("java.lang.NullPointerException: crash in lab")
-                )
-            )
+            .setFindingDataFromTyped(LabCrashFindingData.newBuilder().setErrorMessage("java.lang.NullPointerException: crash in lab"))
             .addInAppLocations(createArtifactLocation("101"))
         )
         .addFindings(
@@ -355,12 +335,7 @@ class StudioFindingsClientTest {
             .setName("applications/com.example.app/findings/lab-crash-16kb")
             .setFindingType(ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB)
             .setFindingSeverity(ProtoFinding.Severity.BLOCKING)
-            .setFindingDataFromTyped(
-              ProtoFindingData.newBuilder()
-                .setLabCrashSixteenKb(
-                  LabCrashSixteenKbFindingData.newBuilder().setErrorMessage("dlopen failed: alignment error in libnative.so")
-                )
-            )
+            .setFindingDataFromTyped(LabCrashFindingData.newBuilder().setErrorMessage("dlopen failed: alignment error in libnative.so"))
             .addInAppLocations(createArtifactLocation("102"))
         )
         .build()
@@ -411,13 +386,10 @@ class StudioFindingsClientTest {
             .setFindingType(ProtoFinding.Type.APP_OPTIMIZATION_WEAK)
             .setFindingSeverity(ProtoFinding.Severity.WARNING)
             .setFindingDataFromTyped(
-              ProtoFindingData.newBuilder()
-                .setAppOptimizationWeak(
-                  AppOptimizationWeakFindingData.newBuilder()
-                    .setCompatibilityMode(true)
-                    .setOptimizationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setLowScorePercent(40))
-                    .setResourceShrinkingIssue(AppOptimizationWeakFindingData.ResourceShrinkingIssue.newBuilder().setNotEnabled(true))
-                )
+              AppOptimizationWeakFindingData.newBuilder()
+                .setCompatibilityMode(true)
+                .setOptimizationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setLowScorePercent(40))
+                .setResourceShrinkingIssue(AppOptimizationWeakFindingData.ResourceShrinkingIssue.newBuilder().setNotEnabled(true))
             )
             .addInAppLocations(createArtifactLocation("101"))
         )
@@ -427,10 +399,7 @@ class StudioFindingsClientTest {
             .setFindingType(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR)
             .setFindingSeverity(ProtoFinding.Severity.SEVERE)
             .setFindingDataFromTyped(
-              ProtoFindingData.newBuilder()
-                .setAppOptimizationBadBehavior(
-                  AppOptimizationBadBehaviorFindingData.newBuilder().setOptimizationScorePercent(12).setShrinkingScorePercent(18)
-                )
+              AppOptimizationBadBehaviorFindingData.newBuilder().setOptimizationScorePercent(12).setShrinkingScorePercent(18)
             )
             .addInAppLocations(createArtifactLocation("102"))
         )
@@ -460,7 +429,7 @@ class StudioFindingsClientTest {
   }
 
   /** Fetches a single Large Screens finding of [type] that the server sends with [data]. */
-  private suspend fun fetchLargeScreensFinding(type: ProtoFinding.Type, data: ProtoFindingData.Builder): AppFinding {
+  private suspend fun fetchLargeScreensFinding(type: ProtoFinding.Type, data: MessageOrBuilder): AppFinding {
     val response = ComputeFindingsResponse.newBuilder().addFindings(largeScreensFinding(type, data)).build()
     whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(JsonFormat.printer().print(response))
     return (client.fetchFindings(FetchFindingsRequest("com.example.app")) as LoadingState.Ready).value.single()
@@ -471,21 +440,18 @@ class StudioFindingsClientTest {
     val finding =
       fetchLargeScreensFinding(
         ProtoFinding.Type.LARGE_SCREENS_LAYOUT,
-        ProtoFindingData.newBuilder()
-          .setLargeScreensLayout(
-            LargeScreensLayoutFindingData.newBuilder()
-              .setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN)
-              .addEvents(
-                LargeScreensVisualEvent.newBuilder()
-                  .setDeviceInfo(PROTO_DEVICE)
-                  .addCaptures(
-                    capture(
-                      "https://lh3.googleusercontent.com/layout-screenshot=s0",
-                      uiHierarchyUrl = "https://lh3.googleusercontent.com/layout-hierarchy.xml?token=abc&sig=123",
-                    )
-                  )
-                  .addCaptures(capture("https://lh3.googleusercontent.com/layout-screenshot-2"))
+        LargeScreensLayoutFindingData.newBuilder()
+          .setLayoutIssueType(LargeScreensLayoutFindingData.LayoutIssueType.DOES_NOT_USE_ENTIRE_SCREEN)
+          .addEvents(
+            LargeScreensVisualEvent.newBuilder()
+              .setDeviceInfo(PROTO_DEVICE)
+              .addCaptures(
+                capture(
+                  "https://lh3.googleusercontent.com/layout-screenshot=s0",
+                  uiHierarchyUrl = "https://lh3.googleusercontent.com/layout-hierarchy.xml?token=abc&sig=123",
+                )
               )
+              .addCaptures(capture("https://lh3.googleusercontent.com/layout-screenshot-2"))
           ),
       )
 
@@ -515,16 +481,9 @@ class StudioFindingsClientTest {
   @Test
   fun testFetchFindings_LargeScreensCamera(): Unit = runBlocking {
     val event = LargeScreensVisualEvent.newBuilder().setDeviceInfo(PROTO_DEVICE).addCaptures(capture("https://example.com/camera.png"))
-    val dataByType =
-      mapOf(
-        ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED to
-          ProtoFindingData.newBuilder()
-            .setLargeScreensCameraStretched(LargeScreensCameraStretchedFindingData.newBuilder().addEvents(event)),
-        ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS to
-          ProtoFindingData.newBuilder().setLargeScreensCameraSideways(LargeScreensCameraSidewaysFindingData.newBuilder().addEvents(event)),
-      )
+    val data = LargeScreensCameraFindingData.newBuilder().addEvents(event)
 
-    for ((type, data) in dataByType) {
+    for (type in listOf(ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED, ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS)) {
       val finding = fetchLargeScreensFinding(type, data)
 
       assertWithMessage(type.name).that(finding.category).isEqualTo(FindingCategory.USER_EXPERIENCE)
@@ -541,22 +500,19 @@ class StudioFindingsClientTest {
     val finding =
       fetchLargeScreensFinding(
         ProtoFinding.Type.LARGE_SCREENS_CONTINUITY,
-        ProtoFindingData.newBuilder()
-          .setLargeScreensContinuity(
-            LargeScreensContinuityFindingData.newBuilder()
-              .setStateLossType(StateLossType.SELECTION)
-              .addEvents(
-                ContinuityEvent.newBuilder()
-                  .setDeviceInfo(PROTO_DEVICE)
-                  .addSteps(
-                    ContinuityStep.newBuilder()
-                      .setCapture(capture("https://example.com/folded.png", uiHierarchyUrl = "https://example.com/folded.xml"))
-                  )
-                  .addSteps(
-                    ContinuityStep.newBuilder()
-                      .setConfigChange(ContinuityStep.ConfigChange.UNFOLD)
-                      .setCapture(capture("https://example.com/unfolded.png"))
-                  )
+        LargeScreensContinuityFindingData.newBuilder()
+          .setStateLossType(StateLossType.SELECTION)
+          .addEvents(
+            ContinuityEvent.newBuilder()
+              .setDeviceInfo(PROTO_DEVICE)
+              .addSteps(
+                ContinuityStep.newBuilder()
+                  .setCapture(capture("https://example.com/folded.png", uiHierarchyUrl = "https://example.com/folded.xml"))
+              )
+              .addSteps(
+                ContinuityStep.newBuilder()
+                  .setConfigChange(ContinuityStep.ConfigChange.UNFOLD)
+                  .setCapture(capture("https://example.com/unfolded.png"))
               )
           ),
       )
@@ -585,14 +541,11 @@ class StudioFindingsClientTest {
     val finding =
       fetchLargeScreensFinding(
         ProtoFinding.Type.LARGE_SCREENS_CRASH,
-        ProtoFindingData.newBuilder()
-          .setLargeScreensCrash(
-            LargeScreensCrashFindingData.newBuilder()
-              .addEvents(
-                LargeScreensCrashFindingData.CrashEvent.newBuilder()
-                  .setStackTrace("java.lang.IllegalStateException: Crash on fold")
-                  .setDeviceInfo(PROTO_DEVICE)
-              )
+        LargeScreensCrashFindingData.newBuilder()
+          .addEvents(
+            LargeScreensCrashFindingData.CrashEvent.newBuilder()
+              .setStackTrace("java.lang.IllegalStateException: Crash on fold")
+              .setDeviceInfo(PROTO_DEVICE)
           ),
       )
 
@@ -614,20 +567,16 @@ class StudioFindingsClientTest {
         .setName("applications/com.example.app/findings/ls-continuity-steps")
         .setFindingType(ProtoFinding.Type.LARGE_SCREENS_CONTINUITY)
         .setFindingDataFromTyped(
-          ProtoFindingData.newBuilder()
-            .setLargeScreensContinuity(
-              LargeScreensContinuityFindingData.newBuilder()
-                .addEvents(
-                  ContinuityEvent.newBuilder()
-                    .addSteps(
-                      ContinuityStep.newBuilder()
-                        .setCapture(LargeScreensScreenCapture.newBuilder().setScreenshotUrl("https://example.com/0"))
-                    )
-                    .addSteps(step(ContinuityStep.ConfigChange.FOLD, "https://example.com/1"))
-                    .addSteps(step(ContinuityStep.ConfigChange.ROTATE, "https://example.com/2"))
-                    .addSteps(step(ContinuityStep.ConfigChange.RESIZE, "https://example.com/3"))
-                    .addSteps(step(ContinuityStep.ConfigChange.CONFIG_CHANGE_UNSPECIFIED, "https://example.com/4"))
+          LargeScreensContinuityFindingData.newBuilder()
+            .addEvents(
+              ContinuityEvent.newBuilder()
+                .addSteps(
+                  ContinuityStep.newBuilder().setCapture(LargeScreensScreenCapture.newBuilder().setScreenshotUrl("https://example.com/0"))
                 )
+                .addSteps(step(ContinuityStep.ConfigChange.FOLD, "https://example.com/1"))
+                .addSteps(step(ContinuityStep.ConfigChange.ROTATE, "https://example.com/2"))
+                .addSteps(step(ContinuityStep.ConfigChange.RESIZE, "https://example.com/3"))
+                .addSteps(step(ContinuityStep.ConfigChange.CONFIG_CHANGE_UNSPECIFIED, "https://example.com/4"))
             )
         )
         .build()
@@ -651,29 +600,23 @@ class StudioFindingsClientTest {
         .setName("applications/com.example.app/findings/ls-device-edge-cases")
         .setFindingType(ProtoFinding.Type.LARGE_SCREENS_LAYOUT)
         .setFindingDataFromTyped(
-          ProtoFindingData.newBuilder()
-            .setLargeScreensLayout(
-              LargeScreensLayoutFindingData.newBuilder()
-                // Device without optional android_sdk_version -> androidSdkVersion is null.
-                .addEvents(
-                  LargeScreensVisualEvent.newBuilder()
-                    .setDeviceInfo(
-                      ProtoLargeScreensDeviceInfo.newBuilder()
-                        .setDeviceBrand("google")
-                        .setDeviceModel("pixel_tablet")
-                        .setAndroidVersion("15")
-                    )
-                    .addCaptures(LargeScreensScreenCapture.newBuilder().setScreenshotUrl("https://example.com/1.png"))
+          LargeScreensLayoutFindingData.newBuilder()
+            // Device without optional android_sdk_version -> androidSdkVersion is null.
+            .addEvents(
+              LargeScreensVisualEvent.newBuilder()
+                .setDeviceInfo(
+                  ProtoLargeScreensDeviceInfo.newBuilder().setDeviceBrand("google").setDeviceModel("pixel_tablet").setAndroidVersion("15")
                 )
-                // Empty device_info with a capture -> occurrence kept with deviceInfo = null.
-                .addEvents(
-                  LargeScreensVisualEvent.newBuilder()
-                    .setDeviceInfo(ProtoLargeScreensDeviceInfo.getDefaultInstance())
-                    .addCaptures(LargeScreensScreenCapture.newBuilder().setScreenshotUrl("https://example.com/2.png"))
-                )
-                // Empty device_info with no captures -> empty occurrence is filtered out.
-                .addEvents(LargeScreensVisualEvent.newBuilder().setDeviceInfo(ProtoLargeScreensDeviceInfo.getDefaultInstance()))
+                .addCaptures(LargeScreensScreenCapture.newBuilder().setScreenshotUrl("https://example.com/1.png"))
             )
+            // Empty device_info with a capture -> occurrence kept with deviceInfo = null.
+            .addEvents(
+              LargeScreensVisualEvent.newBuilder()
+                .setDeviceInfo(ProtoLargeScreensDeviceInfo.getDefaultInstance())
+                .addCaptures(LargeScreensScreenCapture.newBuilder().setScreenshotUrl("https://example.com/2.png"))
+            )
+            // Empty device_info with no captures -> empty occurrence is filtered out.
+            .addEvents(LargeScreensVisualEvent.newBuilder().setDeviceInfo(ProtoLargeScreensDeviceInfo.getDefaultInstance()))
         )
         .build()
         .toDomain()
@@ -703,19 +646,16 @@ class StudioFindingsClientTest {
     val layout =
       largeScreensFinding(
           ProtoFinding.Type.LARGE_SCREENS_LAYOUT,
-          ProtoFindingData.newBuilder()
-            .setLargeScreensLayout(
-              LargeScreensLayoutFindingData.newBuilder()
-                // A capture without a screenshot URL is left out.
-                .addEvents(
-                  LargeScreensVisualEvent.newBuilder()
-                    .setDeviceInfo(PROTO_DEVICE)
-                    .addCaptures(LargeScreensScreenCapture.newBuilder().setUiHierarchyDownloadUrl("https://example.com/0.xml"))
-                    .addCaptures(capture("https://example.com/1.png"))
-                )
-                // An event with only a device is kept.
-                .addEvents(LargeScreensVisualEvent.newBuilder().setDeviceInfo(PROTO_DEVICE))
-            ),
+          LargeScreensLayoutFindingData.newBuilder()
+            // A capture without a screenshot URL is left out.
+            .addEvents(
+              LargeScreensVisualEvent.newBuilder()
+                .setDeviceInfo(PROTO_DEVICE)
+                .addCaptures(LargeScreensScreenCapture.newBuilder().setUiHierarchyDownloadUrl("https://example.com/0.xml"))
+                .addCaptures(capture("https://example.com/1.png"))
+            )
+            // An event with only a device is kept.
+            .addEvents(LargeScreensVisualEvent.newBuilder().setDeviceInfo(PROTO_DEVICE)),
         )
         .build()
         .toDomain()
@@ -730,15 +670,12 @@ class StudioFindingsClientTest {
     val crash =
       largeScreensFinding(
           ProtoFinding.Type.LARGE_SCREENS_CRASH,
-          ProtoFindingData.newBuilder()
-            .setLargeScreensCrash(
-              LargeScreensCrashFindingData.newBuilder()
-                // A crash without a stack trace is kept for its device, and one without a device for its stack trace.
-                .addEvents(LargeScreensCrashFindingData.CrashEvent.newBuilder().setDeviceInfo(PROTO_DEVICE))
-                .addEvents(LargeScreensCrashFindingData.CrashEvent.newBuilder().setStackTrace("java.lang.IllegalStateException: boom"))
-                // An event with neither is left out.
-                .addEvents(LargeScreensCrashFindingData.CrashEvent.getDefaultInstance())
-            ),
+          LargeScreensCrashFindingData.newBuilder()
+            // A crash without a stack trace is kept for its device, and one without a device for its stack trace.
+            .addEvents(LargeScreensCrashFindingData.CrashEvent.newBuilder().setDeviceInfo(PROTO_DEVICE))
+            .addEvents(LargeScreensCrashFindingData.CrashEvent.newBuilder().setStackTrace("java.lang.IllegalStateException: boom"))
+            // An event with neither is left out.
+            .addEvents(LargeScreensCrashFindingData.CrashEvent.getDefaultInstance()),
         )
         .build()
         .toDomain()
@@ -1015,33 +952,50 @@ class StudioFindingsClientTest {
   }
 
   @Test
-  fun testFetchFindings_DeprecatedFieldsAreLeftOutOfRawJson(): Unit = runBlocking {
-    val jsonResponse =
-      """
-      {
-        "findings": [
+  fun testWithoutDeprecatedFields_LeavesOutSpecifiedFields() {
+    val json =
+      JsonParser.parseString(
+          """
           {
             "name": "applications/com.example.app/findings/1",
             "findingType": "EDGE_TO_EDGE_COMPAT",
             "findingSeverity": "WARNING",
-            "deprecatedFindingData": { "edgeToEdgeCompat": { "reviewMessage": "Review message" } },
+            "deprecatedField": { "reviewMessage": "Review message" },
             "findingData": { "reviewMessage": "Review message" }
           }
-        ]
-      }
-      """
-        .trimIndent()
-    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(jsonResponse)
+          """
+            .trimIndent()
+        )
+        .asJsonObject
 
-    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
-
-    val finding = (result as LoadingState.Ready).value.single()
-    assertThat(finding.description).isEqualTo("Review message")
-    assertThat(finding.rawFindingJson)
+    val stripped = json.withoutDeprecatedFields(listOf("deprecatedField"))
+    assertThat(stripped.toString())
       .isEqualTo(
         """{"name":"applications/com.example.app/findings/1","findingType":"EDGE_TO_EDGE_COMPAT","findingSeverity":"WARNING",""" +
           """"findingData":{"reviewMessage":"Review message"}}"""
       )
+    assertThat(json.has("deprecatedField")).isTrue()
+    assertThat(json.withoutDeprecatedFields(listOf("otherField"))).isSameAs(json)
+  }
+
+  @Test
+  fun testFetchFindings_PreservesDocumentationLinks(): Unit = runBlocking {
+    val responseProto =
+      ComputeFindingsResponse.newBuilder()
+        .addFindings(
+          ProtoFinding.newBuilder()
+            .setName("applications/com.example.app/findings/doc-link")
+            .setFindingType(ProtoFinding.Type.EDGE_TO_EDGE_COMPAT)
+            .setFindingSeverity(ProtoFinding.Severity.WARNING)
+            .addDocumentationLinks(DocumentationLink.newBuilder().setLabel("Example docs").setUri("https://example.com/docs"))
+        )
+        .build()
+    whenever(mockPlayClient.fetchFindings(any(), anyOrNull())).thenReturn(JsonFormat.printer().print(responseProto))
+
+    val result = client.fetchFindings(FetchFindingsRequest("com.example.app"))
+
+    val finding = (result as LoadingState.Ready).value.single()
+    assertThat(finding.rawFindingJson).contains(""""documentationLinks":[{"label":"Example docs","uri":"https://example.com/docs"}]""")
   }
 
   @Test
@@ -1115,7 +1069,7 @@ private fun createDrmFinding(
       setName(name)
       setFindingType(ProtoFinding.Type.DRM_APP_COMPAT)
       setFindingSeverity(severity)
-      setFindingDataFromTyped(ProtoFindingData.newBuilder().setDrmAppCompat(drmDataBuilder))
+      setFindingDataFromTyped(drmDataBuilder)
       addAllInAppLocations(inAppLocations)
     }
     .build()
@@ -1140,7 +1094,7 @@ private val PROTO_DEVICE: ProtoLargeScreensDeviceInfo =
 /** [PROTO_DEVICE] in the client model. */
 private val DEVICE = DeviceInfo(deviceBrandName = "samsung", deviceModel = "sm-f946b", androidVersion = "14", androidSdkVersion = 34)
 
-private fun largeScreensFinding(type: ProtoFinding.Type, data: ProtoFindingData.Builder): ProtoFinding.Builder =
+private fun largeScreensFinding(type: ProtoFinding.Type, data: MessageOrBuilder): ProtoFinding.Builder =
   ProtoFinding.newBuilder()
     .setName("applications/com.example.app/findings/large-screens")
     .setFindingType(type)

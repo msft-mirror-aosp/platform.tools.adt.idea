@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package com.android.tools.idea.findings.proto;
+
+option java_multiple_files = true;
+option java_outer_classname = "AppOptimizationBadBehaviorFindingDataProto";
+option java_package = "com.android.tools.idea.findings.proto";
+
+// Representation of Finding.finding_data (Struct) for
+// Finding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR.
+// Each score is only set if it is below the bad behavior threshold of 25%, and
+// 0 is a valid score, so explicit field presence is preserved.
+message AppOptimizationBadBehaviorFindingData {
+  // Code optimization score (percentage in the range [0, 100]).
+  optional int32 optimization_score_percent = 1;
+
+  // Code obfuscation score (percentage in the range [0, 100]).
+  optional int32 obfuscation_score_percent = 2;
+
+  // Code shrinking score (percentage in the range [0, 100]).
+  optional int32 shrinking_score_percent = 3;
+}

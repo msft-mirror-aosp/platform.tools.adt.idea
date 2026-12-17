@@ -21,27 +21,24 @@ import com.android.tools.idea.findings.client.toDomain
 import com.android.tools.idea.findings.model.AffectedScope
 import com.android.tools.idea.findings.model.AppFinding
 import com.android.tools.idea.findings.model.FindingSeverity
+import com.android.tools.idea.findings.proto.AppOptimizationBadBehaviorFindingData
+import com.android.tools.idea.findings.proto.AppOptimizationWeakFindingData
+import com.android.tools.idea.findings.proto.DrmAppCompatFindingData
+import com.android.tools.idea.findings.proto.EdgeToEdgeCompatFindingData
+import com.android.tools.idea.findings.proto.LabCrashFindingData
+import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData
+import com.android.tools.idea.findings.proto.LargeScreensCrashFindingData
+import com.android.tools.idea.findings.proto.LargeScreensDeviceInfo
+import com.android.tools.idea.findings.proto.VitalsAnomalyFindingData
+import com.android.tools.idea.findings.proto.VitalsBadBehaviorFindingData
+import com.android.tools.idea.findings.proto.VitalsDeviceBadBehaviorFindingData
 import com.android.tools.idea.insights.LoadingState
 import com.android.tools.idea.insights.Selection
 import com.android.tools.idea.insights.model.connection.Connection
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import com.google.play.developer.findings.v2main.AppOptimizationBadBehaviorFindingData
-import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData
-import com.google.play.developer.findings.v2main.DrmAppCompatFindingData
-import com.google.play.developer.findings.v2main.EdgeToEdgeCompatFindingData
 import com.google.play.developer.findings.v2main.Finding as ProtoFinding
-import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
-import com.google.play.developer.findings.v2main.FindingDataOrBuilder as ProtoFindingDataOrBuilder
 import com.google.play.developer.findings.v2main.InAppLocation as ProtoInAppLocation
-import com.google.play.developer.findings.v2main.LabCrashNoTelemetryFindingData
-import com.google.play.developer.findings.v2main.LabCrashSixteenKbFindingData
-import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData
-import com.google.play.developer.findings.v2main.LargeScreensCrashFindingData
-import com.google.play.developer.findings.v2main.LargeScreensDeviceInfo
-import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
-import com.google.play.developer.findings.v2main.VitalsBadBehaviorFindingData
-import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
 import com.google.protobuf.MessageOrBuilder
 import com.google.protobuf.Struct
 import com.google.protobuf.util.JsonFormat
@@ -111,15 +108,12 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.DRM_APP_COMPAT,
         severity = FindingSeverity.WARNING,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setDrmAppCompat(
-              DrmAppCompatFindingData.newBuilder()
-                .setDrmPackageName("com.bad.sdk")
-                .setDrmDisplayName("Bad SDK")
-                .setDrmVersion("1.0")
-                .setRecommendedDrmVersion("1.1")
-                .setLearnMoreUrl("http://example.com/drm")
-            )
+          DrmAppCompatFindingData.newBuilder()
+            .setDrmPackageName("com.bad.sdk")
+            .setDrmDisplayName("Bad SDK")
+            .setDrmVersion("1.0")
+            .setRecommendedDrmVersion("1.1")
+            .setLearnMoreUrl("http://example.com/drm")
             .build(),
         affectedScopes = listOf(AffectedScope.Artifact("101")),
       ),
@@ -128,10 +122,10 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.DRM_APP_COMPAT,
         severity = FindingSeverity.SEVERE,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setDrmAppCompat(
-              DrmAppCompatFindingData.newBuilder().setDrmPackageName("com.worst.sdk").setDrmDisplayName("Worst SDK").setDrmVersion("2.0")
-            )
+          DrmAppCompatFindingData.newBuilder()
+            .setDrmPackageName("com.worst.sdk")
+            .setDrmDisplayName("Worst SDK")
+            .setDrmVersion("2.0")
             .build(),
         affectedScopes = listOf(AffectedScope.Artifact("102")),
       ),
@@ -140,14 +134,11 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.DRM_APP_COMPAT,
         severity = FindingSeverity.INFO,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setDrmAppCompat(
-              DrmAppCompatFindingData.newBuilder()
-                .setDrmPackageName("com.info.sdk")
-                .setDrmDisplayName("Info SDK")
-                .setDrmVersion("0.9")
-                .setRecommendedDrmVersion("1.0")
-            )
+          DrmAppCompatFindingData.newBuilder()
+            .setDrmPackageName("com.info.sdk")
+            .setDrmDisplayName("Info SDK")
+            .setDrmVersion("0.9")
+            .setRecommendedDrmVersion("1.0")
             .build(),
         affectedScopes = listOf(AffectedScope.Release("release-v1.0")),
       ),
@@ -155,10 +146,7 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         name = "applications/$TEST_PACKAGE_NAME/findings/4",
         type = ProtoFinding.Type.EDGE_TO_EDGE_COMPAT,
         severity = FindingSeverity.WARNING,
-        protoData =
-          ProtoFindingData.newBuilder()
-            .setEdgeToEdgeCompat(EdgeToEdgeCompatFindingData.newBuilder().setReviewMessage("Your app does not draw content edge-to-edge."))
-            .build(),
+        protoData = EdgeToEdgeCompatFindingData.newBuilder().setReviewMessage("Your app does not draw content edge-to-edge.").build(),
         affectedScopes = listOf(AffectedScope.Artifact("101")),
       ),
       createFinding(
@@ -166,11 +154,7 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB,
         severity = FindingSeverity.BLOCKING,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setLabCrashSixteenKb(
-              LabCrashSixteenKbFindingData.newBuilder().setErrorMessage("dlopen failed: empty/missing DT_HASH/DT_GNU_HASH in libnative.so")
-            )
-            .build(),
+          LabCrashFindingData.newBuilder().setErrorMessage("dlopen failed: empty/missing DT_HASH/DT_GNU_HASH in libnative.so").build(),
         affectedScopes = listOf(AffectedScope.Artifact("101")),
       ),
       createFinding(
@@ -178,11 +162,8 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY,
         severity = FindingSeverity.SEVERE,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setLabCrashNoTelemetry(
-              LabCrashNoTelemetryFindingData.newBuilder()
-                .setErrorMessage("java.lang.NullPointerException: Attempt to invoke virtual method on a null object reference")
-            )
+          LabCrashFindingData.newBuilder()
+            .setErrorMessage("java.lang.NullPointerException: Attempt to invoke virtual method on a null object reference")
             .build(),
         affectedScopes = listOf(AffectedScope.Artifact("101")),
       ),
@@ -191,11 +172,7 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.VITALS_BAD_BEHAVIOR,
         severity = FindingSeverity.SEVERE,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setVitalsBadBehavior(
-              VitalsBadBehaviorFindingData.newBuilder().setMetric("userPerceivedCrashRate").setThreshold(0.0109).setMetricValue(0.035)
-            )
-            .build(),
+          VitalsBadBehaviorFindingData.newBuilder().setMetric("userPerceivedCrashRate").setThreshold(0.0109).setMetricValue(0.035).build(),
         affectedScopes = listOf(AffectedScope.Release("release-v1.0")),
       ),
       createFinding(
@@ -203,13 +180,10 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.VITALS_ANOMALY,
         severity = FindingSeverity.INFO,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setVitalsAnomaly(
-              VitalsAnomalyFindingData.newBuilder()
-                .setMetric("userPerceivedAnrRate")
-                .setMetricValue(0.042)
-                .setDailyDate(Date.newBuilder().setYear(2026).setMonth(11).setDay(30))
-            )
+          VitalsAnomalyFindingData.newBuilder()
+            .setMetric("userPerceivedAnrRate")
+            .setMetricValue(0.042)
+            .setDailyDate(Date.newBuilder().setYear(2026).setMonth(11).setDay(30))
             .build(),
         affectedScopes = listOf(AffectedScope.Release("release-v1.0")),
       ),
@@ -218,14 +192,11 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR,
         severity = FindingSeverity.SEVERE,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setVitalsDeviceBadBehavior(
-              VitalsDeviceBadBehaviorFindingData.newBuilder()
-                .setMetric("Excessive background wakelocks")
-                .setThreshold(0.02)
-                .setAffectedDeviceModelCount(3)
-                .setAffectedInstallsRatio(0.08)
-            )
+          VitalsDeviceBadBehaviorFindingData.newBuilder()
+            .setMetric("Excessive background wakelocks")
+            .setThreshold(0.02)
+            .setAffectedDeviceModelCount(3)
+            .setAffectedInstallsRatio(0.08)
             .build(),
         affectedScopes = listOf(AffectedScope.Release("release-v1.0")),
       ),
@@ -236,19 +207,16 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.LARGE_SCREENS_CONTINUITY,
         severity = FindingSeverity.WARNING,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setLargeScreensContinuity(
-              LargeScreensContinuityFindingData.newBuilder()
-                .setStateLossType(LargeScreensContinuityFindingData.StateLossType.SELECTION)
-                .addEvents(
-                  LargeScreensContinuityFindingData.ContinuityEvent.newBuilder()
-                    .setDeviceInfo(
-                      LargeScreensDeviceInfo.newBuilder()
-                        .setDeviceBrand("Google")
-                        .setDeviceModel("Pixel Fold")
-                        .setAndroidVersion("14")
-                        .setAndroidSdkVersion(34)
-                    )
+          LargeScreensContinuityFindingData.newBuilder()
+            .setStateLossType(LargeScreensContinuityFindingData.StateLossType.SELECTION)
+            .addEvents(
+              LargeScreensContinuityFindingData.ContinuityEvent.newBuilder()
+                .setDeviceInfo(
+                  LargeScreensDeviceInfo.newBuilder()
+                    .setDeviceBrand("Google")
+                    .setDeviceModel("Pixel Fold")
+                    .setAndroidVersion("14")
+                    .setAndroidSdkVersion(34)
                 )
             )
             .build(),
@@ -260,34 +228,31 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.LARGE_SCREENS_CRASH,
         severity = FindingSeverity.SEVERE,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setLargeScreensCrash(
-              LargeScreensCrashFindingData.newBuilder()
-                .addEvents(
-                  LargeScreensCrashFindingData.CrashEvent.newBuilder()
-                    .setDeviceInfo(
-                      LargeScreensDeviceInfo.newBuilder()
-                        .setDeviceBrand("Google")
-                        .setDeviceModel("Pixel Fold")
-                        .setAndroidVersion("14")
-                        .setAndroidSdkVersion(34)
-                    )
-                    .setStackTrace(
-                      "java.lang.NullPointerException: Attempt to invoke virtual method 'void android.widget.TextView.setText(java.lang.CharSequence)' on a null object reference\n" +
-                        "\tat com.example.app.ui.detail.DetailFragment.onViewCreated(DetailFragment.kt:74)\n" +
-                        "\tat androidx.fragment.app.Fragment.performViewCreated(Fragment.java:3146)\n" +
-                        "\tat androidx.fragment.app.FragmentStateManager.createView(FragmentStateManager.java:588)\n" +
-                        "\tat androidx.fragment.app.FragmentStateManager.moveToExpectedState(FragmentStateManager.java:272)\n" +
-                        "\tat androidx.fragment.app.FragmentManager.executeOpsTogether(FragmentManager.java:1943)\n" +
-                        "\tat androidx.fragment.app.FragmentManager.removeRedundantOperationsAndExecute(FragmentManager.java:1845)\n" +
-                        "\tat androidx.fragment.app.FragmentManager.execPendingActions(FragmentManager.java:1782)\n" +
-                        "\tat androidx.fragment.app.FragmentManager\$5.run(FragmentManager.java:562)\n" +
-                        "\tat android.os.Handler.handleCallback(Handler.java:958)\n" +
-                        "\tat android.os.Handler.dispatchMessage(Handler.java:99)\n" +
-                        "\tat android.os.Looper.loopOnce(Looper.java:230)\n" +
-                        "\tat android.os.Looper.loop(Looper.java:319)\n" +
-                        "\tat android.app.ActivityThread.main(ActivityThread.java:8919)"
-                    )
+          LargeScreensCrashFindingData.newBuilder()
+            .addEvents(
+              LargeScreensCrashFindingData.CrashEvent.newBuilder()
+                .setDeviceInfo(
+                  LargeScreensDeviceInfo.newBuilder()
+                    .setDeviceBrand("Google")
+                    .setDeviceModel("Pixel Fold")
+                    .setAndroidVersion("14")
+                    .setAndroidSdkVersion(34)
+                )
+                .setStackTrace(
+                  "java.lang.NullPointerException: Attempt to invoke virtual method 'void android.widget.TextView.setText(java.lang.CharSequence)' on a null object reference\n" +
+                    "\tat com.example.app.ui.detail.DetailFragment.onViewCreated(DetailFragment.kt:74)\n" +
+                    "\tat androidx.fragment.app.Fragment.performViewCreated(Fragment.java:3146)\n" +
+                    "\tat androidx.fragment.app.FragmentStateManager.createView(FragmentStateManager.java:588)\n" +
+                    "\tat androidx.fragment.app.FragmentStateManager.moveToExpectedState(FragmentStateManager.java:272)\n" +
+                    "\tat androidx.fragment.app.FragmentManager.executeOpsTogether(FragmentManager.java:1943)\n" +
+                    "\tat androidx.fragment.app.FragmentManager.removeRedundantOperationsAndExecute(FragmentManager.java:1845)\n" +
+                    "\tat androidx.fragment.app.FragmentManager.execPendingActions(FragmentManager.java:1782)\n" +
+                    "\tat androidx.fragment.app.FragmentManager\$5.run(FragmentManager.java:562)\n" +
+                    "\tat android.os.Handler.handleCallback(Handler.java:958)\n" +
+                    "\tat android.os.Handler.dispatchMessage(Handler.java:99)\n" +
+                    "\tat android.os.Looper.loopOnce(Looper.java:230)\n" +
+                    "\tat android.os.Looper.loop(Looper.java:319)\n" +
+                    "\tat android.app.ActivityThread.main(ActivityThread.java:8919)"
                 )
             )
             .build(),
@@ -310,14 +275,11 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.APP_OPTIMIZATION_WEAK,
         severity = FindingSeverity.WARNING,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setAppOptimizationWeak(
-              AppOptimizationWeakFindingData.newBuilder()
-                .setCompatibilityMode(true)
-                .setOptimizationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setLowScorePercent(40))
-                .setResourceShrinkingIssue(AppOptimizationWeakFindingData.ResourceShrinkingIssue.newBuilder().setNotEnabled(true))
-                .setAgpUpgradeRecommended(true)
-            )
+          AppOptimizationWeakFindingData.newBuilder()
+            .setCompatibilityMode(true)
+            .setOptimizationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setLowScorePercent(40))
+            .setResourceShrinkingIssue(AppOptimizationWeakFindingData.ResourceShrinkingIssue.newBuilder().setNotEnabled(true))
+            .setAgpUpgradeRecommended(true)
             .build(),
         affectedScopes = listOf(AffectedScope.Artifact("101")),
       ),
@@ -325,12 +287,7 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         name = "applications/$TEST_PACKAGE_NAME/findings/22",
         type = ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR,
         severity = FindingSeverity.SEVERE,
-        protoData =
-          ProtoFindingData.newBuilder()
-            .setAppOptimizationBadBehavior(
-              AppOptimizationBadBehaviorFindingData.newBuilder().setOptimizationScorePercent(12).setShrinkingScorePercent(18)
-            )
-            .build(),
+        protoData = AppOptimizationBadBehaviorFindingData.newBuilder().setOptimizationScorePercent(12).setShrinkingScorePercent(18).build(),
         affectedScopes = listOf(AffectedScope.Artifact("101")),
       ),
       // Findings for com.other.app
@@ -339,14 +296,11 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.DRM_APP_COMPAT,
         severity = FindingSeverity.WARNING,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setDrmAppCompat(
-              DrmAppCompatFindingData.newBuilder()
-                .setDrmPackageName("com.another.bad.sdk")
-                .setDrmDisplayName("Another Bad SDK")
-                .setDrmVersion("1.5")
-                .setRecommendedDrmVersion("1.6")
-            )
+          DrmAppCompatFindingData.newBuilder()
+            .setDrmPackageName("com.another.bad.sdk")
+            .setDrmDisplayName("Another Bad SDK")
+            .setDrmVersion("1.5")
+            .setRecommendedDrmVersion("1.6")
             .build(),
         affectedScopes = emptyList(),
       ),
@@ -354,10 +308,7 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         name = "applications/$OTHER_PACKAGE_NAME/findings/6",
         type = ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB,
         severity = FindingSeverity.SEVERE,
-        protoData =
-          ProtoFindingData.newBuilder()
-            .setLabCrashSixteenKb(LabCrashSixteenKbFindingData.newBuilder().setErrorMessage("dlopen failed: alignment error in libfoo.so"))
-            .build(),
+        protoData = LabCrashFindingData.newBuilder().setErrorMessage("dlopen failed: alignment error in libfoo.so").build(),
         affectedScopes = listOf(AffectedScope.Artifact("201")),
       ),
       createFinding(
@@ -365,11 +316,7 @@ class FakeFindingsClient(private val delayMs: Long = DEFAULT_DELAY_MS) : Finding
         type = ProtoFinding.Type.VITALS_BAD_BEHAVIOR,
         severity = FindingSeverity.SEVERE,
         protoData =
-          ProtoFindingData.newBuilder()
-            .setVitalsBadBehavior(
-              VitalsBadBehaviorFindingData.newBuilder().setMetric("userPerceivedCrashRate").setThreshold(0.0109).setMetricValue(0.025)
-            )
-            .build(),
+          VitalsBadBehaviorFindingData.newBuilder().setMetric("userPerceivedCrashRate").setThreshold(0.0109).setMetricValue(0.025).build(),
         affectedScopes = listOf(AffectedScope.Release("release-v2.0")),
       ),
       createFinding(
@@ -398,7 +345,7 @@ private fun createFinding(
   name: String,
   type: ProtoFinding.Type,
   severity: FindingSeverity,
-  protoData: ProtoFindingData? = null,
+  protoData: MessageOrBuilder? = null,
   affectedScopes: List<AffectedScope> = emptyList(),
 ): AppFinding {
   val finding =
@@ -425,10 +372,9 @@ internal fun ProtoFinding.toFindingJson(): JsonObject = JsonParser.parseString(J
  *
  * This is for fake findings and tests, which describe the data of a finding with the typed messages. The client only reads `finding_data`.
  */
-internal fun ProtoFinding.Builder.setFindingDataFromTyped(data: ProtoFindingDataOrBuilder): ProtoFinding.Builder {
-  val field = data.getOneofFieldDescriptor(ProtoFindingData.getDescriptor().oneofs.single()) ?: return this
+internal fun ProtoFinding.Builder.setFindingDataFromTyped(data: MessageOrBuilder): ProtoFinding.Builder {
   val struct = Struct.newBuilder()
-  JsonFormat.parser().merge(JsonFormat.printer().print(data.getField(field) as MessageOrBuilder), struct)
+  JsonFormat.parser().merge(JsonFormat.printer().print(data), struct)
   return if (struct.fieldsCount > 0) setFindingData(struct) else this
 }
 

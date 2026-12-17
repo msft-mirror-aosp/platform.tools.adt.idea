@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package com.android.tools.idea.findings.proto;
+
+option java_multiple_files = true;
+option java_outer_classname = "DrmAppCompatFindingDataProto";
+option java_package = "com.android.tools.idea.findings.proto";
+
+// Representation of Finding.finding_data (Struct) for
+// Finding.Type.DRM_APP_COMPAT.
+message DrmAppCompatFindingData {
+  // Unique package identifier of the DRM SDK integrated into the app.
+  string drm_package_name = 1;
+
+  // Human-readable, publicly known name of the security or DRM product.
+  string drm_display_name = 2;
+
+  // Version of the DRM SDK currently integrated into the app.
+  string drm_version = 3;
+
+  // Recommended target version of the DRM SDK that fixes compatibility issues.
+  string recommended_drm_version = 4;
+
+  // Link to documentation on updating the DRM SDK.
+  string learn_more_url = 5;
+}

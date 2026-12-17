@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package com.android.tools.idea.findings.proto;
+
+option java_multiple_files = true;
+option java_outer_classname = "EdgeToEdgeCompatFindingDataProto";
+option java_package = "com.android.tools.idea.findings.proto";
+
+// Representation of Finding.finding_data (Struct) for
+// Finding.Type.EDGE_TO_EDGE_COMPAT.
+message EdgeToEdgeCompatFindingData {
+  // Details and feedback on the issue affecting the app.
+  string review_message = 1;
+}

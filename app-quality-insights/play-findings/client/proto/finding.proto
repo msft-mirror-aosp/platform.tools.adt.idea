@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package google.play.developer.findings.v2main;
 
-import "finding_data.proto";
+import "documentation_link.proto";
 import "in_app_location.proto";
 import "google/protobuf/struct.proto";
 
@@ -387,13 +387,8 @@ message Finding {
   // The severity of the finding. Always set.
   Severity finding_severity = 3;
 
-  // Deprecated: Use `finding_data` instead.
-  //
-  // Structured data associated with the finding, enabling clients to process it
-  // programmatically. This is only populated for specific finding types
-  // that have structured data.
-  // May not be set.
-  FindingData deprecated_finding_data = 4 [deprecated = true];
+  reserved 4;
+  reserved "deprecated_finding_data";
 
   // Locations within the app that this finding refers to. This list can be
   // empty if the finding applies to the entire app globally.
@@ -412,4 +407,8 @@ message Finding {
   // workflows.
   // May not be set.
   google.protobuf.Struct finding_data = 6;
+
+  // Links to documentation that help resolve this finding.
+  // May be empty.
+  repeated DocumentationLink documentation_links = 7;
 }

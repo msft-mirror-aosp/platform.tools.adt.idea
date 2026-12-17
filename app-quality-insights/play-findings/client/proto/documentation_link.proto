@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package google.play.developer.findings.v2main;
+
+option java_package = "com.google.play.developer.findings.v2main";
+option java_multiple_files = true;
+option java_outer_classname = "DocumentationLinkProto";
+
+// A link to documentation that helps resolve a finding.
+message DocumentationLink {
+  // Human-readable label of the link.
+  // Always set.
+  string label = 1;
+
+  // The URI of the documentation.
+  // Always set.
+  string uri = 2;
+}

@@ -1,18 +1,18 @@
 syntax = "proto3";
 
-package google.play.developer.findings.v2main;
+package com.android.tools.idea.findings.proto;
 
 option java_multiple_files = true;
 option java_outer_classname = "AppOptimizationWeakFindingDataProto";
-option java_package = "com.google.play.developer.findings.v2main";
+option java_package = "com.android.tools.idea.findings.proto";
 
-// Contains data for App Optimization Weak findings (finding type
-// [Finding.Type.APP_OPTIMIZATION_WEAK][google.play.developer.findings.{$api_version}.Finding.Type.APP_OPTIMIZATION_WEAK]).
+// Representation of Finding.finding_data (Struct) for
+// Finding.Type.APP_OPTIMIZATION_WEAK.
 message AppOptimizationWeakFindingData {
-  // Contains issue details for a specific optimization feature (optimization,
+  // Issue details for a specific optimization feature (optimization,
   // obfuscation, or shrinking).
   message OptimizationFeatureIssue {
-    // The type of issue detected for the feature. Always set.
+    // Type of issue detected for the feature.
     oneof issue_type {
       // Indicates that the feature is not enabled.
       bool not_enabled = 1;
@@ -23,9 +23,9 @@ message AppOptimizationWeakFindingData {
     }
   }
 
-  // Contains issue details for resource shrinking.
+  // Issue details for resource shrinking.
   message ResourceShrinkingIssue {
-    // The type of resource shrinking issue detected. Always set.
+    // Type of resource shrinking issue detected.
     oneof issue_type {
       // Indicates that resource shrinking is not enabled at all.
       bool not_enabled = 1;
@@ -36,29 +36,22 @@ message AppOptimizationWeakFindingData {
     }
   }
 
-  // Indicates whether R8 is running in compatibility mode rather than full
-  // mode.
-  // Always set.
+  // Whether R8 is running in compatibility mode rather than full mode.
   bool compatibility_mode = 1;
 
-  // Contains issue details for code optimization.
-  // Optional.
+  // Issue details for code optimization.
   OptimizationFeatureIssue optimization_issue = 2;
 
-  // Contains issue details for code obfuscation.
-  // Optional.
+  // Issue details for code obfuscation.
   OptimizationFeatureIssue obfuscation_issue = 3;
 
-  // Contains issue details for code shrinking.
-  // Optional.
+  // Issue details for code shrinking.
   OptimizationFeatureIssue shrinking_issue = 4;
 
-  // Contains issue details for resource shrinking.
-  // Optional.
+  // Issue details for resource shrinking.
   ResourceShrinkingIssue resource_shrinking_issue = 5;
 
-  // Indicates whether upgrading the Android Gradle plugin (AGP) is
-  // recommended to improve optimization.
-  // Always set.
+  // Whether upgrading the Android Gradle plugin (AGP) is recommended to
+  // improve optimization.
   bool agp_upgrade_recommended = 6;
 }

@@ -15,23 +15,21 @@
  */
 package com.android.tools.idea.findings.model
 
+import com.android.tools.idea.findings.proto.AppOptimizationBadBehaviorFindingData
+import com.android.tools.idea.findings.proto.AppOptimizationWeakFindingData
+import com.android.tools.idea.findings.proto.DrmAppCompatFindingData
+import com.android.tools.idea.findings.proto.EdgeToEdgeCompatFindingData
+import com.android.tools.idea.findings.proto.LabCrashFindingData
+import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData
+import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData.StateLossType
+import com.android.tools.idea.findings.proto.LargeScreensLayoutFindingData
+import com.android.tools.idea.findings.proto.LargeScreensLayoutFindingData.LayoutIssueType
+import com.android.tools.idea.findings.proto.VitalsAnomalyFindingData
+import com.android.tools.idea.findings.proto.VitalsBadBehaviorFindingData
+import com.android.tools.idea.findings.proto.VitalsDeviceBadBehaviorFindingData
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
-import com.google.play.developer.findings.v2main.AppOptimizationBadBehaviorFindingData
-import com.google.play.developer.findings.v2main.AppOptimizationWeakFindingData
-import com.google.play.developer.findings.v2main.DrmAppCompatFindingData
-import com.google.play.developer.findings.v2main.EdgeToEdgeCompatFindingData
 import com.google.play.developer.findings.v2main.Finding as ProtoFinding
-import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
-import com.google.play.developer.findings.v2main.LabCrashNoTelemetryFindingData
-import com.google.play.developer.findings.v2main.LabCrashSixteenKbFindingData
-import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData
-import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.StateLossType
-import com.google.play.developer.findings.v2main.LargeScreensLayoutFindingData
-import com.google.play.developer.findings.v2main.LargeScreensLayoutFindingData.LayoutIssueType
-import com.google.play.developer.findings.v2main.VitalsAnomalyFindingData
-import com.google.play.developer.findings.v2main.VitalsBadBehaviorFindingData
-import com.google.play.developer.findings.v2main.VitalsDeviceBadBehaviorFindingData
 import com.google.protobuf.Timestamp
 import com.google.type.Date
 import org.junit.Test
@@ -41,15 +39,12 @@ class FindingMapperTest {
   @Test
   fun testDrmAppCompatDisplayNameAndDescription() {
     val protoData =
-      ProtoFindingData.newBuilder()
-        .setDrmAppCompat(
-          DrmAppCompatFindingData.newBuilder()
-            .setDrmPackageName("com.bad.sdk")
-            .setDrmDisplayName("Bad SDK Provider")
-            .setDrmVersion("1.0.0")
-            .setRecommendedDrmVersion("1.1.0")
-            .setLearnMoreUrl("https://example.com/learn-more")
-        )
+      DrmAppCompatFindingData.newBuilder()
+        .setDrmPackageName("com.bad.sdk")
+        .setDrmDisplayName("Bad SDK Provider")
+        .setDrmVersion("1.0.0")
+        .setRecommendedDrmVersion("1.1.0")
+        .setLearnMoreUrl("https://example.com/learn-more")
         .build()
     val finding =
       AppFinding(
@@ -68,10 +63,10 @@ class FindingMapperTest {
       )
 
     val minimalDrmData =
-      ProtoFindingData.newBuilder()
-        .setDrmAppCompat(
-          DrmAppCompatFindingData.newBuilder().setDrmPackageName("com.bad.sdk").setDrmDisplayName("Bad SDK Provider").setDrmVersion("1.0.0")
-        )
+      DrmAppCompatFindingData.newBuilder()
+        .setDrmPackageName("com.bad.sdk")
+        .setDrmDisplayName("Bad SDK Provider")
+        .setDrmVersion("1.0.0")
         .build()
     assertThat(getFindingDescription(ProtoFinding.Type.DRM_APP_COMPAT, minimalDrmData))
       .isEqualTo(
@@ -83,10 +78,7 @@ class FindingMapperTest {
 
   @Test
   fun testEdgeToEdgeDisplayNameAndDescription() {
-    val customData =
-      ProtoFindingData.newBuilder()
-        .setEdgeToEdgeCompat(EdgeToEdgeCompatFindingData.newBuilder().setReviewMessage("Custom review note"))
-        .build()
+    val customData = EdgeToEdgeCompatFindingData.newBuilder().setReviewMessage("Custom review note").build()
     val customFinding =
       AppFinding(
         name = "applications/com.example.app/findings/2",
@@ -108,11 +100,7 @@ class FindingMapperTest {
   @Test
   fun testVitalsAndSdkCrashAnnotationDescription() {
     val vitalsBadBehaviorData =
-      ProtoFindingData.newBuilder()
-        .setVitalsBadBehavior(
-          VitalsBadBehaviorFindingData.newBuilder().setMetric("userPerceivedCrashRate").setMetricValue(0.025).setThreshold(0.0109)
-        )
-        .build()
+      VitalsBadBehaviorFindingData.newBuilder().setMetric("userPerceivedCrashRate").setMetricValue(0.025).setThreshold(0.0109).build()
     val vitalsFinding =
       AppFinding(
         name = "applications/com.example.app/findings/4",
@@ -129,30 +117,23 @@ class FindingMapperTest {
       )
     assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_BAD_BEHAVIOR)).isEqualTo("Vitals metric exceeds threshold")
 
-    val badBehaviorWithoutValue =
-      ProtoFindingData.newBuilder()
-        .setVitalsBadBehavior(VitalsBadBehaviorFindingData.newBuilder().setMetric("userPerceivedAnrRate").setThreshold(0.0047))
-        .build()
+    val badBehaviorWithoutValue = VitalsBadBehaviorFindingData.newBuilder().setMetric("userPerceivedAnrRate").setThreshold(0.0047).build()
     assertThat(getFindingDescription(ProtoFinding.Type.VITALS_BAD_BEHAVIOR, badBehaviorWithoutValue))
       .isEqualTo(
         "Your app's user-perceived ANR rate exceeded the bad behavior threshold of 0.47%. This negatively impacts discovery and user ratings on Google Play."
       )
 
-    val badBehaviorBlankMetric =
-      ProtoFindingData.newBuilder().setVitalsBadBehavior(VitalsBadBehaviorFindingData.newBuilder().setThreshold(0.0109)).build()
+    val badBehaviorBlankMetric = VitalsBadBehaviorFindingData.newBuilder().setThreshold(0.0109).build()
     assertThat(getFindingDescription(ProtoFinding.Type.VITALS_BAD_BEHAVIOR, badBehaviorBlankMetric))
       .isEqualTo(
         "Your app's vitals exceeded the bad behavior threshold of 1.09%. This negatively impacts discovery and user ratings on Google Play."
       )
 
     val vitalsAnomalyData =
-      ProtoFindingData.newBuilder()
-        .setVitalsAnomaly(
-          VitalsAnomalyFindingData.newBuilder()
-            .setMetric("userPerceivedAnrRate")
-            .setMetricValue(0.042)
-            .setDailyDate(Date.newBuilder().setYear(2026).setMonth(11).setDay(30))
-        )
+      VitalsAnomalyFindingData.newBuilder()
+        .setMetric("userPerceivedAnrRate")
+        .setMetricValue(0.042)
+        .setDailyDate(Date.newBuilder().setYear(2026).setMonth(11).setDay(30))
         .build()
     assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY, vitalsAnomalyData)).isEqualTo("Spike in user-perceived ANR rate")
     assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY, vitalsAnomalyData))
@@ -161,12 +142,9 @@ class FindingMapperTest {
       )
 
     val hourlyAnomalyData =
-      ProtoFindingData.newBuilder()
-        .setVitalsAnomaly(
-          VitalsAnomalyFindingData.newBuilder()
-            .setMetric("userPerceivedCrashRate")
-            .setHourlyTime(Timestamp.newBuilder().setSeconds(1700000000L))
-        )
+      VitalsAnomalyFindingData.newBuilder()
+        .setMetric("userPerceivedCrashRate")
+        .setHourlyTime(Timestamp.newBuilder().setSeconds(1700000000L))
         .build()
     assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY, hourlyAnomalyData)).isEqualTo("Spike in user-perceived crash rate")
     assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY, hourlyAnomalyData))
@@ -174,10 +152,7 @@ class FindingMapperTest {
         "An anomalous spike in user-perceived crash rate was detected on Nov 14, 2023 at 22:13 UTC. Investigate recent releases or configuration changes affecting user experience."
       )
 
-    val invalidTimeAnomalyData =
-      ProtoFindingData.newBuilder()
-        .setVitalsAnomaly(VitalsAnomalyFindingData.newBuilder().setMetric("LMKRate").setDailyDate(Date.getDefaultInstance()))
-        .build()
+    val invalidTimeAnomalyData = VitalsAnomalyFindingData.newBuilder().setMetric("LMKRate").setDailyDate(Date.getDefaultInstance()).build()
     assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY, invalidTimeAnomalyData)).isEqualTo("Spike in LMKRate")
     assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY, invalidTimeAnomalyData))
       .isEqualTo(
@@ -185,9 +160,7 @@ class FindingMapperTest {
       )
 
     val outOfRangeHourlyAnomaly =
-      ProtoFindingData.newBuilder()
-        .setVitalsAnomaly(VitalsAnomalyFindingData.newBuilder().setHourlyTime(Timestamp.newBuilder().setSeconds(Long.MAX_VALUE)))
-        .build()
+      VitalsAnomalyFindingData.newBuilder().setHourlyTime(Timestamp.newBuilder().setSeconds(Long.MAX_VALUE)).build()
     assertThat(getFindingDescription(ProtoFinding.Type.VITALS_ANOMALY, outOfRangeHourlyAnomaly))
       .isEqualTo("An anomalous vitals spike was detected. Investigate recent releases or configuration changes affecting user experience.")
     assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_ANOMALY)).isEqualTo("Unexpected vitals spike")
@@ -195,14 +168,11 @@ class FindingMapperTest {
       .isEqualTo("An anomalous vitals spike was detected. Investigate recent releases or configuration changes affecting user experience.")
 
     val vitalsDeviceData =
-      ProtoFindingData.newBuilder()
-        .setVitalsDeviceBadBehavior(
-          VitalsDeviceBadBehaviorFindingData.newBuilder()
-            .setMetric("otherVitalsMetric")
-            .setThreshold(0.08)
-            .setAffectedDeviceModelCount(3)
-            .setAffectedInstallsRatio(0.05)
-        )
+      VitalsDeviceBadBehaviorFindingData.newBuilder()
+        .setMetric("otherVitalsMetric")
+        .setThreshold(0.08)
+        .setAffectedDeviceModelCount(3)
+        .setAffectedInstallsRatio(0.05)
         .build()
     assertThat(getFindingDisplayName(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR, vitalsDeviceData))
       .isEqualTo("OtherVitalsMetric exceeds threshold on some devices")
@@ -212,14 +182,11 @@ class FindingMapperTest {
       )
 
     val singleDeviceEmergingData =
-      ProtoFindingData.newBuilder()
-        .setVitalsDeviceBadBehavior(
-          VitalsDeviceBadBehaviorFindingData.newBuilder()
-            .setMetric("userPerceivedCrashRate")
-            .setThreshold(0.08)
-            .setAffectedDeviceModelCount(1)
-            .setBadBehaviorType(VitalsDeviceBadBehaviorFindingData.Type.EMERGING_BAD_BEHAVIOR)
-        )
+      VitalsDeviceBadBehaviorFindingData.newBuilder()
+        .setMetric("userPerceivedCrashRate")
+        .setThreshold(0.08)
+        .setAffectedDeviceModelCount(1)
+        .setBadBehaviorType(VitalsDeviceBadBehaviorFindingData.Type.EMERGING_BAD_BEHAVIOR)
         .build()
     assertThat(getFindingDescription(ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR, singleDeviceEmergingData))
       .isEqualTo(
@@ -253,18 +220,13 @@ class FindingMapperTest {
     assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED)).contains("Enabling an optimization tool, such as R8")
 
     val weakData =
-      ProtoFindingData.newBuilder()
-        .setAppOptimizationWeak(
-          AppOptimizationWeakFindingData.newBuilder()
-            .setCompatibilityMode(true)
-            .setOptimizationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setLowScorePercent(40))
-            .setObfuscationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setNotEnabled(true))
-            .setShrinkingIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setNotEnabled(true))
-            .setResourceShrinkingIssue(
-              AppOptimizationWeakFindingData.ResourceShrinkingIssue.newBuilder().setOptimizedShrinkingNotEnabled(true)
-            )
-            .setAgpUpgradeRecommended(true)
-        )
+      AppOptimizationWeakFindingData.newBuilder()
+        .setCompatibilityMode(true)
+        .setOptimizationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setLowScorePercent(40))
+        .setObfuscationIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setNotEnabled(true))
+        .setShrinkingIssue(AppOptimizationWeakFindingData.OptimizationFeatureIssue.newBuilder().setNotEnabled(true))
+        .setResourceShrinkingIssue(AppOptimizationWeakFindingData.ResourceShrinkingIssue.newBuilder().setOptimizedShrinkingNotEnabled(true))
+        .setAgpUpgradeRecommended(true)
         .build()
     assertThat(ProtoFinding.Type.APP_OPTIMIZATION_WEAK.toFindingCategory()).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
     assertThat(getFindingDisplayName(ProtoFinding.Type.APP_OPTIMIZATION_WEAK, weakData)).isEqualTo("Weak app optimization")
@@ -277,10 +239,7 @@ class FindingMapperTest {
     assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_WEAK))
       .isEqualTo("Your app's optimization configuration (such as R8) could be causing higher memory usage and lower performance.")
 
-    val singleBadBehaviorData =
-      ProtoFindingData.newBuilder()
-        .setAppOptimizationBadBehavior(AppOptimizationBadBehaviorFindingData.newBuilder().setObfuscationScorePercent(0))
-        .build()
+    val singleBadBehaviorData = AppOptimizationBadBehaviorFindingData.newBuilder().setObfuscationScorePercent(0).build()
     assertThat(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR.toFindingCategory()).isEqualTo(FindingCategory.TECHNICAL_QUALITY)
     assertThat(getFindingDisplayName(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR, singleBadBehaviorData))
       .isEqualTo("DEX code optimization below threshold")
@@ -291,11 +250,7 @@ class FindingMapperTest {
       )
 
     val twoBadBehaviorData =
-      ProtoFindingData.newBuilder()
-        .setAppOptimizationBadBehavior(
-          AppOptimizationBadBehaviorFindingData.newBuilder().setOptimizationScorePercent(12).setObfuscationScorePercent(15)
-        )
-        .build()
+      AppOptimizationBadBehaviorFindingData.newBuilder().setOptimizationScorePercent(12).setObfuscationScorePercent(15).build()
     assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR, twoBadBehaviorData))
       .isEqualTo(
         "Your app's code optimization (12%) and code obfuscation (15%) scores are below the 25% bad behavior threshold. " +
@@ -303,13 +258,10 @@ class FindingMapperTest {
       )
 
     val threeBadBehaviorData =
-      ProtoFindingData.newBuilder()
-        .setAppOptimizationBadBehavior(
-          AppOptimizationBadBehaviorFindingData.newBuilder()
-            .setOptimizationScorePercent(12)
-            .setObfuscationScorePercent(15)
-            .setShrinkingScorePercent(20)
-        )
+      AppOptimizationBadBehaviorFindingData.newBuilder()
+        .setOptimizationScorePercent(12)
+        .setObfuscationScorePercent(15)
+        .setShrinkingScorePercent(20)
         .build()
     assertThat(getFindingDescription(ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR, threeBadBehaviorData))
       .isEqualTo(
@@ -357,10 +309,7 @@ class FindingMapperTest {
 
     for ((issueType, wording) in wordings) {
       val (title, summary) = wording
-      val data =
-        ProtoFindingData.newBuilder()
-          .setLargeScreensLayout(LargeScreensLayoutFindingData.newBuilder().setLayoutIssueType(issueType))
-          .build()
+      val data = LargeScreensLayoutFindingData.newBuilder().setLayoutIssueType(issueType).build()
       assertWithMessage(issueType.name).that(getFindingDisplayName(type, data)).isEqualTo(title)
       assertWithMessage(issueType.name)
         .that(getFindingDescription(type, data))
@@ -403,10 +352,7 @@ class FindingMapperTest {
 
     for ((stateLossType, wording) in wordings) {
       val (title, summary) = wording
-      val data =
-        ProtoFindingData.newBuilder()
-          .setLargeScreensContinuity(LargeScreensContinuityFindingData.newBuilder().setStateLossType(stateLossType))
-          .build()
+      val data = LargeScreensContinuityFindingData.newBuilder().setStateLossType(stateLossType).build()
       assertWithMessage(stateLossType.name).that(getFindingDisplayName(type, data)).isEqualTo(title)
       assertWithMessage(stateLossType.name)
         .that(getFindingDescription(type, data))
@@ -448,10 +394,7 @@ class FindingMapperTest {
 
   @Test
   fun testLabCrashDisplayNameAndDescription() {
-    val noTelemetryData =
-      ProtoFindingData.newBuilder()
-        .setLabCrashNoTelemetry(LabCrashNoTelemetryFindingData.newBuilder().setErrorMessage("java.lang.NullPointerException: crash in lab"))
-        .build()
+    val noTelemetryData = LabCrashFindingData.newBuilder().setErrorMessage("java.lang.NullPointerException: crash in lab").build()
     val noTelemetryFinding =
       AppFinding(
         name = "applications/com.example.app/findings/8",
@@ -465,10 +408,7 @@ class FindingMapperTest {
     assertThat(noTelemetryFinding.description)
       .isEqualTo("Lab tests identified a crash without telemetry: java.lang.NullPointerException: crash in lab.")
 
-    val sixteenKbData =
-      ProtoFindingData.newBuilder()
-        .setLabCrashSixteenKb(LabCrashSixteenKbFindingData.newBuilder().setErrorMessage("dlopen failed: alignment error"))
-        .build()
+    val sixteenKbData = LabCrashFindingData.newBuilder().setErrorMessage("dlopen failed: alignment error").build()
     val sixteenKbFinding =
       AppFinding(
         name = "applications/com.example.app/findings/9",

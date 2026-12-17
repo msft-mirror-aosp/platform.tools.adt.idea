@@ -28,6 +28,22 @@ import com.android.tools.idea.findings.model.getFindingDescription
 import com.android.tools.idea.findings.model.getFindingDisplayName
 import com.android.tools.idea.findings.model.toDomain
 import com.android.tools.idea.findings.model.toFindingCategory
+import com.android.tools.idea.findings.proto.AppOptimizationBadBehaviorFindingData
+import com.android.tools.idea.findings.proto.AppOptimizationWeakFindingData
+import com.android.tools.idea.findings.proto.DrmAppCompatFindingData
+import com.android.tools.idea.findings.proto.EdgeToEdgeCompatFindingData
+import com.android.tools.idea.findings.proto.LabCrashFindingData
+import com.android.tools.idea.findings.proto.LargeScreensCameraFindingData
+import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData
+import com.android.tools.idea.findings.proto.LargeScreensContinuityFindingData.ContinuityStep as ProtoContinuityStep
+import com.android.tools.idea.findings.proto.LargeScreensCrashFindingData
+import com.android.tools.idea.findings.proto.LargeScreensDeviceInfo as ProtoLargeScreensDeviceInfo
+import com.android.tools.idea.findings.proto.LargeScreensLayoutFindingData
+import com.android.tools.idea.findings.proto.LargeScreensScreenCapture as ProtoLargeScreensScreenCapture
+import com.android.tools.idea.findings.proto.LargeScreensVisualEvent as ProtoLargeScreensVisualEvent
+import com.android.tools.idea.findings.proto.VitalsAnomalyFindingData
+import com.android.tools.idea.findings.proto.VitalsBadBehaviorFindingData
+import com.android.tools.idea.findings.proto.VitalsDeviceBadBehaviorFindingData
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.insights.LoadingState
 import com.google.gct.login2.fstLoginFeature
@@ -35,12 +51,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.play.androidpublisher.v3.ComputeFindingsResponse as ProtoComputeFindingsResponse
 import com.google.play.developer.findings.v2main.Finding as ProtoFinding
-import com.google.play.developer.findings.v2main.FindingData as ProtoFindingData
 import com.google.play.developer.findings.v2main.InAppLocation as ProtoInAppLocation
-import com.google.play.developer.findings.v2main.LargeScreensContinuityFindingData.ContinuityStep as ProtoContinuityStep
-import com.google.play.developer.findings.v2main.LargeScreensDeviceInfo as ProtoLargeScreensDeviceInfo
-import com.google.play.developer.findings.v2main.LargeScreensScreenCapture as ProtoLargeScreensScreenCapture
-import com.google.play.developer.findings.v2main.LargeScreensVisualEvent as ProtoLargeScreensVisualEvent
 import com.google.protobuf.InvalidProtocolBufferException
 import com.google.protobuf.Message
 import com.google.protobuf.util.JsonFormat
@@ -51,6 +62,7 @@ import io.ktor.client.plugins.ResponseException
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.annotations.VisibleForTesting
 
 private val LOG = Logger.getInstance(StudioFindingsClient::class.java)
 
@@ -140,13 +152,14 @@ private fun String.toFindingJsons(): List<JsonObject> {
 }
 
 /**
- * Returns a copy of this finding JSON without fields deprecated in the API, or this object if none are present.
+ * Returns a copy of this finding JSON without fields listed in [deprecatedFieldNames], or this object if none are present.
  *
- * Stripping deprecated fields only from the JSON kept for Ask AI avoids sending duplicate payload data (such as `deprecatedFindingData`
- * alongside `findingData`) while still letting [toProtoFinding] read deprecated fields normally until Studio UI migrates off them.
+ * Stripping deprecated fields only from the JSON kept for Ask AI avoids sending duplicate payload data alongside replacement fields while
+ * still letting [toProtoFinding] read deprecated fields normally until Studio UI migrates off them.
  */
-private fun JsonObject.withoutDeprecatedFields(): JsonObject =
-  if (DEPRECATED_FINDING_JSON_NAMES.none(::has)) this else deepCopy().apply { DEPRECATED_FINDING_JSON_NAMES.forEach(::remove) }
+@VisibleForTesting
+internal fun JsonObject.withoutDeprecatedFields(deprecatedFieldNames: Collection<String> = DEPRECATED_FINDING_JSON_NAMES): JsonObject =
+  if (deprecatedFieldNames.none(::has)) this else deepCopy().apply { deprecatedFieldNames.forEach(::remove) }
 
 /**
  * Parses this JSON of a single finding into the generated proto.
@@ -156,32 +169,31 @@ private fun JsonObject.withoutDeprecatedFields(): JsonObject =
 private fun String.toProtoFinding(): ProtoFinding = ProtoFinding.newBuilder().also { JSON_PARSER.merge(this, it) }.build()
 
 /**
- * Returns the data of this finding as a typed [ProtoFindingData], or `null` if the finding has no data, its type has no typed message, or
+ * Returns the data of this finding as its typed proto [Message], or `null` if the finding has no data, its type has no typed message, or
  * the data cannot be read.
  *
  * `finding_data` is the JSON of the typed message for the finding's type, so it is parsed into that message. Keys that the message does not
  * have are ignored.
  */
-private fun ProtoFinding.toTypedFindingData(): ProtoFindingData? {
+private fun ProtoFinding.toTypedFindingData(): Message? {
   if (!hasFindingData()) return null
-  val dataBuilder = ProtoFindingData.newBuilder()
   // The builder of the typed message for each finding type. The types in the last branch have no data, or are not known to Studio.
   val messageBuilder: Message.Builder =
     when (findingType) {
-      ProtoFinding.Type.DRM_APP_COMPAT -> dataBuilder.drmAppCompatBuilder
-      ProtoFinding.Type.EDGE_TO_EDGE_COMPAT -> dataBuilder.edgeToEdgeCompatBuilder
-      ProtoFinding.Type.VITALS_ANOMALY -> dataBuilder.vitalsAnomalyBuilder
-      ProtoFinding.Type.VITALS_BAD_BEHAVIOR -> dataBuilder.vitalsBadBehaviorBuilder
-      ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR -> dataBuilder.vitalsDeviceBadBehaviorBuilder
-      ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY -> dataBuilder.labCrashNoTelemetryBuilder
-      ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB -> dataBuilder.labCrashSixteenKbBuilder
-      ProtoFinding.Type.APP_OPTIMIZATION_WEAK -> dataBuilder.appOptimizationWeakBuilder
-      ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR -> dataBuilder.appOptimizationBadBehaviorBuilder
-      ProtoFinding.Type.LARGE_SCREENS_LAYOUT -> dataBuilder.largeScreensLayoutBuilder
-      ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED -> dataBuilder.largeScreensCameraStretchedBuilder
-      ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS -> dataBuilder.largeScreensCameraSidewaysBuilder
-      ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> dataBuilder.largeScreensContinuityBuilder
-      ProtoFinding.Type.LARGE_SCREENS_CRASH -> dataBuilder.largeScreensCrashBuilder
+      ProtoFinding.Type.DRM_APP_COMPAT -> DrmAppCompatFindingData.newBuilder()
+      ProtoFinding.Type.EDGE_TO_EDGE_COMPAT -> EdgeToEdgeCompatFindingData.newBuilder()
+      ProtoFinding.Type.VITALS_ANOMALY -> VitalsAnomalyFindingData.newBuilder()
+      ProtoFinding.Type.VITALS_BAD_BEHAVIOR -> VitalsBadBehaviorFindingData.newBuilder()
+      ProtoFinding.Type.VITALS_DEVICE_BAD_BEHAVIOR -> VitalsDeviceBadBehaviorFindingData.newBuilder()
+      ProtoFinding.Type.LAB_CRASH_NO_TELEMETRY,
+      ProtoFinding.Type.LAB_CRASH_SIXTEEN_KB -> LabCrashFindingData.newBuilder()
+      ProtoFinding.Type.APP_OPTIMIZATION_WEAK -> AppOptimizationWeakFindingData.newBuilder()
+      ProtoFinding.Type.APP_OPTIMIZATION_BAD_BEHAVIOR -> AppOptimizationBadBehaviorFindingData.newBuilder()
+      ProtoFinding.Type.LARGE_SCREENS_LAYOUT -> LargeScreensLayoutFindingData.newBuilder()
+      ProtoFinding.Type.LARGE_SCREENS_CAMERA_STRETCHED,
+      ProtoFinding.Type.LARGE_SCREENS_CAMERA_SIDEWAYS -> LargeScreensCameraFindingData.newBuilder()
+      ProtoFinding.Type.LARGE_SCREENS_CONTINUITY -> LargeScreensContinuityFindingData.newBuilder()
+      ProtoFinding.Type.LARGE_SCREENS_CRASH -> LargeScreensCrashFindingData.newBuilder()
       ProtoFinding.Type.SDK_HAS_CRASH_ANNOTATION,
       ProtoFinding.Type.APP_OPTIMIZATION_NOT_ENABLED,
       ProtoFinding.Type.TYPE_UNSPECIFIED,
@@ -189,7 +201,7 @@ private fun ProtoFinding.toTypedFindingData(): ProtoFindingData? {
     }
   return try {
     JSON_PARSER.merge(JSON_PRINTER.print(findingData), messageBuilder)
-    dataBuilder.build()
+    messageBuilder.build()
   } catch (e: InvalidProtocolBufferException) {
     LOG.warn("Failed to read the data of finding $name of type $findingType", e)
     null
@@ -221,15 +233,14 @@ internal fun JsonObject.toDomain(): AppFinding {
   )
 }
 
-private fun ProtoFindingData.toFindingDetails(): FindingDetails =
-  when (dataTypeCase) {
-    ProtoFindingData.DataTypeCase.LARGE_SCREENS_LAYOUT -> largeScreensLayout.eventsList.toVisualFindingDetails()
-    ProtoFindingData.DataTypeCase.LARGE_SCREENS_CAMERA_STRETCHED -> largeScreensCameraStretched.eventsList.toVisualFindingDetails()
-    ProtoFindingData.DataTypeCase.LARGE_SCREENS_CAMERA_SIDEWAYS -> largeScreensCameraSideways.eventsList.toVisualFindingDetails()
-    ProtoFindingData.DataTypeCase.LARGE_SCREENS_CONTINUITY ->
+private fun Message.toFindingDetails(): FindingDetails =
+  when (this) {
+    is LargeScreensLayoutFindingData -> eventsList.toVisualFindingDetails()
+    is LargeScreensCameraFindingData -> eventsList.toVisualFindingDetails()
+    is LargeScreensContinuityFindingData ->
       FindingDetails(
         occurrences =
-          largeScreensContinuity.eventsList.mapNotNull { event ->
+          eventsList.mapNotNull { event ->
             // The first step is the initial screen before any configuration change; the state is lost after the last step.
             val lastStepIndex = event.stepsList.lastIndex
             val visualEvidences =
@@ -248,10 +259,10 @@ private fun ProtoFindingData.toFindingDetails(): FindingDetails =
             }
           }
       )
-    ProtoFindingData.DataTypeCase.LARGE_SCREENS_CRASH ->
+    is LargeScreensCrashFindingData ->
       FindingDetails(
         occurrences =
-          largeScreensCrash.eventsList.mapNotNull { event ->
+          eventsList.mapNotNull { event ->
             val stackTrace = event.stackTrace.takeIf { it.isNotBlank() }?.let { StackTrace(raw = it) }
             val device = if (event.hasDeviceInfo()) event.deviceInfo.toDomain() else null
             if (stackTrace == null && device == null) {
@@ -264,17 +275,7 @@ private fun ProtoFindingData.toFindingDetails(): FindingDetails =
     // TODO(b/579509763): Populate FindingDetails for Vitals findings (VITALS_ANOMALY, VITALS_BAD_BEHAVIOR,
     //  VITALS_DEVICE_BAD_BEHAVIOR) to either fetch device breakdowns and top crash/ANR stack traces via the
     //  Play Developer Reporting API, or navigate the user to the Android Vitals tab with matching filters.
-    ProtoFindingData.DataTypeCase.VITALS_ANOMALY,
-    ProtoFindingData.DataTypeCase.VITALS_BAD_BEHAVIOR,
-    ProtoFindingData.DataTypeCase.VITALS_DEVICE_BAD_BEHAVIOR,
-    // The data of these types has no details to show.
-    ProtoFindingData.DataTypeCase.DRM_APP_COMPAT,
-    ProtoFindingData.DataTypeCase.EDGE_TO_EDGE_COMPAT,
-    ProtoFindingData.DataTypeCase.LAB_CRASH_NO_TELEMETRY,
-    ProtoFindingData.DataTypeCase.LAB_CRASH_SIXTEEN_KB,
-    ProtoFindingData.DataTypeCase.APP_OPTIMIZATION_WEAK,
-    ProtoFindingData.DataTypeCase.APP_OPTIMIZATION_BAD_BEHAVIOR,
-    ProtoFindingData.DataTypeCase.DATATYPE_NOT_SET -> FindingDetails.EMPTY
+    else -> FindingDetails.EMPTY
   }
 
 private fun List<ProtoLargeScreensVisualEvent>.toVisualFindingDetails(): FindingDetails =
