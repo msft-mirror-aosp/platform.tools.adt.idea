@@ -23,6 +23,7 @@ import com.android.tools.idea.concurrency.FlowableCollection
 import com.android.tools.idea.concurrency.smartModeFlow
 import com.android.tools.idea.editors.build.PsiCodeFileOutOfDateStatusReporter
 import com.android.tools.idea.editors.build.RenderingBuildStatus
+import com.android.tools.idea.preview.PendingBuildRefresh
 import com.android.tools.idea.preview.flow.CommonPreviewFlowManager
 import com.android.tools.idea.preview.flow.PreviewElementFilter
 import com.android.tools.idea.preview.flow.PreviewFlowManager
@@ -95,9 +96,11 @@ internal class ComposePreviewFlowManager(
     requestRefresh: () -> Unit,
     requestFastPreviewRefresh: suspend () -> Unit,
     restorePreviousMode: () -> Unit,
-    queryStatus: () -> RenderingBuildStatus,
+    buildStatusFlow: StateFlow<RenderingBuildStatus>,
     updateVisibilityAndNotifications: () -> Unit,
     previewElementsFlow: Flow<FlowableCollection<PsiComposePreviewElement>>,
+    buildSucceededFlow: StateFlow<*>,
+    pendingBuildRefresh: PendingBuildRefresh,
   ) {
     with(this@initializeFlows) {
       val project = psiFilePointer.project
@@ -114,6 +117,7 @@ internal class ComposePreviewFlowManager(
           requestFastPreviewRefresh = requestFastPreviewRefresh,
           restorePreviousMode = restorePreviousMode,
           previewElementsFlow = previewElementsFlow,
+          buildSucceededFlow = buildSucceededFlow,
           toInstantiatedPreviewElementsFlow = ComposePreviewElementsModel::instantiatedPreviewElementsFlow,
         )
       }
@@ -130,18 +134,35 @@ internal class ComposePreviewFlowManager(
       }
 
       launch(Dispatchers.Default) {
-        log.debug("smartModeFlow setup status=${queryStatus()}, dumbMode=${DumbService.isDumb(project)}")
+        log.debug("smartModeFlow setup status=${buildStatusFlow.value}, dumbMode=${DumbService.isDumb(project)}")
         // Flow handling switch to smart mode.
         smartModeFlow(project, disposable, log).collectLatest {
-          val projectBuildStatus = queryStatus()
-          log.debug("smartModeFlow, status change status=${projectBuildStatus}," + " dumbMode=${DumbService.isDumb(project)}")
-          when (projectBuildStatus) {
-            // Do not refresh if we still need to build the project. Instead, only update the
-            // empty panel and editor notifications if needed.
-            RenderingBuildStatus.NotReady,
-            RenderingBuildStatus.NeedsBuild,
-            RenderingBuildStatus.Building -> updateVisibilityAndNotifications()
-            else -> requestRefresh()
+          val projectBuildStatus = buildStatusFlow.value
+          log.debug("smartModeFlow, status change status=${projectBuildStatus}, dumbMode=${DumbService.isDumb(project)}")
+          if (PendingBuildRefresh.isReadyForRefresh(projectBuildStatus)) {
+            requestRefresh()
+          } else {
+            // Defer the smart mode refresh until buildStatusFlow transitions to a renderable state.
+            pendingBuildRefresh.deferUntilReady(
+              currentStatus = buildStatusFlow::value,
+              onStillNotReady = updateVisibilityAndNotifications,
+              onReady = {
+                invalidate()
+                requestRefresh()
+              },
+            )
+          }
+        }
+      }
+
+      launch(Dispatchers.Default) {
+        buildStatusFlow.collect { status ->
+          if (pendingBuildRefresh.consumeIfReady(status)) {
+            log.debug("buildStatusFlow became $status with pending refresh, requesting refresh")
+            invalidate()
+            requestRefresh()
+          } else if (status == RenderingBuildStatus.NeedsBuild) {
+            updateVisibilityAndNotifications()
           }
         }
       }

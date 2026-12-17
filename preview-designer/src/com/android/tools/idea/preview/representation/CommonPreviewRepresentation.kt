@@ -40,6 +40,7 @@ import com.android.tools.idea.preview.DefaultRenderQualityManager
 import com.android.tools.idea.preview.DefaultRenderQualityPolicy
 import com.android.tools.idea.preview.DelegatingPreviewElementModelAdapter
 import com.android.tools.idea.preview.NavigatingInteractionHandler
+import com.android.tools.idea.preview.PendingBuildRefresh
 import com.android.tools.idea.preview.PreviewBuildListenersManager
 import com.android.tools.idea.preview.PreviewBundle.message
 import com.android.tools.idea.preview.PreviewElementModelAdapter
@@ -123,6 +124,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -295,7 +297,7 @@ open class CommonPreviewRepresentation<T : PsiPreviewElementInstance>(
    * Used for defining the target render quality of each preview and detecting the need of changing the quality the previews. See
    * [RenderQualityManager] for more details.
    */
-  private val qualityManager: RenderQualityManager =
+  private var qualityManager: RenderQualityManager =
     CommonPreviewRenderQualityManager(
       previewModeManager,
       DefaultRenderQualityManager(surface, qualityPolicy) { requestRefresh(type = CommonPreviewRefreshType.QUALITY) },
@@ -303,7 +305,21 @@ open class CommonPreviewRepresentation<T : PsiPreviewElementInstance>(
   /** Whether the preview needs a full refresh or not. */
   private val invalidated = AtomicBoolean(true)
 
+  /**
+   * Tracks whether a non-quality refresh was deferred while [renderingBuildStatusManager] was not ready, so the refresh is re-triggered
+   * once [renderingBuildStatusManager.statusFlow] transitions to a renderable state.
+   */
+  private val pendingBuildRefresh = PendingBuildRefresh()
+
   @TestOnly internal fun isInvalidatedForTest() = invalidated.get()
+
+  @TestOnly internal fun needsRefreshWhenBuildReadyForTest() = pendingBuildRefresh.isPending()
+
+  @TestOnly internal fun clearNeedsRefreshWhenBuildReadyForTest() = pendingBuildRefresh.clearForTest()
+
+  @TestOnly
+  internal fun renderingBuildStatusFlowForTest(): MutableStateFlow<RenderingBuildStatus> =
+    renderingBuildStatusManager.statusFlow as MutableStateFlow<RenderingBuildStatus>
 
   private val refreshManager = PreviewRefreshManager.getInstance(renderingTopic)
 
@@ -526,10 +542,24 @@ open class CommonPreviewRepresentation<T : PsiPreviewElementInstance>(
         return@launchWithProgress
       }
 
-      if (renderingBuildStatusManager.status == RenderingBuildStatus.NeedsBuild) {
-        // Project needs to be built before being able to refresh.
-        requestLogger.debug("Project has not build, not able to refresh")
-        return@launchWithProgress
+      val prepareResult =
+        if (request.refreshType == CommonPreviewRefreshType.QUALITY) {
+          if (!PendingBuildRefresh.isReadyForRefresh(renderingBuildStatusManager.status)) {
+            requestLogger.debug("Project is not ready for refresh (${renderingBuildStatusManager.status})")
+            return@launchWithProgress
+          }
+          PendingBuildRefresh.RefreshPreparationResult.PROCEED
+        } else {
+          pendingBuildRefresh.prepareRefresh(renderingBuildStatusManager::status).also {
+            if (it == PendingBuildRefresh.RefreshPreparationResult.DEFERRED) {
+              requestLogger.debug("Project is not ready for refresh (${renderingBuildStatusManager.status}), deferring")
+              return@launchWithProgress
+            }
+          }
+        }
+
+      if (prepareResult == PendingBuildRefresh.RefreshPreparationResult.PROCEED_AND_INVALIDATE) {
+        invalidate()
       }
 
       if (previewViewModel.checkForNativeCrash { requestRefresh() }) {
@@ -768,6 +798,7 @@ open class CommonPreviewRepresentation<T : PsiPreviewElementInstance>(
           requestFastPreviewRefresh = delegateFastPreviewSurface::requestFastPreviewRefreshSync,
           restorePreviousMode = ::restorePrevious,
           previewElementsFlow = previewElementsFlow,
+          buildSucceededFlow = previewBuildListenersManager.buildSucceededWithoutOverlayInvalidationFlow,
         ) {
           it
         }
@@ -775,6 +806,16 @@ open class CommonPreviewRepresentation<T : PsiPreviewElementInstance>(
 
       // Launch all the listeners that are bound to the current activation.
       launch(Dispatchers.Default) { smartModeFlow(project, this@CommonPreviewRepresentation, LOG).collectLatest { onEnterSmartMode() } }
+      launch(Dispatchers.Default) {
+        renderingBuildStatusManager.statusFlow.collect { status ->
+          if (pendingBuildRefresh.consumeIfReady(status)) {
+            invalidate()
+            requestRefresh()
+          } else if (status == RenderingBuildStatus.NeedsBuild) {
+            previewViewModel.onEnterSmartMode()
+          }
+        }
+      }
     }
   }
 
@@ -808,14 +849,19 @@ open class CommonPreviewRepresentation<T : PsiPreviewElementInstance>(
   }
 
   private fun onEnterSmartMode() {
-    when (renderingBuildStatusManager.status) {
-      // Do not refresh if we still need to build the project. Instead, only update the empty panel
-      // and editor notifications if needed.
-      RenderingBuildStatus.NeedsBuild -> previewViewModel.onEnterSmartMode()
-      // We try to refresh even if the status is ProjectStatus.NotReady. This may not result into a
-      // successful preview, since the project
-      // might not have been built, but it's worth to try.
-      else -> requestRefresh()
+    if (PendingBuildRefresh.isReadyForRefresh(renderingBuildStatusManager.status)) {
+      requestRefresh()
+    } else {
+      // Do not refresh until the project build status is ready to render. Instead, update the
+      // empty panel and editor notifications and defer until statusFlow is renderable.
+      pendingBuildRefresh.deferUntilReady(
+        currentStatus = renderingBuildStatusManager::status,
+        onStillNotReady = previewViewModel::onEnterSmartMode,
+        onReady = {
+          invalidate()
+          requestRefresh()
+        },
+      )
     }
   }
 
@@ -928,5 +974,14 @@ open class CommonPreviewRepresentation<T : PsiPreviewElementInstance>(
    */
   @TestOnly fun renderedPreviewElementsFlowForTest() = previewFlowManager.renderedPreviewElementsFlow
 
-  @TestOnly fun requestRefreshForTest() = requestRefresh()
+  @TestOnly
+  internal fun setQualityManagerForTest(qualityManager: RenderQualityManager) {
+    this.qualityManager = qualityManager
+  }
+
+  @TestOnly
+  fun requestRefreshForTest(
+    type: CommonPreviewRefreshType = CommonPreviewRefreshType.NORMAL,
+    onRefreshCompleted: CompletableDeferred<Unit>? = null,
+  ) = requestRefresh(type = type, onRefreshCompleted = onRefreshCompleted)
 }

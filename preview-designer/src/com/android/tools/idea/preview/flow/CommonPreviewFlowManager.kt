@@ -45,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
@@ -143,25 +144,30 @@ class CommonPreviewFlowManager<T : PsiPreviewElementInstance>(
     requestFastPreviewRefresh: suspend () -> Unit,
     restorePreviousMode: () -> Unit,
     previewElementsFlow: Flow<FlowableCollection<K>>,
+    buildSucceededFlow: StateFlow<*>,
     toInstantiatedPreviewElementsFlow: (Flow<FlowableCollection<K>>) -> Flow<FlowableCollection<T>>,
   ) {
     with(this@initializeFlows) {
       val project = psiFilePointer.project
       launch(Dispatchers.Default) {
         // Launch all the listeners that are bound to the current activation.
-        // Combine three flows:
+        // Combine four flows:
         // - Flow containing all the previews that have been found in the files
         // - ModuleClassLoaderOverlay modification flow: If Fast Preview is used and a new class is
         //   injected in the ModuleClassLoaderOverlay, this could make the render different or
-        //   event alter the number of content of instances.
+        //   even alter the number or content of instances.
         // - BackgroundManager modification flow: If any preview uses a new background, this ensures
         //   that the ComposePreviewElementInstances are recreated to reflect any potential changes
         //   in the background.
+        // - Build succeeded flow: Ensures parameterized previews are re-instantiated after every
+        //   successful build, even when overlay invalidation is skipped during listener setup or
+        //   when Fast Preview is not supported.
         combine(
             previewElementsFlow,
             ModuleClassLoaderOverlays.NotificationManager.getInstance(project).modificationFlow,
             BackgroundManager.getInstance(project).modificationFlow,
-          ) { previewElements, _, _ ->
+            buildSucceededFlow,
+          ) { previewElements, _, _, _ ->
             previewElements
           }
           .let { toInstantiatedPreviewElementsFlow(it) }

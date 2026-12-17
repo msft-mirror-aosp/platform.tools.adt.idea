@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.compose.preview
 
+import com.android.ide.common.rendering.api.Bridge
 import com.android.ide.common.rendering.api.SessionParams.RenderingMode
 import com.android.resources.Density
 import com.android.resources.ScreenOrientation
@@ -40,12 +41,15 @@ import com.android.tools.idea.compose.preview.actions.UiCheckReopenTabAction
 import com.android.tools.idea.compose.preview.animation.ComposeAnimationSubscriber
 import com.android.tools.idea.compose.preview.resize.ResizePanel
 import com.android.tools.idea.compose.preview.util.previewElement
+import com.android.tools.idea.concurrency.FlowableCollection
 import com.android.tools.idea.concurrency.asCollection
 import com.android.tools.idea.concurrency.awaitStatus
 import com.android.tools.idea.concurrency.coroutineScope
 import com.android.tools.idea.editors.build.RenderingBuildStatus
 import com.android.tools.idea.editors.fast.FastPreviewManager
 import com.android.tools.idea.preview.PreviewInvalidationManager
+import com.android.tools.idea.preview.PreviewRefreshManager
+import com.android.tools.idea.preview.RenderQualityManager
 import com.android.tools.idea.preview.actions.getPreviewManager
 import com.android.tools.idea.preview.analytics.PreviewRefreshTracker
 import com.android.tools.idea.preview.analytics.PreviewRefreshTrackerForTest
@@ -79,6 +83,7 @@ import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintRenderIssue
 import com.android.tools.idea.uibuilder.visual.visuallint.VisualLintService
 import com.android.tools.preview.PreviewDisplaySettings
 import com.android.tools.preview.PreviewDisplaySettings.Background
+import com.android.tools.rendering.RenderAsyncActionExecutor
 import com.android.tools.rendering.RenderLogger
 import com.android.tools.rendering.RenderTask
 import com.android.tools.uicheck.UiCheckErrorType
@@ -113,6 +118,7 @@ import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.psi.PsiFile
+import com.intellij.testFramework.IndexingTestUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.assertInstanceOf
@@ -126,9 +132,11 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertFails
 import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -136,6 +144,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.jetbrains.android.uipreview.AndroidEditorSettings
 import org.jetbrains.android.uipreview.ModuleClassLoaderOverlays
 import org.jetbrains.annotations.TestOnly
@@ -1673,6 +1682,176 @@ class ComposePreviewRepresentationTest {
     refreshDeferred.await()
 
     assertThat(preview.renderedPreviewElementsInstancesFlowForTest().value.asCollection()).hasSize(2)
+  }
+
+  private suspend fun flushInitialSetupAndClearPending(
+    preview: ComposePreviewRepresentation,
+    refreshManager: PreviewRefreshManager,
+  ) {
+    delayUntilCondition(100, timeout = 10.seconds) {
+      preview.hasBuildListenerSetupFinished() &&
+        preview.composePreviewFlowManager.toRenderPreviewElementsFlow.value is FlowableCollection.Present &&
+        preview.needsRefreshWhenBuildReadyForTest() &&
+        refreshManager.getTotalRequestsInQueueForTest() == 0 &&
+        refreshManager.refreshingTypeFlow.value == null
+    }
+    withContext(Dispatchers.EDT) {}
+    IndexingTestUtil.waitUntilIndexesAreReady(fixture.project)
+    val initialRefresh = CompletableDeferred<Unit>()
+    preview.requestRefreshForTest(completableDeferred = initialRefresh)
+    withContext(Dispatchers.Default) { withTimeout(10.seconds) { initialRefresh.join() } }
+    delayUntilCondition(100, timeout = 10.seconds) {
+      refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+    }
+    preview.clearNeedsRefreshWhenBuildReadyForTest()
+    assertThat(preview.needsRefreshWhenBuildReadyForTest()).isFalse()
+  }
+
+  // Regression test for b/598045880
+  @Test
+  fun refreshSkippedWhileNeedsBuildRecoversWhenBuildStatusBecomesReady() = runTest {
+    IndexingTestUtil.waitUntilIndexesAreReady(fixture.project)
+    val previewPsiFile = createPreviewPsiFile()
+    val mainSurface = NlSurfaceBuilder.builder(fixture.project, fixture.testRootDisposable, false).build()
+    val previewComposeView = TestComposePreviewView(mainSurface)
+    val preview = ComposePreviewRepresentation(previewPsiFile) { _, _, _, _, _, _ -> previewComposeView }
+    val refreshManager = PreviewRefreshManager.getInstance(RenderAsyncActionExecutor.RenderingTopic.COMPOSE_PREVIEW)
+    Disposer.register(fixture.testRootDisposable, preview)
+    Disposer.register(fixture.testRootDisposable, mainSurface)
+    try {
+      delayUntilCondition(100, timeout = 10.seconds) {
+        preview.renderingBuildStatusFlowForTest().value == RenderingBuildStatus.NeedsBuild
+      }
+      preview.onActivate()
+      flushInitialSetupAndClearPending(preview, refreshManager)
+
+      // Request a refresh while NeedsBuild; it should skip and arm pendingBuildRefresh.
+      val skippedRefresh = CompletableDeferred<Unit>()
+      preview.requestRefreshForTest(completableDeferred = skippedRefresh)
+      withContext(Dispatchers.Default) { withTimeout(10.seconds) { skippedRefresh.await() } }
+      assertThat(preview.needsRefreshWhenBuildReadyForTest()).isTrue()
+      assertThat(preview.isInvalid()).isTrue()
+      assertThat(preview.renderedPreviewElementsInstancesFlowForTest().value).isEqualTo(FlowableCollection.Uninitialized)
+
+      // Transition statusFlow directly to Ready without PreviewBuildListenersManager firing
+      // buildSucceeded(), isolating statusFlow recovery of the deferred refresh.
+      preview.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.Ready
+      delayUntilCondition(100, timeout = 30.seconds) {
+        preview.renderedPreviewElementsInstancesFlowForTest().value.asCollection().size == 2 &&
+          !preview.isInvalid() &&
+          !preview.needsRefreshWhenBuildReadyForTest()
+      }
+      assertThat(preview.renderedPreviewElementsInstancesFlowForTest().value.asCollection()).hasSize(2)
+      assertThat(preview.needsRefreshWhenBuildReadyForTest()).isFalse()
+      assertThat(preview.isInvalid()).isFalse()
+    } finally {
+      preview.onDeactivate()
+    }
+  }
+
+  @Test
+  fun refreshDefersBuildingAndQuickAndHandlesNativeCrashWithoutLeakingPending() = runTest {
+    IndexingTestUtil.waitUntilIndexesAreReady(fixture.project)
+    val previewPsiFile = createPreviewPsiFile()
+    val mainSurface = NlSurfaceBuilder.builder(fixture.project, fixture.testRootDisposable, false).build()
+    val delegatePreviewView = TestComposePreviewView(mainSurface)
+    val nativeCrashReportedCount = AtomicInteger(0)
+    val previewComposeView =
+      object : ComposePreviewView by delegatePreviewView {
+        override fun onLayoutlibNativeCrash(onLayoutlibReEnable: () -> Unit) {
+          nativeCrashReportedCount.incrementAndGet()
+        }
+      }
+    val preview = ComposePreviewRepresentation(previewPsiFile) { _, _, _, _, _, _ -> previewComposeView }
+    val refreshManager = PreviewRefreshManager.getInstance(RenderAsyncActionExecutor.RenderingTopic.COMPOSE_PREVIEW)
+    Disposer.register(fixture.testRootDisposable, preview)
+    Disposer.register(fixture.testRootDisposable, mainSurface)
+    try {
+      delayUntilCondition(100, timeout = 10.seconds) {
+        preview.renderingBuildStatusFlowForTest().value == RenderingBuildStatus.NeedsBuild
+      }
+      preview.onActivate()
+      flushInitialSetupAndClearPending(preview, refreshManager)
+
+      // Refresh while Building should defer and skip rendering.
+      preview.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.Building
+      val buildingRefresh = CompletableDeferred<Unit>()
+      preview.requestRefreshForTest(completableDeferred = buildingRefresh)
+      withContext(Dispatchers.Default) { withTimeout(10.seconds) { buildingRefresh.await() } }
+      assertThat(preview.needsRefreshWhenBuildReadyForTest()).isTrue()
+      assertThat(preview.renderedPreviewElementsInstancesFlowForTest().value).isEqualTo(FlowableCollection.Uninitialized)
+
+      // Native crash on Ready must report the crash, pause rendering, and leave pending cleared.
+      Bridge.setNativeCrash(true)
+      try {
+        preview.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.Ready
+        delayUntilCondition(100, timeout = 10.seconds) {
+          nativeCrashReportedCount.get() >= 1 &&
+            !preview.needsRefreshWhenBuildReadyForTest() &&
+            refreshManager.getTotalRequestsInQueueForTest() == 0 &&
+            refreshManager.refreshingTypeFlow.value == null
+        }
+        assertThat(preview.needsRefreshWhenBuildReadyForTest()).isFalse()
+        assertThat(preview.renderedPreviewElementsInstancesFlowForTest().value).isEqualTo(FlowableCollection.Uninitialized)
+
+        val crashQuickRefresh = CompletableDeferred<Unit>()
+        preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUICK, completableDeferred = crashQuickRefresh)
+        withContext(Dispatchers.Default) { withTimeout(10.seconds) { crashQuickRefresh.await() } }
+        assertThat(preview.needsRefreshWhenBuildReadyForTest()).isFalse()
+        assertThat(preview.renderedPreviewElementsInstancesFlowForTest().value).isEqualTo(FlowableCollection.Uninitialized)
+      } finally {
+        Bridge.setNativeCrash(false)
+      }
+
+      // QUICK refresh while NeedsBuild defers, then recovers and renders once statusFlow becomes Ready.
+      preview.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.NeedsBuild
+      val skippedQuick = CompletableDeferred<Unit>()
+      preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUICK, completableDeferred = skippedQuick)
+      withContext(Dispatchers.Default) { withTimeout(10.seconds) { skippedQuick.await() } }
+      assertThat(preview.needsRefreshWhenBuildReadyForTest()).isTrue()
+
+      preview.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.Ready
+      delayUntilCondition(100, timeout = 30.seconds) {
+        preview.renderedPreviewElementsInstancesFlowForTest().value.asCollection().size == 2 &&
+          !preview.isInvalid() &&
+          !preview.needsRefreshWhenBuildReadyForTest() &&
+          refreshManager.getTotalRequestsInQueueForTest() == 0 &&
+          refreshManager.refreshingTypeFlow.value == null
+      }
+      assertThat(preview.renderedPreviewElementsInstancesFlowForTest().value.asCollection()).hasSize(2)
+      assertThat(preview.needsRefreshWhenBuildReadyForTest()).isFalse()
+      assertThat(preview.isInvalid()).isFalse()
+
+      // QUALITY refresh while NeedsBuild (with needsQualityChange = true) must enter refresh(),
+      // return early before Bridge.hasNativeCrash(), and not arm pendingBuildRefresh.
+      preview.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.NeedsBuild
+      preview.setQualityManagerForTest(
+        object : RenderQualityManager {
+          override fun getTargetQuality(sceneManager: LayoutlibSceneManager) = 1f
+
+          override fun needsQualityChange(sceneManager: LayoutlibSceneManager) = true
+
+          override fun needsQualityChange(surface: NlDesignSurface) = true
+        }
+      )
+      val qualityRefreshEntered = AtomicBoolean(false)
+      val crashCountBeforeQuality = nativeCrashReportedCount.get()
+      preview.updateRefreshIndicatorCallbackForTests { qualityRefreshEntered.set(true) }
+      Bridge.setNativeCrash(true)
+      try {
+        val qualityWhileNeedsBuild = CompletableDeferred<Unit>()
+        preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUALITY, completableDeferred = qualityWhileNeedsBuild)
+        withContext(Dispatchers.Default) { withTimeout(10.seconds) { qualityWhileNeedsBuild.await() } }
+        assertThat(qualityRefreshEntered.get()).isTrue()
+        assertThat(nativeCrashReportedCount.get()).isEqualTo(crashCountBeforeQuality)
+        assertThat(preview.needsRefreshWhenBuildReadyForTest()).isFalse()
+      } finally {
+        Bridge.setNativeCrash(false)
+        preview.updateRefreshIndicatorCallbackForTests {}
+      }
+    } finally {
+      preview.onDeactivate()
+    }
   }
 
   // Regression test for b/585465669

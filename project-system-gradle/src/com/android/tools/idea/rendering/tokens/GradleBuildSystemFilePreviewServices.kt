@@ -76,8 +76,6 @@ import kotlin.reflect.jvm.jvmName
 class GradleBuildSystemFilePreviewServices : BuildSystemFilePreviewServices<GradleProjectSystem, GradleBuildTargetReference>, GradleToken {
   override fun isApplicable(buildTargetReference: BuildTargetReference): Boolean = buildTargetReference is GradleBuildTargetReference
 
-  private val runningBuilds: MutableMap<BuildContext, SettableFuture<BuildListener.BuildResult>> = WeakHashMap()
-
   override val buildTargets: BuildSystemFilePreviewServices.BuildTargets =
     object : BuildSystemFilePreviewServices.BuildTargets {
       override fun from(module: Module, targetFile: VirtualFile): BuildTargetReference {
@@ -161,6 +159,7 @@ class GradleBuildSystemFilePreviewServices : BuildSystemFilePreviewServices<Grad
    * might be closer to a completed clean than to an interrupted build.
    */
   override fun subscribeBuildListener(project: Project, parentDisposable: Disposable, listener: BuildListener) {
+    val runningBuilds: MutableMap<BuildContext, SettableFuture<BuildListener.BuildResult>> = WeakHashMap()
     GradleBuildState.subscribe(
       project,
       object : GradleBuildListener {

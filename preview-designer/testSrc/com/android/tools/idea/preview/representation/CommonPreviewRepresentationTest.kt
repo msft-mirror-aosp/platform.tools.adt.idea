@@ -26,6 +26,7 @@ import com.android.tools.idea.common.model.NlDataProvider
 import com.android.tools.idea.common.model.NlModel
 import com.android.tools.idea.common.surface.DesignSurface
 import com.android.tools.idea.common.surface.DesignSurfaceSettings
+import com.android.tools.idea.concurrency.FlowableCollection
 import com.android.tools.idea.concurrency.asCollection
 import com.android.tools.idea.concurrency.awaitStatus
 import com.android.tools.idea.concurrency.createCoroutineScope
@@ -33,10 +34,12 @@ import com.android.tools.idea.editors.build.RenderingBuildStatus
 import com.android.tools.idea.editors.fast.FastPreviewManager
 import com.android.tools.idea.editors.fast.FastPreviewTrackerManager
 import com.android.tools.idea.editors.fast.TestFastPreviewTrackerManager
+import com.android.tools.idea.preview.CommonPreviewRefreshType
 import com.android.tools.idea.preview.PreviewElementModelAdapter
 import com.android.tools.idea.preview.PreviewInvalidationManager
 import com.android.tools.idea.preview.PreviewRefreshManager
 import com.android.tools.idea.preview.PsiTestPreviewElement
+import com.android.tools.idea.preview.RenderQualityManager
 import com.android.tools.idea.preview.TestPreviewRefreshRequest
 import com.android.tools.idea.preview.analytics.PreviewRefreshEventBuilder
 import com.android.tools.idea.preview.analytics.PreviewRefreshTracker
@@ -68,8 +71,10 @@ import com.android.tools.idea.testing.insertText
 import com.android.tools.idea.testing.moveCaret
 import com.android.tools.idea.testing.moveCaretToEnd
 import com.android.tools.idea.ui.ApplicationUtils
+import com.android.tools.idea.uibuilder.scene.LayoutlibSceneManager
 import com.android.tools.idea.uibuilder.scene.RealTimeSessionClock
 import com.android.tools.idea.uibuilder.scene.SteppingSessionClock
+import com.android.tools.idea.uibuilder.surface.NlDesignSurface
 import com.android.tools.preview.DisplayPositioning
 import com.android.tools.preview.PreviewElement
 import com.android.tools.rendering.RenderAsyncActionExecutor
@@ -99,6 +104,7 @@ import com.intellij.testFramework.common.waitUntil
 import com.intellij.testFramework.replaceService
 import com.intellij.testFramework.runInEdtAndWait
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JPanel
 import kotlin.test.assertFails
 import kotlin.test.fail
@@ -119,7 +125,10 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.kotlin.any
+import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
@@ -198,6 +207,154 @@ class CommonPreviewRepresentationTest {
         """
           .trimIndent(),
       )
+  }
+
+  private suspend fun CommonPreviewRepresentation<*>.flushInitialSetupAndClearPending() {
+    delayUntilCondition(delayPerIterationMs = 100, 10.seconds) {
+      hasBuildListenerSetupFinishedForTest() &&
+        hasFlowInitializationFinishedForTest() &&
+        needsRefreshWhenBuildReadyForTest() &&
+        refreshManager.getTotalRequestsInQueueForTest() == 0 &&
+        refreshManager.refreshingTypeFlow.value == null
+    }
+    withContext(Dispatchers.EDT) {}
+    IndexingTestUtil.waitUntilIndexesAreReady(fixture.project)
+    val initialRefresh = CompletableDeferred<Unit>()
+    requestRefreshForTest(onRefreshCompleted = initialRefresh)
+    withContext(Dispatchers.Default) { withTimeout(10.seconds) { initialRefresh.join() } }
+    delayUntilCondition(delayPerIterationMs = 100, 10.seconds) {
+      refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+    }
+    clearNeedsRefreshWhenBuildReadyForTest()
+    assertFalse(needsRefreshWhenBuildReadyForTest())
+  }
+
+  @Test
+  fun testRefreshSkippedWhileNeedsBuildRecoversWhenBuildBecomesReady() = runTest {
+    val previewRepresentation = createPreviewRepresentation()
+    try {
+      IndexingTestUtil.waitUntilIndexesAreReady(fixture.project)
+      delayUntilCondition(delayPerIterationMs = 100, 10.seconds) {
+        previewRepresentation.getProjectBuildStatusForTest() == RenderingBuildStatus.NeedsBuild
+      }
+
+      previewRepresentation.onActivate()
+      previewRepresentation.flushInitialSetupAndClearPending()
+
+      // Request a refresh while NeedsBuild; it should skip and arm pendingBuildRefresh.
+      val skippedRefresh = CompletableDeferred<Unit>()
+      previewRepresentation.requestRefreshForTest(onRefreshCompleted = skippedRefresh)
+      withContext(Dispatchers.Default) { withTimeout(10.seconds) { skippedRefresh.await() } }
+      assertTrue(previewRepresentation.needsRefreshWhenBuildReadyForTest())
+      assertTrue(previewRepresentation.isInvalidatedForTest())
+
+      // Transition statusFlow directly to Ready without PreviewBuildListenersManager firing
+      // buildSucceeded(), isolating statusFlow.collect recovery of the deferred refresh.
+      previewRepresentation.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.Ready
+      delayUntilCondition(delayPerIterationMs = 100, 30.seconds) {
+        !previewRepresentation.isInvalidatedForTest() &&
+          !previewRepresentation.needsRefreshWhenBuildReadyForTest() &&
+          previewRepresentation.renderedPreviewElementsFlowForTest().value.asCollection().isNotEmpty() &&
+          refreshManager.getTotalRequestsInQueueForTest() == 0 &&
+          refreshManager.refreshingTypeFlow.value == null
+      }
+      assertFalse(previewRepresentation.isInvalidatedForTest())
+      assertFalse(previewRepresentation.needsRefreshWhenBuildReadyForTest())
+      assertTrue(previewRepresentation.renderedPreviewElementsFlowForTest().value.asCollection().isNotEmpty())
+    } finally {
+      previewRepresentation.onDeactivateImmediately()
+    }
+  }
+
+  @Test
+  fun testRefreshDefersBuildingAndClearsPendingOnNativeCrash() = runTest {
+    val previewRepresentation = createPreviewRepresentation()
+    try {
+      IndexingTestUtil.waitUntilIndexesAreReady(fixture.project)
+      delayUntilCondition(delayPerIterationMs = 100, 10.seconds) {
+        previewRepresentation.getProjectBuildStatusForTest() == RenderingBuildStatus.NeedsBuild
+      }
+
+      previewRepresentation.onActivate()
+      previewRepresentation.flushInitialSetupAndClearPending()
+
+      // Refresh while Building should defer and leave pending armed.
+      previewRepresentation.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.Building
+      val buildingRefresh = CompletableDeferred<Unit>()
+      previewRepresentation.requestRefreshForTest(onRefreshCompleted = buildingRefresh)
+      withContext(Dispatchers.Default) { withTimeout(10.seconds) { buildingRefresh.await() } }
+      assertTrue(previewRepresentation.needsRefreshWhenBuildReadyForTest())
+
+      // Native crash on Ready must pause rendering, verify checkForNativeCrash ran, and leave pending cleared.
+      val nativeCrashCheckedCount = AtomicInteger(0)
+      whenever(previewViewModelMock.checkForNativeCrash(any())).thenAnswer {
+        nativeCrashCheckedCount.incrementAndGet()
+        true
+      }
+      try {
+        clearInvocations(previewViewModelMock)
+        previewRepresentation.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.Ready
+        delayUntilCondition(delayPerIterationMs = 100, 10.seconds) {
+          nativeCrashCheckedCount.get() >= 1 &&
+            !previewRepresentation.needsRefreshWhenBuildReadyForTest() &&
+            refreshManager.getTotalRequestsInQueueForTest() == 0 &&
+            refreshManager.refreshingTypeFlow.value == null
+        }
+        assertFalse(previewRepresentation.needsRefreshWhenBuildReadyForTest())
+        verify(previewViewModelMock, atLeastOnce()).checkForNativeCrash(any())
+        verify(previewViewModelMock, never()).beforePreviewsRefreshed()
+        assertEquals(FlowableCollection.Uninitialized, previewRepresentation.renderedPreviewElementsFlowForTest().value)
+
+        // Transitioning back to NeedsBuild must notify the view model even when pending is false.
+        val onEnterSmartModeCount = AtomicInteger(0)
+        whenever(previewViewModelMock.onEnterSmartMode()).thenAnswer {
+          onEnterSmartModeCount.incrementAndGet()
+          Unit
+        }
+        clearInvocations(previewViewModelMock)
+        previewRepresentation.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.NeedsBuild
+        delayUntilCondition(delayPerIterationMs = 100, 10.seconds) { onEnterSmartModeCount.get() >= 1 }
+        verify(previewViewModelMock, atLeastOnce()).onEnterSmartMode()
+      } finally {
+        whenever(previewViewModelMock.checkForNativeCrash(any())).thenReturn(false)
+      }
+
+      // Verify a QUALITY refresh while NeedsBuild (with needsQualityChange = true) enters createRefreshJob
+      // and returns early before refreshStarted() / checkForNativeCrash() without arming pendingBuildRefresh.
+      previewRepresentation.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.NeedsBuild
+      previewRepresentation.setQualityManagerForTest(
+        object : RenderQualityManager {
+          override fun getTargetQuality(sceneManager: LayoutlibSceneManager) = 1f
+
+          override fun needsQualityChange(sceneManager: LayoutlibSceneManager) = true
+
+          override fun needsQualityChange(surface: NlDesignSurface) = true
+        }
+      )
+      val refreshCompletedCount = AtomicInteger(0)
+      whenever(previewViewModelMock.refreshCompleted(any(), any())).thenAnswer {
+        refreshCompletedCount.incrementAndGet()
+        Unit
+      }
+      clearInvocations(previewViewModelMock)
+      val qualityWhileNeedsBuild = CompletableDeferred<Unit>()
+      previewRepresentation.requestRefreshForTest(
+        type = CommonPreviewRefreshType.QUALITY,
+        onRefreshCompleted = qualityWhileNeedsBuild,
+      )
+      withContext(Dispatchers.Default) { withTimeout(10.seconds) { qualityWhileNeedsBuild.await() } }
+      delayUntilCondition(delayPerIterationMs = 50, 5.seconds) {
+        refreshCompletedCount.get() >= 1 &&
+          refreshManager.getTotalRequestsInQueueForTest() == 0 &&
+          refreshManager.refreshingTypeFlow.value == null
+      }
+      verify(previewViewModelMock, atLeastOnce()).refreshCompleted(any(), any())
+      verify(previewViewModelMock, never()).refreshStarted()
+      verify(previewViewModelMock, never()).checkForNativeCrash(any())
+      assertFalse(previewRepresentation.needsRefreshWhenBuildReadyForTest())
+    } finally {
+      previewRepresentation.onDeactivateImmediately()
+    }
   }
 
   @Test
@@ -839,20 +996,9 @@ class CommonPreviewRepresentationTest {
     delayUntilCondition(delayPerIterationMs = 1000, 10.seconds) { hasFlowInitializationFinishedForTest() }
     assertTrue(isInvalidatedForTest())
 
-    // Build the project and wait for a refresh to happen, setting the 'invalidated' to false
+    // Build the project and wait for a refresh to happen, setting 'invalidated' to false.
     buildSystemServices.simulateArtifactBuild(ProjectSystemBuildManager.BuildStatus.SUCCESS)
-    // TODO(b/383310211): remove this once the race condition is fixed
-    run {
-      // The request sometimes happens before the status is RenderingBuildStatus.Ready due to a
-      // de-sync between the project build status and the rendering build status. A refresh
-      // request will be sent once the project status is ready. However, if by the time the
-      // refresh is occurring, the rendering build status has not yet updated, we can skip a
-      // refresh, leading to the condition below never succeeding. Instead, here we manually
-      // wait for the rendering build status to be ready and then trigger a refresh to ensure at
-      // least once refresh has occurred.
-      delayUntilCondition(delayPerIterationMs = 1000, 10.seconds) { getProjectBuildStatusForTest() is RenderingBuildStatus.Ready }
-      requestRefreshForTest()
-    }
+    delayUntilCondition(delayPerIterationMs = 1000, 10.seconds) { getProjectBuildStatusForTest() is RenderingBuildStatus.Ready }
 
     delayUntilCondition(delayPerIterationMs = 1000, 40.seconds) {
       !isInvalidatedForTest() && refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null

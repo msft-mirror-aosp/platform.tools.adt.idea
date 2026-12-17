@@ -82,15 +82,19 @@ class GradleBuildSystemFilePreviewServicesTest {
     lateinit var services: GradleBuildSystemFilePreviewServices
 
     private class CapturingBuildListener : BuildSystemFilePreviewServices.BuildListener {
-      var capturedMode: BuildMode? = null
-      var capturedResult: ListenableFuture<BuildSystemFilePreviewServices.BuildListener.BuildResult>? = null
+      val startedCalls = mutableListOf<Pair<BuildMode, ListenableFuture<BuildSystemFilePreviewServices.BuildListener.BuildResult>>>()
+
+      val capturedMode: BuildMode?
+        get() = startedCalls.lastOrNull()?.first
+
+      val capturedResult: ListenableFuture<BuildSystemFilePreviewServices.BuildListener.BuildResult>?
+        get() = startedCalls.lastOrNull()?.second
 
       override fun buildStarted(
         buildMode: BuildMode,
         buildResult: ListenableFuture<BuildSystemFilePreviewServices.BuildListener.BuildResult>,
       ) {
-        capturedMode = buildMode
-        capturedResult = buildResult
+        startedCalls.add(buildMode to buildResult)
       }
     }
 
@@ -161,12 +165,40 @@ class GradleBuildSystemFilePreviewServicesTest {
       publisher.buildStarted(context)
       publisher.buildFinished(BuildStatus.SUCCESS, context)
 
+      assertThat(listener1.startedCalls).hasSize(1)
       assertThat(listener1.capturedMode).isEqualTo(BuildMode.COMPILE)
       assertThat(listener1.capturedResult?.isDone).isTrue()
       assertThat(listener1.capturedResult?.get()?.status).isEqualTo(ProjectSystemBuildManager.BuildStatus.SUCCESS)
+      assertThat(listener1.capturedResult?.get()?.scope).isEqualTo(GlobalSearchScope.allScope(project))
+
+      assertThat(listener2.startedCalls).hasSize(1)
       assertThat(listener2.capturedMode).isEqualTo(BuildMode.COMPILE)
       assertThat(listener2.capturedResult?.isDone).isTrue()
       assertThat(listener2.capturedResult?.get()?.status).isEqualTo(ProjectSystemBuildManager.BuildStatus.SUCCESS)
+      assertThat(listener2.capturedResult?.get()?.scope).isEqualTo(GlobalSearchScope.allScope(project))
+      assertThat(listener2.capturedResult).isNotSameAs(listener1.capturedResult)
+    }
+
+    @Test
+    fun `late subscribed listener receives missed build without affecting existing listener`() {
+      val listener1 = CapturingBuildListener()
+      val listener2 = CapturingBuildListener()
+      services.subscribeBuildListener(project, project, listener1)
+
+      val publisher = project.messageBus.syncPublisher(GRADLE_BUILD_TOPIC)
+
+      val context = createBuildContext(GradleBuildMode.COMPILE_JAVA)
+      publisher.buildStarted(context)
+      services.subscribeBuildListener(project, project, listener2)
+      publisher.buildFinished(BuildStatus.SUCCESS, context)
+
+      assertThat(listener1.startedCalls).hasSize(1)
+      assertThat(listener1.capturedResult?.get()?.status).isEqualTo(ProjectSystemBuildManager.BuildStatus.SUCCESS)
+      assertThat(listener1.capturedResult?.get()?.scope).isEqualTo(GlobalSearchScope.allScope(project))
+
+      assertThat(listener2.startedCalls).hasSize(1)
+      assertThat(listener2.capturedResult?.get()?.status).isEqualTo(ProjectSystemBuildManager.BuildStatus.SUCCESS)
+      assertThat(listener2.capturedResult?.get()?.scope).isEqualTo(GlobalSearchScope.EMPTY_SCOPE)
     }
 
     @Test

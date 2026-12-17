@@ -26,6 +26,9 @@ import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.psi.PsiFile
 import com.intellij.psi.SmartPsiElementPointer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import org.jetbrains.android.uipreview.ModuleClassLoaderOverlays
 import org.jetbrains.annotations.VisibleForTesting
 
@@ -44,8 +47,18 @@ class PreviewBuildListenersManager(
   private val log = Logger.getInstance(PreviewBuildListenersManager::class.java)
 
   @VisibleForTesting
+  @Volatile
   var buildListenerSetupFinished = false
     private set
+
+  private val _buildSucceededWithoutOverlayInvalidationFlow = MutableStateFlow(0L)
+
+  /**
+   * Counter incremented when a build succeeds without invalidating [ModuleClassLoaderOverlays] (for example, during initial listener setup
+   * or when Fast Preview is not supported), so flows that re-instantiate parameterized previews still re-run without triggering duplicate
+   * instantiation on normal builds that already emit via [ModuleClassLoaderOverlays.NotificationManager.modificationFlow].
+   */
+  val buildSucceededWithoutOverlayInvalidationFlow: StateFlow<Long> = _buildSucceededWithoutOverlayInvalidationFlow
 
   fun setupPreviewBuildListeners(
     disposable: Disposable,
@@ -71,12 +84,14 @@ class PreviewBuildListenersManager(
         override fun buildSucceeded() {
           log.debug("buildSucceeded")
           val module = buildTargetReference.moduleIfNotDisposed
+          var overlaysInvalidated = false
           if (isFastPreviewSupported && module != null) {
             // When the build completes successfully, we do not need the overlay until a new
             // modification happens. But invalidation should not be done when this listener is
             // called during setup, as a consequence of an old build (see startedListening)
             if (buildListenerSetupFinished) {
               ModuleClassLoaderOverlays.getInstance(buildTargetReference).invalidateOverlayPaths()
+              overlaysInvalidated = true
             }
             // If Fast Preview is enabled, prefetch the daemon for the current configuration.
             // This should not happen when essentials mode is enabled.
@@ -85,6 +100,9 @@ class PreviewBuildListenersManager(
                 it.preStartDaemon(buildTargetReference)
               }
             }
+          }
+          if (!overlaysInvalidated && module != null) {
+            _buildSucceededWithoutOverlayInvalidationFlow.update { it + 1 }
           }
           afterBuildComplete(isSuccessful = true)
         }

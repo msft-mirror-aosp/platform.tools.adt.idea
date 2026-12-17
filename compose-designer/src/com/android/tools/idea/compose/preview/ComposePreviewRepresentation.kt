@@ -66,6 +66,7 @@ import com.android.tools.idea.preview.CommonPreviewRenderQualityManager
 import com.android.tools.idea.preview.DefaultRenderQualityManager
 import com.android.tools.idea.preview.DefaultRenderQualityPolicy
 import com.android.tools.idea.preview.NavigatingInteractionHandler
+import com.android.tools.idea.preview.PendingBuildRefresh
 import com.android.tools.idea.preview.PreviewBuildListenersManager
 import com.android.tools.idea.preview.PreviewInvalidationManager
 import com.android.tools.idea.preview.PreviewPreloadClasses.INTERACTIVE_CLASSES_TO_PRELOAD
@@ -171,6 +172,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -477,6 +479,12 @@ constructor(
 
   /** Whether the preview needs a full refresh or not. */
   private val invalidated = AtomicBoolean(true)
+
+  /**
+   * Tracks whether a non-quality refresh was deferred while [renderingBuildStatusManager] was not ready, so the refresh is re-triggered
+   * once [renderingBuildStatusManager.statusFlow] transitions to a renderable state.
+   */
+  private val pendingBuildRefresh = PendingBuildRefresh()
 
   /**
    * Preview element provider corresponding to the current state of the Preview. Different modes might require a different provider to be
@@ -876,7 +884,7 @@ constructor(
       // Interactive and animation previews render continuously, so they are not upscaled to keep frames cheap.
       isUpscalingEnabled = { previewModeManager.mode.value !is PreviewMode.SingleItemMode<*> },
     )
-  private val qualityManager: RenderQualityManager =
+  private var qualityManager: RenderQualityManager =
     CommonPreviewRenderQualityManager(
       previewModeManager,
       DefaultRenderQualityManager(surface, qualityPolicy) { requestRefresh(type = ComposePreviewRefreshType.QUALITY) },
@@ -970,11 +978,20 @@ constructor(
     project.runWhenSmartAndSynced(
       this,
       {
-        when (renderingBuildStatusManager.status) {
-          // Do not refresh if we still need to build the project. Instead, only update the
-          // empty panel and editor notifications if needed.
-          RenderingBuildStatus.NeedsBuild -> requestVisibilityAndNotificationsUpdate()
-          else -> requestRefresh()
+        if (PendingBuildRefresh.isReadyForRefresh(renderingBuildStatusManager.status)) {
+          requestRefresh()
+        } else {
+          // Do not refresh until the project build status is ready to render. Defer the refresh
+          // until statusFlow transitions to a renderable state, and update the empty panel and
+          // editor notifications if needed.
+          pendingBuildRefresh.deferUntilReady(
+            currentStatus = renderingBuildStatusManager::status,
+            onStillNotReady = ::requestVisibilityAndNotificationsUpdate,
+            onReady = {
+              invalidate()
+              requestRefresh()
+            },
+          )
         }
       },
     )
@@ -1034,9 +1051,11 @@ constructor(
         ::requestRefresh,
         delegateFastPreviewSurface::requestFastPreviewRefreshSync,
         ::restorePrevious,
-        { renderingBuildStatusManager.status },
+        renderingBuildStatusManager.statusFlow,
         { composeWorkBench.updateVisibilityAndNotifications() },
         previewElementsFlow = previewElementsFlow,
+        buildSucceededFlow = previewBuildListenersManager.buildSucceededWithoutOverlayInvalidationFlow,
+        pendingBuildRefresh = pendingBuildRefresh,
       )
     }
 
@@ -1452,10 +1471,24 @@ constructor(
           return@launchWithProgress
         }
 
-        if (renderingBuildStatusManager.status == RenderingBuildStatus.NeedsBuild) {
-          // Project needs to be built before being able to refresh.
-          requestLogger.debug("Project has not build, not able to refresh")
-          return@launchWithProgress
+        val prepareResult =
+          if (refreshRequest.refreshType == ComposePreviewRefreshType.QUALITY) {
+            if (!PendingBuildRefresh.isReadyForRefresh(renderingBuildStatusManager.status)) {
+              requestLogger.debug("Project is not ready for refresh (${renderingBuildStatusManager.status})")
+              return@launchWithProgress
+            }
+            PendingBuildRefresh.RefreshPreparationResult.PROCEED
+          } else {
+            pendingBuildRefresh.prepareRefresh(renderingBuildStatusManager::status).also {
+              if (it == PendingBuildRefresh.RefreshPreparationResult.DEFERRED) {
+                requestLogger.debug("Project is not ready for refresh (${renderingBuildStatusManager.status}), deferring")
+                return@launchWithProgress
+              }
+            }
+          }
+
+        if (prepareResult == PendingBuildRefresh.RefreshPreparationResult.PROCEED_AND_INVALIDATE) {
+          invalidate()
         }
 
         if (Bridge.hasNativeCrash()) {
@@ -1467,15 +1500,14 @@ constructor(
 
         try {
           refreshProgressIndicator.text = message("refresh.progress.indicator.finding.previews")
+          if (composePreviewFlowManager.toRenderPreviewElementsFlow.value !is FlowableCollection.Present) {
+            requestLogger.debug("The previews have not yet been initialized yet")
+            return@launchWithProgress
+          }
+
           val previewsToRender =
-            composePreviewFlowManager.toRenderPreviewElementsFlow.value
-              .takeIf { it is FlowableCollection.Present }
-              ?.asCollection()
-              ?.toList()
-              ?: run {
-                requestLogger.debug("The previews have not yet been initialized yet")
-                return@launchWithProgress
-              }
+            (composePreviewFlowManager.toRenderPreviewElementsFlow.value as? FlowableCollection.Present)?.asCollection()?.toList()
+              ?: return@launchWithProgress
 
           val renderedPreviews =
             composePreviewFlowManager.renderedPreviewElementsFlow.value
@@ -1589,6 +1621,19 @@ constructor(
 
   /** Returns if this representation has been invalidated. Only for use in tests. */
   @TestOnly internal fun isInvalid(): Boolean = invalidated.get()
+
+  @TestOnly internal fun needsRefreshWhenBuildReadyForTest(): Boolean = pendingBuildRefresh.isPending()
+
+  @TestOnly internal fun clearNeedsRefreshWhenBuildReadyForTest() = pendingBuildRefresh.clearForTest()
+
+  @TestOnly
+  internal fun setQualityManagerForTest(qualityManager: RenderQualityManager) {
+    this.qualityManager = qualityManager
+  }
+
+  @TestOnly
+  internal fun renderingBuildStatusFlowForTest(): MutableStateFlow<RenderingBuildStatus> =
+    renderingBuildStatusManager.statusFlow as MutableStateFlow<RenderingBuildStatus>
 
   /**
    * Same as [requestRefresh] but does a previous [invalidate] to ensure the preview definitions are re-loaded from the files. This function

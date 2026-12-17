@@ -42,7 +42,14 @@ class ComposePreviewKotlin {
     system.installRepo(MavenRepo("tools/adt/idea/compose-designer/compose_preview_deps.manifest"))
 
     // Enable ComposePreviewKotlin
-    system.installation.addVmOption("-Didea.log.debug.categories=#com.android.tools.idea.compose.preview.ComposePreviewRepresentation")
+    system.installation.addVmOption(
+      "-Didea.log.debug.categories=" +
+        "#com.android.tools.idea.compose.preview.ComposePreviewRepresentation," +
+        "#com.android.tools.idea.preview.PreviewBuildListenersManager," +
+        "#com.android.tools.idea.preview.flow.CommonPreviewFlowManager," +
+        "#com.android.tools.idea.compose.preview.flow.ComposePreviewFlowManager," +
+        "#com.android.tools.idea.editors.build.RenderingBuildStatus"
+    )
   }
 
   @Test
