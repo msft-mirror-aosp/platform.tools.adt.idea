@@ -1204,6 +1204,7 @@ android_studio(
         ":stable",
     ],
     generate_package_metadata = True,
+    generate_plugin_classpath = True,
     jre = "//prebuilts/studio/jdk:jdk-bundle",
     legacy_default_configuration = STUDIO_CONFIG,
     mac_document_types = "mac_document_types.plist",
@@ -1228,6 +1229,7 @@ android_studio(
         ":canary",
     ],
     generate_package_metadata = True,
+    generate_plugin_classpath = True,
     jre = "//prebuilts/studio/jdk:jdk-bundle",
     legacy_default_configuration = STUDIO_CONFIG,
     mac_document_types = "//tools/adt/idea/studio:mac_document_types.plist",
@@ -1259,6 +1261,7 @@ py_test(
     tags = [
         "noci:studio-win",  # b/234018495
     ],
+    deps = [":plugin_classpath"],
 )
 
 py_test(

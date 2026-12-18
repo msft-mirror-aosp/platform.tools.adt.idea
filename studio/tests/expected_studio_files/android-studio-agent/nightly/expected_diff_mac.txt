@@ -3154,6 +3154,7 @@
 +++Android Studio Nightly.app/Contents/plugins/platform-vcs-plugin/lib/modules/intellij.platform.vcs.log.jar
 +++Android Studio Nightly.app/Contents/plugins/platform-vcs-plugin/lib/native/mac-x86_64/libsqliteij.jnilib
 +++Android Studio Nightly.app/Contents/plugins/platform-vcs-plugin/lib/platform-vcs-plugin.jar
++++Android Studio Nightly.app/Contents/plugins/plugin-classpath.txt
 +++Android Studio Nightly.app/Contents/plugins/properties/lib/intellij.properties.jar
 +++Android Studio Nightly.app/Contents/plugins/properties/lib/intellij.properties.psi.jar
 +++Android Studio Nightly.app/Contents/plugins/properties/lib/modules/intellij.properties.backend.jar
@@ -6710,6 +6711,7 @@
 ---Android Studio Preview.app/Contents/plugins/platform-vcs-plugin/lib/modules/intellij.platform.vcs.log.jar
 ---Android Studio Preview.app/Contents/plugins/platform-vcs-plugin/lib/native/mac-x86_64/libsqliteij.jnilib
 ---Android Studio Preview.app/Contents/plugins/platform-vcs-plugin/lib/platform-vcs-plugin.jar
+---Android Studio Preview.app/Contents/plugins/plugin-classpath.txt
 ---Android Studio Preview.app/Contents/plugins/properties/lib/intellij.properties.jar
 ---Android Studio Preview.app/Contents/plugins/properties/lib/intellij.properties.psi.jar
 ---Android Studio Preview.app/Contents/plugins/properties/lib/modules/intellij.properties.backend.jar

@@ -5,6 +5,7 @@ import plistlib
 import re
 import unittest
 import zipfile
+from tools.adt.idea.studio import plugin_classpath
 
 PLATFORMS = ["linux", "win", "mac", "mac_arm"]
 
@@ -173,6 +174,22 @@ class StudioTests(unittest.TestCase):
     self.assertEqual(android_plugin_layout.keys(), java_plugin_layout.keys(), "did the schema for product-info.json change?")
     java_plugin_jar = java_plugin_layout["classPath"][0]
     self.assertRegex(java_plugin_jar, r"^plugins/java/lib/[^/]*\.jar$", "did the scheme for product-info.json change?")
+
+  def test_plugin_classpath(self):
+    # IntelliJ only loads the bundled plugins listed in plugins/plugin-classpath.txt (b/595450231).
+    for platform in PLATFORMS:
+      name = "tools/adt/idea/studio/android-studio.%s.zip" % platform
+      with zipfile.ZipFile(name) as file:
+        files = set(file.namelist())
+        [index] = [f for f in files if re.fullmatch(r"(android-studio|Android Studio.*\.app/Contents)/plugins/plugin-classpath\.txt", f)]
+        version, _, plugins = plugin_classpath.read_plugin_classpath(file.read(index))
+      self.assertEqual(3, version)
+      plugins_dir = index.removesuffix("plugin-classpath.txt")
+      bundled = {f[len(plugins_dir):].split("/")[0] for f in files if f.startswith(plugins_dir) and "/" in f[len(plugins_dir):]}
+      self.assertEqual(bundled, {plugin_dir for plugin_dir, _, _ in plugins}, "Not all plugins are listed in " + index)
+      for plugin_dir, _, plugin_files in plugins:
+        for plugin_file in plugin_files:
+          self.assertIn(plugins_dir + plugin_dir + "/" + plugin_file, files, index + " lists a file that does not exist")
 
 if __name__ == "__main__":
   unittest.main()

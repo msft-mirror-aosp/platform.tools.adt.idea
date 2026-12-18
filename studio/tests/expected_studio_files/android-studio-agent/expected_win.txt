@@ -3143,6 +3143,7 @@ android-studio/plugins/platform-vcs-plugin/lib/modules/intellij.platform.vcs.log
 android-studio/plugins/platform-vcs-plugin/lib/modules/intellij.platform.vcs.log.jar
 android-studio/plugins/platform-vcs-plugin/lib/native/win-x86_64/sqliteij.dll
 android-studio/plugins/platform-vcs-plugin/lib/platform-vcs-plugin.jar
+android-studio/plugins/plugin-classpath.txt
 android-studio/plugins/properties/lib/intellij.properties.jar
 android-studio/plugins/properties/lib/intellij.properties.psi.jar
 android-studio/plugins/properties/lib/modules/intellij.properties.backend.jar
