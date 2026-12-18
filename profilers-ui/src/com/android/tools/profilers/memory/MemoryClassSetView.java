@@ -372,19 +372,7 @@ public final class MemoryClassSetView extends AspectObserver {
 
       @Override
       public void expandNode() {
-        if (myMemoizedChildrenCount == myChildren.size()) {
-          return;
-        }
-
-        myMemoizedChildrenCount = myClassSet.getInstancesCount();
-
-        int loaded = myChildren.size();
-        int toLoad = Math.min(myMemoizedChildrenCount, myCurrentPageCount * NUM_CHILDREN_PER_PAGE);
-        if (loaded < toLoad) {
-          myClassSet.getInstances(loaded, toLoad - loaded)
-            .forEach(subAdapter -> InstanceNodeKt.addChild(this, subAdapter, LeafNode::new));
-        }
-
+        expandNextPage(myClassSet::getInstances, LeafNode::new);
       }
     };
 
@@ -399,8 +387,8 @@ public final class MemoryClassSetView extends AspectObserver {
 
     myTreeModel = new DefaultTreeModel(myTreeRoot);
     myTreeRoot.setTreeModel(myTreeModel);
-    myTree.setModel(myTreeModel);
     myTreeRoot.expandNode();
+    myTree.setModel(myTreeModel);
   }
 
   private void refreshCaptureObject() {

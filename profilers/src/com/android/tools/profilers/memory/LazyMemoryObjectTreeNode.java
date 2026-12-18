@@ -20,6 +20,8 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreeNode;
 import org.jetbrains.annotations.NotNull;
@@ -74,6 +76,37 @@ public abstract class LazyMemoryObjectTreeNode<T extends MemoryObject> extends M
   public abstract int computeChildrenCount();
 
   public abstract void expandNode();
+
+  /**
+   * Loads the next page of children from {@code pageLoader} (receiving {@code offset} and {@code limit}) up to the active page ceiling,
+   * wraps each item via {@code nodeFactory}, and reconciles {@link #myMemoizedChildrenCount} if fewer than {@code limit} items are
+   * returned. Requires {@code usePaging = true}.
+   */
+  protected <C extends MemoryObject> void expandNextPage(
+    @NotNull BiFunction<Integer, Integer, List<? extends C>> pageLoader,
+    @NotNull Function<C, ? extends LazyMemoryObjectTreeNode<?>> nodeFactory
+  ) {
+    assert myUsePaging : "expandNextPage requires usePaging = true";
+    if (myMemoizedChildrenCount == INVALID_CHILDREN_COUNT) {
+      myMemoizedChildrenCount = computeChildrenCount();
+    }
+    int loaded = myChildren.size();
+    int targetCount = Math.min(myMemoizedChildrenCount, myCurrentPageCount * NUM_CHILDREN_PER_PAGE);
+    if (loaded >= targetCount) {
+      return;
+    }
+    int limit = targetCount - loaded;
+    List<? extends C> page = pageLoader.apply(loaded, limit);
+    for (C item : page) {
+      LazyMemoryObjectTreeNode<?> child = nodeFactory.apply(item);
+      child.setTreeModel(myTreeModel);
+      //noinspection unchecked
+      insert((MemoryObjectTreeNode<T>)child, myChildren.size());
+    }
+    if (page.size() < limit) {
+      myMemoizedChildrenCount = myChildren.size();
+    }
+  }
 
   @Override
   public TreeNode getChildAt(int i) {
@@ -161,9 +194,9 @@ public abstract class LazyMemoryObjectTreeNode<T extends MemoryObject> extends M
 
   public void resetPaging() {
     myCurrentPageCount = 1;
-    myChildren.clear();
+    removeAll();
     myChildrenView = myChildren.subList(0, 0);
-    myMemoizedChildrenCount = -1;
+    myMemoizedChildrenCount = INVALID_CHILDREN_COUNT;
     if (myUsePaging) {
       myPagingNode = new PagingNode(this);
     }
@@ -173,8 +206,11 @@ public abstract class LazyMemoryObjectTreeNode<T extends MemoryObject> extends M
     @NotNull private final LazyMemoryObjectTreeNode myOwnerNode;
 
     public PagingNode(@NotNull LazyMemoryObjectTreeNode ownerNode) {
-      super(() -> String.format("Click to see next %d...",
-                                Math.min(NUM_CHILDREN_PER_PAGE, ownerNode.myMemoizedChildrenCount - ownerNode.myChildrenView.size())));
+      super(() -> {
+        int shown = Math.min(ownerNode.myChildren.size(), ownerNode.myCurrentPageCount * NUM_CHILDREN_PER_PAGE);
+        int remaining = Math.max(0, ownerNode.myMemoizedChildrenCount - shown);
+        return String.format("Click to see next %d...", Math.min(NUM_CHILDREN_PER_PAGE, remaining));
+      });
       myOwnerNode = ownerNode;
     }
 
@@ -182,6 +218,7 @@ public abstract class LazyMemoryObjectTreeNode<T extends MemoryObject> extends M
     public void select() {
       myOwnerNode.myCurrentPageCount++;
       myOwnerNode.expandNode();
+      myOwnerNode.ensureOrder();
       assert myOwnerNode.myTreeModel != null;
       myOwnerNode.myTreeModel.nodeStructureChanged(myOwnerNode);
     }
