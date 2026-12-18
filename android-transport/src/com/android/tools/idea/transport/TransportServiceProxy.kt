@@ -313,8 +313,20 @@ class TransportServiceProxy(
   private fun isProfileableSupported() = ddmlibDevice.version.featureLevel >= AndroidVersion.VersionCodes.S
 
   override fun clientChanged(client: Client, changeMask: Int) {
-    if (Client.CHANGE_NAME in changeMask && client.device === ddmlibDevice && client.clientData.processName != null) {
-      updateProcesses(listOf(ClientSummary.of(client)!!), listOf(), ExposureLevel.DEBUGGABLE)
+    if (Client.CHANGE_NAME in changeMask && client.device === ddmlibDevice && isDeviceApiSupported && ddmlibDevice.isOnline) {
+      val summary = ClientSummary.of(client) ?: return
+      val existing = synchronized(cachedProcesses) { cachedProcesses[summary.pid] }
+      // Skip duplicate updates when nothing we store changed (adblib sends CHANGE_NAME for many client fields).
+      if (
+        existing != null &&
+          existing.exposureLevel >= ExposureLevel.DEBUGGABLE &&
+          existing.name == sanitizeProcessName(summary) &&
+          existing.packageName == sanitizePackageName(summary.packageName) &&
+          existing.abiCpuArch == resolveAbiCpuArch(summary.abi)
+      ) {
+        return
+      }
+      updateProcesses(listOf(summary), listOf(), ExposureLevel.DEBUGGABLE)
     }
   }
 
@@ -372,50 +384,61 @@ class TransportServiceProxy(
     }
   }
 
-  private fun addProcess(client: ClientSummary, timestampNs: Long, level: ExposureLevel) =
-    (client.name.takeIf { SAFE_PROCESS_NAME.matches(it) } ?: "pid-${client.pid}").let { description ->
-      // Process is started up and is ready
-      // Parse cpu arch from client abi info, for example, "arm64" from "64-bit (arm64)". Abi string indicates whether application is
-      // 64-bit or 32-bit and its cpu arch. Old devices of 32-bit do not have the application data, fall back to device's abi cpu arch.
-      // TODO: Remove when moving process discovery.
-      val processAbiCpuArch =
-        client.abi
-          .let { abi ->
-            when {
-              abi != null && ")" in abi -> abi.substring(abi.indexOf('(') + 1, abi.indexOf(')'))
-              else -> Abi.getEnum(ddmlibDevice.abis[0])!!.cpuArch
-            }
-          }
-          .takeIf { SAFE_ABI_NAME.matches(it) } ?: ""
+  private fun sanitizeProcessName(client: ClientSummary): String =
+    StringUtil.escapeXmlEntities(client.name.takeIf { SAFE_PROCESS_NAME.matches(it) } ?: "pid-${client.pid}")
 
-      // TODO: Set this to the applications actual start time.
-      val uid = ddmlibDevice.getUid(client.pid)
-      val newProcess =
+  private fun sanitizePackageName(packageName: String): String = packageName.takeIf { SAFE_PROCESS_NAME.matches(it) } ?: ""
+
+  private fun resolveAbiCpuArch(abi: String?): String {
+    // Parse cpu arch from client abi info, for example, "arm64" from "64-bit (arm64)".
+    val parsed =
+      abi?.let {
+        val start = it.indexOf('(')
+        val end = it.indexOf(')', start + 1)
+        if (start >= 0 && end > start + 1) it.substring(start + 1, end) else null
+      } ?: ddmlibDevice.abis.firstOrNull()?.let { Abi.getEnum(it)?.cpuArch }
+    return parsed?.takeIf { SAFE_ABI_NAME.matches(it) } ?: ""
+  }
+
+  private fun addProcess(client: ClientSummary, timestampNs: Long, level: ExposureLevel) {
+    // Process is started up and is ready
+    // TODO: Remove when moving process discovery.
+    val name = sanitizeProcessName(client)
+    val processAbiCpuArch = resolveAbiCpuArch(client.abi)
+    val packageName = sanitizePackageName(client.packageName)
+
+    // TODO: Set this to the applications actual start time.
+    val uid = ddmlibDevice.getUid(client.pid)
+    val newProcess =
+      synchronized(cachedProcesses) {
+        // Keep the first start time when updating a tracked process with the same name.
+        val startTimestampNs = cachedProcesses[client.pid]?.takeIf { it.name == name }?.startTimestampNs ?: timestampNs
         Common.Process.newBuilder()
-          .setName(StringUtil.escapeXmlEntities(description))
+          .setName(name)
           .setPid(client.pid)
           .setDeviceId(transportDevice.deviceId)
           .setState(Common.Process.State.ALIVE)
-          .setStartTimestampNs(timestampNs)
+          .setStartTimestampNs(startTimestampNs)
           .setAbiCpuArch(processAbiCpuArch)
           .setExposureLevel(level)
-          .setPackageName(client.packageName.takeIf { SAFE_PROCESS_NAME.matches(it) } ?: "")
+          .setPackageName(packageName)
           .setUid(uid)
           .build()
-      synchronized(cachedProcesses) { cachedProcesses[client.pid] = newProcess }
-      // New pipeline event - create a ProcessStarted event for each process.
-      proxyEventQueue.offer(
-        Common.Event.newBuilder()
-          .setGroupId(newProcess.pid.toLong())
-          .setPid(newProcess.pid)
-          .setKind(Common.Event.Kind.PROCESS)
-          .setProcess(
-            Common.ProcessData.newBuilder().setProcessStarted(Common.ProcessData.ProcessStarted.newBuilder().setProcess(newProcess))
-          )
-          .setTimestamp(timestampNs)
-          .build()
-      )
-    }
+          .also { cachedProcesses[client.pid] = it }
+      }
+    // Keep the new event timestamp so UnifiedEventsTable does not drop the update.
+    proxyEventQueue.offer(
+      Common.Event.newBuilder()
+        .setGroupId(newProcess.pid.toLong())
+        .setPid(newProcess.pid)
+        .setKind(Common.Event.Kind.PROCESS)
+        .setProcess(
+          Common.ProcessData.newBuilder().setProcessStarted(Common.ProcessData.ProcessStarted.newBuilder().setProcess(newProcess))
+        )
+        .setTimestamp(timestampNs)
+        .build()
+    )
+  }
 
   private fun removeProcess(clientPid: Int, timestampNs: Long) =
     synchronized(cachedProcesses) {

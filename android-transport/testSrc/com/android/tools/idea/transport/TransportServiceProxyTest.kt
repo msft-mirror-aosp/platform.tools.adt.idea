@@ -557,6 +557,182 @@ class TransportServiceProxyTest {
     assertThat(process1.uid).isEqualTo(30005)
   }
 
+  @Test
+  fun testProcessUpgradeKeepsOriginalStartTimestamp() {
+    val profileable = createMockProfileableClient(1, "com.example.app")
+    val mockDevice = createMockDevice(AndroidVersion.VersionCodes.S, emptyArray(), arrayOf(profileable))
+    val transportDevice = TransportServiceProxy.transportDeviceFromIDevice(mockDevice)
+    val thruService = FakeTransportService(currentTimeNs = 100L)
+    val eventQueue = LinkedBlockingDeque<Common.Event>()
+    val proxy =
+      TransportServiceProxy(
+        mockDevice,
+        transportDevice,
+        startNamedChannel("testProcessUpgradeKeepsOriginalStartTimestamp", thruService),
+        eventQueue,
+        mutableMapOf(),
+      )
+    try {
+      assertThat(proxy.cachedProcesses.getValue(1).startTimestampNs).isEqualTo(100L)
+      assertThat(eventQueue).hasSize(1)
+      eventQueue.clear()
+
+      val debuggable = createMockClient(1, "com.example.app", "com.example.app")
+      whenever(debuggable.device).thenReturn(mockDevice)
+      whenever(mockDevice.clients).thenReturn(arrayOf(debuggable))
+      thruService.currentTimeNs = 200L
+      proxy.deviceChanged(mockDevice, IDevice.CHANGE_CLIENT_LIST)
+
+      val updated = proxy.cachedProcesses.getValue(1)
+      assertThat(updated.exposureLevel).isEqualTo(Common.Process.ExposureLevel.DEBUGGABLE)
+      assertThat(updated.startTimestampNs).isEqualTo(100L)
+      assertThat(eventQueue).hasSize(1)
+      val upgradeEvent = eventQueue.single()
+      assertThat(upgradeEvent.timestamp).isEqualTo(200L)
+      assertThat(upgradeEvent.process.processStarted.process.startTimestampNs).isEqualTo(100L)
+    } finally {
+      proxy.disconnect()
+    }
+  }
+
+  @Test
+  fun testClientChangedDeduplicatesAndTracksStartTime() {
+    val profileable = createMockProfileableClient(1, "com.example.app")
+    val mockDevice = createMockDevice(AndroidVersion.VersionCodes.S, emptyArray(), arrayOf(profileable))
+    val client = createMockClient(1, "com.example.app", "com.example.app")
+    whenever(client.device).thenReturn(mockDevice)
+    val transportDevice = TransportServiceProxy.transportDeviceFromIDevice(mockDevice)
+    val thruService = FakeTransportService(currentTimeNs = 100L)
+    val eventQueue = LinkedBlockingDeque<Common.Event>()
+    val proxy =
+      TransportServiceProxy(
+        mockDevice,
+        transportDevice,
+        startNamedChannel("testClientChangedDeduplicatesAndTracksStartTime", thruService),
+        eventQueue,
+        mutableMapOf(),
+      )
+    try {
+      eventQueue.clear()
+
+      // Upgrading PROFILEABLE -> DEBUGGABLE via clientChanged is not skipped and keeps startTimestampNs 100.
+      thruService.currentTimeNs = 150L
+      proxy.clientChanged(client, Client.CHANGE_NAME)
+      assertThat(eventQueue).hasSize(1)
+      val upgradeEvent = eventQueue.single()
+      assertThat(upgradeEvent.timestamp).isEqualTo(150L)
+      assertThat(upgradeEvent.process.processStarted.process.exposureLevel).isEqualTo(Common.Process.ExposureLevel.DEBUGGABLE)
+      assertThat(upgradeEvent.process.processStarted.process.startTimestampNs).isEqualTo(100L)
+      eventQueue.clear()
+
+      // Unchanged fields: no duplicate event and startTimestampNs stays 100.
+      thruService.currentTimeNs = 200L
+      proxy.clientChanged(client, Client.CHANGE_NAME)
+      assertThat(eventQueue).isEmpty()
+      assertThat(proxy.cachedProcesses.getValue(1).startTimestampNs).isEqualTo(100L)
+
+      // Package name changed (same process name): emits new event at 300, keeping startTimestampNs 100.
+      whenever(client.clientData.packageName).thenReturn("com.example.app.renamed")
+      thruService.currentTimeNs = 300L
+      proxy.clientChanged(client, Client.CHANGE_NAME)
+      assertThat(eventQueue).hasSize(1)
+      val pkgEvent = eventQueue.single()
+      assertThat(pkgEvent.timestamp).isEqualTo(300L)
+      assertThat(pkgEvent.process.processStarted.process.startTimestampNs).isEqualTo(100L)
+      assertThat(pkgEvent.process.processStarted.process.packageName).isEqualTo("com.example.app.renamed")
+      eventQueue.clear()
+
+      // Different process name for the same PID: gets a new startTimestampNs 400.
+      whenever(client.clientData.processName).thenReturn("com.example.other")
+      thruService.currentTimeNs = 400L
+      proxy.clientChanged(client, Client.CHANGE_NAME)
+      assertThat(eventQueue).hasSize(1)
+      val nameEvent = eventQueue.single()
+      assertThat(nameEvent.timestamp).isEqualTo(400L)
+      assertThat(nameEvent.process.processStarted.process.startTimestampNs).isEqualTo(400L)
+    } finally {
+      proxy.disconnect()
+    }
+  }
+
+  @Test
+  fun testClientChangedHandlesInvalidAbisSafely() {
+    val client = createMockClient(1, "com.example.app", "com.example.app")
+    val mockDevice = createMockDevice(AndroidVersion.VersionCodes.S, arrayOf(client))
+    whenever(client.device).thenReturn(mockDevice)
+    val transportDevice = TransportServiceProxy.transportDeviceFromIDevice(mockDevice)
+    val proxy =
+      TransportServiceProxy(
+        mockDevice,
+        transportDevice,
+        startNamedChannel("testClientChangedHandlesInvalidAbisSafely", FakeTransportService()),
+        LinkedBlockingDeque(),
+        mutableMapOf(),
+      )
+    try {
+      // Alternate empty and non-empty results so clientChanged does not skip the next case.
+      whenever(client.clientData.abi).thenReturn(null)
+      whenever(mockDevice.abis).thenReturn(emptyList())
+      proxy.clientChanged(client, Client.CHANGE_NAME)
+      assertThat(proxy.cachedProcesses.getValue(1).abiCpuArch).isEmpty()
+
+      whenever(client.clientData.abi).thenReturn(")(")
+      whenever(mockDevice.abis).thenReturn(listOf("armeabi"))
+      proxy.clientChanged(client, Client.CHANGE_NAME)
+      assertThat(proxy.cachedProcesses.getValue(1).abiCpuArch).isEqualTo(SdkConstants.CPU_ARCH_ARM)
+
+      whenever(client.clientData.abi).thenReturn(null)
+      whenever(mockDevice.abis).thenReturn(listOf("unknown-abi"))
+      proxy.clientChanged(client, Client.CHANGE_NAME)
+      assertThat(proxy.cachedProcesses.getValue(1).abiCpuArch).isEmpty()
+
+      whenever(client.clientData.abi).thenReturn("64-bit ()")
+      whenever(mockDevice.abis).thenReturn(listOf("armeabi"))
+      proxy.clientChanged(client, Client.CHANGE_NAME)
+      assertThat(proxy.cachedProcesses.getValue(1).abiCpuArch).isEqualTo(SdkConstants.CPU_ARCH_ARM)
+    } finally {
+      proxy.disconnect()
+    }
+  }
+
+  @Test
+  fun testRemovedAndReaddedProcessGetsNewStartTimestamp() {
+    val client = createMockClient(1, "com.example.app", "com.example.app")
+    val mockDevice = createMockDevice(AndroidVersion.VersionCodes.S, arrayOf(client))
+    val transportDevice = TransportServiceProxy.transportDeviceFromIDevice(mockDevice)
+    val thruService = FakeTransportService(currentTimeNs = 100L)
+    val eventQueue = LinkedBlockingDeque<Common.Event>()
+    val proxy =
+      TransportServiceProxy(
+        mockDevice,
+        transportDevice,
+        startNamedChannel("testRemovedAndReaddedProcessGetsNewStartTimestamp", thruService),
+        eventQueue,
+        mutableMapOf(),
+      )
+    try {
+      assertThat(proxy.cachedProcesses.getValue(1).startTimestampNs).isEqualTo(100L)
+      eventQueue.clear()
+
+      whenever(mockDevice.clients).thenReturn(emptyArray())
+      whenever(mockDevice.profileableClients).thenReturn(emptyArray())
+      thruService.currentTimeNs = 200L
+      proxy.deviceChanged(mockDevice, IDevice.CHANGE_CLIENT_LIST)
+      assertThat(proxy.cachedProcesses).isEmpty()
+      eventQueue.clear()
+
+      whenever(mockDevice.clients).thenReturn(arrayOf(client))
+      thruService.currentTimeNs = 300L
+      proxy.deviceChanged(mockDevice, IDevice.CHANGE_CLIENT_LIST)
+      assertThat(proxy.cachedProcesses.getValue(1).startTimestampNs).isEqualTo(300L)
+      val restartedEvent = eventQueue.single()
+      assertThat(restartedEvent.timestamp).isEqualTo(300L)
+      assertThat(restartedEvent.process.processStarted.process.startTimestampNs).isEqualTo(300L)
+    } finally {
+      proxy.disconnect()
+    }
+  }
+
   /** @param uniqueName Name should be unique across tests. */
   private fun startNamedChannel(uniqueName: String, thruService: FakeTransportService): ManagedChannel {
     val builder = InProcessServerBuilder.forName(uniqueName)
@@ -628,13 +804,13 @@ class TransportServiceProxyTest {
     return createMockProfileableClient(client.clientData.pid, client.clientData.processName)
   }
 
-  private open class FakeTransportService : TransportServiceGrpc.TransportServiceImplBase() {
+  private open class FakeTransportService(@Volatile var currentTimeNs: Long = 0L) : TransportServiceGrpc.TransportServiceImplBase() {
     private val myEventQueue = LinkedBlockingDeque<Common.Event>()
     private var myEventThread: Thread? = null
     var myLastCommandType: Commands.Command.CommandType? = null
 
     override fun getCurrentTime(request: TimeRequest, responseObserver: StreamObserver<TimeResponse>) {
-      responseObserver.onNext(TimeResponse.getDefaultInstance())
+      responseObserver.onNext(TimeResponse.newBuilder().setTimestampNs(currentTimeNs).build())
       responseObserver.onCompleted()
     }
 

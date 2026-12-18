@@ -841,8 +841,17 @@ public class StudioProfilers extends AspectModel<ProfilerAspect> implements Upda
       return;
     }
 
+    boolean isRunningProcess = myProcess.getState() == Common.Process.State.ALIVE;
     for (Common.Process p : processes) {
-      if (isSameProcess(p, myProcess) && !p.equals(myProcess)) {
+      // If a running app upgrades to debuggable or dies, match it even when startTimestampNs changed.
+      boolean isSameRunningProcessDead =
+        isRunningProcess &&
+        p.getState() == Common.Process.State.DEAD &&
+        p.getPid() == myProcess.getPid() &&
+        p.getDeviceId() == myProcess.getDeviceId() &&
+        p.getName().equals(myProcess.getName());
+      if ((isSameProcess(p, myProcess) || (isRunningProcess && isAgentAttachUpdate(myProcess, p)) || isSameRunningProcessDead) &&
+          !p.equals(myProcess)) {
         updateProcessState(p);
         if (p.getState() == Common.Process.State.DEAD && mySessionsManager.isSessionAlive()) {
           mySessionsManager.endCurrentSession();

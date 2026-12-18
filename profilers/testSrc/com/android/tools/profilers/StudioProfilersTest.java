@@ -1078,6 +1078,110 @@ public final class StudioProfilersTest {
   }
 
   @Test
+  public void testSessionEndsWhenProcessUpgradesToDebuggableWithNewStartTime() {
+    myTransportService.addDevice(FAKE_DEVICE);
+    Common.Process profileable = createProcess(FAKE_DEVICE.getDeviceId(), 1, "app", Common.Process.State.ALIVE)
+      .toBuilder()
+      .setExposureLevel(Common.Process.ExposureLevel.PROFILEABLE)
+      .setStartTimestampNs(5)
+      .build();
+    myTransportService.addProcess(FAKE_DEVICE, profileable);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    Utils.startSession(myProfilers, myTimer, FAKE_DEVICE, profileable);
+    long sessionId = myProfilers.getSession().getSessionId();
+    assertThat(myProfilers.getSessionsManager().isSessionAlive()).isTrue();
+
+    Common.Process debuggable = profileable.toBuilder()
+      .setExposureLevel(Common.Process.ExposureLevel.DEBUGGABLE)
+      .setStartTimestampNs(10)
+      .build();
+    myTransportService.addProcess(FAKE_DEVICE, debuggable);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    assertThat(myProfilers.getProcess()).isEqualTo(debuggable);
+    assertThat(myProfilers.getSession().getSessionId()).isEqualTo(sessionId);
+    assertThat(myProfilers.getSessionsManager().isSessionAlive()).isTrue();
+
+    myTransportService.stopProcess(FAKE_DEVICE, debuggable);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    assertThat(myProfilers.getProcess().getState()).isEqualTo(Common.Process.State.DEAD);
+    assertThat(myProfilers.getSessionsManager().isSessionAlive()).isFalse();
+  }
+
+  @Test
+  public void testSessionEndsWhenDebuggableProcessGetsNewStartTime() {
+    myTransportService.addDevice(FAKE_DEVICE);
+    Common.Process initial = createProcess(FAKE_DEVICE.getDeviceId(), 1, "app", Common.Process.State.ALIVE)
+      .toBuilder()
+      .setStartTimestampNs(5)
+      .build();
+    myTransportService.addProcess(FAKE_DEVICE, initial);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    Utils.startSession(myProfilers, myTimer, FAKE_DEVICE, initial);
+    long sessionId = myProfilers.getSession().getSessionId();
+
+    Common.Process updated = initial.toBuilder().setStartTimestampNs(10).build();
+    myTransportService.addProcess(FAKE_DEVICE, updated);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    assertThat(myProfilers.getProcess()).isEqualTo(initial);
+    assertThat(myProfilers.getSession().getSessionId()).isEqualTo(sessionId);
+    assertThat(myProfilers.getSessionsManager().isSessionAlive()).isTrue();
+
+    myTransportService.stopProcess(FAKE_DEVICE, updated);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    assertThat(myProfilers.getProcess().getState()).isEqualTo(Common.Process.State.DEAD);
+    assertThat(myProfilers.getSessionsManager().isSessionAlive()).isFalse();
+  }
+
+  @Test
+  public void testSessionEndsWhenProcessUpdatesAndDiesInSameTick() {
+    myTransportService.addDevice(FAKE_DEVICE);
+    Common.Process profileable = createProcess(FAKE_DEVICE.getDeviceId(), 1, "app", Common.Process.State.ALIVE)
+      .toBuilder()
+      .setExposureLevel(Common.Process.ExposureLevel.PROFILEABLE)
+      .setStartTimestampNs(5)
+      .build();
+    myTransportService.addProcess(FAKE_DEVICE, profileable);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    Utils.startSession(myProfilers, myTimer, FAKE_DEVICE, profileable);
+
+    Common.Process debuggable = profileable.toBuilder()
+      .setExposureLevel(Common.Process.ExposureLevel.DEBUGGABLE)
+      .setStartTimestampNs(10)
+      .build();
+    myTransportService.addProcess(FAKE_DEVICE, debuggable);
+    myTimer.setCurrentTimeNs(myTimer.getCurrentTimeNs() + 1);
+    myTransportService.stopProcess(FAKE_DEVICE, debuggable);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+
+    assertThat(myProfilers.getProcess().getState()).isEqualTo(Common.Process.State.DEAD);
+    assertThat(myProfilers.getSessionsManager().isSessionAlive()).isFalse();
+  }
+
+  @Test
+  public void testDeadProcessNotRevivedByNewStartTime() {
+    myTransportService.addDevice(FAKE_DEVICE);
+    Common.Process initial = createProcess(FAKE_DEVICE.getDeviceId(), 1, "app", Common.Process.State.ALIVE)
+      .toBuilder()
+      .setStartTimestampNs(5)
+      .build();
+    myTransportService.addProcess(FAKE_DEVICE, initial);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    Utils.startSession(myProfilers, myTimer, FAKE_DEVICE, initial);
+
+    myTransportService.stopProcess(FAKE_DEVICE, initial);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    assertThat(myProfilers.getProcess().getState()).isEqualTo(Common.Process.State.DEAD);
+    assertThat(myProfilers.getProcess().getStartTimestampNs()).isEqualTo(5);
+
+    Common.Process respawned = initial.toBuilder().setStartTimestampNs(10).build();
+    myTransportService.addProcess(FAKE_DEVICE, respawned);
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
+    assertThat(myProfilers.getProcess().getState()).isEqualTo(Common.Process.State.DEAD);
+    assertThat(myProfilers.getProcess().getStartTimestampNs()).isEqualTo(5);
+    assertThat(myProfilers.getSessionsManager().isSessionAlive()).isFalse();
+  }
+
+  @Test
   public void runAsyncResumesWithIntermediateValue() throws InterruptedException {
     int[] box = {0};
     CountDownLatch latch = new CountDownLatch(1);
