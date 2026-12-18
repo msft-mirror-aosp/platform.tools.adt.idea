@@ -646,6 +646,9 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
       }
     };
     // Keep the look and feel's row height, which follows the IDE font size. A fixed height would clip larger text.
+    // All rows share that height, so let the tree measure only the rows it shows. Otherwise, it measures every reference each time the
+    // tree is built, sorted, expanded, or shown again, which freezes the UI for heavily-referenced objects.
+    tree.setLargeModel(true);
     tree.setBorder(TABLE_ROW_BORDER);
     tree.setRootVisible(true);
     tree.setShowsRootHandles(true);
