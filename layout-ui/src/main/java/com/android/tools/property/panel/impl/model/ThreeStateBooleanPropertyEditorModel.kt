@@ -24,9 +24,7 @@ class ThreeStateBooleanPropertyEditorModel(property: PropertyItem) : TextFieldWi
 
   override var value: String
     get() = property.resolvedValue.orEmpty()
-    set(value) {
-      super.value = value
-    }
+    set(value) = writeValue(value)
 
   override fun toggleValue() {
     value =

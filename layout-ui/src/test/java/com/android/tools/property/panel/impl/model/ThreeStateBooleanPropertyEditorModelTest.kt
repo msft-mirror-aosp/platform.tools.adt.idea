@@ -58,4 +58,63 @@ class ThreeStateBooleanPropertyEditorModelTest {
     model.refresh()
     assertThat(model.property.value).isEqualTo("@bool/boolValue")
   }
+
+  @Test
+  fun testFocusLostAfterStateChangeDoesNotRevert() {
+    val property = FakePropertyItem(SdkConstants.ANDROID_URI, SdkConstants.ATTR_INDETERMINATE, null)
+    val model = ThreeStateBooleanPropertyEditorModel(property)
+    val editor = PropertyThreeStateCheckBox(model, EditorContext.TABLE_EDITOR)
+    editor.state = SELECTED
+    assertThat(property.value).isEqualTo(SdkConstants.VALUE_TRUE)
+    assertThat(property.updateCount).isEqualTo(1)
+
+    // resolvedValue updated synchronously: focusLost must not revert to the old text.
+    model.focusLost()
+    assertThat(property.value).isEqualTo(SdkConstants.VALUE_TRUE)
+    assertThat(property.updateCount).isEqualTo(1)
+  }
+
+  @Test
+  fun testFocusLostWhileAsyncWritePendingDoesNotDuplicateWrite() {
+    val property =
+      object : FakePropertyItem(SdkConstants.ANDROID_URI, SdkConstants.ATTR_INDETERMINATE, null) {
+        override var value: String?
+          get() = super.value
+          set(value) {
+            val staleResolved = resolvedValue
+            super.value = value
+            // Simulate an async PropertyItem whose resolvedValue has not refreshed yet.
+            resolvedValue = staleResolved
+          }
+      }
+    val model = ThreeStateBooleanPropertyEditorModel(property)
+    val editor = PropertyThreeStateCheckBox(model, EditorContext.TABLE_EDITOR)
+    editor.state = SELECTED
+    assertThat(property.value).isEqualTo(SdkConstants.VALUE_TRUE)
+    assertThat(property.updateCount).isEqualTo(1)
+
+    // Simulates PTableImpl.removeEditor() firing focusLost() while resolvedValue is still stale: must neither revert nor duplicate write.
+    model.focusLost()
+    assertThat(property.value).isEqualTo(SdkConstants.VALUE_TRUE)
+    assertThat(property.updateCount).isEqualTo(1)
+  }
+
+  @Test
+  fun testReentrantFocusLostDuringStateChangeDoesNotDuplicateWrite() {
+    lateinit var model: ThreeStateBooleanPropertyEditorModel
+    val property =
+      object : FakePropertyItem(SdkConstants.ANDROID_URI, SdkConstants.ATTR_INDETERMINATE, null) {
+        override var value: String?
+          get() = super.value
+          set(value) {
+            model.focusLost()
+            super.value = value
+          }
+      }
+    model = ThreeStateBooleanPropertyEditorModel(property)
+    val editor = PropertyThreeStateCheckBox(model, EditorContext.TABLE_EDITOR)
+    editor.state = SELECTED
+    assertThat(property.value).isEqualTo(SdkConstants.VALUE_TRUE)
+    assertThat(property.updateCount).isEqualTo(1)
+  }
 }

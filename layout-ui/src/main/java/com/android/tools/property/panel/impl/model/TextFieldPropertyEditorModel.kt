@@ -92,6 +92,20 @@ open class TextFieldPropertyEditorModel(property: PropertyItem, override val edi
     return !pendingValueChange
   }
 
+  /**
+   * Synchronizes [text] with [newValue] and writes it to the underlying property while updating [pendingValueChange].
+   *
+   * Setting [pendingValueChange] before the write prevents a re-entrant [focusLost] (for example, if writing the property rebuilds a table
+   * and removes the cell editor mid-write) from issuing a duplicate write. Re-evaluating it after the write clears the flag when the
+   * property updated synchronously, or keeps it set while an asynchronous property update is still in flight.
+   */
+  protected fun writeValue(newValue: String) {
+    text = newValue
+    pendingValueChange = !isCurrentValue(newValue)
+    super.value = newValue
+    pendingValueChange = !isCurrentValue(newValue)
+  }
+
   /** Return true if the specified text represents the current value of the property. */
   protected open fun isCurrentValue(text: String): Boolean {
     return value == text

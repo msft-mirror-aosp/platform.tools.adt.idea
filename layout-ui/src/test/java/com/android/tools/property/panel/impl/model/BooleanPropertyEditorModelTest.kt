@@ -53,4 +53,63 @@ class BooleanPropertyEditorModelTest {
     model.refresh()
     Truth.assertThat(model.property.value).isEqualTo(SdkConstants.VALUE_TRUE)
   }
+
+  @Test
+  fun testFocusLostAfterStateChangeDoesNotRevert() {
+    val property = FakePropertyItem(SdkConstants.ANDROID_URI, SdkConstants.ATTR_INDETERMINATE, SdkConstants.VALUE_FALSE)
+    val model = BooleanPropertyEditorModel(property)
+    val editor = PropertyCheckBox(model, EditorContext.TABLE_EDITOR)
+    editor.state = true
+    Truth.assertThat(property.value).isEqualTo(SdkConstants.VALUE_TRUE)
+    Truth.assertThat(property.updateCount).isEqualTo(1)
+
+    // resolvedValue updated synchronously: focusLost must not revert to the old text.
+    model.focusLost()
+    Truth.assertThat(property.value).isEqualTo(SdkConstants.VALUE_TRUE)
+    Truth.assertThat(property.updateCount).isEqualTo(1)
+  }
+
+  @Test
+  fun testFocusLostWhileAsyncWritePendingDoesNotDuplicateWrite() {
+    val property =
+      object : FakePropertyItem(SdkConstants.ANDROID_URI, SdkConstants.ATTR_INDETERMINATE, SdkConstants.VALUE_FALSE) {
+        override var value: String?
+          get() = super.value
+          set(value) {
+            val staleResolved = resolvedValue
+            super.value = value
+            // Simulate an async PropertyItem whose resolvedValue has not refreshed yet.
+            resolvedValue = staleResolved
+          }
+      }
+    val model = BooleanPropertyEditorModel(property)
+    val editor = PropertyCheckBox(model, EditorContext.TABLE_EDITOR)
+    editor.state = true
+    Truth.assertThat(property.value).isEqualTo(SdkConstants.VALUE_TRUE)
+    Truth.assertThat(property.updateCount).isEqualTo(1)
+
+    // resolvedValue is still stale (simulating async PropertyItem): focusLost must neither revert nor duplicate the write.
+    model.focusLost()
+    Truth.assertThat(property.value).isEqualTo(SdkConstants.VALUE_TRUE)
+    Truth.assertThat(property.updateCount).isEqualTo(1)
+  }
+
+  @Test
+  fun testReentrantFocusLostDuringStateChangeDoesNotDuplicateWrite() {
+    lateinit var model: BooleanPropertyEditorModel
+    val property =
+      object : FakePropertyItem(SdkConstants.ANDROID_URI, SdkConstants.ATTR_INDETERMINATE, SdkConstants.VALUE_FALSE) {
+        override var value: String?
+          get() = super.value
+          set(value) {
+            model.focusLost()
+            super.value = value
+          }
+      }
+    model = BooleanPropertyEditorModel(property)
+    val editor = PropertyCheckBox(model, EditorContext.TABLE_EDITOR)
+    editor.state = true
+    Truth.assertThat(property.value).isEqualTo(SdkConstants.VALUE_TRUE)
+    Truth.assertThat(property.updateCount).isEqualTo(1)
+  }
 }
