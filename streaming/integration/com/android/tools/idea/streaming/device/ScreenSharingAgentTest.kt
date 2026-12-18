@@ -20,6 +20,7 @@ import com.android.testutils.waitForCondition
 import com.android.tools.adtui.actions.executeAction
 import com.android.tools.adtui.swing.FakeMouse
 import com.android.tools.adtui.swing.FakeUi
+import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.streaming.DeviceMirroringSettings
 import com.android.tools.idea.streaming.actions.HardwareInputStateStorage
 import com.android.tools.idea.streaming.core.ANDROID_SCROLL_ADJUSTMENT_FACTOR
@@ -27,6 +28,7 @@ import com.android.tools.idea.streaming.core.AbstractDisplayView
 import com.android.tools.idea.streaming.core.DisplayDescriptor
 import com.android.tools.idea.streaming.core.DisplayType
 import com.android.tools.idea.streaming.device.AndroidKeyEventActionType.ACTION_DOWN_AND_UP
+import com.android.tools.idea.testing.flags.overrideForTest
 import com.android.tools.idea.ui.DISPLAY_ID_KEY
 import com.android.tools.testlib.Adb
 import com.android.tools.testlib.Emulator
@@ -584,6 +586,106 @@ class ScreenSharingAgentTest {
       emulator = emulator,
     ) {
       waitForLog("READY", LONG_DEVICE_OPERATION_TIMEOUT)
+    }
+  }
+
+  @Test
+  fun agentLifecycleAndRestart() {
+    waitForFirstFrame()
+    runBlocking { deviceView.deviceController!!.getDisplayConfigurations() }
+    val initialProcess = agentRule.getAgentProcess()
+    assertThat(initialProcess).isNotNull()
+    assertThat(getSetting("global", "stay_on_while_plugged_in")).isEqualTo("7")
+
+    var savedStayOn: String? = null
+    var savedAccelRotation: String? = null
+    var defaultSessionRestored = false
+    try {
+      // Stop the default session and set known values while no agent is running.
+      agentRule.stopAgent()
+      assertThat(agentRule.getAgentProcess()).isNull()
+      savedStayOn = getSetting("global", "stay_on_while_plugged_in")
+      savedAccelRotation = getSetting("system", "accelerometer_rotation")
+      putSetting("global", "stay_on_while_plugged_in", "2")
+      putSetting("system", "accelerometer_rotation", "1")
+
+      // Start a fresh session with a StudioFlags override and verify it applies.
+      agentRule.startAgent { StudioFlags.DEVICE_MIRRORING_VIDEO_CODEC.overrideForTest("vp8", it) }
+      // Wait for Controller::Initialize() (including SessionEnvironment setup) to finish.
+      runBlocking { deviceView.deviceController!!.getDisplayConfigurations() }
+      val restartedProcess = agentRule.getAgentProcess()
+      assertThat(restartedProcess).isNotNull()
+      assertThat(restartedProcess!!.first).isNotEqualTo(initialProcess!!.first)
+      assertThat(restartedProcess.second).contains("--codec=vp8")
+      assertThat(getSetting("global", "stay_on_while_plugged_in")).isEqualTo("7")
+      adb.runCommand(
+        "shell",
+        "if [ ! -e /data/local/tmp/.studio/screen-sharing-agent.jar ] && " +
+          "[ ! -e /data/local/tmp/.studio/libscreen-sharing-agent.so ]; then echo CLEAN; else echo PRESENT; fi",
+        emulator = emulator,
+      ) {
+        assertThat(waitForLog("(CLEAN|PRESENT)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1)).isEqualTo("CLEAN")
+      }
+
+      // Trigger disabling accelerometer_rotation via SetDeviceOrientationMessage.
+      deviceView.deviceController!!.sendControlMessage(SetDeviceOrientationMessage(0))
+      runBlocking { deviceView.deviceController!!.getDisplayConfigurations() }
+      assertThat(getSetting("system", "accelerometer_rotation")).isEqualTo("0")
+      waitForFirstFrame()
+
+      // Dispose the session and verify the agent exits and restores both scoped settings.
+      agentRule.stopAgent()
+      assertThat(agentRule.getAgentProcess()).isNull()
+      assertThat(getSetting("global", "stay_on_while_plugged_in")).isEqualTo("2")
+      assertThat(getSetting("system", "accelerometer_rotation")).isEqualTo("1")
+
+      restoreSetting("global", "stay_on_while_plugged_in", savedStayOn)
+      restoreSetting("system", "accelerometer_rotation", savedAccelRotation)
+
+      // Reconnect with default flags and verify the override was cleared and streaming resumes.
+      agentRule.startAgent()
+      runBlocking { deviceView.deviceController!!.getDisplayConfigurations() }
+      val reconnectedProcess = agentRule.getAgentProcess()
+      assertThat(reconnectedProcess).isNotNull()
+      assertThat(reconnectedProcess!!.first).isNotEqualTo(restartedProcess.first)
+      assertThat(reconnectedProcess.second).doesNotContain("--codec=vp8")
+      waitForFirstFrame()
+      defaultSessionRestored = true
+    } finally {
+      if (!defaultSessionRestored) {
+        runCatching { agentRule.stopAgent() }
+        if (savedStayOn != null) {
+          runCatching { restoreSetting("global", "stay_on_while_plugged_in", savedStayOn) }
+        }
+        if (savedAccelRotation != null) {
+          runCatching { restoreSetting("system", "accelerometer_rotation", savedAccelRotation) }
+        }
+        runCatching { agentRule.startAgent() }
+      }
+    }
+  }
+
+  private fun getSetting(namespace: String, key: String): String {
+    lateinit var value: String
+    adb.runCommand("shell", $$"echo \"VAL:$(settings get $$namespace $$key)\"", emulator = emulator) {
+      value = waitForLog("VAL:(.*)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1).trim()
+    }
+    return value
+  }
+
+  private fun putSetting(namespace: String, key: String, value: String) {
+    adb.runCommand("shell", "settings", "put", namespace, key, value, emulator = emulator) {
+      waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+    }
+  }
+
+  private fun restoreSetting(namespace: String, key: String, value: String) {
+    if (value == "null") {
+      adb.runCommand("shell", "settings", "delete", namespace, key, emulator = emulator) {
+        waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+      }
+    } else {
+      putSetting(namespace, key, value)
     }
   }
 

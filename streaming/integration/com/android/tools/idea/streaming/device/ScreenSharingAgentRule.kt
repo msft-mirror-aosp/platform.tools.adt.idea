@@ -38,6 +38,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.RuleChain
 import com.intellij.ui.components.JBScrollPane
@@ -84,6 +85,7 @@ class ScreenSharingAgentRule : TestRule {
   private var distinctFramesRendered = 0
   private var lastRenderedFrameNumber = 0u
   private var flagDisposable: Disposable? = null
+  private var sessionDisposable: Disposable? = null
 
   private val emptyDeviceConfiguration =
     DeviceConfiguration(
@@ -145,6 +147,92 @@ class ScreenSharingAgentRule : TestRule {
     }
   }
 
+  /**
+   * Starts a new [DeviceClient] and [DeviceView] session, applying any [StudioFlags] overrides in [overrideFlags] for the lifetime of the
+   * session, and waits until the agent connects.
+   */
+  fun startAgent(overrideFlags: (Disposable) -> Unit = {}) {
+    check(sessionDisposable == null) { "An agent session is already running; call stopAgent() first" }
+    val disposable = Disposer.newDisposable("ScreenSharingAgentSession")
+    Disposer.register(disposableRule.disposable, disposable)
+    sessionDisposable = disposable
+    try {
+      overrideFlags(disposable)
+      distinctFramesRendered = 0
+      lastRenderedFrameNumber = 0u
+
+      val deviceClient =
+        DeviceClient(
+          DeviceId("PhysicalDevice", false, "serial=${emulator.serialNumber}"),
+          emulator.serialNumber,
+          emptyDeviceConfiguration,
+          "x86_64",
+        )
+      Disposer.register(disposable, deviceClient)
+      deviceView = DeviceView(disposable, deviceClient, projectRule.project, PRIMARY_DISPLAY_ID, DisplayType.INTERNAL, Dimension(), 0)
+
+      fakeUi = FakeUi(deviceView.wrapInScrollPane(200, 300))
+      fakeUi.render()
+
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { deviceView.isConnected }
+
+      // The frame listener is called every time the view is painted, even when the video frame hasn't changed.
+      deviceView.addFrameListener { frameNumber, _, _, _ ->
+        if (frameNumber != lastRenderedFrameNumber) {
+          lastRenderedFrameNumber = frameNumber
+          distinctFramesRendered++
+        }
+      }
+    } catch (t: Throwable) {
+      runCatching { stopAgent() }.onFailure(t::addSuppressed)
+      throw t
+    }
+  }
+
+  /** Disposes the current agent session (if running) and waits until the agent process exits on the device. */
+  fun stopAgent() {
+    val disposable = sessionDisposable ?: return
+    sessionDisposable = null
+    Disposer.dispose(disposable)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    waitForAgentExit()
+  }
+
+  /** Stops the current agent session (if running) and starts a new one with the given [overrideFlags]. */
+  fun restartAgent(overrideFlags: (Disposable) -> Unit = {}) {
+    stopAgent()
+    startAgent(overrideFlags)
+  }
+
+  /** Returns the `(pid, args)` of the running screen-sharing agent process, or null if none is running. */
+  fun getAgentProcess(): Pair<Int, String>? {
+    var result: Pair<Int, String>? = null
+    adb.runCommand(
+      "shell",
+      "line=$(COLUMNS=4096 ps -A -o PID,ARGS | grep -m 1 '[c]om.android.tools.screensharing.Main'); " +
+        $$"if [ -n \"$line\" ]; then echo \"AGENT:$line\"; else echo 'AGENT:NONE'; fi",
+      emulator = emulator,
+    ) {
+      val value = waitForLog("AGENT:(.*)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1).trim()
+      if (value != "NONE") {
+        val parts = value.split(Regex("\\s+"), limit = 2)
+        result = parts[0].toInt() to parts[1]
+      }
+    }
+    return result
+  }
+
+  /** Waits until no `com.android.tools.screensharing.Main` process is running on the emulator. */
+  fun waitForAgentExit() {
+    adb.runCommand(
+      "shell",
+      "until ! COLUMNS=4096 ps -A -o ARGS | grep -q '[c]om.android.tools.screensharing.Main'; do sleep 0.1; done && echo EXITED",
+      emulator = emulator,
+    ) {
+      waitForLog("EXITED", LONG_DEVICE_OPERATION_TIMEOUT)
+    }
+  }
+
   private fun setUp() {
     ActionManager.getInstance() // Instantiate ActionManager to trigger loading of keyboard shortcuts.
 
@@ -175,29 +263,7 @@ class ScreenSharingAgentRule : TestRule {
     // Don't bother starting the test if input resampling is still on.
     adb.runCommand("shell", "su root getprop ro.input.resampling", emulator = emulator) { waitForLog("0", SHORT_DEVICE_OPERATION_TIMEOUT) }
 
-    val testRootDisposable = disposableRule.disposable
-    val deviceClient =
-      DeviceClient(
-        DeviceId("PhysicalDevice", false, "serial=${emulator.serialNumber}"),
-        emulator.serialNumber,
-        emptyDeviceConfiguration,
-        "x86_64",
-      )
-    Disposer.register(testRootDisposable, deviceClient)
-    deviceView = DeviceView(testRootDisposable, deviceClient, projectRule.project, PRIMARY_DISPLAY_ID, DisplayType.INTERNAL, Dimension(), 0)
-
-    fakeUi = FakeUi(deviceView.wrapInScrollPane(200, 300))
-    fakeUi.render()
-
-    waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { deviceView.isConnected }
-
-    // The frame listener is called every time the view is painted, even when the video frame hasn't changed.
-    deviceView.addFrameListener { frameNumber, _, _, _ ->
-      if (frameNumber != lastRenderedFrameNumber) {
-        lastRenderedFrameNumber = frameNumber
-        distinctFramesRendered++
-      }
-    }
+    startAgent()
 
     // Install the event logger app
     val eventLoggerApk = getBinPath("tools/adt/idea/streaming/integration/event-logger/event-logger.apk")
@@ -223,7 +289,7 @@ class ScreenSharingAgentRule : TestRule {
       runCatching { emulator.close() }.onFailure(failures::add)
     }
     // Don't tear this down if setup failed because it will create distracting stacks in the test failure.
-    if (::deviceView.isInitialized) {
+    if (::deviceView.isInitialized && !deviceView.isDisposed) {
       runCatching { waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { !deviceView.isConnected } }.onFailure(failures::add)
     }
     if (::adb.isInitialized) {
