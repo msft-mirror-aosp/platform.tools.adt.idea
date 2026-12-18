@@ -2,6 +2,7 @@ load("//tools/adt/idea/android/integration:build_defs.bzl", "AGP_ARTIFACTS_FOR_T
 load("//tools/adt/idea/emulator-snapshots:emulator_test_env.bzl", "emulator_snapshot_data", "emulator_snapshot_jvm_flags", "emulator_test_jvm_flags")
 load("//tools/base/bazel:bazel.bzl", "iml_module", "iml_test", "studio_test")
 load("//tools/base/bazel:maven.bzl", "maven_repository")
+load("//tools/base/bazel/baremetal:defs.bzl", "VIRTUALIZATION_COMPATIBLE", "VIRTUALIZATION_EXEC_GROUPS")
 
 # managed by go/iml_to_build
 iml_module(
@@ -233,6 +234,9 @@ iml_test(
         "//prebuilts/studio/sdk:platform-tools",
         INTEGRATION_TEST_SYSTEM_IMAGE,
     ],
+    # Needs nested virtualization: Linux x86_64 stays on RBE; other hosts run
+    # locally when they have a hypervisor, or on baremetal with the flag.
+    exec_group_compatible_with = VIRTUALIZATION_EXEC_GROUPS,
     jvm_flags = emulator_test_jvm_flags(INTEGRATION_TEST_SYSTEM_IMAGE),
     module = "//tools/emulator/tests:android.tools.emulator.tests",
     tags = [
@@ -243,6 +247,7 @@ iml_test(
         "block-network",
         "manual",  # RBE environment doesn't allow emulation (requires nested virtualization).
     ],
+    target_compatible_with = VIRTUALIZATION_COMPATIBLE,
     test_class = "com.android.tools.idea.EmulatorTest",
 )
 
