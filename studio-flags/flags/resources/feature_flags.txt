@@ -30,6 +30,7 @@ compose.interactive.preview.predictive.back.stack.visual=COMPLETE:2026
 compose.interactive.preview.predictive.back=COMPLETE:2026
 compose.preview.ai.glasses.preview=COMPLETE:2026
 compose.preview.code.to.preview.navigation=COMPLETE:2025
+compose.preview.lookahead.visualization=PREVIEW
 compose.preview.reference.provider.enabled=PREVIEW
 design.tools.assetstudio.dynamic.material.symbols=COMPLETE:2026
 design.tools.compose.mesh.gradient.editor=COMPLETE:2026
