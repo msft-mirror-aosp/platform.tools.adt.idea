@@ -432,6 +432,9 @@ class ScreenSharingAgentTest {
   fun secondaryDisplayInput() {
     withSecondaryOverlayDisplay { overlayDisplay, secondaryView, secondaryUi ->
       val deviceController = deviceView.deviceController!!
+      // Wait for the secondary display's home activity to finish its initial draw before `am start --display`; launching while its initial
+      // OPEN transition is still pending can wedge BLASTSyncEngine on that display.
+      waitForDisplayHomeDrawn(overlayDisplay.displayId)
       runEventLogger(displayId = overlayDisplay.displayId) {
         waitUntilAppRespondsToTouch(secondaryView, secondaryUi)
 
@@ -508,17 +511,17 @@ class ScreenSharingAgentTest {
         lockScreenEnabled = true
       }
 
-      // Wait for sleep and wake transitions to settle before dismissing the keyguard; otherwise SystemUI can briefly emit false during
-      // STARTING_TO_SLEEP before settling back to true.
+      // Wait for sleep to settle and confirm the locked state before waking: waiting avoids racing SystemUI's transient STARTING_TO_SLEEP
+      // false toggle, and checking before wakeup handles KEYCODE_WAKEUP waking an insecure swipe lock screen directly to gone.
       adb.runCommand("shell", "input", "keyevent", "KEYCODE_SLEEP", emulator = emulator) {
         waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
       }
       waitForWakefulness("Asleep|Dozing")
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { deviceController.isLockScreenActive && observedStates.lastOrNull() == true }
       adb.runCommand("shell", "input", "keyevent", "KEYCODE_WAKEUP", emulator = emulator) {
         waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
       }
       waitForWakefulness("Awake")
-      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { deviceController.isLockScreenActive && observedStates.lastOrNull() == true }
 
       executeWithRetries<TimeoutException>(LONG_DEVICE_OPERATION_TIMEOUT) {
         adb.runCommand("shell", "wm", "dismiss-keyguard", emulator = emulator) {
@@ -565,6 +568,19 @@ class ScreenSharingAgentTest {
       "shell",
       $$"until out=$(dumpsys power); echo \"$out\" | grep -qE 'mWakefulness=($$pattern)' && " +
         $$"echo \"$out\" | grep -q 'mWakefulnessChanging=false'; do sleep 0.1; done && echo READY",
+      emulator = emulator,
+    ) {
+      waitForLog("READY", LONG_DEVICE_OPERATION_TIMEOUT)
+    }
+  }
+
+  private fun waitForDisplayHomeDrawn(displayId: Int) {
+    adb.runCommand(
+      "shell",
+      "until dumpsys window windows | awk -v id=\"$displayId\" " +
+        $$"'/^[[:space:]]*Window #/{d=0;b=0;s=0} match($0, \"mDisplayId=\" id \"([^0-9]|$)\"){d=1} " +
+        "/ty=BASE_APPLICATION/{b=1} /mDrawState=HAS_DRAWN/{s=1} d&&b&&s{f=1;exit} END{exit !f}'; " +
+        "do sleep 0.1; done && echo READY",
       emulator = emulator,
     ) {
       waitForLog("READY", LONG_DEVICE_OPERATION_TIMEOUT)
