@@ -236,7 +236,8 @@ public class TestRunParameters implements ConfigurationSpecificEditor<AndroidTes
         return null;
       }
     }.setField(instrArgsTextField);
-    instrArgsTextField.getChildComponent().setEnabled(false);
+    // Keep the field enabled in viewer mode so it stays read-only while remaining focusable for the browse shortcut.
+    instrArgsTextField.getChildComponent().setViewer(true);
     myInstrumentationArgs = new TextProperty(instrArgsTextField.getChildComponent());
     myInstrumentationArgsComponent.setComponent(instrArgsTextField);
 
