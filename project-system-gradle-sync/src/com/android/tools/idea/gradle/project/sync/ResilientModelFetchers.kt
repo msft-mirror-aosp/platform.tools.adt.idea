@@ -54,13 +54,12 @@ private val UNKNOWN_MODEL_EXCEPTION_CLASS_NAMES =
   )
 
 /**
- * Streams a per-project Android-synthesized failure (such as `AndroidSyncException` for `NO_VARIANTS_FOUND`) to the IDE in resilient sync
- * without aborting sibling projects.
+ * Streams a per-project failure detected on the Android model-provider side (such as `AndroidSyncException` for `NO_VARIANTS_FOUND` or a
+ * failed dependency-model conversion) to the IDE in resilient sync without aborting sibling projects.
  *
  * Unlike real Gradle model-fetch failures (which arrive as `org.gradle.tooling.Failure` and use `GradleModelFetchFailure(Failure)`), Gradle
- * itself succeeded here so we construct the `GradleModelFetchFailure` directly from the [Throwable]. `causes` is left empty because this
- * helper is only used to mirror flat `AndroidSyncException`s (which have no cause chain), while `stackTraceToString()` still preserves the
- * full trace in `description`.
+ * itself succeeded here so we construct the `GradleModelFetchFailure` directly from the [Throwable]. `causes` is left empty while
+ * `stackTraceToString()` preserves the full trace (including any cause chain) in `description`.
  */
 fun BuildController.reportResilientFailure(target: Model?, error: Throwable) {
   check(isResilientSyncEnabled()) { "Resilient failure reporting is only supported in resilient sync" }

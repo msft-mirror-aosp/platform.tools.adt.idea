@@ -120,19 +120,27 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
                       isResilientSyncEnabled = isResilientSyncEnabled,
                     )
                   val ideVariant = result.ignoreExceptionsAndGet()
-                  if (ideVariant == null && !isResilientSyncEnabled) {
-                    // We didn't get the variant, so we should fail at this stage.
-                    result.exceptions.firstOrNull()?.let { throw it }
+                  if (ideVariant == null) {
+                    result.exceptions.firstOrNull()?.let { failure ->
+                      // When resilient sync is off, fail at this stage instead of letting PhasedSyncAdditionalModelProvider crash later.
+                      if (!isResilientSyncEnabled) throw failure
+                      // Stream the primary failure without duplicating it in exceptionsPerProject; keep any secondary recorded exceptions.
+                      innerController.reportResilientFailure(gradleProject, failure)
+                      exceptionsPerProject += result.exceptions.drop(1).map { gradleProject to it }
+                    }
+                    return@runCatching null
                   }
                   // If the variant is not null then we just append the exceptions to the sync issues.
                   exceptionsPerProject += result.exceptions.map { gradleProject to it }
-                  ideVariant?.let { gradleProject to it }
+                  gradleProject to ideVariant
                 }
                   .onFailure {
                     // When resilient sync is off, fail immediately with the real dependency-resolution exception instead of storing it
                     // and letting PhasedSyncAdditionalModelProvider crash with a missing cached variant-dependencies error.
                     if (!isResilientSyncEnabled) throw it
-                    exceptionsPerProject += gradleProject to it
+                    // Stream the per-project failure without also recording it in exceptionsPerProject, since ExceptionSyncIssuesReporter
+                    // would emit a duplicate error node for the same exception.
+                    innerController.reportResilientFailure(gradleProject, it)
                   }
                   .getOrNull()
               }

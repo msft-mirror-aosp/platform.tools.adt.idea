@@ -15,10 +15,13 @@
  */
 package com.android.tools.idea.gradle.project.sync
 
+import com.android.builder.model.v2.ide.ArtifactDependenciesAdjacencyList
+import com.android.builder.model.v2.ide.Edge
 import com.android.builder.model.v2.models.BasicAndroidProject
 import com.android.builder.model.v2.models.ModelBuilderParameter
 import com.android.builder.model.v2.models.ProjectSyncIssues
 import com.android.builder.model.v2.models.VariantDependencies
+import com.android.builder.model.v2.models.VariantDependenciesAdjacencyList
 import com.android.builder.model.v2.models.Versions
 import com.android.builder.model.v2.models.ndk.NativeModelBuilderParameter
 import com.android.builder.model.v2.models.ndk.NativeModule
@@ -29,6 +32,9 @@ import com.android.ide.gradle.model.LegacyAndroidGradlePluginProperties
 import com.android.ide.gradle.model.LegacyAndroidGradlePluginPropertiesModelParameters
 import com.android.ide.gradle.model.LegacyV1AgpVersionModel
 import com.android.ide.gradle.model.artifacts.AdditionalClassifierArtifactsModel
+import com.android.tools.idea.gradle.model.IdeAndroidProjectType
+import com.android.tools.idea.gradle.model.IdeArtifactName
+import com.android.tools.idea.gradle.model.impl.IdeAndroidArtifactCoreImpl
 import com.android.tools.idea.gradle.model.impl.IdeAndroidProjectImpl
 import com.android.tools.idea.gradle.model.impl.IdeUnresolvedLibraryTableImpl
 import com.android.tools.idea.gradle.model.impl.IdeVariantCoreImpl
@@ -431,6 +437,94 @@ class CachingBuildControllerTest {
   }
 
   @Test
+  fun `PhasedSyncDependencyModelProvider streams direct throws in resilient mode without duplicating sync issues or aborting siblings`() {
+    val options = syncOptions(statsDir = "", isResilientSyncEnabled = true)
+    val broken = gradleProject(buildRootDir = File("/root"), projectPath = ":broken")
+    val sibling = gradleProject(buildRootDir = File("/root"), projectPath = ":sibling")
+    val phasedCache =
+      ModelProviderCachedData().apply {
+        markAllProjectsSupportedByPhasedSync()
+        versions[broken] = Mockito.mock(Versions::class.java)
+        versions[sibling] = Mockito.mock(Versions::class.java)
+        data[broken] = cachedAndroidProjectData(androidVariant())
+        data[sibling] = cachedAndroidProjectData(androidVariant())
+      }
+    gradle.failingProjectModels[broken to VariantDependenciesAdjacencyList::class.java] = RuntimeException("unexpected fetch throw")
+    gradle.projectModels[sibling to VariantDependenciesAdjacencyList::class.java] = variantDependenciesAdjacencyList()
+    val gradleBuild = gradleBuild(buildRootDir = File("/root"), projects = listOf(broken, sibling))
+
+    PhasedSyncDependencyModelProvider(options, phasedCache).populateModels(gradle.controller(), mutableListOf(gradleBuild), NoOpConsumer)
+
+    val failureState = gradle.sentValues.single() as GradleModelFetchFailureState
+    assertThat(failureState.failureResult.targetPath).isEqualTo(broken.projectDirectory)
+    assertThat(failureState.failureResult.failures.single().message).isEqualTo("unexpected fetch throw")
+    assertThat(phasedCache.fetchedVariants[broken]).isNull()
+    assertThat(phasedCache.exceptionsAndSyncIssues[broken]?.exceptions).isEmpty()
+    assertThat(phasedCache.fetchedVariants[sibling]).hasSize(1)
+  }
+
+  @Test
+  fun `PhasedSyncDependencyModelProvider streams null ModelResult failure in resilient mode without duplicating sync issues or aborting siblings`() {
+    val options = syncOptions(statsDir = "", isResilientSyncEnabled = true)
+    val broken = gradleProject(buildRootDir = File("/root"), projectPath = ":broken")
+    val sibling = gradleProject(buildRootDir = File("/root"), projectPath = ":sibling")
+    val androidTestArtifact =
+      Mockito.mock(IdeAndroidArtifactCoreImpl::class.java).apply { whenever(name).thenReturn(IdeArtifactName.ANDROID_TEST) }
+    val phasedCache =
+      ModelProviderCachedData().apply {
+        markAllProjectsSupportedByPhasedSync()
+        versions[broken] = Mockito.mock(Versions::class.java)
+        versions[sibling] = Mockito.mock(Versions::class.java)
+        data[broken] = cachedAndroidProjectData(androidVariant(deviceTestArtifacts = listOf(androidTestArtifact)))
+        data[sibling] = cachedAndroidProjectData(androidVariant())
+      }
+    gradle.projectModels[broken to VariantDependenciesAdjacencyList::class.java] = variantDependenciesAdjacencyList()
+    gradle.projectModels[sibling to VariantDependenciesAdjacencyList::class.java] = variantDependenciesAdjacencyList()
+    val gradleBuild = gradleBuild(buildRootDir = File("/root"), projects = listOf(broken, sibling))
+
+    PhasedSyncDependencyModelProvider(options, phasedCache).populateModels(gradle.controller(), mutableListOf(gradleBuild), NoOpConsumer)
+
+    val failureState = gradle.sentValues.single() as GradleModelFetchFailureState
+    assertThat(failureState.failureResult.targetPath).isEqualTo(broken.projectDirectory)
+    assertThat(failureState.failureResult.failures.single().message).isEqualTo("Missing Artifact dependencies for AndroidTest artifact.")
+    assertThat(phasedCache.fetchedVariants[broken]).isNull()
+    assertThat(phasedCache.exceptionsAndSyncIssues[broken]?.exceptions).isEmpty()
+    assertThat(phasedCache.fetchedVariants[sibling]).hasSize(1)
+  }
+
+  @Test
+  fun `PhasedSyncDependencyModelProvider preserves secondary ModelResult exceptions when streaming primary conversion failure`() {
+    val options = syncOptions(statsDir = "", isResilientSyncEnabled = true)
+    val broken = gradleProject(buildRootDir = File("/root"), projectPath = ":broken")
+    val androidTestArtifact =
+      Mockito.mock(IdeAndroidArtifactCoreImpl::class.java).apply { whenever(name).thenReturn(IdeArtifactName.ANDROID_TEST) }
+    val danglingEdge =
+      Mockito.mock(Edge::class.java).apply {
+        whenever(from).thenReturn("missing:lib:1.0")
+        whenever(to).thenReturn("missing:lib:1.0")
+      }
+    val phasedCache =
+      ModelProviderCachedData().apply {
+        markAllProjectsSupportedByPhasedSync()
+        versions[broken] = Mockito.mock(Versions::class.java)
+        data[broken] = cachedAndroidProjectData(androidVariant(deviceTestArtifacts = listOf(androidTestArtifact)))
+      }
+    gradle.projectModels[broken to VariantDependenciesAdjacencyList::class.java] =
+      variantDependenciesAdjacencyList(compileEdges = listOf(danglingEdge))
+    val gradleBuild = gradleBuild(buildRootDir = File("/root"), projects = listOf(broken))
+
+    PhasedSyncDependencyModelProvider(options, phasedCache).populateModels(gradle.controller(), mutableListOf(gradleBuild), NoOpConsumer)
+
+    val failureState = gradle.sentValues.single() as GradleModelFetchFailureState
+    assertThat(failureState.failureResult.targetPath).isEqualTo(broken.projectDirectory)
+    assertThat(failureState.failureResult.failures.single().message).isEqualTo("Missing Artifact dependencies for AndroidTest artifact.")
+    assertThat(phasedCache.fetchedVariants[broken]).isNull()
+    val recorded = phasedCache.exceptionsAndSyncIssues[broken]?.exceptions.orEmpty()
+    assertThat(recorded).hasSize(1)
+    assertThat(recorded.single()).isInstanceOf(NullPointerException::class.java)
+  }
+
+  @Test
   fun `PhasedSyncAdditionalModelProvider records ANDROID_FINISHED and clears cache when legacy providers are disabled`() {
     val statsDir = tempFolder.newFolder("stats_phased_only")
     val phasedOnlyCache =
@@ -569,6 +663,8 @@ class CachingBuildControllerTest {
     val nullModels = mutableSetOf<Class<*>>()
     val nullProjectModels = mutableSetOf<Pair<Any?, Class<*>>>()
     val failingModels = mutableSetOf<Class<*>>()
+    val failingProjectModels = mutableMapOf<Pair<Any?, Class<*>>, Throwable>()
+    val projectModels = mutableMapOf<Pair<Any?, Class<*>>, Any>()
     val projectFailures = mutableMapOf<Pair<Any?, Class<*>>, List<Failure>>()
     val sentValues = mutableListOf<Any>()
 
@@ -587,7 +683,10 @@ class CachingBuildControllerTest {
             val target = invocation.arguments[0]
             val modelType = invocation.arguments[1] as Class<*>
             requests += modelType
-            val model = if (modelType in nullModels || (target to modelType) in nullProjectModels) null else Mockito.mock(modelType)
+            failingProjectModels[target to modelType]?.let { throw it }
+            val model =
+              if (modelType in nullModels || (target to modelType) in nullProjectModels) null
+              else projectModels[target to modelType] ?: Mockito.mock(modelType)
             val failures = projectFailures[target to modelType].orEmpty()
             object : FetchModelResult<Any> {
               override fun getModel(): Any? = model
@@ -628,15 +727,53 @@ class CachingBuildControllerTest {
     whenever(emptyChildren.iterator()).thenAnswer { emptyList<BasicGradleProject>().iterator() }
     val gradleProject = Mockito.mock(BasicGradleProject::class.java)
     whenever(gradleProject.projectIdentifier).thenReturn(projectIdentifier)
+    whenever(gradleProject.path).thenReturn(projectPath)
+    whenever(gradleProject.projectDirectory)
+      .thenReturn(if (projectPath == ":") buildRootDir else File(buildRootDir, projectPath.removePrefix(":").replace(':', '/')))
     whenever(gradleProject.children).thenReturn(emptyChildren)
     return gradleProject
+  }
+
+  private fun cachedAndroidProjectData(variant: IdeVariantCoreImpl): CachedAndroidProjectData {
+    val modelVersions = ModelVersions(AgpVersion.parse("9.0.0"), ModelVersion(Int.MIN_VALUE, Int.MIN_VALUE, "9.0.0"), null)
+    val androidProject =
+      Mockito.mock(IdeAndroidProjectImpl::class.java).apply {
+        whenever(coreVariants).thenReturn(listOf(variant))
+        whenever(projectType).thenReturn(IdeAndroidProjectType.PROJECT_TYPE_APP)
+      }
+    return CachedAndroidProjectData(
+      selectedVariantName = "debug",
+      modelVersions = modelVersions,
+      ideAndroidProject = androidProject,
+      shouldSkipRuntimeClassPathForLibraries = false,
+      allOutgoingProjectDependencies = emptyList(),
+    )
+  }
+
+  private fun androidVariant(deviceTestArtifacts: List<IdeAndroidArtifactCoreImpl> = emptyList()): IdeVariantCoreImpl {
+    val mainArtifact = Mockito.mock(IdeAndroidArtifactCoreImpl::class.java, Mockito.RETURNS_SELF)
+    return Mockito.mock(IdeVariantCoreImpl::class.java, Mockito.RETURNS_SELF).apply {
+      whenever(name).thenReturn("debug")
+      whenever(this.mainArtifact).thenReturn(mainArtifact)
+      whenever(this.deviceTestArtifacts).thenReturn(deviceTestArtifacts)
+    }
+  }
+
+  private fun variantDependenciesAdjacencyList(compileEdges: List<Edge> = emptyList()): VariantDependenciesAdjacencyList {
+    val mainDeps =
+      Mockito.mock(ArtifactDependenciesAdjacencyList::class.java).apply { whenever(compileDependencies).thenReturn(compileEdges) }
+    return Mockito.mock(VariantDependenciesAdjacencyList::class.java).apply { whenever(mainArtifact).thenReturn(mainDeps) }
   }
 
   private fun gradleBuild(buildRootDir: File, projects: List<BasicGradleProject>): GradleBuild {
     val buildIdentifier = Mockito.mock(BuildIdentifier::class.java)
     whenever(buildIdentifier.rootDir).thenReturn(buildRootDir)
-    val domainProjects = Mockito.mock(DomainObjectSet::class.java) as DomainObjectSet<BasicGradleProject>
-    whenever(domainProjects.iterator()).thenAnswer { projects.iterator() }
+    val domainProjects =
+      object : DomainObjectSet<BasicGradleProject>, MutableSet<BasicGradleProject> by LinkedHashSet(projects) {
+        override fun getAll(): List<BasicGradleProject> = projects
+
+        override fun getAt(index: Int): BasicGradleProject = projects[index]
+      }
     val gradleBuild = Mockito.mock(GradleBuild::class.java)
     whenever(gradleBuild.buildIdentifier).thenReturn(buildIdentifier)
     whenever(gradleBuild.projects).thenReturn(domainProjects)
