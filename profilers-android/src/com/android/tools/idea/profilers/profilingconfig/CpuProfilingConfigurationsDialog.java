@@ -199,7 +199,8 @@ public class CpuProfilingConfigurationsDialog extends SingleConfigurableEditor {
       myConfigurations.addListSelectionListener((e) -> {
         int index = myConfigurations.getSelectedIndex();
         // Task config fields are always editable
-        myProfilersPanel.setOption(index < 0 ? null : myConfigurationsModel.get(index), false);
+        ProfilingConfiguration selectedConfig = index < 0 ? null : myConfigurationsModel.get(index);
+        myProfilersPanel.setOption(selectedConfig, false, selectedConfig == null ? null : getConfigDisplayName(selectedConfig));
       });
       // Restore saved/default configurations
       for (ProfilingConfiguration configuration : myProfilerModel.getTaskProfilingConfigurations()) {
@@ -329,6 +330,16 @@ public class CpuProfilingConfigurationsDialog extends SingleConfigurableEditor {
       myIdeProfilerServices.getFeatureTracker().trackTaskSettingsOpened(isConfigChanged);
     }
 
+    @NotNull
+    private String getConfigDisplayName(@NotNull ProfilingConfiguration configuration) {
+      if (!myIdeProfilerServices.getFeatureConfig().isProfilerHomeTabV2Enabled() ||
+          configuration.getTraceType() == ProfilingConfiguration.TraceType.UNSPECIFIED) {
+        return configuration.getName();
+      }
+      CpuProfilerConfig.Technology technology = CpuProfilerConfigConverter.fromProfilingConfiguration(configuration).getTechnology();
+      return CpuProfilerConfigConverter.fromTechnologyToTaskType(technology).getDisplayName(true);
+    }
+
     private class ProfilingConfigurationsListCellRenderer implements ListCellRenderer<ProfilingConfiguration> {
 
       /**
@@ -352,7 +363,7 @@ public class CpuProfilingConfigurationsDialog extends SingleConfigurableEditor {
         JPanel panel = new JPanel(new BorderLayout());
         panel.setPreferredSize(new Dimension(panel.getPreferredSize().width, 25));
         panel.setBackground(list.getBackground());
-        String cellText = value.getName();
+        String cellText = getConfigDisplayName(value);
 
         // TODO(b/69367377): Update the design for features that are supported outside the current device level.
         if (!value.isDeviceLevelSupported(myDeviceLevel)) {

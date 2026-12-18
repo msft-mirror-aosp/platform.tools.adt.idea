@@ -31,7 +31,7 @@ class RecordingScreenModel<T>(stage: T) : AspectObserver(), Updatable where T : 
 
   private val taskType = stage.studioProfilers.sessionsManager.currentTaskType
   val isUserStoppable = taskType != ProfilerTaskType.HEAP_DUMP
-  val taskName = taskType.description
+  val taskName = taskType.getDisplayName(stage.studioProfilers.ideServices.featureConfig.isProfilerHomeTabV2Enabled)
 
   private val _canRecordingStop = MutableStateFlow(false)
   val canRecordingStop = _canRecordingStop.asStateFlow()

@@ -17,6 +17,7 @@ package com.android.tools.idea.profilers.profilingconfig
 
 import com.android.tools.adtui.TreeWalker
 import com.android.tools.adtui.model.FakeTimer
+import com.android.tools.adtui.ui.options.OptionsPanel
 import com.android.tools.idea.run.profiler.CpuProfilerConfig
 import com.android.tools.idea.run.profiler.CpuProfilerConfigsState
 import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
@@ -26,6 +27,7 @@ import com.android.tools.profilers.ProfilerClient
 import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.cpu.CpuProfilerStage
 import com.android.tools.profilers.cpu.config.CpuProfilerConfigModel
+import com.android.tools.profilers.cpu.config.ProfilingConfiguration
 import com.google.common.truth.Truth.assertThat
 import com.intellij.mock.MockProjectEx
 import com.intellij.openapi.project.Project
@@ -33,10 +35,12 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.DisposableRule
 import com.intellij.testFramework.EdtRule
+import com.intellij.testFramework.RunsInEdt
 import com.intellij.ui.CommonActionsPanel
 import com.intellij.ui.JBSplitter
 import javax.swing.JComponent
 import javax.swing.JLabel
+import javax.swing.JList
 import javax.swing.SwingUtilities
 import kotlin.test.assertEquals
 import org.junit.Before
@@ -159,6 +163,44 @@ class CpuProfilingConfigurationsDialogTest(private val deviceLevel: Int) {
     verify(cpuProfilerStateSpy, times(1)).taskConfigs = any()
     // User config shouldn't be invoked
     verify(cpuProfilerStateSpy, times(0)).userConfigs = any()
+  }
+
+  @RunsInEdt
+  @Test
+  fun displaysHomeTabV2NamesWhileSavingOriginalConfigNames() {
+    project = spy(MockProjectEx(disposableRule.disposable))
+    val cpuProfilerStateSpy = spy(CpuProfilerConfigsState())
+    whenever(project.getService(CpuProfilerConfigsState::class.java)).thenReturn(cpuProfilerStateSpy)
+    configurations = getCpuProfilingDialogConfiguration(project)
+    val component = configurations.createComponent()!!
+    val walker = TreeWalker(component)
+    @Suppress("UNCHECKED_CAST") val configList = walker.descendants().filterIsInstance<JList<ProfilingConfiguration>>().first()
+    val optionsPanel = walker.descendants().filterIsInstance<OptionsPanel>().first()
+
+    val expectedNames = listOf("Method Trace", "Stack Sampling", "Native Allocations")
+    for (i in expectedNames.indices) {
+      val config = configurations.configurationModel.getElementAt(i)
+      val cell = configList.cellRenderer.getListCellRendererComponent(configList, config, i, false, false)
+      val expectedCellText =
+        if (config.isDeviceLevelSupported(deviceLevel)) expectedNames[i]
+        else "${expectedNames[i]} (API Level ${config.requiredDeviceLevel}+)"
+      assertThat(TreeWalker(cell).descendants().filterIsInstance<JLabel>().single().text).isEqualTo(expectedCellText)
+
+      configList.selectedIndex = i
+      val headerLabels = TreeWalker(optionsPanel).descendants().filterIsInstance<JLabel>().filter { it.text == expectedNames[i] }
+      assertThat(headerLabels).hasSize(1)
+    }
+
+    configurations.apply()
+    val savedConfigsCaptor = argumentCaptor<List<CpuProfilerConfig>>()
+    verify(cpuProfilerStateSpy, times(1)).taskConfigs = savedConfigsCaptor.capture()
+    assertThat(savedConfigsCaptor.firstValue.take(3).map { it.name })
+      .containsExactly(
+        FakeIdeProfilerServices.FAKE_ART_INSTRUMENTED_NAME,
+        FakeIdeProfilerServices.FAKE_SIMPLEPERF_NAME,
+        FakeIdeProfilerServices.FAKE_NATIVE_ALLOCATIONS_NAME,
+      )
+      .inOrder()
   }
 
   private fun getCpuProfilingDialogConfiguration(project: Project): CpuProfilingConfigurationsDialog.ProfilingConfigurable {

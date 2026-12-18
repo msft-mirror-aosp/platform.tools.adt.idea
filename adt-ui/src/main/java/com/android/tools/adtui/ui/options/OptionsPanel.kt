@@ -67,6 +67,7 @@ class OptionsPanel : JComponent() {
   private val groups = mutableMapOf<String, JPanel>()
   private var isReadOnly = true
   private var option: OptionsProvider? = null
+  private var headerTitle: String? = null
 
   init {
     layout = VerticalFlowLayout()
@@ -76,9 +77,11 @@ class OptionsPanel : JComponent() {
     binders[String::class.java] = StringBinder()
   }
 
-  fun setOption(newOption: OptionsProvider?, readOnly: Boolean) {
+  @JvmOverloads
+  fun setOption(newOption: OptionsProvider?, readOnly: Boolean, headerTitle: String? = null) {
     option = newOption
     isReadOnly = readOnly
+    this.headerTitle = headerTitle
     updateOptionProvider()
   }
 
@@ -208,12 +211,8 @@ class OptionsPanel : JComponent() {
 
   private fun buildHeader(propertyInfo: PropertyInfo?) {
     // In the edit config dialog the name of the task is not displayed as a field but
-    // rather as a header. So, if there
-    // isn't a name property, then there won't be a header.
-    if (propertyInfo == null) {
-      return
-    }
-    val name = propertyInfo.value.toString()
+    // rather as a header. So, if neither headerTitle nor a name property is set, there won't be a header.
+    val name = headerTitle ?: propertyInfo?.value?.toString() ?: return
     val headerPanel = JPanel(VerticalFlowLayout())
     val headerLabel = JLabel(name)
     headerLabel.putClientProperty("html.disable", true)

@@ -90,6 +90,21 @@ class OptionsPanelTest {
   }
 
   @Test
+  fun headerTitleOverridesNameHeader() {
+    val panel = OptionsPanel()
+    val provider = BoolBindingProvider()
+    val walker = TreeWalker(panel)
+
+    panel.setOption(provider, false, "Custom Header")
+    assertThat(walker.descendants().filterIsInstance<JLabel>().filter { it.text == "Custom Header" }).hasSize(1)
+    assertThat(walker.descendants().filterIsInstance<JLabel>().filter { it.text == "testName" }).isEmpty()
+
+    panel.setOption(provider, false)
+    assertThat(walker.descendants().filterIsInstance<JLabel>().filter { it.text == "Custom Header" }).isEmpty()
+    assertThat(walker.descendants().filterIsInstance<JLabel>().filter { it.text == "testName" }).hasSize(1)
+  }
+
+  @Test
   fun intBinding() {
     val panel = OptionsPanel()
     val provider = IntBindingProvider()

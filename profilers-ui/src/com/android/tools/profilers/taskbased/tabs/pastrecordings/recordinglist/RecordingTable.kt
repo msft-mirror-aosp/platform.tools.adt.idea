@@ -91,7 +91,8 @@ fun RecordingListRow(selectedRecording: SessionItem?, recording: SessionItem, on
       text = TimeFormatter.getLocalizedDateTime(recording.sessionMetaData.startTimestampEpochMs),
       colWidth = RECORDING_TIME_COL_WIDTH_DP,
     )
-    RightAlignedColumnText(text = recording.getTaskType().description, colWidth = RECORDING_TASKS_COL_WIDTH_DP)
+    val isHomeTabV2Enabled = recording.profilers.ideServices.featureConfig.isProfilerHomeTabV2Enabled
+    RightAlignedColumnText(text = recording.getTaskType().getDisplayName(isHomeTabV2Enabled), colWidth = RECORDING_TASKS_COL_WIDTH_DP)
   }
 }
 
