@@ -16,12 +16,13 @@
 package com.android.tools.idea.uibuilder.property
 
 import com.android.annotations.TestOnly
-import com.android.annotations.concurrency.GuardedBy
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+private val UNSET = Any()
 
 /**
  * Class that contains a value of type [T] that is lazily initialized. This class allows for code that does not support coroutines yet to
@@ -37,27 +38,28 @@ internal class LazyCachedValue<T>(
   private val onValueLoaded: suspend (T) -> Unit,
   private val beforeLoadValue: T,
 ) {
-  /** Will become true once the value has been cached. */
-  private val loaded = AtomicBoolean(false)
-  private val cachedValueLock = Mutex()
-  @GuardedBy("cachedValueLock") private var cachedValue: T = beforeLoadValue
+  /** Holds either [UNSET] or the cached value of type [T] (which may itself be null). */
+  private val state = AtomicReference<Any?>(UNSET)
   private val loading = Mutex()
+
+  @Suppress("UNCHECKED_CAST")
+  private fun currentValueOrDefault(): T {
+    val current = state.get()
+    return if (current === UNSET) beforeLoadValue else current as T
+  }
 
   @TestOnly
   fun setValue(value: T) {
-    if (!loaded.getAndSet(true)) {
-      cachedValue = value
-    }
+    state.set(value)
   }
 
   private suspend fun loadAndCacheValue(): T = loading.withLock {
-    if (loaded.get()) return@withLock beforeLoadValue
+    if (state.get() !== UNSET) return@withLock currentValueOrDefault()
     val newValue = loader()
-    if (!loaded.getAndSet(true)) {
-      cachedValueLock.withLock { cachedValue = newValue }
+    if (state.compareAndSet(UNSET, newValue)) {
       onValueLoaded(newValue)
     }
-    return@withLock newValue
+    return@withLock currentValueOrDefault()
   }
 
   /**
@@ -65,24 +67,25 @@ internal class LazyCachedValue<T>(
    * value by invoking [loader]. Once the value is ready, [onValueLoaded] will be invoked with the newly obtained value.
    */
   fun getCachedValueOrUpdate(): T {
-    if (!loaded.get()) {
-      loadingScope.launch { loadAndCacheValue() }
+    val current = state.get()
+    if (current !== UNSET) {
+      @Suppress("UNCHECKED_CAST")
+      return current as T
     }
-    return if (cachedValueLock.tryLock()) {
-      try {
-        cachedValue
-      } finally {
-        cachedValueLock.unlock()
-      }
-    } else beforeLoadValue
+    loadingScope.launch { loadAndCacheValue() }
+    return beforeLoadValue
   }
 
   /**
    * Returns the value and suspend if not present yet. If the value has not been loaded yet, this will trigger the load flow, wait for the
    * value can also call [onValueLoaded].
    */
-  suspend fun getValue(): T =
-    if (loaded.get()) {
-      cachedValueLock.withLock { cachedValue }
-    } else loadAndCacheValue()
+  suspend fun getValue(): T {
+    val current = state.get()
+    if (current !== UNSET) {
+      @Suppress("UNCHECKED_CAST")
+      return current as T
+    }
+    return loadAndCacheValue()
+  }
 }
