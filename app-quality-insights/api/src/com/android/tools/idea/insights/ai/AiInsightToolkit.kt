@@ -142,7 +142,7 @@ abstract class AiInsightToolkit(project: Project, private val insightCache: AiIn
     insightCache.putAiInsight(connection, issueId, variantId, cachedInsight.copy(feedback = feedback))
   }
 
-  // Always prefer the insight generated with context regardless of current context sharing setting.
+  // Always prefer the insight generated with code context.
   private fun getCachedInsight(connection: Connection, issueId: IssueId, variantId: String?): AiInsight? =
     insightCache.getAiInsight(connection, issueId, variantId)
 

@@ -148,8 +148,7 @@ class AiInsightToolkitTest {
   }
 
   @Test
-  fun `toolkit prefers insight generated with code context regardless of context sharing setting`() = runBlocking {
-    fakeGeminiPluginApi.contextAllowed = false
+  fun `toolkit prefers insight generated with code context`() = runBlocking {
     val cache = AiInsightCache()
     cache.putAiInsight(CONNECTION1, ISSUE1.id, null, DEFAULT_AI_INSIGHT)
     cache.putAiInsight(CONNECTION1, ISSUE1.id, null, AI_INSIGHT_WITH_CODE_CONTEXT)

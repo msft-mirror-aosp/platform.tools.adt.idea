@@ -2485,11 +2485,6 @@ public final class StudioFlags {
                     "Enable Wear Tile to Widget migration",
                     "Enables the AI-powered migration flow from Wear OS Tiles to Wear OS Widgets.");
 
-  public static final Flag<Boolean> IS_GEMINI_ONBOARDING_V2_ENABLED =
-    new BooleanFlag(STUDIOBOT, "gemini.onboarding.v2.enabled",
-                    "Enable the Gemini onboarding V2 support.",
-                    "When enabled, the user will be shown the new V2 onboarding flow for Gemini.");
-
   public static final Flag<Boolean> GEMINI_VERSION_UPGRADE_AGENT =
     new BooleanFlag(STUDIOBOT, "version.upgrade.agent",
                     "Enable Gemini Version Upgrade Agent.",

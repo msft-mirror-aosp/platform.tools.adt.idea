@@ -21,14 +21,11 @@ import com.intellij.openapi.vfs.VirtualFile
 
 class FakeGeminiPluginApi : GeminiPluginApi {
   var available = true
-  var contextAllowed = true
   var excludedFilePaths = setOf<String>()
 
   override var MAX_QUERY_CHARS = Int.MAX_VALUE
 
   override fun isAvailable() = available
-
-  override fun isContextAllowed(project: Project) = contextAllowed
 
   override fun isFileExcluded(project: Project, file: VirtualFile) = excludedFilePaths.contains(file.path)
 }

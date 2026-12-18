@@ -83,10 +83,7 @@ interface LlmPromptBuilder {
  *    }
  * }
  *
- * If the prompt contains any snippets taken from user code, then
- * the following two checks must hold:
- *   1. GeminiPluginApi.getInstance().isContextAllowed(project) should be true.
- *   2. The file must not be excluded via .aiexclude.
+ * If the prompt contains any snippets taken from user code, the files must not be excluded via `.aiexclude`.
  * ```
  */
 fun buildLlmPrompt(project: Project, builder: LlmPromptBuilder.() -> Unit): LlmPrompt {
@@ -108,11 +105,6 @@ internal class LlmPromptBuilderImpl(private val project: Project) : LlmPromptBui
     override fun code(code: String, language: Language, filesUsed: Collection<VirtualFile>) = content(mdFormat(code, language), filesUsed)
 
     private fun content(text: String, filesUsed: Collection<VirtualFile>) {
-      if (filesUsed.isNotEmpty()) {
-        check(GeminiPluginApi.getInstance().isContextAllowed(project)) {
-          "User has not enabled context sharing. This setting must be checked before building a prompt that used any files as context."
-        }
-      }
       assertAiExcludeSafe(filesUsed)
       sb.appendLine()
       sb.append(text)

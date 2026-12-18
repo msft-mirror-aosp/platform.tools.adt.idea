@@ -24,10 +24,8 @@ import com.intellij.openapi.vfs.VirtualFile
  * note when using this API:
  * 1. The gemini plugin itself may be disabled by some users, and many users may not have logged in to Gemini. Use [isAvailable] to check if
  *    the gemini plugin is in a usable state.
- * 2. The Gemini plugin provides two privacy options for users: a) A project level setting that controls whether the user has opted in to
- *    sharing context. Use [isContextAllowed] if you want to automatically collect and use context while creating a prompt to send to
- *    Gemini. b) A gitignore style .aiexclude file that allows users to opt some files out the context sharing mode. Use [isFileExcluded] to
- *    check whether a given file is impacted.
+ * 2. The Gemini plugin provides a gitignore-style `.aiexclude` file that allows users to opt files out of being shared with Gemini. Use
+ *    [isFileExcluded] to check whether a given file is impacted.
  */
 interface GeminiPluginApi {
   /**
@@ -38,9 +36,6 @@ interface GeminiPluginApi {
 
   /** Returns whether Gemini is available (user has logged in and onboarded). */
   fun isAvailable(): Boolean = false
-
-  /** Returns whether the user has opted into sharing context from [project] in Studio Bot queries. */
-  fun isContextAllowed(project: Project): Boolean = false
 
   /**
    * Returns `true` if one or more `.aiexclude` files in [project] block [file], if [file] is not part of [project], or if the file's

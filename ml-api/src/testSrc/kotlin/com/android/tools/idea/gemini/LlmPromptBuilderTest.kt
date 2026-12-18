@@ -28,12 +28,9 @@ import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 
 private class FakeGeminiPluginApi : GeminiPluginApi {
-  var contextAllowed = true
   var fileExcluded = false
 
   override val MAX_QUERY_CHARS = Int.MAX_VALUE
-
-  override fun isContextAllowed(project: Project) = contextAllowed
 
   override fun isFileExcluded(project: Project, file: VirtualFile) = fileExcluded
 }
@@ -81,7 +78,6 @@ class LlmPromptBuilderTest : BasePlatformTestCase() {
   @Test
   fun buildLlmPrompt_withContextFile() {
     val f1 = myFixture.addFileToProject("file1.txt", "hi").virtualFile
-    geminiPluginApi.contextAllowed = true
 
     val prompt = buildLlmPrompt(project) { userMessage { text("Hi!", listOf(f1)) } }
 
@@ -123,23 +119,6 @@ class LlmPromptBuilderTest : BasePlatformTestCase() {
           .trimMargin()
           .trim()
       )
-  }
-
-  @Test
-  fun buildLlmPrompt_enforcesContextSharing() {
-    val f1 = myFixture.addFileToProject("file1.txt", "hi").virtualFile
-    geminiPluginApi.contextAllowed = false
-
-    try {
-      buildLlmPrompt(project) { userMessage { text("hi", listOf(f1)) } }
-      fail("buildLlmPrompt should've failed since context sharing is not enabled")
-    } catch (e: Exception) {
-      assertThat(e).isInstanceOf(IllegalStateException::class.java)
-      assertThat(e.message)
-        .isEqualTo(
-          "User has not enabled context sharing. This setting must be checked before building a prompt that used any files as context."
-        )
-    }
   }
 
   @Test
