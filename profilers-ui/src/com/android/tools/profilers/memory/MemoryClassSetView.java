@@ -230,6 +230,8 @@ public final class MemoryClassSetView extends AspectObserver {
     // Use JTree instead of IJ's tree, because IJ's tree does not happen border's Insets.
     myTree = new JTree();
     // Keep the look and feel's row height, which follows the IDE font size. A fixed height would clip larger text.
+    // All rows share that height, so let the tree measure only the rows it shows.
+    myTree.setLargeModel(true);
     myTree.setBorder(TABLE_ROW_BORDER);
     myTree.setRootVisible(false);
     myTree.setShowsRootHandles(true);
