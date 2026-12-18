@@ -17,7 +17,6 @@ package com.android.tools.idea.streaming.device
 
 import com.android.SdkConstants.PRIMARY_DISPLAY_ID
 import com.android.testutils.waitForCondition
-import com.android.tools.adtui.actions.executeAction
 import com.android.tools.adtui.swing.FakeMouse
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.idea.flags.StudioFlags
@@ -29,14 +28,9 @@ import com.android.tools.idea.streaming.core.DisplayDescriptor
 import com.android.tools.idea.streaming.core.DisplayType
 import com.android.tools.idea.streaming.device.AndroidKeyEventActionType.ACTION_DOWN_AND_UP
 import com.android.tools.idea.testing.flags.overrideForTest
-import com.android.tools.idea.ui.DISPLAY_ID_KEY
-import com.android.tools.testlib.Adb
-import com.android.tools.testlib.Emulator
 import com.android.tools.tests.IdeaTestSuiteBase
 import com.android.utils.executeWithRetries
 import com.google.common.truth.Truth.assertThat
-import com.intellij.openapi.actionSystem.ActionPlaces
-import com.intellij.openapi.actionSystem.DataSnapshotProvider
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.keymap.KeymapUtil
@@ -50,7 +44,6 @@ import java.awt.Point
 import java.awt.Rectangle
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
-import java.awt.event.KeyEvent
 import java.awt.event.KeyEvent.VK_CONTROL
 import java.awt.event.KeyEvent.VK_SHIFT
 import java.awt.image.BufferedImage
@@ -63,6 +56,7 @@ import kotlin.random.Random
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
+import org.junit.BeforeClass
 import org.junit.ClassRule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,7 +64,17 @@ import org.junit.runners.JUnit4
 import org.junit.runners.Suite
 import org.junit.runners.Suite.SuiteClasses
 
-@RunWith(Suite::class) @SuiteClasses(ScreenSharingAgentTest::class) class ScreenSharingAgentTestSuite : IdeaTestSuiteBase()
+@RunWith(Suite::class)
+@SuiteClasses(ScreenSharingAgentTest::class, ScreenSharingAgentInputTest::class)
+@RunsInEdt
+class ScreenSharingAgentTestSuite : IdeaTestSuiteBase() {
+  companion object {
+    @get:ClassRule
+    @get:JvmStatic
+    val agentRule: ScreenSharingAgentRule
+      get() = ScreenSharingAgentRule.shared
+  }
+}
 
 /**
  * Tests the functionality of the Screen Sharing Agent.
@@ -190,8 +194,7 @@ class ScreenSharingAgentTest {
         val size = latestFrameSize
         size != null && size.width > expectedInitialSize.width && size.height > expectedInitialSize.height
       }
-      val enlargedFrameSize = latestFrameSize!!
-      assertThat(enlargedFrameSize.width.toDouble() / enlargedFrameSize.height).isWithin(0.02).of(expectedAspectRatio)
+      assertThat(latestFrameSize.width.toDouble() / latestFrameSize.height).isWithin(0.02).of(expectedAspectRatio)
 
       // Shrink back to the original size and verify the decoded frame resolution returns to its initial size.
       fakeUi.root.size = originalRootSize
@@ -792,112 +795,6 @@ class ScreenSharingAgentTest {
   }
 
   @Test
-  fun keyEvents_letters_lowercase() {
-    runEventLogger {
-      fakeUi.keyboard.setFocus(deviceView)
-      for (char in 'a'..'z') {
-        fakeUi.keyboard.type(char.code)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-
-        waitForLogs(char.androidCode.downUp(), INPUT_TIMEOUT)
-      }
-    }
-  }
-
-  @Test
-  fun keyEvents_letters_uppercase() {
-    runEventLogger {
-      fakeUi.keyboard.setFocus(deviceView)
-      for (char in 'A'..'Z') {
-        fakeUi.keyboard.type(char.code)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-
-        waitForLogs(char.androidCode.downUp(AKEYCODE_SHIFT_LEFT, includeSideMeta = true), INPUT_TIMEOUT)
-      }
-    }
-  }
-
-  @Test
-  fun keyEvents_digits() {
-    runEventLogger {
-      fakeUi.keyboard.setFocus(deviceView)
-      for (char in '0'..'9') {
-        fakeUi.keyboard.type(char.code)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-
-        waitForLogs(char.androidCode.downUp(), INPUT_TIMEOUT)
-      }
-    }
-  }
-
-  @Test
-  fun keyEvents_punctuation() {
-    val punctuationCases =
-      mapOf(
-        ' ' to AKEYCODE_SPACE,
-        ',' to AKEYCODE_COMMA,
-        '.' to AKEYCODE_PERIOD,
-        '/' to AKEYCODE_SLASH,
-        ';' to AKEYCODE_SEMICOLON,
-        '\'' to AKEYCODE_APOSTROPHE,
-        '[' to AKEYCODE_LEFT_BRACKET,
-        ']' to AKEYCODE_RIGHT_BRACKET,
-        '\\' to AKEYCODE_BACKSLASH,
-        '-' to AKEYCODE_MINUS,
-        '=' to AKEYCODE_EQUALS,
-        '`' to AKEYCODE_GRAVE,
-      )
-
-    runEventLogger {
-      fakeUi.keyboard.setFocus(deviceView)
-      for ((char, androidKeyCode) in punctuationCases) {
-        fakeUi.keyboard.type(char.code)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-
-        waitForLogs(androidKeyCode.downUp(), INPUT_TIMEOUT)
-      }
-    }
-  }
-
-  @Test
-  fun keyEvents_shiftedSymbols() {
-    val shiftedSymbolCases =
-      mapOf(
-        '!' to AKEYCODE_1,
-        '@' to AKEYCODE_2,
-        '#' to AKEYCODE_3,
-        '$' to AKEYCODE_4,
-        '%' to AKEYCODE_5,
-        '^' to AKEYCODE_6,
-        '&' to AKEYCODE_7,
-        '*' to AKEYCODE_8,
-        '(' to AKEYCODE_9,
-        ')' to AKEYCODE_0,
-        '_' to AKEYCODE_MINUS,
-        '+' to AKEYCODE_EQUALS,
-        ':' to AKEYCODE_SEMICOLON,
-        '"' to AKEYCODE_APOSTROPHE,
-        '<' to AKEYCODE_COMMA,
-        '>' to AKEYCODE_PERIOD,
-        '?' to AKEYCODE_SLASH,
-        '{' to AKEYCODE_LEFT_BRACKET,
-        '}' to AKEYCODE_RIGHT_BRACKET,
-        '|' to AKEYCODE_BACKSLASH,
-        '~' to AKEYCODE_GRAVE,
-      )
-
-    runEventLogger {
-      fakeUi.keyboard.setFocus(deviceView)
-      for ((char, androidKeyCode) in shiftedSymbolCases) {
-        fakeUi.keyboard.type(char.code)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-
-        waitForLogs(androidKeyCode.downUp(AKEYCODE_SHIFT_LEFT, includeSideMeta = true), INPUT_TIMEOUT)
-      }
-    }
-  }
-
-  @Test
   fun keyEvents_unicodeCharacters() {
     // Wait for the first frame so DeviceView transitions to CONNECTED and starts clipboard synchronization.
     waitForFirstFrame()
@@ -944,8 +841,8 @@ class ScreenSharingAgentTest {
           var silentUnicodeRegistered = false
           adb.runCommand(
             "shell",
-            "pid=\$(pidof com.google.android.inputmethod.latin)" +
-              " && if logcat -d -s HardKeyTracker:I | grep -q \" \$pid .*lastModifier=4099, keyCodes=\\[49\\]\"; then" +
+            "pid=$(pidof com.google.android.inputmethod.latin)" +
+              $$" && if logcat -d -s HardKeyTracker:I | grep -q \" $pid .*lastModifier=4099, keyCodes=\\[49\\]\"; then" +
               " echo REGISTERED; else echo NOT_REGISTERED; fi",
             emulator = emulator,
           ) {
@@ -994,101 +891,6 @@ class ScreenSharingAgentTest {
       }
     }
     assertThat(completed).isTrue()
-  }
-
-  @Test
-  fun keyEvents_shortcuts() {
-    val shortcutCases =
-      mapOf(
-        IdeActions.ACTION_COPY to AKEYCODE_COPY.downUp(),
-        IdeActions.ACTION_CUT to AKEYCODE_CUT.downUp(),
-        IdeActions.ACTION_PASTE to AKEYCODE_PASTE.downUp(),
-        IdeActions.ACTION_SELECT_ALL to AKEYCODE_A.downUp(AKEYCODE_CTRL_LEFT),
-        IdeActions.ACTION_UNDO to AKEYCODE_Z.downUp(AKEYCODE_CTRL_LEFT),
-        IdeActions.ACTION_REDO to AKEYCODE_Z.downUp(AKEYCODE_SHIFT_LEFT, AKEYCODE_CTRL_LEFT),
-        IdeActions.ACTION_EDITOR_MOVE_CARET_LEFT_WITH_SELECTION to AKEYCODE_DPAD_LEFT.downUp(AKEYCODE_SHIFT_LEFT),
-        IdeActions.ACTION_EDITOR_NEXT_WORD to AKEYCODE_DPAD_RIGHT.downUp(AKEYCODE_CTRL_LEFT),
-        IdeActions.ACTION_EDITOR_NEXT_WORD_WITH_SELECTION to AKEYCODE_DPAD_RIGHT.downUp(AKEYCODE_SHIFT_LEFT, AKEYCODE_CTRL_LEFT),
-        IdeActions.ACTION_EDITOR_TEXT_START to AKEYCODE_MOVE_HOME.downUp(AKEYCODE_CTRL_LEFT),
-      )
-
-    runEventLogger {
-      fakeUi.keyboard.setFocus(deviceView)
-      for ((actionId, expectedLogs) in shortcutCases) {
-        // Use the keyboard shortcut assigned to the action in the active keymap.
-        val hostKeyStroke = KeymapUtil.getKeyStrokes(KeymapUtil.getActiveKeymapShortcuts(actionId)).first()
-        fakeUi.keyboard.hit(hostKeyStroke)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-
-        waitForLogs(expectedLogs, INPUT_TIMEOUT)
-      }
-    }
-  }
-
-  @Test
-  fun keyEvents_navigationKeyStrokes() {
-    val navigationKeyStrokeCases =
-      mapOf(
-        KeyEvent.VK_LEFT to AKEYCODE_DPAD_LEFT,
-        KeyEvent.VK_KP_LEFT to AKEYCODE_DPAD_LEFT,
-        KeyEvent.VK_RIGHT to AKEYCODE_DPAD_RIGHT,
-        KeyEvent.VK_KP_RIGHT to AKEYCODE_DPAD_RIGHT,
-        KeyEvent.VK_UP to AKEYCODE_DPAD_UP,
-        KeyEvent.VK_KP_UP to AKEYCODE_DPAD_UP,
-        KeyEvent.VK_DOWN to AKEYCODE_DPAD_DOWN,
-        KeyEvent.VK_KP_DOWN to AKEYCODE_DPAD_DOWN,
-        KeyEvent.VK_HOME to AKEYCODE_MOVE_HOME,
-        KeyEvent.VK_END to AKEYCODE_MOVE_END,
-        KeyEvent.VK_PAGE_DOWN to AKEYCODE_PAGE_DOWN,
-        KeyEvent.VK_PAGE_UP to AKEYCODE_PAGE_UP,
-      )
-
-    runEventLogger {
-      fakeUi.keyboard.setFocus(deviceView)
-      for ((hostKeyStroke, androidKeyCode) in navigationKeyStrokeCases) {
-        fakeUi.keyboard.pressAndRelease(hostKeyStroke)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-
-        waitForLogs(androidKeyCode.downUp(), INPUT_TIMEOUT)
-      }
-    }
-  }
-
-  @Test
-  fun keyEvents_controlCharacters() {
-    val controlCharacterCases =
-      mapOf(
-        KeyEvent.VK_ENTER to AKEYCODE_ENTER,
-        KeyEvent.VK_TAB to AKEYCODE_TAB,
-        KeyEvent.VK_ESCAPE to AKEYCODE_ESCAPE,
-        KeyEvent.VK_BACK_SPACE to AKEYCODE_DEL,
-        KeyEvent.VK_DELETE to AKEYCODE_FORWARD_DEL,
-      )
-
-    runEventLogger {
-      fakeUi.keyboard.setFocus(deviceView)
-      for ((hostKeyStroke, androidKeyCode) in controlCharacterCases) {
-        fakeUi.keyboard.pressAndRelease(hostKeyStroke)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-
-        waitForLogs(androidKeyCode.downUp(), INPUT_TIMEOUT)
-      }
-    }
-  }
-
-  @Test
-  fun hardwareButtons() {
-    runEventLogger {
-      executeDeviceAction("android.device.volume.up.button")
-      waitForLogs(AKEYCODE_VOLUME_UP.downUp(), INPUT_TIMEOUT)
-
-      executeDeviceAction("android.device.volume.down.button")
-      waitForLogs(AKEYCODE_VOLUME_DOWN.downUp(), INPUT_TIMEOUT)
-
-      // The app doesn't receive key events for the Back button. It is notified through an OnBackInvokedCallback instead.
-      executeDeviceAction("android.device.back.button")
-      waitForLog(".*: BACK INVOKED", INPUT_TIMEOUT)
-    }
   }
 
   @Test
@@ -1384,42 +1186,6 @@ class ScreenSharingAgentTest {
   }
 
   @Test
-  fun hardwareInput_keyboard() {
-    val hardwareInputStorage = HardwareInputStateStorage.getInstance(agentRule.project)
-
-    runEventLogger {
-      hardwareInputStorage.setHardwareInputEnabled(deviceView.deviceId, true)
-      try {
-        fakeUi.keyboard.setFocus(deviceView)
-
-        fakeUi.keyboard.pressAndRelease(KeyEvent.VK_A)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        waitForLogs(AKEYCODE_A.downUp(), INPUT_TIMEOUT)
-
-        fakeUi.keyboard.press(VK_SHIFT)
-        try {
-          fakeUi.keyboard.pressAndRelease(KeyEvent.VK_A)
-        } finally {
-          fakeUi.keyboard.release(VK_SHIFT)
-        }
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        waitForLogs(AKEYCODE_A.downUp(AKEYCODE_SHIFT_LEFT), INPUT_TIMEOUT)
-
-        fakeUi.keyboard.press(VK_CONTROL)
-        try {
-          fakeUi.keyboard.pressAndRelease(KeyEvent.VK_A)
-        } finally {
-          fakeUi.keyboard.release(VK_CONTROL)
-        }
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        waitForLogs(AKEYCODE_A.downUp(AKEYCODE_CTRL_LEFT), INPUT_TIMEOUT)
-      } finally {
-        hardwareInputStorage.setHardwareInputEnabled(deviceView.deviceId, false)
-      }
-    }
-  }
-
-  @Test
   fun hoverEvents() {
     // Wait for at least one frame to be sure that the device's display rectangle is set.
     waitForFirstFrame()
@@ -1594,29 +1360,6 @@ class ScreenSharingAgentTest {
     }
   }
 
-  private fun runEventLogger(
-    textInput: Boolean = false,
-    colorQuadrants: Boolean = false,
-    logClipboard: Boolean = false,
-    setClipboard: String? = null,
-    displayId: Int? = null,
-    block: EventLogStream.() -> Unit,
-  ) {
-    runEventLogger(adb, emulator, textInput, colorQuadrants, logClipboard, setClipboard, displayId, block)
-  }
-
-  /** Executes the given action the same way as if it was triggered by a keyboard shortcut while [view] was in focus. */
-  private fun executeDeviceAction(actionId: String, view: DeviceView = deviceView) {
-    val deviceData = DataSnapshotProvider { sink ->
-      sink[DEVICE_VIEW_KEY] = view
-      sink[DEVICE_CLIENT_KEY] = view.deviceClient
-      sink[DEVICE_CONTROLLER_KEY] = view.deviceController
-      sink[DISPLAY_ID_KEY] = view.displayId
-    }
-    executeAction(actionId, view, agentRule.project, place = ActionPlaces.KEYBOARD_SHORTCUT, extra = deviceData)
-    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-  }
-
   /**
    * Touches the [WARM_UP_POINT] until the app registers the touch. This ensures that touch events can be received by the app before the
    * actual test begins. We don't really care if this first touch takes a few tries.
@@ -1642,72 +1385,19 @@ class ScreenSharingAgentTest {
   }
 
   companion object {
-    // Short timeout for quick operations like an app responding to an input
-    private val INPUT_TIMEOUT = 10.seconds
-
     /** A point outside the areas used by the tests, used for checking that the app is ready to receive input. */
     private val WARM_UP_POINT = Point(90, 90)
 
-    @get:ClassRule @get:JvmStatic val agentRule = ScreenSharingAgentRule()
+    @get:ClassRule
+    @get:JvmStatic
+    val agentRule: ScreenSharingAgentRule
+      get() = ScreenSharingAgentRule.shared
 
-    private val adb: Adb
-      get() = agentRule.adb
-
-    private val emulator: Emulator
-      get() = agentRule.emulator
-
-    private val deviceView: DeviceView
-      get() = agentRule.deviceView
-
-    private val fakeUi: FakeUi
-      get() = agentRule.fakeUi
-
-    private val Char.androidCode: Int
-      get() {
-        return when (this) {
-          in 'a'..'z' -> this.code - 'a'.code + AKEYCODE_A
-          in 'A'..'Z' -> this.code - 'A'.code + AKEYCODE_A
-          in '0'..'9' -> this.code - '0'.code + AKEYCODE_0
-          else -> throw IllegalArgumentException("Only alphanumeric characters are supported!")
-        }
-      }
-
-    private const val AMETA_SHIFT_ON = 0x1
-    private const val AMETA_ALT_ON = 0x2
-    private const val AMETA_SHIFT_LEFT_ON = 0x40
-    private const val AMETA_CTRL_ON = 0x1000
-
-    /**
-     * Returns the logs expected when the key is pressed and released while the given modifier keys are held down. The modifier keys are
-     * pressed in the given order and released in the opposite order.
-     *
-     * @param includeSideMeta whether the expected `meta` bitmask includes side-specific bits (e.g. `AMETA_SHIFT_LEFT_ON`), which Android's
-     *   `KeyCharacterMap` sets for shifted characters sent via `TextInputMessage`, whereas `KeyEventMessage` sets only generic modifier
-     *   bits.
-     */
-    private fun Int.downUp(vararg modifierKeyCodes: Int, includeSideMeta: Boolean = false): List<String> {
-      var meta = 0
-      val logs = mutableListOf<String>()
-      for (modifier in modifierKeyCodes) {
-        meta = meta or modifierMetaMask(modifier, includeSideMeta)
-        logs.add(".*: KEY DOWN: $modifier meta=0x${meta.toString(16)}")
-      }
-      logs.add(".*: KEY DOWN: $this meta=0x${meta.toString(16)}")
-      logs.add(".*: KEY UP: $this meta=0x${meta.toString(16)}")
-      for (modifier in modifierKeyCodes.reversed()) {
-        meta = meta and modifierMetaMask(modifier, includeSideMeta).inv()
-        logs.add(".*: KEY UP: $modifier meta=0x${meta.toString(16)}")
-      }
-      return logs
+    @BeforeClass
+    @JvmStatic
+    fun setUpClass() {
+      agentRule.setUInputEnabled(false)
     }
-
-    private fun modifierMetaMask(keyCode: Int, includeSideMeta: Boolean): Int =
-      when (keyCode) {
-        AKEYCODE_SHIFT_LEFT -> if (includeSideMeta) AMETA_SHIFT_ON or AMETA_SHIFT_LEFT_ON else AMETA_SHIFT_ON
-        AKEYCODE_ALT_LEFT -> AMETA_ALT_ON
-        AKEYCODE_CTRL_LEFT -> AMETA_CTRL_ON
-        else -> throw IllegalArgumentException("Unsupported modifier key code: $keyCode")
-      }
 
     private const val SOURCE_TOUCHSCREEN = 0x1002
     private const val SOURCE_MOUSE = 0x2002
@@ -1756,14 +1446,6 @@ class ScreenSharingAgentTest {
         val mirroredY = (deviceView.deviceDisplaySize.height - 1 - devicePoint.y).toDouble()
         return Pattern.quote("($mirroredX,$mirroredY)")
       }
-
-    private fun waitForFirstFrame() {
-      agentRule.waitForFirstFrame()
-    }
-
-    private fun waitFrames(numFrames: Int) {
-      agentRule.waitFrames(numFrames)
-    }
 
     private fun hasColorQuadrants(
       image: BufferedImage,

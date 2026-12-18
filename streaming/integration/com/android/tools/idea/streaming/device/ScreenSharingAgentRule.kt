@@ -85,7 +85,12 @@ class ScreenSharingAgentRule : TestRule {
   private var distinctFramesRendered = 0
   private var lastRenderedFrameNumber = 0u
   private var flagDisposable: Disposable? = null
+  private var uinputFlagDisposable: Disposable? = null
   private var sessionDisposable: Disposable? = null
+  private var refCount = 0
+
+  private val isAgentRunning: Boolean
+    get() = sessionDisposable != null
 
   private val emptyDeviceConfiguration =
     DeviceConfiguration(
@@ -99,32 +104,50 @@ class ScreenSharingAgentRule : TestRule {
     )
 
   override fun apply(base: Statement, description: Description): Statement {
-    val statement =
-      object : Statement() {
-        override fun evaluate() {
-          // EdtRule does nothing unless the test class is annotated with @RunsInEdt.
+    return object : Statement() {
+      override fun evaluate() {
+        if (refCount > 0) {
           check(EDT.isCurrentThreadEdt()) {
             "ScreenSharingAgentRule requires the test class ${description.className} to be annotated with @RunsInEdt"
           }
-          var primaryFailure: Throwable? = null
+          refCount++
           try {
-            setUp()
             base.evaluate()
-          } catch (t: Throwable) {
-            primaryFailure = t
-            throw t
           } finally {
-            val tearDownFailure = runCatching { tearDown() }.exceptionOrNull()
-            if (tearDownFailure != null) {
-              if (primaryFailure == null) {
-                throw tearDownFailure
+            refCount--
+          }
+          return
+        }
+        val statement =
+          object : Statement() {
+            override fun evaluate() {
+              // EdtRule does nothing unless the test class is annotated with @RunsInEdt.
+              check(EDT.isCurrentThreadEdt()) {
+                "ScreenSharingAgentRule requires the test class ${description.className} to be annotated with @RunsInEdt"
               }
-              primaryFailure.addSuppressed(tearDownFailure)
+              var primaryFailure: Throwable? = null
+              try {
+                setUp()
+                refCount = 1
+                base.evaluate()
+              } catch (t: Throwable) {
+                primaryFailure = t
+                throw t
+              } finally {
+                refCount = 0
+                val tearDownFailure = runCatching { tearDown() }.exceptionOrNull()
+                if (tearDownFailure != null) {
+                  if (primaryFailure == null) {
+                    throw tearDownFailure
+                  }
+                  primaryFailure.addSuppressed(tearDownFailure)
+                }
+              }
             }
           }
-        }
+        ruleChain.apply(statement, description).evaluate()
       }
-    return ruleChain.apply(statement, description)
+    }
   }
 
   /** Waits until the [deviceView] renders its first video frame. Returns immediately if a video frame has already been rendered. */
@@ -204,6 +227,32 @@ class ScreenSharingAgentRule : TestRule {
     startAgent(overrideFlags)
   }
 
+  /**
+   * Ensures `DEVICE_MIRRORING_USE_UINPUT` is overridden to [enabled] across subsequent agent sessions (until changed again or [tearDown]
+   * runs), restarting the agent if it is not running or its current mode differs.
+   *
+   * Kept on its own disposable rather than [sessionDisposable] so per-session restarts in [stopAgent]/[restartAgent] do not revert the flag
+   * to its default, and because [overrideForTest] calls `clearOverride()` on disposal rather than restoring a prior override.
+   *
+   * @return `true` if the agent was restarted
+   */
+  fun setUInputEnabled(enabled: Boolean): Boolean {
+    val flagChanged = StudioFlags.DEVICE_MIRRORING_USE_UINPUT.get() != enabled
+    if (uinputFlagDisposable == null || flagChanged) {
+      uinputFlagDisposable?.let {
+        uinputFlagDisposable = null
+        Disposer.dispose(it)
+      }
+      val disposable = Disposer.newDisposable("ScreenSharingAgentUInputFlag").also { uinputFlagDisposable = it }
+      StudioFlags.DEVICE_MIRRORING_USE_UINPUT.overrideForTest(enabled, disposable)
+    }
+    if (!isAgentRunning || flagChanged) {
+      restartAgent()
+      return true
+    }
+    return false
+  }
+
   /** Returns the `(pid, args)` of the running screen-sharing agent process, or null if none is running. */
   fun getAgentProcess(): Pair<Int, String>? {
     var result: Pair<Int, String>? = null
@@ -279,6 +328,13 @@ class ScreenSharingAgentRule : TestRule {
   private fun tearDown() {
     val failures = mutableListOf<Throwable>()
     runCatching {
+        uinputFlagDisposable?.let {
+          uinputFlagDisposable = null
+          Disposer.dispose(it)
+        }
+      }
+      .onFailure(failures::add)
+    runCatching {
         flagDisposable?.let {
           Disposer.dispose(it)
           flagDisposable = null
@@ -308,5 +364,13 @@ class ScreenSharingAgentRule : TestRule {
       isFocusable = true
       size = Dimension(width, height)
     }
+  }
+
+  companion object {
+    /**
+     * Shared rule instance so multiple test classes in [ScreenSharingAgentTestSuite] reuse one emulator while remaining runnable
+     * standalone.
+     */
+    val shared: ScreenSharingAgentRule by lazy { ScreenSharingAgentRule() }
   }
 }
