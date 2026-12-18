@@ -17,6 +17,7 @@ package com.android.tools.idea.streaming.device
 
 import com.android.tools.testlib.Adb
 import com.android.tools.testlib.Emulator
+import com.android.tools.testlib.TestLogger
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
@@ -67,6 +68,7 @@ internal fun runEventLogger(
     if (logClipboard) append(" --ez log_clipboard true")
     if (setClipboard != null) append(" --es set_clipboard '$setClipboard'")
   }
+  val priorFailures = mutableListOf<InterruptedException>()
   var attempt = 1
   while (true) {
     var started = false
@@ -79,8 +81,19 @@ internal fun runEventLogger(
     } catch (e: InterruptedException) {
       // Retry transient launch stalls (e.g. launching on a freshly added display while its home transition is still pending).
       if (started || attempt >= EVENT_LOGGER_START_MAX_RETRIES) {
+        if (!started) {
+          priorFailures.forEach(e::addSuppressed)
+        }
         throw e
       }
+      TestLogger.log(
+        "EventLogger start attempt %d/%d failed (displayId=%s): %s",
+        attempt,
+        EVENT_LOGGER_START_MAX_RETRIES,
+        displayId,
+        e.message,
+      )
+      priorFailures.add(e)
       attempt++
     }
   }
