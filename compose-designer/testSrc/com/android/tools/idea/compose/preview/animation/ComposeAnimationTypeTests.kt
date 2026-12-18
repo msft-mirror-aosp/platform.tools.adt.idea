@@ -18,8 +18,8 @@ package com.android.tools.idea.compose.preview.animation
 import androidx.compose.animation.tooling.ComposeAnimatedProperty
 import androidx.compose.animation.tooling.ComposeAnimation
 import androidx.compose.animation.tooling.ComposeAnimationType
+import com.android.testutils.delayUntilCondition
 import com.android.testutils.retryUntilPassing
-import com.android.testutils.waitForCondition
 import com.android.tools.adtui.TreeWalker
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.idea.compose.preview.animation.TestUtils.findComboBox
@@ -27,6 +27,7 @@ import com.android.tools.idea.preview.animation.TestUtils.findAllCards
 import com.android.tools.idea.preview.animation.TestUtils.findToolbar
 import com.intellij.openapi.application.EDT
 import java.awt.Dimension
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.stream.Collectors
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -174,35 +175,38 @@ class ComposeAnimationTypeTests(private val animationType: ComposeAnimationType)
   @OptIn(ExperimentalCoroutinesApi::class)
   @Test
   fun changeTime() = runTest {
-    var numberOfCalls = 0
+    val numberOfCalls = AtomicInteger(0)
     val clock =
       object : TestClock() {
         override fun getAnimatedProperties(animation: Any): List<ComposeAnimatedProperty> =
-          super.getAnimatedProperties(animation).also { numberOfCalls++ }
+          super.getAnimatedProperties(animation).also { numberOfCalls.incrementAndGet() }
       }
 
     val animationPreview = createAnimationPreview(backgroundScope)
 
     try {
-      setupAndCheckToolbar(animationPreview, animationType, setOf("one", "two"), clock) { _, ui ->
-        // Two calls from AnimationManager.setup
-        runCurrent()
-        waitForCondition(10.seconds) { numberOfCalls == 1 }
+      lateinit var ui: FakeUi
+      setupAndCheckToolbar(animationPreview, animationType, setOf("one", "two"), clock) { _, fakeUi -> ui = fakeUi }
+      // One initial load from AnimationManager.setup's state sync.
+      runCurrent()
+      delayUntilCondition(10, 10.seconds) { numberOfCalls.get() == 1 }
 
-        val sliders = TreeWalker(ui.root).descendantStream().filter { it is JSlider }.collect(Collectors.toList())
-        assertEquals(1, sliders.size)
-        // Change time
-        val timelineSlider = sliders[0] as JSlider
-        timelineSlider.value = 100
-        runCurrent()
-        waitForCondition(10.seconds) { numberOfCalls == 2 }
-        assertEquals(2, numberOfCalls)
-        // Change time again.
-        timelineSlider.value = 200
-        runCurrent()
-        waitForCondition(10.seconds) { numberOfCalls == 3 }
-        assertEquals(3, numberOfCalls)
-      }
+      val timelineSlider =
+        withContext(Dispatchers.EDT) {
+          val sliders = TreeWalker(ui.root).descendantStream().filter { it is JSlider }.collect(Collectors.toList())
+          assertEquals(1, sliders.size)
+          sliders[0] as JSlider
+        }
+      // Change time
+      withContext(Dispatchers.EDT) { timelineSlider.value = 100 }
+      runCurrent()
+      delayUntilCondition(10, 10.seconds) { numberOfCalls.get() == 2 }
+      assertEquals(2, numberOfCalls.get())
+      // Change time again.
+      withContext(Dispatchers.EDT) { timelineSlider.value = 200 }
+      runCurrent()
+      delayUntilCondition(10, 10.seconds) { numberOfCalls.get() == 3 }
+      assertEquals(3, numberOfCalls.get())
     } finally {
       cancelAndJoinPreviews(animationPreview)
     }

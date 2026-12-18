@@ -30,8 +30,10 @@ import com.android.tools.idea.preview.animation.SupportedAnimationManager
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.onEdt
 import javax.swing.JPanel
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -165,6 +167,56 @@ internal class ComposeSupportedAnimationManagerTest {
     manager.frozenState.value = SupportedAnimationManager.FrozenState(isFrozen = true, frozenAt = 60)
     manager.syncAnimationWithState()
     assertEquals(mapOf<ComposeAnimation, Long>(visibilityAnimation to 60L), clockTimeSet)
+  }
+
+  @Test
+  fun setupLoadsAnimatedPropertiesRegardlessOfCollectorDispatchOrder() = runTest {
+    for (reverseDispatch in listOf(false, true)) {
+      var propertyLoads = 0
+      var timelineUpdates = 0
+      val clock =
+        object : TestClock() {
+          override fun getAnimatedProperties(animation: Any): List<ComposeAnimatedProperty> {
+            propertyLoads++
+            return super.getAnimatedProperties(animation)
+          }
+        }
+      val pending = ArrayDeque<Runnable>()
+      val dispatcher =
+        object : CoroutineDispatcher() {
+          override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (reverseDispatch) pending.addFirst(block) else pending.addLast(block)
+          }
+        }
+      val manager =
+        FromToSupportedAnimationManager(
+          animation = animation,
+          tabTitle = "Title",
+          tracker = NoopComposeAnimationTracker,
+          animationClock = AnimationClock(clock),
+          maxDurationPerIteration = MutableStateFlow(100L),
+          getCurrentTime = { 0 },
+          executeInRenderSession = { _, _, job -> job() },
+          tabbedPane = AnimationTabs(projectRule.project, projectRule.testRootDisposable),
+          rootComponent = JPanel(),
+          playbackControls = mock<PlaybackControls>(),
+          updateTimelineElementsCallback = { timelineUpdates++ },
+          scope = CoroutineScope(backgroundScope.coroutineContext + dispatcher),
+          animationState = FromToStateComboBox(NoopComposeAnimationTracker, setOf(1, 2), 1),
+        )
+
+      try {
+        manager.setup()
+        while (pending.isNotEmpty()) {
+          pending.removeFirst().run()
+        }
+
+        assertEquals(1, timelineUpdates, "reverseDispatch=$reverseDispatch")
+        assertEquals(1, propertyLoads, "reverseDispatch=$reverseDispatch")
+      } finally {
+        manager.destroy()
+      }
+    }
   }
 
   private fun createManager(scope: CoroutineScope): ComposeSupportedAnimationManager {

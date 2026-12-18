@@ -26,6 +26,7 @@ import com.intellij.ui.tabs.TabInfo
 import javax.swing.JComponent
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -176,7 +177,14 @@ abstract class SupportedAnimationManager(
         }
     }
 
-    // Launch coroutines to handle state changes
+    // Subscribe to currentTransition synchronously before starting state collection so the state
+    // collector's first syncState() cannot update currentTransition before drop(1) records the baseline.
+    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+      currentTransition.drop(1).collect {
+        updateTimelineElementsCallback()
+        loadAnimatedPropertiesAtCurrentTime(false)
+      }
+    }
     scope.launch { animationState.state.collect { syncState() } }
     scope.launch {
       frozenState.drop(1).collect {
@@ -186,12 +194,6 @@ abstract class SupportedAnimationManager(
     }
     scope.launch {
       card.expanded.drop(1).collect {
-        updateTimelineElementsCallback()
-        loadAnimatedPropertiesAtCurrentTime(false)
-      }
-    }
-    scope.launch {
-      currentTransition.drop(1).collect {
         updateTimelineElementsCallback()
         loadAnimatedPropertiesAtCurrentTime(false)
       }
