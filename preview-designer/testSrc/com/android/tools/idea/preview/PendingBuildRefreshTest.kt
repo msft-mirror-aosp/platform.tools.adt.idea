@@ -224,4 +224,33 @@ class PendingBuildRefreshTest {
     pendingBuildRefresh.clearForTest()
     assertThat(pendingBuildRefresh.isPending()).isFalse()
   }
+
+  @Test
+  fun clearForTestAndMarkPendingForTestPreserveActiveRefreshCount() {
+    val refresh = PendingBuildRefresh()
+    var readCount = 0
+
+    val result = refresh.prepareRefresh {
+      readCount++
+      if (readCount == 1) {
+        refresh.markPendingForTest()
+        assertThat(refresh.isPending()).isTrue()
+        assertThat(refresh.consumeIfReady(RenderingBuildStatus.Ready)).isFalse()
+
+        refresh.clearForTest()
+        assertThat(refresh.isPending()).isFalse()
+
+        refresh.markPendingForTest()
+        assertThat(refresh.isPending()).isTrue()
+        assertThat(refresh.consumeIfReady(RenderingBuildStatus.Ready)).isFalse()
+      }
+      RenderingBuildStatus.NeedsBuild
+    }
+
+    assertThat(result).isEqualTo(PendingBuildRefresh.RefreshPreparationResult.DEFERRED)
+    assertThat(readCount).isEqualTo(2)
+    assertThat(refresh.isPending()).isTrue()
+    assertThat(refresh.consumeIfReady(RenderingBuildStatus.Ready)).isTrue()
+    assertThat(refresh.isPending()).isFalse()
+  }
 }

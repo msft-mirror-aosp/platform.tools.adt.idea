@@ -92,6 +92,7 @@ class ComposePreviewFlowManagerTest {
     pendingBuildRefresh: PendingBuildRefresh,
     requestRefresh: () -> Unit,
     invalidate: () -> Unit = {},
+    invalidateAfterPendingBuildRefresh: () -> Unit = invalidate,
     updateVisibilityAndNotifications: () -> Unit = {},
   ) {
     ComposePreviewFlowManager().run {
@@ -109,6 +110,7 @@ class ComposePreviewFlowManagerTest {
         previewElementsFlow = MutableStateFlow<FlowableCollection<PsiComposePreviewElement>>(FlowableCollection.Uninitialized),
         buildSucceededFlow = MutableStateFlow(0L),
         pendingBuildRefresh = pendingBuildRefresh,
+        invalidateAfterPendingBuildRefresh = invalidateAfterPendingBuildRefresh,
       )
     }
   }
@@ -207,6 +209,7 @@ class ComposePreviewFlowManagerTest {
       val delegate = MutableStateFlow<RenderingBuildStatus>(RenderingBuildStatus.Building)
       val pendingBuildRefresh = PendingBuildRefresh()
       val invalidateCount = AtomicInteger(0)
+      val invalidateAfterPendingCount = AtomicInteger(0)
       val refreshCount = AtomicInteger(0)
       val simulateRace = AtomicBoolean(false)
       val raceTriggered = AtomicBoolean(false)
@@ -239,6 +242,7 @@ class ComposePreviewFlowManagerTest {
         pendingBuildRefresh = pendingBuildRefresh,
         requestRefresh = { refreshCount.incrementAndGet() },
         invalidate = { invalidateCount.incrementAndGet() },
+        invalidateAfterPendingBuildRefresh = { invalidateAfterPendingCount.incrementAndGet() },
         updateVisibilityAndNotifications = { visibilityUpdates.trySend(Unit) },
       )
 
@@ -253,7 +257,8 @@ class ComposePreviewFlowManagerTest {
       withContext(Dispatchers.EDT) { projectRule.project.messageBus.syncPublisher(DumbService.DUMB_MODE).exitDumbMode() }
 
       delayUntilCondition(50, timeout = 5.seconds) { raceTriggered.get() && refreshCount.get() > 0 }
-      assertThat(invalidateCount.get()).isEqualTo(1)
+      assertThat(invalidateCount.get()).isEqualTo(0)
+      assertThat(invalidateAfterPendingCount.get()).isEqualTo(1)
       assertThat(refreshCount.get()).isEqualTo(1)
       assertThat(pendingBuildRefresh.isPending()).isFalse()
     } finally {
@@ -327,6 +332,7 @@ class ComposePreviewFlowManagerTest {
       assertThat(pendingBuildRefresh.prepareRefresh { RenderingBuildStatus.NeedsBuild })
         .isEqualTo(PendingBuildRefresh.RefreshPreparationResult.DEFERRED)
       val invalidateCount = AtomicInteger(0)
+      val invalidateAfterPendingCount = AtomicInteger(0)
       val refreshCount = AtomicInteger(0)
 
       flowScope.initializeFlows(
@@ -336,18 +342,21 @@ class ComposePreviewFlowManagerTest {
         pendingBuildRefresh = pendingBuildRefresh,
         requestRefresh = { refreshCount.incrementAndGet() },
         invalidate = { invalidateCount.incrementAndGet() },
+        invalidateAfterPendingBuildRefresh = { invalidateAfterPendingCount.incrementAndGet() },
       )
 
       withTimeout(5.seconds) { delegate.subscriptionCount.first { it > 0 } }
       delegate.value = RenderingBuildStatus.Building
       assertThat(buildingCollected.await(5, TimeUnit.SECONDS)).isTrue()
       assertThat(invalidateCount.get()).isEqualTo(0)
+      assertThat(invalidateAfterPendingCount.get()).isEqualTo(0)
       assertThat(refreshCount.get()).isEqualTo(0)
       assertThat(pendingBuildRefresh.isPending()).isTrue()
 
       delegate.value = RenderingBuildStatus.Ready
       delayUntilCondition(50, timeout = 5.seconds) { refreshCount.get() == 1 }
-      assertThat(invalidateCount.get()).isEqualTo(1)
+      assertThat(invalidateCount.get()).isEqualTo(0)
+      assertThat(invalidateAfterPendingCount.get()).isEqualTo(1)
       assertThat(pendingBuildRefresh.isPending()).isFalse()
     } finally {
       disposeFlowScope(flowScope, disposable)

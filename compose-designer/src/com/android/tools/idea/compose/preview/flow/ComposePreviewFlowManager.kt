@@ -39,11 +39,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.annotations.TestOnly
 
 /**
  * Class responsible for handling all the [StateFlow]s related to Compose Previews, e.g. managing the render process and setting the current
@@ -85,6 +87,10 @@ internal class ComposePreviewFlowManager(
   /** Returns how many previews are available to be rendered in the current file. */
   fun previewsCount() = (toRenderPreviewElementsFlow.value as? FlowableCollection.Present<*>)?.collection?.size ?: 0
 
+  @TestOnly
+  fun toRenderPreviewElementsFlowForTest(): MutableStateFlow<FlowableCollection<PsiComposePreviewElementInstance>> =
+    delegate.toRenderPreviewElementsFlow
+
   /** Initializes the flows that will listen to different events and will call [requestRefresh]. */
   @OptIn(ExperimentalCoroutinesApi::class)
   fun CoroutineScope.initializeFlows(
@@ -101,6 +107,7 @@ internal class ComposePreviewFlowManager(
     previewElementsFlow: Flow<FlowableCollection<PsiComposePreviewElement>>,
     buildSucceededFlow: StateFlow<*>,
     pendingBuildRefresh: PendingBuildRefresh,
+    invalidateAfterPendingBuildRefresh: () -> Unit = invalidate,
   ) {
     with(this@initializeFlows) {
       val project = psiFilePointer.project
@@ -147,7 +154,7 @@ internal class ComposePreviewFlowManager(
               currentStatus = buildStatusFlow::value,
               onStillNotReady = updateVisibilityAndNotifications,
               onReady = {
-                invalidate()
+                invalidateAfterPendingBuildRefresh()
                 requestRefresh()
               },
             )
@@ -159,7 +166,7 @@ internal class ComposePreviewFlowManager(
         buildStatusFlow.collect { status ->
           if (pendingBuildRefresh.consumeIfReady(status)) {
             log.debug("buildStatusFlow became $status with pending refresh, requesting refresh")
-            invalidate()
+            invalidateAfterPendingBuildRefresh()
             requestRefresh()
           } else if (status == RenderingBuildStatus.NeedsBuild) {
             updateVisibilityAndNotifications()

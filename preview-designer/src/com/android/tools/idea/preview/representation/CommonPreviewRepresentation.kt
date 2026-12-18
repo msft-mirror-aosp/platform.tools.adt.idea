@@ -317,6 +317,8 @@ open class CommonPreviewRepresentation<T : PsiPreviewElementInstance>(
 
   @TestOnly internal fun clearNeedsRefreshWhenBuildReadyForTest() = pendingBuildRefresh.clearForTest()
 
+  @TestOnly internal fun markNeedsRefreshWhenBuildReadyForTest() = pendingBuildRefresh.markPendingForTest()
+
   @TestOnly
   internal fun renderingBuildStatusFlowForTest(): MutableStateFlow<RenderingBuildStatus> =
     renderingBuildStatusManager.statusFlow as MutableStateFlow<RenderingBuildStatus>

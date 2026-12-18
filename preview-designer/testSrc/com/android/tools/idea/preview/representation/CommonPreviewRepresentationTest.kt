@@ -305,6 +305,18 @@ class CommonPreviewRepresentationTest {
         verify(previewViewModelMock, never()).beforePreviewsRefreshed()
         assertEquals(FlowableCollection.Uninitialized, previewRepresentation.renderedPreviewElementsFlowForTest().value)
 
+        // statusFlow is already Ready (no status edge), so prepareRefresh() must consume pending
+        // before checkForNativeCrash() returns early.
+        val crashCountBeforeAlreadyReady = nativeCrashCheckedCount.get()
+        previewRepresentation.markNeedsRefreshWhenBuildReadyForTest()
+        assertTrue(previewRepresentation.needsRefreshWhenBuildReadyForTest())
+        val alreadyReadyCrashRefresh = CompletableDeferred<Unit>()
+        previewRepresentation.requestRefreshForTest(onRefreshCompleted = alreadyReadyCrashRefresh)
+        withContext(Dispatchers.Default) { withTimeout(10.seconds) { alreadyReadyCrashRefresh.await() } }
+        assertTrue(nativeCrashCheckedCount.get() > crashCountBeforeAlreadyReady)
+        assertFalse(previewRepresentation.needsRefreshWhenBuildReadyForTest())
+        assertEquals(FlowableCollection.Uninitialized, previewRepresentation.renderedPreviewElementsFlowForTest().value)
+
         // Transitioning back to NeedsBuild must notify the view model even when pending is false.
         val onEnterSmartModeCount = AtomicInteger(0)
         whenever(previewViewModelMock.onEnterSmartMode()).thenAnswer {
@@ -336,13 +348,16 @@ class CommonPreviewRepresentationTest {
         refreshCompletedCount.incrementAndGet()
         Unit
       }
+      delayUntilCondition(delayPerIterationMs = 50, 10.seconds) {
+        refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+      }
       clearInvocations(previewViewModelMock)
       val qualityWhileNeedsBuild = CompletableDeferred<Unit>()
       previewRepresentation.requestRefreshForTest(
         type = CommonPreviewRefreshType.QUALITY,
         onRefreshCompleted = qualityWhileNeedsBuild,
       )
-      withContext(Dispatchers.Default) { withTimeout(10.seconds) { qualityWhileNeedsBuild.await() } }
+      withContext(Dispatchers.Default) { withTimeout(10.seconds) { qualityWhileNeedsBuild.join() } }
       delayUntilCondition(delayPerIterationMs = 50, 5.seconds) {
         refreshCompletedCount.get() >= 1 &&
           refreshManager.getTotalRequestsInQueueForTest() == 0 &&

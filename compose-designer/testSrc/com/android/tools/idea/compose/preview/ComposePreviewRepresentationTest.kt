@@ -136,6 +136,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertFails
 import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1794,9 +1795,16 @@ class ComposePreviewRepresentationTest {
         assertThat(preview.needsRefreshWhenBuildReadyForTest()).isFalse()
         assertThat(preview.renderedPreviewElementsInstancesFlowForTest().value).isEqualTo(FlowableCollection.Uninitialized)
 
+        // statusFlow is already Ready (no status edge), so prepareRefresh() must consume pending
+        // before Bridge.hasNativeCrash() returns early.
+        val crashCountBeforeAlreadyReady = nativeCrashReportedCount.get()
+        preview.markNeedsRefreshWhenBuildReadyForTest()
+        assertThat(preview.needsRefreshWhenBuildReadyForTest()).isTrue()
+
         val crashQuickRefresh = CompletableDeferred<Unit>()
         preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUICK, completableDeferred = crashQuickRefresh)
         withContext(Dispatchers.Default) { withTimeout(10.seconds) { crashQuickRefresh.await() } }
+        assertThat(nativeCrashReportedCount.get()).isGreaterThan(crashCountBeforeAlreadyReady)
         assertThat(preview.needsRefreshWhenBuildReadyForTest()).isFalse()
         assertThat(preview.renderedPreviewElementsInstancesFlowForTest().value).isEqualTo(FlowableCollection.Uninitialized)
       } finally {
@@ -1822,6 +1830,73 @@ class ComposePreviewRepresentationTest {
       assertThat(preview.needsRefreshWhenBuildReadyForTest()).isFalse()
       assertThat(preview.isInvalid()).isFalse()
 
+      // Suppress debounced QUALITY renders while tracking the QUICK control/recovery events.
+      preview.setQualityManagerForTest(
+        object : RenderQualityManager {
+          override fun getTargetQuality(sceneManager: LayoutlibSceneManager) = 1f
+
+          override fun needsQualityChange(sceneManager: LayoutlibSceneManager) = false
+
+          override fun needsQualityChange(surface: NlDesignSurface) = false
+        }
+      )
+      delayUntilCondition(50, timeout = 10.seconds) {
+        refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+      }
+
+      // Consuming pendingBuildRefresh on a QUICK refresh while Ready must still force reinflation.
+      val wasOptedIn = AnalyticsSettings.optedIn
+      val loggedEvents = CopyOnWriteArrayList<PreviewRefreshEvent>()
+      try {
+        AnalyticsSettings.optedIn = true
+        PreviewRefreshTracker.setInstanceForTest(
+          mainSurface,
+          PreviewRefreshTrackerForTest {
+            if (it.result == PreviewRefreshEvent.RefreshResult.SUCCESS && it.previewRendersList.isNotEmpty()) {
+              loggedEvents.add(it)
+            }
+          },
+        )
+        assertThat(mainSurface.sceneManagers).hasSize(2)
+        mainSurface.sceneManagers.forEach { it.sceneRenderConfiguration.needsInflation.set(false) }
+
+        // Control: QUICK refresh without a pending build refresh skips reinflation on reused models.
+        preview.invalidate()
+        val quickWithoutPending = CompletableDeferred<Unit>()
+        preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUICK, completableDeferred = quickWithoutPending)
+        withContext(Dispatchers.Default) { withTimeout(30.seconds) { quickWithoutPending.await() } }
+        delayUntilCondition(50, timeout = 10.seconds) {
+          loggedEvents.isNotEmpty() &&
+            refreshManager.getTotalRequestsInQueueForTest() == 0 &&
+            refreshManager.refreshingTypeFlow.value == null
+        }
+        val controlEvent = loggedEvents.single()
+        assertThat(controlEvent.previewRendersList).hasSize(2)
+        assertThat(controlEvent.previewRendersList.none { it.inflate }).isTrue()
+        loggedEvents.clear()
+
+        mainSurface.sceneManagers.forEach { it.sceneRenderConfiguration.needsInflation.set(false) }
+        preview.markNeedsRefreshWhenBuildReadyForTest()
+        assertThat(preview.needsRefreshWhenBuildReadyForTest()).isTrue()
+
+        val quickRecovery = CompletableDeferred<Unit>()
+        preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUICK, completableDeferred = quickRecovery)
+        withContext(Dispatchers.Default) { withTimeout(30.seconds) { quickRecovery.await() } }
+        delayUntilCondition(100, timeout = 10.seconds) {
+          refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+        }
+        assertThat(preview.needsRefreshWhenBuildReadyForTest()).isFalse()
+        assertThat(preview.isInvalid()).isFalse()
+        delayUntilCondition(50, timeout = 5.seconds) { loggedEvents.isNotEmpty() }
+        val quickRecoveryEvent = loggedEvents.single()
+        assertThat(quickRecoveryEvent.type).isEqualTo(PreviewRefreshEvent.PreviewType.COMPOSE)
+        assertThat(quickRecoveryEvent.previewRendersList).hasSize(2)
+        assertThat(quickRecoveryEvent.previewRendersList.all { it.inflate }).isTrue()
+      } finally {
+        PreviewRefreshTracker.cleanAfterTesting(mainSurface)
+        AnalyticsSettings.optedIn = wasOptedIn
+      }
+
       // QUALITY refresh while NeedsBuild (with needsQualityChange = true) must enter refresh(),
       // return early before Bridge.hasNativeCrash(), and not arm pendingBuildRefresh.
       preview.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.NeedsBuild
@@ -1834,6 +1909,9 @@ class ComposePreviewRepresentationTest {
           override fun needsQualityChange(surface: NlDesignSurface) = true
         }
       )
+      delayUntilCondition(50, timeout = 10.seconds) {
+        refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+      }
       val qualityRefreshEntered = AtomicBoolean(false)
       val crashCountBeforeQuality = nativeCrashReportedCount.get()
       preview.updateRefreshIndicatorCallbackForTests { qualityRefreshEntered.set(true) }
@@ -1841,7 +1919,12 @@ class ComposePreviewRepresentationTest {
       try {
         val qualityWhileNeedsBuild = CompletableDeferred<Unit>()
         preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUALITY, completableDeferred = qualityWhileNeedsBuild)
-        withContext(Dispatchers.Default) { withTimeout(10.seconds) { qualityWhileNeedsBuild.await() } }
+        withContext(Dispatchers.Default) { withTimeout(10.seconds) { qualityWhileNeedsBuild.join() } }
+        delayUntilCondition(50, timeout = 10.seconds) {
+          qualityRefreshEntered.get() &&
+            refreshManager.getTotalRequestsInQueueForTest() == 0 &&
+            refreshManager.refreshingTypeFlow.value == null
+        }
         assertThat(qualityRefreshEntered.get()).isTrue()
         assertThat(nativeCrashReportedCount.get()).isEqualTo(crashCountBeforeQuality)
         assertThat(preview.needsRefreshWhenBuildReadyForTest()).isFalse()
@@ -1850,6 +1933,220 @@ class ComposePreviewRepresentationTest {
         preview.updateRefreshIndicatorCallbackForTests {}
       }
     } finally {
+      preview.onDeactivate()
+    }
+  }
+
+  @Test
+  fun quickRefreshStillReinflatesAfterAbortedPendingBuildRefresh() = runTest {
+    IndexingTestUtil.waitUntilIndexesAreReady(fixture.project)
+    val previewPsiFile = createPreviewPsiFile()
+    val rawSurface = NlSurfaceBuilder.builder(fixture.project, fixture.testRootDisposable, false).build()
+    val surfaceSpy = spy(rawSurface)
+    val cancelBeforeReinflate = AtomicBoolean(false)
+    val skipRemoveModelsOnce = AtomicBoolean(false)
+    doAnswer { invocation ->
+        if (cancelBeforeReinflate.compareAndSet(true, false)) {
+          throw CancellationException("Simulated cancellation before reinflate")
+        }
+        if (skipRemoveModelsOnce.compareAndSet(true, false)) {
+          return@doAnswer Unit
+        }
+        invocation.callRealMethod()
+      }
+      .whenever(surfaceSpy)
+      .removeModels(any())
+    val delegatePreviewView = TestComposePreviewView(surfaceSpy)
+    val nativeCrashReportedCount = AtomicInteger(0)
+    val previewComposeView =
+      object : ComposePreviewView by delegatePreviewView {
+        override fun onLayoutlibNativeCrash(onLayoutlibReEnable: () -> Unit) {
+          nativeCrashReportedCount.incrementAndGet()
+        }
+      }
+    val preview = ComposePreviewRepresentation(previewPsiFile) { _, _, _, _, _, _ -> previewComposeView }
+    val refreshManager = PreviewRefreshManager.getInstance(RenderAsyncActionExecutor.RenderingTopic.COMPOSE_PREVIEW)
+    Disposer.register(fixture.testRootDisposable, preview)
+    Disposer.register(fixture.testRootDisposable, surfaceSpy)
+    val needsQualityChange = AtomicBoolean(false)
+    val wasOptedIn = AnalyticsSettings.optedIn
+    val loggedEvents = CopyOnWriteArrayList<PreviewRefreshEvent>()
+    try {
+      preview.setQualityManagerForTest(
+        object : RenderQualityManager {
+          override fun getTargetQuality(sceneManager: LayoutlibSceneManager) = 1f
+
+          override fun needsQualityChange(sceneManager: LayoutlibSceneManager) = needsQualityChange.get()
+
+          override fun needsQualityChange(surface: NlDesignSurface) = needsQualityChange.get()
+        }
+      )
+      delayUntilCondition(100, timeout = 10.seconds) {
+        preview.renderingBuildStatusFlowForTest().value == RenderingBuildStatus.NeedsBuild
+      }
+      preview.onActivate()
+      flushInitialSetupAndClearPending(preview, refreshManager)
+
+      // Render initial models while Ready.
+      preview.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.Ready
+      val initialRender = CompletableDeferred<Unit>()
+      preview.requestRefreshForTest(completableDeferred = initialRender)
+      withContext(Dispatchers.Default) { withTimeout(30.seconds) { initialRender.await() } }
+      delayUntilCondition(50, timeout = 10.seconds) {
+        surfaceSpy.sceneManagers.size == 2 &&
+          refreshManager.getTotalRequestsInQueueForTest() == 0 &&
+          refreshManager.refreshingTypeFlow.value == null
+      }
+
+      AnalyticsSettings.optedIn = true
+      PreviewRefreshTracker.setInstanceForTest(
+        surfaceSpy,
+        PreviewRefreshTrackerForTest {
+          if (it.result == PreviewRefreshEvent.RefreshResult.SUCCESS && it.previewRendersList.isNotEmpty()) {
+            loggedEvents.add(it)
+          }
+        },
+      )
+
+      // 1. PROCEED_AND_INVALIDATE followed by Bridge.hasNativeCrash() early return and a QUALITY
+      // refresh must preserve the reinflation requirement for the next QUICK refresh.
+      surfaceSpy.sceneManagers.forEach { it.sceneRenderConfiguration.needsInflation.set(false) }
+      preview.markNeedsRefreshWhenBuildReadyForTest()
+      val crashCountBefore = nativeCrashReportedCount.get()
+      Bridge.setNativeCrash(true)
+      try {
+        val crashRefresh = CompletableDeferred<Unit>()
+        preview.requestRefreshForTest(completableDeferred = crashRefresh)
+        withContext(Dispatchers.Default) { withTimeout(10.seconds) { crashRefresh.await() } }
+        assertThat(nativeCrashReportedCount.get()).isGreaterThan(crashCountBefore)
+        assertThat(preview.needsRefreshWhenBuildReadyForTest()).isFalse()
+      } finally {
+        Bridge.setNativeCrash(false)
+      }
+
+      needsQualityChange.set(true)
+      val qualityRefresh = CompletableDeferred<Unit>()
+      preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUALITY, completableDeferred = qualityRefresh)
+      withContext(Dispatchers.Default) { withTimeout(10.seconds) { qualityRefresh.join() } }
+      delayUntilCondition(50, timeout = 10.seconds) {
+        refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+      }
+      needsQualityChange.set(false)
+      loggedEvents.clear()
+
+      val quickAfterCrash = CompletableDeferred<Unit>()
+      preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUICK, completableDeferred = quickAfterCrash)
+      withContext(Dispatchers.Default) { withTimeout(30.seconds) { quickAfterCrash.await() } }
+      delayUntilCondition(50, timeout = 10.seconds) {
+        loggedEvents.isNotEmpty() && refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+      }
+      val afterCrashEvent = loggedEvents.single()
+      assertThat(afterCrashEvent.previewRendersList).hasSize(2)
+      assertThat(afterCrashEvent.previewRendersList.all { it.inflate }).isTrue()
+      loggedEvents.clear()
+
+      // 2. Cancellation inside doRefreshSync before SurfacePreviewsUpdate sets needsInflation must
+      // restore the reinflation flag so the next QUICK refresh still reinflates.
+      surfaceSpy.sceneManagers.forEach { it.sceneRenderConfiguration.needsInflation.set(false) }
+      preview.markNeedsRefreshWhenBuildReadyForTest()
+      cancelBeforeReinflate.set(true)
+      val cancelledRefresh = CompletableDeferred<Unit>()
+      preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUICK, completableDeferred = cancelledRefresh)
+      withContext(Dispatchers.Default) { withTimeout(10.seconds) { cancelledRefresh.join() } }
+      delayUntilCondition(50, timeout = 10.seconds) {
+        refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+      }
+      assertThat(cancelBeforeReinflate.get()).isFalse()
+      assertThat(loggedEvents).isEmpty()
+      assertThat(surfaceSpy.sceneManagers.none { it.sceneRenderConfiguration.needsInflation.get() }).isTrue()
+
+      val quickAfterCancel = CompletableDeferred<Unit>()
+      preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUICK, completableDeferred = quickAfterCancel)
+      withContext(Dispatchers.Default) { withTimeout(30.seconds) { quickAfterCancel.await() } }
+      delayUntilCondition(50, timeout = 10.seconds) {
+        loggedEvents.isNotEmpty() && refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+      }
+      val afterCancelEvent = loggedEvents.single()
+      assertThat(afterCancelEvent.previewRendersList).hasSize(2)
+      assertThat(afterCancelEvent.previewRendersList.all { it.inflate }).isTrue()
+      loggedEvents.clear()
+
+      // 3. consumeIfReady (NeedsBuild -> Ready) followed by Bridge.hasNativeCrash() early return
+      // must also preserve reinflation for the next QUICK refresh.
+      surfaceSpy.sceneManagers.forEach { it.sceneRenderConfiguration.needsInflation.set(false) }
+      preview.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.NeedsBuild
+      val deferredQuick = CompletableDeferred<Unit>()
+      preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUICK, completableDeferred = deferredQuick)
+      withContext(Dispatchers.Default) { withTimeout(10.seconds) { deferredQuick.await() } }
+      assertThat(preview.needsRefreshWhenBuildReadyForTest()).isTrue()
+
+      val crashCountBeforeEdge = nativeCrashReportedCount.get()
+      Bridge.setNativeCrash(true)
+      try {
+        preview.renderingBuildStatusFlowForTest().value = RenderingBuildStatus.Ready
+        delayUntilCondition(50, timeout = 10.seconds) {
+          nativeCrashReportedCount.get() > crashCountBeforeEdge &&
+            !preview.needsRefreshWhenBuildReadyForTest() &&
+            refreshManager.getTotalRequestsInQueueForTest() == 0 &&
+            refreshManager.refreshingTypeFlow.value == null
+        }
+      } finally {
+        Bridge.setNativeCrash(false)
+      }
+
+      val quickAfterConsumeIfReadyAbort = CompletableDeferred<Unit>()
+      preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUICK, completableDeferred = quickAfterConsumeIfReadyAbort)
+      withContext(Dispatchers.Default) { withTimeout(30.seconds) { quickAfterConsumeIfReadyAbort.await() } }
+      delayUntilCondition(50, timeout = 10.seconds) {
+        loggedEvents.isNotEmpty() && refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+      }
+      val afterEdgeAbortEvent = loggedEvents.single()
+      assertThat(afterEdgeAbortEvent.previewRendersList).hasSize(2)
+      assertThat(afterEdgeAbortEvent.previewRendersList.all { it.inflate }).isTrue()
+      loggedEvents.clear()
+
+      // Control: a subsequent QUICK refresh with no consumed pending build refresh skips reinflation.
+      surfaceSpy.sceneManagers.forEach { it.sceneRenderConfiguration.needsInflation.set(false) }
+      preview.invalidate()
+      val quickControl = CompletableDeferred<Unit>()
+      preview.requestRefreshForTest(type = ComposePreviewRefreshType.QUICK, completableDeferred = quickControl)
+      withContext(Dispatchers.Default) { withTimeout(30.seconds) { quickControl.await() } }
+      delayUntilCondition(50, timeout = 10.seconds) {
+        loggedEvents.isNotEmpty() && refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+      }
+      val controlEvent = loggedEvents.single()
+      assertThat(controlEvent.previewRendersList).hasSize(2)
+      assertThat(controlEvent.previewRendersList.none { it.inflate }).isTrue()
+
+      // 4. Incomplete doRefreshSync returning false normally (0 elements while models remain on
+      // surface) must restore invalidated alongside needsReinflateAfterBuild so a subsequent
+      // non-invalidating refresh still runs needsFullRefresh and cleans up stale models.
+      preview.markNeedsRefreshWhenBuildReadyForTest()
+      skipRemoveModelsOnce.set(true)
+      preview.composePreviewFlowManager.toRenderPreviewElementsFlowForTest().value = FlowableCollection.Present(emptyList())
+      delayUntilCondition(50, timeout = 10.seconds) {
+        !skipRemoveModelsOnce.get() &&
+          preview.renderedPreviewElementsInstancesFlowForTest().value ==
+            FlowableCollection.Present(emptyList<PsiComposePreviewElementInstance>()) &&
+          refreshManager.getTotalRequestsInQueueForTest() == 0 &&
+          refreshManager.refreshingTypeFlow.value == null
+      }
+      assertThat(surfaceSpy.models).hasSize(2)
+      assertThat(preview.isInvalid()).isTrue()
+
+      val cleanupRefresh = CompletableDeferred<Unit>()
+      preview.requestRefreshForTest(type = ComposePreviewRefreshType.NORMAL, completableDeferred = cleanupRefresh)
+      withContext(Dispatchers.Default) { withTimeout(30.seconds) { cleanupRefresh.await() } }
+      delayUntilCondition(50, timeout = 10.seconds) {
+        refreshManager.getTotalRequestsInQueueForTest() == 0 && refreshManager.refreshingTypeFlow.value == null
+      }
+      assertThat(surfaceSpy.models).isEmpty()
+      assertThat(preview.isInvalid()).isFalse()
+    } finally {
+      cancelBeforeReinflate.set(false)
+      skipRemoveModelsOnce.set(false)
+      PreviewRefreshTracker.cleanAfterTesting(surfaceSpy)
+      AnalyticsSettings.optedIn = wasOptedIn
       preview.onDeactivate()
     }
   }

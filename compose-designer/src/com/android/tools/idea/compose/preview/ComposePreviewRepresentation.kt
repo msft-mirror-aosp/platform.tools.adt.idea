@@ -481,6 +481,12 @@ constructor(
   private val invalidated = AtomicBoolean(true)
 
   /**
+   * Whether the next full refresh must force reinflation because a deferred build refresh was consumed. Preserved across early returns,
+   * failures, cancellations, and [ComposePreviewRefreshType.QUALITY] refreshes.
+   */
+  private val needsReinflateAfterBuild = AtomicBoolean(false)
+
+  /**
    * Tracks whether a non-quality refresh was deferred while [renderingBuildStatusManager] was not ready, so the refresh is re-triggered
    * once [renderingBuildStatusManager.statusFlow] transitions to a renderable state.
    */
@@ -988,7 +994,7 @@ constructor(
             currentStatus = renderingBuildStatusManager::status,
             onStillNotReady = ::requestVisibilityAndNotificationsUpdate,
             onReady = {
-              invalidate()
+              invalidateAfterPendingBuildRefresh()
               requestRefresh()
             },
           )
@@ -1056,6 +1062,7 @@ constructor(
         previewElementsFlow = previewElementsFlow,
         buildSucceededFlow = previewBuildListenersManager.buildSucceededWithoutOverlayInvalidationFlow,
         pendingBuildRefresh = pendingBuildRefresh,
+        invalidateAfterPendingBuildRefresh = ::invalidateAfterPendingBuildRefresh,
       )
     }
 
@@ -1277,13 +1284,15 @@ constructor(
    * the given [ComposePreviewElementInstance]s have completed rendering. If [quickRefresh] is true the preview surfaces for the same
    * [ComposePreviewElementInstance]s do not get reinflated, this allows to save time for e.g. static to animated preview transition. A
    * [ProgressIndicator] that runs while refresh is in progress is given, and this method should return early if the indicator is cancelled.
+   *
+   * @return true if all previews were processed (or none remained on the surface), or false if rendering returned early.
    */
   private suspend fun doRefreshSync(
     filteredPreviews: List<PsiComposePreviewElementInstance>,
     quickRefresh: Boolean,
     progressIndicator: ProgressIndicator,
     refreshEventBuilder: PreviewRefreshEventBuilder?,
-  ) {
+  ): Boolean {
     val numberOfPreviewsToRender = filteredPreviews.size
     if (log.isDebugEnabled) log.debug("doRefresh of $numberOfPreviewsToRender elements.")
     val psiFile =
@@ -1334,6 +1343,7 @@ constructor(
         // TODO(b/160300892): Add better error handling for failed instantiations.
         log.warn("Some preview elements have failed")
       }
+      return showingPreviewElements.size == numberOfPreviewsToRender && (numberOfPreviewsToRender > 0 || surface.models.isEmpty())
     } finally {
       // Restoring the surface visibility after render as it may have been hidden in focus mode.
       withContext(Dispatchers.EDT) {
@@ -1488,7 +1498,7 @@ constructor(
           }
 
         if (prepareResult == PendingBuildRefresh.RefreshPreparationResult.PROCEED_AND_INVALIDATE) {
-          invalidate()
+          invalidateAfterPendingBuildRefresh()
         }
 
         if (Bridge.hasNativeCrash()) {
@@ -1500,14 +1510,13 @@ constructor(
 
         try {
           refreshProgressIndicator.text = message("refresh.progress.indicator.finding.previews")
-          if (composePreviewFlowManager.toRenderPreviewElementsFlow.value !is FlowableCollection.Present) {
+          val toRenderPreviewElements = composePreviewFlowManager.toRenderPreviewElementsFlow.value
+          if (toRenderPreviewElements !is FlowableCollection.Present) {
             requestLogger.debug("The previews have not yet been initialized yet")
             return@launchWithProgress
           }
 
-          val previewsToRender =
-            (composePreviewFlowManager.toRenderPreviewElementsFlow.value as? FlowableCollection.Present)?.asCollection()?.toList()
-              ?: return@launchWithProgress
+          val previewsToRender = toRenderPreviewElements.asCollection().toList()
 
           val renderedPreviews =
             composePreviewFlowManager.renderedPreviewElementsFlow.value
@@ -1547,12 +1556,21 @@ constructor(
             composeWorkBench.updateProgress(message("panel.initializing"))
             postIssueUpdateListenerForUiCheck.deactivate()
             emptyUiCheckPanel.isVisible = previewModeManager.mode.value is PreviewMode.UiCheck
-            doRefreshSync(
-              previewsToRender,
-              refreshRequest.refreshType == ComposePreviewRefreshType.QUICK,
-              refreshProgressIndicator,
-              refreshRequest.refreshEventBuilder,
-            )
+            val reinflateAfterBuild = needsReinflateAfterBuild.getAndSet(false)
+            var reinflateCompleted = false
+            try {
+              reinflateCompleted =
+                doRefreshSync(
+                  previewsToRender,
+                  refreshRequest.refreshType == ComposePreviewRefreshType.QUICK && !reinflateAfterBuild,
+                  refreshProgressIndicator,
+                  refreshRequest.refreshEventBuilder,
+                )
+            } finally {
+              if (reinflateAfterBuild && !reinflateCompleted) {
+                invalidateAfterPendingBuildRefresh()
+              }
+            }
           }
         } catch (t: Throwable) {
           if (t is CancellationException) {
@@ -1619,12 +1637,19 @@ constructor(
     invalidated.set(true)
   }
 
+  private fun invalidateAfterPendingBuildRefresh() {
+    needsReinflateAfterBuild.set(true)
+    invalidate()
+  }
+
   /** Returns if this representation has been invalidated. Only for use in tests. */
   @TestOnly internal fun isInvalid(): Boolean = invalidated.get()
 
   @TestOnly internal fun needsRefreshWhenBuildReadyForTest(): Boolean = pendingBuildRefresh.isPending()
 
   @TestOnly internal fun clearNeedsRefreshWhenBuildReadyForTest() = pendingBuildRefresh.clearForTest()
+
+  @TestOnly internal fun markNeedsRefreshWhenBuildReadyForTest() = pendingBuildRefresh.markPendingForTest()
 
   @TestOnly
   internal fun setQualityManagerForTest(qualityManager: RenderQualityManager) {
