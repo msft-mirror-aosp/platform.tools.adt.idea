@@ -19,6 +19,7 @@ import com.android.tools.idea.gradle.project.sync.GradleSyncInvoker
 import com.android.tools.idea.gradle.project.sync.quickFixes.UpdateGradleJdkConfigurationCompatibleGradleVersionQuickFix
 import com.android.tools.idea.gradle.util.GradleConfigProperties
 import com.android.tools.idea.testing.JdkConstants
+import com.android.tools.idea.testing.awaitGradleStartupActivity
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.runWriteActionAndWait
@@ -59,6 +60,7 @@ class GradleJdkConfigurationUtilsTest : LightPlatformTestCase() {
 
   override fun setUp() {
     super.setUp()
+    awaitGradleStartupActivity(project)
     gradleRootFile = FileUtil.createTempDirectory("gradle-jdk-config-test", null)
     gradleRootPath = FileUtil.toSystemIndependentName(gradleRootFile.absolutePath)
     linkedSettings =
