@@ -163,76 +163,94 @@ class ViewInspectorBuilderTest {
     addManifest(projectRule.fixture)
   }
 
+  private fun attachViewInspector(
+    builder: ViewInspectorBuilder,
+    util: InspectorTestUtil,
+    generator: CommonAttributesInspectorBuilder.TitleGenerator,
+  ) = attachCommonSubBuilder(util, generator) { builder.attachToInspector(util.inspector, util.properties, it) { generator.title } }
+
   @Test
   fun testAllButtonProperties() {
     val util = InspectorTestUtil(projectRule, BUTTON)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, "", ATTR_STYLE)
-    util.checkEditor(2, ANDROID_URI, ATTR_STATE_LIST_ANIMATOR)
-    util.checkEditor(3, ANDROID_URI, ATTR_ON_CLICK)
-    util.checkEditor(4, ANDROID_URI, ATTR_ELEVATION)
-    util.checkEditor(5, ANDROID_URI, ATTR_BACKGROUND)
-    util.checkEditor(6, ANDROID_URI, ATTR_BACKGROUND_TINT)
-    util.checkEditor(7, ANDROID_URI, ATTR_BACKGROUND_TINT_MODE)
-    assertThat(util.inspector.lines).hasSize(8)
+    util.checkTableItems(
+      1,
+      "" to ATTR_STYLE,
+      ANDROID_URI to ATTR_STATE_LIST_ANIMATOR,
+      ANDROID_URI to ATTR_ON_CLICK,
+      ANDROID_URI to ATTR_ELEVATION,
+      ANDROID_URI to ATTR_BACKGROUND,
+      ANDROID_URI to ATTR_BACKGROUND_TINT,
+      ANDROID_URI to ATTR_BACKGROUND_TINT_MODE,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
   fun testButtonWithSomeMissingProperties() {
     val util = InspectorTestUtil(projectRule, BUTTON)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
     util.removeProperty(ANDROID_URI, ATTR_BACKGROUND)
     util.removeProperty(ANDROID_URI, ATTR_BACKGROUND_TINT)
     util.removeProperty(ANDROID_URI, ATTR_ON_CLICK)
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, "", ATTR_STYLE)
-    util.checkEditor(2, ANDROID_URI, ATTR_STATE_LIST_ANIMATOR)
-    util.checkEditor(3, ANDROID_URI, ATTR_ELEVATION)
-    util.checkEditor(4, ANDROID_URI, ATTR_BACKGROUND_TINT_MODE)
-    assertThat(util.inspector.lines).hasSize(5)
+    util.checkTableItems(
+      1,
+      "" to ATTR_STYLE,
+      ANDROID_URI to ATTR_STATE_LIST_ANIMATOR,
+      ANDROID_URI to ATTR_ELEVATION,
+      ANDROID_URI to ATTR_BACKGROUND_TINT_MODE,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
   fun testImageViewWithAppCompatProperties() {
     val util = InspectorTestUtil(projectRule, IMAGE_VIEW)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     addImageViewProperties(util, true)
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, AUTO_URI, ATTR_SRC_COMPAT)
-    util.checkEditor(2, TOOLS_URI, ATTR_SRC_COMPAT)
-    util.checkEditor(3, ANDROID_URI, ATTR_CONTENT_DESCRIPTION)
-    util.checkEditor(4, ANDROID_URI, ATTR_BACKGROUND)
-    util.checkEditor(5, ANDROID_URI, ATTR_SCALE_TYPE)
-    util.checkEditor(6, ANDROID_URI, ATTR_ADJUST_VIEW_BOUNDS)
-    util.checkEditor(7, ANDROID_URI, ATTR_CROP_TO_PADDING)
-    assertThat(util.inspector.lines).hasSize(8)
+    util.checkTableItems(
+      1,
+      AUTO_URI to ATTR_SRC_COMPAT,
+      TOOLS_URI to ATTR_SRC_COMPAT,
+      ANDROID_URI to ATTR_CONTENT_DESCRIPTION,
+      ANDROID_URI to ATTR_BACKGROUND,
+      ANDROID_URI to ATTR_SCALE_TYPE,
+      ANDROID_URI to ATTR_ADJUST_VIEW_BOUNDS,
+      ANDROID_URI to ATTR_CROP_TO_PADDING,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
   fun testImageViewWithoutAppCompatProperties() {
     val util = InspectorTestUtil(projectRule, IMAGE_VIEW)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     addImageViewProperties(util, false)
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, ANDROID_URI, ATTR_SRC)
-    util.checkEditor(2, TOOLS_URI, ATTR_SRC)
-    util.checkEditor(3, ANDROID_URI, ATTR_CONTENT_DESCRIPTION)
-    util.checkEditor(4, ANDROID_URI, ATTR_BACKGROUND)
-    util.checkEditor(5, ANDROID_URI, ATTR_SCALE_TYPE)
-    util.checkEditor(6, ANDROID_URI, ATTR_ADJUST_VIEW_BOUNDS)
-    util.checkEditor(7, ANDROID_URI, ATTR_CROP_TO_PADDING)
-    assertThat(util.inspector.lines).hasSize(8)
+    util.checkTableItems(
+      1,
+      ANDROID_URI to ATTR_SRC,
+      TOOLS_URI to ATTR_SRC,
+      ANDROID_URI to ATTR_CONTENT_DESCRIPTION,
+      ANDROID_URI to ATTR_BACKGROUND,
+      ANDROID_URI to ATTR_SCALE_TYPE,
+      ANDROID_URI to ATTR_ADJUST_VIEW_BOUNDS,
+      ANDROID_URI to ATTR_CROP_TO_PADDING,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
@@ -240,19 +258,22 @@ class ViewInspectorBuilderTest {
     projectRule.fixture.copyFileToProject("material.xml", "res/values/material.xml")
     projectRule.fixture.copyFileToProject("BottomAppBar.java", "src/java/com/google/android/material/bottomappbar/BottomAppBar.java")
     val util = InspectorTestUtil(projectRule, BOTTOM_APP_BAR, parentTag = LINEAR_LAYOUT)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, "", ATTR_STYLE)
-    util.checkEditor(2, AUTO_URI, ATTR_BACKGROUND_TINT)
-    util.checkEditor(3, AUTO_URI, ATTR_FAB_ALIGNMENT_MODE)
-    util.checkEditor(4, AUTO_URI, ATTR_FAB_ANIMATION_MODE)
-    util.checkEditor(5, AUTO_URI, ATTR_FAB_CRADLE_MARGIN)
-    util.checkEditor(6, AUTO_URI, ATTR_FAB_CRADLE_ROUNDED_CORNER_RADIUS)
-    util.checkEditor(7, AUTO_URI, ATTR_FAB_CRADLE_VERTICAL_OFFSET)
-    assertThat(util.inspector.lines).hasSize(8)
+    util.checkTableItems(
+      1,
+      "" to ATTR_STYLE,
+      AUTO_URI to ATTR_BACKGROUND_TINT,
+      AUTO_URI to ATTR_FAB_ALIGNMENT_MODE,
+      AUTO_URI to ATTR_FAB_ANIMATION_MODE,
+      AUTO_URI to ATTR_FAB_CRADLE_MARGIN,
+      AUTO_URI to ATTR_FAB_CRADLE_ROUNDED_CORNER_RADIUS,
+      AUTO_URI to ATTR_FAB_CRADLE_VERTICAL_OFFSET,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
@@ -261,33 +282,36 @@ class ViewInspectorBuilderTest {
     projectRule.fixture.copyFileToProject("AppCompatButton.java", "src/java/android/support/v7/widget/MaterialButton.java")
     projectRule.fixture.copyFileToProject("MaterialButton.java", "src/java/com/google/android/material/button/MaterialButton.java")
     val util = InspectorTestUtil(projectRule, MATERIAL_BUTTON, parentTag = LINEAR_LAYOUT)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
-    assertThat(util.inspector.lines).hasSize(22)
+    runReadAction { attachViewInspector(builder, util, generator) }
+    assertThat(util.inspector.lines).hasSize(2)
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, "", ATTR_STYLE)
-    util.checkEditor(2, ANDROID_URI, ATTR_STATE_LIST_ANIMATOR)
-    util.checkEditor(3, ANDROID_URI, ATTR_ON_CLICK)
-    util.checkEditor(4, ANDROID_URI, ATTR_ELEVATION)
-    util.checkEditor(5, ANDROID_URI, ATTR_INSET_LEFT)
-    util.checkEditor(6, ANDROID_URI, ATTR_INSET_RIGHT)
-    util.checkEditor(7, ANDROID_URI, ATTR_INSET_TOP)
-    util.checkEditor(8, ANDROID_URI, ATTR_INSET_BOTTOM)
-    util.checkEditor(9, ANDROID_URI, ATTR_BACKGROUND)
-    util.checkEditor(10, AUTO_URI, ATTR_BACKGROUND_TINT)
-    util.checkEditor(11, AUTO_URI, ATTR_BACKGROUND_TINT_MODE)
-    util.checkEditor(12, AUTO_URI, ATTR_ICON)
-    util.checkEditor(13, AUTO_URI, ATTR_ICON_PADDING)
-    util.checkEditor(14, AUTO_URI, ATTR_ICON_TINT)
-    util.checkEditor(15, AUTO_URI, ATTR_ICON_TINT_MODE)
-    util.checkEditor(16, AUTO_URI, ATTR_ADDITIONAL_PADDING_START_FOR_ICON)
-    util.checkEditor(17, AUTO_URI, ATTR_ADDITIONAL_PADDING_END_FOR_ICON)
-    util.checkEditor(18, AUTO_URI, ATTR_STROKE_COLOR)
-    util.checkEditor(19, AUTO_URI, ATTR_STROKE_WIDTH)
-    util.checkEditor(20, AUTO_URI, ATTR_CORNER_RADIUS)
-    util.checkEditor(21, AUTO_URI, ATTR_RIPPLE_COLOR)
+    util.checkTableItems(
+      1,
+      "" to ATTR_STYLE,
+      ANDROID_URI to ATTR_STATE_LIST_ANIMATOR,
+      ANDROID_URI to ATTR_ON_CLICK,
+      ANDROID_URI to ATTR_ELEVATION,
+      ANDROID_URI to ATTR_INSET_LEFT,
+      ANDROID_URI to ATTR_INSET_RIGHT,
+      ANDROID_URI to ATTR_INSET_TOP,
+      ANDROID_URI to ATTR_INSET_BOTTOM,
+      ANDROID_URI to ATTR_BACKGROUND,
+      AUTO_URI to ATTR_BACKGROUND_TINT,
+      AUTO_URI to ATTR_BACKGROUND_TINT_MODE,
+      AUTO_URI to ATTR_ICON,
+      AUTO_URI to ATTR_ICON_PADDING,
+      AUTO_URI to ATTR_ICON_TINT,
+      AUTO_URI to ATTR_ICON_TINT_MODE,
+      AUTO_URI to ATTR_ADDITIONAL_PADDING_START_FOR_ICON,
+      AUTO_URI to ATTR_ADDITIONAL_PADDING_END_FOR_ICON,
+      AUTO_URI to ATTR_STROKE_COLOR,
+      AUTO_URI to ATTR_STROKE_WIDTH,
+      AUTO_URI to ATTR_CORNER_RADIUS,
+      AUTO_URI to ATTR_RIPPLE_COLOR,
+    )
   }
 
   @Test
@@ -295,19 +319,22 @@ class ViewInspectorBuilderTest {
     projectRule.fixture.copyFileToProject("material.xml", "res/values/material.xml")
     projectRule.fixture.copyFileToProject("ChipGroup.java", "src/java/com/google/android/material/chip/ChipGroup.java")
     val util = InspectorTestUtil(projectRule, CHIP_GROUP, parentTag = LINEAR_LAYOUT)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, "", ATTR_STYLE)
-    util.checkEditor(2, AUTO_URI, ATTR_CHIP_SPACING)
-    util.checkEditor(3, AUTO_URI, ATTR_CHIP_SPACING_HORIZONTAL)
-    util.checkEditor(4, AUTO_URI, ATTR_CHIP_SPACING_VERTICAL)
-    util.checkEditor(5, AUTO_URI, ATTR_SINGLE_LINE)
-    util.checkEditor(6, AUTO_URI, ATTR_SINGLE_SELECTION)
-    util.checkEditor(7, AUTO_URI, ATTR_CHECKED_CHIP)
-    assertThat(util.inspector.lines).hasSize(8)
+    util.checkTableItems(
+      1,
+      "" to ATTR_STYLE,
+      AUTO_URI to ATTR_CHIP_SPACING,
+      AUTO_URI to ATTR_CHIP_SPACING_HORIZONTAL,
+      AUTO_URI to ATTR_CHIP_SPACING_VERTICAL,
+      AUTO_URI to ATTR_SINGLE_LINE,
+      AUTO_URI to ATTR_SINGLE_SELECTION,
+      AUTO_URI to ATTR_CHECKED_CHIP,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
@@ -317,21 +344,24 @@ class ViewInspectorBuilderTest {
     projectRule.fixture.copyFileToProject("Chip.java", "src/java/com/google/android/material/chip/Chip.java")
     projectRule.fixture.copyFileToProject("ChipGroup.java", "src/java/com/google/android/material/chip/ChipGroup.java")
     val util = InspectorTestUtil(projectRule, CHIP, parentTag = CHIP_GROUP)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, "", ATTR_STYLE)
-    util.checkEditor(2, ANDROID_URI, ATTR_CHECKABLE)
-    util.checkEditor(3, ANDROID_URI, ATTR_TEXT)
-    util.checkEditor(4, AUTO_URI, ATTR_CHIP_ICON)
-    util.checkEditor(5, AUTO_URI, ATTR_CHIP_ICON_VISIBLE)
-    util.checkEditor(6, AUTO_URI, ATTR_CHECKED_ICON)
-    util.checkEditor(7, AUTO_URI, ATTR_CHECKED_ICON_VISIBLE)
-    util.checkEditor(8, AUTO_URI, ATTR_CLOSE_ICON)
-    util.checkEditor(9, AUTO_URI, ATTR_CLOSE_ICON_VISIBLE)
-    assertThat(util.inspector.lines).hasSize(10)
+    util.checkTableItems(
+      1,
+      "" to ATTR_STYLE,
+      ANDROID_URI to ATTR_CHECKABLE,
+      ANDROID_URI to ATTR_TEXT,
+      AUTO_URI to ATTR_CHIP_ICON,
+      AUTO_URI to ATTR_CHIP_ICON_VISIBLE,
+      AUTO_URI to ATTR_CHECKED_ICON,
+      AUTO_URI to ATTR_CHECKED_ICON_VISIBLE,
+      AUTO_URI to ATTR_CLOSE_ICON,
+      AUTO_URI to ATTR_CLOSE_ICON_VISIBLE,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
@@ -339,20 +369,23 @@ class ViewInspectorBuilderTest {
     projectRule.fixture.copyFileToProject("material.xml", "res/values/material.xml")
     projectRule.fixture.copyFileToProject("BottomNavigationView.java", "src/java/android/support/design/widget/BottomNavigationView.java")
     val util = InspectorTestUtil(projectRule, BOTTOM_NAVIGATION_VIEW.oldName(), parentTag = LINEAR_LAYOUT)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, "", ATTR_STYLE)
-    util.checkEditor(2, AUTO_URI, ATTR_ITEM_HORIZONTAL_TRANSLATION_ENABLED)
-    util.checkEditor(3, AUTO_URI, ATTR_LABEL_VISIBILITY_MODE)
-    util.checkEditor(4, AUTO_URI, ATTR_ITEM_ICON_TINT)
-    util.checkEditor(5, AUTO_URI, ATTR_MENU)
-    util.checkEditor(6, AUTO_URI, ATTR_ITEM_BACKGROUND)
-    util.checkEditor(7, AUTO_URI, ATTR_ITEM_TEXT_COLOR)
-    util.checkEditor(8, AUTO_URI, ATTR_ELEVATION)
-    assertThat(util.inspector.lines).hasSize(9)
+    util.checkTableItems(
+      1,
+      "" to ATTR_STYLE,
+      AUTO_URI to ATTR_ITEM_HORIZONTAL_TRANSLATION_ENABLED,
+      AUTO_URI to ATTR_LABEL_VISIBILITY_MODE,
+      AUTO_URI to ATTR_ITEM_ICON_TINT,
+      AUTO_URI to ATTR_MENU,
+      AUTO_URI to ATTR_ITEM_BACKGROUND,
+      AUTO_URI to ATTR_ITEM_TEXT_COLOR,
+      AUTO_URI to ATTR_ELEVATION,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
@@ -363,20 +396,23 @@ class ViewInspectorBuilderTest {
       "src/java/com/google/android/material/bottomnavigation/BottomNavigationView.java",
     )
     val util = InspectorTestUtil(projectRule, BOTTOM_NAVIGATION_VIEW.newName(), parentTag = LINEAR_LAYOUT)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, "", ATTR_STYLE)
-    util.checkEditor(2, AUTO_URI, ATTR_ITEM_HORIZONTAL_TRANSLATION_ENABLED)
-    util.checkEditor(3, AUTO_URI, ATTR_LABEL_VISIBILITY_MODE)
-    util.checkEditor(4, AUTO_URI, ATTR_ITEM_ICON_TINT)
-    util.checkEditor(5, AUTO_URI, ATTR_MENU)
-    util.checkEditor(6, AUTO_URI, ATTR_ITEM_BACKGROUND)
-    util.checkEditor(7, AUTO_URI, ATTR_ITEM_TEXT_COLOR)
-    util.checkEditor(8, AUTO_URI, ATTR_ELEVATION)
-    assertThat(util.inspector.lines).hasSize(9)
+    util.checkTableItems(
+      1,
+      "" to ATTR_STYLE,
+      AUTO_URI to ATTR_ITEM_HORIZONTAL_TRANSLATION_ENABLED,
+      AUTO_URI to ATTR_LABEL_VISIBILITY_MODE,
+      AUTO_URI to ATTR_ITEM_ICON_TINT,
+      AUTO_URI to ATTR_MENU,
+      AUTO_URI to ATTR_ITEM_BACKGROUND,
+      AUTO_URI to ATTR_ITEM_TEXT_COLOR,
+      AUTO_URI to ATTR_ELEVATION,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
@@ -387,28 +423,31 @@ class ViewInspectorBuilderTest {
       "src/java/android/support/design/floatingactionbutton/FloatingActionButton.java",
     )
     val util = InspectorTestUtil(projectRule, FLOATING_ACTION_BUTTON.oldName(), parentTag = LINEAR_LAYOUT)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, ANDROID_URI, ATTR_SRC)
-    util.checkEditor(2, "", ATTR_STYLE)
-    util.checkEditor(3, AUTO_URI, ATTR_BACKGROUND_TINT)
-    util.checkEditor(4, AUTO_URI, ATTR_BACKGROUND_TINT_MODE)
-    util.checkEditor(5, AUTO_URI, ATTR_RIPPLE_COLOR)
-    util.checkEditor(6, ANDROID_URI, ATTR_TINT)
-    util.checkEditor(7, AUTO_URI, ATTR_FAB_SIZE)
-    util.checkEditor(8, AUTO_URI, ATTR_FAB_CUSTOM_SIZE)
-    util.checkEditor(9, AUTO_URI, ATTR_ELEVATION)
-    util.checkEditor(10, AUTO_URI, ATTR_HOVERED_FOCUSED_TRANSLATION_Z)
-    util.checkEditor(11, AUTO_URI, ATTR_PRESSED_TRANSLATION_Z)
-    util.checkEditor(12, AUTO_URI, ATTR_BORDER_WIDTH)
-    util.checkEditor(13, AUTO_URI, ATTR_COMPAT_PADDING)
-    util.checkEditor(14, AUTO_URI, ATTR_MAX_IMAGE_SIZE)
-    util.checkEditor(15, AUTO_URI, ATTR_SHOW_MOTION_SPEC)
-    util.checkEditor(16, AUTO_URI, ATTR_HIDE_MOTION_SPEC)
-    assertThat(util.inspector.lines).hasSize(17)
+    util.checkTableItems(
+      1,
+      ANDROID_URI to ATTR_SRC,
+      "" to ATTR_STYLE,
+      AUTO_URI to ATTR_BACKGROUND_TINT,
+      AUTO_URI to ATTR_BACKGROUND_TINT_MODE,
+      AUTO_URI to ATTR_RIPPLE_COLOR,
+      ANDROID_URI to ATTR_TINT,
+      AUTO_URI to ATTR_FAB_SIZE,
+      AUTO_URI to ATTR_FAB_CUSTOM_SIZE,
+      AUTO_URI to ATTR_ELEVATION,
+      AUTO_URI to ATTR_HOVERED_FOCUSED_TRANSLATION_Z,
+      AUTO_URI to ATTR_PRESSED_TRANSLATION_Z,
+      AUTO_URI to ATTR_BORDER_WIDTH,
+      AUTO_URI to ATTR_COMPAT_PADDING,
+      AUTO_URI to ATTR_MAX_IMAGE_SIZE,
+      AUTO_URI to ATTR_SHOW_MOTION_SPEC,
+      AUTO_URI to ATTR_HIDE_MOTION_SPEC,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
@@ -419,28 +458,31 @@ class ViewInspectorBuilderTest {
       "src/java/com/google/android/material/floatingactionbutton/FloatingActionButton.java",
     )
     val util = InspectorTestUtil(projectRule, FLOATING_ACTION_BUTTON.newName(), parentTag = LINEAR_LAYOUT)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, ANDROID_URI, ATTR_SRC)
-    util.checkEditor(2, "", ATTR_STYLE)
-    util.checkEditor(3, AUTO_URI, ATTR_BACKGROUND_TINT)
-    util.checkEditor(4, AUTO_URI, ATTR_BACKGROUND_TINT_MODE)
-    util.checkEditor(5, AUTO_URI, ATTR_RIPPLE_COLOR)
-    util.checkEditor(6, ANDROID_URI, ATTR_TINT)
-    util.checkEditor(7, AUTO_URI, ATTR_FAB_SIZE)
-    util.checkEditor(8, AUTO_URI, ATTR_FAB_CUSTOM_SIZE)
-    util.checkEditor(9, AUTO_URI, ATTR_ELEVATION)
-    util.checkEditor(10, AUTO_URI, ATTR_HOVERED_FOCUSED_TRANSLATION_Z)
-    util.checkEditor(11, AUTO_URI, ATTR_PRESSED_TRANSLATION_Z)
-    util.checkEditor(12, AUTO_URI, ATTR_BORDER_WIDTH)
-    util.checkEditor(13, AUTO_URI, ATTR_COMPAT_PADDING)
-    util.checkEditor(14, AUTO_URI, ATTR_MAX_IMAGE_SIZE)
-    util.checkEditor(15, AUTO_URI, ATTR_SHOW_MOTION_SPEC)
-    util.checkEditor(16, AUTO_URI, ATTR_HIDE_MOTION_SPEC)
-    assertThat(util.inspector.lines).hasSize(17)
+    util.checkTableItems(
+      1,
+      ANDROID_URI to ATTR_SRC,
+      "" to ATTR_STYLE,
+      AUTO_URI to ATTR_BACKGROUND_TINT,
+      AUTO_URI to ATTR_BACKGROUND_TINT_MODE,
+      AUTO_URI to ATTR_RIPPLE_COLOR,
+      ANDROID_URI to ATTR_TINT,
+      AUTO_URI to ATTR_FAB_SIZE,
+      AUTO_URI to ATTR_FAB_CUSTOM_SIZE,
+      AUTO_URI to ATTR_ELEVATION,
+      AUTO_URI to ATTR_HOVERED_FOCUSED_TRANSLATION_Z,
+      AUTO_URI to ATTR_PRESSED_TRANSLATION_Z,
+      AUTO_URI to ATTR_BORDER_WIDTH,
+      AUTO_URI to ATTR_COMPAT_PADDING,
+      AUTO_URI to ATTR_MAX_IMAGE_SIZE,
+      AUTO_URI to ATTR_SHOW_MOTION_SPEC,
+      AUTO_URI to ATTR_HIDE_MOTION_SPEC,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
@@ -448,40 +490,43 @@ class ViewInspectorBuilderTest {
     projectRule.fixture.copyFileToProject("material.xml", "res/values/material.xml")
     projectRule.fixture.copyFileToProject("TabLayout.java", "src/java/android/support/design/TabLayout.java")
     val util = InspectorTestUtil(projectRule, TAB_LAYOUT.oldName(), parentTag = LINEAR_LAYOUT)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, "", ATTR_STYLE)
-    util.checkEditor(2, AUTO_URI, ATTR_TAB_INDICATOR_COLOR)
-    util.checkEditor(3, AUTO_URI, ATTR_TAB_INDICATOR_HEIGHT)
-    util.checkEditor(4, AUTO_URI, ATTR_TAB_CONTENT_START)
-    util.checkEditor(5, AUTO_URI, ATTR_TAB_BACKGROUND)
-    util.checkEditor(6, AUTO_URI, ATTR_TAB_INDICATOR)
-    util.checkEditor(7, AUTO_URI, ATTR_TAB_INDICATOR_GRAVITY)
-    util.checkEditor(8, AUTO_URI, ATTR_TAB_INDICATOR_ANIMATION_DURATION)
-    util.checkEditor(9, AUTO_URI, ATTR_TAB_INDICATOR_FULL_WIDTH)
-    util.checkEditor(10, AUTO_URI, ATTR_TAB_MODE)
-    util.checkEditor(11, AUTO_URI, ATTR_TAB_GRAVITY)
-    util.checkEditor(12, AUTO_URI, ATTR_TAB_INLINE_LABEL)
-    util.checkEditor(13, AUTO_URI, ATTR_TAB_MIN_WIDTH)
-    util.checkEditor(14, AUTO_URI, ATTR_TAB_MAX_WIDTH)
-    util.checkEditor(15, AUTO_URI, ATTR_TAB_TEXT_APPEARANCE)
-    util.checkEditor(16, AUTO_URI, ATTR_TAB_TEXT_COLOR)
-    util.checkEditor(17, AUTO_URI, ATTR_TAB_SELECTED_TEXT_COLOR)
-    util.checkEditor(18, AUTO_URI, ATTR_TAB_PADDING)
-    util.checkEditor(19, AUTO_URI, ATTR_TAB_PADDING_START)
-    util.checkEditor(20, AUTO_URI, ATTR_TAB_PADDING_END)
-    util.checkEditor(21, AUTO_URI, ATTR_TAB_PADDING_TOP)
-    util.checkEditor(22, AUTO_URI, ATTR_TAB_PADDING_BOTTOM)
-    util.checkEditor(23, AUTO_URI, ATTR_TAB_ICON_TINT)
-    util.checkEditor(24, AUTO_URI, ATTR_TAB_ICON_TINT_MODE)
-    util.checkEditor(25, AUTO_URI, ATTR_TAB_RIPPLE_COLOR)
-    util.checkEditor(26, AUTO_URI, ATTR_TAB_UNBOUNDED_RIPPLE)
-    util.checkEditor(27, ANDROID_URI, ATTR_THEME)
-    util.checkEditor(28, ANDROID_URI, ATTR_BACKGROUND)
-    assertThat(util.inspector.lines).hasSize(29)
+    util.checkTableItems(
+      1,
+      "" to ATTR_STYLE,
+      AUTO_URI to ATTR_TAB_INDICATOR_COLOR,
+      AUTO_URI to ATTR_TAB_INDICATOR_HEIGHT,
+      AUTO_URI to ATTR_TAB_CONTENT_START,
+      AUTO_URI to ATTR_TAB_BACKGROUND,
+      AUTO_URI to ATTR_TAB_INDICATOR,
+      AUTO_URI to ATTR_TAB_INDICATOR_GRAVITY,
+      AUTO_URI to ATTR_TAB_INDICATOR_ANIMATION_DURATION,
+      AUTO_URI to ATTR_TAB_INDICATOR_FULL_WIDTH,
+      AUTO_URI to ATTR_TAB_MODE,
+      AUTO_URI to ATTR_TAB_GRAVITY,
+      AUTO_URI to ATTR_TAB_INLINE_LABEL,
+      AUTO_URI to ATTR_TAB_MIN_WIDTH,
+      AUTO_URI to ATTR_TAB_MAX_WIDTH,
+      AUTO_URI to ATTR_TAB_TEXT_APPEARANCE,
+      AUTO_URI to ATTR_TAB_TEXT_COLOR,
+      AUTO_URI to ATTR_TAB_SELECTED_TEXT_COLOR,
+      AUTO_URI to ATTR_TAB_PADDING,
+      AUTO_URI to ATTR_TAB_PADDING_START,
+      AUTO_URI to ATTR_TAB_PADDING_END,
+      AUTO_URI to ATTR_TAB_PADDING_TOP,
+      AUTO_URI to ATTR_TAB_PADDING_BOTTOM,
+      AUTO_URI to ATTR_TAB_ICON_TINT,
+      AUTO_URI to ATTR_TAB_ICON_TINT_MODE,
+      AUTO_URI to ATTR_TAB_RIPPLE_COLOR,
+      AUTO_URI to ATTR_TAB_UNBOUNDED_RIPPLE,
+      ANDROID_URI to ATTR_THEME,
+      ANDROID_URI to ATTR_BACKGROUND,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
@@ -489,40 +534,43 @@ class ViewInspectorBuilderTest {
     projectRule.fixture.copyFileToProject("material.xml", "res/values/material.xml")
     projectRule.fixture.copyFileToProject("TabLayoutX.java", "src/java/com/google/android/material/tabs/TabLayout.java")
     val util = InspectorTestUtil(projectRule, TAB_LAYOUT.newName(), parentTag = LINEAR_LAYOUT)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, "", ATTR_STYLE)
-    util.checkEditor(2, AUTO_URI, ATTR_TAB_INDICATOR_COLOR)
-    util.checkEditor(3, AUTO_URI, ATTR_TAB_INDICATOR_HEIGHT)
-    util.checkEditor(4, AUTO_URI, ATTR_TAB_CONTENT_START)
-    util.checkEditor(5, AUTO_URI, ATTR_TAB_BACKGROUND)
-    util.checkEditor(6, AUTO_URI, ATTR_TAB_INDICATOR)
-    util.checkEditor(7, AUTO_URI, ATTR_TAB_INDICATOR_GRAVITY)
-    util.checkEditor(8, AUTO_URI, ATTR_TAB_INDICATOR_ANIMATION_DURATION)
-    util.checkEditor(9, AUTO_URI, ATTR_TAB_INDICATOR_FULL_WIDTH)
-    util.checkEditor(10, AUTO_URI, ATTR_TAB_MODE)
-    util.checkEditor(11, AUTO_URI, ATTR_TAB_GRAVITY)
-    util.checkEditor(12, AUTO_URI, ATTR_TAB_INLINE_LABEL)
-    util.checkEditor(13, AUTO_URI, ATTR_TAB_MIN_WIDTH)
-    util.checkEditor(14, AUTO_URI, ATTR_TAB_MAX_WIDTH)
-    util.checkEditor(15, AUTO_URI, ATTR_TAB_TEXT_APPEARANCE)
-    util.checkEditor(16, AUTO_URI, ATTR_TAB_TEXT_COLOR)
-    util.checkEditor(17, AUTO_URI, ATTR_TAB_SELECTED_TEXT_COLOR)
-    util.checkEditor(18, AUTO_URI, ATTR_TAB_PADDING)
-    util.checkEditor(19, AUTO_URI, ATTR_TAB_PADDING_START)
-    util.checkEditor(20, AUTO_URI, ATTR_TAB_PADDING_END)
-    util.checkEditor(21, AUTO_URI, ATTR_TAB_PADDING_TOP)
-    util.checkEditor(22, AUTO_URI, ATTR_TAB_PADDING_BOTTOM)
-    util.checkEditor(23, AUTO_URI, ATTR_TAB_ICON_TINT)
-    util.checkEditor(24, AUTO_URI, ATTR_TAB_ICON_TINT_MODE)
-    util.checkEditor(25, AUTO_URI, ATTR_TAB_RIPPLE_COLOR)
-    util.checkEditor(26, AUTO_URI, ATTR_TAB_UNBOUNDED_RIPPLE)
-    util.checkEditor(27, ANDROID_URI, ATTR_THEME)
-    util.checkEditor(28, ANDROID_URI, ATTR_BACKGROUND)
-    assertThat(util.inspector.lines).hasSize(29)
+    util.checkTableItems(
+      1,
+      "" to ATTR_STYLE,
+      AUTO_URI to ATTR_TAB_INDICATOR_COLOR,
+      AUTO_URI to ATTR_TAB_INDICATOR_HEIGHT,
+      AUTO_URI to ATTR_TAB_CONTENT_START,
+      AUTO_URI to ATTR_TAB_BACKGROUND,
+      AUTO_URI to ATTR_TAB_INDICATOR,
+      AUTO_URI to ATTR_TAB_INDICATOR_GRAVITY,
+      AUTO_URI to ATTR_TAB_INDICATOR_ANIMATION_DURATION,
+      AUTO_URI to ATTR_TAB_INDICATOR_FULL_WIDTH,
+      AUTO_URI to ATTR_TAB_MODE,
+      AUTO_URI to ATTR_TAB_GRAVITY,
+      AUTO_URI to ATTR_TAB_INLINE_LABEL,
+      AUTO_URI to ATTR_TAB_MIN_WIDTH,
+      AUTO_URI to ATTR_TAB_MAX_WIDTH,
+      AUTO_URI to ATTR_TAB_TEXT_APPEARANCE,
+      AUTO_URI to ATTR_TAB_TEXT_COLOR,
+      AUTO_URI to ATTR_TAB_SELECTED_TEXT_COLOR,
+      AUTO_URI to ATTR_TAB_PADDING,
+      AUTO_URI to ATTR_TAB_PADDING_START,
+      AUTO_URI to ATTR_TAB_PADDING_END,
+      AUTO_URI to ATTR_TAB_PADDING_TOP,
+      AUTO_URI to ATTR_TAB_PADDING_BOTTOM,
+      AUTO_URI to ATTR_TAB_ICON_TINT,
+      AUTO_URI to ATTR_TAB_ICON_TINT_MODE,
+      AUTO_URI to ATTR_TAB_RIPPLE_COLOR,
+      AUTO_URI to ATTR_TAB_UNBOUNDED_RIPPLE,
+      ANDROID_URI to ATTR_THEME,
+      ANDROID_URI to ATTR_BACKGROUND,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
@@ -530,36 +578,39 @@ class ViewInspectorBuilderTest {
     projectRule.fixture.copyFileToProject("material.xml", "res/values/material.xml")
     projectRule.fixture.copyFileToProject("TextInputLayout.java", "src/java/android/support/design/text/TextInputLayout.java")
     val util = InspectorTestUtil(projectRule, TEXT_INPUT_LAYOUT.oldName(), parentTag = LINEAR_LAYOUT)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, ANDROID_URI, ATTR_TEXT_COLOR_HINT)
-    util.checkEditor(2, ANDROID_URI, ATTR_HINT)
-    util.checkEditor(3, AUTO_URI, ATTR_HINT_ENABLED)
-    util.checkEditor(4, AUTO_URI, ATTR_HINT_ANIMATION_ENABLED)
-    util.checkEditor(5, AUTO_URI, ATTR_HINT_TEXT_APPEARANCE)
-    util.checkEditor(6, AUTO_URI, ATTR_HELPER_TEXT)
-    util.checkEditor(7, AUTO_URI, ATTR_HELPER_TEXT_ENABLED)
-    util.checkEditor(8, AUTO_URI, ATTR_HELPER_TEXT_TEXT_APPEARANCE)
-    util.checkEditor(9, AUTO_URI, ATTR_ERROR_ENABLED)
-    util.checkEditor(10, AUTO_URI, ATTR_ERROR_TEXT_APPEARANCE)
-    util.checkEditor(11, AUTO_URI, ATTR_COUNTER_ENABLED)
-    util.checkEditor(12, AUTO_URI, ATTR_COUNTER_MAX_LENGTH)
-    util.checkEditor(13, AUTO_URI, ATTR_COUNTER_TEXT_APPEARANCE)
-    util.checkEditor(14, AUTO_URI, ATTR_COUNTER_OVERFLOW_TEXT_APPEARANCE)
-    util.checkEditor(15, AUTO_URI, ATTR_PASSWORD_TOGGLE_ENABLED)
-    util.checkEditor(16, AUTO_URI, ATTR_PASSWORD_TOGGLE_DRAWABLE)
-    util.checkEditor(17, AUTO_URI, ATTR_PASSWORD_TOGGLE_CONTENT_DESCRIPTION)
-    util.checkEditor(18, AUTO_URI, ATTR_PASSWORD_TOGGLE_TINT)
-    util.checkEditor(19, AUTO_URI, ATTR_PASSWORD_TOGGLE_TINT_MODE)
-    util.checkEditor(20, AUTO_URI, ATTR_BOX_BACKGROUND_MODE)
-    util.checkEditor(21, AUTO_URI, ATTR_BOX_COLLAPSED_PADDING_TOP)
-    util.checkEditor(22, AUTO_URI, ATTR_BOX_STROKE_COLOR)
-    util.checkEditor(23, AUTO_URI, ATTR_BOX_BACKGROUND_COLOR)
-    util.checkEditor(24, AUTO_URI, ATTR_BOX_STROKE_WIDTH)
-    assertThat(util.inspector.lines).hasSize(25)
+    util.checkTableItems(
+      1,
+      ANDROID_URI to ATTR_TEXT_COLOR_HINT,
+      ANDROID_URI to ATTR_HINT,
+      AUTO_URI to ATTR_HINT_ENABLED,
+      AUTO_URI to ATTR_HINT_ANIMATION_ENABLED,
+      AUTO_URI to ATTR_HINT_TEXT_APPEARANCE,
+      AUTO_URI to ATTR_HELPER_TEXT,
+      AUTO_URI to ATTR_HELPER_TEXT_ENABLED,
+      AUTO_URI to ATTR_HELPER_TEXT_TEXT_APPEARANCE,
+      AUTO_URI to ATTR_ERROR_ENABLED,
+      AUTO_URI to ATTR_ERROR_TEXT_APPEARANCE,
+      AUTO_URI to ATTR_COUNTER_ENABLED,
+      AUTO_URI to ATTR_COUNTER_MAX_LENGTH,
+      AUTO_URI to ATTR_COUNTER_TEXT_APPEARANCE,
+      AUTO_URI to ATTR_COUNTER_OVERFLOW_TEXT_APPEARANCE,
+      AUTO_URI to ATTR_PASSWORD_TOGGLE_ENABLED,
+      AUTO_URI to ATTR_PASSWORD_TOGGLE_DRAWABLE,
+      AUTO_URI to ATTR_PASSWORD_TOGGLE_CONTENT_DESCRIPTION,
+      AUTO_URI to ATTR_PASSWORD_TOGGLE_TINT,
+      AUTO_URI to ATTR_PASSWORD_TOGGLE_TINT_MODE,
+      AUTO_URI to ATTR_BOX_BACKGROUND_MODE,
+      AUTO_URI to ATTR_BOX_COLLAPSED_PADDING_TOP,
+      AUTO_URI to ATTR_BOX_STROKE_COLOR,
+      AUTO_URI to ATTR_BOX_BACKGROUND_COLOR,
+      AUTO_URI to ATTR_BOX_STROKE_WIDTH,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
@@ -567,36 +618,39 @@ class ViewInspectorBuilderTest {
     projectRule.fixture.copyFileToProject("material.xml", "res/values/material.xml")
     projectRule.fixture.copyFileToProject("TextInputLayoutX.java", "src/java/com/google/android/material/textfield/TextInputLayout.java")
     val util = InspectorTestUtil(projectRule, TEXT_INPUT_LAYOUT.newName(), parentTag = LINEAR_LAYOUT)
-    val builder = ViewInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = ViewInspectorBuilder(projectRule.project)
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     util.loadProperties()
-    runReadAction { builder.attachToInspector(util.inspector, util.properties) { generator.title } }
+    runReadAction { attachViewInspector(builder, util, generator) }
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, ANDROID_URI, ATTR_TEXT_COLOR_HINT)
-    util.checkEditor(2, ANDROID_URI, ATTR_HINT)
-    util.checkEditor(3, AUTO_URI, ATTR_HINT_ENABLED)
-    util.checkEditor(4, AUTO_URI, ATTR_HINT_ANIMATION_ENABLED)
-    util.checkEditor(5, AUTO_URI, ATTR_HINT_TEXT_APPEARANCE)
-    util.checkEditor(6, AUTO_URI, ATTR_HELPER_TEXT)
-    util.checkEditor(7, AUTO_URI, ATTR_HELPER_TEXT_ENABLED)
-    util.checkEditor(8, AUTO_URI, ATTR_HELPER_TEXT_TEXT_APPEARANCE)
-    util.checkEditor(9, AUTO_URI, ATTR_ERROR_ENABLED)
-    util.checkEditor(10, AUTO_URI, ATTR_ERROR_TEXT_APPEARANCE)
-    util.checkEditor(11, AUTO_URI, ATTR_COUNTER_ENABLED)
-    util.checkEditor(12, AUTO_URI, ATTR_COUNTER_MAX_LENGTH)
-    util.checkEditor(13, AUTO_URI, ATTR_COUNTER_TEXT_APPEARANCE)
-    util.checkEditor(14, AUTO_URI, ATTR_COUNTER_OVERFLOW_TEXT_APPEARANCE)
-    util.checkEditor(15, AUTO_URI, ATTR_PASSWORD_TOGGLE_ENABLED)
-    util.checkEditor(16, AUTO_URI, ATTR_PASSWORD_TOGGLE_DRAWABLE)
-    util.checkEditor(17, AUTO_URI, ATTR_PASSWORD_TOGGLE_CONTENT_DESCRIPTION)
-    util.checkEditor(18, AUTO_URI, ATTR_PASSWORD_TOGGLE_TINT)
-    util.checkEditor(19, AUTO_URI, ATTR_PASSWORD_TOGGLE_TINT_MODE)
-    util.checkEditor(20, AUTO_URI, ATTR_BOX_BACKGROUND_MODE)
-    util.checkEditor(21, AUTO_URI, ATTR_BOX_COLLAPSED_PADDING_TOP)
-    util.checkEditor(22, AUTO_URI, ATTR_BOX_STROKE_COLOR)
-    util.checkEditor(23, AUTO_URI, ATTR_BOX_BACKGROUND_COLOR)
-    util.checkEditor(24, AUTO_URI, ATTR_BOX_STROKE_WIDTH)
-    assertThat(util.inspector.lines).hasSize(25)
+    util.checkTableItems(
+      1,
+      ANDROID_URI to ATTR_TEXT_COLOR_HINT,
+      ANDROID_URI to ATTR_HINT,
+      AUTO_URI to ATTR_HINT_ENABLED,
+      AUTO_URI to ATTR_HINT_ANIMATION_ENABLED,
+      AUTO_URI to ATTR_HINT_TEXT_APPEARANCE,
+      AUTO_URI to ATTR_HELPER_TEXT,
+      AUTO_URI to ATTR_HELPER_TEXT_ENABLED,
+      AUTO_URI to ATTR_HELPER_TEXT_TEXT_APPEARANCE,
+      AUTO_URI to ATTR_ERROR_ENABLED,
+      AUTO_URI to ATTR_ERROR_TEXT_APPEARANCE,
+      AUTO_URI to ATTR_COUNTER_ENABLED,
+      AUTO_URI to ATTR_COUNTER_MAX_LENGTH,
+      AUTO_URI to ATTR_COUNTER_TEXT_APPEARANCE,
+      AUTO_URI to ATTR_COUNTER_OVERFLOW_TEXT_APPEARANCE,
+      AUTO_URI to ATTR_PASSWORD_TOGGLE_ENABLED,
+      AUTO_URI to ATTR_PASSWORD_TOGGLE_DRAWABLE,
+      AUTO_URI to ATTR_PASSWORD_TOGGLE_CONTENT_DESCRIPTION,
+      AUTO_URI to ATTR_PASSWORD_TOGGLE_TINT,
+      AUTO_URI to ATTR_PASSWORD_TOGGLE_TINT_MODE,
+      AUTO_URI to ATTR_BOX_BACKGROUND_MODE,
+      AUTO_URI to ATTR_BOX_COLLAPSED_PADDING_TOP,
+      AUTO_URI to ATTR_BOX_STROKE_COLOR,
+      AUTO_URI to ATTR_BOX_BACKGROUND_COLOR,
+      AUTO_URI to ATTR_BOX_STROKE_WIDTH,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   private fun addImageViewProperties(util: InspectorTestUtil, withAppCompat: Boolean) {

@@ -18,65 +18,56 @@ package com.android.tools.idea.uibuilder.property.inspector
 import com.android.SdkConstants.ANDROID_URI
 import com.android.SdkConstants.ATTR_ALPHA
 import com.android.tools.idea.uibuilder.property.NlPropertyItem
-import com.android.tools.property.panel.api.EditorProvider
 import com.android.tools.property.panel.api.InspectorBuilder
 import com.android.tools.property.panel.api.InspectorLineModel
 import com.android.tools.property.panel.api.InspectorPanel
 import com.android.tools.property.panel.api.PropertiesTable
+import com.android.tools.property.panel.api.TableUIProvider
 import com.google.common.annotations.VisibleForTesting
 import com.intellij.openapi.project.Project
 
-class CommonAttributesInspectorBuilder(project: Project, private val editorProvider: EditorProvider<NlPropertyItem>) :
-  InspectorBuilder<NlPropertyItem> {
+class CommonAttributesInspectorBuilder(project: Project, tableUIProvider: TableUIProvider) : InspectorBuilder<NlPropertyItem> {
 
-  private val viewInspector = ViewInspectorBuilder(project, editorProvider)
-  private val textInspector = TextViewInspectorBuilder(editorProvider)
-  private val progressBarInspector = ProgressBarInspectorBuilder(editorProvider)
-  private val constraintLayoutFlowInspector = ConstraintLayoutFlowInspectorBuilder(editorProvider)
+  private val commonTableUIProvider = tableUIProvider.withCommonToggleEditors()
+  private val viewInspector = ViewInspectorBuilder(project)
+  private val textInspector = TextViewInspectorBuilder()
+  private val progressBarInspector = ProgressBarInspectorBuilder()
+  private val constraintLayoutFlowInspector = ConstraintLayoutFlowInspectorBuilder()
 
   override fun resetCache() {
     viewInspector.resetCache()
+    commonTableUIProvider.resetCache()
   }
 
   override fun attachToInspector(inspector: InspectorPanel, properties: PropertiesTable<NlPropertyItem>) {
+    commonTableUIProvider.resetCache()
     if (!InspectorSection.COMMON.visible) {
       return
     }
     val generator = TitleGenerator(inspector)
-    viewInspector.attachToInspector(inspector, properties) { generator.title }
-    textInspector.attachToInspector(inspector, properties) { generator.title }
-    progressBarInspector.attachToInspector(inspector, properties) { generator.title }
-    constraintLayoutFlowInspector.attachToInspector(inspector, properties) { generator.title }
-    addCommonForAll(inspector, properties, generator)
+    val itemProviders = mutableListOf<() -> List<NlPropertyItem>>()
+    viewInspector.attachToInspector(inspector, properties, itemProviders) { generator.title }
+    textInspector.attachToInspector(properties, itemProviders)
+    progressBarInspector.attachToInspector(properties, itemProviders)
+    constraintLayoutFlowInspector.attachToInspector(properties, itemProviders)
+    // Flow is a VirtualLayout helper, so android:alpha is omitted from Common Attributes.
+    if ((itemProviders.isNotEmpty() || generator.titleAdded) && !ConstraintLayoutFlowInspectorBuilder.isApplicable(properties)) {
+      properties.getOrNull(ANDROID_URI, ATTR_ALPHA)?.let { alpha -> itemProviders.add { listOf(alpha) } }
+    }
+    if (itemProviders.isNotEmpty()) {
+      val tableModel = PropertyListTableModel { itemProviders.flatMap { it() }.distinct() }
+      inspector.addTable(tableModel, false, commonTableUIProvider, emptyList(), generator.title)
+    }
   }
 
   @VisibleForTesting
   class TitleGenerator(val inspector: InspectorPanel) {
     private var titleHolder: InspectorLineModel? = null
 
-    var titleAdded = false
-      private set
+    val titleAdded: Boolean
+      get() = titleHolder != null
 
     val title: InspectorLineModel
-      get() {
-        val line = titleHolder ?: inspector.addExpandableTitle(InspectorSection.COMMON.title)
-        titleHolder = line
-        titleAdded = true
-        return line
-      }
-  }
-
-  private fun addCommonForAll(inspector: InspectorPanel, properties: PropertiesTable<NlPropertyItem>, generator: TitleGenerator) {
-    if (!generator.titleAdded) {
-      // Only add the common elements if the basic section was added already.
-      return
-    }
-    addIfExist(inspector, properties.getOrNull(ANDROID_URI, ATTR_ALPHA), generator.title)
-  }
-
-  private fun addIfExist(inspector: InspectorPanel, property: NlPropertyItem?, title: InspectorLineModel) {
-    if (property != null) {
-      inspector.addEditor(editorProvider.createEditor(property), title)
-    }
+      get() = titleHolder ?: inspector.addExpandableTitle(InspectorSection.COMMON.title).also { titleHolder = it }
   }
 }

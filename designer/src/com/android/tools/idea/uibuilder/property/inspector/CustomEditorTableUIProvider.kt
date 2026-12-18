@@ -16,15 +16,24 @@
 package com.android.tools.idea.uibuilder.property.inspector
 
 import com.android.SdkConstants.ANDROID_URI
+import com.android.SdkConstants.ATTR_FLOW_HORIZONTAL_ALIGN
+import com.android.SdkConstants.ATTR_FLOW_HORIZONTAL_STYLE
+import com.android.SdkConstants.ATTR_FLOW_VERTICAL_ALIGN
+import com.android.SdkConstants.ATTR_FLOW_VERTICAL_STYLE
 import com.android.SdkConstants.ATTR_TEXT_ALIGNMENT
 import com.android.SdkConstants.ATTR_TEXT_STYLE
+import com.android.SdkConstants.AUTO_URI
+import com.android.SdkConstants.FlowAlignment
+import com.android.SdkConstants.FlowStyle
 import com.android.SdkConstants.TextAlignment
 import com.android.SdkConstants.TextStyle
 import com.android.tools.idea.uibuilder.property.NlFlagsPropertyItem
 import com.android.tools.idea.uibuilder.property.NlNewPropertyItem
 import com.android.tools.idea.uibuilder.property.NlPropertyItem
+import com.android.tools.idea.uibuilder.property.model.HorizontalEditorPanelModel
 import com.android.tools.idea.uibuilder.property.model.ToggleButtonPropertyEditorModel
 import com.android.tools.idea.uibuilder.property.model.ToggleButtonsWithDropDownEditorModel
+import com.android.tools.idea.uibuilder.property.ui.HorizontalEditorPanel
 import com.android.tools.idea.uibuilder.property.ui.ToggleButtonPropertyEditor
 import com.android.tools.idea.uibuilder.property.ui.ToggleButtonsWithDropDownEditor
 import com.android.tools.property.panel.api.PropertyEditorModel
@@ -40,6 +49,12 @@ import com.android.tools.property.ptable.PTableColumn
 import com.android.tools.property.ptable.PTableItem
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import icons.StudioIcons.LayoutEditor.Properties.PACKED_HORIZONTAL
+import icons.StudioIcons.LayoutEditor.Properties.PACKED_VERTICAL
+import icons.StudioIcons.LayoutEditor.Properties.SPREAD_HORIZONTAL
+import icons.StudioIcons.LayoutEditor.Properties.SPREAD_INSIDE_HORIZONTAL
+import icons.StudioIcons.LayoutEditor.Properties.SPREAD_INSIDE_VERTICAL
+import icons.StudioIcons.LayoutEditor.Properties.SPREAD_VERTICAL
 import icons.StudioIcons.LayoutEditor.Properties.TEXT_ALIGN_CENTER
 import icons.StudioIcons.LayoutEditor.Properties.TEXT_ALIGN_LAYOUT_LEFT
 import icons.StudioIcons.LayoutEditor.Properties.TEXT_ALIGN_LAYOUT_RIGHT
@@ -47,6 +62,13 @@ import icons.StudioIcons.LayoutEditor.Properties.TEXT_ALIGN_LEFT
 import icons.StudioIcons.LayoutEditor.Properties.TEXT_ALIGN_RIGHT
 import icons.StudioIcons.LayoutEditor.Properties.TEXT_STYLE_BOLD
 import icons.StudioIcons.LayoutEditor.Properties.TEXT_STYLE_ITALIC
+import icons.StudioIcons.LayoutEditor.Toolbar.BASELINE_ALIGNED
+import icons.StudioIcons.LayoutEditor.Toolbar.BOTTOM_ALIGNED
+import icons.StudioIcons.LayoutEditor.Toolbar.HORIZONTAL_CENTER_ALIGNED
+import icons.StudioIcons.LayoutEditor.Toolbar.LEFT_ALIGNED
+import icons.StudioIcons.LayoutEditor.Toolbar.RIGHT_ALIGNED
+import icons.StudioIcons.LayoutEditor.Toolbar.TOP_ALIGNED
+import icons.StudioIcons.LayoutEditor.Toolbar.VERTICAL_CENTER_ALIGNED
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
@@ -210,15 +232,27 @@ private fun layoutRecursively(component: Component) {
 
 private class CachedRenderer(val item: NlPropertyItem, val model: PropertyEditorModel, val panel: JPanel)
 
+private val TEXT_TOGGLE_EDITORS: Map<Pair<String, String>, (NlPropertyItem) -> Pair<PropertyEditorModel, JComponent>?> =
+  mapOf((ANDROID_URI to ATTR_TEXT_STYLE) to ::createTextStyleEditor, (ANDROID_URI to ATTR_TEXT_ALIGNMENT) to ::createTextAlignmentEditor)
+
 /**
  * Wraps a [TableUIProvider] with toggle-button editors for `android:textStyle` and `android:textAlignment`.
  *
  * `NlPropertiesProvider` creates `android:textStyle` as a non-expandable `NlFlagsPropertyItem` specifically for these toggle buttons, so
  * any attribute table displaying `android:textStyle` should use this wrapper.
  */
-internal fun TableUIProvider.withTextToggleEditors(): CustomEditorTableUIProvider =
+internal fun TableUIProvider.withTextToggleEditors(): CustomEditorTableUIProvider = withCustomEditors(TEXT_TOGGLE_EDITORS)
+
+/** Wraps a [TableUIProvider] with toggle-button editors for TextView (`textStyle`, `textAlignment`) and ConstraintLayout `Flow`. */
+internal fun TableUIProvider.withCommonToggleEditors(): CustomEditorTableUIProvider =
   withCustomEditors(
-    mapOf((ANDROID_URI to ATTR_TEXT_STYLE) to ::createTextStyleEditor, (ANDROID_URI to ATTR_TEXT_ALIGNMENT) to ::createTextAlignmentEditor)
+    TEXT_TOGGLE_EDITORS +
+      mapOf(
+        (AUTO_URI to ATTR_FLOW_HORIZONTAL_ALIGN) to ::createFlowHorizontalAlignmentEditor,
+        (AUTO_URI to ATTR_FLOW_HORIZONTAL_STYLE) to ::createFlowHorizontalStyleEditor,
+        (AUTO_URI to ATTR_FLOW_VERTICAL_ALIGN) to ::createFlowVerticalAlignmentEditor,
+        (AUTO_URI to ATTR_FLOW_VERTICAL_STYLE) to ::createFlowVerticalStyleEditor,
+      )
   )
 
 private val DEFAULT_TEXT_STYLE_VALUES = listOf(TextStyle.VALUE_NORMAL, TextStyle.VALUE_BOLD, TextStyle.VALUE_ITALIC)
@@ -282,4 +316,53 @@ private fun ToggleButtonsWithDropDownEditor.addToggleIcon(
 ) {
   val toggleModel = ToggleButtonPropertyEditorModel(description, icon, trueValue, falseValue, property)
   addToggleButton(toggleModel, ToggleButtonPropertyEditor(toggleModel))
+}
+
+private fun createFlowHorizontalAlignmentEditor(alignment: NlPropertyItem): Pair<PropertyEditorModel, JComponent> {
+  val model = HorizontalEditorPanelModel(alignment)
+  val panel = HorizontalEditorPanel(model)
+  panel.add(createToggleIconEditor(alignment, "Align Start", LEFT_ALIGNED, FlowAlignment.START))
+  panel.add(createToggleIconEditor(alignment, "Align Center", HORIZONTAL_CENTER_ALIGNED, FlowAlignment.CENTER))
+  panel.add(createToggleIconEditor(alignment, "Align End", RIGHT_ALIGNED, FlowAlignment.END))
+  return model to panel
+}
+
+private fun createFlowVerticalAlignmentEditor(alignment: NlPropertyItem): Pair<PropertyEditorModel, JComponent> {
+  val model = HorizontalEditorPanelModel(alignment)
+  val panel = HorizontalEditorPanel(model)
+  panel.add(createToggleIconEditor(alignment, "Align Top", TOP_ALIGNED, FlowAlignment.TOP))
+  panel.add(createToggleIconEditor(alignment, "Align Center", VERTICAL_CENTER_ALIGNED, FlowAlignment.CENTER))
+  panel.add(createToggleIconEditor(alignment, "Align Bottom", BOTTOM_ALIGNED, FlowAlignment.BOTTOM))
+  panel.add(createToggleIconEditor(alignment, "Align Baseline", BASELINE_ALIGNED, FlowAlignment.BASELINE))
+  return model to panel
+}
+
+private fun createFlowHorizontalStyleEditor(alignment: NlPropertyItem): Pair<PropertyEditorModel, JComponent> {
+  val model = HorizontalEditorPanelModel(alignment)
+  val panel = HorizontalEditorPanel(model)
+  panel.add(createToggleIconEditor(alignment, "Spread", SPREAD_HORIZONTAL, FlowStyle.SPREAD))
+  panel.add(createToggleIconEditor(alignment, "Spread Inside", SPREAD_INSIDE_HORIZONTAL, FlowStyle.SPREAD_INSIDE))
+  panel.add(createToggleIconEditor(alignment, "Packed", PACKED_HORIZONTAL, FlowStyle.PACKED))
+  return model to panel
+}
+
+private fun createFlowVerticalStyleEditor(alignment: NlPropertyItem): Pair<PropertyEditorModel, JComponent> {
+  val model = HorizontalEditorPanelModel(alignment)
+  val panel = HorizontalEditorPanel(model)
+  panel.add(createToggleIconEditor(alignment, "Spread", SPREAD_VERTICAL, FlowStyle.SPREAD))
+  panel.add(createToggleIconEditor(alignment, "Spread Inside", SPREAD_INSIDE_VERTICAL, FlowStyle.SPREAD_INSIDE))
+  panel.add(createToggleIconEditor(alignment, "Packed", PACKED_VERTICAL, FlowStyle.PACKED))
+  return model to panel
+}
+
+private fun createToggleIconEditor(
+  property: NlPropertyItem,
+  description: String,
+  icon: Icon,
+  trueValue: String,
+  falseValue: String = "",
+): Pair<PropertyEditorModel, JComponent> {
+  val model = ToggleButtonPropertyEditorModel(description, icon, trueValue, falseValue, property)
+  val editor = ToggleButtonPropertyEditor(model)
+  return model to editor
 }

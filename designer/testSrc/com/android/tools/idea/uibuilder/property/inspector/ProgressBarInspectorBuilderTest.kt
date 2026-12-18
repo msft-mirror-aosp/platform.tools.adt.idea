@@ -31,7 +31,6 @@ import com.android.SdkConstants.VALUE_TRUE
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.uibuilder.property.NlPropertyType
 import com.android.tools.idea.uibuilder.property.testutils.InspectorTestUtil
-import com.android.tools.property.panel.api.PropertyEditorModel
 import com.google.common.truth.Truth.assertThat
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
@@ -48,12 +47,12 @@ class ProgressBarInspectorBuilderTest {
   @Test
   fun testNotApplicableWhenRequiredPropertyIsMissing() {
     val util = InspectorTestUtil(projectRule, PROGRESS_BAR)
-    val builder = ProgressBarInspectorBuilder(util.editorProvider)
+    val builder = ProgressBarInspectorBuilder()
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     for (missing in ProgressBarInspectorBuilder.REQUIRED_PROPERTIES) {
       addRequiredProperties(util)
       util.removeProperty(ANDROID_URI, missing)
-      builder.attachToInspector(util.inspector, util.properties) { generator.title }
+      attachProgressBar(builder, util, generator)
       assertThat(util.inspector.lines).isEmpty()
     }
   }
@@ -61,99 +60,114 @@ class ProgressBarInspectorBuilderTest {
   @Test
   fun testAvailableWithRequiredPropertiesPresent() {
     val util = InspectorTestUtil(projectRule, PROGRESS_BAR)
-    val builder = ProgressBarInspectorBuilder(util.editorProvider)
+    val builder = ProgressBarInspectorBuilder()
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     addRequiredProperties(util)
-    builder.attachToInspector(util.inspector, util.properties) { generator.title }
+    attachProgressBar(builder, util, generator)
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, "", ATTR_STYLE)
-    util.checkEditor(2, ANDROID_URI, ATTR_PROGRESS_DRAWABLE)
-    util.checkEditor(3, ANDROID_URI, ATTR_INDETERMINATE_DRAWABLE)
-    util.checkEditor(4, ANDROID_URI, ATTR_MAXIMUM)
-    util.checkEditor(5, ANDROID_URI, ATTR_PROGRESS)
-    util.checkEditor(6, ANDROID_URI, ATTR_INDETERMINATE)
-    assertThat(util.inspector.lines).hasSize(7)
+    util.checkTableItems(
+      1,
+      "" to ATTR_STYLE,
+      ANDROID_URI to ATTR_PROGRESS_DRAWABLE,
+      ANDROID_URI to ATTR_MAXIMUM,
+      ANDROID_URI to ATTR_PROGRESS,
+      ANDROID_URI to ATTR_INDETERMINATE,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
   fun testOptionalPropertiesPresent() {
     val util = InspectorTestUtil(projectRule, PROGRESS_BAR)
-    val builder = ProgressBarInspectorBuilder(util.editorProvider)
+    val builder = ProgressBarInspectorBuilder()
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     addRequiredProperties(util)
     addOptionalProperties(util)
-    builder.attachToInspector(util.inspector, util.properties) { generator.title }
+    attachProgressBar(builder, util, generator)
     util.checkTitle(0, InspectorSection.COMMON.title)
-    util.checkEditor(1, "", ATTR_STYLE)
-    util.checkEditor(2, ANDROID_URI, ATTR_PROGRESS_DRAWABLE)
-    util.checkEditor(3, ANDROID_URI, ATTR_INDETERMINATE_DRAWABLE)
-    util.checkEditor(4, ANDROID_URI, ATTR_PROGRESS_TINT)
-    util.checkEditor(5, ANDROID_URI, ATTR_INDETERMINATE_TINT)
-    util.checkEditor(6, ANDROID_URI, ATTR_MAXIMUM)
-    util.checkEditor(7, ANDROID_URI, ATTR_PROGRESS)
-    util.checkEditor(8, ANDROID_URI, ATTR_INDETERMINATE)
-    assertThat(util.inspector.lines).hasSize(9)
+    util.checkTableItems(
+      1,
+      "" to ATTR_STYLE,
+      ANDROID_URI to ATTR_PROGRESS_DRAWABLE,
+      ANDROID_URI to ATTR_PROGRESS_TINT,
+      ANDROID_URI to ATTR_MAXIMUM,
+      ANDROID_URI to ATTR_PROGRESS,
+      ANDROID_URI to ATTR_INDETERMINATE,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
   }
 
   @Test
   fun testInitialHiddenLines() {
     val util = InspectorTestUtil(projectRule, PROGRESS_BAR)
-    val builder = ProgressBarInspectorBuilder(util.editorProvider)
+    val builder = ProgressBarInspectorBuilder()
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     addRequiredProperties(util)
     addOptionalProperties(util)
-    builder.attachToInspector(util.inspector, util.properties) { generator.title }
-    assertThat(getHiddenProperties(util)).containsExactly(ATTR_INDETERMINATE_DRAWABLE, ATTR_INDETERMINATE_TINT)
+    attachProgressBar(builder, util, generator)
+    assertThat(getVisibleProperties(util))
+      .containsExactly(ATTR_STYLE, ATTR_PROGRESS_DRAWABLE, ATTR_PROGRESS_TINT, ATTR_MAXIMUM, ATTR_PROGRESS, ATTR_INDETERMINATE)
+      .inOrder()
   }
 
   @Test
   fun testInitialHiddenLinesWithIndeterminateOn() {
     val util = InspectorTestUtil(projectRule, PROGRESS_BAR)
-    val builder = ProgressBarInspectorBuilder(util.editorProvider)
+    val builder = ProgressBarInspectorBuilder()
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     addRequiredProperties(util)
     addOptionalProperties(util)
     util.properties[ANDROID_URI, ATTR_INDETERMINATE].value = VALUE_TRUE
     UIUtil.dispatchAllInvocationEvents()
-    builder.attachToInspector(util.inspector, util.properties) { generator.title }
-    assertThat(getHiddenProperties(util)).containsExactly(ATTR_PROGRESS_DRAWABLE, ATTR_PROGRESS_TINT, ATTR_MAXIMUM, ATTR_PROGRESS)
+    attachProgressBar(builder, util, generator)
+    assertThat(getVisibleProperties(util))
+      .containsExactly(ATTR_STYLE, ATTR_INDETERMINATE_DRAWABLE, ATTR_INDETERMINATE_TINT, ATTR_INDETERMINATE)
+      .inOrder()
   }
 
   @Test
   fun testInitialHiddenLinesWithIndeterminateOff() {
     val util = InspectorTestUtil(projectRule, PROGRESS_BAR)
-    val builder = ProgressBarInspectorBuilder(util.editorProvider)
+    val builder = ProgressBarInspectorBuilder()
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     addRequiredProperties(util)
     addOptionalProperties(util)
     util.properties[ANDROID_URI, ATTR_INDETERMINATE].value = VALUE_FALSE
     UIUtil.dispatchAllInvocationEvents()
-    builder.attachToInspector(util.inspector, util.properties) { generator.title }
-    assertThat(getHiddenProperties(util)).containsExactly(ATTR_INDETERMINATE_DRAWABLE, ATTR_INDETERMINATE_TINT)
+    attachProgressBar(builder, util, generator)
+    assertThat(getVisibleProperties(util))
+      .containsExactly(ATTR_STYLE, ATTR_PROGRESS_DRAWABLE, ATTR_PROGRESS_TINT, ATTR_MAXIMUM, ATTR_PROGRESS, ATTR_INDETERMINATE)
+      .inOrder()
   }
 
   @Test
   fun testUpdateHiddenLinesAfterValueChange() {
     // setup
     val util = InspectorTestUtil(projectRule, PROGRESS_BAR)
-    val builder = ProgressBarInspectorBuilder(util.editorProvider)
+    val builder = ProgressBarInspectorBuilder()
     val generator = CommonAttributesInspectorBuilder.TitleGenerator(util.inspector)
     addRequiredProperties(util)
     addOptionalProperties(util)
-    builder.attachToInspector(util.inspector, util.properties) { generator.title }
-    assertThat(getHiddenProperties(util)).containsExactly(ATTR_INDETERMINATE_DRAWABLE, ATTR_INDETERMINATE_TINT)
-    val model = getIndeterminateModel(util)
+    attachProgressBar(builder, util, generator)
+    assertThat(getVisibleProperties(util))
+      .containsExactly(ATTR_STYLE, ATTR_PROGRESS_DRAWABLE, ATTR_PROGRESS_TINT, ATTR_MAXIMUM, ATTR_PROGRESS, ATTR_INDETERMINATE)
+      .inOrder()
+    val tableModel = util.checkTable(1).tableModel
 
     // test
     util.properties[ANDROID_URI, ATTR_INDETERMINATE].value = VALUE_TRUE
     UIUtil.dispatchAllInvocationEvents()
-    model.refresh()
-    assertThat(getHiddenProperties(util)).containsExactly(ATTR_PROGRESS_DRAWABLE, ATTR_PROGRESS_TINT, ATTR_MAXIMUM, ATTR_PROGRESS)
+    tableModel.refresh()
+    assertThat(getVisibleProperties(util))
+      .containsExactly(ATTR_STYLE, ATTR_INDETERMINATE_DRAWABLE, ATTR_INDETERMINATE_TINT, ATTR_INDETERMINATE)
+      .inOrder()
 
     util.properties[ANDROID_URI, ATTR_INDETERMINATE].value = VALUE_FALSE
     UIUtil.dispatchAllInvocationEvents()
-    model.refresh()
-    assertThat(getHiddenProperties(util)).containsExactly(ATTR_INDETERMINATE_DRAWABLE, ATTR_INDETERMINATE_TINT)
+    tableModel.refresh()
+    assertThat(getVisibleProperties(util))
+      .containsExactly(ATTR_STYLE, ATTR_PROGRESS_DRAWABLE, ATTR_PROGRESS_TINT, ATTR_MAXIMUM, ATTR_PROGRESS, ATTR_INDETERMINATE)
+      .inOrder()
   }
 
   private fun addRequiredProperties(util: InspectorTestUtil) {
@@ -171,11 +185,13 @@ class ProgressBarInspectorBuilderTest {
     util.addProperty(ANDROID_URI, ATTR_INDETERMINATE_TINT, NlPropertyType.COLOR_STATE_LIST)
   }
 
-  private fun getHiddenProperties(util: InspectorTestUtil): List<String> {
-    return util.inspector.lines.filter { it.hidden }.map { it.editorModel!!.property.name }
+  private fun getVisibleProperties(util: InspectorTestUtil): List<String> {
+    return util.checkTable(1).tableModel.items.map { it.name }
   }
 
-  private fun getIndeterminateModel(util: InspectorTestUtil): PropertyEditorModel {
-    return util.inspector.lines.last().editorModel!!
-  }
+  private fun attachProgressBar(
+    builder: ProgressBarInspectorBuilder,
+    util: InspectorTestUtil,
+    generator: CommonAttributesInspectorBuilder.TitleGenerator,
+  ) = attachCommonSubBuilder(util, generator) { builder.attachToInspector(util.properties, it) }
 }

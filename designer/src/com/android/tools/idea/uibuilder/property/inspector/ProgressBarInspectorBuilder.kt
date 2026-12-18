@@ -25,47 +25,26 @@ import com.android.SdkConstants.ATTR_PROGRESS_DRAWABLE
 import com.android.SdkConstants.ATTR_PROGRESS_TINT
 import com.android.SdkConstants.ATTR_STYLE
 import com.android.SdkConstants.VALUE_TRUE
-import com.android.tools.adtui.model.stdui.ValueChangedListener
 import com.android.tools.idea.uibuilder.property.NlPropertyItem
-import com.android.tools.property.panel.api.EditorProvider
-import com.android.tools.property.panel.api.InspectorLineModel
-import com.android.tools.property.panel.api.InspectorPanel
 import com.android.tools.property.panel.api.PropertiesTable
-import com.android.tools.property.panel.api.PropertyEditorModel
 
-class ProgressBarInspectorBuilder(private val editorProvider: EditorProvider<NlPropertyItem>) {
+class ProgressBarInspectorBuilder {
 
-  fun attachToInspector(inspector: InspectorPanel, properties: PropertiesTable<NlPropertyItem>, getTitleLine: () -> InspectorLineModel) {
+  fun attachToInspector(properties: PropertiesTable<NlPropertyItem>, itemProviders: MutableList<() -> List<NlPropertyItem>>) {
     if (!isApplicable(properties)) return
 
-    val titleLine = getTitleLine()
-    inspector.addEditor(editorProvider.createEditor(properties["", ATTR_STYLE]), titleLine)
-    val drawable = inspector.addEditor(editorProvider.createEditor(properties[ANDROID_URI, ATTR_PROGRESS_DRAWABLE]), titleLine)
-    val drawableInt = inspector.addEditor(editorProvider.createEditor(properties[ANDROID_URI, ATTR_INDETERMINATE_DRAWABLE]), titleLine)
-    val tint = addOptionalEditor(inspector, properties.getOrNull(ANDROID_URI, ATTR_PROGRESS_TINT), titleLine)
-    val tintInt = addOptionalEditor(inspector, properties.getOrNull(ANDROID_URI, ATTR_INDETERMINATE_TINT), titleLine)
-    val max = inspector.addEditor(editorProvider.createEditor(properties[ANDROID_URI, ATTR_MAXIMUM]), titleLine)
-    val progress = inspector.addEditor(editorProvider.createEditor(properties[ANDROID_URI, ATTR_PROGRESS]), titleLine)
+    val style = properties["", ATTR_STYLE]
+    val drawable = properties[ANDROID_URI, ATTR_PROGRESS_DRAWABLE]
+    val drawableInt = properties[ANDROID_URI, ATTR_INDETERMINATE_DRAWABLE]
+    val tint = properties.getOrNull(ANDROID_URI, ATTR_PROGRESS_TINT)
+    val tintInt = properties.getOrNull(ANDROID_URI, ATTR_INDETERMINATE_TINT)
+    val max = properties[ANDROID_URI, ATTR_MAXIMUM]
+    val progress = properties[ANDROID_URI, ATTR_PROGRESS]
     val indeterminate = properties[ANDROID_URI, ATTR_INDETERMINATE]
-    val model = addEditorAndReturnEditorModel(inspector, indeterminate, titleLine)
-    val updater = StateUpdater(indeterminate, listOf(drawable, tint, max, progress), listOf(drawableInt, tintInt))
-    model.addListener(updater)
-    updater.valueChanged()
-  }
 
-  private fun addOptionalEditor(inspector: InspectorPanel, property: NlPropertyItem?, group: InspectorLineModel): InspectorLineModel? {
-    if (property == null) return null
-    return inspector.addEditor(editorProvider.createEditor(property), group)
-  }
-
-  private fun addEditorAndReturnEditorModel(
-    inspector: InspectorPanel,
-    property: NlPropertyItem,
-    group: InspectorLineModel,
-  ): PropertyEditorModel {
-    val (model, editor) = editorProvider.createEditor(property)
-    inspector.addCustomEditor(model, editor, group)
-    return model
+    val determinateItems = listOfNotNull(style, drawable, tint, max, progress, indeterminate)
+    val indeterminateItems = listOfNotNull(style, drawableInt, tintInt, indeterminate)
+    itemProviders.add { if (indeterminate.resolvedValue != VALUE_TRUE) determinateItems else indeterminateItems }
   }
 
   private fun isApplicable(properties: PropertiesTable<NlPropertyItem>): Boolean {
@@ -75,21 +54,5 @@ class ProgressBarInspectorBuilder(private val editorProvider: EditorProvider<NlP
 
   companion object {
     val REQUIRED_PROPERTIES = listOf(ATTR_PROGRESS_DRAWABLE, ATTR_INDETERMINATE_DRAWABLE, ATTR_MAXIMUM, ATTR_PROGRESS, ATTR_INDETERMINATE)
-  }
-
-  private class StateUpdater(
-    private val indeterminate: NlPropertyItem,
-    private val determinateLines: List<InspectorLineModel?>,
-    private val indeterminateLines: List<InspectorLineModel?>,
-  ) : ValueChangedListener {
-    var previousState: Boolean? = null
-
-    override fun valueChanged() {
-      val determinateState = indeterminate.resolvedValue != VALUE_TRUE
-      if (previousState == determinateState) return
-      indeterminateLines.forEach { it?.hidden = determinateState }
-      determinateLines.forEach { it?.hidden = !determinateState }
-      previousState = determinateState
-    }
   }
 }

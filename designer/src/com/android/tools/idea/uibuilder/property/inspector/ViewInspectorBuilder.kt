@@ -30,7 +30,6 @@ import com.android.tools.idea.uibuilder.api.CustomPanel
 import com.android.tools.idea.uibuilder.api.ViewHandler
 import com.android.tools.idea.uibuilder.handlers.ViewHandlerManager
 import com.android.tools.idea.uibuilder.property.NlPropertyItem
-import com.android.tools.property.panel.api.EditorProvider
 import com.android.tools.property.panel.api.InspectorBuilder
 import com.android.tools.property.panel.api.InspectorLineModel
 import com.android.tools.property.panel.api.InspectorPanel
@@ -44,7 +43,7 @@ import javax.swing.JPanel
  *
  * First the custom panel is shown if applicable, followed by the attributes defined in the [ViewHandler] of the View.
  */
-class ViewInspectorBuilder(project: Project, private val editorProvider: EditorProvider<NlPropertyItem>) {
+class ViewInspectorBuilder(project: Project) {
   private val viewHandlerManager = ViewHandlerManager.get(project)
   private val cachedCustomPanels = mutableMapOf<String, CustomPanel>()
 
@@ -56,7 +55,12 @@ class ViewInspectorBuilder(project: Project, private val editorProvider: EditorP
     cachedCustomPanels.clear()
   }
 
-  fun attachToInspector(inspector: InspectorPanel, properties: PropertiesTable<NlPropertyItem>, getTitleLine: () -> InspectorLineModel) {
+  fun attachToInspector(
+    inspector: InspectorPanel,
+    properties: PropertiesTable<NlPropertyItem>,
+    itemProviders: MutableList<() -> List<NlPropertyItem>>,
+    getTitleLine: () -> InspectorLineModel,
+  ) {
     val tagName = getTagName(properties) ?: return
     if (tagName in TAG_EXCEPTIONS) return
     val firstComponent = getFirstComponent(properties) ?: return
@@ -67,15 +71,14 @@ class ViewInspectorBuilder(project: Project, private val editorProvider: EditorP
     if (attributes.isEmpty() && custom == null) return
 
     val titleLine = getTitleLine()
-
     if (custom != null) {
       inspector.addComponent(custom, titleLine)
     }
 
-    attributes
-      .filter { it != ATTR_VISIBILITY && it != ATTR_ALPHA }
-      .mapNotNull { findProperty(it, properties) }
-      .forEach { inspector.addEditor(editorProvider.createEditor(it), titleLine) }
+    val items = attributes.filter { it != ATTR_VISIBILITY && it != ATTR_ALPHA }.mapNotNull { findProperty(it, properties) }
+    if (items.isNotEmpty()) {
+      itemProviders.add { items }
+    }
   }
 
   private fun findProperty(propertyName: String, properties: PropertiesTable<NlPropertyItem>): NlPropertyItem? {

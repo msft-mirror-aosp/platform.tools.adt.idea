@@ -50,7 +50,7 @@ class NlPropertiesView(model: NlPropertiesModel) : PropertiesView<NlPropertyItem
     tab.builders.add(LayoutInspectorBuilder(model.facet.module.project, TableUIProvider(controlTypeProvider, editorProvider)))
     tab.builders.add(FavoritesInspectorBuilder(model, enumSupportProvider))
     tab.builders.add(TransformsAttributesInspectorBuilder(model, enumSupportProvider))
-    tab.builders.add(CommonAttributesInspectorBuilder(model.project, editorProvider))
+    tab.builders.add(CommonAttributesInspectorBuilder(model.project, TableUIProvider(controlTypeProvider, editorProvider)))
     tab.builders.add(AllAttributesInspectorBuilder(model, controlTypeProvider, editorProvider))
   }
 }
