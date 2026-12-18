@@ -86,13 +86,33 @@ public abstract class LazyMemoryObjectTreeNode<T extends MemoryObject> extends M
     @NotNull BiFunction<Integer, Integer, List<? extends C>> pageLoader,
     @NotNull Function<C, ? extends LazyMemoryObjectTreeNode<?>> nodeFactory
   ) {
+    expandNextPage(pageLoader, nodeFactory, true);
+  }
+
+  /**
+   * Loads the next page of children from {@code pageLoader}. When {@code hasExactCount} is true, clamps {@code limit} to
+   * {@link #myMemoizedChildrenCount} and avoids re-querying {@link #computeChildrenCount()}; when false (e.g. sentinel counts resolved on
+   * first page fetch), requests up to the full page ceiling and reconciles the total via {@link #computeChildrenCount()}. Requires
+   * {@code usePaging = true}.
+   */
+  protected <C extends MemoryObject> void expandNextPage(
+    @NotNull BiFunction<Integer, Integer, List<? extends C>> pageLoader,
+    @NotNull Function<C, ? extends LazyMemoryObjectTreeNode<?>> nodeFactory,
+    boolean hasExactCount
+  ) {
     assert myUsePaging : "expandNextPage requires usePaging = true";
     if (myMemoizedChildrenCount == INVALID_CHILDREN_COUNT) {
       myMemoizedChildrenCount = computeChildrenCount();
     }
     int loaded = myChildren.size();
-    int targetCount = Math.min(myMemoizedChildrenCount, myCurrentPageCount * NUM_CHILDREN_PER_PAGE);
-    if (loaded >= targetCount) {
+    int targetCount = myCurrentPageCount * NUM_CHILDREN_PER_PAGE;
+    if (hasExactCount) {
+      targetCount = Math.min(myMemoizedChildrenCount, targetCount);
+    }
+    if (loaded >= targetCount || (loaded > 0 && loaded >= myMemoizedChildrenCount)) {
+      return;
+    }
+    if (loaded == 0 && myMemoizedChildrenCount == 0) {
       return;
     }
     int limit = targetCount - loaded;
@@ -105,6 +125,9 @@ public abstract class LazyMemoryObjectTreeNode<T extends MemoryObject> extends M
     }
     if (page.size() < limit) {
       myMemoizedChildrenCount = myChildren.size();
+    }
+    else if (!hasExactCount) {
+      myMemoizedChildrenCount = Math.max(myChildren.size(), computeChildrenCount());
     }
   }
 
@@ -131,9 +154,11 @@ public abstract class LazyMemoryObjectTreeNode<T extends MemoryObject> extends M
       }
     }
 
-    return myPagingNode != null && myMemoizedChildrenCount > myCurrentPageCount * NUM_CHILDREN_PER_PAGE
-           ? myCurrentPageCount * NUM_CHILDREN_PER_PAGE + 1
-           : myMemoizedChildrenCount;
+    return hasPagingNode() ? myCurrentPageCount * NUM_CHILDREN_PER_PAGE + 1 : myMemoizedChildrenCount;
+  }
+
+  private boolean hasPagingNode() {
+    return myPagingNode != null && myMemoizedChildrenCount > myCurrentPageCount * NUM_CHILDREN_PER_PAGE;
   }
 
   @Override
@@ -148,7 +173,7 @@ public abstract class LazyMemoryObjectTreeNode<T extends MemoryObject> extends M
       return myPagingNode == null ? myChildren.indexOf(treeNode) : myChildrenView.indexOf(treeNode);
     }
     else if (treeNode == myPagingNode) {
-      return myChildrenView.size();
+      return hasPagingNode() ? myChildrenView.size() : -1;
     }
     return -1;
   }

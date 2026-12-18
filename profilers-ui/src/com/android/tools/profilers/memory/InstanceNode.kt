@@ -15,6 +15,7 @@
  */
 package com.android.tools.profilers.memory
 
+import com.android.tools.profilers.memory.adapters.CaptureObject
 import com.android.tools.profilers.memory.adapters.FieldObject
 import com.android.tools.profilers.memory.adapters.InstanceObject
 import com.android.tools.profilers.memory.adapters.MemoryObject
@@ -23,35 +24,84 @@ import com.android.tools.profilers.memory.adapters.ValueObject
 
 /** This module defines several kinds of nodes for instances that are re-used in different places */
 
+/** Shared mutable sort state for a single Fields tree, read by paged array nodes on expansion or re-sort. */
+internal data class FieldSortState(
+  var attribute: CaptureObject.InstanceAttribute? = null,
+  var descending: Boolean = true,
+)
+
 /** A simple leaf node that does not expand */
-internal class LeafNode<T : MemoryObject>(adapter: T) : LazyMemoryObjectTreeNode<T>(adapter, true) {
+internal class LeafNode<T : MemoryObject>(adapter: T) : LazyMemoryObjectTreeNode<T>(adapter, false) {
   override fun computeChildrenCount() = 0
 
   override fun expandNode() {}
 }
 
 /** A tree node that lazily expands to the instance's fields */
-internal class InstanceDetailsTreeNode(adapter: InstanceObject) : LazyMemoryObjectTreeNode<InstanceObject>(adapter, true) {
+internal class InstanceDetailsTreeNode
+@JvmOverloads
+constructor(adapter: InstanceObject, private val sortState: FieldSortState = FieldSortState()) :
+  LazyMemoryObjectTreeNode<InstanceObject>(adapter, true) {
   override fun computeChildrenCount() = adapter.fieldCount
 
+  override fun shouldSortChildren() = !adapter.hasPagedFields()
+
   override fun expandNode() {
-    if (myMemoizedChildrenCount != myChildren.size) {
-      val fields = adapter.fields
-      myMemoizedChildrenCount = fields.size
-      fields.forEach { addChild(it, ::FieldTreeNode) }
-    }
+    loadNextFieldPage(adapter, sortState)
+  }
+
+  fun resetPagedSubtree() {
+    resetPagedFieldsInSubtree(adapter, expandImmediately = true)
   }
 }
 
 /** A tree node that lazily expands to the field's sub-fields */
-private class FieldTreeNode(adapter: FieldObject) : LazyMemoryObjectTreeNode<FieldObject>(adapter, true) {
+private class FieldTreeNode(adapter: FieldObject, private val sortState: FieldSortState = FieldSortState()) :
+  LazyMemoryObjectTreeNode<FieldObject>(adapter, adapter.asInstance != null) {
   override fun computeChildrenCount() = adapter.asInstance?.fieldCount ?: 0
 
+  override fun shouldSortChildren() = adapter.asInstance?.hasPagedFields() != true
+
   override fun expandNode() {
-    if (myMemoizedChildrenCount != myChildren.size && adapter.asInstance != null) {
-      val fields = adapter.asInstance!!.fields
+    adapter.asInstance?.let { loadNextFieldPage(it, sortState) }
+  }
+
+  fun resetPagedSubtree() {
+    adapter.asInstance?.let { resetPagedFieldsInSubtree(it, expandImmediately = false) }
+  }
+}
+
+private fun LazyMemoryObjectTreeNode<*>.loadNextFieldPage(instance: InstanceObject, sortState: FieldSortState) {
+  if (!instance.hasPagedFields()) {
+    if (myMemoizedChildrenCount != myChildren.size) {
+      removeAll()
+      val fields = instance.fields
       myMemoizedChildrenCount = fields.size
-      fields.forEach { addChild(it, ::FieldTreeNode) }
+      fields.forEach { addChild(it) { field -> FieldTreeNode(field, sortState) } }
+    }
+    return
+  }
+
+  expandNextPage(
+    { offset, limit -> instance.getFields(offset, limit, sortState.attribute, sortState.descending) },
+    { field -> FieldTreeNode(field, sortState) },
+    false,
+  )
+}
+
+private fun LazyMemoryObjectTreeNode<*>.resetPagedFieldsInSubtree(instance: InstanceObject, expandImmediately: Boolean) {
+  if (instance.hasPagedFields()) {
+    if (myChildren.isNotEmpty()) {
+      resetPaging()
+      if (expandImmediately) {
+        expandNode()
+      }
+    }
+  } else {
+    for (child in myChildren) {
+      if (child is FieldTreeNode) {
+        child.resetPagedSubtree()
+      }
     }
   }
 }

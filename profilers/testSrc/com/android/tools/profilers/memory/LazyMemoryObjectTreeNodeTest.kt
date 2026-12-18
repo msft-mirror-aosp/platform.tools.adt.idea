@@ -17,6 +17,8 @@ package com.android.tools.profilers.memory
 
 import com.android.tools.profilers.memory.adapters.MemoryObject
 import com.google.common.truth.Truth.assertThat
+import javax.swing.JTree
+import javax.swing.SwingUtilities
 import javax.swing.tree.DefaultTreeModel
 import org.junit.Test
 
@@ -55,6 +57,37 @@ class LazyMemoryObjectTreeNodeTest {
     val lastNode = rootNode.getChildAt(100) as MemoryObjectTreeNode<MemoryObject>
     lastNode.select()
     assertThat(rootNode.childCount).isEqualTo(200)
+  }
+
+  @Test
+  fun largeModelTreeLoadsFinalPageWithoutThrowing() {
+    for (total in listOf(200, 206)) {
+      SwingUtilities.invokeAndWait {
+        val rootNode = createRoot(total)
+        rootNode.expandNode()
+        val pagingNode = rootNode.getChildAt(100) as MemoryObjectTreeNode<*>
+        val tree =
+          JTree().apply {
+            rowHeight = 22
+            isLargeModel = true
+            isRootVisible = false
+            addTreeSelectionListener { e ->
+              if (e.isAddedPath) {
+                (e.path.lastPathComponent as MemoryObjectTreeNode<*>).select()
+              }
+            }
+            model = rootNode.treeModel
+          }
+        var clicks = 0
+        val maxClicks = total / 100 + 1
+        while (tree.rowCount < total || rootNode.getIndex(pagingNode) != -1) {
+          assertThat(++clicks).isAtMost(maxClicks)
+          tree.setSelectionRow(tree.rowCount - 1)
+        }
+        assertThat(tree.rowCount).isEqualTo(total)
+        assertThat(rootNode.getIndex(pagingNode)).isEqualTo(-1)
+      }
+    }
   }
 
   private fun createRoot(childrenSize: Int): LazyMemoryObjectTreeNode<MemoryObject> {

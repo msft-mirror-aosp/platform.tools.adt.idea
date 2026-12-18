@@ -25,8 +25,10 @@ import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito.anyBoolean
 import org.mockito.Mockito.anyList
+import org.mockito.Mockito.anyLong
 import org.mockito.Mockito.eq
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
@@ -274,5 +276,123 @@ class TraceProcessorHeapDumpInstanceObjectTest {
       )
 
     assertThat(labels).containsExactly("0", "1", "2").inOrder()
+  }
+
+  @Test
+  fun testPrimitiveArrayPagedSlicingAndReverse() {
+    val arrayId = 800L
+    val arrayClassEntry = ClassEntry(40L, 0L, "byte[]", 1)
+    val arrayInstanceData =
+      TraceProcessor.HeapDumpInstancesResult.InstanceData.newBuilder()
+        .setId(arrayId)
+        .setTypeId(40L)
+        .setHeapName("app")
+        .setArrayLength(10)
+        .build()
+
+    val fullBytes = ByteArray(10) { (it + 10).toByte() }
+    val fullResult =
+      TraceProcessor.GetPrimitiveFieldsResult.newBuilder()
+        .addInstances(
+          TraceProcessor.GetPrimitiveFieldsResult.InstancePrimitiveFields.newBuilder()
+            .setInstanceId(arrayId)
+            .setArrayType("byte")
+            .setArrayBlob(ByteString.copyFrom(fullBytes))
+        )
+        .build()
+    `when`(mockCaptureObject.getPrimitiveFields(arrayId)).thenReturn(fullResult)
+
+    val arrayObj = TraceProcessorHeapDumpInstanceObject(arrayClassEntry, arrayInstanceData, ValueObject.ValueType.ARRAY, mockCaptureObject)
+
+    assertThat(arrayObj.hasPagedFields()).isTrue()
+    assertThat(arrayObj.fieldCount).isEqualTo(10)
+
+    val page1 = arrayObj.getFields(0, 3, CaptureObject.InstanceAttribute.RETAINED_SIZE, true)
+    assertThat(page1.map { it.fieldName to it.valueText }).containsExactly("0" to "10", "1" to "11", "2" to "12").inOrder()
+
+    val page2 = arrayObj.getFields(3, 3, CaptureObject.InstanceAttribute.RETAINED_SIZE, true)
+    assertThat(page2.map { it.fieldName to it.valueText }).containsExactly("3" to "13", "4" to "14", "5" to "15").inOrder()
+
+    val descPage = arrayObj.getFields(0, 3, CaptureObject.InstanceAttribute.LABEL, true)
+    assertThat(descPage.map { it.fieldName to it.valueText }).containsExactly("9" to "19", "8" to "18", "7" to "17").inOrder()
+
+    // Paged primitive array reads must never populate fetchedFieldsList or query forward references.
+    assertThat(arrayObj.fetchedFieldsList).isNull()
+    verify(mockCaptureObject, never()).getReferencesBulk(anyList(), anyBoolean(), anyBoolean())
+  }
+
+  @Test
+  fun testObjectArrayPagedAndAllNullSafety() {
+    val arrayId = 900L
+    val arrayClassEntry = ClassEntry(30L, 0L, "java.lang.Object[]", 1)
+
+    // All-null Object[10_000_000] (hasReferences = false) must report 0 fields and never materialize placeholders.
+    val allNullData =
+      TraceProcessor.HeapDumpInstancesResult.InstanceData.newBuilder()
+        .setId(arrayId + 1)
+        .setTypeId(30L)
+        .setHeapName("app")
+        .setArrayLength(10_000_000L)
+        .setHasReferences(false)
+        .build()
+    val allNullObj = TraceProcessorHeapDumpInstanceObject(arrayClassEntry, allNullData, ValueObject.ValueType.ARRAY, mockCaptureObject)
+    assertThat(allNullObj.fieldCount).isEqualTo(0)
+    assertThat(allNullObj.getFields(0, 100, CaptureObject.InstanceAttribute.RETAINED_SIZE, true)).isEmpty()
+    assertThat(allNullObj.fields).isEmpty()
+
+    // Non-empty Object[] paginates and sorts without mutating fetchedForwardReferences or issuing N+1 lookups.
+    val arrayData =
+      TraceProcessor.HeapDumpInstancesResult.InstanceData.newBuilder()
+        .setId(arrayId)
+        .setTypeId(30L)
+        .setHeapName("app")
+        .setHasReferences(true)
+        .build()
+    val smallTarget =
+      TraceProcessorHeapDumpInstanceObject(
+        sampleClassEntry,
+        TraceProcessor.HeapDumpInstancesResult.InstanceData.newBuilder().setId(2001L).setTypeId(10L).setRetainedSize(10L).build(),
+        ValueObject.ValueType.OBJECT,
+        mockCaptureObject,
+      )
+    val largeTarget =
+      TraceProcessorHeapDumpInstanceObject(
+        sampleClassEntry,
+        TraceProcessor.HeapDumpInstancesResult.InstanceData.newBuilder().setId(2002L).setTypeId(10L).setRetainedSize(999L).build(),
+        ValueObject.ValueType.OBJECT,
+        mockCaptureObject,
+      )
+    `when`(mockCaptureObject.findInstanceObjectByIdCached(2001L)).thenReturn(smallTarget)
+    `when`(mockCaptureObject.findInstanceObjectByIdCached(2002L)).thenReturn(largeTarget)
+    val refsResult =
+      TraceProcessor.GetReferencesResult.newBuilder()
+        .addReference(
+          TraceProcessor.GetReferencesResult.ReferenceData.newBuilder().setOwnerId(arrayId).setOwnedId(2001L).setFieldName("[0]").setArrayIndex(-1)
+        )
+        .addReference(
+          TraceProcessor.GetReferencesResult.ReferenceData.newBuilder().setOwnerId(arrayId).setOwnedId(2002L).setFieldName("[1]").setArrayIndex(-1)
+        )
+        .addReference(
+          TraceProcessor.GetReferencesResult.ReferenceData.newBuilder().setOwnerId(arrayId).setOwnedId(1003L).setFieldName("[2]").setArrayIndex(-1)
+        )
+        .build()
+    `when`(mockCaptureObject.getReferencesBulk(listOf(arrayId), true, false)).thenReturn(refsResult)
+    `when`(mockCaptureObject.getInstancesByIds(anyList())).thenReturn(emptyList())
+
+    val arrayObj = TraceProcessorHeapDumpInstanceObject(arrayClassEntry, arrayData, ValueObject.ValueType.ARRAY, mockCaptureObject)
+    assertThat(arrayObj.hasPagedFields()).isTrue()
+    assertThat(arrayObj.fieldCount).isEqualTo(1) // sentinel before first page fetch
+
+    val retainedPage = arrayObj.getFields(0, 2, CaptureObject.InstanceAttribute.RETAINED_SIZE, true)
+    assertThat(retainedPage.map { it.fieldName to it.retainedSize }).containsExactly("1" to 999L, "0" to 10L).inOrder()
+    assertThat(arrayObj.fieldCount).isEqualTo(3)
+
+    val labelDescPage = arrayObj.getFields(0, 2, CaptureObject.InstanceAttribute.LABEL, true)
+    assertThat(labelDescPage.map { it.fieldName }).containsExactly("2", "1").inOrder()
+
+    assertThat(arrayObj.fetchedForwardReferences).isFalse()
+    assertThat(arrayObj.fetchedFieldsList).isNull()
+    // Unresolved owned IDs must not trigger N+1 findInstanceObjectById calls.
+    verify(mockCaptureObject, never()).findInstanceObjectById(anyLong())
   }
 }

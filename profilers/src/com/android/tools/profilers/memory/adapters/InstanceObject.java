@@ -44,9 +44,30 @@ public interface InstanceObject extends ValueObject {
     return 0;
   }
 
+  /**
+   * Returns true if this instance serves fields page-by-page (e.g. large arrays backed by Trace Processor) in caller-requested sort order,
+   * so tree views should not re-sort loaded pages in memory. Implementations returning a placeholder initial {@link #getFieldCount()} must
+   * update it to the real total during the first paged fetch; otherwise the paging helper caps the total at one page.
+   */
+  default boolean hasPagedFields() {
+    return false;
+  }
+
   @NotNull
   default List<FieldObject> getFields() {
     return Collections.emptyList();
+  }
+
+  @NotNull
+  default List<FieldObject> getFields(int offset,
+                                      int limit,
+                                      @Nullable CaptureObject.InstanceAttribute sortAttribute,
+                                      boolean sortDescending) {
+    List<FieldObject> allFields = getFields();
+    if (offset < 0 || offset >= allFields.size() || limit <= 0) {
+      return Collections.emptyList();
+    }
+    return allFields.subList(offset, offset + Math.min(limit, allFields.size() - offset));
   }
 
   // Specialized getter for array access (if and only if this instance represents an array).

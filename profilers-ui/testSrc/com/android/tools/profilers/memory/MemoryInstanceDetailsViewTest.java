@@ -35,6 +35,7 @@ import com.android.tools.profilers.FakeIdeProfilerServices;
 import com.android.tools.profilers.ProfilerClient;
 import com.android.tools.profilers.StudioProfilers;
 import com.android.tools.profilers.memory.adapters.CaptureObject;
+import com.android.tools.profilers.memory.adapters.ClassDb;
 import com.android.tools.profilers.memory.adapters.FakeCaptureObject;
 import com.android.tools.profilers.memory.adapters.FakeFieldObject;
 import com.android.tools.profilers.memory.adapters.FakeInstanceObject;
@@ -50,6 +51,7 @@ import com.intellij.testFramework.EdtRule;
 import com.intellij.testFramework.RunsInEdt;
 import com.intellij.util.containers.ContainerUtil;
 import java.awt.Component;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
@@ -57,8 +59,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import javax.swing.JScrollPane;
 import javax.swing.JTree;
+import javax.swing.SwingUtilities;
+import javax.swing.table.JTableHeader;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreeNode;
 import javax.swing.tree.TreePath;
@@ -552,5 +558,185 @@ public class MemoryInstanceDetailsViewTest {
       NON_TRANSIENT_FIELD_NAME));
     fieldTree.setSelectionPath(new TreePath(((DefaultTreeModel)fieldTree.getModel()).getPathToRoot(nonTransientNode)));
     assertTrue(myFakeIdeProfilerComponents.getComponentContextMenus(fieldTree).getFirst().isEnabled());
+  }
+
+  private InstanceObject createPagedArrayInstance(
+    FakeInstanceObject classBase,
+    int totalElements,
+    Function<Integer, FieldObject> fieldAtIndex,
+    AtomicInteger fetchCounter
+  ) {
+    return createPagedArrayInstance(classBase, totalElements, fieldAtIndex, fetchCounter, false);
+  }
+
+  private InstanceObject createPagedArrayInstance(
+    FakeInstanceObject classBase,
+    int totalElements,
+    Function<Integer, FieldObject> fieldAtIndex,
+    AtomicInteger fetchCounter,
+    boolean sentinelInitialCount
+  ) {
+    return new InstanceObject() {
+      @Override public int getHeapId() { return classBase.getHeapId(); }
+      @Override public ClassDb.ClassEntry getClassEntry() { return classBase.getClassEntry(); }
+      @Override public String getName() { return ""; }
+      @Override public ValueType getValueType() { return ValueType.ARRAY; }
+      @Override public int getFieldCount() { return (sentinelInitialCount && fetchCounter.get() == 0) ? 1 : totalElements; }
+      @Override public boolean hasPagedFields() { return true; }
+      @Override public List<FieldObject> getFields() { throw new AssertionError("Unpaginated getFields() must not be called"); }
+      @Override public List<FieldObject> getFields(int offset, int limit, CaptureObject.InstanceAttribute sortAttribute, boolean sortDescending) {
+        fetchCounter.incrementAndGet();
+        boolean reverse = sortAttribute == CaptureObject.InstanceAttribute.LABEL && sortDescending;
+        int end = Math.min(totalElements, offset + limit);
+        List<FieldObject> page = new ArrayList<>(Math.max(0, end - offset));
+        for (int i = offset; i < end; i++) {
+          page.add(fieldAtIndex.apply(reverse ? (totalElements - 1 - i) : i));
+        }
+        return page;
+      }
+    };
+  }
+
+  private InstanceObject createSentinelEmptyInstance(FakeInstanceObject classBase) {
+    return new InstanceObject() {
+      private boolean fetched = false;
+      @Override public int getHeapId() { return classBase.getHeapId(); }
+      @Override public ClassDb.ClassEntry getClassEntry() { return classBase.getClassEntry(); }
+      @Override public String getName() { return ""; }
+      @Override public ValueType getValueType() { return ValueType.ARRAY; }
+      @Override public int getFieldCount() { return fetched ? 0 : 1; }
+      @Override public boolean hasPagedFields() { return true; }
+      @Override public List<FieldObject> getFields(int offset, int limit, CaptureObject.InstanceAttribute sortAttribute, boolean sortDescending) {
+        fetched = true;
+        return Collections.emptyList();
+      }
+    };
+  }
+
+  private InstanceObject createFieldHolder(FakeInstanceObject holderBase, List<FieldObject> fields) {
+    return new InstanceObject() {
+      @Override public int getHeapId() { return holderBase.getHeapId(); }
+      @Override public ClassDb.ClassEntry getClassEntry() { return holderBase.getClassEntry(); }
+      @Override public String getName() { return holderBase.getName(); }
+      @Override public ValueType getValueType() { return OBJECT; }
+      @Override public int getFieldCount() { return fields.size(); }
+      @Override public List<FieldObject> getFields() { return fields; }
+    };
+  }
+
+  private static void toggleFirstColumnSortTwice(JTree fieldTree) {
+    JScrollPane scrollPane = (JScrollPane)SwingUtilities.getAncestorOfClass(JScrollPane.class, fieldTree);
+    assertNotNull(scrollPane);
+    JTableHeader header = (JTableHeader)scrollPane.getColumnHeader().getView();
+    header.getTable().getRowSorter().toggleSortOrder(0);
+    header.getTable().getRowSorter().toggleSortOrder(0);
+  }
+
+  @Test
+  public void testPagedFieldTreeLoadsOnePageAtATimeAndHandlesSentinelShrink() {
+    FakeInstanceObject byteArrayClass = new FakeInstanceObject.Builder(myFakeCaptureObject, 10, "byte[]").build();
+    InstanceObject pagedArray = createPagedArrayInstance(
+      byteArrayClass,
+      250,
+      i -> new FakeFieldObject(Integer.toString(i), ValueObject.ValueType.BYTE, (byte)(int)i),
+      new AtomicInteger(),
+      true);
+    InstanceObject holder = createFieldHolder(
+      new FakeInstanceObject.Builder(myFakeCaptureObject, 11, "java.lang.Object[]").build(),
+      Arrays.asList(
+        new FakeFieldObject("0", ValueObject.ValueType.ARRAY, pagedArray),
+        new FakeFieldObject("1", ValueObject.ValueType.ARRAY, createSentinelEmptyInstance(byteArrayClass))
+      ));
+    myFakeCaptureObject.addInstanceObjects(ImmutableSet.of(holder));
+
+    myStage.selectCaptureDuration(
+      new CaptureDurationData<>(1, false, false, new CaptureEntry<CaptureObject>(new Object(), () -> myFakeCaptureObject)), null);
+    myStage.getCaptureSelection().selectInstanceObject(holder);
+
+    JTree fieldTree = myDetailsView.getFieldTree();
+    assertNotNull(fieldTree);
+    DefaultTreeModel model = (DefaultTreeModel)fieldTree.getModel();
+    MemoryObjectTreeNode<?> root = (MemoryObjectTreeNode<?>)model.getRoot();
+    assertEquals(2, root.getChildCount());
+
+    // Expand nested paged array: only 100 children materialized + 1 paging node, and page 2 loads next 100.
+    MemoryObjectTreeNode<?> arrayFieldNode = findChildWithPredicate(root, node -> ((FieldObject)node).getFieldName().equals("0"));
+    fieldTree.expandPath(new TreePath(model.getPathToRoot(arrayFieldNode)));
+    assertEquals(100, arrayFieldNode.myChildren.size());
+    assertEquals(101, arrayFieldNode.getChildCount());
+    MemoryObjectTreeNode<?> pagingNode = (MemoryObjectTreeNode<?>)arrayFieldNode.getChildAt(100);
+    assertEquals("Click to see next 100...", pagingNode.getAdapter().getName());
+    pagingNode.select();
+    assertEquals(200, arrayFieldNode.myChildren.size());
+    assertEquals(201, arrayFieldNode.getChildCount());
+    assertEquals("Click to see next 50...", ((MemoryObjectTreeNode<?>)arrayFieldNode.getChildAt(200)).getAdapter().getName());
+
+    // Nested and root sentinel nodes shrinking from 1 to 0 on expansion must not throw IOOBE.
+    MemoryObjectTreeNode<?> emptyFieldNode = findChildWithPredicate(root, node -> ((FieldObject)node).getFieldName().equals("1"));
+    fieldTree.expandPath(new TreePath(model.getPathToRoot(emptyFieldNode)));
+    assertEquals(0, emptyFieldNode.getChildCount());
+    myStage.getCaptureSelection().selectInstanceObject(createSentinelEmptyInstance(byteArrayClass));
+    assertEquals(0, ((MemoryObjectTreeNode<?>)myDetailsView.getFieldTree().getModel().getRoot()).getChildCount());
+  }
+
+  @Test
+  public void testPagedFieldTreeResortRefreshesExpandedAndSkipsCollapsed() {
+    FakeInstanceObject arrayClassBase = new FakeInstanceObject.Builder(myFakeCaptureObject, 20, "java.lang.Object[]").build();
+    FakeInstanceObject childItem = new FakeInstanceObject.Builder(myFakeCaptureObject, 21, "Item")
+      .setFields(Collections.singletonList("leaf")).build();
+    childItem.setFieldValue("leaf", ValueObject.ValueType.INT, 42);
+    Function<Integer, FieldObject> itemField = i -> new FakeFieldObject(Integer.toString(i), OBJECT, childItem);
+
+    AtomicInteger expandedFetches = new AtomicInteger();
+    AtomicInteger collapsedFetches = new AtomicInteger();
+    InstanceObject expandedArray = createPagedArrayInstance(arrayClassBase, 150, itemField, expandedFetches);
+    InstanceObject collapsedArray = createPagedArrayInstance(arrayClassBase, 150, itemField, collapsedFetches);
+    InstanceObject holder = createFieldHolder(
+      new FakeInstanceObject.Builder(myFakeCaptureObject, 22, "Holder").build(),
+      Arrays.asList(
+        new FakeFieldObject("a", ValueObject.ValueType.ARRAY, expandedArray),
+        new FakeFieldObject("b", ValueObject.ValueType.ARRAY, collapsedArray)
+      ));
+    myFakeCaptureObject.addInstanceObjects(ImmutableSet.of(holder));
+
+    myStage.selectCaptureDuration(
+      new CaptureDurationData<>(1, false, false, new CaptureEntry<CaptureObject>(new Object(), () -> myFakeCaptureObject)), null);
+    myStage.getCaptureSelection().selectInstanceObject(holder);
+
+    JTree fieldTree = myDetailsView.getFieldTree();
+    assertNotNull(fieldTree);
+    DefaultTreeModel model = (DefaultTreeModel)fieldTree.getModel();
+    MemoryObjectTreeNode<?> root = (MemoryObjectTreeNode<?>)model.getRoot();
+    MemoryObjectTreeNode<?> expandedNode = findChildWithPredicate(root, node -> ((FieldObject)node).getFieldName().equals("a"));
+    MemoryObjectTreeNode<?> collapsedNode = findChildWithPredicate(root, node -> ((FieldObject)node).getFieldName().equals("b"));
+
+    // Expand both nested arrays plus a child inside expandedNode, then collapse collapsedNode.
+    fieldTree.expandPath(new TreePath(model.getPathToRoot(expandedNode)));
+    fieldTree.expandPath(new TreePath(model.getPathToRoot((MemoryObjectTreeNode<?>)expandedNode.getChildAt(0))));
+    TreePath collapsedPath = new TreePath(model.getPathToRoot(collapsedNode));
+    fieldTree.expandPath(collapsedPath);
+    fieldTree.collapsePath(collapsedPath);
+    assertEquals(1, expandedFetches.get());
+    assertEquals(1, collapsedFetches.get());
+
+    // Toggle Instance (LABEL) sort: ASC then DESC. Expanded array re-fetches, collapsed array stays idle until re-expanded.
+    toggleFirstColumnSortTwice(fieldTree);
+    assertEquals("149", ((FieldObject)((MemoryObjectTreeNode<?>)expandedNode.getChildAt(0)).getAdapter()).getFieldName());
+    assertEquals(1, collapsedFetches.get());
+    fieldTree.expandPath(new TreePath(model.getPathToRoot(collapsedNode)));
+    assertEquals(2, collapsedFetches.get());
+    assertEquals("149", ((FieldObject)((MemoryObjectTreeNode<?>)collapsedNode.getChildAt(0)).getAdapter()).getFieldName());
+
+    // Direct paged root loads 100 children + paging node and re-sorts cleanly with an expanded child.
+    myStage.getCaptureSelection().selectInstanceObject(createPagedArrayInstance(arrayClassBase, 150, itemField, new AtomicInteger()));
+    JTree rootTree = myDetailsView.getFieldTree();
+    assertNotNull(rootTree);
+    DefaultTreeModel rootModel = (DefaultTreeModel)rootTree.getModel();
+    MemoryObjectTreeNode<?> pagedRootNode = (MemoryObjectTreeNode<?>)rootModel.getRoot();
+    assertEquals(100, pagedRootNode.myChildren.size());
+    assertEquals(101, pagedRootNode.getChildCount());
+    rootTree.expandPath(new TreePath(rootModel.getPathToRoot((MemoryObjectTreeNode<?>)pagedRootNode.getChildAt(0))));
+    toggleFirstColumnSortTwice(rootTree);
+    assertEquals("149", ((FieldObject)((MemoryObjectTreeNode<?>)pagedRootNode.getChildAt(0)).getAdapter()).getFieldName());
   }
 }

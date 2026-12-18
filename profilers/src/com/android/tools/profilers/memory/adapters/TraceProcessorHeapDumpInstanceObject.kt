@@ -199,19 +199,42 @@ class TraceProcessorHeapDumpInstanceObject(
 
   @Volatile var fetchedFieldsList: List<FieldObject>? = null
   @Volatile var preloadedPrimitiveFields: TraceProcessor.GetPrimitiveFieldsResult.InstancePrimitiveFields? = null
+  @Volatile private var knownReferenceFieldCount: Int? = null
 
   val instanceId: Long
     get() = instance.id
+
+  private val isPrimitiveArray: Boolean
+    get() = valueType == ValueObject.ValueType.ARRAY && TraceProcessorMemoryUtil.isPrimitiveArray(classEntry.className)
+
+  private val isObjectArray: Boolean
+    get() = valueType == ValueObject.ValueType.ARRAY && !TraceProcessorMemoryUtil.isPrimitiveArray(classEntry.className)
+
+  override fun hasPagedFields(): Boolean =
+    fetchedFieldsList == null && (isPrimitiveArray || (isObjectArray && !fetchedForwardReferences && forwardReferences.isEmpty()))
 
   override fun getFieldCount(): Int {
     fetchedFieldsList?.let {
       return it.size
     }
-    var count = 0
-    if (instance.hasReferences) count += 1
-    if (instance.hasPrimitiveFields) count += 1
-    if (valueType == ValueObject.ValueType.ARRAY && instance.arrayLength > 0) count += 1
-    return count
+    if (isPrimitiveArray) {
+      return instance.arrayLength.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+    }
+    knownReferenceFieldCount?.let {
+      return it
+    }
+    if (isObjectArray && forwardReferences.isNotEmpty()) {
+      return forwardReferences.size
+    }
+    if (fetchedForwardReferences && isObjectArray) {
+      return forwardReferencesList.size
+    }
+    val hasAny =
+      instance.hasReferences ||
+        (instance.hasPrimitiveFields && captureObject.isARTHeapDump) ||
+        forwardReferences.isNotEmpty() ||
+        forwardReferencesList.isNotEmpty()
+    return if (hasAny) 1 else 0
   }
 
   private inner class PrimitiveFieldObject(
@@ -246,73 +269,57 @@ class TraceProcessorHeapDumpInstanceObject(
     override fun getRetainedNativeSize() = 0L
   }
 
-  private fun addPlaceholderArrayFields(fields: MutableList<FieldObject>) {
+  private fun buildPlaceholderArrayFields(startIndex: Int, count: Int): MutableList<FieldObject> {
     val typeName = classEntry.className.substringBeforeLast("[]")
     val valType = TraceProcessorMemoryUtil.getValueType(typeName)
     val size = TraceProcessorMemoryUtil.getSize(typeName)
     val defaultValue = TraceProcessorMemoryUtil.getDefaultValue(typeName)
     val rawValue = TraceProcessorMemoryUtil.parseRawValue(typeName, defaultValue)
-    for (i in 0 until instance.arrayLength) {
-      fields.add(PrimitiveFieldObject("$i", valType, defaultValue, size, rawValue))
+    val fields = ArrayList<FieldObject>(count)
+    for (i in 0 until count) {
+      fields.add(PrimitiveFieldObject("${startIndex + i}", valType, defaultValue, size, rawValue))
     }
+    return fields
   }
 
-  override fun getFields(): List<FieldObject> {
-    fetchedFieldsList?.let {
-      return it
+  private fun decodePrimitiveArrayRange(
+    instResult: TraceProcessor.GetPrimitiveFieldsResult.InstancePrimitiveFields?,
+    startIndex: Int,
+    count: Int,
+  ): MutableList<FieldObject> {
+    if (count <= 0) return mutableListOf()
+    if (instResult == null || instResult.arrayBlob.isEmpty) {
+      return buildPlaceholderArrayFields(startIndex, count)
     }
-    ensureForwardReferencesFetched()
-    val fields = mutableListOf<FieldObject>()
-
-    val isARTHeapDump = captureObject.isARTHeapDump
-
-    val primitiveFieldsResult =
-      if (preloadedPrimitiveFields == null && isARTHeapDump) captureObject.getPrimitiveFields(instance.id) else null
-    val instResult = preloadedPrimitiveFields ?: primitiveFieldsResult?.instancesList?.firstOrNull()
-
-    if (instResult != null) {
-      instResult.fieldList.forEach { primitiveField ->
-        val simpleName = primitiveField.name.substringAfterLast(".")
-        val typeName = primitiveField.typeName
-        val valType = TraceProcessorMemoryUtil.getValueType(typeName)
-        val valText = TraceProcessorMemoryUtil.getPrimitiveFieldText(typeName, primitiveField.value)
-        val size = TraceProcessorMemoryUtil.getSize(typeName)
-        val rawValue = TraceProcessorMemoryUtil.parseRawValue(typeName, primitiveField.value)
-        fields.add(PrimitiveFieldObject(simpleName, valType, valText, size, rawValue))
-      }
-
-      if (!instResult.arrayBlob.isEmpty) {
-        val buffer = instResult.arrayBlob.asReadOnlyByteBuffer().order(ByteOrder.LITTLE_ENDIAN)
-        val typeName = instResult.arrayType
-        val valType = TraceProcessorMemoryUtil.getValueType(typeName)
-        val size = TraceProcessorMemoryUtil.getSize(typeName)
-        var i = 0
-        while (buffer.remaining() >= size) {
-          val valueStr = TraceProcessorMemoryUtil.readPrimitiveValueFromBuffer(typeName, buffer)
-          val rawValue = TraceProcessorMemoryUtil.parseRawValue(typeName, valueStr)
-          fields.add(PrimitiveFieldObject("$i", valType, valueStr, size, rawValue))
-          i++
-        }
-      } else if (valueType == ValueObject.ValueType.ARRAY && instance.arrayLength > 0 && forwardReferencesList.isEmpty()) {
-        addPlaceholderArrayFields(fields)
-      }
-    } else if (valueType == ValueObject.ValueType.ARRAY && instance.arrayLength > 0 && forwardReferencesList.isEmpty()) {
-      addPlaceholderArrayFields(fields)
+    val typeName = instResult.arrayType.ifEmpty { classEntry.className.substringBeforeLast("[]") }
+    val valType = TraceProcessorMemoryUtil.getValueType(typeName)
+    val elemSize = TraceProcessorMemoryUtil.getSize(typeName)
+    val blobSize = instResult.arrayBlob.size().toLong()
+    val byteStart = startIndex.toLong() * elemSize
+    if (byteStart >= blobSize) return mutableListOf()
+    val byteEnd = minOf(blobSize, byteStart + count.toLong() * elemSize)
+    val buffer = instResult.arrayBlob.asReadOnlyByteBuffer().order(ByteOrder.LITTLE_ENDIAN)
+    buffer.position(byteStart.toInt())
+    buffer.limit(byteEnd.toInt())
+    val elemCount = ((byteEnd - byteStart) / elemSize).toInt()
+    val fields = ArrayList<FieldObject>(elemCount)
+    var i = 0
+    while (buffer.remaining() >= elemSize) {
+      val (valueStr, rawValue) = TraceProcessorMemoryUtil.readPrimitiveElementFromBuffer(typeName, buffer)
+      fields.add(PrimitiveFieldObject("${startIndex + i}", valType, valueStr, elemSize, rawValue))
+      i++
     }
+    return fields
+  }
 
-    val refsToProcess =
-      if (valueType == ValueObject.ValueType.ARRAY) {
-        // List elements in slot order rather than the order the daemon returned them.
-        forwardReferencesList.sortedBy { ref -> ref.arrayIndexLabel().toIntOrNull() ?: 0 }
-      } else {
-        forwardReferencesList
-      }
-
-    val missingIds = refsToProcess.map { it.ownedId }.filter { captureObject.findInstanceObjectByIdCached(it) == null }
+  private fun buildReferenceFieldObjects(refs: List<TraceProcessor.GetReferencesResult.ReferenceData>): List<FieldObject> {
+    if (refs.isEmpty()) return emptyList()
+    val missingIds = refs.map { it.ownedId }.filter { it >= 0L && captureObject.findInstanceObjectByIdCached(it) == null }.distinct()
     resolveMissingInstances(missingIds)
 
-    refsToProcess.forEach { ref ->
-      val targetInstance = captureObject.findInstanceObjectById(ref.ownedId)
+    val fields = ArrayList<FieldObject>(refs.size)
+    refs.forEach { ref ->
+      val targetInstance = if (ref.ownedId >= 0L) captureObject.findInstanceObjectByIdCached(ref.ownedId) else null
       val simpleName =
         if (valueType == ValueObject.ValueType.ARRAY) {
           ref.arrayIndexLabel()
@@ -353,6 +360,125 @@ class TraceProcessorHeapDumpInstanceObject(
         fields.add(PrimitiveFieldObject(simpleName, ValueObject.ValueType.OBJECT, "null", 0, null))
       }
     }
+    return fields
+  }
+
+  // TODO(b/598420264): Push primitive array slicing and forward-reference pagination into trace_processor_shell SQL so subsequent pages
+  // and sort toggles do not re-fetch full arrays from Trace Processor.
+  override fun getFields(
+    offset: Int,
+    limit: Int,
+    sortAttribute: CaptureObject.InstanceAttribute?,
+    sortDescending: Boolean,
+  ): List<FieldObject> {
+    if (offset < 0 || limit <= 0) return emptyList()
+    fetchedFieldsList?.let { cached ->
+      if (offset >= cached.size) return emptyList()
+      return cached.subList(offset, offset + minOf(limit, cached.size - offset))
+    }
+
+    if (isPrimitiveArray) {
+      val totalLength = instance.arrayLength.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+      if (offset >= totalLength) return emptyList()
+      val count = minOf(limit, totalLength - offset)
+      val reverse = sortAttribute == CaptureObject.InstanceAttribute.LABEL && sortDescending
+      val sliceStart = if (reverse) totalLength - offset - count else offset
+      val instResult =
+        preloadedPrimitiveFields
+          ?: if (captureObject.isARTHeapDump) {
+            captureObject.getPrimitiveFields(instance.id).instancesList.firstOrNull()
+          } else {
+            null
+          }
+      val fields = decodePrimitiveArrayRange(instResult, sliceStart, count)
+      if (reverse) {
+        fields.reverse()
+      }
+      return fields
+    }
+
+    if (isObjectArray && !fetchedForwardReferences && forwardReferences.isEmpty()) {
+      if (!instance.hasReferences) {
+        knownReferenceFieldCount = 0
+        return emptyList()
+      }
+      val result = captureObject.getReferencesBulk(listOf(instance.id), fetchForward = true, fetchReverse = false)
+      val allRefs = result.referenceList.filter { it.ownerId == instance.id }
+      knownReferenceFieldCount = allRefs.size
+      if (offset >= allRefs.size) return emptyList()
+      if (sortAttribute == CaptureObject.InstanceAttribute.LABEL) {
+        val sortedRefs =
+          allRefs
+            .sortedBy { ref -> ref.arrayIndexLabel().toIntOrNull() ?: 0 }
+            .let { sorted -> if (sortDescending) sorted.reversed() else sorted }
+        return buildReferenceFieldObjects(sortedRefs.drop(offset).take(limit))
+      }
+      val comparator =
+        when (sortAttribute) {
+          CaptureObject.InstanceAttribute.SHALLOW_SIZE -> compareBy<FieldObject> { it.shallowSize }
+          CaptureObject.InstanceAttribute.NATIVE_SIZE -> compareBy { it.nativeSize }
+          CaptureObject.InstanceAttribute.RETAINED_NATIVE_SIZE -> compareBy { it.retainedNativeSize }
+          CaptureObject.InstanceAttribute.DEPTH -> compareBy { it.depth }
+          else -> compareBy { it.retainedSize }
+        }.let { if (sortDescending) it.reversed() else it }.thenBy { it.fieldName.toIntOrNull() ?: 0 }
+      return buildReferenceFieldObjects(allRefs).sortedWith(comparator).drop(offset).take(limit)
+    }
+
+    return super.getFields(offset, limit, sortAttribute, sortDescending)
+  }
+
+  override fun getFields(): List<FieldObject> {
+    fetchedFieldsList?.let {
+      return it
+    }
+    if (!isPrimitiveArray) {
+      ensureForwardReferencesFetched()
+    } else {
+      fetchedForwardReferences = true
+    }
+    val fields = mutableListOf<FieldObject>()
+
+    val isARTHeapDump = captureObject.isARTHeapDump
+
+    val primitiveFieldsResult =
+      if (preloadedPrimitiveFields == null && isARTHeapDump) captureObject.getPrimitiveFields(instance.id) else null
+    val instResult = preloadedPrimitiveFields ?: primitiveFieldsResult?.instancesList?.firstOrNull()
+
+    if (instResult != null) {
+      instResult.fieldList.forEach { primitiveField ->
+        val simpleName = primitiveField.name.substringAfterLast(".")
+        val typeName = primitiveField.typeName
+        val valType = TraceProcessorMemoryUtil.getValueType(typeName)
+        val valText = TraceProcessorMemoryUtil.getPrimitiveFieldText(typeName, primitiveField.value)
+        val size = TraceProcessorMemoryUtil.getSize(typeName)
+        val rawValue = TraceProcessorMemoryUtil.parseRawValue(typeName, primitiveField.value)
+        fields.add(PrimitiveFieldObject(simpleName, valType, valText, size, rawValue))
+      }
+
+      if (!instResult.arrayBlob.isEmpty) {
+        val totalCount =
+          if (instance.arrayLength > 0) {
+            instance.arrayLength.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+          } else {
+            Int.MAX_VALUE
+          }
+        fields.addAll(decodePrimitiveArrayRange(instResult, 0, totalCount))
+      } else if (isPrimitiveArray && instance.arrayLength > 0) {
+        fields.addAll(buildPlaceholderArrayFields(0, instance.arrayLength.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()))
+      }
+    } else if (isPrimitiveArray && instance.arrayLength > 0) {
+      fields.addAll(buildPlaceholderArrayFields(0, instance.arrayLength.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()))
+    }
+
+    val refsToProcess =
+      if (valueType == ValueObject.ValueType.ARRAY) {
+        // List elements in slot order rather than the order the daemon returned them.
+        forwardReferencesList.sortedBy { ref -> ref.arrayIndexLabel().toIntOrNull() ?: 0 }
+      } else {
+        forwardReferencesList
+      }
+
+    fields.addAll(buildReferenceFieldObjects(refsToProcess))
 
     fetchedFieldsList = fields
     return fields

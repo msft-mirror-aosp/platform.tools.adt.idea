@@ -83,19 +83,46 @@ object TraceProcessorMemoryUtil {
       else -> null
     }
 
-  fun readPrimitiveValueFromBuffer(typeName: String, buffer: ByteBuffer): String =
+  fun readPrimitiveValueFromBuffer(typeName: String, buffer: ByteBuffer): String = readPrimitiveElementFromBuffer(typeName, buffer).first
+
+  /** Reads one primitive element from [buffer], returning its display text and boxed raw value without string re-parsing. */
+  fun readPrimitiveElementFromBuffer(typeName: String, buffer: ByteBuffer): Pair<String, Any?> =
     when (typeName) {
-      "boolean" -> if (buffer.get().toInt() != 0) "true" else "false"
-      "byte" -> buffer.get().toString()
-      "char" -> buffer.getChar().toString()
-      "short" -> buffer.getShort().toString()
-      "int" -> buffer.getInt().toString()
-      "long" -> buffer.getLong().toString()
-      "float" -> buffer.getFloat().toString()
-      "double" -> buffer.getDouble().toString()
+      "boolean" -> {
+        val raw = buffer.get().toInt() != 0
+        (if (raw) "true" else "false") to raw
+      }
+      "byte" -> {
+        val raw = buffer.get()
+        raw.toString() to raw
+      }
+      "char" -> {
+        val raw = buffer.getChar()
+        raw.toString() to raw
+      }
+      "short" -> {
+        val raw = buffer.getShort()
+        raw.toString() to raw
+      }
+      "int" -> {
+        val raw = buffer.getInt()
+        raw.toString() to raw
+      }
+      "long" -> {
+        val raw = buffer.getLong()
+        raw.toString() to raw
+      }
+      "float" -> {
+        val raw = buffer.getFloat()
+        raw.toString() to raw
+      }
+      "double" -> {
+        val raw = buffer.getDouble()
+        raw.toString() to raw
+      }
       else -> {
         buffer.getInt()
-        "0"
+        "0" to null
       }
     }
 }

@@ -78,6 +78,7 @@ import javax.swing.SwingConstants;
 import javax.swing.event.ChangeEvent;
 import javax.swing.event.TreeExpansionEvent;
 import javax.swing.event.TreeExpansionListener;
+import javax.swing.event.TreeWillExpandListener;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import javax.swing.tree.TreeSelectionModel;
@@ -397,11 +398,13 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
   }
 
   private JComponent buildFieldColumnTree(@NotNull CaptureObject captureObject, @NotNull InstanceObject instance) {
-    myFieldTree = buildFieldTree(instance);
     // Add the columns for the tree and take special care of the default sorted column.
     List<InstanceAttribute> supportedAttributes = captureObject.getInstanceAttributes();
     InstanceAttribute sortAttribute = Collections.max(supportedAttributes, Comparator.comparingInt(InstanceAttribute::getWeight));
+    FieldSortState sortState = new FieldSortState(sortAttribute, sortAttribute.getSortOrder() == SortOrder.DESCENDING);
+    myFieldTree = buildFieldTree(instance, sortState);
     ColumnTreeBuilder builder = new ColumnTreeBuilder(myFieldTree);
+    Map<Comparator<MemoryObjectTreeNode<MemoryObject>>, InstanceAttribute> comparatorAttributes = new HashMap<>();
     for (InstanceAttribute attribute : supportedAttributes) {
       final AttributeColumn<MemoryObject> column = // TODO(philnguyen) refactor
         attribute == InstanceAttribute.LABEL ?
@@ -416,6 +419,11 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
                                           o -> ""))) :
         myAttributeColumns.get(attribute);
       ColumnTreeBuilder.ColumnBuilder columnBuilder = column.getBuilder();
+      Comparator<MemoryObjectTreeNode<MemoryObject>> attrComparator = column.getComparator();
+      if (attrComparator != null) {
+        comparatorAttributes.put(attrComparator, attribute);
+        comparatorAttributes.put(Collections.reverseOrder(attrComparator), attribute);
+      }
       if (sortAttribute == attribute) {
         columnBuilder.setInitialOrder(attribute.getSortOrder());
       }
@@ -424,7 +432,19 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
     builder.setTreeSorter((Comparator<MemoryObjectTreeNode<MemoryObject>> comparator, SortOrder order) -> {
       assert myFieldTree != null;
       DefaultTreeModel treeModel = (DefaultTreeModel)myFieldTree.getModel();
-      MemoryObjectTreeNode<MemoryObject> root = (MemoryObjectTreeNode<MemoryObject>)treeModel.getRoot();
+      Object rawRoot = treeModel.getRoot();
+      @SuppressWarnings("unchecked")
+      MemoryObjectTreeNode<MemoryObject> root = (MemoryObjectTreeNode<MemoryObject>)rawRoot;
+      InstanceAttribute sortAttr = comparatorAttributes.get(comparator);
+      boolean descending = order == SortOrder.DESCENDING;
+      boolean sortChanged = sortAttr != null && (sortAttr != sortState.getAttribute() || descending != sortState.getDescending());
+      if (sortAttr != null) {
+        sortState.setAttribute(sortAttr);
+        sortState.setDescending(descending);
+      }
+      if (rawRoot instanceof InstanceDetailsTreeNode detailsRoot && sortChanged) {
+        detailsRoot.resetPagedSubtree();
+      }
       root.sort(comparator);
       treeModel.nodeStructureChanged(root);
     });
@@ -438,8 +458,8 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
       .build();
   }
 
-  private JTree buildFieldTree(@NotNull InstanceObject instance) {
-    LazyMemoryObjectTreeNode<InstanceObject> fieldTreeRoot = new InstanceDetailsTreeNode(instance);
+  private JTree buildFieldTree(@NotNull InstanceObject instance, @NotNull FieldSortState sortState) {
+    InstanceDetailsTreeNode fieldTreeRoot = new InstanceDetailsTreeNode(instance, sortState);
     DefaultTreeModel fieldTreeModel = new DefaultTreeModel(fieldTreeRoot);
     fieldTreeRoot.setTreeModel(fieldTreeModel);
     fieldTreeRoot.expandNode();
@@ -468,8 +488,25 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
     tree.setShowsRootHandles(true);
     tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
 
-    // Not all nodes have been populated during buildTree. Here we capture the TreeExpansionEvent to check whether any children
-    // under the expanded node need to be populated.
+    // Expand nested nodes before Swing queries getChildCount()/getChildAt() so any sentinel count is replaced with the real count first.
+    tree.addTreeWillExpandListener(new TreeWillExpandListener() {
+      @Override
+      public void treeWillExpand(TreeExpansionEvent event) {
+        TreePath path = event.getPath();
+        assert path.getLastPathComponent() instanceof LazyMemoryObjectTreeNode;
+        LazyMemoryObjectTreeNode<?> treeNode = (LazyMemoryObjectTreeNode<?>)path.getLastPathComponent();
+        if (treeNode != fieldTreeRoot && treeNode.getPathToRoot().get(0) == fieldTreeRoot) {
+          treeNode.expandNode();
+        }
+      }
+
+      @Override
+      public void treeWillCollapse(TreeExpansionEvent event) {
+      }
+    });
+
+    // Not all nodes have been populated during buildTree. Here we capture the TreeExpansionEvent to refresh the tree model
+    // when a node's real child count differed from its initial sentinel count.
     tree.addTreeExpansionListener(new TreeExpansionListener() {
       @Override
       public void treeExpanded(TreeExpansionEvent event) {
@@ -477,8 +514,8 @@ public final class MemoryInstanceDetailsView extends AspectObserver {
 
         assert path.getLastPathComponent() instanceof LazyMemoryObjectTreeNode;
         LazyMemoryObjectTreeNode treeNode = (LazyMemoryObjectTreeNode)path.getLastPathComponent();
-        // children under root have already been expanded (check in case this gets called on the root)
-        if (treeNode != fieldTreeRoot) {
+        // children under root have already been expanded (check in case this gets called on the root or a detached node after re-sort)
+        if (treeNode != fieldTreeRoot && treeNode.getPathToRoot().get(0) == fieldTreeRoot) {
           treeNode.expandNode();
           fieldTreeModel.nodeStructureChanged(treeNode);
         }

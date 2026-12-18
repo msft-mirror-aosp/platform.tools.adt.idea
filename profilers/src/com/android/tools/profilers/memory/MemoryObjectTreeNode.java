@@ -187,10 +187,19 @@ public class MemoryObjectTreeNode<T extends MemoryObject> implements MutableTree
     return path;
   }
 
+  /**
+   * Returns true if {@link #ensureOrder()} should sort {@link #myChildren} in memory using {@link #myComparator}.
+   * Subclasses backed by server-sorted or index-ordered paged data override this to false while still propagating {@link #myComparator}
+   * to descendant nodes.
+   */
+  protected boolean shouldSortChildren() {
+    return true;
+  }
+
   protected void ensureOrder() {
     if (orderNeedsUpdating()) {
       myComparator = myParent != null ? myParent.myComparator : myComparator;
-      if (myComparator != null) {
+      if (myComparator != null && shouldSortChildren()) {
         myChildren.sort(myComparator);
       }
 
