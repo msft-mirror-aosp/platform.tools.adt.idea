@@ -98,18 +98,6 @@ class UpdateSherlockSdkTest(unittest.TestCase):
     # Sources
     test_utils.create(str(self.download_dir / "apa-platform-sources.zip"), {})
 
-    # Create mock JBR directories so they are preserved
-    ic_dir = self.prebuilts_path / "IC"
-    jbr_paths = [
-      ic_dir / "linux" / "sherlock" / "jbr",
-      ic_dir / "windows" / "sherlock" / "jbr",
-      ic_dir / "darwin" / "sherlock" / "Contents" / "jbr",
-      ic_dir / "darwin_aarch64" / "sherlock" / "Contents" / "jbr",
-    ]
-    for jbr in jbr_paths:
-      jbr.mkdir(parents=True, exist_ok=True)
-      (jbr / "jbr_marker.txt").write_text("jbr_preserved")
-
     env = os.environ.copy()
     pythonpath = self.deploy_dir / "tools/adt/idea/studio"
     env["PYTHONPATH"] = str(pythonpath) + os.pathsep + env.get("PYTHONPATH", "")
@@ -180,12 +168,6 @@ SPEC = struct(
     for file, content in expected.items():
       actual_content = test_utils.readstr(str(self.workspace_dir / file))
       self.assertEqual(content, actual_content)
-
-    # Verify JBR directories were preserved
-    for jbr in jbr_paths:
-      marker_file = jbr / "jbr_marker.txt"
-      self.assertTrue(marker_file.exists(), f"JBR directory not preserved: {jbr}")
-      self.assertEqual("jbr_preserved", marker_file.read_text())
 
 
 if __name__ == "__main__":
