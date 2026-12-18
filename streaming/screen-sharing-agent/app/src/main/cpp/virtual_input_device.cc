@@ -535,7 +535,11 @@ bool VirtualTablet::WriteTouchEvent(int32_t pointer_id, int32_t tool_type, int32
       return false;
     }
   } else {
-    if (uinput_action == UinputAction::PRESS && !HandleTouchDown(pointer_id, event_time)) {
+    if (uinput_action == UinputAction::PRESS) {
+      if (!HandleTouchDown(pointer_id, event_time)) {
+        return false;
+      }
+    } else if (!WriteInputEvent(EV_ABS, ABS_MT_SLOT, pointer_id, event_time, true)) {
       return false;
     }
     auto tool = static_cast<int32_t>(tool_type_iterator->second);
@@ -582,6 +586,9 @@ bool VirtualTablet::WriteMotionEvent(int32_t pointer_id, int32_t tool_type, int3
     return false;
   }
   if (!WriteInputEvent(EV_ABS, ABS_MT_TOOL_TYPE, MT_TOOL_PEN, event_time)) {
+    return false;
+  }
+  if (!WriteInputEvent(EV_ABS, ABS_MT_PRESSURE, 0, event_time)) {
     return false;
   }
   if (!WriteInputEvent(EV_ABS, ABS_MT_POSITION_X, location_x, event_time)) {
@@ -658,7 +665,7 @@ bool VirtualTablet::WriteTouchEndEvent(int32_t pointer_id, nanoseconds event_tim
   if (!WriteInputEvent(EV_ABS, ABS_MT_SLOT, pointer_id, event_time, true)) {
     return false;
   }
-  if (!WriteInputEvent(EV_ABS, ABS_MT_TRACKING_ID, pointer_id, event_time, true)) {
+  if (!WriteInputEvent(EV_ABS, ABS_MT_TRACKING_ID, INVALID_TRACKING_ID, event_time, true)) {
     return false;
   }
   if (!WriteInputEvent(EV_SYN, SYN_REPORT, 0, event_time, true)) {

@@ -18,6 +18,7 @@ package com.android.tools.idea.streaming.device
 import com.android.tools.adtui.actions.executeAction
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.idea.streaming.actions.HardwareInputStateStorage
+import com.android.tools.idea.streaming.core.ANDROID_SCROLL_ADJUSTMENT_FACTOR
 import com.android.tools.idea.ui.DISPLAY_ID_KEY
 import com.android.tools.testlib.Adb
 import com.android.tools.testlib.Emulator
@@ -29,9 +30,14 @@ import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
+import java.awt.Point
 import java.awt.event.KeyEvent
 import java.awt.event.KeyEvent.VK_CONTROL
 import java.awt.event.KeyEvent.VK_SHIFT
+import java.util.regex.Pattern
+import kotlin.math.absoluteValue
+import kotlin.math.sign
+import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 import org.junit.Before
 import org.junit.ClassRule
@@ -52,6 +58,11 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
    * `InputReader` sets them for uinput virtual keyboard events, whereas direct `InputManager` injection only sets the generic bits.
    */
   private val includeSideMetaForKeyEvents: Boolean = useUInput
+
+  /** Tool type expected for touch events (`TOOL_TYPE_FINGER` for `InputManager`, `TOOL_TYPE_STYLUS` for `VirtualTablet`). */
+  private val touchToolType: Int = if (useUInput) TOOL_TYPE_STYLUS else TOOL_TYPE_FINGER
+
+  private val hoverMetadata: String = if (useUInput) TOUCH_METADATA else MOUSE_METADATA
 
   @Before
   fun setUp() {
@@ -317,8 +328,357 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
     }
   }
 
+  @Test
+  fun touchEvents_basic() {
+    // Wait for at least one frame to be sure that the device's display rectangle is set.
+    waitForFirstFrame()
+    assertThat(deviceView.projectionRectangle).isNotNull()
+
+    runEventLogger {
+      waitUntilAppRespondsToTouch(toolType = touchToolType)
+
+      // Now that we know touch events can be received by the app, conduct the real test.
+      for (x in 50..150 step 10) {
+        for (y in 150..250 step 10) {
+          fakeUi.mouse.click(x, y)
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+          waitForLogs(Point(x, y).clickLogs(toolType = touchToolType), INPUT_TIMEOUT)
+        }
+      }
+    }
+  }
+
+  @Test
+  fun touchEvents_dragAcrossDisplayBoundary() {
+    // Wait for at least one frame to be sure that the device's display rectangle is set.
+    waitForFirstFrame()
+    assertThat(deviceView.projectionRectangle).isNotNull()
+
+    // The device display occupies the middle part of the view with empty areas on the left and on the right.
+    val start = Point(100, 200)
+    val inside = Point(120, 200)
+    val outsideRight = Point(190, 210)
+    val outsideLeft = Point(5, 100)
+    assertThat(deviceView.toDeviceDisplayCoordinates(outsideRight)!!.x).isAtLeast(deviceView.deviceDisplaySize.width)
+    assertThat(deviceView.toDeviceDisplayCoordinates(outsideLeft)!!.x).isLessThan(0)
+
+    runEventLogger {
+      waitUntilAppRespondsToTouch(toolType = touchToolType)
+
+      fakeUi.mouse.press(start)
+      try {
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(start.pressLog(toolType = touchToolType), INPUT_TIMEOUT)
+
+        fakeUi.mouse.dragTo(inside)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(inside.dragToLog(toolType = touchToolType), INPUT_TIMEOUT)
+
+        // When the mouse pointer crosses the edge of the display, the touch moves to the edge and ends there.
+        fakeUi.mouse.dragTo(outsideRight)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs(
+          listOf(
+            ".*: TOUCH EVENT: ACTION_MOVE ${outsideRight.clampedCoordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
+            ".*: TOUCH EVENT: ACTION_UP ${outsideRight.clampedCoordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
+          ),
+          INPUT_TIMEOUT,
+        )
+
+        // Continuing to drag outside the display and returning to it doesn't produce any events.
+        fakeUi.mouse.dragTo(Point(195, 220))
+        fakeUi.mouse.dragTo(Point(110, 230))
+      } finally {
+        fakeUi.mouse.release()
+      }
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+      // Pressing a mouse button outside the display and dragging into the display doesn't produce any events.
+      fakeUi.mouse.press(outsideLeft)
+      try {
+        fakeUi.mouse.dragTo(inside)
+      } finally {
+        fakeUi.mouse.release()
+      }
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+      // Check that the app received no events after the touch ended at the edge of the display.
+      fakeUi.keyboard.setFocus(deviceView)
+      fakeUi.keyboard.type('0'.code)
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForNextLogs(AKEYCODE_0.downUp(), INPUT_TIMEOUT)
+    }
+  }
+
+  @Test
+  fun touchEvents_drag() {
+    // Wait for at least one frame to be sure that the device's display rectangle is set.
+    waitForFirstFrame()
+    assertThat(deviceView.projectionRectangle).isNotNull()
+
+    runEventLogger {
+      waitUntilAppRespondsToTouch(toolType = touchToolType)
+
+      // Build a set of points in the rectangle from (50, 150) to (150, 250) spaced out by 10 pixels in each dimension.
+      val pointsToTouch: List<Point> = (50..150 step 10).flatMap { x -> (150..250 step 10).map { y -> Point(x, y) } }
+
+      // Seed our RNG so every instance of the test will behave the same.
+      val random = Random(42)
+      // Partition the space into disjoint "random" paths of <= 10 points for which we will press on the first,
+      // drag through the rest, and then release. This will give us a good variety of angles and distances to
+      // drag the pointer.
+      val paths = pointsToTouch.shuffled(random).chunked(10)
+      for (path in paths) {
+        fakeUi.mouse.press(path.first())
+        try {
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          waitForLog(path.first().pressLog(toolType = touchToolType), INPUT_TIMEOUT)
+
+          for (p in path.drop(1)) {
+            fakeUi.mouse.dragTo(p)
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            waitForLog(p.dragToLog(toolType = touchToolType), INPUT_TIMEOUT)
+          }
+        } finally {
+          fakeUi.mouse.release()
+        }
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(path.last().releaseLog(toolType = touchToolType), INPUT_TIMEOUT)
+      }
+    }
+  }
+
+  @Test
+  fun hoverEvents() {
+    // Wait for at least one frame to be sure that the device's display rectangle is set.
+    waitForFirstFrame()
+    assertThat(deviceView.projectionRectangle).isNotNull()
+
+    val p1 = Point(60, 160)
+    val p2 = Point(100, 200)
+    val p3 = Point(130, 170)
+    val outsideRight = Point(190, 210)
+    assertThat(deviceView.toDeviceDisplayCoordinates(outsideRight)!!.x).isAtLeast(deviceView.deviceDisplaySize.width)
+
+    runEventLogger {
+      waitUntilAppRespondsToTouch(toolType = touchToolType)
+
+      fakeUi.mouse.moveTo(p1)
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForHoverEnter(p1)
+
+      for (p in listOf(p2, p3)) {
+        fakeUi.mouse.moveTo(p)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(".*: MOTION EVENT: ACTION_HOVER_MOVE ${p.coordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $hoverMetadata", INPUT_TIMEOUT)
+      }
+
+      fakeUi.mouse.moveTo(outsideRight)
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      // uinput: StopHovering ends hovering at the last hovered position; InputManager: at the edge of the display.
+      val exitCoordinates = if (useUInput) p3.coordinates else outsideRight.clampedCoordinates
+      waitForLog(".*: MOTION EVENT: ACTION_HOVER_EXIT $exitCoordinates p=0\\.0 t=$TOOL_TYPE_STYLUS $hoverMetadata", INPUT_TIMEOUT)
+
+      // Further pointer movement outside the display does not produce any hover events.
+      fakeUi.mouse.moveTo(Point(195, 220))
+      fakeUi.keyboard.setFocus(deviceView)
+      fakeUi.keyboard.type('0'.code)
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForNextLogs(AKEYCODE_0.downUp(), INPUT_TIMEOUT)
+    }
+  }
+
+  @Test
+  fun touchEvents_multitouch() {
+    waitForFirstFrame()
+    assertThat(deviceView.projectionRectangle).isNotNull()
+
+    val p1 = Point(60, 160)
+    val p2 = Point(80, 180)
+    runEventLogger {
+      waitUntilAppRespondsToTouch(toolType = touchToolType)
+
+      fakeUi.keyboard.setFocus(deviceView)
+      fakeUi.mouse.moveTo(p1)
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForHoverEnter(p1)
+
+      fakeUi.keyboard.press(VK_CONTROL)
+      try {
+        fakeUi.mouse.press(p1)
+        try {
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          waitForLogs(
+            listOf(
+              ".*: MOTION EVENT: ACTION_HOVER_EXIT ${p1.coordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $hoverMetadata",
+              ".*: TOUCH EVENT: ACTION_DOWN ${p1.coordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
+              ".*: TOUCH EVENT: ACTION_POINTER_DOWN\\(1\\) ${p1.coordinates} p=1\\.0 t=$touchToolType ${p1.mirroredCoordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
+            ),
+            INPUT_TIMEOUT,
+          )
+
+          fakeUi.mouse.dragTo(p2)
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          waitForLog(
+            ".*: TOUCH EVENT: ACTION_MOVE ${p2.coordinates} p=1\\.0 t=$touchToolType ${p2.mirroredCoordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
+            INPUT_TIMEOUT,
+          )
+        } finally {
+          fakeUi.mouse.release()
+        }
+      } finally {
+        fakeUi.keyboard.release(VK_CONTROL)
+      }
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      if (useUInput) {
+        // Controller releases virtual-tablet pointers in ascending ID order (pointer 0 before pointer 1).
+        waitForLogs(
+          listOf(
+            ".*: TOUCH EVENT: ACTION_POINTER_UP\\(0\\) ${p2.coordinates} p=1\\.0 t=$touchToolType ${p2.mirroredCoordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
+            ".*: TOUCH EVENT: ACTION_UP ${p2.mirroredCoordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
+          ),
+          INPUT_TIMEOUT,
+        )
+      } else {
+        waitForLogs(
+          listOf(
+            ".*: TOUCH EVENT: ACTION_POINTER_UP\\(1\\) ${p2.coordinates} p=1\\.0 t=$touchToolType ${p2.mirroredCoordinates} p=0\\.0 t=$touchToolType $TOUCH_METADATA",
+            ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
+          ),
+          INPUT_TIMEOUT,
+        )
+      }
+    }
+  }
+
+  @Test
+  fun scrollEvents_vertical() {
+    // Wait for at least one frame to be sure that the device's display rectangle is set.
+    waitForFirstFrame()
+    assertThat(deviceView.projectionRectangle).isNotNull()
+
+    runEventLogger {
+      if (useUInput) {
+        waitUntilAppRespondsToTouch(toolType = touchToolType)
+
+        for (rotation in listOf(-3, 3, -1, 1)) {
+          fakeUi.mouse.wheel(100, 200, rotation)
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+          val (v, h) = waitForCursorScroll()
+          assertThat(h).isEqualTo(0.0f)
+          val expectedV = (-rotation * ANDROID_SCROLL_ADJUSTMENT_FACTOR).toFloat()
+          assertScaledScroll(v, expectedV)
+        }
+      } else {
+        waitUntilAppRespondsToScroll()
+
+        // Now that we know motion events can be received by the app, conduct the real test.
+        for (x in 50..150 step 10) {
+          for (y in 150..250 step 10) {
+            val rotation = (((x + y) / 10) % 10 + 1).let { if (it % 2 == 0) it / 2 else (it + 1) / -2 }
+            fakeUi.mouse.wheel(x, y, rotation)
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+            val sign = -rotation.sign // On Android, scrolling vertically is upside-down compared to AWT.
+            var remainingRotation = (rotation * ANDROID_SCROLL_ADJUSTMENT_FACTOR).absoluteValue
+            while (remainingRotation > 0) {
+              val scrollAmount = remainingRotation.coerceAtMost(1.0)
+              waitForLog(Point(x, y).scrollLog(v = (scrollAmount * sign).toFloat()), INPUT_TIMEOUT)
+              remainingRotation -= scrollAmount
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  fun scrollEvents_horizontal() {
+    // Wait for at least one frame to be sure that the device's display rectangle is set.
+    waitForFirstFrame()
+    assertThat(deviceView.projectionRectangle).isNotNull()
+
+    runEventLogger {
+      if (useUInput) {
+        waitUntilAppRespondsToTouch(toolType = touchToolType)
+
+        for (rotation in listOf(3, -3, 1, -1)) {
+          fakeUi.keyboard.press(VK_SHIFT)
+          try {
+            fakeUi.mouse.wheel(100, 200, rotation)
+          } finally {
+            fakeUi.keyboard.release(VK_SHIFT)
+          }
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+          val (v, h) = waitForCursorScroll()
+          assertThat(v).isEqualTo(0.0f)
+          val expectedH = (rotation * ANDROID_SCROLL_ADJUSTMENT_FACTOR).toFloat()
+          assertScaledScroll(h, expectedH)
+        }
+      } else {
+        waitUntilAppRespondsToScroll()
+
+        // Now that we know motion events can be received by the app, conduct the real test.
+        for (x in 50..150 step 10) {
+          for (y in 150..250 step 10) {
+            val rotation = (((x + y) / 10) % 10 + 1).let { if (it % 2 == 0) it / 2 else (it + 1) / -2 }
+            // Java fakes horizontal scrolling by saying the shift key is down
+            fakeUi.keyboard.press(VK_SHIFT)
+            try {
+              fakeUi.mouse.wheel(x, y, rotation)
+            } finally {
+              fakeUi.keyboard.release(VK_SHIFT)
+            }
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+            val sign = rotation.sign
+            var remainingRotation = (rotation * ANDROID_SCROLL_ADJUSTMENT_FACTOR).absoluteValue
+            while (remainingRotation > 0) {
+              val scrollAmount = remainingRotation.coerceAtMost(1.0)
+              waitForLog(Point(x, y).scrollLog(h = (scrollAmount * sign).toFloat()), INPUT_TIMEOUT)
+              remainingRotation -= scrollAmount
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private fun EventLogStream.waitForHoverEnter(point: Point) {
+    if (useUInput) {
+      waitForLog(".*: MOTION EVENT: ACTION_HOVER_ENTER ${point.coordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $hoverMetadata", INPUT_TIMEOUT)
+    } else {
+      waitForLogs(
+        listOf(
+          ".*: MOTION EVENT: ACTION_HOVER_ENTER ${point.coordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $hoverMetadata",
+          ".*: MOTION EVENT: ACTION_HOVER_MOVE ${point.coordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $hoverMetadata",
+        ),
+        INPUT_TIMEOUT,
+      )
+    }
+  }
+
+  /**
+   * Scrolls at the [WARM_UP_POINT] until the app registers the scroll. This ensures that motion events can be received by the app before
+   * the actual test begins. We don't really care if this first scroll takes a few tries.
+   */
+  private fun EventLogStream.waitUntilAppRespondsToScroll() {
+    executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
+      fakeUi.mouse.wheel(WARM_UP_POINT.x, WARM_UP_POINT.y, -1) // Vertical scrolling on Android is backward
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      waitForLog(WARM_UP_POINT.scrollLog(v = ANDROID_SCROLL_ADJUSTMENT_FACTOR.toFloat()), INPUT_TIMEOUT)
+    }
+  }
+
   companion object {
     private val FLAGS_REGEX = Regex("--flags=(\\d+)")
+
+    // VirtualTablet emits EV_REL wheel events, which InputReader dispatches as SOURCE_MOUSE at the virtual cursor position.
+    private val CURSOR_SCROLL_REGEX =
+      Regex(".*: MOTION EVENT: ACTION_SCROLL \\([0-9.]+,[0-9.]+\\) v=(-?[0-9.]+) h=(-?[0-9.]+) $MOUSE_METADATA")
 
     private var uinputVerified = false
 
@@ -328,6 +688,22 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
       get() = ScreenSharingAgentRule.shared
 
     @JvmStatic @Parameters(name = "useUInput={0}") fun parameters(): List<Boolean> = listOf(false, true)
+
+    private fun Point.scrollLog(v: Float = 0.0f, h: Float = 0.0f): String =
+      ".*: MOTION EVENT: ACTION_SCROLL $coordinates v=$v h=$h $TOUCH_METADATA"
+
+    private fun EventLogStream.waitForCursorScroll(): Pair<Float, Float> {
+      val line = waitForLogs(listOf(CURSOR_SCROLL_REGEX.pattern), INPUT_TIMEOUT).last()
+      val match = checkNotNull(CURSOR_SCROLL_REGEX.matchEntire(line))
+      return match.groupValues[1].toFloat() to match.groupValues[2].toFloat()
+    }
+
+    // CursorInputMapper applies velocity-based acceleration (scale >= 1.0) to rapid consecutive wheel events, even across direction
+    // reversals, so verify direction and unaccelerated lower bound rather than an exact magnitude.
+    private fun assertScaledScroll(actual: Float, unacceleratedExpected: Float) {
+      assertThat(actual.sign).isEqualTo(unacceleratedExpected.sign)
+      assertThat(actual.absoluteValue).isAtLeast(unacceleratedExpected.absoluteValue - 1e-4f)
+    }
   }
 }
 
@@ -368,6 +744,37 @@ internal fun executeDeviceAction(actionId: String, view: DeviceView = deviceView
   executeAction(actionId, view, ScreenSharingAgentRule.shared.project, place = ActionPlaces.KEYBOARD_SHORTCUT, extra = deviceData)
   PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 }
+
+/**
+ * Touches the [WARM_UP_POINT] until the app registers the touch. This ensures that touch events can be received by the app before the
+ * actual test begins. We don't really care if this first touch takes a few tries.
+ */
+internal fun EventLogStream.waitUntilAppRespondsToTouch(
+  view: DeviceView = deviceView,
+  ui: FakeUi = fakeUi,
+  toolType: Int = TOOL_TYPE_FINGER,
+) {
+  executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
+    ui.mouse.click(WARM_UP_POINT.x, WARM_UP_POINT.y)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    waitForLogs(WARM_UP_POINT.clickLogs(view, toolType), INPUT_TIMEOUT)
+  }
+}
+
+internal fun Point.clickLogs(view: DeviceView = deviceView, toolType: Int = TOOL_TYPE_FINGER): List<String> =
+  listOf(pressLog(view, toolType), releaseLog(view, toolType))
+
+internal fun Point.pressLog(view: DeviceView = deviceView, toolType: Int = TOOL_TYPE_FINGER): String =
+  logForTouchEventAction("ACTION_DOWN", view, toolType)
+
+internal fun Point.releaseLog(view: DeviceView = deviceView, toolType: Int = TOOL_TYPE_FINGER): String =
+  logForTouchEventAction("ACTION_UP", view, toolType)
+
+internal fun Point.dragToLog(view: DeviceView = deviceView, toolType: Int = TOOL_TYPE_FINGER): String =
+  logForTouchEventAction("ACTION_MOVE", view, toolType)
+
+private fun Point.logForTouchEventAction(action: String, view: DeviceView, toolType: Int): String =
+  ".*: TOUCH EVENT: $action ${coordinatesOn(view)} p=1\\.0 t=$toolType $TOUCH_METADATA"
 
 internal val Char.androidCode: Int
   get() {
@@ -418,3 +825,40 @@ internal fun waitForFirstFrame() {
 internal fun waitFrames(numFrames: Int) {
   ScreenSharingAgentRule.shared.waitFrames(numFrames)
 }
+
+/** A point outside the areas used by the tests, used for checking that the app is ready to receive input. */
+private val WARM_UP_POINT = Point(90, 90)
+
+private const val SOURCE_TOUCHSCREEN = 0x1002
+private const val SOURCE_MOUSE = 0x2002
+private const val SOURCE_STYLUS = 0x4002
+internal const val TOOL_TYPE_FINGER = 1
+internal const val TOOL_TYPE_STYLUS = 2
+internal val TOUCH_METADATA = "src=0x${(SOURCE_STYLUS or SOURCE_TOUCHSCREEN).toString(16)} btn=0x0 abtn=0x0"
+private val MOUSE_METADATA = "src=0x${SOURCE_MOUSE.toString(16)} btn=0x0 abtn=0x0"
+
+internal val Point.coordinates: String
+  get() = coordinatesOn(deviceView)
+
+private fun Point.coordinatesOn(view: DeviceView): String {
+  val devicePoint = view.toDeviceDisplayCoordinates(this)!!
+  return Pattern.quote("(${devicePoint.x.toDouble()},${devicePoint.y.toDouble()})")
+}
+
+/** Coordinates of the point of the device display closest to the given point of the device view. */
+private val Point.clampedCoordinates: String
+  get() {
+    val devicePoint = deviceView.toDeviceDisplayCoordinates(this)!!
+    val displaySize = deviceView.deviceDisplaySize
+    val x = devicePoint.x.coerceIn(0, displaySize.width - 1).toDouble()
+    val y = devicePoint.y.coerceIn(0, displaySize.height - 1).toDouble()
+    return Pattern.quote("($x,$y)")
+  }
+
+private val Point.mirroredCoordinates: String
+  get() {
+    val devicePoint = deviceView.toDeviceDisplayCoordinates(this)!!
+    val mirroredX = (deviceView.deviceDisplaySize.width - 1 - devicePoint.x).toDouble()
+    val mirroredY = (deviceView.deviceDisplaySize.height - 1 - devicePoint.y).toDouble()
+    return Pattern.quote("($mirroredX,$mirroredY)")
+  }
