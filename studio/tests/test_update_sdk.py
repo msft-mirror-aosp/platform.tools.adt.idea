@@ -1,8 +1,30 @@
+import io
 import os
+import shutil
 import unittest
 import subprocess
 import tempfile
+from tools.adt.idea.studio import plugin_classpath
 from tools.adt.idea.studio.tests import test_utils
+
+PRODUCT_DESCRIPTOR = "<idea-plugin><id>com.intellij</id></idea-plugin>"
+
+
+def with_plugin_classpath(files, home):
+  """Adds the plugins/plugin-classpath.txt that IntelliJ's build writes for the plugins in files."""
+  jar_dir = tempfile.mkdtemp()
+  plugins = {}
+  plugins_dir = home + "plugins/"
+  for i, (path, entries) in enumerate(files.items()):
+    parts = path[len(plugins_dir):].split("/")
+    if path.startswith(plugins_dir) and len(parts) == 3 and parts[1] == "lib":
+      jar = os.path.join(jar_dir, "%d.jar" % i)
+      test_utils.create(jar, entries)
+      plugins.setdefault(parts[0], {})[parts[2]] = jar
+  out = io.BytesIO()
+  plugin_classpath.write_plugin_classpath(out, PRODUCT_DESCRIPTOR.encode("utf-8"), plugins)
+  return {**files, plugins_dir + "plugin-classpath.txt": out.getvalue()}
+
 
 class UpdateSdkTest(unittest.TestCase):
 
@@ -37,57 +59,58 @@ class UpdateSdkTest(unittest.TestCase):
     }
 
     download = tempfile.mkdtemp()
-    test_utils.create(download + "/android-studio-1.2.3-no-jbr.tar.gz", {
+    linux = with_plugin_classpath({
         "android-studio/lib/app.jar": {
             "__index__": "data",
         },
         "android-studio/lib/resources.jar": {
             "idea/AndroidStudioApplicationInfo.xml": "<version major=\"2024\" minor=\"1\">",
+            "META-INF/AndroidStudioPlugin.xml": PRODUCT_DESCRIPTOR,
         },
-        "android-studio/plugins/plugin-classpath.txt": "data",
         "android-studio/plugins/only_linux/lib/foo.jar": {"META-INF/plugin.xml": "<xml><id>com.sample.only_linux</id></xml>"},
         "android-studio/plugins/linux_windows/lib/foo.jar": {"META-INF/plugin.xml": "<xml><id>com.sample.linux_windows</id></xml>"},
         "android-studio/plugins/common/lib/common.jar": {"META-INF/plugin.xml": "<xml><id>com.sample.common</id></xml>"},
         "android-studio/plugins/common/lib/modules/com.sample.common.submodule.jar": {"META-INF/plugin.xml": "<idea-plugin></idea-plugin>"},
         "android-studio/product-info.json": product_info,
-    })
-    test_utils.create(download + "/android-studio-1.2.3-no-jbr.win.zip", {
+    }, "android-studio/")
+    test_utils.create(download + "/android-studio-1.2.3-no-jbr.tar.gz", linux)
+    test_utils.create(download + "/android-studio-1.2.3-no-jbr.win.zip", with_plugin_classpath({
         "android-studio/lib/app.jar": {
             "__index__": "data",
         },
         "android-studio/lib/resources.jar": {
             "idea/AndroidStudioApplicationInfo.xml": "<version major=\"2024\" minor=\"1\">",
+            "META-INF/AndroidStudioPlugin.xml": PRODUCT_DESCRIPTOR,
         },
         "android-studio/product-info.json": product_info,
         "android-studio/plugins/linux_windows/lib/foo.jar": {"META-INF/plugin.xml": "<xml><id>com.sample.linux_windows</id></xml>"},
         "android-studio/plugins/common/lib/common.jar": {"META-INF/plugin.xml": "<xml><id>com.sample.common</id></xml>"},
         "android-studio/plugins/common/lib/modules/com.sample.common.submodule.jar": {"META-INF/plugin.xml": "<idea-plugin></idea-plugin>"},
-        "android-studio/plugins/plugin-classpath.txt": "data",
-    })
-    test_utils.create(download + "/android-studio-1.2.3.mac.aarch64-no-jdk.zip", {
+    }, "android-studio/"))
+    test_utils.create(download + "/android-studio-1.2.3.mac.aarch64-no-jdk.zip", with_plugin_classpath({
         "android-studio/Contents/lib/app.jar": {
             "__index__": "data",
         },
         "android-studio/Contents/lib/resources.jar": {
             "idea/AndroidStudioApplicationInfo.xml": "<version major=\"2024\" minor=\"1\">",
+            "META-INF/AndroidStudioPlugin.xml": PRODUCT_DESCRIPTOR,
         },
         "android-studio/Contents/Resources/product-info.json": product_info,
         "android-studio/Contents/plugins/common/lib/common.jar": {"META-INF/plugin.xml": "<xml><id>com.sample.common</id></xml>"},
         "android-studio/Contents/plugins/common/lib/modules/com.sample.common.submodule.jar": {"META-INF/plugin.xml": "<idea-plugin></idea-plugin>"},
-        "android-studio/Contents/plugins/plugin-classpath.txt": "data",
-    })
-    test_utils.create(download + "/android-studio-1.2.3.mac.x64-no-jdk.zip", {
+    }, "android-studio/Contents/"))
+    test_utils.create(download + "/android-studio-1.2.3.mac.x64-no-jdk.zip", with_plugin_classpath({
         "android-studio/Contents/lib/app.jar": {
             "__index__": "data",
         },
         "android-studio/Contents/lib/resources.jar": {
             "idea/AndroidStudioApplicationInfo.xml": "<version major=\"2024\" minor=\"1\">",
+            "META-INF/AndroidStudioPlugin.xml": PRODUCT_DESCRIPTOR,
         },
         "android-studio/Contents/Resources/product-info.json": product_info,
         "android-studio/Contents/plugins/common/lib/common.jar": {"META-INF/plugin.xml": "<xml><id>com.sample.common</id></xml>"},
         "android-studio/Contents/plugins/common/lib/modules/com.sample.common.submodule.jar": {"META-INF/plugin.xml": "<idea-plugin></idea-plugin>"},
-        "android-studio/Contents/plugins/plugin-classpath.txt": "data",
-    })
+    }, "android-studio/Contents/"))
 
     test_utils.create(download + "/android-studio-1.2.3-sources.zip", {})
     test_utils.create(download + "/updater-full.jar", {})
@@ -256,6 +279,23 @@ SPEC = struct(
 
     for file, content in expected.items():
         self.assertEqual(content, test_utils.readstr(workspace + "/" + file))
+
+    # update_sdk.py stops if plugin_classpath.py does not write the same index as IntelliJ's build.
+    mismatch = tempfile.mkdtemp()
+    shutil.copytree(download, mismatch, dirs_exist_ok=True)
+    without_only_linux = {path: content for path, content in linux.items() if "/only_linux/" not in path}
+    test_utils.create(mismatch + "/android-studio-1.2.3-no-jbr.tar.gz", {
+        **linux,
+        "android-studio/plugins/plugin-classpath.txt": with_plugin_classpath(without_only_linux, "android-studio/")["android-studio/plugins/plugin-classpath.txt"],
+    })
+    workspace = tempfile.mkdtemp()
+    os.makedirs(workspace + "/prebuilts/studio/intellij-sdk/AI")
+    os.makedirs(workspace + "/tools/adt/idea/.idea/libraries")
+    os.makedirs(workspace + "/tools/adt/idea/studio")
+    ret = subprocess.run(deploy_dir + "/tools/adt/idea/studio/update_sdk.py --path " + mismatch + " --workspace " + workspace, shell=True, env = {}, capture_output=True, text=True)
+    self.assertNotEqual(0, ret.returncode)
+    self.assertIn("The plugins/plugin-classpath.txt of the linux platform does not match", ret.stderr)
+    self.assertIn("Only this tool's index has plugin only_linux", ret.stderr)
 
 if __name__ == "__main__":
   unittest.main()

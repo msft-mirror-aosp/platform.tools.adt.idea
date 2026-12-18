@@ -38,6 +38,14 @@ class SearchableOptionTests(unittest.TestCase):
     actual_dir = os.path.join(work_dir, "actual")
     os.makedirs(actual_dir, exist_ok=True)
     [plugins_dir] = glob.glob(os.path.join(work_dir, plugin_path[platform.system()]))
+
+    # IntelliJ ignores plugins/plugin-classpath.txt if it cannot read it, and then loads the plugins in
+    # the order the file system lists them, which makes the results differ between machines.
+    if os.path.exists(os.path.join(plugins_dir, "plugin-classpath.txt")):
+      with open(os.path.join(work_dir, "system", "log", "idea.log"), encoding="utf-8", errors="replace") as log:
+        self.assertNotIn("Dist index is missing or corrupted", log.read(),
+                         "IntelliJ did not use plugins/plugin-classpath.txt, see plugin_classpath.py")
+
     for plugin in os.listdir(plugins_dir):
       if plugin in plugin_list:
         lib_dir = os.path.join(plugins_dir, plugin, "lib")

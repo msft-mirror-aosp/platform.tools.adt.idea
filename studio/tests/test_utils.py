@@ -26,6 +26,8 @@ def generate(name, content):
   elif name.endswith(".json"):
     data = json.JSONEncoder().encode(content).encode("utf-8")
     return io.BytesIO(data)
+  elif isinstance(content, bytes):
+    return io.BytesIO(content)
   else:
     data = content.encode('utf-8')
     return io.BytesIO(data)

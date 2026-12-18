@@ -1300,6 +1300,7 @@ filegroup(
     srcs = [
         "intellij.py",
         "mkspec.py",
+        "plugin_classpath.py",
         "update_sdk.py",
     ],
 )
@@ -1319,6 +1320,7 @@ py_test(
         "noci:studio-win",
     ],
     visibility = ["//visibility:public"],
+    deps = [":plugin_classpath"],
 )
 
 filegroup(
@@ -1326,6 +1328,7 @@ filegroup(
     srcs = [
         "intellij.py",
         "mkspec.py",
+        "plugin_classpath.py",
         "update_sdk.py",
         "update_sherlock_sdk.py",
     ],

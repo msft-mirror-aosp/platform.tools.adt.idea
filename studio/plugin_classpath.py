@@ -37,8 +37,10 @@ Numbers are big-endian, and strings use the encoding of java.io.DataOutputStream
 
 import argparse
 import io
+import os
 import struct
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
 
 FORMAT_VERSION = 3
@@ -199,6 +201,77 @@ def read_plugin_classpath(data):
   if stream.read(1):
     raise ValueError("Unexpected data after the last plugin of the index")
   return version, product_descriptor, plugins
+
+
+def _same_xml(a, b):
+  """Whether two descriptors have the same XML content, however it is written (for example, CDATA)."""
+  try:
+    return ET.canonicalize(a.decode("utf-8"), strip_text=True) == ET.canonicalize(b.decode("utf-8"), strip_text=True)
+  except (ET.ParseError, UnicodeDecodeError):
+    return a == b
+
+
+def compare_with_platform(home, product_descriptor):
+  """Compares this tool with the plugins/plugin-classpath.txt in an IntelliJ platform distribution.
+
+  IntelliJ's build writes plugins/plugin-classpath.txt for the platform's own plugins. This runs this
+  tool on the same plugins and checks that it writes the same index, so that a change in IntelliJ's
+  format does not go unnoticed. The descriptors are compared by their XML content, because IntelliJ
+  rewrites them (for example, CDATA sections as escaped text), and the files of each plugin are
+  compared regardless of order, because IntelliJ breaks ties between them differently.
+
+  Args:
+    home: The home directory of the distribution.
+    product_descriptor: The path of the product descriptor in lib/resources.jar.
+
+  Returns:
+    A list of the differences, which is empty if there are none.
+  """
+  with open(os.path.join(home, "plugins", "plugin-classpath.txt"), "rb") as f:
+    data = f.read()
+  if not data or data[0] != FORMAT_VERSION:
+    return ["IntelliJ writes format version %s, but this tool writes version %d" % (data[0] if data else "(none)", FORMAT_VERSION)]
+  try:
+    _, platform_product_descriptor, platform_plugins = read_plugin_classpath(data)
+  except ValueError as e:
+    return ["Cannot read IntelliJ's index: %s" % e]
+
+  differences = []
+  product_jar = os.path.join(home, "lib", "resources.jar")
+  product = _read_entry(product_jar, product_descriptor)
+  if product is None:
+    differences.append("%s does not have %s" % (product_jar, product_descriptor))
+  elif not _same_xml(product, platform_product_descriptor):
+    differences.append("The product descriptor differs")
+
+  plugins = {}
+  plugins_dir = os.path.join(home, "plugins")
+  for plugin_dir in os.listdir(plugins_dir):
+    lib = os.path.join(plugins_dir, plugin_dir, "lib")
+    if os.path.isdir(lib):
+      jars = {name: os.path.join(lib, name) for name in os.listdir(lib)
+              if name.lower().endswith((".jar", ".zip")) and os.path.isfile(os.path.join(lib, name))}
+      if jars:
+        plugins[plugin_dir] = jars
+
+  platform = {plugin_dir: (descriptor, files) for plugin_dir, descriptor, files in platform_plugins}
+  for plugin_dir in sorted(platform.keys() - plugins.keys()):
+    differences.append("Only IntelliJ's index has plugin %s" % plugin_dir)
+  for plugin_dir in sorted(plugins.keys() - platform.keys()):
+    differences.append("Only this tool's index has plugin %s" % plugin_dir)
+  for plugin_dir in sorted(platform.keys() & plugins.keys()):
+    try:
+      descriptor, files = _plugin_record(plugin_dir, plugins[plugin_dir])
+    except ValueError as e:
+      differences.append(str(e))
+      continue
+    platform_descriptor, platform_files = platform[plugin_dir]
+    if not _same_xml(descriptor, platform_descriptor):
+      differences.append("The descriptor of plugin %s differs" % plugin_dir)
+    if sorted(files) != sorted(platform_files):
+      differences.append("The files of plugin %s differ: IntelliJ's index has %s, this tool's has %s" % (
+          plugin_dir, ", ".join(sorted(platform_files)), ", ".join(sorted(files))))
+  return differences
 
 
 def main(argv):

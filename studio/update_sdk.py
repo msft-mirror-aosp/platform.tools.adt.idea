@@ -12,6 +12,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 import intellij
 import mkspec
+import plugin_classpath
 from collections import defaultdict
 from pathlib import Path
 
@@ -233,9 +234,19 @@ def extract(workspace, dir, delete_after, metadata):
   # platform's copy only lists the platform's plugins, not ours (which we bundle later during the
   # Bazel build), so remove it. android_studio targets with generate_plugin_classpath = True write
   # a complete one instead (see plugin_classpath.py), and dev builds keep scanning the plugins
-  # directory, which they need.
+  # directory, which they need. Before removing it, check that plugin_classpath.py still writes the
+  # same index for the platform's plugins, so that a change in IntelliJ's format does not go
+  # unnoticed.
   for platform in PLATFORMS:
-    os.remove(path + HOME_PATHS[platform] + "/plugins/plugin-classpath.txt")
+    home = path + HOME_PATHS[platform]
+    differences = plugin_classpath.compare_with_platform(home, "META-INF/AndroidStudioPlugin.xml")
+    if differences:
+      sys.exit(
+          "The plugins/plugin-classpath.txt of the %s platform does not match what plugin_classpath.py "
+          "writes. Update plugin_classpath.py (and IdeInstallation.removeFromPluginClasspath in "
+          "as-driver) to match IntelliJ's writer, writePluginClassPathPrefix and "
+          "generatePluginClassPath in IntelliJ's classpath.kt:\n  %s" % (platform, "\n  ".join(differences)))
+    os.remove(home + "/plugins/plugin-classpath.txt")
 
   if manifest:
     xml = ET.parse(dir + "/" + manifest)

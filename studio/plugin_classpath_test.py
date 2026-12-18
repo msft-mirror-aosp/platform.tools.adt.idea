@@ -35,6 +35,28 @@ def read_file(path):
     return f.read()
 
 
+def write_jar(path, contents):
+  os.makedirs(os.path.dirname(path), exist_ok=True)
+  with zipfile.ZipFile(path, "w") as jar:
+    for entry, content in contents.items():
+      jar.writestr(entry, content)
+
+
+def write_index(path, version, product_descriptor, plugins):
+  """Writes an index the way IntelliJ's build would, with the plugins and files in the given order."""
+  with open(path, "wb") as f:
+    writer = plugin_classpath._DataWriter(f)
+    writer.write_byte(version)
+    writer.write_sized(product_descriptor)
+    writer.write_short(len(plugins))
+    for plugin_dir, descriptor, files in plugins:
+      writer.write_short(len(files))
+      writer.write_utf(plugin_dir)
+      writer.write_sized(descriptor)
+      for file in files:
+        writer.write_utf(file)
+
+
 class PluginClasspathTest(unittest.TestCase):
   """Tests the generator of plugins/plugin-classpath.txt."""
 
@@ -169,6 +191,45 @@ class PluginClasspathTest(unittest.TestCase):
     ])
     _, _, plugins = plugin_classpath.read_plugin_classpath(read_file(out))
     self.assertEqual([("caf\u00e9\U0001f600", b"<idea-plugin/>", ["lib/\u20ac.jar"])], plugins)
+
+  def test_compare_with_platform(self):
+    home = get_path("platform")
+    write_jar(os.path.join(home, "lib", "resources.jar"), {
+        "META-INF/AndroidStudioPlugin.xml": "<idea-plugin><name><![CDATA[<b>Studio</b>]]></name></idea-plugin>",
+    })
+    write_jar(os.path.join(home, "plugins", "alpha", "lib", "alpha.jar"), {
+        "META-INF/plugin.xml": "<idea-plugin><id>alpha</id><description><![CDATA[<p>Alpha</p>]]></description></idea-plugin>",
+    })
+    write_jar(os.path.join(home, "plugins", "beta", "lib", "beta.jar"), {"META-INF/plugin.xml": "<idea-plugin><id>beta</id></idea-plugin>"})
+    write_jar(os.path.join(home, "plugins", "beta", "lib", "x.jar"), {"x/X.class": ""})
+    write_jar(os.path.join(home, "plugins", "beta", "lib", "y.jar"), {"y/Y.class": ""})
+    index = os.path.join(home, "plugins", "plugin-classpath.txt")
+    product_descriptor = b"<idea-plugin><name>&lt;b&gt;Studio&lt;/b&gt;</name></idea-plugin>"
+    platform_plugins = [
+        # IntelliJ rewrites the descriptors (here, CDATA as escaped text) and breaks ties between files differently.
+        ("beta", b"<idea-plugin><id>beta</id></idea-plugin>", ["lib/beta.jar", "lib/y.jar", "lib/x.jar"]),
+        ("alpha", b"<idea-plugin><id>alpha</id><description>&lt;p&gt;Alpha&lt;/p&gt;</description></idea-plugin>", ["lib/alpha.jar"]),
+    ]
+
+    write_index(index, 3, product_descriptor, platform_plugins)
+    self.assertEqual([], plugin_classpath.compare_with_platform(home, "META-INF/AndroidStudioPlugin.xml"))
+
+    write_index(index, 4, product_descriptor, platform_plugins)
+    self.assertEqual(
+        ["IntelliJ writes format version 4, but this tool writes version 3"],
+        plugin_classpath.compare_with_platform(home, "META-INF/AndroidStudioPlugin.xml"))
+
+    write_index(index, 3, b"<idea-plugin/>", [
+        ("alpha", b"<idea-plugin><id>alpha</id></idea-plugin>", ["lib/alpha.jar"]),
+        ("beta", b"<idea-plugin><id>beta</id></idea-plugin>", ["lib/beta.jar", "lib/x.jar"]),
+        ("gamma", b"<idea-plugin><id>gamma</id></idea-plugin>", ["lib/gamma.jar"]),
+    ])
+    self.assertEqual([
+        "The product descriptor differs",
+        "Only IntelliJ's index has plugin gamma",
+        "The descriptor of plugin alpha differs",
+        "The files of plugin beta differ: IntelliJ's index has lib/beta.jar, lib/x.jar, this tool's has lib/beta.jar, lib/x.jar, lib/y.jar",
+    ], plugin_classpath.compare_with_platform(home, "META-INF/AndroidStudioPlugin.xml"))
 
 
 if __name__ == "__main__":
