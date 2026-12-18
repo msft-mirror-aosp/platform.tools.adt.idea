@@ -32,8 +32,6 @@ public class GradleExperimentalSettings implements PersistentStateComponent<Grad
   public boolean USE_MULTI_VARIANT_EXTRA_ARTIFACTS = true;
   public boolean SKIP_GRADLE_TASKS_LIST = IdeInfo.getInstance().isAndroidStudio();
 
-  public boolean ENABLE_PARALLEL_SYNC = true;
-
   public boolean ENABLE_GRADLE_API_OPTIMIZATION = true;
 
   public boolean DERIVE_RUNTIME_CLASSPATHS_FOR_LIBRARIES = true;

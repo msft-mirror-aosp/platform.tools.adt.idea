@@ -354,9 +354,6 @@
       "hit": "Derive runtime classpaths for libraries from application modules"
     },
     {
-      "hit": "Enable parallel Gradle Sync"
-    },
-    {
       "hit": "Enable support for multi-variant Javadocs and Sources"
     },
     {

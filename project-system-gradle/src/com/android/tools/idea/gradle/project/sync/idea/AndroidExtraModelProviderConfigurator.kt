@@ -50,7 +50,7 @@ fun ProjectResolverContext.getSyncOptions(project: Project): SyncActionOptions {
   ProgressManager.checkCanceled()
   val projectResolutionMode = settings.getRequestedSyncMode()
 
-  val parallelSync = StudioFlags.GRADLE_SYNC_PARALLEL_SYNC_ENABLED.get() && GradleExperimentalSettings.getInstance().ENABLE_PARALLEL_SYNC
+  val parallelSync = StudioFlags.GRADLE_SYNC_PARALLEL_SYNC_ENABLED.get()
   val parallelSyncPrefetchVariants = StudioFlags.GRADLE_SYNC_PARALLEL_SYNC_PREFETCH_VARIANTS.get()
 
   val multiVariantArtifactSupport =

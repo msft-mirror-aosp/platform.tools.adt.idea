@@ -81,10 +81,10 @@ internal class AndroidExtraModelProviderWorker(
             val gradleVersion = safeActionRunner.runAction { it.fetchGradleVersion(buildInfo.buildModels) }
             val parsedGradleVersion = gradleVersion?.let(GradleVersion::version)
 
+            val isParallelModelFetchSupported = parsedGradleVersion != null && parsedGradleVersion >= GradleVersion.version("7.4.2")
+
             val v2ModelBuildersSupportParallelSync =
-              parsedGradleVersion != null &&
-                parsedGradleVersion >= GradleVersion.version("7.4.2") &&
-                v2AndroidGradleModules.all { it.modelVersions[ModelFeature.SUPPORTS_PARALLEL_SYNC] }
+              isParallelModelFetchSupported && v2AndroidGradleModules.all { it.modelVersions[ModelFeature.SUPPORTS_PARALLEL_SYNC] }
 
             val shouldUseProjectGraph =
               parsedGradleVersion != null &&
@@ -101,11 +101,16 @@ internal class AndroidExtraModelProviderWorker(
               SyncProjectActionWorker(buildInfo, syncCounters, syncOptions, configuredSyncActionRunner)
                 .populateAndroidModels(modules, shouldUseProjectGraph)
 
-            val syncExecutionReport =
-              IdeSyncExecutionReport(
-                parallelFetchForV2ModelsEnabled =
-                  configuredSyncActionRunner.parallelActionsForV2ModelsSupported && v2AndroidGradleModules.isNotEmpty()
-              )
+            val parallelFetchEnabled =
+              if (v2AndroidGradleModules.isNotEmpty()) {
+                configuredSyncActionRunner.parallelActionsForV2ModelsSupported
+              } else {
+                // Non-Android modules (including KMP-only) are fetched with fetchesKotlinModels = true.
+                syncOptions.flags.studioFlagParallelSyncEnabled &&
+                  isParallelModelFetchSupported &&
+                  syncOptions.flags.studioFlagFetchKotlinModelsInParallel
+              }
+            val syncExecutionReport = IdeSyncExecutionReport(parallelFetchEnabled = parallelFetchEnabled)
 
             models + StandaloneDeliverableModel.createModel(syncExecutionReport, buildInfo.rootBuild)
           }

@@ -34,7 +34,6 @@ import org.jetbrains.annotations.TestOnly;
 public class GradleExperimentalSettingsConfigurable implements ExperimentalConfigurable {
   private JCheckBox myUseMultiVariantExtraArtifacts;
   private JCheckBox myConfigureAllGradleTasks;
-  private JCheckBox myEnableParallelSync;
   private JCheckBox myEnableMigrationToParallelSync;
   private JCheckBox myEnableDeviceApiOptimization;
   private JCheckBox myDeriveRuntimeClasspathsForLibraries;
@@ -51,7 +50,6 @@ public class GradleExperimentalSettingsConfigurable implements ExperimentalConfi
     setupUI();
     mySettings = settings;
 
-    myEnableParallelSync.setVisible(StudioFlags.GRADLE_SYNC_PARALLEL_SYNC_ENABLED.get());
     myDeriveRuntimeClasspathsForLibraries.setVisible(StudioFlags.GRADLE_SKIP_RUNTIME_CLASSPATH_FOR_LIBRARIES.get());
     myEnableDeviceApiOptimization.setVisible(StudioFlags.API_OPTIMIZATION_ENABLE.get());
     myUseMultiVariantExtraArtifacts.setVisible(StudioFlags.GRADLE_MULTI_VARIANT_ADDITIONAL_ARTIFACT_SUPPORT.get());
@@ -74,7 +72,6 @@ public class GradleExperimentalSettingsConfigurable implements ExperimentalConfi
     return mySettings.USE_MULTI_VARIANT_EXTRA_ARTIFACTS != isUseMultiVariantExtraArtifact() ||
            // SKIP_GRADLE_TASK_LIST is reversed since original text implies the opposite action.
            mySettings.SKIP_GRADLE_TASKS_LIST == isConfigureAllGradleTasksEnabled() ||
-           mySettings.ENABLE_PARALLEL_SYNC != isParallelSyncEnabled() ||
            mySettings.ENABLE_GRADLE_API_OPTIMIZATION != isGradleApiOptimizationEnabled() ||
            mySettings.DERIVE_RUNTIME_CLASSPATHS_FOR_LIBRARIES != isDeriveRuntimeClasspathsForLibraries() ||
            mySettings.SHOW_ANDROID_GRADLE_PLUGIN_VERSION_COMBO_BOX_IN_NEW_PROJECT_WIZARD != isShowAgpVersionChooserInNewProjectWizard() ||
@@ -85,7 +82,6 @@ public class GradleExperimentalSettingsConfigurable implements ExperimentalConfi
   public void apply() throws ConfigurationException {
     mySettings.USE_MULTI_VARIANT_EXTRA_ARTIFACTS = isUseMultiVariantExtraArtifact();
     mySettings.SKIP_GRADLE_TASKS_LIST = !isConfigureAllGradleTasksEnabled();
-    mySettings.ENABLE_PARALLEL_SYNC = isParallelSyncEnabled();
     mySettings.ALWAYS_ENABLE_MIGRATION_TO_PARALLEL_SYNC = isMigrationToParallelSyncEnabled();
     mySettings.ENABLE_GRADLE_API_OPTIMIZATION = isGradleApiOptimizationEnabled();
     mySettings.DERIVE_RUNTIME_CLASSPATHS_FOR_LIBRARIES = isDeriveRuntimeClasspathsForLibraries();
@@ -96,7 +92,6 @@ public class GradleExperimentalSettingsConfigurable implements ExperimentalConfi
   public void reset() {
     myUseMultiVariantExtraArtifacts.setSelected(mySettings.USE_MULTI_VARIANT_EXTRA_ARTIFACTS);
     myConfigureAllGradleTasks.setSelected(!mySettings.SKIP_GRADLE_TASKS_LIST);
-    myEnableParallelSync.setSelected(mySettings.ENABLE_PARALLEL_SYNC);
     myEnableMigrationToParallelSync.setSelected(mySettings.ALWAYS_ENABLE_MIGRATION_TO_PARALLEL_SYNC);
     myEnableDeviceApiOptimization.setSelected(mySettings.ENABLE_GRADLE_API_OPTIMIZATION);
     myDeriveRuntimeClasspathsForLibraries.setSelected(mySettings.DERIVE_RUNTIME_CLASSPATHS_FOR_LIBRARIES);
@@ -122,17 +117,8 @@ public class GradleExperimentalSettingsConfigurable implements ExperimentalConfi
     myConfigureAllGradleTasks.setSelected(value);
   }
 
-  boolean isParallelSyncEnabled() {
-    return myEnableParallelSync.isSelected();
-  }
-
   boolean isMigrationToParallelSyncEnabled() {
     return myEnableMigrationToParallelSync.isSelected();
-  }
-
-  @TestOnly
-  void enableParallelSync(boolean value) {
-    myEnableParallelSync.setSelected(value);
   }
 
   boolean isGradleApiOptimizationEnabled() {
@@ -164,9 +150,9 @@ public class GradleExperimentalSettingsConfigurable implements ExperimentalConfi
 
   private void setupUI() {
     myPanel = new JPanel();
-    myPanel.setLayout(new GridLayoutManager(9, 2, new Insets(0, 0, 0, 0), -1, -1));
+    myPanel.setLayout(new GridLayoutManager(7, 2, new Insets(0, 0, 0, 0), -1, -1));
     final Spacer spacer1 = new Spacer();
-    myPanel.add(spacer1, new GridConstraints(7, 0, 1, 2, GridConstraints.ANCHOR_CENTER, GridConstraints.FILL_VERTICAL, 1,
+    myPanel.add(spacer1, new GridConstraints(6, 0, 1, 2, GridConstraints.ANCHOR_CENTER, GridConstraints.FILL_VERTICAL, 1,
                                              GridConstraints.SIZEPOLICY_WANT_GROW, null, null, null, 0, false));
     myUseMultiVariantExtraArtifacts = new JCheckBox();
     myUseMultiVariantExtraArtifacts.setText("Enable support for multi-variant Javadocs and Sources");
@@ -179,33 +165,28 @@ public class GradleExperimentalSettingsConfigurable implements ExperimentalConfi
     myPanel.add(myConfigureAllGradleTasks, new GridConstraints(1, 0, 1, 2, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_NONE,
                                                                GridConstraints.SIZEPOLICY_CAN_SHRINK | GridConstraints.SIZEPOLICY_CAN_GROW,
                                                                GridConstraints.SIZEPOLICY_FIXED, null, null, null, 0, false));
-    myEnableParallelSync = new JCheckBox();
-    myEnableParallelSync.setText("Enable parallel Gradle Sync");
-    myPanel.add(myEnableParallelSync, new GridConstraints(2, 0, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_NONE,
-                                                          GridConstraints.SIZEPOLICY_CAN_SHRINK | GridConstraints.SIZEPOLICY_CAN_GROW,
-                                                          GridConstraints.SIZEPOLICY_FIXED, null, null, null, 0, false));
     myEnableDeviceApiOptimization = new JCheckBox();
     myEnableDeviceApiOptimization.setText("Optimize build for target device API level only");
-    myPanel.add(myEnableDeviceApiOptimization, new GridConstraints(3, 0, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_NONE,
+    myPanel.add(myEnableDeviceApiOptimization, new GridConstraints(2, 0, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_NONE,
                                                                    GridConstraints.SIZEPOLICY_CAN_SHRINK |
                                                                    GridConstraints.SIZEPOLICY_CAN_GROW, GridConstraints.SIZEPOLICY_FIXED,
                                                                    null, null, null, 0, false));
     myDeriveRuntimeClasspathsForLibraries = new JCheckBox();
     myDeriveRuntimeClasspathsForLibraries.setText("Derive runtime classpaths for libraries from application modules");
     myPanel.add(myDeriveRuntimeClasspathsForLibraries,
-                new GridConstraints(4, 0, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_NONE,
+                new GridConstraints(3, 0, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_NONE,
                                     GridConstraints.SIZEPOLICY_CAN_SHRINK | GridConstraints.SIZEPOLICY_CAN_GROW,
                                     GridConstraints.SIZEPOLICY_FIXED, null, null, null, 0, false));
     myShowAgpVersionChooserInNewProjectWizard = new JCheckBox();
     myShowAgpVersionChooserInNewProjectWizard.setText("Show Android Gradle plugin version dropdown in the New Project Wizard");
     myPanel.add(myShowAgpVersionChooserInNewProjectWizard,
-                new GridConstraints(5, 0, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_NONE,
+                new GridConstraints(4, 0, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_NONE,
                                     GridConstraints.SIZEPOLICY_CAN_SHRINK | GridConstraints.SIZEPOLICY_CAN_GROW,
                                     GridConstraints.SIZEPOLICY_FIXED, null, null, null, 0, false));
     myEnableMigrationToParallelSync = new JCheckBox();
     myEnableMigrationToParallelSync.setText(AndroidBundle.message("gradle.sync.parallel.migration.notification.always.enable"));
     myPanel.add(myEnableMigrationToParallelSync,
-                new GridConstraints(6, 0, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_NONE,
+                new GridConstraints(5, 0, 1, 1, GridConstraints.ANCHOR_WEST, GridConstraints.FILL_NONE,
                                     GridConstraints.SIZEPOLICY_CAN_SHRINK | GridConstraints.SIZEPOLICY_CAN_GROW,
                                     GridConstraints.SIZEPOLICY_FIXED, null, null, null, 0, false));
 

@@ -15,14 +15,15 @@
  */
 package com.android.tools.idea.gradle.project.sync.snapshots
 
+import com.android.SdkConstants
 import com.android.builder.model.v2.ide.SyncIssue
 import com.android.ide.common.repository.AgpVersion
 import com.android.testutils.AssumeUtil.assumeNotWindows
 import com.android.tools.idea.flags.StudioFlags
-import com.android.tools.idea.gradle.project.GradleExperimentalSettings
 import com.android.tools.idea.gradle.project.sync.GradleSyncState
 import com.android.tools.idea.gradle.project.sync.snapshots.TestProjectDefinition.Companion.prepareTestProject
 import com.android.tools.idea.gradle.util.AGP_BUILT_IN_KOTLIN_VERSION
+import com.android.tools.idea.gradle.util.GradleProperties
 import com.android.tools.idea.testing.AgpVersionSoftwareEnvironment
 import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor
 import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor.Companion.AGP_CURRENT
@@ -35,6 +36,7 @@ import com.android.tools.idea.testing.resolve
 import com.android.tools.idea.util.toVirtualFile
 import com.google.common.truth.Expect
 import com.google.common.truth.Truth.assertThat
+import com.intellij.gradle.toolingExtension.util.GradleVersionUtil
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VfsUtilCore
@@ -145,16 +147,18 @@ enum class TestProject(
   SIMPLE_APPLICATION_NO_PARALLEL_SYNC(
     TestProjectToSnapshotPaths.SIMPLE_APPLICATION,
     testName = "noParallelSync",
-    setup =
-      fun(): () -> Unit {
-        val oldValue = GradleExperimentalSettings.getInstance().ENABLE_PARALLEL_SYNC
-
-        GradleExperimentalSettings.getInstance().ENABLE_PARALLEL_SYNC = false
-
-        return fun() {
-          GradleExperimentalSettings.getInstance().ENABLE_PARALLEL_SYNC = oldValue
+    patch = { projectRoot ->
+      val propertyName =
+        if (GradleVersionUtil.isGradleAtLeast(resolve().gradleVersion, "9.4")) {
+          "org.gradle.tooling.parallel"
+        } else {
+          "org.gradle.parallel"
         }
-      },
+      GradleProperties(projectRoot.resolve(SdkConstants.FN_GRADLE_PROPERTIES)).apply {
+        properties.setProperty(propertyName, "false")
+        save()
+      }
+    },
   ),
   SIMPLE_APPLICATION_VIA_SYMLINK(
     TestProjectToSnapshotPaths.SIMPLE_APPLICATION,

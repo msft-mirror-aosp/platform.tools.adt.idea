@@ -133,16 +133,17 @@ data class GradleSyncLoggedEventsTestDef(
           assertThat(events.dumpGradleSyncEvents())
             .isEqualTo(
               buildString {
+                val expectedMode = if (shouldSupportParallelSync()) "PARALLEL" else "SEQUENTIAL"
                 appendLine(
                   """
               |GRADLE_SYNC_STARTED
               |  USER_REQUESTED_SEQUENTIAL
               |GRADLE_SYNC_SETUP_STARTED
               |  USER_REQUESTED_SEQUENTIAL
-              |  STUDIO_REQUESTD_SEQUENTIAL
+              |  STUDIO_REQUESTD_$expectedMode
               |GRADLE_SYNC_ENDED
               |  USER_REQUESTED_SEQUENTIAL
-              |  STUDIO_REQUESTD_SEQUENTIAL"""
+              |  STUDIO_REQUESTD_$expectedMode"""
                     .trim()
                 )
               }

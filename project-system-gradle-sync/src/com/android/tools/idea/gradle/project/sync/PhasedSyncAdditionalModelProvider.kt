@@ -114,14 +114,13 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
       }
 
       val gradleVersion = controller.fetchGradleVersion(buildModels)
+      // Phased sync always requests models (including Kotlin/KAPT for non-Android modules) via
+      // controller.run(...), regardless of studioFlagParallelSyncEnabled; DefaultBuildController
+      // executes those actions in parallel on Gradle >= 7.4.2.
       val isParallelModelFetchSupported = gradleVersion != null && GradleVersion.version(gradleVersion) >= GradleVersion.version("7.4.2")
-      val hasAndroidModules = buildModels.any { it.projects.any { p -> cachedModels.versions[p] != null } }
       modelConsumer.consumeBuildModel(
         buildModels.first(),
-        IdeSyncExecutionReport(
-          parallelFetchForV2ModelsEnabled =
-            syncOptions.flags.studioFlagParallelSyncEnabled && isParallelModelFetchSupported && hasAndroidModules
-        ),
+        IdeSyncExecutionReport(parallelFetchEnabled = isParallelModelFetchSupported),
         IdeSyncExecutionReport::class.java,
       )
 

@@ -15,12 +15,11 @@
  */
 package com.android.tools.idea.gradle.project.sync
 
+import com.android.SdkConstants
 import com.android.ide.common.gradle.Version
 import com.android.tools.analytics.withProjectId
-import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.gradle.model.IdeArtifactLibrary
 import com.android.tools.idea.gradle.model.IdeLibrary
-import com.android.tools.idea.gradle.project.GradleExperimentalSettings
 import com.android.tools.idea.gradle.project.GradleVersionCatalogDetector
 import com.android.tools.idea.gradle.project.model.GradleAndroidDependencyModel
 import com.android.tools.idea.gradle.project.sync.idea.data.service.AndroidProjectKeys
@@ -29,11 +28,21 @@ import com.google.common.collect.Ordering
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent
 import com.google.wireless.android.sdk.stats.GradleSyncStats
 import com.google.wireless.android.sdk.stats.KotlinSupport
+import com.intellij.gradle.toolingExtension.util.GradleVersionUtil
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.io.toNioPathOrNull
 import org.jetbrains.annotations.SystemIndependent
+import org.jetbrains.plugins.gradle.properties.GRADLE_PARALLEL_PROPERTY
+import org.jetbrains.plugins.gradle.service.GradleInstallationManager
+import org.jetbrains.plugins.gradle.settings.GradleLocalSettings
+import org.jetbrains.plugins.gradle.settings.GradleSettings
+import org.jetbrains.plugins.gradle.util.GradleUtil
+
+private const val GRADLE_TOOLING_PARALLEL_PROPERTY = "org.gradle.tooling.parallel"
+private const val GRADLE_TOOLING_PARALLEL_MIN_VERSION = "9.4"
 
 class GradleSyncEventLogger(val now: () -> Long = { System.currentTimeMillis() }) {
   // Negative numbers mean that the events have not finished
@@ -46,9 +55,14 @@ class GradleSyncEventLogger(val now: () -> Long = { System.currentTimeMillis() }
 
   private var syncType: GradleSyncStats.GradleSyncType? = null
   private var trigger: GradleSyncStats.Trigger? = null
+  private var userRequestedSyncType: GradleSyncStats.UserRequestedExecution? = null
 
   @Synchronized
-  fun syncStarted(syncType: GradleSyncStats.GradleSyncType, trigger: GradleSyncStats.Trigger) {
+  fun syncStarted(
+    syncType: GradleSyncStats.GradleSyncType,
+    trigger: GradleSyncStats.Trigger,
+    userRequestedSyncType: GradleSyncStats.UserRequestedExecution? = null,
+  ) {
     syncStartedTimeStamp = now()
     syncSetupStartedTimeStamp = -1L
     syncEndedTimeStamp = -1L
@@ -57,6 +71,7 @@ class GradleSyncEventLogger(val now: () -> Long = { System.currentTimeMillis() }
 
     this.syncType = syncType
     this.trigger = trigger
+    this.userRequestedSyncType = userRequestedSyncType
 
     syncPhaseStarted(GradleSyncStats.GradleSyncPhaseData.SyncPhase.SYNC_TOTAL)
   }
@@ -175,7 +190,7 @@ class GradleSyncEventLogger(val now: () -> Long = { System.currentTimeMillis() }
     syncStats.usesBuildGradleKts = buildFileTypes.contains(GradleProjectSystemUtil.BuildFileType.KOTLIN_SCRIPT)
     syncStats.versionCatalogDetectorState = GradleVersionCatalogDetector.getInstance(project).versionCatalogDetectorResultIfAvailable.state
     if (rootProjectPath != null) {
-      syncStats.updateUserRequestedParallelSyncMode(project, rootProjectPath)
+      syncStats.updateUserRequestedParallelSyncMode(project, rootProjectPath, userRequestedSyncType)
     }
     syncStats.updateAdditionalData()
     if (
@@ -229,25 +244,76 @@ private fun Collection<IdeLibrary>.findVersion(group: String, name: String): Ver
     ?.component
     ?.version
 
-private fun GradleSyncStats.Builder.updateUserRequestedParallelSyncMode(project: Project, rootProjectPath: @SystemIndependent String) {
-  if (!StudioFlags.GRADLE_SYNC_PARALLEL_SYNC_ENABLED.get()) {
-    clearUserRequestedSyncType()
-    return
-  }
-
-  userRequestedSyncType =
-    when (GradleExperimentalSettings.getInstance().ENABLE_PARALLEL_SYNC) {
-      true -> GradleSyncStats.UserRequestedExecution.USER_REQUESTED_PARALLEL
-      false -> GradleSyncStats.UserRequestedExecution.USER_REQUESTED_SEQUENTIAL
+/**
+ * Resolves the user-requested parallel sync mode from `gradle.properties` for the linked project's configured Gradle version (falling back
+ * to [GradleSyncState.lastSyncedGradleVersion] when the version cannot be guessed). Reads from disk, so callers should invoke this once off
+ * the EDT at sync start and pass the result to [GradleSyncEventLogger.syncStarted].
+ */
+fun resolveUserRequestedSyncType(
+  project: Project,
+  rootProjectPath: @SystemIndependent String,
+): GradleSyncStats.UserRequestedExecution? {
+  val gradleVersion =
+    GradleSettings.getInstance(project).getLinkedProjectSettings(rootProjectPath)?.let(GradleInstallationManager::guessGradleVersion)
+      ?: GradleSyncState.getInstance(project).lastSyncedGradleVersion
+      ?: return null
+  val propertyName =
+    if (GradleVersionUtil.isGradleAtLeast(gradleVersion, GRADLE_TOOLING_PARALLEL_MIN_VERSION)) {
+      GRADLE_TOOLING_PARALLEL_PROPERTY
+    } else {
+      GRADLE_PARALLEL_PROPERTY
     }
+  return if (isGradleBooleanPropertyEnabled(project, rootProjectPath, propertyName)) {
+    GradleSyncStats.UserRequestedExecution.USER_REQUESTED_PARALLEL
+  } else {
+    GradleSyncStats.UserRequestedExecution.USER_REQUESTED_SEQUENTIAL
+  }
+}
+
+private fun GradleSyncStats.Builder.updateUserRequestedParallelSyncMode(
+  project: Project,
+  rootProjectPath: @SystemIndependent String,
+  requestedSyncType: GradleSyncStats.UserRequestedExecution?,
+) {
+  if (requestedSyncType != null) {
+    userRequestedSyncType = requestedSyncType
+  } else {
+    clearUserRequestedSyncType()
+  }
 
   val projectData = ExternalSystemApiUtil.findProjectNode(project, GradleProjectSystemUtil.GRADLE_SYSTEM_ID, rootProjectPath)
   val executionReport = projectData?.let { ExternalSystemApiUtil.find(projectData, AndroidProjectKeys.SYNC_EXECUTION_REPORT) }?.data
   if (executionReport != null) {
     studioRequestedSyncType =
-      when (executionReport.parallelFetchForV2ModelsEnabled) {
+      when (executionReport.parallelFetchEnabled) {
         true -> GradleSyncStats.StudioRequestedExecution.STUDIO_REQUESTD_PARALLEL
         false -> GradleSyncStats.StudioRequestedExecution.STUDIO_REQUESTD_SEQUENTIAL
       }
   }
+}
+
+private fun isGradleBooleanPropertyEnabled(
+  project: Project,
+  rootProjectPath: @SystemIndependent String,
+  propertyName: String,
+): Boolean {
+  // Check gradle.properties in Gradle's precedence order: Gradle user home, project root, then Gradle installation home.
+  val propertyPaths =
+    listOfNotNull(
+      GradleProjectSystemUtil.getUserGradlePropertiesFile(project).path.toNioPathOrNull(),
+      rootProjectPath.toNioPathOrNull()?.resolve(SdkConstants.FN_GRADLE_PROPERTIES),
+      GradleLocalSettings.getInstance(project)
+        .getGradleHome(rootProjectPath)
+        ?.toNioPathOrNull()
+        ?.resolve(SdkConstants.FN_GRADLE_PROPERTIES),
+    )
+  val value = propertyPaths.firstNotNullOfOrNull { path ->
+    try {
+      GradleUtil.readGradleProperties(path)?.getProperty(propertyName)
+    } catch (_: IllegalArgumentException) {
+      // Properties.load throws IllegalArgumentException on malformed Unicode escapes; avoid breaking sync event reporting.
+      null
+    }
+  }
+  return value.toBoolean()
 }

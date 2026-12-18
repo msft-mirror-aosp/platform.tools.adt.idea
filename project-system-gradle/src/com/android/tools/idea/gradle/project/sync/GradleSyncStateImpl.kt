@@ -251,7 +251,10 @@ class GradleSyncStateHolder constructor(private val project: Project) {
 
     LOG.info("Started ($trigger) sync with Gradle for project '${project.name}'.")
 
-    eventLogger.syncStarted(GradleSyncStats.GradleSyncType.GRADLE_SYNC_TYPE_SINGLE_VARIANT, trigger)
+    // Resolve once here (off the EDT, outside eventLogger's lock) so all events in this sync share
+    // one value and later events such as GRADLE_SYNC_ISSUES (on the EDT) do not read from disk.
+    val userRequestedSyncType = resolveUserRequestedSyncType(project, rootProjectPath)
+    eventLogger.syncStarted(GradleSyncStats.GradleSyncType.GRADLE_SYNC_TYPE_SINGLE_VARIANT, trigger, userRequestedSyncType)
 
     if (IdeInfo.getInstance().isAndroidStudio) {
       addMessageToEventLog("Gradle sync started", MessageType.INFO)

@@ -49,12 +49,6 @@ public class GradleExperimentalSettingsConfigurableTest extends LightPlatformTes
     mySettings.SKIP_GRADLE_TASKS_LIST = true;
     assertFalse(myConfigurable.isModified());
 
-    myConfigurable.enableParallelSync(true);
-    mySettings.ENABLE_PARALLEL_SYNC = false;
-    assertTrue(myConfigurable.isModified());
-    mySettings.ENABLE_PARALLEL_SYNC = true;
-    assertFalse(myConfigurable.isModified());
-
     myConfigurable.enableGradleApiOptimization(true);
     mySettings.ENABLE_GRADLE_API_OPTIMIZATION = false;
     assertTrue(myConfigurable.isModified());
@@ -87,12 +81,6 @@ public class GradleExperimentalSettingsConfigurableTest extends LightPlatformTes
     mySettings.SKIP_GRADLE_TASKS_LIST = true;
     assertEquals(ApplyState.OK, myConfigurable.preApplyCallback());
 
-    myConfigurable.enableParallelSync(true);
-    mySettings.ENABLE_PARALLEL_SYNC = false;
-    assertEquals(ApplyState.OK, myConfigurable.preApplyCallback());
-    mySettings.ENABLE_PARALLEL_SYNC = true;
-    assertEquals(ApplyState.OK, myConfigurable.preApplyCallback());
-
     myConfigurable.enableGradleApiOptimization(true);
     mySettings.ENABLE_GRADLE_API_OPTIMIZATION = false;
     assertEquals(ApplyState.OK, myConfigurable.preApplyCallback());
@@ -115,7 +103,6 @@ public class GradleExperimentalSettingsConfigurableTest extends LightPlatformTes
   public void testApply() throws ConfigurationException {
     myConfigurable.enableUseMultiVariantExtraArtifacts(true);
     myConfigurable.enableConfigureAllGradleTasks(false);
-    myConfigurable.enableParallelSync(true);
     myConfigurable.enableGradleApiOptimization(true);
     myConfigurable.enableDeriveRuntimeClasspathsForLibraries(true);
     myConfigurable.enableShowAndroidGradlePluginVersionChooserInNewProjectWizard(true);
@@ -130,7 +117,6 @@ public class GradleExperimentalSettingsConfigurableTest extends LightPlatformTes
 
     myConfigurable.enableUseMultiVariantExtraArtifacts(false);
     myConfigurable.enableConfigureAllGradleTasks(true);
-    myConfigurable.enableParallelSync(false);
     myConfigurable.enableGradleApiOptimization(false);
     myConfigurable.enableDeriveRuntimeClasspathsForLibraries(false);
     myConfigurable.enableShowAndroidGradlePluginVersionChooserInNewProjectWizard(false);
@@ -139,7 +125,6 @@ public class GradleExperimentalSettingsConfigurableTest extends LightPlatformTes
 
     assertFalse(mySettings.USE_MULTI_VARIANT_EXTRA_ARTIFACTS);
     assertFalse(mySettings.SKIP_GRADLE_TASKS_LIST);
-    assertFalse(mySettings.ENABLE_PARALLEL_SYNC);
     assertFalse(mySettings.ENABLE_GRADLE_API_OPTIMIZATION);
     assertFalse(mySettings.DERIVE_RUNTIME_CLASSPATHS_FOR_LIBRARIES);
     assertFalse(mySettings.SHOW_ANDROID_GRADLE_PLUGIN_VERSION_COMBO_BOX_IN_NEW_PROJECT_WIZARD);
@@ -148,7 +133,6 @@ public class GradleExperimentalSettingsConfigurableTest extends LightPlatformTes
   public void testReset() {
     mySettings.USE_MULTI_VARIANT_EXTRA_ARTIFACTS = true;
     mySettings.SKIP_GRADLE_TASKS_LIST = true;
-    mySettings.ENABLE_PARALLEL_SYNC = true;
     mySettings.ENABLE_GRADLE_API_OPTIMIZATION = true;
     mySettings.DERIVE_RUNTIME_CLASSPATHS_FOR_LIBRARIES = true;
     mySettings.SHOW_ANDROID_GRADLE_PLUGIN_VERSION_COMBO_BOX_IN_NEW_PROJECT_WIZARD = true;
@@ -157,14 +141,12 @@ public class GradleExperimentalSettingsConfigurableTest extends LightPlatformTes
 
     assertTrue(myConfigurable.isUseMultiVariantExtraArtifact());
     assertFalse(myConfigurable.isConfigureAllGradleTasksEnabled());
-    assertTrue(myConfigurable.isParallelSyncEnabled());
     assertTrue(myConfigurable.isGradleApiOptimizationEnabled());
     assertTrue(myConfigurable.isDeriveRuntimeClasspathsForLibraries());
     assertTrue(myConfigurable.isShowAgpVersionChooserInNewProjectWizard());
 
     mySettings.USE_MULTI_VARIANT_EXTRA_ARTIFACTS = false;
     mySettings.SKIP_GRADLE_TASKS_LIST = false;
-    mySettings.ENABLE_PARALLEL_SYNC = false;
     mySettings.ENABLE_GRADLE_API_OPTIMIZATION = false;
     mySettings.DERIVE_RUNTIME_CLASSPATHS_FOR_LIBRARIES = false;
     mySettings.SHOW_ANDROID_GRADLE_PLUGIN_VERSION_COMBO_BOX_IN_NEW_PROJECT_WIZARD = false;
@@ -173,8 +155,6 @@ public class GradleExperimentalSettingsConfigurableTest extends LightPlatformTes
 
     assertFalse(myConfigurable.isUseMultiVariantExtraArtifact());
     assertTrue(myConfigurable.isConfigureAllGradleTasksEnabled());
-    assertFalse(myConfigurable.isParallelSyncEnabled());
-    assertFalse(myConfigurable.isParallelSyncEnabled());
     assertFalse(myConfigurable.isGradleApiOptimizationEnabled());
     assertFalse(myConfigurable.isDeriveRuntimeClasspathsForLibraries());
     assertFalse(myConfigurable.isShowAgpVersionChooserInNewProjectWizard());

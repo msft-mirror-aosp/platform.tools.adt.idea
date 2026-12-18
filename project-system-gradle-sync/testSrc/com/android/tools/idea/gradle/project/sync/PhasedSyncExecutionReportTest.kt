@@ -16,6 +16,10 @@
 package com.android.tools.idea.gradle.project.sync
 
 import com.android.builder.model.v2.models.Versions
+import com.android.ide.gradle.model.GradlePluginModel
+import com.android.ide.gradle.model.composites.BuildMap
+import com.android.ide.gradle.model.composites.BuildMapImpl
+import com.android.tools.idea.gradle.model.impl.BuildFolderPaths
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.lang.reflect.Proxy
@@ -43,15 +47,31 @@ class PhasedSyncExecutionReportTest {
   @get:Rule val tempFolder = TemporaryFolder()
 
   @Test
-  fun `parallelFetchForV2ModelsEnabled requires Gradle 7_4_2`() {
+  fun `parallelFetchEnabled requires Gradle 7_4_2`() {
     assertThat(runReport(gradleVersion = "7.4.2", parallelFlag = true)).isTrue()
     assertThat(runReport(gradleVersion = "8.0", parallelFlag = true)).isTrue()
     assertThat(runReport(gradleVersion = "7.4", parallelFlag = true)).isFalse()
     assertThat(runReport(gradleVersion = "7.3.3", parallelFlag = true)).isFalse()
-    assertThat(runReport(gradleVersion = "8.0", parallelFlag = false)).isFalse()
+    // Phased sync invokes controller.run(...) regardless of studioFlagParallelSyncEnabled.
+    assertThat(runReport(gradleVersion = "8.0", parallelFlag = false)).isTrue()
   }
 
-  private fun runReport(gradleVersion: String, parallelFlag: Boolean): Boolean {
+  @Test
+  fun `parallelFetchEnabled includes non-Android projects in phased sync`() {
+    assertThat(runReport(gradleVersion = "7.4.2", parallelFlag = true, hasAndroidModules = false)).isTrue()
+    assertThat(runReport(gradleVersion = "8.0", parallelFlag = true, hasAndroidModules = false)).isTrue()
+    assertThat(runReport(gradleVersion = "7.4", parallelFlag = true, hasAndroidModules = false)).isFalse()
+  }
+
+  @Test
+  fun `parallelFetchEnabled mirrors legacy sync for non-Android projects`() {
+    assertThat(runLegacyNonAndroidReport(gradleVersion = "7.4.2", parallelFlag = true, fetchKotlinInParallel = true)).isTrue()
+    assertThat(runLegacyNonAndroidReport(gradleVersion = "7.4", parallelFlag = true, fetchKotlinInParallel = true)).isFalse()
+    assertThat(runLegacyNonAndroidReport(gradleVersion = "8.0", parallelFlag = false, fetchKotlinInParallel = true)).isFalse()
+    assertThat(runLegacyNonAndroidReport(gradleVersion = "8.0", parallelFlag = true, fetchKotlinInParallel = false)).isFalse()
+  }
+
+  private fun runReport(gradleVersion: String, parallelFlag: Boolean, hasAndroidModules: Boolean = true): Boolean {
     val rootDir = tempFolder.newFolder()
     val appDir = File(rootDir, "app").apply { mkdirs() }
     val appProject = createBasicGradleProject(rootDir, appDir, ":app")
@@ -59,30 +79,64 @@ class PhasedSyncExecutionReportTest {
 
     val gradleEnv = Mockito.mock(GradleEnvironment::class.java).apply { whenever(this.gradleVersion).thenReturn(gradleVersion) }
     val buildEnv = Mockito.mock(BuildEnvironment::class.java).apply { whenever(this.gradle).thenReturn(gradleEnv) }
-    val versions = Mockito.mock(Versions::class.java)
 
     val cachedModels = ModelProviderCachedData()
     cachedModels.markAllProjectsSupportedByPhasedSync()
-    cachedModels.versions[appProject] = versions
+    if (hasAndroidModules) {
+      cachedModels.versions[appProject] = Mockito.mock(Versions::class.java)
+    }
 
     val controller = createBuildController(mapOf((gradleBuild to BuildEnvironment::class.java) to buildEnv))
     val buildModels = mutableListOf<Any>()
-    val consumer =
-      object : GradleModelConsumer {
-        override fun consumeBuildModel(buildModel: BuildModel, `object`: Any, clazz: Class<*>) {
-          if (clazz == IdeSyncExecutionReport::class.java) {
-            buildModels += `object`
-          }
-        }
-
-        override fun consumeProjectModel(projectModel: BasicGradleProject, `object`: Any, clazz: Class<*>) = Unit
-      }
+    val consumer = executionReportConsumer(buildModels)
 
     PhasedSyncAdditionalModelProvider(createSingleVariantSyncOptions(parallelFlag), cachedModels)
       .populateModels(controller, listOf(gradleBuild), consumer)
 
-    return (buildModels.single() as IdeSyncExecutionReport).parallelFetchForV2ModelsEnabled
+    return (buildModels.single() as IdeSyncExecutionReport).parallelFetchEnabled
   }
+
+  private fun runLegacyNonAndroidReport(gradleVersion: String, parallelFlag: Boolean, fetchKotlinInParallel: Boolean): Boolean {
+    val rootDir = tempFolder.newFolder()
+    val libDir = File(rootDir, "lib").apply { mkdirs() }
+    val libProject = createBasicGradleProject(rootDir, libDir, ":lib")
+    val gradleBuild = createGradleBuild(rootDir, listOf(libProject))
+
+    val gradleEnv = Mockito.mock(GradleEnvironment::class.java).apply { whenever(this.gradleVersion).thenReturn(gradleVersion) }
+    val buildEnv = Mockito.mock(BuildEnvironment::class.java).apply { whenever(this.gradle).thenReturn(gradleEnv) }
+    val controller =
+      createBuildController(
+        mapOf(
+          (gradleBuild to BuildEnvironment::class.java) to buildEnv,
+          (gradleBuild.rootProject to BuildMap::class.java) to BuildMapImpl(mapOf(":" to rootDir)),
+          (libProject to GradlePluginModel::class.java) to Mockito.mock(GradlePluginModel::class.java),
+        )
+      )
+    val compositeBuildMap = buildCompositeBuildMap(controller, linkedSetOf(gradleBuild))
+    val buildModels = mutableListOf<Any>()
+
+    AndroidExtraModelProviderWorker(
+        controller = controller,
+        syncCounters = SyncCounters(),
+        syncOptions = createSingleVariantSyncOptions(parallelFlag, fetchKotlinInParallel),
+        buildInfo = BuildInfo(listOf(gradleBuild), compositeBuildMap, BuildFolderPaths()),
+        consumer = executionReportConsumer(buildModels),
+      )
+      .populateBuildModels()
+
+    return (buildModels.single() as IdeSyncExecutionReport).parallelFetchEnabled
+  }
+
+  private fun executionReportConsumer(buildModels: MutableList<Any>): GradleModelConsumer =
+    object : GradleModelConsumer {
+      override fun consumeBuildModel(buildModel: BuildModel, `object`: Any, clazz: Class<*>) {
+        if (clazz == IdeSyncExecutionReport::class.java) {
+          buildModels += `object`
+        }
+      }
+
+      override fun consumeProjectModel(projectModel: BasicGradleProject, `object`: Any, clazz: Class<*>) = Unit
+    }
 
   private fun createBuildController(models: Map<Pair<Model, Class<*>>, Any?>): BuildController =
     Proxy.newProxyInstance(BuildController::class.java.classLoader, arrayOf(BuildController::class.java)) { proxy, method, args ->
@@ -162,7 +216,10 @@ class PhasedSyncExecutionReportTest {
     } as DomainObjectSet<T>
   }
 
-  private fun createSingleVariantSyncOptions(parallelFlag: Boolean): SingleVariantSyncActionOptions {
+  private fun createSingleVariantSyncOptions(
+    parallelFlag: Boolean,
+    fetchKotlinInParallel: Boolean = true,
+  ): SingleVariantSyncActionOptions {
     val flags =
       GradleSyncStudioFlags(
         modelConsumerVersion = ModelConsumerVersion(1, 0, "test"),
@@ -180,7 +237,7 @@ class PhasedSyncExecutionReportTest {
         studioFlagBuildRuntimeClasspathForLibraryUnitTests = false,
         studioFlagBuildRuntimeClasspathForLibraryScreenshotTests = false,
         studioFlagSupportFutureAgpVersions = false,
-        studioFlagFetchKotlinModelsInParallel = true,
+        studioFlagFetchKotlinModelsInParallel = fetchKotlinInParallel,
         studioFlagUsedPhasedSyncVariantResolution = true,
       )
     return SingleVariantSyncActionOptions(
