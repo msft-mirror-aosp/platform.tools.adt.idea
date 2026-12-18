@@ -23,24 +23,21 @@ class GradleTomlUseScopeEnlarger : UseScopeEnlarger() {
 }
 
 /**
- * Restricts the use scope of version catalog [TomlElement]s to Gradle buildscripts and the
- * containing version catalog file itself, preventing reference searches (such as
- * [com.intellij.gradle.java.toml.codeInspection.UnusedVersionCatalogEntryInspection]) from
- * scanning unrelated project files.
+ * Restricts the use scope of version catalog [TomlElement]s to Gradle buildscripts and the containing version catalog file itself,
+ * preventing reference searches (such as [com.intellij.gradle.codeInsight.toml.backend.inspections.UnusedVersionCatalogEntryInspection])
+ * from scanning unrelated project files.
  */
 class GradleTomlUseScopeOptimizer : ScopeOptimizer {
   override fun getRestrictedUseScope(element: PsiElement): SearchScope? {
     if (!isInVersionCatalogFile(element)) return null
     val containingFile = element.containingFile?.virtualFile ?: return null
     val project = element.project
-    return GradleBuildscriptSearchScope(project)
-      .uniteWith(GlobalSearchScope.fileScope(project, containingFile))
+    return GradleBuildscriptSearchScope(project).uniteWith(GlobalSearchScope.fileScope(project, containingFile))
   }
 }
 
-private fun isInVersionCatalogFile(element: PsiElement): Boolean {
+internal fun isInVersionCatalogFile(element: PsiElement): Boolean {
   if (element !is TomlElement) return false
   val containingFile = element.containingFile?.virtualFile ?: return false
-  return isInVersionCatalog(element) ||
-    containingFile in getVersionCatalogFiles(element.project).values
+  return isInVersionCatalog(element) || containingFile in getVersionCatalogFiles(element.project).values
 }

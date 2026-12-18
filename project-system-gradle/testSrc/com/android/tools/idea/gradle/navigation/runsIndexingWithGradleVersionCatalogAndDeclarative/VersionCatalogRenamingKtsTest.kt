@@ -125,6 +125,125 @@ class VersionCatalogRenamingKtsTest {
     )
   }
 
+  @Test
+  fun testRenameVersionInCatalog() {
+    projectRule.loadProject(SIMPLE_APPLICATION_VERSION_CATALOG_KTS)
+    // Versions are usually referenced outside of call arguments, e.g. in assignments or string templates.
+    val appBuildFile = project.findAppGradleBuild()
+    runWriteAction { VfsUtil.saveText(appBuildFile, loadText(appBuildFile) + "\nval guavaVersion = libs.versions.guava.get()\n") }
+    fixture.configureFromExistingVirtualFile(project.findPrimaryCatalog())
+
+    val editor = fixture.editor
+    val catalogSnapshot = editor.document.text
+    val buildFileSnapshot = loadText(appBuildFile)
+
+    fixture.moveCaret("[versions]\nconstraint-layout = \"1.0.2\"\ngu|ava")
+    fixture.renameElementAtCaret("guava-version")
+
+    runWriteAction { FileDocumentManager.getInstance().saveAllDocuments() }
+
+    // Check expected results
+    assertEquals(
+      catalogSnapshot
+        .replaceFirst("[versions]\nconstraint-layout = \"1.0.2\"\nguava", "[versions]\nconstraint-layout = \"1.0.2\"\nguava-version")
+        .replace("version.ref = \"guava\"", "version.ref = \"guava-version\""),
+      loadText(project.findPrimaryCatalog()),
+    )
+    assertEquals(
+      buildFileSnapshot.replaceFirst("libs.versions.guava.get()", "libs.versions.guava.version.get()"),
+      loadText(appBuildFile),
+    )
+  }
+
+  @Test
+  fun testRenameDependencyWithHardKeywordInCatalog() {
+    projectRule.loadProject(SIMPLE_APPLICATION_VERSION_CATALOG_KTS)
+    // Kotlin hard keywords have to be escaped in accessors, e.g. libs.guava.`in`.core for guava-in-core.
+    val catalog = project.findPrimaryCatalog()
+    val appBuildFile = project.findAppGradleBuild()
+    runWriteAction {
+      VfsUtil.saveText(
+        catalog,
+        loadText(catalog).replace("[libraries]\n", "[libraries]\nguava-in-core = \"com.google.guava:guava:19.0\"\n"),
+      )
+      VfsUtil.saveText(appBuildFile, loadText(appBuildFile).replace("api(libs.guava)\n", "api(libs.guava)\n  api(libs.guava.`in`.core)\n"))
+    }
+    fixture.configureFromExistingVirtualFile(catalog)
+
+    val editor = fixture.editor
+    val catalogSnapshot = editor.document.text
+    val buildFileSnapshot = loadText(appBuildFile)
+
+    fixture.moveCaret("guava-in-c|ore")
+    fixture.renameElementAtCaret("guava-in-core-new")
+
+    runWriteAction { FileDocumentManager.getInstance().saveAllDocuments() }
+
+    // Check expected results
+    assertEquals(catalogSnapshot.replaceFirst("guava-in-core", "guava-in-core-new"), loadText(catalog))
+    assertEquals(buildFileSnapshot.replaceFirst("libs.guava.`in`.core", "libs.guava.`in`.core.new"), loadText(appBuildFile))
+  }
+
+  @Test
+  fun testRenamePluginWithHardKeywordInCatalog() {
+    projectRule.loadProject(SIMPLE_APPLICATION_VERSION_CATALOG_KTS)
+    // Kotlin hard keywords have to be escaped in accessors, e.g. libs.plugins.kotlin.`in`.app for kotlin-in-app.
+    val catalog = project.findPrimaryCatalog()
+    val appBuildFile = project.findAppGradleBuild()
+    runWriteAction {
+      VfsUtil.saveText(
+        catalog,
+        loadText(catalog).replace("[plugins]\n", "[plugins]\nkotlin-in-app = { id = \"com.example.inapp\", version = \"1.0\" }\n"),
+      )
+      VfsUtil.saveText(
+        appBuildFile,
+        loadText(appBuildFile)
+          .replace(
+            "alias(libs.plugins.android.application)\n",
+            "alias(libs.plugins.android.application)\n  alias(libs.plugins.kotlin.`in`.app)\n",
+          ),
+      )
+    }
+    fixture.configureFromExistingVirtualFile(catalog)
+
+    val editor = fixture.editor
+    val catalogSnapshot = editor.document.text
+    val buildFileSnapshot = loadText(appBuildFile)
+
+    fixture.moveCaret("kotlin-in-a|pp")
+    fixture.renameElementAtCaret("kotlin-in-app-new")
+
+    runWriteAction { FileDocumentManager.getInstance().saveAllDocuments() }
+
+    // Check expected results
+    assertEquals(catalogSnapshot.replaceFirst("kotlin-in-app", "kotlin-in-app-new"), loadText(catalog))
+    assertEquals(
+      buildFileSnapshot.replaceFirst("libs.plugins.kotlin.`in`.app", "libs.plugins.kotlin.`in`.app.new"),
+      loadText(appBuildFile),
+    )
+  }
+
+  @Test
+  fun testRenameDependencyWithCapitalizedSegmentInCatalog() {
+    projectRule.loadProject(SIMPLE_APPLICATION_VERSION_CATALOG_KTS)
+    val catalog = project.findPrimaryCatalog()
+    val appBuildFile = project.findAppGradleBuild()
+    fixture.configureFromExistingVirtualFile(catalog)
+
+    val editor = fixture.editor
+    val catalogSnapshot = editor.document.text
+    val buildFileSnapshot = loadText(appBuildFile)
+
+    fixture.moveCaret("guava-Com|mon")
+    fixture.renameElementAtCaret("guava-Common-new")
+
+    runWriteAction { FileDocumentManager.getInstance().saveAllDocuments() }
+
+    // Check expected results
+    assertEquals(catalogSnapshot.replaceFirst("guava-Common", "guava-Common-new"), loadText(catalog))
+    assertEquals(buildFileSnapshot.replaceFirst("libs.guava.common", "libs.guava.common.new"), loadText(appBuildFile))
+  }
+
   private fun Project.findAppGradleBuild(): VirtualFile = findAppModule().guessModuleDir()!!.findChild("build.gradle.kts")!!
 
   private fun Project.findPrimaryCatalog(): VirtualFile = guessProjectDir()!!.findFile("gradle/libs.versions.toml")!!

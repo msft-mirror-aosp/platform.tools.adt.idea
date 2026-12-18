@@ -47,23 +47,52 @@ import org.toml.lang.psi.TomlKeySegment
 
 @RunWith(JUnit4::class)
 @RunsInEdt
-class GradleKtsVersionCatalogReferencesSearcherTest {
+class GradleKtsEscapedVersionCatalogReferencesSearcherTest {
 
   @get:Rule val projectRule: EdtAndroidProjectRule = AndroidProjectRule.withAndroidModels().onEdt()
 
   @Test
   fun testNonCatalogTomlDoesNotScheduleSearchRequests() {
-    val otherTomlFile = projectRule.fixture.addFileToProject("other.toml", "[libraries]\nfoo-bar = 'a:b:1.0'")
+    val otherTomlFile =
+      projectRule.fixture.addFileToProject(
+        "other.toml",
+        "[libraries]\nfoo-for-bar = 'a:b:1.0'\nfoo-Core-bar = 'a:b:1.0'",
+      )
     val nonCatalogSegments = PsiTreeUtil.findChildrenOfType(otherTomlFile, TomlKeySegment::class.java)
-    val nonCatalogKeySegment = nonCatalogSegments.first { it.name == "foo-bar" }
+    for (segmentName in listOf("foo-for-bar", "foo-Core-bar")) {
+      val nonCatalogKeySegment = nonCatalogSegments.first { it.name == segmentName }
+      val params =
+        ReferencesSearch.SearchParameters(
+          nonCatalogKeySegment,
+          GlobalSearchScope.allScope(projectRule.project),
+          /* ignoreAccessScope = */ true,
+        )
+
+      GradleKtsEscapedVersionCatalogReferencesSearcher().processQuery(params, Processor { true })
+
+      assertThat(params.optimizer.takeSearchRequests()).isEmpty()
+    }
+  }
+
+  @Test
+  fun testNormalCatalogEntryDoesNotScheduleSearchRequests() {
+    val catalogFile =
+      projectRule.fixture.addFileToProject(
+        "gradle/libs.versions.toml",
+        "[libraries]\nandroidx-compose-ui = 'androidx.compose.ui:ui:1.0.0'",
+      )
+    registerVersionCatalog(catalogFile.virtualFile)
+
+    val catalogKeySegment =
+      PsiTreeUtil.findChildrenOfType(catalogFile, TomlKeySegment::class.java).first { it.name == "androidx-compose-ui" }
     val params =
       ReferencesSearch.SearchParameters(
-        nonCatalogKeySegment,
+        catalogKeySegment,
         GlobalSearchScope.allScope(projectRule.project),
         /* ignoreAccessScope = */ true,
       )
 
-    GradleKtsVersionCatalogReferencesSearcher().processQuery(params, Processor { true })
+    GradleKtsEscapedVersionCatalogReferencesSearcher().processQuery(params, Processor { true })
 
     assertThat(params.optimizer.takeSearchRequests()).isEmpty()
   }
@@ -140,7 +169,7 @@ class GradleKtsVersionCatalogReferencesSearcherTest {
     val catalogFile =
       projectRule.fixture.addFileToProject(
         "gradle/libs.versions.toml",
-        "[libraries]\nandroidx-compose-ui = 'androidx.compose.ui:ui:1.0.0'",
+        "[libraries]\nandroidx-for-ui = 'androidx.for.ui:ui:1.0.0'\nandroidx-Compose-ui = 'androidx.compose.ui:ui:1.0.0'",
       )
     val groovyBuildFile = projectRule.fixture.addFileToProject("build.gradle", "")
     val ktsBuildFile = projectRule.fixture.addFileToProject("build.gradle.kts", "")
@@ -163,32 +192,34 @@ class GradleKtsVersionCatalogReferencesSearcherTest {
     registerVersionCatalog(catalogFile.virtualFile)
 
     val catalogSegments = PsiTreeUtil.findChildrenOfType(catalogFile, TomlKeySegment::class.java)
-    val catalogKeySegment = catalogSegments.first { it.name == "androidx-compose-ui" }
-    val params =
-      ReferencesSearch.SearchParameters(
-        catalogKeySegment,
-        GlobalSearchScope.allScope(projectRule.project),
-        /* ignoreAccessScope = */ true,
-      )
+    for ((segmentName, expectedWord) in listOf("androidx-for-ui" to "androidx.`for`.ui", "androidx-Compose-ui" to "androidx.compose.ui")) {
+      val catalogKeySegment = catalogSegments.first { it.name == segmentName }
+      val params =
+        ReferencesSearch.SearchParameters(
+          catalogKeySegment,
+          GlobalSearchScope.allScope(projectRule.project),
+          /* ignoreAccessScope = */ true,
+        )
 
-    GradleKtsVersionCatalogReferencesSearcher().processQuery(params, Processor { true })
+      GradleKtsEscapedVersionCatalogReferencesSearcher().processQuery(params, Processor { true })
 
-    val requests = params.optimizer.takeSearchRequests()
-    assertThat(requests.map { it.word }).containsExactly("ui", "getUi")
-    for (request in requests) {
-      val requestScope = request.searchScope as GlobalSearchScope
-      assertThat(requestScope.contains(ktsBuildFile.virtualFile)).isTrue()
-      assertThat(requestScope.contains(appKtsBuildFile.virtualFile)).isTrue()
-      assertThat(requestScope.contains(groovyBuildFile.virtualFile)).isFalse()
-      assertThat(requestScope.contains(catalogFile.virtualFile)).isFalse()
-      assertThat(requestScope.contains(kotlinFile.virtualFile)).isFalse()
-      assertThat(requestScope.contains(javaFile.virtualFile)).isFalse()
-      assertThat(requestScope.contains(jsonFile.virtualFile)).isFalse()
-      assertThat(requestScope.isSearchInModuleContent(rootHolderModule)).isTrue()
-      assertThat(requestScope.isSearchInModuleContent(appHolderModule)).isTrue()
-      assertThat(requestScope.isSearchInModuleContent(mainModule)).isFalse()
-      assertThat(requestScope.isSearchInModuleContent(unitTestModule)).isFalse()
-      assertThat(requestScope.isSearchInModuleContent(androidTestModule)).isFalse()
+      val requests = params.optimizer.takeSearchRequests()
+      assertThat(requests.map { it.word }).containsExactly(expectedWord)
+      for (request in requests) {
+        val requestScope = request.searchScope as GlobalSearchScope
+        assertThat(requestScope.contains(ktsBuildFile.virtualFile)).isTrue()
+        assertThat(requestScope.contains(appKtsBuildFile.virtualFile)).isTrue()
+        assertThat(requestScope.contains(groovyBuildFile.virtualFile)).isFalse()
+        assertThat(requestScope.contains(catalogFile.virtualFile)).isFalse()
+        assertThat(requestScope.contains(kotlinFile.virtualFile)).isFalse()
+        assertThat(requestScope.contains(javaFile.virtualFile)).isFalse()
+        assertThat(requestScope.contains(jsonFile.virtualFile)).isFalse()
+        assertThat(requestScope.isSearchInModuleContent(rootHolderModule)).isTrue()
+        assertThat(requestScope.isSearchInModuleContent(appHolderModule)).isTrue()
+        assertThat(requestScope.isSearchInModuleContent(mainModule)).isFalse()
+        assertThat(requestScope.isSearchInModuleContent(unitTestModule)).isFalse()
+        assertThat(requestScope.isSearchInModuleContent(androidTestModule)).isFalse()
+      }
     }
   }
 

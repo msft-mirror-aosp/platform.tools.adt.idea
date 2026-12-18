@@ -29,12 +29,16 @@ import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.psi.PsiManager
 import com.intellij.psi.search.LocalSearchScope
 import com.intellij.psi.search.SearchScope
+import com.intellij.psi.util.parentOfType
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl
 import com.intellij.testFramework.registerExtension
 import com.intellij.usageView.UsageInfo
 import java.io.File
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -128,6 +132,161 @@ class VersionCatalogFindKtsUsagesTest {
       { null },
     ) {
       assertThat(it).isEmpty()
+    }
+  }
+
+  @Test
+  fun testPluginUsages() {
+    testVersionCatalogFindUsages(
+      """
+      [plugins]
+      android-appl${caret}ication = { id = "com.android.application", version = "8.0.0" }
+    """
+        .trimIndent(),
+      """
+      plugins {
+        alias(libs.plugins.android.application)
+      }
+      """
+        .trimIndent(),
+      { null },
+    ) {
+      assertThat(it).hasSize(1)
+      assertThat(it.first().file).isInstanceOf(KtFile::class.java)
+    }
+  }
+
+  @Test
+  fun testBundleUsages() {
+    testVersionCatalogFindUsages(
+      """
+      [libraries]
+      groovy-core = "org.codehaus.groovy:groovy:2.7.3"
+      groovy-json = "org.codehaus.groovy:groovy-json:2.7.3"
+      [bundles]
+      my-bun${caret}dle = ["groovy-core", "groovy-json"]
+    """
+        .trimIndent(),
+      """
+      dependencies {
+        implementation(libs.bundles.my.bundle)
+      }
+      """
+        .trimIndent(),
+      { null },
+    ) {
+      assertThat(it).hasSize(1)
+      assertThat(it.first().file).isInstanceOf(KtFile::class.java)
+    }
+  }
+
+  @Test
+  fun testVersionUsagesOutsideOfCallArguments() {
+    testVersionCatalogFindUsages(
+      """
+      [versions]
+      compi${caret}le-sdk = "35"
+    """
+        .trimIndent(),
+      """
+      val compileSdkVersion = libs.versions.compile.sdk.get().toInt()
+
+      dependencies {
+        implementation("com.example:lib:${'$'}{libs.versions.compile.sdk.get()}")
+      }
+      """
+        .trimIndent(),
+      { null },
+    ) { usages ->
+      val expressions = usages.map { it.element as KtDotQualifiedExpression }
+      assertThat(expressions.map { it.text }).containsExactly("libs.versions.compile.sdk", "libs.versions.compile.sdk")
+      assertThat(expressions.mapNotNull { it.parentOfType<KtProperty>()?.name }).containsExactly("compileSdkVersion")
+      assertThat(expressions.mapNotNull { it.parentOfType<KtStringTemplateExpression>() }).hasSize(1)
+    }
+  }
+
+  // Kotlin hard keywords have to be escaped in accessors, which KotlinGradleTomlVersionCatalogReferencesSearcher doesn't do.
+  @Test
+  fun testUsagesWithEscapedHardKeywords() {
+    testVersionCatalogFindUsages(
+      """
+      [libraries]
+      groov${caret}y-for-core = "org.codehaus.groovy:groovy:2.7.3"
+    """
+        .trimIndent(),
+      """
+      val groovyCore = libs.groovy.`for`.core
+
+      dependencies {
+        implementation(libs.groovy.`for`.core)
+      }
+      """
+        .trimIndent(),
+      { null },
+    ) { usages ->
+      assertThat(usages.map { it.element?.text }).containsExactly("libs.groovy.`for`.core", "libs.groovy.`for`.core")
+    }
+  }
+
+  // Gradle lowercases the first characters of the parts of accessors, so groovy-For-core is accessed as libs.groovy.`for`.core.
+  @Test
+  fun testUsagesWithEscapedCapitalizedHardKeywords() {
+    testVersionCatalogFindUsages(
+      """
+      [libraries]
+      groov${caret}y-For-core = "org.codehaus.groovy:groovy:2.7.3"
+    """
+        .trimIndent(),
+      """
+      dependencies {
+        implementation(libs.groovy.`for`.core)
+      }
+      """
+        .trimIndent(),
+      { null },
+    ) { usages ->
+      assertThat(usages.map { it.element?.text }).containsExactly("libs.groovy.`for`.core")
+    }
+  }
+
+  // Gradle lowercases the first characters of the parts of accessors, which KotlinGradleTomlVersionCatalogReferencesSearcher doesn't do.
+  @Test
+  fun testUsagesWithCapitalizedSegment() {
+    testVersionCatalogFindUsages(
+      """
+      [libraries]
+      groov${caret}y-Core-ext = "org.codehaus.groovy:groovy:2.7.3"
+    """
+        .trimIndent(),
+      """
+      dependencies {
+        implementation(libs.groovy.core.ext)
+      }
+      """
+        .trimIndent(),
+      { null },
+    ) { usages ->
+      assertThat(usages.map { it.element?.text }).containsExactly("libs.groovy.core.ext")
+    }
+  }
+
+  @Test
+  fun testUsagesWithEscapedDigitSegment() {
+    testVersionCatalogFindUsages(
+      """
+      [libraries]
+      juni${caret}t-4-rules = "junit:junit:4.13.2"
+    """
+        .trimIndent(),
+      """
+      dependencies {
+        implementation(libs.junit.`4`.rules)
+      }
+      """
+        .trimIndent(),
+      { null },
+    ) { usages ->
+      assertThat(usages.map { it.element?.text }).containsExactly("libs.junit.`4`.rules")
     }
   }
 

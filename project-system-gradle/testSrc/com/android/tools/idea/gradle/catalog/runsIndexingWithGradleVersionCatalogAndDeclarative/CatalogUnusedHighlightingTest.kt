@@ -160,7 +160,44 @@ class CatalogUnusedHighlightingTest {
     )
   }
 
-  private fun runTest(buildGradleText: String, catalogContent: String) {
+  @Test
+  fun testUsagesInKts() {
+    runTest(
+      """
+      plugins {
+        alias(libs.plugins.android.application)
+      }
+
+      val compileSdkVersion = libs.versions.compile.sdk.get().toInt()
+
+      dependencies {
+        implementation(libs.androidx.core)
+        implementation(libs.bundles.ui)
+        implementation(libs.groovy.`for`.core)
+        implementation(libs.groovy.core.ext)
+      }
+      """
+        .trimIndent(),
+      """
+      [versions]
+      compile-sdk = "35"
+      <warning>unused-version</warning> = "1.0"
+      [libraries]
+      androidx-core = "androidx.core:core:1.0.0"
+      groovy-for-core = "org.codehaus.groovy:groovy:2.7.3"
+      groovy-Core-ext = "org.codehaus.groovy:groovy-ext:2.7.3"
+      <warning>unused-library</warning> = "group:name:version"
+      [plugins]
+      android-application = { id = "com.android.application", version = "8.0.0" }
+      [bundles]
+      ui = ["androidx-core"]
+      """
+        .trimIndent(),
+      buildFileName = "build.gradle.kts",
+    )
+  }
+
+  private fun runTest(buildGradleText: String, catalogContent: String, buildFileName: String = "build.gradle") {
     fixture.enableInspections(UnusedVersionCatalogEntryInspection::class.java)
     val rootFolder = File(project.basePath!!)
     File(rootFolder, "settings.gradle").writeText("rootProject.name = \"Test\"")
@@ -168,7 +205,7 @@ class CatalogUnusedHighlightingTest {
     fixture.testDataPath = rootFolder.toPath().parent.absolutePathString()
     projectRule.load(rootFolder.name)
 
-    writeTextAndCommit("build.gradle", buildGradleText)
+    writeTextAndCommit(buildFileName, buildGradleText)
 
     val file = writeTextAndCommit("gradle/libs.versions.toml", catalogContent)
     runInEdtAndWait { fixture.testHighlighting(true, false, true, file) }
