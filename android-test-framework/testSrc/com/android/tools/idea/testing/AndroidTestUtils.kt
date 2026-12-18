@@ -333,12 +333,15 @@ fun waitForUpdates(repository: LocalResourceRepository<*>, timeout: Long = 2, un
   waitForPendingResourceKotlinInvalidations(repository, timeout, unit)
 }
 
-/** Waits for pending background [ModuleResourceKotlinCacheInvalidator] flushes, releasing the write-intent lock if called on the EDT. */
+/**
+ * Waits for pending background [ModuleResourceKotlinCacheInvalidator] flushes, releasing the write-intent lock and pumping EDT invocation
+ * events if called on the EDT.
+ */
 @Throws(InterruptedException::class, TimeoutException::class)
 fun ModuleResourceKotlinCacheInvalidator.waitForPendingInvalidations(timeout: Long, unit: TimeUnit) {
   if (EDT.isCurrentThreadEdt()) {
     TestOnlyThreading.releaseTheAcquiredWriteIntentLockThenExecuteActionAndTakeWriteIntentLockBack {
-      awaitPendingInvalidations(timeout, unit)
+      waitForCondition(timeout, unit) { !hasPendingInvalidations() }
     }
   } else {
     awaitPendingInvalidations(timeout, unit)

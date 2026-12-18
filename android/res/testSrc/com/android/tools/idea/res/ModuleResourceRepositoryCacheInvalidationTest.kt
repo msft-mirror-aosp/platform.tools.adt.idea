@@ -34,8 +34,11 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.util.ui.EDT
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import javax.swing.SwingUtilities
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -169,6 +172,55 @@ class ModuleResourceRepositoryCacheInvalidationTest {
       waitForUpdates(repo, 5, TimeUnit.SECONDS)
     }
 
+    assertThat(publishedKaModules).containsExactlyElementsIn(expectedKaModules)
+  }
+
+  @OptIn(KaPlatformInterface::class)
+  @Test
+  fun waitForPendingInvalidationsOnEdtPumpsEdtEventsWhileWaitingForBackgroundFlush() {
+    val expectedKaModules = runReadAction { projectRule.module.toKaModulesForModificationEvents().distinct() }
+    assertThat(expectedKaModules).isNotEmpty()
+
+    val publishedKaModules = CopyOnWriteArrayList<KaModule>()
+    projectRule.project.analysisMessageBus
+      .connect(projectRule.testRootDisposable)
+      .subscribe(
+        KotlinModificationEvent.TOPIC,
+        KotlinModificationEventListener { event ->
+          if (event is KotlinModuleOutOfBlockModificationEvent) {
+            publishedKaModules.add(event.module)
+          }
+        },
+      )
+
+    val edtEventRan = CountDownLatch(1)
+    val intercepted = AtomicBoolean(false)
+    ApplicationManagerEx.getApplicationEx()
+      .addWriteActionListener(
+        object : WriteActionListener {
+          override fun writeActionStarted(action: Class<*>) {
+            if (
+              !EDT.isCurrentThreadEdt() &&
+                action.name.startsWith("com.android.tools.idea.res.ModuleResource") &&
+                intercepted.compareAndSet(false, true)
+            ) {
+              // Simulate a background write action waiting on a lock-free EDT event (e.g. TransferredWriteActionEvent).
+              SwingUtilities.invokeLater { edtEventRan.countDown() }
+              assertThat(edtEventRan.await(5, TimeUnit.SECONDS)).isTrue()
+            }
+          }
+        },
+        projectRule.testRootDisposable,
+      )
+
+    val invalidator = ModuleResourceKotlinCacheInvalidator.getInstance(projectRule.project)
+    runInEdtAndWait {
+      invalidator.schedule(projectRule.module)
+      invalidator.waitForPendingInvalidations(2, TimeUnit.SECONDS)
+    }
+
+    assertThat(intercepted.get()).isTrue()
+    assertThat(edtEventRan.count).isEqualTo(0L)
     assertThat(publishedKaModules).containsExactlyElementsIn(expectedKaModules)
   }
 
