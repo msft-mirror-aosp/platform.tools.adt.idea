@@ -26,6 +26,8 @@ import com.android.tools.idea.streaming.core.ANDROID_SCROLL_ADJUSTMENT_FACTOR
 import com.android.tools.idea.streaming.core.AbstractDisplayView
 import com.android.tools.idea.streaming.core.DisplayDescriptor
 import com.android.tools.idea.streaming.core.DisplayType
+import com.android.tools.idea.streaming.device.AndroidKeyEventActionType.ACTION_DOWN_AND_UP
+import com.android.tools.idea.ui.DISPLAY_ID_KEY
 import com.android.tools.testlib.Adb
 import com.android.tools.testlib.Emulator
 import com.android.tools.tests.IdeaTestSuiteBase
@@ -412,6 +414,72 @@ class ScreenSharingAgentTest {
 
   @Test
   fun secondaryOverlayDisplay() {
+    withSecondaryOverlayDisplay { overlayDisplay, secondaryView, _ ->
+      assertThat(overlayDisplay.size).isEqualTo(Dimension(720, 1280))
+      assertThat(overlayDisplay.type).isEqualTo(DisplayType.OVERLAY)
+
+      val displays = runBlocking { deviceView.deviceController!!.getDisplayConfigurations() }
+      assertThat(displays).contains(overlayDisplay)
+      assertThat(displays.map { it.displayId }).contains(PRIMARY_DISPLAY_ID)
+      assertThat(secondaryView.deviceDisplaySize).isEqualTo(Dimension(720, 1280))
+    }
+
+    val remainingDisplays = runBlocking { deviceView.deviceController!!.getDisplayConfigurations() }
+    assertThat(remainingDisplays.map { it.displayId }).containsExactly(PRIMARY_DISPLAY_ID)
+  }
+
+  @Test
+  fun secondaryDisplayInput() {
+    withSecondaryOverlayDisplay { overlayDisplay, secondaryView, secondaryUi ->
+      val deviceController = deviceView.deviceController!!
+      runEventLogger(displayId = overlayDisplay.displayId) {
+        waitUntilAppRespondsToTouch(secondaryView, secondaryUi)
+
+        // Verify touch click and drag coordinates are routed to the secondary display in its own 720x1280 coordinate space.
+        val rect = secondaryView.projectionRectangle!!
+        val p1 = Point(rect.x + rect.width / 3, rect.y + rect.height / 3)
+        val p2 = Point(rect.x + rect.width * 2 / 3, rect.y + rect.height * 2 / 3)
+        secondaryUi.mouse.click(p1.x, p1.y)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs(p1.clickLogs(secondaryView), INPUT_TIMEOUT)
+
+        secondaryUi.mouse.press(p1)
+        try {
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          waitForLog(p1.pressLog(secondaryView), INPUT_TIMEOUT)
+
+          secondaryUi.mouse.dragTo(p2)
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          waitForLog(p2.dragToLog(secondaryView), INPUT_TIMEOUT)
+        } finally {
+          secondaryUi.mouse.release()
+        }
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLog(p2.releaseLog(secondaryView), INPUT_TIMEOUT)
+
+        // Verify KeyEventMessage routing by display_id: an event targeting the primary display shifts focus there without reaching the
+        // secondary display, while an event targeting the secondary display returns focus (possibly logging an asynchronous FOCUSED) and
+        // arrives there.
+        deviceController.sendControlMessage(KeyEventMessage(ACTION_DOWN_AND_UP, AKEYCODE_PAGE_DOWN, 0, PRIMARY_DISPLAY_ID))
+        deviceController.sendControlMessage(KeyEventMessage(ACTION_DOWN_AND_UP, AKEYCODE_DPAD_RIGHT, 0, overlayDisplay.displayId))
+        val keyLogs = waitForLogs(AKEYCODE_DPAD_RIGHT.downUp(), INPUT_TIMEOUT)
+        assertThat(keyLogs.filter { it.contains("KEY ") }).hasSize(2)
+
+        // Verify typed text via TextInputMessage reaches the focused secondary display.
+        secondaryUi.keyboard.setFocus(secondaryView)
+        secondaryUi.keyboard.type('x'.code)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        waitForLogs('x'.androidCode.downUp(), INPUT_TIMEOUT)
+
+        // Shift focus back to the primary display so the action cannot rely on UNSPECIFIED_DISPLAY fallback.
+        deviceController.sendControlMessage(KeyEventMessage(ACTION_DOWN_AND_UP, AKEYCODE_PAGE_DOWN, 0, PRIMARY_DISPLAY_ID))
+        executeDeviceAction("android.device.back.button", secondaryView)
+        waitForLog(".*: BACK INVOKED", INPUT_TIMEOUT)
+      }
+    }
+  }
+
+  private fun withSecondaryOverlayDisplay(block: (DisplayDescriptor, DeviceView, FakeUi) -> Unit) {
     waitForFirstFrame()
     val deviceController = deviceView.deviceController!!
     val addedDisplays = CopyOnWriteArrayList<DisplayDescriptor>()
@@ -441,12 +509,6 @@ class ScreenSharingAgentTest {
       waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { addedDisplays.any { it.displayId != PRIMARY_DISPLAY_ID } }
       val overlayDisplay = addedDisplays.last { it.displayId != PRIMARY_DISPLAY_ID }
       overlayDisplayId = overlayDisplay.displayId
-      assertThat(overlayDisplay.size).isEqualTo(Dimension(720, 1280))
-      assertThat(overlayDisplay.type).isEqualTo(DisplayType.OVERLAY)
-
-      val displays = runBlocking { deviceController.getDisplayConfigurations() }
-      assertThat(displays).contains(overlayDisplay)
-      assertThat(displays.map { it.displayId }).contains(PRIMARY_DISPLAY_ID)
 
       val secondaryView =
         DeviceView(
@@ -478,7 +540,8 @@ class ScreenSharingAgentTest {
         secondaryUi.render()
         secondaryView.isConnected && decodedFrameNumber != 0u && secondaryView.frameNumber >= decodedFrameNumber
       }
-      assertThat(secondaryView.deviceDisplaySize).isEqualTo(Dimension(720, 1280))
+
+      block(overlayDisplay, secondaryView, secondaryUi)
 
       Disposer.dispose(secondaryDisposable)
       secondaryDisposed = true
@@ -490,8 +553,6 @@ class ScreenSharingAgentTest {
 
       waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { overlayDisplay.displayId in removedDisplayIds }
       overlayConfigured = false
-      val remainingDisplays = runBlocking { deviceController.getDisplayConfigurations() }
-      assertThat(remainingDisplays.map { it.displayId }).containsExactly(PRIMARY_DISPLAY_ID)
     } finally {
       runCatching {
         if (!secondaryDisposed) {
@@ -1328,19 +1389,21 @@ class ScreenSharingAgentTest {
     colorQuadrants: Boolean = false,
     logClipboard: Boolean = false,
     setClipboard: String? = null,
+    displayId: Int? = null,
     block: EventLogStream.() -> Unit,
   ) {
-    runEventLogger(adb, emulator, textInput, colorQuadrants, logClipboard, setClipboard, block)
+    runEventLogger(adb, emulator, textInput, colorQuadrants, logClipboard, setClipboard, displayId, block)
   }
 
-  /** Executes the given action the same way as if it was triggered by a keyboard shortcut while the device view was in focus. */
-  private fun executeDeviceAction(actionId: String) {
+  /** Executes the given action the same way as if it was triggered by a keyboard shortcut while [view] was in focus. */
+  private fun executeDeviceAction(actionId: String, view: DeviceView = deviceView) {
     val deviceData = DataSnapshotProvider { sink ->
-      sink[DEVICE_VIEW_KEY] = deviceView
-      sink[DEVICE_CLIENT_KEY] = deviceView.deviceClient
-      sink[DEVICE_CONTROLLER_KEY] = deviceView.deviceController
+      sink[DEVICE_VIEW_KEY] = view
+      sink[DEVICE_CLIENT_KEY] = view.deviceClient
+      sink[DEVICE_CONTROLLER_KEY] = view.deviceController
+      sink[DISPLAY_ID_KEY] = view.displayId
     }
-    executeAction(actionId, deviceView, agentRule.project, place = ActionPlaces.KEYBOARD_SHORTCUT, extra = deviceData)
+    executeAction(actionId, view, agentRule.project, place = ActionPlaces.KEYBOARD_SHORTCUT, extra = deviceData)
     PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
   }
 
@@ -1348,11 +1411,11 @@ class ScreenSharingAgentTest {
    * Touches the [WARM_UP_POINT] until the app registers the touch. This ensures that touch events can be received by the app before the
    * actual test begins. We don't really care if this first touch takes a few tries.
    */
-  private fun EventLogStream.waitUntilAppRespondsToTouch() {
+  private fun EventLogStream.waitUntilAppRespondsToTouch(view: DeviceView = deviceView, ui: FakeUi = fakeUi) {
     executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
-      fakeUi.mouse.click(WARM_UP_POINT.x, WARM_UP_POINT.y)
+      ui.mouse.click(WARM_UP_POINT.x, WARM_UP_POINT.y)
       PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-      waitForLogs(WARM_UP_POINT.clickLogs(), INPUT_TIMEOUT)
+      waitForLogs(WARM_UP_POINT.clickLogs(view), INPUT_TIMEOUT)
     }
   }
 
@@ -1444,25 +1507,27 @@ class ScreenSharingAgentTest {
     private val TOUCH_METADATA = "src=0x${(SOURCE_STYLUS or SOURCE_TOUCHSCREEN).toString(16)} btn=0x0 abtn=0x0"
     private val MOUSE_METADATA = "src=0x${SOURCE_MOUSE.toString(16)} btn=0x0 abtn=0x0"
 
-    private fun Point.clickLogs(): List<String> = listOf(pressLog(), releaseLog())
+    private fun Point.clickLogs(view: DeviceView = deviceView): List<String> = listOf(pressLog(view), releaseLog(view))
 
-    private fun Point.pressLog(): String = logForTouchEventAction("ACTION_DOWN")
+    private fun Point.pressLog(view: DeviceView = deviceView): String = logForTouchEventAction("ACTION_DOWN", view)
 
-    private fun Point.releaseLog(): String = logForTouchEventAction("ACTION_UP")
+    private fun Point.releaseLog(view: DeviceView = deviceView): String = logForTouchEventAction("ACTION_UP", view)
 
-    private fun Point.dragToLog(): String = logForTouchEventAction("ACTION_MOVE")
+    private fun Point.dragToLog(view: DeviceView = deviceView): String = logForTouchEventAction("ACTION_MOVE", view)
 
-    private fun Point.logForTouchEventAction(action: String): String =
-      ".*: TOUCH EVENT: $action $coordinates p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA"
+    private fun Point.logForTouchEventAction(action: String, view: DeviceView = deviceView): String =
+      ".*: TOUCH EVENT: $action ${coordinatesOn(view)} p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA"
 
     private fun Point.scrollLog(v: Float = 0.0f, h: Float = 0.0f): String =
       ".*: MOTION EVENT: ACTION_SCROLL $coordinates v=$v h=$h $TOUCH_METADATA"
 
     private val Point.coordinates: String
-      get() {
-        val devicePoint = deviceView.toDeviceDisplayCoordinates(this)!!
-        return Pattern.quote("(${devicePoint.x.toDouble()},${devicePoint.y.toDouble()})")
-      }
+      get() = coordinatesOn(deviceView)
+
+    private fun Point.coordinatesOn(view: DeviceView): String {
+      val devicePoint = view.toDeviceDisplayCoordinates(this)!!
+      return Pattern.quote("(${devicePoint.x.toDouble()},${devicePoint.y.toDouble()})")
+    }
 
     /** Coordinates of the point of the device display closest to the given point of the device view. */
     private val Point.clampedCoordinates: String

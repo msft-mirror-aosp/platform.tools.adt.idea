@@ -256,6 +256,9 @@ public class EventLoggingActivity extends Activity {
   @Override
   public void onResume() {
     super.onResume();
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && getDisplay() != null) {
+      logEvent("DISPLAY: " + getDisplay().getDisplayId());
+    }
     logEvent("RESUMED");
   }
 

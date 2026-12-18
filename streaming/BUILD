@@ -137,6 +137,7 @@ iml_module(
         "//tools/adt/idea/as-driver:as-driver.utils",
         "//tools/adt/idea/android-adb:intellij.android.adb",
         "//tools/adt/idea/android-adb:intellij.android.adb.testUtil",
+        "//tools/adt/idea/android-adb-ui:intellij.android.adb.ui",
         "//tools/adt/idea/adt-testutils:intellij.android.adt.testutils",
         "//tools/adt/idea/adt-ui:intellij.android.adt.ui",
         "//tools/adt/idea/artwork:intellij.android.artwork",

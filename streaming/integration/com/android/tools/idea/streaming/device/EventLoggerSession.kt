@@ -33,8 +33,8 @@ import kotlin.time.TimeSource
 private const val APP_PKG = "com.android.tools.eventlogger"
 private const val ACTIVITY = "EventLoggingActivity"
 private const val NO_ANIMATIONS = 65536 // Intent.FLAG_ACTIVITY_NO_ANIMATION
-private const val START_COMMAND = "am start -n $APP_PKG/.$ACTIVITY -f $NO_ANIMATIONS"
 private const val STOP_COMMAND = "am force-stop $APP_PKG"
+private const val EVENT_LOGGER_START_MAX_RETRIES = 3
 
 /** Long timeout for longer device operations like app installation. */
 internal val LONG_DEVICE_OPERATION_TIMEOUT = 30.seconds
@@ -49,6 +49,7 @@ internal val SHORT_DEVICE_OPERATION_TIMEOUT = 10.seconds
  * @param colorQuadrants if true, the app paints four solid-color quadrants (red, green, blue, yellow) filling the screen
  * @param logClipboard if true, the app logs clipboard text whenever the device clipboard changes while the app is focused
  * @param setClipboard if non-null, the app writes this text to the device clipboard once focused
+ * @param displayId if non-null, launches the activity on the specified display via `am start --display`
  */
 internal fun runEventLogger(
   adb: Adb,
@@ -57,6 +58,39 @@ internal fun runEventLogger(
   colorQuadrants: Boolean = false,
   logClipboard: Boolean = false,
   setClipboard: String? = null,
+  displayId: Int? = null,
+  block: EventLogStream.() -> Unit,
+) {
+  val extras = buildString {
+    if (textInput) append(" --ez text_input true")
+    if (colorQuadrants) append(" --ez color_quadrants true")
+    if (logClipboard) append(" --ez log_clipboard true")
+    if (setClipboard != null) append(" --es set_clipboard '$setClipboard'")
+  }
+  var attempt = 1
+  while (true) {
+    var started = false
+    try {
+      runEventLoggerOnce(adb, emulator, extras, displayId) {
+        started = true
+        block()
+      }
+      return
+    } catch (e: InterruptedException) {
+      // Retry transient launch stalls (e.g. launching on a freshly added display while its home transition is still pending).
+      if (started || attempt >= EVENT_LOGGER_START_MAX_RETRIES) {
+        throw e
+      }
+      attempt++
+    }
+  }
+}
+
+private fun runEventLoggerOnce(
+  adb: Adb,
+  emulator: Emulator,
+  extras: String,
+  displayId: Int?,
   block: EventLogStream.() -> Unit,
 ) {
   EventLogStream().use { eventStream ->
@@ -67,15 +101,17 @@ internal fun runEventLogger(
     }
     var primaryFailure: Throwable? = null
     try {
-      val extras = buildString {
-        if (textInput) append(" --ez text_input true")
-        if (colorQuadrants) append(" --ez color_quadrants true")
-        if (logClipboard) append(" --ez log_clipboard true")
-        if (setClipboard != null) append(" --es set_clipboard '$setClipboard'")
-      }
-      adb.runCommand("shell", "$START_COMMAND --ei port $devicePort$extras", emulator = emulator) {
+      val displayOption = if (displayId != null) "--display $displayId " else ""
+      adb.runCommand(
+        "shell",
+        "am start $displayOption-n $APP_PKG/.$ACTIVITY -f $NO_ANIMATIONS --ei port $devicePort$extras",
+        emulator = emulator,
+      ) {
         val logLine = Pattern.quote("Starting: Intent { flg=0x${NO_ANIMATIONS.toString(16)} cmp=$APP_PKG/.$ACTIVITY (has extras) }")
         waitForLog(logLine, LONG_DEVICE_OPERATION_TIMEOUT)
+      }
+      if (displayId != null) {
+        eventStream.waitForLog(".*: DISPLAY: $displayId", SHORT_DEVICE_OPERATION_TIMEOUT)
       }
       eventStream.waitForLog(".*: FOCUSED", SHORT_DEVICE_OPERATION_TIMEOUT)
       eventStream.block()
@@ -107,7 +143,8 @@ internal fun runEventLogger(
 
 /** Receives events logged by the event logger app through a loopback TCP socket. */
 internal class EventLogStream : AutoCloseable {
-  private val serverSocket = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+  // Use the default backlog so a recreated activity can connect before the previous instance's socket closes.
+  private val serverSocket = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
   private val queue = LinkedBlockingQueue<String>()
   @Volatile private var closed = false
   @Volatile private var clientSocket: Socket? = null
@@ -115,23 +152,32 @@ internal class EventLogStream : AutoCloseable {
     Thread(
         {
           try {
-            val socket = serverSocket.accept()
-            clientSocket = socket
-            if (closed) {
-              socket.close()
-              return@Thread
-            }
-            socket.use { accepted ->
-              BufferedReader(InputStreamReader(accepted.getInputStream(), Charsets.UTF_8)).use { reader ->
-                var line = reader.readLine()
-                while (line != null) {
-                  queue.put(line)
-                  line = reader.readLine()
+            // Keep accepting until close() so activity recreation (e.g. asynchronous runtime resource overlay updates) can reconnect.
+            while (!closed) {
+              val socket = serverSocket.accept()
+              clientSocket = socket
+              if (closed) {
+                socket.close()
+                return@Thread
+              }
+              try {
+                socket.use { accepted ->
+                  BufferedReader(InputStreamReader(accepted.getInputStream(), Charsets.UTF_8)).use { reader ->
+                    var line = reader.readLine()
+                    while (line != null) {
+                      queue.put(line)
+                      line = reader.readLine()
+                    }
+                  }
                 }
+              } catch (_: IOException) {
+                // Connection reset or closed; accept a reconnected instance if the stream is still open.
+              } finally {
+                clientSocket = null
               }
             }
           } catch (_: IOException) {
-            // Closed during teardown.
+            // Server socket closed during teardown.
           } finally {
             queue.offer(END_OF_STREAM)
           }
@@ -151,12 +197,14 @@ internal class EventLogStream : AutoCloseable {
     waitForLogUntil(expectedRegex, TimeSource.Monotonic.markNow() + timeout, timeout)
   }
 
-  /** Waits for lines matching [expectedRegexes] in the given order skipping all other lines. */
-  fun waitForLogs(expectedRegexes: Iterable<String>, timeout: Duration) {
+  /** Waits for lines matching [expectedRegexes] in the given order skipping all other lines, returning all consumed lines. */
+  fun waitForLogs(expectedRegexes: Iterable<String>, timeout: Duration): List<String> {
     val deadline = TimeSource.Monotonic.markNow() + timeout
+    val consumed = mutableListOf<String>()
     for (regex in expectedRegexes) {
-      waitForLogUntil(regex, deadline, timeout)
+      waitForLogUntil(regex, deadline, timeout, consumed = consumed)
     }
+    return consumed
   }
 
   /**
@@ -175,6 +223,7 @@ internal class EventLogStream : AutoCloseable {
     deadline: TimeSource.Monotonic.ValueTimeMark,
     timeout: Duration,
     skipOtherLines: Boolean = true,
+    consumed: MutableList<String>? = null,
   ) {
     val pattern = Pattern.compile(expectedRegex)
     val seen = mutableListOf<String>()
@@ -199,11 +248,13 @@ internal class EventLogStream : AutoCloseable {
         throw IOException("EventLogStream closed while waiting for line matching '$expectedRegex' in:\n${seen.joinToString("\n")}")
       }
       if (pattern.matcher(line).matches()) {
+        consumed?.add(line)
         return
       }
       if (!skipOtherLines) {
         throw AssertionError("Expected a line matching '$expectedRegex' but got '$line'")
       }
+      consumed?.add(line)
       seen.add(line)
     }
   }
