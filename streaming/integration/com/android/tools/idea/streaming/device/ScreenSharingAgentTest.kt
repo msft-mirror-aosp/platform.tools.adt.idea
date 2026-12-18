@@ -663,6 +663,43 @@ class ScreenSharingAgentTest {
     }
   }
 
+  @Test
+  fun videoCodecs() {
+    var defaultSessionRestored = false
+    try {
+      // Only codecs with both a software encoder on the emulator and a bundled FFmpeg decoder (OsVideoDecoder is absent on Linux RBE).
+      for (codec in listOf("vp8", "vp9", "av01")) {
+        agentRule.restartAgent { StudioFlags.DEVICE_MIRRORING_VIDEO_CODEC.overrideForTest(codec, it) }
+        val process = checkNotNull(agentRule.getAgentProcess()) { "Screen sharing agent is not running for codec $codec" }
+        assertThat(process.second).contains("--codec=$codec")
+        waitForFirstFrame()
+        assertThat(deviceView.projectionRectangle).isNotNull()
+      }
+      agentRule.restartAgent()
+      defaultSessionRestored = true
+    } finally {
+      if (!defaultSessionRestored) {
+        runCatching { agentRule.restartAgent() }
+      }
+    }
+  }
+
+  @Test
+  fun unsupportedVideoCodec() {
+    var defaultSessionRestored = false
+    try {
+      agentRule.stopAgent()
+      val exitCode = agentRule.startAgentAndAwaitExit { StudioFlags.DEVICE_MIRRORING_VIDEO_CODEC.overrideForTest("nonexistent", it) }
+      assertThat(exitCode).isEqualTo(AGENT_VIDEO_ENCODER_NOT_FOUND)
+      agentRule.startAgent()
+      defaultSessionRestored = true
+    } finally {
+      if (!defaultSessionRestored) {
+        runCatching { agentRule.restartAgent() }
+      }
+    }
+  }
+
   private fun getSetting(namespace: String, key: String): String {
     lateinit var value: String
     adb.runCommand("shell", $$"echo \"VAL:$(settings get $$namespace $$key)\"", emulator = emulator) {

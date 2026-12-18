@@ -24,6 +24,7 @@ import com.android.testutils.waitForCondition
 import com.android.tools.adblib.testutils.InitAdbLibApplicationServiceRule
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.asdriver.tests.AndroidSystem
+import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.streaming.core.DisplayType
 import com.android.tools.idea.streaming.startAdbAndWait
@@ -46,10 +47,15 @@ import com.intellij.util.ui.EDT
 import icons.StudioIcons
 import java.awt.Component
 import java.awt.Dimension
+import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JScrollPane
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.jetbrains.android.sdk.AndroidSdkUtils
 import org.junit.rules.TestRule
 import org.junit.runner.Description
@@ -184,14 +190,7 @@ class ScreenSharingAgentRule : TestRule {
       distinctFramesRendered = 0
       lastRenderedFrameNumber = 0u
 
-      val deviceClient =
-        DeviceClient(
-          DeviceId("PhysicalDevice", false, "serial=${emulator.serialNumber}"),
-          emulator.serialNumber,
-          emptyDeviceConfiguration,
-          "x86_64",
-        )
-      Disposer.register(disposable, deviceClient)
+      val deviceClient = createDeviceClient(disposable)
       deviceView = DeviceView(disposable, deviceClient, projectRule.project, PRIMARY_DISPLAY_ID, DisplayType.INTERNAL, Dimension(), 0)
 
       fakeUi = FakeUi(deviceView.wrapInScrollPane(200, 300))
@@ -216,9 +215,7 @@ class ScreenSharingAgentRule : TestRule {
   fun stopAgent() {
     val disposable = sessionDisposable ?: return
     sessionDisposable = null
-    Disposer.dispose(disposable)
-    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-    waitForAgentExit()
+    disposeSession(disposable)
   }
 
   /** Stops the current agent session (if running) and starts a new one with the given [overrideFlags]. */
@@ -251,6 +248,75 @@ class ScreenSharingAgentRule : TestRule {
       return true
     }
     return false
+  }
+
+  /**
+   * Starts a [DeviceClient] without an active video stream using [overrideFlags] and waits for the agent process to terminate, returning
+   * its exit code.
+   */
+  fun startAgentAndAwaitExit(overrideFlags: (Disposable) -> Unit = {}): Int {
+    check(sessionDisposable == null) { "An agent session is already running; call stopAgent() first" }
+    val disposable = Disposer.newDisposable("ScreenSharingAgentExit")
+    Disposer.register(disposableRule.disposable, disposable)
+    val exitCodeRef = AtomicReference<Int>()
+    val disconnected = AtomicBoolean(false)
+    val connectionFailure = AtomicReference<Throwable>()
+    val exitCode =
+      try {
+        overrideFlags(disposable)
+        val deviceClient = createDeviceClient(disposable)
+        deviceClient.addAgentTerminationListener(
+          object : DeviceClient.AgentTerminationListener {
+            override fun agentTerminated(exitCode: Int) {
+              exitCodeRef.set(exitCode)
+            }
+
+            override fun deviceDisconnected() {
+              disconnected.set(true)
+            }
+          }
+        )
+        disposable.createCoroutineScope().launch {
+          try {
+            deviceClient.establishAgentConnection(Dimension(), 0, false, projectRule.project)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: IOException) {
+            // Expected when the agent exits before finishing the socket handshake.
+          } catch (t: Throwable) {
+            connectionFailure.compareAndSet(null, t)
+          }
+        }
+        waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          if (exitCodeRef.get() != null) return@waitForCondition true
+          connectionFailure.get()?.let { throw it }
+          check(!disconnected.get()) { "Device disconnected while waiting for agent termination" }
+          false
+        }
+        checkNotNull(exitCodeRef.get())
+      } catch (t: Throwable) {
+        runCatching { disposeSession(disposable) }.onFailure(t::addSuppressed)
+        throw t
+      }
+    disposeSession(disposable)
+    return exitCode
+  }
+
+  private fun disposeSession(disposable: Disposable) {
+    Disposer.dispose(disposable)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    waitForAgentExit()
+  }
+
+  private fun createDeviceClient(disposable: Disposable): DeviceClient {
+    return DeviceClient(
+        DeviceId("PhysicalDevice", false, "serial=${emulator.serialNumber}"),
+        emulator.serialNumber,
+        emptyDeviceConfiguration,
+        "x86_64",
+      )
+      .also { Disposer.register(disposable, it) }
   }
 
   /** Returns the `(pid, args)` of the running screen-sharing agent process, or null if none is running. */
