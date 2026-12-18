@@ -37,6 +37,7 @@ import com.android.tools.rendering.RenderTask;
 import com.google.common.util.concurrent.Futures;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.module.Module;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiManager;
 import com.intellij.psi.xml.XmlFile;
@@ -301,16 +302,27 @@ public class RenderTestUtil {
   private static BufferedImage getImage(@NotNull RenderTask task) {
     // Next try a render
     RenderResult result = Futures.getUnchecked(task.render());
-    RenderResult render = renderOnSeparateThread(task);
-    assertNotNull(render);
+    RenderResult render = null;
+    try {
+      render = renderOnSeparateThread(task);
+      assertNotNull(render);
 
-    assertNotNull(result);
-    Result renderResult = result.getRenderResult();
-    assertEquals(String.format("Render failed with message: %s\n%s", renderResult.getErrorMessage(), renderResult.getException()),
-                 Result.Status.SUCCESS, result.getRenderResult().getStatus());
-    BufferedImage image = result.getRenderedImage().getCopy();
-    assertNotNull(image);
-    return image;
+      assertNotNull(result);
+      Result renderResult = result.getRenderResult();
+      assertEquals(String.format("Render failed with message: %s\n%s", renderResult.getErrorMessage(), renderResult.getException()),
+                   Result.Status.SUCCESS, result.getRenderResult().getStatus());
+      BufferedImage image = result.getRenderedImage().getCopy();
+      assertNotNull(image);
+      return image;
+    }
+    finally {
+      if (render != null) {
+        Disposer.dispose(render);
+      }
+      if (result != null) {
+        Disposer.dispose(result);
+      }
+    }
   }
 
   private static void checkRenderedImage(@NotNull BufferedImage image, @NotNull String fullPath) {

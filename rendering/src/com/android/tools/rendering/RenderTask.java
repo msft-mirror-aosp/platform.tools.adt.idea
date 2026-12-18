@@ -1013,7 +1013,17 @@ public class RenderTask {
     // Inflation can be way slower than a regular render since it will load classes and initiate most of the state.
     // That's why, for inflating, we allow a more generous timeout than for rendering.
     return runAsyncRenderAction(this::createRenderSession, DEFAULT_RENDER_THREAD_TIMEOUT_MS * 10, TimeUnit.MILLISECONDS)
-      .whenComplete((result, ex) -> myTestEventListener.onAfterInflate())
+      .whenComplete((result, ex) -> {
+        try {
+          myTestEventListener.onAfterInflate();
+        }
+        catch (Throwable t) {
+          if (result != null) {
+            Disposer.dispose(result);
+          }
+          throw t;
+        }
+      })
       .handle((result, ex) -> {
         if (ex != null) {
           while (ex instanceof CompletionException) {
@@ -1216,13 +1226,31 @@ public class RenderTask {
           }
           return result;
         })
-          .whenComplete((result, ex) -> myTestEventListener.onAfterRender())
           .whenComplete((result, ex) -> {
-            ModuleClassLoader moduleClassLoader = myModuleClassLoaderReference.getClassLoader();
-            // This step only applies to Compose and it's used to report composition errors
-            RenderTaskPatcher.collectHotReloadErrors(moduleClassLoader).forEach((compositionError) -> {
-              myLogger.error("CompositionError", compositionError.getMessage(), compositionError, null, null);
-            });
+            try {
+              myTestEventListener.onAfterRender();
+            }
+            catch (Throwable t) {
+              if (result != null) {
+                Disposer.dispose(result);
+              }
+              throw t;
+            }
+          })
+          .whenComplete((result, ex) -> {
+            try {
+              ModuleClassLoader moduleClassLoader = myModuleClassLoaderReference.getClassLoader();
+              // This step only applies to Compose and it's used to report composition errors
+              RenderTaskPatcher.collectHotReloadErrors(moduleClassLoader).forEach((compositionError) -> {
+                myLogger.error("CompositionError", compositionError.getMessage(), compositionError, null, null);
+              });
+            }
+            catch (Throwable t) {
+              if (result != null) {
+                Disposer.dispose(result);
+              }
+              throw t;
+            }
           })
           .handle((result, ex) -> {
             if (ex != null) {

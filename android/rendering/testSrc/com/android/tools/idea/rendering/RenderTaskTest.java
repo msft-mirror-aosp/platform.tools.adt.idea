@@ -70,6 +70,7 @@ import com.intellij.openapi.module.Module;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.CompilerModuleExtension;
 import com.intellij.openapi.roots.CompilerProjectExtension;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -96,6 +97,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 import javax.imageio.ImageIO;
 import org.intellij.lang.annotations.Language;
 import org.jetbrains.android.facet.AndroidFacet;
@@ -187,7 +189,7 @@ public class RenderTaskTest {
       task.setCrashReporter(mockCrashReporter);
       // Make sure we throw an exception during the inflate call
       try {
-        task.render().get();
+        disposeIfNotNull(task.render().get());
       }
       catch (Exception ex) {
         throw new RuntimeException(ex);
@@ -215,9 +217,14 @@ public class RenderTaskTest {
       // Make sure we throw an exception during the inflate call
       try {
         RenderResult result = task.render().get();
-        assertEquals(Result.Status.ERROR_RENDER, result.getRenderResult().getStatus());
-        assertTrue(result.getRenderResult().getException() instanceof IllegalStateException);
-        assertEquals("Render error", result.getRenderResult().getErrorMessage());
+        try {
+          assertEquals(Result.Status.ERROR_RENDER, result.getRenderResult().getStatus());
+          assertTrue(result.getRenderResult().getException() instanceof IllegalStateException);
+          assertEquals("Render error", result.getRenderResult().getErrorMessage());
+        }
+        finally {
+          disposeIfNotNull(result);
+        }
       }
       catch (ExecutionException | InterruptedException e) {
         throw new RuntimeException(e);
@@ -240,7 +247,7 @@ public class RenderTaskTest {
     RenderTestUtil.withRenderTask(myFacet, drawableFile, configuration, logger, task -> {
       // Workaround for a bug in layoutlib that will only fully initialize the static state if a render() call is made.
       try {
-        task.render().get();
+        disposeIfNotNull(task.render().get());
         ResourceValue resourceValue = new ResourceValueImpl(RES_AUTO, ResourceType.DRAWABLE, "test", "@drawable/test");
         BufferedImage result = task.renderDrawable(resourceValue).get();
 
@@ -348,25 +355,52 @@ public class RenderTaskTest {
 
     RenderTestUtil.withRenderTask(myFacet, layoutFile, configuration, logger, task -> {
       try {
-        RenderResult result = task.render().get();
-        assertTrue(result.hasRequestedCustomViews());
-        assertTrue(result.getRenderResult().isSuccess());
-        assertTrue(logger.getMessages().isEmpty());
+        RenderResult firstResult = task.render().get();
+        try {
+          assertTrue("First render did not request custom views: status=" + firstResult.getRenderResult().getStatus() +
+                     ", error=" + firstResult.getRenderResult().getErrorMessage() +
+                     ", exception=" + firstResult.getRenderResult().getException() +
+                     ", messages=" + formatLoggerMessages(logger),
+                     firstResult.hasRequestedCustomViews());
+          assertTrue("First render failed: status=" + firstResult.getRenderResult().getStatus() +
+                     ", error=" + firstResult.getRenderResult().getErrorMessage() +
+                     ", exception=" + firstResult.getRenderResult().getException() +
+                     ", messages=" + formatLoggerMessages(logger),
+                     firstResult.getRenderResult().isSuccess());
+          assertTrue("First render logged unexpected messages: " + formatLoggerMessages(logger), logger.getMessages().isEmpty());
+        }
+        finally {
+          disposeIfNotNull(firstResult);
+        }
 
         // Drop PSI cache
         ApplicationManager.getApplication().invokeAndWait(() -> PsiManager.getInstance(getProject()).dropPsiCaches());
         assertTrue("Simulation of file change", outputFile.setLastModified(outputFile.lastModified() + 1));
 
-        result = task.render().get();
-        assertTrue(result.hasRequestedCustomViews());
-        assertTrue(result.getRenderResult().isSuccess());
-        assertEquals(
-          "The project has been edited more recently than the last build: <A HREF=\"action:build\">Build</A> the project.",
-          logger.getMessages().get(0).getHtml());
+        RenderResult secondResult = task.render().get();
+        try {
+          assertTrue("Second render did not request custom views: status=" + secondResult.getRenderResult().getStatus() +
+                     ", error=" + secondResult.getRenderResult().getErrorMessage() +
+                     ", exception=" + secondResult.getRenderResult().getException() +
+                     ", messages=" + formatLoggerMessages(logger),
+                     secondResult.hasRequestedCustomViews());
+          assertTrue("Second render failed: status=" + secondResult.getRenderResult().getStatus() +
+                     ", error=" + secondResult.getRenderResult().getErrorMessage() +
+                     ", exception=" + secondResult.getRenderResult().getException() +
+                     ", messages=" + formatLoggerMessages(logger),
+                     secondResult.getRenderResult().isSuccess());
+          assertEquals(
+            "The project has been edited more recently than the last build: <A HREF=\"action:build\">Build</A> the project.",
+            logger.getMessages().get(0).getHtml());
+        }
+        finally {
+          disposeIfNotNull(secondResult);
+        }
       }
       catch (Throwable e) {
-        e.printStackTrace(System.err);
-        fail("Unexpected exception: " + e.getMessage());
+        if (e instanceof Error) throw (Error)e;
+        if (e instanceof RuntimeException) throw (RuntimeException)e;
+        throw new AssertionError("Unexpected exception", e);
       }
     });
   }
@@ -390,9 +424,47 @@ public class RenderTaskTest {
     }
   }
 
+  private static void disposeIfNotNull(@Nullable RenderResult result) {
+    if (result != null) {
+      Disposer.dispose(result);
+    }
+  }
+
+  private static String formatLoggerMessages(@NotNull RenderLogger logger) {
+    return logger.getMessages().stream()
+      .map(m -> m.getTag() + "|" + m.getSeverity() + "|" + m.getHtml() + "|" + m.getThrowable())
+      .collect(Collectors.joining("; "));
+  }
+
+  private static BufferedImage renderImageCopy(@NotNull RenderTask task) throws ExecutionException, InterruptedException {
+    RenderResult result = task.render().get();
+    try {
+      return result.getRenderedImage().getCopy();
+    }
+    finally {
+      disposeIfNotNull(result);
+    }
+  }
+
+  private static void checkAndDisposeSimpleLayoutResult(@NotNull CompletableFuture<RenderResult> futureResult) {
+    RenderResult result = Futures.getUnchecked(futureResult);
+    try {
+      checkSimpleLayoutResult(result);
+    }
+    finally {
+      disposeIfNotNull(result);
+    }
+  }
+
   private static RenderResult checkSimpleLayoutResult(@NotNull CompletableFuture<RenderResult> futureResult) {
     RenderResult result = Futures.getUnchecked(futureResult);
-    checkSimpleLayoutResult(result);
+    try {
+      checkSimpleLayoutResult(result);
+    }
+    catch (Throwable t) {
+      disposeIfNotNull(result);
+      throw t;
+    }
     return result;
   }
 
@@ -403,23 +475,23 @@ public class RenderTaskTest {
     RenderLogger logger = mock(RenderLogger.class);
 
     RenderTestUtil.withRenderTask(myFacet, file, configuration, logger, task -> {
-      checkSimpleLayoutResult(task.render());
+      checkAndDisposeSimpleLayoutResult(task.render());
       // Try a second render
-      checkSimpleLayoutResult(task.render());
+      checkAndDisposeSimpleLayoutResult(task.render());
       // Try layout
-      checkSimpleLayoutResult(task.layout());
+      checkAndDisposeSimpleLayoutResult(task.layout());
     });
 
     // Now call inflate and check
     RenderTestUtil.withRenderTask(myFacet, file, configuration, logger, task -> {
-      checkSimpleLayoutResult(task.inflate());
-      checkSimpleLayoutResult(task.render());
+      checkAndDisposeSimpleLayoutResult(task.inflate());
+      checkAndDisposeSimpleLayoutResult(task.render());
     });
 
     // Now call inflate and layout
     RenderTestUtil.withRenderTask(myFacet, file, configuration, logger, task -> {
-      checkSimpleLayoutResult(task.inflate());
-      checkSimpleLayoutResult(task.layout());
+      checkAndDisposeSimpleLayoutResult(task.inflate());
+      checkAndDisposeSimpleLayoutResult(task.layout());
     });
 
     // layout without inflate should return null
@@ -438,42 +510,65 @@ public class RenderTaskTest {
       long expectedHeight = 1280;
       long expectedWidth = 768;
 
-      RenderResult result;
-      result = checkSimpleLayoutResult(task.render());
-      assertEquals(expectedHeight, result.getRenderedImage().getHeight());
-      assertEquals(expectedWidth, result.getRenderedImage().getWidth());
-      BufferedImage initialImage = result.getRenderedImage().getCopy();
+      BufferedImage initialImage;
+      RenderResult result = checkSimpleLayoutResult(task.render());
+      try {
+        assertEquals(expectedHeight, result.getRenderedImage().getHeight());
+        assertEquals(expectedWidth, result.getRenderedImage().getWidth());
+        initialImage = result.getRenderedImage().getCopy();
+      }
+      finally {
+        disposeIfNotNull(result);
+      }
 
       // Rendered image should scale down according to the quality
       task.setQuality(9 / 16f);
       result = checkSimpleLayoutResult(task.render());
-      assertEquals(expectedHeight * 3 / 4, result.getRenderedImage().getHeight());
-      assertEquals(expectedWidth * 3 / 4, result.getRenderedImage().getWidth());
+      try {
+        assertEquals(expectedHeight * 3 / 4, result.getRenderedImage().getHeight());
+        assertEquals(expectedWidth * 3 / 4, result.getRenderedImage().getWidth());
+      }
+      finally {
+        disposeIfNotNull(result);
+      }
 
       task.setQuality(1 / 4f);
       result = checkSimpleLayoutResult(task.render());
-      assertEquals(expectedHeight / 2, result.getRenderedImage().getHeight());
-      assertEquals(expectedWidth / 2, result.getRenderedImage().getWidth());
+      try {
+        assertEquals(expectedHeight / 2, result.getRenderedImage().getHeight());
+        assertEquals(expectedWidth / 2, result.getRenderedImage().getWidth());
+      }
+      finally {
+        disposeIfNotNull(result);
+      }
 
       // Using 0% quality doesn't make much sense, but the image should
       // be of size 0x0 in such unexpected cases
       task.setQuality(0f);
       result = checkSimpleLayoutResult(task.render());
-      assertFalse(result.getRenderedImage().isValid());
-      assertEquals(0, result.getRenderedImage().getHeight());
-      assertEquals(0, result.getRenderedImage().getWidth());
+      try {
+        assertFalse(result.getRenderedImage().isValid());
+        assertEquals(0, result.getRenderedImage().getHeight());
+        assertEquals(0, result.getRenderedImage().getWidth());
+      }
+      finally {
+        disposeIfNotNull(result);
+      }
 
       // Setting the quality back to 100%
       task.setQuality(1f);
       result = checkSimpleLayoutResult(task.render());
-      assertEquals(expectedHeight, result.getRenderedImage().getHeight());
-      assertEquals(expectedWidth, result.getRenderedImage().getWidth());
       try {
+        assertEquals(expectedHeight, result.getRenderedImage().getHeight());
+        assertEquals(expectedWidth, result.getRenderedImage().getWidth());
         ImageDiffUtil.assertImageSimilar("Reused render task", initialImage, result.getRenderedImage().getCopy(),
                                          IMAGE_DIFF_THRESHOLD_PERCENT);
       }
       catch (Exception ex) {
         throw new RuntimeException(ex);
+      }
+      finally {
+        disposeIfNotNull(result);
       }
     });
   }
@@ -710,7 +805,7 @@ public class RenderTaskTest {
     RenderTestUtil.withRenderTask(myFacet, file, configuration, logger, task -> {
       task.setDecorations(false);
       try {
-        BufferedImage result = task.render().get().getRenderedImage().getCopy();
+        BufferedImage result = renderImageCopy(task);
 
         BufferedImage goldenImage = ImageIO.read(new File(getTestDataPath() + "/layouts/cjk-golden.png"));
         ImageDiffUtil.assertImageSimilar("gradient_drawable", goldenImage, result, IMAGE_DIFF_THRESHOLD_PERCENT);
@@ -807,7 +902,7 @@ public class RenderTaskTest {
 
     RenderTestUtil.withRenderTask(myFacet, layout, configuration, logger, task -> {
       try {
-        BufferedImage result = task.render().get().getRenderedImage().getCopy();
+        BufferedImage result = renderImageCopy(task);
 
         //ImageIO.write(result, "png", new File(getTestDataPath() + "/drawables/animated-vector-aapt-golden.png"));
         BufferedImage goldenImage = ImageIO.read(new File(getTestDataPath() + "/drawables/animated-vector-aapt-golden.png"));
@@ -843,7 +938,7 @@ public class RenderTaskTest {
     RenderTestUtil.withRenderTask(myFacet, file, configuration, logger, task -> {
       task.setDecorations(false);
       try {
-        BufferedImage result = task.render().get().getRenderedImage().getCopy();
+        BufferedImage result = renderImageCopy(task);
 
         BufferedImage goldenImage = ImageIO.read(new File(getTestDataPath() + "/layouts/emoji.png"));
         ImageDiffUtil.assertImageSimilar("emojis", goldenImage, result, IMAGE_DIFF_THRESHOLD_PERCENT);
@@ -879,7 +974,7 @@ public class RenderTaskTest {
     RenderTestUtil.withRenderTask(myFacet, file, configuration, logger, task -> {
       task.setDecorations(false);
       try {
-        BufferedImage result = task.render().get().getRenderedImage().getCopy();
+        BufferedImage result = renderImageCopy(task);
         ImageDiffUtil.assertImageSimilar(Path.of(getTestDataPath(), "layouts/dynamic_theming_0.png"), result, IMAGE_DIFF_THRESHOLD_PERCENT);
       }
       catch (Exception ex) {
@@ -891,7 +986,7 @@ public class RenderTaskTest {
     RenderTestUtil.withRenderTask(myFacet, file, configuration, logger, task -> {
       task.setDecorations(false);
       try {
-        BufferedImage result = task.render().get().getRenderedImage().getCopy();
+        BufferedImage result = renderImageCopy(task);
         ImageDiffUtil.assertImageSimilar(Path.of(getTestDataPath(), "layouts/dynamic_theming_1.png"), result, IMAGE_DIFF_THRESHOLD_PERCENT);
       }
       catch (Exception ex) {
@@ -903,7 +998,7 @@ public class RenderTaskTest {
     RenderTestUtil.withRenderTask(myFacet, file, configuration, logger, task -> {
       task.setDecorations(false);
       try {
-        BufferedImage result = task.render().get().getRenderedImage().getCopy();
+        BufferedImage result = renderImageCopy(task);
         ImageDiffUtil.assertImageSimilar(Path.of(getTestDataPath(), "layouts/dynamic_theming_2.png"), result, IMAGE_DIFF_THRESHOLD_PERCENT);
       }
       catch (Exception ex) {
@@ -915,7 +1010,7 @@ public class RenderTaskTest {
     RenderTestUtil.withRenderTask(myFacet, file, configuration, logger, task -> {
       task.setDecorations(false);
       try {
-        BufferedImage result = task.render().get().getRenderedImage().getCopy();
+        BufferedImage result = renderImageCopy(task);
         ImageDiffUtil.assertImageSimilar(Path.of(getTestDataPath(), "layouts/dynamic_theming_0.png"), result, IMAGE_DIFF_THRESHOLD_PERCENT);
       }
       catch (Exception ex) {
@@ -961,7 +1056,7 @@ public class RenderTaskTest {
     RenderTestUtil.withRenderTask(myFacet, file, configuration, logger, task -> {
       task.setDecorations(false);
       try {
-        BufferedImage result = task.render().get().getRenderedImage().getCopy();
+        BufferedImage result = renderImageCopy(task);
 
         BufferedImage goldenImage = ImageIO.read(new File(getTestDataPath() + "/layouts/macro.png"));
         assert result != null;
@@ -1005,7 +1100,7 @@ public class RenderTaskTest {
 
     RenderTestUtil.withRenderTask(myFacet, file, configuration, logger, task -> {
       // This ensures the render session is initialized.
-      task.render().join();
+      disposeIfNotNull(task.render().join());
 
       // Check that runAsyncRenderAction runs without the session.
       task.runAsyncRenderAction(() -> {
@@ -1054,7 +1149,7 @@ public class RenderTaskTest {
     RenderTestUtil.withRenderTask(myFacet, file, configuration, logger, task -> {
       task.setDecorations(false);
       try {
-        BufferedImage result = task.render().get().getRenderedImage().getCopy();
+        BufferedImage result = renderImageCopy(task);
 
         BufferedImage goldenImage = ImageIO.read(new File(getTestDataPath() + "/layouts/spinner.png"));
         assert result != null;
@@ -1086,7 +1181,7 @@ public class RenderTaskTest {
 
     // Do a render to ensure there is RenderSession to dispose inside the task
     try {
-      task1.render().get(5, TimeUnit.SECONDS);
+      disposeIfNotNull(task1.render().get(5, TimeUnit.SECONDS));
     }
     catch (Exception ex) {
       throw new RuntimeException(ex);
@@ -1119,9 +1214,13 @@ public class RenderTaskTest {
   public void testTaskError() {
     PsiFile file = myFixture.addFileToProject("src/EmptyFile.kt", "");
     RenderResult result = createRenderTaskErrorResult(file, new Throwable("This is a render task error"), null);
-
-    assertTrue(result.getLogger().hasErrors());
-    assertEquals("Render error (<A HREF=\"\">Details</A>)", result.getLogger().getMessages().get(0).getHtml());
+    try {
+      assertTrue(result.getLogger().hasErrors());
+      assertEquals("Render error (<A HREF=\"\">Details</A>)", result.getLogger().getMessages().get(0).getHtml());
+    }
+    finally {
+      disposeIfNotNull(result);
+    }
   }
 
   @Test
@@ -1133,11 +1232,17 @@ public class RenderTaskTest {
     RenderTestUtil.withRenderTask(myFacet, layoutFile, configuration, logger, task -> {
       try {
         // Initial render with default size
+        int initialWidth;
+        int initialHeight;
         RenderResult initialResult = task.render().get();
-
-        // Get initial dimensions from the result
-        int initialWidth = initialResult.getRenderedImage().getWidth();
-        int initialHeight = initialResult.getRenderedImage().getHeight();
+        try {
+          // Get initial dimensions from the result
+          initialWidth = initialResult.getRenderedImage().getWidth();
+          initialHeight = initialResult.getRenderedImage().getHeight();
+        }
+        finally {
+          disposeIfNotNull(initialResult);
+        }
 
         // Override the render size
         int newWidth = initialWidth * 2; // Example: double the width
@@ -1146,12 +1251,16 @@ public class RenderTaskTest {
 
         // Render again with overridden size
         RenderResult overriddenResult = task.render().get();
-
-        // Check that the image dimensions match the overridden size
-        int overriddenWidth = overriddenResult.getRenderedImage().getWidth();
-        int overriddenHeight = overriddenResult.getRenderedImage().getHeight();
-        assertEquals(newWidth, overriddenWidth);
-        assertEquals(newHeight, overriddenHeight);
+        try {
+          // Check that the image dimensions match the overridden size
+          int overriddenWidth = overriddenResult.getRenderedImage().getWidth();
+          int overriddenHeight = overriddenResult.getRenderedImage().getHeight();
+          assertEquals(newWidth, overriddenWidth);
+          assertEquals(newHeight, overriddenHeight);
+        }
+        finally {
+          disposeIfNotNull(overriddenResult);
+        }
       }
       catch (InterruptedException | ExecutionException e) {
         fail(e.getMessage()); // Fail the test if an exception occurs
@@ -1190,26 +1299,41 @@ public class RenderTaskTest {
     assertNotNull(task);
     try {
       RenderResult initialResult = task.render().get(10, TimeUnit.SECONDS);
-      assertEquals(new Dimension(120, 40), initialResult.getRootViewDimensions());
-      assertEquals(120, initialResult.getRenderedImage().getWidth());
-      assertEquals(40, initialResult.getRenderedImage().getHeight());
+      try {
+        assertEquals(new Dimension(120, 40), initialResult.getRootViewDimensions());
+        assertEquals(120, initialResult.getRenderedImage().getWidth());
+        assertEquals(40, initialResult.getRenderedImage().getHeight());
+      }
+      finally {
+        disposeIfNotNull(initialResult);
+      }
 
       // While layout scanner is enabled, targetScale must stay at 1x
       task.setEnableLayoutScanner(true);
       task.setTargetScale(4f);
       assertEquals(1f, task.getTargetScale(), 0f);
       RenderResult scannerResult = task.render().get(10, TimeUnit.SECONDS);
-      assertEquals(new Dimension(120, 40), scannerResult.getRootViewDimensions());
-      assertEquals(120, scannerResult.getRenderedImage().getWidth());
-      assertEquals(40, scannerResult.getRenderedImage().getHeight());
+      try {
+        assertEquals(new Dimension(120, 40), scannerResult.getRootViewDimensions());
+        assertEquals(120, scannerResult.getRenderedImage().getWidth());
+        assertEquals(40, scannerResult.getRenderedImage().getHeight());
+      }
+      finally {
+        disposeIfNotNull(scannerResult);
+      }
 
       // Once layout scanner is disabled, targetScale upscales the rendered image while keeping 1x rootViewDimensions
       task.setEnableLayoutScanner(false);
       assertEquals(4f, task.getTargetScale(), 0f);
       RenderResult upscaledResult = task.render().get(10, TimeUnit.SECONDS);
-      assertEquals(new Dimension(120, 40), upscaledResult.getRootViewDimensions());
-      assertEquals(480, upscaledResult.getRenderedImage().getWidth());
-      assertEquals(160, upscaledResult.getRenderedImage().getHeight());
+      try {
+        assertEquals(new Dimension(120, 40), upscaledResult.getRootViewDimensions());
+        assertEquals(480, upscaledResult.getRenderedImage().getWidth());
+        assertEquals(160, upscaledResult.getRenderedImage().getHeight());
+      }
+      finally {
+        disposeIfNotNull(upscaledResult);
+      }
     }
     finally {
       task.disposeAsync().get(5, TimeUnit.SECONDS);
