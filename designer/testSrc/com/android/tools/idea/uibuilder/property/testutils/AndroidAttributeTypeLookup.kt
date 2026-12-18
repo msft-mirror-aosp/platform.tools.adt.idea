@@ -1305,7 +1305,7 @@ object AndroidAttributeFact {
       "tension" -> return NlPropertyType.FLOAT
       "testOnly" -> return NlPropertyType.THREE_STATE_BOOLEAN
       "text" -> return NlPropertyType.STRING
-      "textAlignment" -> return NlPropertyType.INTEGER
+      "textAlignment" -> return NlPropertyType.ENUM
       "textAllCaps" -> return NlPropertyType.THREE_STATE_BOOLEAN
       "textColor" -> return NlPropertyType.COLOR_STATE_LIST
       "textColorHighlight" -> return NlPropertyType.COLOR

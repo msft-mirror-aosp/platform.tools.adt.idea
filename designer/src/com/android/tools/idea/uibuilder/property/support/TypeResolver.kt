@@ -263,7 +263,8 @@ object TypeResolver {
       "contentPaddingTop",
       SdkConstants.ATTR_ELEVATION -> NlPropertyType.DIMENSION
       SdkConstants.ATTR_MENU -> NlPropertyType.MENU
-      SdkConstants.ATTR_BACKGROUND_TINT_MODE -> NlPropertyType.ENUM
+      SdkConstants.ATTR_BACKGROUND_TINT_MODE,
+      SdkConstants.ATTR_TEXT_ALIGNMENT -> NlPropertyType.ENUM
 
       // tools
       // TODO: Figure out a way to map this using ToolsAttributeUtil

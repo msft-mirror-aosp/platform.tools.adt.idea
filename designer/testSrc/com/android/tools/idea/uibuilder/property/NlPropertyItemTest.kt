@@ -37,6 +37,7 @@ import com.android.SdkConstants.ATTR_SRC_COMPAT
 import com.android.SdkConstants.ATTR_STATE_LIST_ANIMATOR
 import com.android.SdkConstants.ATTR_STYLE
 import com.android.SdkConstants.ATTR_TEXT
+import com.android.SdkConstants.ATTR_TEXT_ALIGNMENT
 import com.android.SdkConstants.ATTR_TEXT_APPEARANCE
 import com.android.SdkConstants.ATTR_TEXT_COLOR
 import com.android.SdkConstants.ATTR_TEXT_SIZE
@@ -56,6 +57,7 @@ import com.android.SdkConstants.VIEW_MERGE
 import com.android.ide.common.rendering.api.ResourceNamespace
 import com.android.testutils.delayUntilCondition
 import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
+import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.adtui.model.stdui.EditingErrorCategory.ERROR
 import com.android.tools.adtui.model.stdui.EditingErrorCategory.WARNING
 import com.android.tools.fonts.Fonts.Companion.AVAILABLE_FAMILIES
@@ -775,6 +777,21 @@ class NlPropertyItemTest {
 
     assertThat(property.value).isNull()
     assertThat(property.defaultValue).isEqualTo("sans-serif")
+  }
+
+  @Test
+  fun testTextAlignmentEnumAcceptsIntegerLiteralAndReference() {
+    val util = SupportTestUtil(projectRule, createTextView())
+    val property = util.makeProperty(ANDROID_URI, ATTR_TEXT_ALIGNMENT, NlPropertyType.ENUM)
+    assertThat(property.editingSupport.validation("center")).isEqualTo(EDITOR_NO_ERROR)
+    assertThat(property.editingSupport.validation("4")).isEqualTo(EDITOR_NO_ERROR)
+    assertThat(property.editingSupport.validation("@android:integer/config_shortAnimTime")).isEqualTo(EDITOR_NO_ERROR)
+    assertThat(property.editingSupport.validation("invalid").first).isEqualTo(EditingErrorCategory.ERROR)
+
+    // An ENUM without AttributeFormat.INTEGER must still reject integer literals and integer references.
+    val visibility = util.makeProperty(ANDROID_URI, ATTR_VISIBILITY, NlPropertyType.ENUM)
+    assertThat(visibility.editingSupport.validation("4")).isEqualTo(Pair(EditingErrorCategory.ERROR, "Invalid value: '4'"))
+    assertThat(visibility.editingSupport.validation("@android:integer/config_shortAnimTime").first).isEqualTo(EditingErrorCategory.ERROR)
   }
 
   private fun createTextView(): ComponentDescriptor =

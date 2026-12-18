@@ -27,12 +27,16 @@ import com.android.SdkConstants.ATTR_LAYOUT_MARGIN_START
 import com.android.SdkConstants.ATTR_LAYOUT_MARGIN_TOP
 import com.android.SdkConstants.ATTR_LAYOUT_WIDTH
 import com.android.SdkConstants.ATTR_TEXT
+import com.android.SdkConstants.ATTR_TEXT_ALIGNMENT
 import com.android.SdkConstants.ATTR_TEXT_COLOR
 import com.android.SdkConstants.ATTR_TEXT_SIZE
+import com.android.SdkConstants.ATTR_TEXT_STYLE
 import com.android.SdkConstants.ATTR_VISIBILITY
 import com.android.SdkConstants.LINEAR_LAYOUT
 import com.android.SdkConstants.PREFIX_ANDROID
 import com.android.SdkConstants.TEXT_VIEW
+import com.android.SdkConstants.TextAlignment
+import com.android.SdkConstants.TextStyle
 import com.android.SdkConstants.VALUE_WRAP_CONTENT
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.uibuilder.property.NlNewPropertyItem
@@ -41,6 +45,7 @@ import com.android.tools.idea.uibuilder.property.NlPropertyItem
 import com.android.tools.idea.uibuilder.property.NlPropertyType
 import com.android.tools.idea.uibuilder.property.support.NlEnumSupportProvider
 import com.android.tools.idea.uibuilder.property.testutils.InspectorTestUtil
+import com.android.tools.idea.uibuilder.property.ui.ToggleButtonsWithDropDownEditor
 import com.android.tools.property.ptable.PTable
 import com.android.tools.property.ptable.PTableColumn
 import com.android.tools.property.ptable.PTableItem
@@ -52,6 +57,7 @@ import com.intellij.openapi.application.invokeLater
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.util.ui.UIUtil
 import java.awt.datatransfer.Clipboard
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
@@ -320,6 +326,28 @@ class DeclaredAttributesInspectorBuilderTest {
     val transferable = transferableCaptor.value
     assertThat(transferable.isDataFlavorSupported(DataFlavor.stringFlavor)).isTrue()
     assertThat(transferable.getTransferData(DataFlavor.stringFlavor)).isEqualTo("layout_height\twrap_content")
+  }
+
+  @Test
+  fun testTextStyleAndTextAlignmentEditorsWired() {
+    val util = InspectorTestUtil(projectRule, TEXT_VIEW, parentTag = LINEAR_LAYOUT)
+    util.addFlagsProperty(ANDROID_URI, ATTR_TEXT_STYLE, listOf(TextStyle.VALUE_NORMAL, TextStyle.VALUE_BOLD, TextStyle.VALUE_ITALIC))
+    util.addProperty(ANDROID_URI, ATTR_TEXT_ALIGNMENT, NlPropertyType.ENUM)
+    util.properties[ANDROID_URI, ATTR_TEXT_STYLE].value = TextStyle.VALUE_BOLD
+    util.properties[ANDROID_URI, ATTR_TEXT_ALIGNMENT].value = TextAlignment.CENTER
+    PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+
+    val builder = createBuilder(util.model)
+    builder.attachToInspector(util.inspector, util.properties)
+    val tableLine = util.checkTable(1)
+    val table: PTable = mock()
+
+    val styleEditor = tableLine.tableUI.tableCellEditorProvider(table, util.properties[ANDROID_URI, ATTR_TEXT_STYLE], PTableColumn.VALUE)
+    assertThat(UIUtil.findComponentOfType(styleEditor.editorComponent, ToggleButtonsWithDropDownEditor::class.java)).isNotNull()
+
+    val alignEditor =
+      tableLine.tableUI.tableCellEditorProvider(table, util.properties[ANDROID_URI, ATTR_TEXT_ALIGNMENT], PTableColumn.VALUE)
+    assertThat(UIUtil.findComponentOfType(alignEditor.editorComponent, ToggleButtonsWithDropDownEditor::class.java)).isNotNull()
   }
 
   private fun createBuilder(model: NlPropertiesModel): DeclaredAttributesInspectorBuilder {

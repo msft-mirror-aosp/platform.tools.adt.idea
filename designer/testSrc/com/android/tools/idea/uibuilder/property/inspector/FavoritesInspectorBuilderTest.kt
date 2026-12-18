@@ -23,6 +23,8 @@ import com.android.SdkConstants.ATTR_LAYOUT_BOTTOM_TO_TOP_OF
 import com.android.SdkConstants.ATTR_LAYOUT_CONSTRAINT_TAG
 import com.android.SdkConstants.ATTR_LAYOUT_TOP_TO_TOP_OF
 import com.android.SdkConstants.ATTR_TEXT
+import com.android.SdkConstants.ATTR_TEXT_ALIGNMENT
+import com.android.SdkConstants.ATTR_TEXT_STYLE
 import com.android.SdkConstants.ATTR_VISIBILITY
 import com.android.SdkConstants.AUTO_URI
 import com.android.SdkConstants.TEXT_VIEW
@@ -35,13 +37,16 @@ import com.android.tools.idea.uibuilder.property.NlNewPropertyItem
 import com.android.tools.idea.uibuilder.property.NlPropertyItem
 import com.android.tools.idea.uibuilder.property.NlPropertyType
 import com.android.tools.idea.uibuilder.property.testutils.InspectorTestUtil
+import com.android.tools.idea.uibuilder.property.ui.ToggleButtonsWithDropDownEditor
 import com.android.tools.property.panel.api.EnumSupport
 import com.android.tools.property.panel.api.EnumSupportProvider
 import com.android.tools.property.ptable.PTable
+import com.android.tools.property.ptable.PTableColumn
 import com.google.common.truth.Truth.assertThat
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.runReadAction
+import com.intellij.util.ui.UIUtil
 import java.awt.datatransfer.Clipboard
 import java.awt.datatransfer.StringSelection
 import javax.swing.JTable
@@ -210,5 +215,23 @@ class FavoritesInspectorBuilderTest {
     val clipboard: Clipboard = mock()
     runReadAction { transferHandler.exportToClipboard(table, clipboard, TransferHandler.MOVE) }
     assertThat(PropertiesComponent.getInstance().getValue(FAVORITES_PROPERTY)).isEqualTo("tools:gravity;:visibility;")
+  }
+
+  @Test
+  fun testTextStyleAndTextAlignmentEditorsWired() {
+    PropertiesComponent.getInstance().setValue(FAVORITES_PROPERTY, ":textStyle;:textAlignment;", "")
+    val util = InspectorTestUtil(projectRule, TEXT_VIEW)
+    val builder = FavoritesInspectorBuilder(util.model, enumSupportProvider)
+    util.loadProperties()
+    builder.attachToInspector(util.inspector, util.properties)
+    val tableLine = util.checkTable(1)
+    val table: PTable = mock()
+
+    val styleEditor = tableLine.tableUI.tableCellEditorProvider(table, util.properties[ANDROID_URI, ATTR_TEXT_STYLE], PTableColumn.VALUE)
+    assertThat(UIUtil.findComponentOfType(styleEditor.editorComponent, ToggleButtonsWithDropDownEditor::class.java)).isNotNull()
+
+    val alignEditor =
+      tableLine.tableUI.tableCellEditorProvider(table, util.properties[ANDROID_URI, ATTR_TEXT_ALIGNMENT], PTableColumn.VALUE)
+    assertThat(UIUtil.findComponentOfType(alignEditor.editorComponent, ToggleButtonsWithDropDownEditor::class.java)).isNotNull()
   }
 }

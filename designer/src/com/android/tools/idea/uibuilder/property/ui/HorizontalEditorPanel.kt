@@ -20,20 +20,29 @@ import com.android.tools.adtui.model.stdui.ValueChangedListener
 import com.android.tools.adtui.stdui.KeyStrokes
 import com.android.tools.idea.uibuilder.property.model.HorizontalEditorPanelModel
 import com.android.tools.property.panel.api.PropertyEditorModel
-import java.awt.FlowLayout
+import com.google.common.annotations.VisibleForTesting
+import com.intellij.ide.HelpTooltip
+import com.intellij.ui.components.panels.HorizontalLayout
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
+import java.awt.event.MouseEvent
 import javax.swing.JComponent
+import javax.swing.SwingConstants
 
 /**
  * A panel for holding one or more editor components.
  *
  * Intercept left and right arrows and ask the model to move focus to the next editor.
  */
-class HorizontalEditorPanel(private val model: HorizontalEditorPanelModel) : AdtSecondaryPanel(FlowLayout(FlowLayout.LEADING, 2, 2)) {
+class HorizontalEditorPanel(@get:VisibleForTesting val model: HorizontalEditorPanelModel) :
+  AdtSecondaryPanel(HorizontalLayout(2, SwingConstants.CENTER)) {
 
   init {
+    border = JBUI.Borders.emptyLeft(2)
     registerKeyboardAction({ model.prior() }, KeyStrokes.LEFT, WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
     registerKeyboardAction({ model.next() }, KeyStrokes.RIGHT, WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
     model.addListener(ValueChangedListener { updateFromModel() })
+    updateFromModel()
   }
 
   fun add(modelAndEditor: Pair<PropertyEditorModel, JComponent>) {
@@ -41,7 +50,16 @@ class HorizontalEditorPanel(private val model: HorizontalEditorPanelModel) : Adt
     add(modelAndEditor.second)
   }
 
+  override fun getToolTipText(event: MouseEvent): String? {
+    if (event.source !== this) {
+      (event.source as? JComponent)?.let { HelpTooltip.dispose(it) }
+    }
+    return null
+  }
+
   private fun updateFromModel() {
     isVisible = model.visible
+    isOpaque = model.isUsedInRendererWithSelection
+    background = model.displayedBackground(UIUtil.TRANSPARENT_COLOR)
   }
 }

@@ -31,11 +31,11 @@ class ToggleButtonPropertyEditorModel(
   val icon: Icon,
   @get:VisibleForTesting val trueValue: String,
   @get:VisibleForTesting val falseValue: String,
-  private val nlProperty: NlPropertyItem,
+  nlProperty: NlPropertyItem,
 ) : BasePropertyEditorModel(nlProperty) {
 
   var selected: Boolean
-    get() = nlProperty.resolvedValue == trueValue
+    get() = property.resolvedValue == trueValue
     set(value) {
       this.value = if (value) trueValue else falseValue
     }

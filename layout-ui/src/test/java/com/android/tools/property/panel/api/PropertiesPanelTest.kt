@@ -237,6 +237,53 @@ class PropertiesPanelTest {
     assertThat(hidden.getComponent(3)).isInstanceOf(JTabbedPane::class.java)
   }
 
+  @Test
+  fun testResetCacheCalledOnViewSwitchAndDispose() {
+    var resetCount1 = 0
+    var resetCount2 = 0
+    view1!!
+      .main
+      .builders
+      .add(
+        object : InspectorBuilder<FakePropertyItem> {
+          override fun attachToInspector(inspector: InspectorPanel, properties: PropertiesTable<FakePropertyItem>) {}
+
+          override fun resetCache() {
+            resetCount1++
+          }
+        }
+      )
+    tab2a!!
+      .builders
+      .add(
+        object : InspectorBuilder<FakePropertyItem> {
+          override fun attachToInspector(inspector: InspectorPanel, properties: PropertiesTable<FakePropertyItem>) {}
+
+          override fun resetCache() {
+            resetCount2++
+          }
+        }
+      )
+
+    val panel = PropertiesPanel<FakePropertyItem>(disposableRule.disposable)
+    panel.addView(view1!!)
+    panel.addView(view2!!)
+
+    model1!!.propertiesGenerated()
+    assertThat(resetCount1).isEqualTo(0)
+    assertThat(resetCount2).isEqualTo(0)
+
+    // Switching from view1 to view2 resets view1's caches
+    model2!!.propertiesGenerated()
+    assertThat(resetCount1).isEqualTo(1)
+    assertThat(resetCount2).isEqualTo(0)
+
+    // Disposing the panel resets all views' caches
+    panel.dispose()
+    assertThat(resetCount1).isEqualTo(2)
+    assertThat(resetCount2).isEqualTo(1)
+  }
+
   private fun checkBothTabsVisibleInView1(panel: PropertiesPanel<FakePropertyItem>, expectedCallCount: Int = 1) {
     assertThat(panel.pages.size).isEqualTo(2)
     assertThat(builder1!!.attachToInspectorCalled).isEqualTo(expectedCallCount)

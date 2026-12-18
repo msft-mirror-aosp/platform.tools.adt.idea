@@ -54,5 +54,6 @@ class HorizontalEditorPanelModel(property: PropertyItem) : BasePropertyEditorMod
 
   override fun refresh() {
     models.forEach { it.refresh() }
+    super.refresh()
   }
 }

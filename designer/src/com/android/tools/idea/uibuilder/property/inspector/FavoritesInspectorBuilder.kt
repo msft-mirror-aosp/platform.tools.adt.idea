@@ -58,10 +58,15 @@ class FavoritesInspectorBuilder(private val model: NlPropertiesModel, enumSuppor
   private val nameEditorProvider = EditorProvider.createForNames<NlNewPropertyItem>()
   private val controlTypeProvider = NlTwoStateBooleanControlTypeProvider(enumSupportProvider)
   private val editorProvider = EditorProvider.create(enumSupportProvider, controlTypeProvider)
-  private val tableUIProvider = TableUIProvider(nameControlTypeProvider, nameEditorProvider, controlTypeProvider, editorProvider)
+  private val tableUIProvider =
+    TableUIProvider(nameControlTypeProvider, nameEditorProvider, controlTypeProvider, editorProvider).withTextToggleEditors()
   private val splitter = Splitter.on(FAVORITE_SEPARATOR_CHAR).trimResults().omitEmptyStrings()
   private var favoritesAsString = ""
   private var favorites = mutableSetOf<ResourceReference>()
+
+  override fun resetCache() {
+    tableUIProvider.resetCache()
+  }
 
   @VisibleForTesting
   fun loadFavoritePropertiesIfNeeded(): Set<ResourceReference> {
@@ -122,6 +127,7 @@ class FavoritesInspectorBuilder(private val model: NlPropertiesModel, enumSuppor
   }
 
   override fun attachToInspector(inspector: InspectorPanel, properties: PropertiesTable<NlPropertyItem>) {
+    tableUIProvider.resetCache()
     if (properties.isEmpty || !InspectorSection.FAVORITES.visible) {
       return
     }

@@ -23,6 +23,7 @@ import com.android.SdkConstants.ATTR_PARENT_TAG
 import com.android.SdkConstants.AUTO_URI
 import com.android.SdkConstants.NULL_RESOURCE
 import com.android.SdkConstants.TOOLS_URI
+import com.android.ide.common.rendering.api.AttributeFormat
 import com.android.ide.common.rendering.api.ResourceNamespace
 import com.android.ide.common.rendering.api.ResourceReference
 import com.android.ide.common.rendering.api.ResourceValue
@@ -392,11 +393,17 @@ internal constructor(
       // TODO: Check the syntax and type of the sample data
       return EDITOR_NO_ERROR
     }
-    if (!type.resourceTypes.contains(parsedType)) {
-      val expected = type.resourceTypes.joinToString { it.getName() }
+    val allowedResourceTypes =
+      if (type == NlPropertyType.ENUM && definition?.formats?.contains(AttributeFormat.INTEGER) == true) {
+        type.resourceTypes + ResourceType.INTEGER
+      } else {
+        type.resourceTypes
+      }
+    if (!allowedResourceTypes.contains(parsedType)) {
+      val expected = allowedResourceTypes.joinToString { it.getName() }
       val message =
         when {
-          type.resourceTypes.size > 1 -> "Unexpected resource type: '${parsedType.getName()}' expected one of: $expected"
+          allowedResourceTypes.size > 1 -> "Unexpected resource type: '${parsedType.getName()}' expected one of: $expected"
           else -> "Unexpected resource type: '${parsedType.getName()}' expected: $expected"
         }
       return Pair(EditingErrorCategory.ERROR, message)
@@ -416,6 +423,9 @@ internal constructor(
 
   private fun validateExplicitValue(text: String): Pair<EditingErrorCategory, String>? {
     if (definition?.values?.contains(text) == true) return null
+    if (type == NlPropertyType.ENUM && definition?.formats?.contains(AttributeFormat.INTEGER) == true) {
+      if (NlPropertyType.INTEGER.validateLiteral(text) == null) return null
+    }
     val message = type.validateLiteral(text) ?: return null
     return Pair(EditingErrorCategory.ERROR, message)
   }

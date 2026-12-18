@@ -56,6 +56,11 @@ open class PropertiesView<P : PropertyItem>(val id: String, val model: Propertie
     tabs.add(tab)
     return tab
   }
+
+  internal fun resetCaches() {
+    main.builders.forEach { it.resetCache() }
+    tabs.forEach { tab -> tab.builders.forEach { it.resetCache() } }
+  }
 }
 
 /**

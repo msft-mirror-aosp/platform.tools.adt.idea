@@ -25,6 +25,7 @@ import com.android.SdkConstants.ATTR_PADDING_START
 import com.android.SdkConstants.ATTR_POPUP_BACKGROUND
 import com.android.SdkConstants.ATTR_SRC
 import com.android.SdkConstants.ATTR_SRC_COMPAT
+import com.android.SdkConstants.ATTR_TEXT_STYLE
 import com.android.SdkConstants.ATTR_THEME
 import com.android.SdkConstants.AUTO_COMPLETE_TEXT_VIEW
 import com.android.SdkConstants.AUTO_URI
@@ -303,10 +304,12 @@ class NlPropertiesProvider(private val facet: AndroidFacet) {
         return NlIdPropertyItem(model, attr, componentName, components)
       }
       if (attr != null && attr.formats.contains(AttributeFormat.FLAGS) && attr.values.isNotEmpty()) {
-        return if (name == ATTR_INPUT_TYPE) {
-          InputTypePropertyItem(namespace, name, type, attr, componentName, libraryName, model, components)
-        } else {
-          NlFlagsPropertyGroupItem(namespace, name, type, attr, componentName, libraryName, model, components)
+        return when {
+          name == ATTR_INPUT_TYPE -> InputTypePropertyItem(namespace, name, type, attr, componentName, libraryName, model, components)
+          // Rendered as Bold/Italic toggle buttons via withTextToggleEditors() rather than expandable flag rows.
+          namespace == ANDROID_URI && name == ATTR_TEXT_STYLE ->
+            NlFlagsPropertyItem(namespace, name, type, attr, componentName, libraryName, model, components)
+          else -> NlFlagsPropertyGroupItem(namespace, name, type, attr, componentName, libraryName, model, components)
         }
       }
       return NlPropertyItem(namespace, name, type, attr, componentName, libraryName, model, components)

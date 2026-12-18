@@ -27,16 +27,21 @@ import com.android.tools.idea.uibuilder.property.inspector.groups.CONSTRAINT_GRO
 import com.android.tools.idea.uibuilder.property.support.NlControlTypeProvider
 import com.android.tools.idea.uibuilder.property.support.NlEnumSupportProvider
 import com.android.tools.idea.uibuilder.property.testutils.InspectorTestUtil
+import com.android.tools.idea.uibuilder.property.ui.ToggleButtonsWithDropDownEditor
 import com.android.tools.property.panel.api.EditorProvider
+import com.android.tools.property.ptable.PTable
+import com.android.tools.property.ptable.PTableColumn
 import com.android.tools.property.ptable.PTableGroupItem
 import com.google.common.truth.Truth.assertThat
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.util.ui.UIUtil
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
+import org.mockito.kotlin.mock
 
 private const val CONSTRAINT_LAYOUT_ID = "constraint"
 
@@ -220,6 +225,30 @@ class AllAttributesInspectorBuilderVisibilityTest {
     assertThat(model.hidden).isFalse()
     model.filter = ""
     assertThat(model.hidden).isTrue()
+  }
+
+  @Test
+  fun testTextStyleAndTextAlignmentEditorsWired() {
+    val util = InspectorTestUtil(projectRule, SdkConstants.TEXT_VIEW)
+    util.addFlagsProperty(
+      SdkConstants.ANDROID_URI,
+      SdkConstants.ATTR_TEXT_STYLE,
+      listOf(SdkConstants.TextStyle.VALUE_NORMAL, SdkConstants.TextStyle.VALUE_BOLD, SdkConstants.TextStyle.VALUE_ITALIC),
+    )
+    util.addProperty(SdkConstants.ANDROID_URI, SdkConstants.ATTR_TEXT_ALIGNMENT, NlPropertyType.ENUM)
+    val builder = createBuilder(util.model)
+    InspectorSection.ALL.visible = true
+    builder.attachToInspector(util.inspector, util.properties)
+    val tableLine = util.checkTable(1)
+    val table: PTable = mock()
+
+    val textStyle = util.properties[SdkConstants.ANDROID_URI, SdkConstants.ATTR_TEXT_STYLE]
+    val styleEditor = tableLine.tableUI.tableCellEditorProvider(table, textStyle, PTableColumn.VALUE)
+    assertThat(UIUtil.findComponentOfType(styleEditor.editorComponent, ToggleButtonsWithDropDownEditor::class.java)).isNotNull()
+
+    val textAlignment = util.properties[SdkConstants.ANDROID_URI, SdkConstants.ATTR_TEXT_ALIGNMENT]
+    val alignEditor = tableLine.tableUI.tableCellEditorProvider(table, textAlignment, PTableColumn.VALUE)
+    assertThat(UIUtil.findComponentOfType(alignEditor.editorComponent, ToggleButtonsWithDropDownEditor::class.java)).isNotNull()
   }
 }
 

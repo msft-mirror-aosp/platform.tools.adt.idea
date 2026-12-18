@@ -37,9 +37,14 @@ class AllAttributesInspectorBuilder(
   editorProvider: EditorProvider<NlPropertyItem>,
 ) : InspectorBuilder<NlPropertyItem> {
 
-  private val allTableUIProvider = TableUIProvider(controlTypeProvider, editorProvider)
+  private val allTableUIProvider = TableUIProvider(controlTypeProvider, editorProvider).withTextToggleEditors()
+
+  override fun resetCache() {
+    allTableUIProvider.resetCache()
+  }
 
   override fun attachToInspector(inspector: InspectorPanel, properties: PropertiesTable<NlPropertyItem>) {
+    allTableUIProvider.resetCache()
     if (properties.isEmpty) {
       return
     }

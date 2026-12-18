@@ -20,6 +20,7 @@ import com.android.tools.property.panel.api.HelpSupport
 import com.android.tools.property.panel.impl.support.EditorFocusListener
 import com.android.tools.property.panel.impl.support.HelpSupportBinding
 import com.intellij.ide.DataManager
+import com.intellij.ide.HelpTooltip
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionToolbar.NAVBAR_MINIMUM_BUTTON_SIZE
 import com.intellij.openapi.actionSystem.ActionUiKind
@@ -31,8 +32,10 @@ import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.actionSystem.impl.ActionButton
 import com.intellij.openapi.project.DumbAwareToggleAction
 import java.awt.BorderLayout
+import java.awt.event.MouseEvent
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 
 /** Button with icon that is either pressed (on) or unchanged (off). */
 class ToggleButtonPropertyEditor(val model: ToggleButtonPropertyEditorModel) : JPanel(BorderLayout()), UiDataProvider {
@@ -40,10 +43,27 @@ class ToggleButtonPropertyEditor(val model: ToggleButtonPropertyEditorModel) : J
   init {
     val action = ButtonAction(model)
     val presentation = action.templatePresentation.clone()
-    val button = ActionButton(action, presentation, ActionPlaces.UNKNOWN, NAVBAR_MINIMUM_BUTTON_SIZE)
+    val button =
+      object : ActionButton(action, presentation, ActionPlaces.UNKNOWN, NAVBAR_MINIMUM_BUTTON_SIZE) {
+        override fun processMouseEvent(e: MouseEvent) {
+          if (e.id == MouseEvent.MOUSE_PRESSED && SwingUtilities.isLeftMouseButton(e)) {
+            requestFocusInWindow()
+          }
+          super.processMouseEvent(e)
+        }
+
+        override fun getToolTipText(event: MouseEvent): String? {
+          if (event.source !== this) {
+            (event.source as? JComponent)?.let { HelpTooltip.dispose(it) }
+            return model.description
+          }
+          return super.getToolTipText(event)
+        }
+      }
     add(button, BorderLayout.CENTER)
     button.isFocusable = true
     isFocusable = false
+    isOpaque = false
     HelpSupportBinding.registerHelpKeyActions(this, { model.property }, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
     button.addFocusListener(EditorFocusListener(this, model))
 

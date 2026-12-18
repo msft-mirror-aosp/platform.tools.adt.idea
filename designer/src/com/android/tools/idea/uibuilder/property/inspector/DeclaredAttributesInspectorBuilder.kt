@@ -58,10 +58,16 @@ class DeclaredAttributesInspectorBuilder(private val model: NlPropertiesModel, e
   private val nameEditorProvider = EditorProvider.createForNames<NlNewPropertyItem>()
   private val controlTypeProvider = NlTwoStateBooleanControlTypeProvider(enumSupportProvider)
   private val editorProvider = EditorProvider.create(enumSupportProvider, controlTypeProvider)
-  private val tableUIProvider = TableUIProvider(nameControlTypeProvider, nameEditorProvider, controlTypeProvider, editorProvider)
+  private val tableUIProvider =
+    TableUIProvider(nameControlTypeProvider, nameEditorProvider, controlTypeProvider, editorProvider).withTextToggleEditors()
   private val insertOp = ::insertNewItem
 
+  override fun resetCache() {
+    tableUIProvider.resetCache()
+  }
+
   override fun attachToInspector(inspector: InspectorPanel, properties: PropertiesTable<NlPropertyItem>) {
+    tableUIProvider.resetCache()
     if (properties.isEmpty || !InspectorSection.DECLARED.visible) {
       return
     }

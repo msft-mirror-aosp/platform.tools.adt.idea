@@ -19,6 +19,7 @@ import com.android.SdkConstants
 import com.android.SdkConstants.ANDROID_URI
 import com.android.SdkConstants.ATTR_ELEVATION
 import com.android.SdkConstants.ATTR_FONT_FAMILY
+import com.android.SdkConstants.ATTR_GRAVITY
 import com.android.SdkConstants.ATTR_ID
 import com.android.SdkConstants.ATTR_INPUT_TYPE
 import com.android.SdkConstants.ATTR_PADDING
@@ -28,6 +29,7 @@ import com.android.SdkConstants.ATTR_SRC_COMPAT
 import com.android.SdkConstants.ATTR_STYLE
 import com.android.SdkConstants.ATTR_TEXT
 import com.android.SdkConstants.ATTR_TEXT_ALIGNMENT
+import com.android.SdkConstants.ATTR_TEXT_STYLE
 import com.android.SdkConstants.ATTR_VISIBILITY
 import com.android.SdkConstants.AUTO_URI
 import com.android.SdkConstants.CLASS_VIEW
@@ -57,6 +59,7 @@ import com.android.tools.idea.uibuilder.property.testutils.MinApiRule
 import com.android.tools.idea.uibuilder.property.testutils.MockAppCompat
 import com.android.tools.idea.uibuilder.property.testutils.SupportTestUtil
 import com.android.tools.property.panel.api.PropertiesTable
+import com.android.tools.property.ptable.PTableGroupItem
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.testFramework.EdtRule
@@ -274,6 +277,22 @@ class NlPropertiesProviderTest {
     properties.check("iconSpaceReserved", NlPropertyType.THREE_STATE_BOOLEAN)
 
     assertThat(properties.size).isEqualTo(25)
+  }
+
+  @Test
+  fun testTextStyleIsNotGroupItem() {
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val provider = NlPropertiesProvider(facet)
+    val model = NlPropertiesModel(projectRule.testRootDisposable, facet)
+    val components = createComponents(component(TEXT_VIEW))
+    val properties = provider.getProperties(model, components)
+
+    val textStyle = properties[ANDROID_URI, ATTR_TEXT_STYLE]
+    assertThat(textStyle).isInstanceOf(NlFlagsPropertyItem::class.java)
+    assertThat(textStyle).isNotInstanceOf(PTableGroupItem::class.java)
+
+    val gravity = properties[ANDROID_URI, ATTR_GRAVITY]
+    assertThat(gravity).isInstanceOf(NlFlagsPropertyGroupItem::class.java)
   }
 
   private fun PropertiesTable<NlPropertyItem>.check(name: String, type: NlPropertyType) {

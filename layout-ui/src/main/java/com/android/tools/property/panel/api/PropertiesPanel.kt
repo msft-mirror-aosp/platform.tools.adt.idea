@@ -116,6 +116,7 @@ class PropertiesPanel<P : PropertyItem>(parentDisposable: Disposable) : Disposab
   private fun populateInspector(model: PropertiesModel<*>) {
     val view = views[model] ?: return
     if (activeModel != model) {
+      activeView?.resetCaches()
       activeModel?.deactivate()
       activeModel = model
       activeView = view
@@ -242,6 +243,7 @@ class PropertiesPanel<P : PropertyItem>(parentDisposable: Disposable) : Disposab
 
   override fun dispose() {
     isDisposed = true
+    views.values.forEach { it.resetCaches() }
     views.keys.forEach { it.removeListener(this) }
     pages.forEach { it.clear() }
   }
