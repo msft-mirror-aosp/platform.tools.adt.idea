@@ -842,6 +842,53 @@ def _get_external_attributes(all_files):
 
     return attrs
 
+def _plugin_classpath(ctx, platform, all_files, home):
+    """Generates plugins/plugin-classpath.txt, the index that IntelliJ reads to load the bundled plugins.
+
+    Without the index, IntelliJ scans the plugins directory and loads the plugins in the order the
+    file system lists them, which differs between machines (b/595450231). See plugin_classpath.py.
+
+    Args:
+        ctx: The rule context.
+        platform: The platform of the distribution.
+        all_files: A map from the paths in the distribution to the files that go there.
+        home: The path of the IDE home directory in the distribution.
+
+    Returns:
+        The generated file.
+    """
+    plugins_dir = home + "plugins/"
+    product_jar = all_files[home + "lib/resources.jar"]
+    plugin_jars = []
+    for path, file in all_files.items():
+        if not file or not path.startswith(plugins_dir):
+            continue
+
+        # Like IntelliJ, only list the archives directly in the lib directory of each plugin.
+        rel = path[len(plugins_dir):]
+        parts = rel.split("/")
+        name = parts[-1].lower()
+        if len(parts) == 3 and parts[1] == "lib" and (name.endswith(".jar") or name.endswith(".zip")):
+            plugin_jars.append((rel, file))
+
+    out = ctx.actions.declare_file("%s.plugin-classpath.%s.txt" % (ctx.attr.name, platform.name))
+    args = ctx.actions.args()
+    args.add("--out", out)
+    args.add("--product_jar", product_jar)
+    args.add("--product_descriptor", "META-INF/AndroidStudioPlugin.xml")
+    args.add_all(["%s=%s" % (rel, file.path) for rel, file in plugin_jars], before_each = "--plugin_jar")
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    ctx.actions.run(
+        inputs = [product_jar] + [file for _, file in plugin_jars],
+        outputs = [out],
+        executable = ctx.executable._plugin_classpath,
+        arguments = [args],
+        progress_message = "Generating plugin-classpath.txt for %s (%s)" % (ctx.attr.name, platform.name),
+        mnemonic = "PluginClasspath",
+    )
+    return out
+
 def _android_studio_os(ctx, platform, added_plugins, out, lst_out):
     files = []
     all_files = {}
@@ -928,6 +975,10 @@ def _android_studio_os(ctx, platform, added_plugins, out, lst_out):
     files += [(platform.base_path + "license/" + f.basename, f) for f in depset([], transitive = license_files).to_list()]
 
     all_files.update({platform_prefix + k: v for k, v in files})
+
+    if ctx.attr.generate_plugin_classpath:
+        home = platform_prefix + platform.base_path
+        all_files[home + "plugins/plugin-classpath.txt"] = _plugin_classpath(ctx, platform, all_files, home)
 
     if platform == MAC or platform == MAC_ARM:
         all_files.update({"_codesign/entitlements.xml": ctx.file.codesign_entitlements})
@@ -1028,6 +1079,9 @@ _android_studio = rule(
         ),
         "compress": attr.bool(),
         "essential_plugins": attr.string_list(),
+        "generate_plugin_classpath": attr.bool(
+            doc = "Whether to generate plugins/plugin-classpath.txt, so that the IDE loads the bundled plugins in a fixed order",
+        ),
         "jre": attr.label(providers = [StudioDataInfo]),
         "platform": attr.label(providers = [IntellijInfo]),
         "plugins": attr.label_list(providers = [PluginInfo]),
@@ -1093,6 +1147,11 @@ _android_studio = rule(
             allow_single_file = True,
             default = Label("//tools/adt/idea/studio:studio.py"),
         ),
+        "_plugin_classpath": attr.label(
+            default = Label("//tools/adt/idea/studio:plugin_classpath"),
+            cfg = "exec",
+            executable = True,
+        ),
     },
     outputs = {
         "linux": "%{name}.linux.zip",
@@ -1130,6 +1189,9 @@ _android_studio = rule(
 #       searchable_options_deps: (Optional) A dictionary mapping configuration names to targets providing
 #                                _SearchableOptionsInfo.
 #       searchable_options_plugin_lst: (Optional) A list of plugin IDs to compute searchable options for.
+#       generate_plugin_classpath: (Optional) If true, plugins/plugin-classpath.txt is generated, so that
+#                                  the IDE loads the bundled plugins in a fixed order instead of the
+#                                  order the file system lists them in (see plugin_classpath.py).
 #
 # Regarding versioning information:
 # - The "version_*" parameters (like "version_micro_path" and

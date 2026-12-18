@@ -229,9 +229,11 @@ def extract(workspace, dir, delete_after, metadata):
   with tarfile.open(dir + "/" + linux, "r") as tar:
     tar.extractall(path + "/linux")
 
-  # TODO(b/328622823): IntelliJ normally loads plugins by consulting plugin-classpath.txt, but
-  # this does not work for Android Studio because plugin-classpath.txt is missing our Android
-  # plugins (which we bundle later during the Bazel build).
+  # IntelliJ loads the bundled plugins listed in plugins/plugin-classpath.txt (b/328622823). The
+  # platform's copy only lists the platform's plugins, not ours (which we bundle later during the
+  # Bazel build), so remove it. android_studio targets with generate_plugin_classpath = True write
+  # a complete one instead (see plugin_classpath.py), and dev builds keep scanning the plugins
+  # directory, which they need.
   for platform in PLATFORMS:
     os.remove(path + HOME_PATHS[platform] + "/plugins/plugin-classpath.txt")
 

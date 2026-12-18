@@ -1396,6 +1396,21 @@ py_binary(
     visibility = ["//visibility:public"],
 )
 
+py_binary(
+    name = "plugin_classpath",
+    srcs = ["plugin_classpath.py"],
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "plugin_classpath_test",
+    srcs = ["plugin_classpath_test.py"],
+    tags = [
+        "noci:studio-win",
+    ],
+    deps = [":plugin_classpath"],
+)
+
 py_test(
     name = "tools_test",
     srcs = ["tools_test.py"],

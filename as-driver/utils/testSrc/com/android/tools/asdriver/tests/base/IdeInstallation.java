@@ -34,9 +34,14 @@ import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.registry.EarlyAccessRegistryManager;
 import java.io.BufferedWriter;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.FileWriter;
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -118,12 +123,19 @@ public abstract class IdeInstallation<T extends Ide> implements AutoCloseable{
     TestLogger.log("Unzipping took %d ms", elapsedTime);
   }
 
+  /**
+   * Adds a plugin to the IDE as a bundled plugin.
+   *
+   * <p>The plugin goes to the {@code third-party-plugins} directory, which IntelliJ loads as bundled plugins in addition to
+   * the ones listed in {@code plugins/plugin-classpath.txt}. A plugin added to the {@code plugins} directory would not be
+   * loaded when that file exists.
+   */
   public void bundlePlugin(Path pluginZipPath) throws IOException {
     if (!Files.exists(pluginZipPath)) {
       throw new IllegalStateException("Plugin zip file wasn't found. Path: " + pluginZipPath);
     }
 
-    Path pluginsDir = studioDir.resolve("plugins");
+    Path pluginsDir = studioDir.resolve("third-party-plugins");
     Files.createDirectories(pluginsDir);
 
     unzip(pluginZipPath, pluginsDir);
@@ -133,9 +145,93 @@ public abstract class IdeInstallation<T extends Ide> implements AutoCloseable{
     unzip(zip, pluginsDir);
   }
 
-  /** Removes the plugin under the provided folder name, under `plugins` folder under studio directory */
+  /**
+   * Removes a bundled plugin, given the name of its folder in the {@code plugins} directory, or in the
+   * {@code third-party-plugins} directory if it was added by {@link #bundlePlugin}.
+   */
   public void removePlugin(String folderName) {
-    deleteDirectoryRecursively(studioDir.resolve("plugins/" + folderName));
+    boolean found = false;
+    for (String dir : List.of("plugins", "third-party-plugins")) {
+      Path pluginDir = studioDir.resolve(dir).resolve(folderName);
+      if (Files.exists(pluginDir)) {
+        deleteDirectoryRecursively(pluginDir);
+        found = true;
+      }
+    }
+    if (!found) {
+      System.err.println("Plugin to remove not found: " + folderName);
+    }
+    try {
+      removeFromPluginClasspath(studioDir.resolve("plugins/plugin-classpath.txt"), folderName);
+    }
+    catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /** The format of {@code plugins/plugin-classpath.txt} that this class can edit, see FORMAT_VERSION in plugin_classpath.py. */
+  private static final int PLUGIN_CLASSPATH_FORMAT_VERSION = 3;
+
+  /**
+   * Removes a plugin from {@code plugins/plugin-classpath.txt}, the index of bundled plugins that IntelliJ reads instead
+   * of scanning the plugins directory. See tools/adt/idea/studio/plugin_classpath.py for the format.
+   */
+  private static void removeFromPluginClasspath(Path pluginClasspath, String folderName) throws IOException {
+    if (!Files.exists(pluginClasspath)) {
+      return;
+    }
+    DataInputStream in = new DataInputStream(new ByteArrayInputStream(Files.readAllBytes(pluginClasspath)));
+    int version = in.readUnsignedByte();
+    if (version != PLUGIN_CLASSPATH_FORMAT_VERSION) {
+      throw new IOException(String.format(
+        "%s has format version %d, but only version %d is supported. Update this code together with " +
+        "tools/adt/idea/studio/plugin_classpath.py.", pluginClasspath, version, PLUGIN_CLASSPATH_FORMAT_VERSION));
+    }
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    DataOutputStream out = new DataOutputStream(bytes);
+    out.writeByte(version);
+    byte[] productDescriptor = readSized(in);
+    out.writeInt(productDescriptor.length);
+    out.write(productDescriptor);
+
+    ByteArrayOutputStream pluginBytes = new ByteArrayOutputStream();
+    DataOutputStream pluginOut = new DataOutputStream(pluginBytes);
+    int pluginCount = in.readUnsignedShort();
+    int keptPluginCount = 0;
+    for (int i = 0; i < pluginCount; i++) {
+      int fileCount = in.readUnsignedShort();
+      String pluginDir = in.readUTF();
+      byte[] pluginDescriptor = readSized(in);
+      List<String> files = new ArrayList<>();
+      for (int j = 0; j < fileCount; j++) {
+        files.add(in.readUTF());
+      }
+      if (pluginDir.equals(folderName)) {
+        continue;
+      }
+      keptPluginCount++;
+      pluginOut.writeShort(fileCount);
+      pluginOut.writeUTF(pluginDir);
+      pluginOut.writeInt(pluginDescriptor.length);
+      pluginOut.write(pluginDescriptor);
+      for (String file : files) {
+        pluginOut.writeUTF(file);
+      }
+    }
+    out.writeShort(keptPluginCount);
+    pluginBytes.writeTo(out);
+    Files.write(pluginClasspath, bytes.toByteArray());
+  }
+
+  /** Reads a size, followed by that many bytes. Fails if the size is invalid or the data ends early. */
+  private static byte[] readSized(DataInputStream in) throws IOException {
+    int size = in.readInt();
+    if (size < 0) {
+      throw new IOException("Invalid size in plugin-classpath.txt: " + size);
+    }
+    byte[] data = new byte[size];
+    in.readFully(data);
+    return data;
   }
 
   /** Deletes the target directory and all of of its items */
