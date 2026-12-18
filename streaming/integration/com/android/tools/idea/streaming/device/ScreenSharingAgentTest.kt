@@ -479,6 +479,98 @@ class ScreenSharingAgentTest {
     }
   }
 
+  @Test
+  fun lockScreenState() {
+    waitForFirstFrame()
+    val deviceController = deviceView.deviceController!!
+    val observedStates = CopyOnWriteArrayList<Boolean>()
+    val lockScreenListener =
+      object : DeviceController.LockScreenListener {
+        override fun onLockScreenStateChanged(locked: Boolean) {
+          observedStates.add(locked)
+        }
+      }
+    deviceController.addLockScreenListener(lockScreenListener)
+
+    var lockScreenEnabled = false
+    try {
+      assertThat(deviceController.isLockScreenActive).isFalse()
+      assertThat(observedStates).containsExactly(false)
+
+      var initiallyDisabled = false
+      adb.runCommand("shell", "locksettings", "get-disabled", emulator = emulator) {
+        initiallyDisabled = waitForLog("\\b(true|false|null)\\b", SHORT_DEVICE_OPERATION_TIMEOUT).group(1).toBoolean()
+      }
+      if (initiallyDisabled) {
+        adb.runCommand("shell", "locksettings", "set-disabled", "false", emulator = emulator) {
+          waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+        }
+        lockScreenEnabled = true
+      }
+
+      // Wait for sleep and wake transitions to settle before dismissing the keyguard; otherwise SystemUI can briefly emit false during
+      // STARTING_TO_SLEEP before settling back to true.
+      adb.runCommand("shell", "input", "keyevent", "KEYCODE_SLEEP", emulator = emulator) {
+        waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+      }
+      waitForWakefulness("Asleep|Dozing")
+      adb.runCommand("shell", "input", "keyevent", "KEYCODE_WAKEUP", emulator = emulator) {
+        waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+      }
+      waitForWakefulness("Awake")
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { deviceController.isLockScreenActive && observedStates.lastOrNull() == true }
+
+      executeWithRetries<TimeoutException>(LONG_DEVICE_OPERATION_TIMEOUT) {
+        adb.runCommand("shell", "wm", "dismiss-keyguard", emulator = emulator) {
+          waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+        }
+        waitForCondition(5.seconds) { !deviceController.isLockScreenActive && observedStates.lastOrNull() == false }
+      }
+
+      val states = observedStates.toList()
+      assertThat(states.first()).isFalse()
+      assertThat(states).contains(true)
+      assertThat(states.last()).isFalse()
+      assertThat(states.zipWithNext().all { (previous, current) -> previous != current }).isTrue()
+    } finally {
+      runCatching {
+        adb.runCommand("shell", "input", "keyevent", "KEYCODE_WAKEUP", emulator = emulator) {
+          waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+        }
+        waitForWakefulness("Awake")
+      }
+      runCatching {
+        if (deviceView.isConnected) {
+          executeWithRetries<TimeoutException>(SHORT_DEVICE_OPERATION_TIMEOUT) {
+            adb.runCommand("shell", "wm", "dismiss-keyguard", emulator = emulator) {
+              waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+            }
+            waitForCondition(3.seconds) { !deviceController.isLockScreenActive }
+          }
+        }
+      }
+      if (lockScreenEnabled) {
+        runCatching {
+          adb.runCommand("shell", "locksettings", "set-disabled", "true", emulator = emulator) {
+            waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+          }
+        }
+      }
+      deviceController.removeLockScreenListener(lockScreenListener)
+    }
+  }
+
+  private fun waitForWakefulness(pattern: String) {
+    adb.runCommand(
+      "shell",
+      $$"until out=$(dumpsys power); echo \"$out\" | grep -qE 'mWakefulness=($$pattern)' && " +
+        $$"echo \"$out\" | grep -q 'mWakefulnessChanging=false'; do sleep 0.1; done && echo READY",
+      emulator = emulator,
+    ) {
+      waitForLog("READY", LONG_DEVICE_OPERATION_TIMEOUT)
+    }
+  }
+
   private fun withSecondaryOverlayDisplay(block: (DisplayDescriptor, DeviceView, FakeUi) -> Unit) {
     waitForFirstFrame()
     val deviceController = deviceView.deviceController!!
