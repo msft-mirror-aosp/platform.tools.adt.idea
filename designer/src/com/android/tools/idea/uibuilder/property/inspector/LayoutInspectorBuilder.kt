@@ -28,10 +28,10 @@ import com.android.tools.idea.uibuilder.api.CustomPanel
 import com.android.tools.idea.uibuilder.api.ViewHandler
 import com.android.tools.idea.uibuilder.handlers.ViewHandlerManager
 import com.android.tools.idea.uibuilder.property.NlPropertyItem
-import com.android.tools.property.panel.api.EditorProvider
 import com.android.tools.property.panel.api.InspectorBuilder
 import com.android.tools.property.panel.api.InspectorPanel
 import com.android.tools.property.panel.api.PropertiesTable
+import com.android.tools.property.panel.api.TableUIProvider
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import javax.swing.JPanel
@@ -42,7 +42,7 @@ import javax.swing.JPanel
  * Usually we want to show [ATTR_LAYOUT_WIDTH] and [ATTR_LAYOUT_HEIGHT] first, then the custom panel if applicable, followed by the layout
  * attributes defined in the [ViewHandler] of the layout ViewGroup.
  */
-class LayoutInspectorBuilder(project: Project, val editorProvider: EditorProvider<NlPropertyItem>) : InspectorBuilder<NlPropertyItem> {
+class LayoutInspectorBuilder(project: Project, private val tableUIProvider: TableUIProvider) : InspectorBuilder<NlPropertyItem> {
   private val viewHandlerManager = ViewHandlerManager.get(project)
   private val cachedCustomPanels = mutableMapOf<String, CustomPanel>()
 
@@ -61,14 +61,14 @@ class LayoutInspectorBuilder(project: Project, val editorProvider: EditorProvide
       inspector.addComponent(custom, titleModel)
     }
 
-    for (propertyName in attributes) {
+    val items = attributes.mapNotNull { propertyName ->
       // TODO: Handle other namespaces
       val attrName = StringUtil.trimStart(propertyName, TOOLS_NS_NAME_PREFIX)
       val property = properties.getOrNull(ANDROID_URI, attrName)
-      val propertyToAdd = if (propertyName.startsWith(TOOLS_NS_NAME_PREFIX)) property?.designProperty else property
-      if (propertyToAdd != null) {
-        inspector.addEditor(editorProvider.createEditor(propertyToAdd), titleModel)
-      }
+      if (propertyName.startsWith(TOOLS_NS_NAME_PREFIX)) property?.designProperty else property
+    }
+    if (items.isNotEmpty()) {
+      inspector.addTable(PropertyListTableModel(items), false, tableUIProvider, emptyList(), titleModel)
     }
   }
 

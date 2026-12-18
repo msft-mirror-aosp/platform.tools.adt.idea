@@ -15,16 +15,20 @@
  */
 package com.android.tools.idea.uibuilder.property.inspector
 
+import com.android.AndroidXConstants.CONSTRAINT_LAYOUT
 import com.android.SdkConstants.ANDROID_URI
 import com.android.SdkConstants.ATTR_LAYOUT_HEIGHT
 import com.android.SdkConstants.ATTR_LAYOUT_WEIGHT
 import com.android.SdkConstants.ATTR_LAYOUT_WIDTH
+import com.android.SdkConstants.ATTR_TEXT
 import com.android.SdkConstants.ATTR_VISIBILITY
 import com.android.SdkConstants.LINEAR_LAYOUT
 import com.android.SdkConstants.TEXT_VIEW
 import com.android.SdkConstants.TOOLS_URI
 import com.android.tools.idea.testing.AndroidProjectRule
+import com.android.tools.idea.uibuilder.property.NlPropertyType
 import com.android.tools.idea.uibuilder.property.testutils.InspectorTestUtil
+import com.android.tools.property.panel.impl.model.util.FakeLineType
 import com.google.common.truth.Truth.assertThat
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
@@ -40,15 +44,30 @@ class LayoutInspectorBuilderTest {
   @Test
   fun testLinearLayout() {
     val util = InspectorTestUtil(projectRule, TEXT_VIEW, parentTag = LINEAR_LAYOUT)
-    val builder = LayoutInspectorBuilder(projectRule.project, util.editorProvider)
+    val builder = LayoutInspectorBuilder(projectRule.project, util.tableUIProvider)
     util.loadProperties()
     builder.attachToInspector(util.inspector, util.properties)
     util.checkTitle(0, InspectorSection.LAYOUT.title)
-    util.checkEditor(1, ANDROID_URI, ATTR_LAYOUT_WIDTH)
-    util.checkEditor(2, ANDROID_URI, ATTR_LAYOUT_HEIGHT)
-    util.checkEditor(3, ANDROID_URI, ATTR_LAYOUT_WEIGHT)
-    util.checkEditor(4, ANDROID_URI, ATTR_VISIBILITY)
-    util.checkEditor(5, TOOLS_URI, ATTR_VISIBILITY)
-    assertThat(util.inspector.lines).hasSize(6)
+    util.checkTableItems(
+      1,
+      ANDROID_URI to ATTR_LAYOUT_WIDTH,
+      ANDROID_URI to ATTR_LAYOUT_HEIGHT,
+      ANDROID_URI to ATTR_LAYOUT_WEIGHT,
+      ANDROID_URI to ATTR_VISIBILITY,
+      TOOLS_URI to ATTR_VISIBILITY,
+    )
+    assertThat(util.inspector.lines).hasSize(2)
+  }
+
+  @Test
+  fun testNoEmptyTableWhenLayoutAttributesAbsent() {
+    val util = InspectorTestUtil(projectRule, TEXT_VIEW, parentTag = CONSTRAINT_LAYOUT.newName())
+    util.addProperty(ANDROID_URI, ATTR_TEXT, NlPropertyType.STRING)
+    val builder = LayoutInspectorBuilder(projectRule.project, util.tableUIProvider)
+    builder.attachToInspector(util.inspector, util.properties)
+
+    util.checkTitle(0, InspectorSection.LAYOUT.title)
+    assertThat(util.inspector.lines).hasSize(2)
+    assertThat(util.inspector.lines.none { it.type == FakeLineType.TABLE }).isTrue()
   }
 }

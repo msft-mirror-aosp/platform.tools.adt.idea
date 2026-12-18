@@ -32,6 +32,7 @@ import com.android.tools.property.panel.api.InspectorLineModel
 import com.android.tools.property.panel.api.LinkPropertyItem
 import com.android.tools.property.panel.api.PropertiesTable
 import com.android.tools.property.panel.api.PropertyEditorModel
+import com.android.tools.property.panel.api.TableUIProvider
 import com.android.tools.property.panel.impl.model.BooleanPropertyEditorModel
 import com.android.tools.property.panel.impl.model.ColorFieldPropertyEditorModel
 import com.android.tools.property.panel.impl.model.ComboBoxPropertyEditorModel
@@ -60,6 +61,8 @@ class InspectorTestUtil(projectRule: AndroidProjectRule, vararg tags: String, pa
   val properties: PropertiesTable<NlPropertyItem> = PropertiesTableImpl(_properties)
 
   val editorProvider = FakeEditorProviderImpl(model)
+
+  val tableUIProvider = TableUIProvider(NlControlTypeProvider(NlEnumSupportProvider(model)), editorProvider)
 
   val inspector = FakeInspectorPanel()
 
@@ -98,6 +101,11 @@ class InspectorTestUtil(projectRule: AndroidProjectRule, vararg tags: String, pa
   fun checkEditor(line: Int, namespace: String, name: String) = inspector.checkEditor(line, namespace, name)
 
   fun checkTable(line: Int): FakeTableLineModel = inspector.checkTable(line)
+
+  fun checkTableItems(line: Int, vararg expected: Pair<String, String>) {
+    val actual = checkTable(line).tableModel.items.map { (it as NlPropertyItem).namespace to it.name }
+    assertThat(actual).containsExactly(*expected).inOrder()
+  }
 
   fun checkEmptyTableIndicator(line: Int): InspectorLineModel {
     assertThat(line).isLessThan(inspector.lines.size)

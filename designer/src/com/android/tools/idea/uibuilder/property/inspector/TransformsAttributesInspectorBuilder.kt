@@ -16,7 +16,6 @@
 package com.android.tools.idea.uibuilder.property.inspector
 
 import com.android.SdkConstants
-import com.android.tools.idea.uibuilder.property.NlNewPropertyItem
 import com.android.tools.idea.uibuilder.property.NlPropertiesModel
 import com.android.tools.idea.uibuilder.property.NlPropertyItem
 import com.android.tools.idea.uibuilder.property.support.NlTwoStateBooleanControlTypeProvider
@@ -26,34 +25,31 @@ import com.android.tools.property.panel.api.EnumSupportProvider
 import com.android.tools.property.panel.api.InspectorBuilder
 import com.android.tools.property.panel.api.InspectorPanel
 import com.android.tools.property.panel.api.PropertiesTable
+import com.android.tools.property.panel.api.TableUIProvider
 
 /** Builder for a panel for transform properties in the layout editor */
 class TransformsAttributesInspectorBuilder(private val model: NlPropertiesModel, enumSupportProvider: EnumSupportProvider<NlPropertyItem>) :
   InspectorBuilder<NlPropertyItem> {
 
-  private val newPropertyInstance = NlNewPropertyItem(model, PropertiesTable.emptyTable(), { it.rawValue == null }, {})
   private val controlTypeProvider = NlTwoStateBooleanControlTypeProvider(enumSupportProvider)
   private val editorProvider = EditorProvider.create(enumSupportProvider, controlTypeProvider)
+  private val tableUIProvider = TableUIProvider(controlTypeProvider, editorProvider)
 
   override fun attachToInspector(inspector: InspectorPanel, properties: PropertiesTable<NlPropertyItem>) {
     if (properties.isEmpty || !InspectorSection.TRANSFORMS.visible) {
       return
     }
-    newPropertyInstance.properties = properties
-    newPropertyInstance.name = ""
 
     val attributes =
-      mutableListOf("rotation", "rotationX", "rotationY", "scaleX", "scaleY", "translationX", "translationY", "translationZ", "alpha")
+      listOf("rotation", "rotationX", "rotationY", "scaleX", "scaleY", "translationX", "translationY", "translationZ", "alpha")
 
     val titleModel = inspector.addExpandableTitle(InspectorSection.TRANSFORMS.title)
 
     inspector.addComponent(TransformsPanel(model, properties), titleModel)
 
-    for (attributeName in attributes) {
-      val property = properties.getOrNull(SdkConstants.ANDROID_URI, attributeName)
-      if (property != null) {
-        inspector.addEditor(editorProvider.createEditor(property), titleModel)
-      }
+    val items = attributes.mapNotNull { properties.getOrNull(SdkConstants.ANDROID_URI, it) }
+    if (items.isNotEmpty()) {
+      inspector.addTable(PropertyListTableModel(items), false, tableUIProvider, emptyList(), titleModel)
     }
   }
 }

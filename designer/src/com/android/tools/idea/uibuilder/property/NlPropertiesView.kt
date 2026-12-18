@@ -28,6 +28,7 @@ import com.android.tools.idea.uibuilder.property.support.NlControlTypeProvider
 import com.android.tools.idea.uibuilder.property.support.NlEnumSupportProvider
 import com.android.tools.property.panel.api.EditorProvider
 import com.android.tools.property.panel.api.PropertiesView
+import com.android.tools.property.panel.api.TableUIProvider
 import com.android.tools.property.panel.api.Watermark
 
 private const val VIEW_NAME = "LayoutEditor"
@@ -46,7 +47,7 @@ class NlPropertiesView(model: NlPropertiesModel) : PropertiesView<NlPropertyItem
     tab.builders.add(IdInspectorBuilder(editorProvider))
     tab.builders.add(ConstraintLayoutHelperInspectorBuilder(editorProvider))
     tab.builders.add(DeclaredAttributesInspectorBuilder(model, enumSupportProvider))
-    tab.builders.add(LayoutInspectorBuilder(model.facet.module.project, editorProvider))
+    tab.builders.add(LayoutInspectorBuilder(model.facet.module.project, TableUIProvider(controlTypeProvider, editorProvider)))
     tab.builders.add(FavoritesInspectorBuilder(model, enumSupportProvider))
     tab.builders.add(TransformsAttributesInspectorBuilder(model, enumSupportProvider))
     tab.builders.add(CommonAttributesInspectorBuilder(model.project, editorProvider))
