@@ -23,12 +23,19 @@ import com.android.builder.model.v2.ide.LibraryType
 import com.android.builder.model.v2.ide.ProjectInfo
 import com.android.ide.common.gradle.Component
 import com.android.ide.common.repository.AgpVersion
+import com.android.tools.idea.gradle.model.ClasspathType
 import com.android.tools.idea.gradle.model.IdeAndroidLibraryImpl
 import com.android.tools.idea.gradle.model.IdeArtifactLibrary
 import com.android.tools.idea.gradle.model.IdeJavaLibraryImpl
 import com.android.tools.idea.gradle.model.IdePreResolvedModuleLibraryImpl
+import com.android.tools.idea.gradle.model.IdeUnknownLibraryImpl
+import com.android.tools.idea.gradle.model.IdeUnresolvedKmpAndroidModuleLibraryImpl
+import com.android.tools.idea.gradle.model.IdeUnresolvedLibrary
 import com.android.tools.idea.gradle.model.IdeUnresolvedModuleLibraryImpl
 import com.android.tools.idea.gradle.model.LibraryReference
+import com.android.tools.idea.gradle.model.impl.IdeDependenciesCoreDirect
+import com.android.tools.idea.gradle.model.impl.IdeDependencyCoreImpl
+import com.android.tools.idea.gradle.model.impl.IdeModuleSourceSetImpl
 import com.android.tools.idea.gradle.model.impl.IdeModuleWellKnownSourceSet
 import com.android.tools.idea.gradle.model.impl.toImpl
 import com.google.common.truth.Truth.assertThat
@@ -46,6 +53,7 @@ import org.gradle.tooling.internal.adapter.ProtocolToModelAdapter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -813,6 +821,294 @@ class InternedModelsTest {
     } finally {
       executor.shutdownNow()
     }
+  }
+
+  @Test
+  fun `prepare assigns identical canonical library table order and classpath indices regardless of insertion order`() {
+    fun buildScenario(reverse: Boolean): Pair<List<IdeUnresolvedLibrary>, IdeDependenciesCoreDirect> {
+      val models = InternedModels(File(BUILD_ROOT))
+      val androidA = ideAndroidLibrary("/tmp/libs/a", "com.example:a:1.0", "/tmp/libs/a/a.aar")
+      val androidB = ideAndroidLibrary("/tmp/libs/b", "com.example:b:1.0", "/tmp/libs/b/b.aar")
+      val javaLib =
+        IdeJavaLibraryImpl(
+          artifactAddress = "com.example:j:1.0",
+          component = Component.parse("com.example:j:1.0"),
+          name = "",
+          artifact = File("/tmp/libs/j.jar"),
+          srcJars = emptyList(),
+          docJar = null,
+        )
+      val preResolvedMain =
+        IdePreResolvedModuleLibraryImpl(
+          buildId = "/tmp/build",
+          projectPath = ":lib",
+          variant = "debug",
+          lintJar = null,
+          sourceSet = IdeModuleWellKnownSourceSet.MAIN,
+        )
+      val preResolvedCustom =
+        IdePreResolvedModuleLibraryImpl(
+          buildId = "/tmp/build",
+          projectPath = ":lib",
+          variant = "debug",
+          lintJar = null,
+          sourceSet = IdeModuleSourceSetImpl("custom", canBeConsumed = true),
+        )
+      val unresolvedModule =
+        IdeUnresolvedModuleLibraryImpl(
+          buildId = "/tmp/build",
+          projectPath = ":javaLib",
+          variant = null,
+          lintJar = null,
+          artifact = File("/tmp/javaLib.jar"),
+        )
+      val kmpModule = IdeUnresolvedKmpAndroidModuleLibraryImpl(buildId = "/tmp/build", projectPath = ":kmp", lintJar = null)
+      val unknownLib = IdeUnknownLibraryImpl("unknown:key:1.0")
+
+      val entries: List<Pair<String, () -> LibraryReference>> =
+        listOf(
+          "androidA" to { models.internAndroidLibrary(androidA) { androidA } },
+          "androidB" to { models.internAndroidLibrary(androidB) { androidB } },
+          "javaLib" to { models.internJavaLibrary(LibraryIdentity.fromIdeModel(javaLib)) { javaLib } },
+          "preResolvedCustom" to { models.internModuleLibrary(LibraryIdentity.fromIdeModel(preResolvedCustom)) { preResolvedCustom } },
+          "preResolvedMain" to { models.internModuleLibrary(LibraryIdentity.fromIdeModel(preResolvedMain)) { preResolvedMain } },
+          "unresolvedModule" to { models.internModuleLibrary(LibraryIdentity.fromIdeModel(unresolvedModule)) { unresolvedModule } },
+          "kmpModule" to { models.internModuleLibrary(LibraryIdentity.fromIdeModel(kmpModule)) { kmpModule } },
+          "unknownLib" to
+            {
+              models.internUnknownLibraryV2(
+                FakeLibrary(artifact = File("/tmp/u"), libraryInfo = FakeLibrary.FakeLibraryInfo("u", "k", "1"))
+              ) {
+                unknownLib
+              }
+            },
+        )
+
+      val ordered = if (reverse) entries.asReversed() else entries
+      val refsByLabel = ordered.associate { (label, internFn) -> label to internFn() }
+
+      // Build provisional classpaths referencing the libraries in a fixed per-module order using provisional references.
+      val moduleOrderLabels = entries.map { it.first }
+      val provisionalClasspath1 =
+        IdeDependenciesCoreDirect(
+          List(moduleOrderLabels.size) { dependencyIndex ->
+            IdeDependencyCoreImpl(
+              refsByLabel.getValue(moduleOrderLabels[dependencyIndex]),
+              if (dependencyIndex == 0) listOf(1, 2) else emptyList(),
+            )
+          }
+        )
+      val provisionalClasspath2 = IdeDependenciesCoreDirect(listOf(IdeDependencyCoreImpl(refsByLabel.getValue("androidB"), emptyList())))
+
+      // Before prepare(), lookup resolves provisional references while remapDependencies fails fast.
+      assertThrows(IllegalStateException::class.java) { models.remapDependencies(provisionalClasspath1) }
+      assertThat(provisionalClasspath1.dependencies.map { models.lookup(it.target) })
+        .containsExactly(androidA, androidB, javaLib, preResolvedCustom, preResolvedMain, unresolvedModule, kmpModule, unknownLib)
+        .inOrder()
+
+      models.prepare()
+      // Idempotent prepare() and post-prepare interning guard.
+      models.prepare()
+      assertThrows(IllegalStateException::class.java) {
+        models.internAndroidLibrary(ideAndroidLibrary("/tmp/libs/c", "com.example:c:1.0", "/tmp/libs/c/c.aar")) {
+          ideAndroidLibrary("/tmp/libs/c", "com.example:c:1.0", "/tmp/libs/c/c.aar")
+        }
+      }
+
+      val table = models.createLibraryTable()
+      val canonical1 = models.remapDependencies(provisionalClasspath1)
+      val canonical2 = models.remapDependencies(provisionalClasspath2)
+
+      // Canonical LibraryReference instances are shared across classpaths (zero per-edge duplication).
+      assertSame(canonical1.dependencies[1].target, canonical2.dependencies[0].target)
+      // Every canonical reference resolves to the expected finalized library in the table.
+      assertEquals(androidA.copy(name = "com.example:a:1.0"), table.libraries[canonical1.dependencies[0].target.libraryIndex])
+      assertEquals(androidB.copy(name = "com.example:b:1.0"), table.libraries[canonical1.dependencies[1].target.libraryIndex])
+      assertEquals(javaLib.copy(name = "com.example:j:1.0"), table.libraries[canonical1.dependencies[2].target.libraryIndex])
+      assertEquals(preResolvedCustom, table.libraries[canonical1.dependencies[3].target.libraryIndex])
+      assertEquals(preResolvedMain, table.libraries[canonical1.dependencies[4].target.libraryIndex])
+      assertEquals(unresolvedModule, table.libraries[canonical1.dependencies[5].target.libraryIndex])
+      assertEquals(kmpModule, table.libraries[canonical1.dependencies[6].target.libraryIndex])
+      assertEquals(unknownLib, table.libraries[canonical1.dependencies[7].target.libraryIndex])
+      // Intra-classpath dependency indices are preserved unchanged.
+      assertEquals(listOf(1, 2), canonical1.dependencies[0].dependencies)
+      // When insertion order already matches canonical order, remapDependencies reuses the existing instance.
+      if (!reverse) {
+        assertSame(provisionalClasspath1, canonical1)
+      }
+
+      return table.libraries to canonical1
+    }
+
+    val (tableForward, classpathForward) = buildScenario(reverse = false)
+    val (tableReverse, classpathReverse) = buildScenario(reverse = true)
+    assertThat(tableForward).containsExactlyElementsIn(tableReverse).inOrder()
+    assertEquals(classpathForward, classpathReverse)
+  }
+
+  @Test
+  fun `concurrent interning produces identical canonical library table and remapped indices across runs`() {
+    val threadCount = 8
+    val libraryCount = 60
+
+    fun runConcurrent(reverseThreads: Boolean): Pair<List<IdeUnresolvedLibrary>, List<LibraryReference>> {
+      val models = InternedModels(File(BUILD_ROOT))
+      val startLatch = CountDownLatch(1)
+      val executor = Executors.newFixedThreadPool(threadCount)
+      try {
+        val futures =
+          (0 until threadCount).map { threadIndex ->
+            executor.submit(
+              Callable {
+                startLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                val order = if ((threadIndex % 2 == 0) xor reverseThreads) (0 until libraryCount) else (libraryCount - 1 downTo 0)
+                for (i in order) {
+                  val address = "com.example:lib-$i:1.0"
+                  val artifactPath = "/tmp/libs/lib-$i/artifact.aar"
+                  val extractFolder = "extractFolder${(threadIndex + i) % 3 + 1}"
+                  val library =
+                    FakeLibrary(
+                      artifact = File(artifactPath),
+                      androidLibraryData = FakeLibrary.FakeAndroidLibraryData(File(extractFolder).resolve("res")),
+                      libraryInfo = FakeLibrary.FakeLibraryInfo("com.example", "lib-$i", "1.0"),
+                    )
+                  models.internAndroidLibraryV2(library) { ideAndroidLibrary(extractFolder, address, artifactPath) }
+                }
+              }
+            )
+          }
+        startLatch.countDown()
+        futures.forEach { it.get(TIMEOUT_SECONDS, TimeUnit.SECONDS) }
+      } finally {
+        executor.shutdownNow()
+      }
+
+      models.prepare()
+      val table = models.createLibraryTable()
+      val canonicalRefs =
+        (0 until libraryCount).map { i ->
+          val key =
+            LibraryIdentity.fromLibrary(
+              FakeLibrary(
+                artifact = File("/tmp/libs/lib-$i/artifact.aar"),
+                libraryInfo = FakeLibrary.FakeLibraryInfo("com.example", "lib-$i", "1.0"),
+              )
+            )
+          models.canonicalReference(models.getLibraryByKey(key)!!)
+        }
+      return table.libraries to canonicalRefs
+    }
+
+    val (baselineTable, baselineRefs) = runConcurrent(reverseThreads = false)
+    repeat(5) { attempt ->
+      val (table, refs) = runConcurrent(reverseThreads = attempt % 2 == 1)
+      assertThat(table).containsExactlyElementsIn(baselineTable).inOrder()
+      assertEquals(baselineRefs, refs)
+    }
+  }
+
+  @Test
+  fun `projectReferenceToArtifactClasspathMap picks deterministic consumer and shares canonical classpath`() {
+    val buildId = BuildId(File(BUILD_ROOT))
+    val targetLibId = ClasspathIdentifier(buildId, ":lib", IdeModuleWellKnownSourceSet.MAIN, ClasspathType.RUNTIME)
+
+    fun runWithConsumerOrder(appBFirst: Boolean): Pair<IdeDependenciesCoreDirect, Int> {
+      val models = InternedModels(File(BUILD_ROOT))
+      val libA = ideAndroidLibrary("/tmp/libs/a", "com.example:a:1.0", "/tmp/libs/a/a.aar")
+      val libB = ideAndroidLibrary("/tmp/libs/b", "com.example:b:1.0", "/tmp/libs/b/b.aar")
+      val refA = models.internAndroidLibrary(libA) { libA }
+      val refB = models.internAndroidLibrary(libB) { libB }
+
+      val appAClasspath =
+        IdeDependenciesCoreDirect(listOf(IdeDependencyCoreImpl(refA, listOf(1)), IdeDependencyCoreImpl(refB, emptyList())))
+      val appBClasspath = IdeDependenciesCoreDirect(listOf(IdeDependencyCoreImpl(refB, emptyList())))
+      val remappedAppAClasspath = lazy { models.remapDependencies(appAClasspath) }
+      val remappedAppBClasspath = lazy { models.remapDependencies(appBClasspath) }
+      val appAClasspathId = ClasspathIdentifier(buildId, ":appA", IdeModuleWellKnownSourceSet.MAIN, ClasspathType.RUNTIME)
+      val appBClasspathId = ClasspathIdentifier(buildId, ":appB", IdeModuleWellKnownSourceSet.MAIN, ClasspathType.RUNTIME)
+
+      if (appBFirst) {
+        models.addProjectReferenceToArtifactClasspath(targetLibId, appBClasspathId, "debug", remappedAppBClasspath, dependencyIndex = 0)
+        models.addProjectReferenceToArtifactClasspath(targetLibId, appAClasspathId, "debug", remappedAppAClasspath, dependencyIndex = 0)
+      } else {
+        models.addProjectReferenceToArtifactClasspath(targetLibId, appAClasspathId, "debug", remappedAppAClasspath, dependencyIndex = 0)
+        models.addProjectReferenceToArtifactClasspath(targetLibId, appBClasspathId, "debug", remappedAppBClasspath, dependencyIndex = 0)
+      }
+
+      models.prepare()
+      val resolved = models.getProjectReferenceToArtifactClasspath(targetLibId)!!
+      val ownerCanonical = remappedAppAClasspath.value
+      // Consumer and IdeDependenciesCoreRef share the exact same canonical IdeDependenciesCoreDirect instance.
+      assertSame(ownerCanonical, resolved.first)
+      return resolved
+    }
+
+    val first = runWithConsumerOrder(appBFirst = false)
+    val second = runWithConsumerOrder(appBFirst = true)
+    assertEquals(first, second)
+    assertThat(first.first.dependencies).hasSize(2)
+  }
+
+  @Test
+  fun `createLibraryTable without prepare keeps provisional indices aligned for stub callers`() {
+    val models = InternedModels(File(BUILD_ROOT))
+    val libZ = ideAndroidLibrary("/tmp/libs/z", "com.example:z:1.0", "/tmp/libs/z/z.aar")
+    val libA = ideAndroidLibrary("/tmp/libs/a", "com.example:a:1.0", "/tmp/libs/a/a.aar")
+
+    val refZ = models.internAndroidLibrary(libZ) { libZ }
+    val refA = models.internAndroidLibrary(libA) { libA }
+    val table = models.createLibraryTable()
+
+    assertEquals(libZ.copy(name = "com.example:z:1.0"), table.libraries[refZ.libraryIndex])
+    assertEquals(libA.copy(name = "com.example:a:1.0"), table.libraries[refA.libraryIndex])
+  }
+
+  @Test
+  fun `prepare breaks display name collisions deterministically when sourceLibrary is null`() {
+    val sdkJarA = File("C:\\sdk\\a.jar")
+    val sdkJarB = File("C:\\sdk\\b.jar")
+    // Both addresses collapse to the same display name ("C") in convertToLibraryName via substringBefore(":").
+    val javaLibA =
+      IdeJavaLibraryImpl(
+        artifactAddress = "${ModelCache.LOCAL_JARS}:${sdkJarA.path}:unspecified",
+        component = null,
+        name = "",
+        artifact = sdkJarA,
+        srcJars = emptyList(),
+        docJar = null,
+      )
+    val javaLibB =
+      IdeJavaLibraryImpl(
+        artifactAddress = "${ModelCache.LOCAL_JARS}:${sdkJarB.path}:unspecified",
+        component = null,
+        name = "",
+        artifact = sdkJarB,
+        srcJars = emptyList(),
+        docJar = null,
+      )
+    val androidLibA = ideAndroidLibrary("/tmp/extract/a", "com.example:dup:1.0", "/tmp/dup.aar")
+    val androidLibB = ideAndroidLibrary("/tmp/extract/b", "com.example:dup:1.0", "/tmp/dup.aar")
+
+    fun buildTable(reverse: Boolean): List<IdeUnresolvedLibrary> {
+      val models = InternedModels(File(BUILD_ROOT))
+      val internCalls =
+        listOf(
+          { models.internJavaLibrary(LibraryIdentity.fromFile(sdkJarA)) { javaLibA } },
+          { models.internJavaLibrary(LibraryIdentity.fromFile(sdkJarB)) { javaLibB } },
+          { models.internAndroidLibrary(androidLibA) { androidLibA } },
+          { models.internAndroidLibrary(androidLibB) { androidLibB } },
+        )
+      (if (reverse) internCalls.asReversed() else internCalls).forEach { it() }
+      models.prepare()
+      return models.createLibraryTable().libraries
+    }
+
+    val forward = buildTable(reverse = false)
+    val reversed = buildTable(reverse = true)
+    assertThat(forward).containsExactlyElementsIn(reversed).inOrder()
+    assertThat(forward.map { (it as IdeArtifactLibrary).name })
+      .containsExactly("com.example:dup:1.0", "com.example:dup:1.0 (1)", "C", "C (1)")
+      .inOrder()
   }
 
   private class UnsafeCachingEdgeView : InvocationHandler {
