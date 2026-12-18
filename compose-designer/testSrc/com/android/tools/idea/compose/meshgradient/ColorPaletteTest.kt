@@ -33,7 +33,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollAction
@@ -563,5 +565,47 @@ class ColorPaletteTest {
     assertEquals(initialSize - 1, state.availableColors.size)
     assertFalse(colorToDelete in state.availableColors)
     assertEquals(1, announcements.size)
+  }
+
+  @Test
+  fun resetPointsAndConstrainEdgeAreDisabledWhenShowPointsIsUnchecked() {
+    val state = GradientEditorState()
+    val movedOffset = Offset(0.2f, 0.25f)
+    state.updateMeshPoint(1, 1, movedOffset)
+    val announcements = mutableListOf<String>()
+    composeTestRule.setContent {
+      CompositionLocalProvider(LocalAccessibilityAnnouncer provides { announcements.add(it) }) {
+        MeshGradientEditorScreen(project = projectRule.project, state = state, isEditingExisting = true)
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val resetButton = composeTestRule.onNodeWithText(message("gradient.editor.mesh.reset.points"))
+    val showPointsCheckbox = composeTestRule.onNodeWithText(message("gradient.editor.mesh.show.points"))
+    val constrainEdgeCheckbox = composeTestRule.onNodeWithText(message("gradient.editor.mesh.constrain.edge"))
+
+    resetButton.assertIsEnabled()
+    constrainEdgeCheckbox.assertIsEnabled()
+
+    showPointsCheckbox.performClick()
+    composeTestRule.waitForIdle()
+
+    assertFalse(state.showPoints)
+    resetButton.assertIsNotEnabled()
+    constrainEdgeCheckbox.assertIsNotEnabled()
+
+    resetButton.performClick()
+    constrainEdgeCheckbox.performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(movedOffset, state.meshPoints[1][1].position)
+    assertTrue(state.constrainEdgePoints)
+    assertTrue(announcements.isEmpty())
+
+    showPointsCheckbox.performClick()
+    composeTestRule.waitForIdle()
+
+    assertTrue(state.showPoints)
+    resetButton.assertIsEnabled()
+    constrainEdgeCheckbox.assertIsEnabled()
   }
 }

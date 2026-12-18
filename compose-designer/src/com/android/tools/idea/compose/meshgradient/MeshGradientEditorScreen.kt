@@ -513,7 +513,8 @@ internal fun MeshGradientEditorScreen(
                 onClick = {
                   state.distributeMeshPointsEvenly()
                   currentAnnouncer(message("gradient.editor.announcement.mesh.points.reset"))
-                }
+                },
+                enabled = state.showPoints,
               ) {
                 Text(message("gradient.editor.mesh.reset.points"))
               }
@@ -532,6 +533,7 @@ internal fun MeshGradientEditorScreen(
               text = message("gradient.editor.mesh.constrain.edge"),
               checked = state.constrainEdgePoints,
               onCheckedChange = { state.constrainEdgePoints = it },
+              enabled = state.showPoints,
             )
           }
 
