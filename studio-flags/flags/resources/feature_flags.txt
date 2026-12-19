@@ -206,6 +206,7 @@ studiobot.askgemini.include.build.files.in.context=PREVIEW
 studiobot.central.tool.token.capping.enabled=COMPLETE:2026
 studiobot.chat.context.attachment.changes=INTERNAL
 studiobot.conversation.fork.enabled=PREVIEW
+studiobot.conversation.search.enabled=INTERNAL
 studiobot.editor.action.context.enabled=INTERNAL
 studiobot.editor.ai.multifile.transform.output.enabled=INTERNAL
 studiobot.editor.ai.render.tool.rollback.enabled=COMPLETE:2026
