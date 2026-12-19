@@ -16,6 +16,7 @@
 package com.android.tools.idea.streaming.device
 
 import com.android.SdkConstants.PRIMARY_DISPLAY_ID
+import com.android.sdklib.AndroidApiLevel
 import com.android.sdklib.AndroidVersion
 import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceProperties
@@ -24,11 +25,12 @@ import com.android.testutils.waitForCondition
 import com.android.tools.adblib.testutils.InitAdbLibApplicationServiceRule
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.asdriver.tests.AndroidSystem
+import com.android.tools.asdriver.tests.Workspace
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.streaming.core.DisplayType
 import com.android.tools.idea.streaming.startAdbAndWait
-import com.android.tools.idea.streaming.startQemuNextEmulator
+import com.android.tools.idea.streaming.startEmulator
 import com.android.tools.idea.testing.flags.overrideForTest
 import com.android.tools.testlib.Adb
 import com.android.tools.testlib.Emulator
@@ -49,6 +51,7 @@ import java.awt.Component
 import java.awt.Dimension
 import java.io.IOException
 import java.nio.file.Files
+import java.util.Properties
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.swing.JScrollPane
@@ -61,13 +64,16 @@ import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
 
+private val DEFAULT_SYSTEM_IMAGE = Emulator.SystemImage.API_37_2
 private const val EVENT_LOGGER_INSTALLATION_MAX_RETRIES = 3
 
 /**
  * Starts an emulator, creates a [DeviceView] that starts screen sharing on the emulator, and installs the event logger app. Intended to be
  * used as a class rule since starting an emulator is expensive. The test class using this rule has to be annotated with `@RunsInEdt`.
  */
-class ScreenSharingAgentRule : TestRule {
+class ScreenSharingAgentRule(private val systemImage: Emulator.SystemImage = DEFAULT_SYSTEM_IMAGE) : TestRule {
+  val androidVersion: AndroidVersion by lazy { systemImage.androidVersion() }
+
   private val system: AndroidSystem = AndroidSystem.basic()
   private val projectRule = ProjectRule()
   private val disposableRule = DisposableRule()
@@ -98,16 +104,17 @@ class ScreenSharingAgentRule : TestRule {
   private val isAgentRunning: Boolean
     get() = sessionDisposable != null
 
-  private val emptyDeviceConfiguration =
+  private val emptyDeviceConfiguration by lazy {
     DeviceConfiguration(
       DeviceProperties.buildForTest {
         icon = StudioIcons.DeviceExplorer.PHYSICAL_DEVICE_PHONE
-        androidVersion = AndroidVersion(37, 2)
+        androidVersion = this@ScreenSharingAgentRule.androidVersion
         manufacturer = "Google"
         model = "Pixel 10 Pro XL"
         isRemote = false
       }
     )
+  }
 
   override fun apply(base: Statement, description: Description): Statement {
     return object : Statement() {
@@ -356,7 +363,7 @@ class ScreenSharingAgentRule : TestRule {
     StudioFlags.DEVICE_MIRRORING_TRACE_CLIPBOARD_SYNCHRONIZATION.overrideForTest(true, disposable)
 
     adb = system.startAdbAndWait(LONG_DEVICE_OPERATION_TIMEOUT)
-    emulator = system.startQemuNextEmulator(adb, adbTimeout = LONG_DEVICE_OPERATION_TIMEOUT)
+    emulator = system.startEmulator(adb, systemImage, adbTimeout = LONG_DEVICE_OPERATION_TIMEOUT)
 
     // Wait for post-boot broadcasts and resource overlays (e.g. device cutout overlay) to finish applying
     // so EventLoggingActivity isn't relaunched mid-test.
@@ -437,6 +444,20 @@ class ScreenSharingAgentRule : TestRule {
      * Shared rule instance so multiple test classes in [ScreenSharingAgentTestSuite] reuse one emulator while remaining runnable
      * standalone.
      */
-    val shared: ScreenSharingAgentRule by lazy { ScreenSharingAgentRule() }
+    val shared: ScreenSharingAgentRule by lazy {
+      val image = System.getProperty(SYSTEM_IMAGE_PROPERTY)?.let(Emulator.SystemImage::valueOf) ?: DEFAULT_SYSTEM_IMAGE
+      ScreenSharingAgentRule(image)
+    }
+
+    private const val SYSTEM_IMAGE_PROPERTY = "screen.sharing.agent.test.system.image"
+
+    private fun Emulator.SystemImage.androidVersion(): AndroidVersion {
+      val sourceProperties = Workspace.getRoot(path).resolve("source.properties")
+      val properties = Properties().apply { Files.newBufferedReader(sourceProperties).use(::load) }
+      val apiString = properties.getProperty("AndroidVersion.ApiLevel") ?: error("Missing AndroidVersion.ApiLevel in $sourceProperties")
+      val apiLevel = AndroidApiLevel.fromString(apiString) ?: error("Invalid AndroidVersion.ApiLevel '$apiString' in $sourceProperties")
+      val codeName = properties.getProperty("AndroidVersion.CodeName")?.ifEmpty { null }
+      return AndroidVersion(apiLevel, codeName, null, true)
+    }
   }
 }

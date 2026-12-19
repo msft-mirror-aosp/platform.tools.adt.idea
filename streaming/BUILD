@@ -189,6 +189,32 @@ iml_test(
 )
 
 iml_test(
+    name = "ScreenSharingAgentApi33Test",
+    size = "large",  # Involves starting an emulator, and running multiple tests on that emulator
+    data = [
+        "//prebuilts/studio/sdk:emulator",
+        "//prebuilts/studio/sdk:platform-tools",
+        "//prebuilts/studio/sdk:system_image_android-33_default",
+        "//tools/adt/idea/streaming/integration/event-logger",
+        "//tools/adt/idea/streaming/screen-sharing-agent",
+        "//tools/adt/idea/streaming/screen-sharing-agent:native/x86_64/libscreen-sharing-agent.so",
+    ],
+    jvm_flags = emulator_test_jvm_flags(
+        "//prebuilts/studio/sdk:system_image_android-33_default",
+    ) + [
+        "-Dscreen.sharing.agent.test.system.image=API_33",
+    ],
+    module = ":intellij.android.streaming.integration",
+    tags = [
+        "noci:studio-win",
+    ],
+    tags_linux = ["block-network"],
+    tags_mac = ["manual"],
+    tags_windows = ["manual"],
+    test_class = "com.android.tools.idea.streaming.device.ScreenSharingAgentTestSuite",
+)
+
+iml_test(
     name = "EmulatorUiSettingsIntegrationTest",
     size = "large",  # Involves starting an emulator, and running a test on that emulator
     data = [

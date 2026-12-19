@@ -79,16 +79,17 @@ internal fun Adb.stopAndWait(timeout: Duration = 30.seconds) {
 }
 
 /**
- * Starts a `qemu-next` API 37.2 Pixel 10 Pro XL emulator with extra CPU and memory, waits for boot completion, and waits for ADB to see the
- * device.
+ * Starts an emulator with the given [systemImage] using a Pixel 10 Pro XL AVD configuration with extra CPU and memory, waits for boot
+ * completion, and waits for ADB to see the device.
  */
-internal fun AndroidSystem.startQemuNextEmulator(
+internal fun AndroidSystem.startEmulator(
   adb: Adb,
+  systemImage: Emulator.SystemImage,
   extraFlags: List<String> = emptyList(),
   bootTimeout: Duration = 3.minutes,
   adbTimeout: Duration = 60.seconds,
 ): Emulator {
-  val emulator = runEmulator(Emulator.SystemImage.API_37_2, extraFlags, PIXEL_10_PRO_XL_AVD_CONFIG)
+  val emulator = runEmulator(systemImage, extraFlags, PIXEL_10_PRO_XL_AVD_CONFIG)
   try {
     emulator.waitForBoot(bootTimeout.inWholeSeconds, TimeUnit.SECONDS)
     adb.waitForDevice(emulator, adbTimeout)
@@ -98,3 +99,14 @@ internal fun AndroidSystem.startQemuNextEmulator(
   }
   return emulator
 }
+
+/**
+ * Starts a `qemu-next` API 37.2 Pixel 10 Pro XL emulator with extra CPU and memory, waits for boot completion, and waits for ADB to see the
+ * device.
+ */
+internal fun AndroidSystem.startQemuNextEmulator(
+  adb: Adb,
+  extraFlags: List<String> = emptyList(),
+  bootTimeout: Duration = 3.minutes,
+  adbTimeout: Duration = 60.seconds,
+): Emulator = startEmulator(adb, Emulator.SystemImage.API_37_2, extraFlags, bootTimeout, adbTimeout)

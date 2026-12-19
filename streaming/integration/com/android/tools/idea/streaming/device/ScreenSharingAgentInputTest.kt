@@ -59,10 +59,16 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
    */
   private val includeSideMetaForKeyEvents: Boolean = useUInput
 
-  /** Tool type expected for touch events (`TOOL_TYPE_FINGER` for `InputManager`, `TOOL_TYPE_STYLUS` for `VirtualTablet`). */
-  private val touchToolType: Int = if (useUInput) TOOL_TYPE_STYLUS else TOOL_TYPE_FINGER
+  /**
+   * Whether pointer events go through `VirtualTablet` rather than `InputManager`. The agent restricts `VirtualTablet` to `feature_level >
+   * 36` (`controller.cc`), while `VirtualKeyboard` is used for `feature_level >= 29`.
+   */
+  private val usesVirtualTablet: Boolean = useUInput && agentRule.androidVersion.featureLevel > 36
 
-  private val hoverMetadata: String = if (useUInput) TOUCH_METADATA else MOUSE_METADATA
+  /** Tool type expected for touch events (`TOOL_TYPE_FINGER` for `InputManager`, `TOOL_TYPE_STYLUS` for `VirtualTablet`). */
+  private val touchToolType: Int = if (usesVirtualTablet) TOOL_TYPE_STYLUS else TOOL_TYPE_FINGER
+
+  private val hoverMetadata: String = if (usesVirtualTablet) TOUCH_METADATA else MOUSE_METADATA
 
   @Before
   fun setUp() {
@@ -286,9 +292,9 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
       executeDeviceAction("android.device.volume.down.button")
       waitForLogs(AKEYCODE_VOLUME_DOWN.downUp(), INPUT_TIMEOUT)
 
-      // The app doesn't receive key events for the Back button. It is notified through an OnBackInvokedCallback instead.
+      // Predictive back delivers an OnBackInvokedCallback by default on API 36+; earlier APIs deliver AKEYCODE_BACK unless opted in.
       executeDeviceAction("android.device.back.button")
-      waitForLog(".*: BACK INVOKED", INPUT_TIMEOUT)
+      waitForLogs(expectedBackLogs(), INPUT_TIMEOUT)
     }
   }
 
@@ -477,7 +483,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
       fakeUi.mouse.moveTo(outsideRight)
       PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
       // uinput: StopHovering ends hovering at the last hovered position; InputManager: at the edge of the display.
-      val exitCoordinates = if (useUInput) p3.coordinates else outsideRight.clampedCoordinates
+      val exitCoordinates = if (usesVirtualTablet) p3.coordinates else outsideRight.clampedCoordinates
       waitForLog(".*: MOTION EVENT: ACTION_HOVER_EXIT $exitCoordinates p=0\\.0 t=$TOOL_TYPE_STYLUS $hoverMetadata", INPUT_TIMEOUT)
 
       // Further pointer movement outside the display does not produce any hover events.
@@ -531,7 +537,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
         fakeUi.keyboard.release(VK_CONTROL)
       }
       PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-      if (useUInput) {
+      if (usesVirtualTablet) {
         // Controller releases virtual-tablet pointers in ascending ID order (pointer 0 before pointer 1).
         waitForLogs(
           listOf(
@@ -559,7 +565,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
     assertThat(deviceView.projectionRectangle).isNotNull()
 
     runEventLogger {
-      if (useUInput) {
+      if (usesVirtualTablet) {
         waitUntilAppRespondsToTouch(toolType = touchToolType)
 
         for (rotation in listOf(-3, 3, -1, 1)) {
@@ -601,7 +607,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
     assertThat(deviceView.projectionRectangle).isNotNull()
 
     runEventLogger {
-      if (useUInput) {
+      if (usesVirtualTablet) {
         waitUntilAppRespondsToTouch(toolType = touchToolType)
 
         for (rotation in listOf(3, -3, 1, -1)) {
@@ -648,7 +654,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
   }
 
   private fun EventLogStream.waitForHoverEnter(point: Point) {
-    if (useUInput) {
+    if (usesVirtualTablet) {
       waitForLog(".*: MOTION EVENT: ACTION_HOVER_ENTER ${point.coordinates} p=0\\.0 t=$TOOL_TYPE_STYLUS $hoverMetadata", INPUT_TIMEOUT)
     } else {
       waitForLogs(
@@ -817,6 +823,9 @@ private fun modifierMetaMask(keyCode: Int, includeSideMeta: Boolean): Int =
     AKEYCODE_CTRL_LEFT -> if (includeSideMeta) AMETA_CTRL_ON or AMETA_CTRL_LEFT_ON else AMETA_CTRL_ON
     else -> throw IllegalArgumentException("Unsupported modifier key code: $keyCode")
   }
+
+internal fun expectedBackLogs(): List<String> =
+  if (ScreenSharingAgentRule.shared.androidVersion.featureLevel >= 36) listOf(".*: BACK INVOKED") else AKEYCODE_BACK.downUp()
 
 internal fun waitForFirstFrame() {
   ScreenSharingAgentRule.shared.waitForFirstFrame()

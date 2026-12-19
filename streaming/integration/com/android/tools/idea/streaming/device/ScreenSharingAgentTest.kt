@@ -49,8 +49,10 @@ import java.util.concurrent.TimeoutException
 import java.util.regex.Pattern
 import kotlin.math.absoluteValue
 import kotlin.test.fail
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
 import org.junit.ClassRule
 import org.junit.Test
@@ -433,8 +435,11 @@ class ScreenSharingAgentTest {
     withSecondaryOverlayDisplay { overlayDisplay, secondaryView, secondaryUi ->
       val deviceController = deviceView.deviceController!!
       // Wait for the secondary display's home activity to finish its initial draw before `am start --display`; launching while its initial
-      // OPEN transition is still pending can wedge BLASTSyncEngine on that display.
-      waitForDisplayHomeDrawn(overlayDisplay.displayId)
+      // OPEN transition is still pending can wedge BLASTSyncEngine on that display. On API 33, OverlayDisplayAdapter sets
+      // shouldShowSystemDecorations=false and does not spawn a home activity.
+      if (agentRule.androidVersion.featureLevel >= 34) {
+        waitForDisplayHomeDrawn(overlayDisplay.displayId)
+      }
       runEventLogger(displayId = overlayDisplay.displayId) {
         waitUntilAppRespondsToTouch(secondaryView, secondaryUi)
 
@@ -477,7 +482,7 @@ class ScreenSharingAgentTest {
         // Shift focus back to the primary display so the action cannot rely on UNSPECIFIED_DISPLAY fallback.
         deviceController.sendControlMessage(KeyEventMessage(ACTION_DOWN_AND_UP, AKEYCODE_PAGE_DOWN, 0, PRIMARY_DISPLAY_ID))
         executeDeviceAction("android.device.back.button", secondaryView)
-        waitForLog(".*: BACK INVOKED", INPUT_TIMEOUT)
+        waitForLogs(expectedBackLogs(), INPUT_TIMEOUT)
       }
     }
   }
@@ -513,11 +518,35 @@ class ScreenSharingAgentTest {
 
       // Wait for sleep to settle and confirm the locked state before waking: waiting avoids racing SystemUI's transient STARTING_TO_SLEEP
       // false toggle, and checking before wakeup handles KEYCODE_WAKEUP waking an insecure swipe lock screen directly to gone.
-      adb.runCommand("shell", "input", "keyevent", "KEYCODE_SLEEP", emulator = emulator) {
-        waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+      // On API < 37 (before KeyguardServiceDelegate assigned mKeyguardService before calling addStateMonitorCallback), an early
+      // onShowingStateChanged(false) callback during boot can race with that assignment, leaving WindowManagerService's cached
+      // mDispatchedKeyguardLockedState stuck at true while isKeyguardLocked() is false. That suppresses the first false -> true
+      // notification after boot; waking and dismissing once dispatches false and resyncs the cache.
+      val maxLockAttempts = if (agentRule.androidVersion.featureLevel < 37) 2 else 1
+      for (attempt in 1..maxLockAttempts) {
+        adb.runCommand("shell", "input", "keyevent", "KEYCODE_SLEEP", emulator = emulator) {
+          waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+        }
+        waitForWakefulness("Asleep|Dozing")
+        val lockTimeout = if (attempt < maxLockAttempts) SHORT_DEVICE_OPERATION_TIMEOUT else LONG_DEVICE_OPERATION_TIMEOUT
+        try {
+          waitForCondition(lockTimeout) { deviceController.isLockScreenActive && observedStates.lastOrNull() == true }
+          break
+        } catch (e: TimeoutException) {
+          if (attempt == maxLockAttempts) throw e
+          adb.runCommand("shell", "input", "keyevent", "KEYCODE_WAKEUP", emulator = emulator) {
+            waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+          }
+          waitForWakefulness("Awake")
+          executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
+            adb.runCommand("shell", "wm", "dismiss-keyguard", emulator = emulator) {
+              waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+            }
+            waitForKeyguardHidden(5.seconds)
+          }
+          waitForCondition(SHORT_DEVICE_OPERATION_TIMEOUT) { !deviceController.isLockScreenActive }
+        }
       }
-      waitForWakefulness("Asleep|Dozing")
-      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { deviceController.isLockScreenActive && observedStates.lastOrNull() == true }
       adb.runCommand("shell", "input", "keyevent", "KEYCODE_WAKEUP", emulator = emulator) {
         waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
       }
@@ -571,6 +600,17 @@ class ScreenSharingAgentTest {
       emulator = emulator,
     ) {
       waitForLog("READY", LONG_DEVICE_OPERATION_TIMEOUT)
+    }
+  }
+
+  private fun waitForKeyguardHidden(timeout: Duration) {
+    adb.runCommand(
+      "shell",
+      $$"until out=$(dumpsys window policy); echo \"$out\" | grep -qE '^[[:space:]]+showing=false$' && " +
+        $$"echo \"$out\" | grep -qE '^[[:space:]]+mIsShowing=false$'; do sleep 0.1; done && echo READY",
+      emulator = emulator,
+    ) {
+      waitForLog("READY", timeout)
     }
   }
 
@@ -667,8 +707,14 @@ class ScreenSharingAgentTest {
   fun videoCodecs() {
     var defaultSessionRestored = false
     try {
-      // Only codecs with both a software encoder on the emulator and a bundled FFmpeg decoder (OsVideoDecoder is absent on Linux RBE).
-      for (codec in listOf("vp8", "vp9", "av01")) {
+      // Only codecs with both a software encoder on the emulator and a bundled FFmpeg decoder (OsVideoDecoder is absent on Linux RBE; the
+      // software AV1 encoder was added in API 34).
+      val codecs = buildList {
+        add("vp8")
+        add("vp9")
+        if (agentRule.androidVersion.featureLevel >= 34) add("av01")
+      }
+      for (codec in codecs) {
         agentRule.restartAgent { StudioFlags.DEVICE_MIRRORING_VIDEO_CODEC.overrideForTest(codec, it) }
         val process = checkNotNull(agentRule.getAgentProcess()) { "Screen sharing agent is not running for codec $codec" }
         assertThat(process.second).contains("--codec=$codec")
@@ -828,6 +874,7 @@ class ScreenSharingAgentTest {
 
   @Test
   fun keyEvents_unicodeCharacters() {
+    assumeTrue("Requires Gboard with WebDebugBridge silent Unicode composition (API 37+)", agentRule.androidVersion.featureLevel >= 37)
     // Wait for the first frame so DeviceView transitions to CONNECTED and starts clipboard synchronization.
     waitForFirstFrame()
 
@@ -973,39 +1020,42 @@ class ScreenSharingAgentTest {
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         waitForLogs(p2.clickLogs(), INPUT_TIMEOUT)
 
-        // Case 2: An invalid mid-gesture injection causes the agent to call InjectCancelMotionEvent
-        // so subsequent gestures are not rejected by Android's InputDispatcher.
-        pointerDown = true
-        deviceController.sendControlMessage(
-          MotionEventMessage(
-            listOf(MotionEventMessage.Pointer(deviceP1.x, deviceP1.y, 0)),
-            MotionEventMessage.ACTION_DOWN,
-            0,
-            0,
-            PRIMARY_DISPLAY_ID,
-            false,
+        // Case 2: An invalid mid-gesture injection causes the agent to call InjectCancelMotionEvent so subsequent gestures are not rejected
+        // by Android's InputDispatcher. Strict rejection of duplicate ACTION_DOWN was introduced after API 33; on API 33 InputDispatcher
+        // accepts the duplicate and synthesizes ACTION_CANCEL itself without triggering InjectCancelMotionEvent.
+        if (agentRule.androidVersion.featureLevel >= 34) {
+          pointerDown = true
+          deviceController.sendControlMessage(
+            MotionEventMessage(
+              listOf(MotionEventMessage.Pointer(deviceP1.x, deviceP1.y, 0)),
+              MotionEventMessage.ACTION_DOWN,
+              0,
+              0,
+              PRIMARY_DISPLAY_ID,
+              false,
+            )
           )
-        )
-        waitForLog(p1.pressLog(), INPUT_TIMEOUT)
+          waitForLog(p1.pressLog(), INPUT_TIMEOUT)
 
-        // Injecting a second ACTION_DOWN for the same pointer without ACTION_UP is rejected by InputDispatcher.
-        deviceController.sendControlMessage(
-          MotionEventMessage(
-            listOf(MotionEventMessage.Pointer(deviceP1.x, deviceP1.y, 0)),
-            MotionEventMessage.ACTION_DOWN,
-            0,
-            0,
-            PRIMARY_DISPLAY_ID,
-            false,
+          // Injecting a second ACTION_DOWN for the same pointer without ACTION_UP is rejected by InputDispatcher.
+          deviceController.sendControlMessage(
+            MotionEventMessage(
+              listOf(MotionEventMessage.Pointer(deviceP1.x, deviceP1.y, 0)),
+              MotionEventMessage.ACTION_DOWN,
+              0,
+              0,
+              PRIMARY_DISPLAY_ID,
+              false,
+            )
           )
-        )
-        waitForLog(".*: TOUCH EVENT: ACTION_CANCEL \\(0\\.0,0\\.0\\) p=0\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA", INPUT_TIMEOUT)
-        pointerDown = false
+          waitForLog(".*: TOUCH EVENT: ACTION_CANCEL \\(0\\.0,0\\.0\\) p=0\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA", INPUT_TIMEOUT)
+          pointerDown = false
 
-        // Subsequent normal click still succeeds after agent-initiated cancellation.
-        fakeUi.mouse.click(p2.x, p2.y)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        waitForLogs(p2.clickLogs(), INPUT_TIMEOUT)
+          // Subsequent normal click still succeeds after agent-initiated cancellation.
+          fakeUi.mouse.click(p2.x, p2.y)
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          waitForLogs(p2.clickLogs(), INPUT_TIMEOUT)
+        }
       } finally {
         if (pointerDown) {
           runCatching {
