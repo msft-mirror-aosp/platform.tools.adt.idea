@@ -38,6 +38,7 @@ enum {
 constexpr int TYPE_REMOTE_SUBMIX = 25;  // See https://developer.android.com/reference/android/media/AudioDeviceInfo#TYPE_REMOTE_SUBMIX
 
 constexpr int MAX_SUBSEQUENT_ERRORS = 5;
+constexpr int64_t DEQUE_TIMEOUT_US = 20000;
 constexpr int AUDIO_FORMAT = AAUDIO_FORMAT_PCM_I16;
 
 // From https://developer.android.com/reference/android/media/AudioManager.
@@ -80,7 +81,6 @@ bool RemoteSubmixReader::Start(CodecHandle* codec_handle) {
     codec_handle_ = codec_handle;
     if (!StartAudioStream()) {
       reader_stopped_ = true;
-      codec_handle_->Stop();
       fprintf(stderr, "NOTIFICATION Unable start the audio stream\n");
       return false;
     }
@@ -101,7 +101,10 @@ bool RemoteSubmixReader::StartAudioStream() {
   AAudioStreamBuilder_setSampleRate(stream_builder_, sample_rate_);
   AAudioStreamBuilder_setChannelCount(stream_builder_, num_channels_);
   AAudioStreamBuilder_setFormat(stream_builder_, AUDIO_FORMAT);
-  AAudioStreamBuilder_setPerformanceMode(stream_builder_, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+  // r_submix has no low-latency/FAST input flags; requesting LOW_LATENCY makes AudioFlinger close
+  // and immediately reopen the single r_submix pipe, which can race with adev_close_input_stream()
+  // and fail with AAUDIO_ERROR_INVALID_STATE.
+  AAudioStreamBuilder_setPerformanceMode(stream_builder_, AAUDIO_PERFORMANCE_MODE_NONE);
   AAudioStreamBuilder_setDataCallback(stream_builder_, AudioDataCallback, this);
 
   result = AAudioStreamBuilder_openStream(stream_builder_, &stream_);
@@ -128,9 +131,8 @@ bool RemoteSubmixReader::StartAudioStream() {
 void RemoteSubmixReader::Stop() {
   if (!reader_stopped_.exchange(true)) {
     Log::D("Stopping audio stream");
-    codec_handle_->Stop();
-    DeleteAudioStreamAndBuilder();
   }
+  DeleteAudioStreamAndBuilder();
 }
 
 void RemoteSubmixReader::DeleteAudioStreamAndBuilder() {
@@ -168,14 +170,17 @@ aaudio_data_callback_result_t RemoteSubmixReader::ConsumeAudioData(AAudioStream*
 
   size_t data_size = num_frames * num_channels_ * sizeof(int16_t);
   while (data_size > 0) {
-    if (reader_stopped_) {
+    if (reader_stopped_ || codec_handle_->IsStopRequested()) {
       return AAUDIO_CALLBACK_RESULT_STOP;
     }
     CodecInputBuffer codec_input(codec_handle_->codec(), "Audio: ");
-    if (!codec_input.Deque(-1)) {
+    if (!codec_input.Deque(DEQUE_TIMEOUT_US)) {
+      if (codec_input.index == AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
+        continue;
+      }
       return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
-    if (reader_stopped_) {
+    if (reader_stopped_ || codec_handle_->IsStopRequested()) {
       return AAUDIO_CALLBACK_RESULT_STOP;
     }
     auto size = min(data_size, codec_input.size);
@@ -185,13 +190,15 @@ aaudio_data_callback_result_t RemoteSubmixReader::ConsumeAudioData(AAudioStream*
     if (reader_stopped_) {
       return AAUDIO_CALLBACK_RESULT_STOP;
     }
-    if (!queued_ok && ++consequent_queue_error_count_ >= MAX_SUBSEQUENT_ERRORS) {
+    if (queued_ok) {
+      consequent_queue_error_count_ = 0;
+    } else if (++consequent_queue_error_count_ >= MAX_SUBSEQUENT_ERRORS) {
       Log::E("Audio streaming stopped due to repeated errors while queuing data");
       fprintf(stderr, "NOTIFICATION Audio streaming stopped due to repeated errors while queuing data\n");
-      Stop();
+      reader_stopped_ = true;
+      codec_handle_->RequestStop();
       return AAUDIO_CALLBACK_RESULT_STOP;
     }
-    consequent_queue_error_count_ = 0;
     data_size -= size;
   }
   return AAUDIO_CALLBACK_RESULT_CONTINUE;

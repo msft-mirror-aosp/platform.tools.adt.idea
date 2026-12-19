@@ -43,7 +43,6 @@ private:
   // Returns true if audio capture started successfully.
   bool StartAudioCapture();
   void StopAudioCapture();
-  void StopCodec();
 
   SocketWriter* writer_;
   AudioReader* audio_reader_ = nullptr;

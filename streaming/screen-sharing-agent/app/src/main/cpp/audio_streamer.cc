@@ -41,6 +41,7 @@ enum {
 
 constexpr int AUDIO_SAMPLE_RATE = 48000; // TODO: Consider changing to 44100.
 constexpr int MAX_SUBSEQUENT_ERRORS = 5;
+constexpr int64_t DEQUE_TIMEOUT_US = 20000;
 constexpr int CHANNEL_COUNT = 2;
 constexpr int CHANNEL_MASK = AAUDIO_CHANNEL_STEREO;
 constexpr int BIT_RATE = 128000;
@@ -98,22 +99,30 @@ void AudioStreamer::Start() {
 
 void AudioStreamer::Stop() {
   thread_handle_.Stop();
-  StopCodec();
+  thread_handle_.Join();
 }
 
 void AudioStreamer::Run() {
   if (!StartAudioCapture()) {
-    fprintf(stderr, "NOTIFICATION Unable to start audio streaming\n");
+    bool stopping = thread_handle_.IsStopping();
+    StopAudioCapture();
+    if (!stopping) {
+      fprintf(stderr, "NOTIFICATION Unable to start audio streaming\n");
+    }
     return;
   }
 
   bool continue_streaming = true;
   consequent_deque_error_count_ = 0;
-  while (continue_streaming && !thread_handle_.IsStopping() && !codec_handle_->IsStopped()) {
+  while (continue_streaming && !thread_handle_.IsStopping() && !codec_handle_->IsStopRequested()) {
     CodecOutputBuffer codec_buffer(codec_handle_->codec(), "Audio: ");
-    if (!codec_buffer.Deque(-1)) {
-      if (codec_handle_->IsStopped()) {
+    if (!codec_buffer.Deque(DEQUE_TIMEOUT_US)) {
+      if (thread_handle_.IsStopping() || codec_handle_->IsStopRequested()) {
         break;
+      }
+      int error = codec_buffer.error_code();
+      if (error == AMEDIACODEC_INFO_TRY_AGAIN_LATER || error == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+        continue;
       }
       if (++consequent_deque_error_count_ >= MAX_SUBSEQUENT_ERRORS) {
         Log::E("Audio: streaming stopped due to repeated encoder errors");
@@ -138,12 +147,6 @@ void AudioStreamer::Run() {
   StopAudioCapture();
 }
 
-void AudioStreamer::StopCodec() {
-  if (codec_handle_ != nullptr) {
-    codec_handle_->Stop();
-  }
-}
-
 bool AudioStreamer::StartAudioCapture() {
   MediaCodec codec = AMediaCodec_createEncoderByType(MIME_TYPE);
   if (codec.IsNull()) {
@@ -164,6 +167,9 @@ bool AudioStreamer::StartAudioCapture() {
 
   bool use_audio_record = Agent::feature_level() >= 34;
   for (;;) {
+    if (thread_handle_.IsStopping()) {
+      return false;
+    }
     if (use_audio_record) {
       Log::D("Audio: using AudioRecordReader");
       audio_reader_ = new AudioRecordReader(CHANNEL_COUNT, AUDIO_SAMPLE_RATE);
@@ -187,6 +193,12 @@ bool AudioStreamer::StartAudioCapture() {
 
 void AudioStreamer::StopAudioCapture() {
   thread_handle_.Stop();
+  if (codec_handle_ != nullptr) {
+    codec_handle_->RequestStop();
+  }
+  // Stop and destroy the reader before stopping/deleting the codec so no thread invokes
+  // AMediaCodec_dequeueInputBuffer() concurrently with AMediaCodec_stop() (which can trigger
+  // MediaCodec's CHECK(mActivityNotify == NULL)).
   if (audio_reader_ != nullptr) {
     audio_reader_->Stop();
   }

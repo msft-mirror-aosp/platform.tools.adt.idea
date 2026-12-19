@@ -16,6 +16,7 @@
 package com.android.tools.idea.streaming.device
 
 import com.android.SdkConstants.PRIMARY_DISPLAY_ID
+import com.android.testutils.TestUtils.getBinPath
 import com.android.testutils.waitForCondition
 import com.android.tools.adtui.swing.FakeMouse
 import com.android.tools.adtui.swing.FakeUi
@@ -31,11 +32,13 @@ import com.android.tools.tests.IdeaTestSuiteBase
 import com.android.utils.executeWithRetries
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.actionSystem.IdeActions
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.testFramework.replaceService
 import com.intellij.ui.components.JBScrollPane
 import java.awt.Color
 import java.awt.Dimension
@@ -44,13 +47,22 @@ import java.awt.Rectangle
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.awt.image.BufferedImage
+import java.lang.reflect.Proxy
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeoutException
 import java.util.regex.Pattern
+import javax.sound.sampled.AudioFormat
+import javax.sound.sampled.SourceDataLine
 import kotlin.math.absoluteValue
 import kotlin.test.fail
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
@@ -746,6 +758,128 @@ class ScreenSharingAgentTest {
     }
   }
 
+  @Test
+  fun audioStreaming() {
+    waitForFirstFrame()
+    val settings = DeviceMirroringSettings.getInstance()
+    val originalRedirectAudio = settings.redirectAudio
+    val deviceController = checkNotNull(deviceView.deviceController)
+    val recorder = RecordingAudioSink()
+    val serviceDisposable = Disposer.newDisposable("audioStreaming")
+    var savedMusicVolume: Int? = null
+    var defaultRestored = false
+    try {
+      ApplicationManager.getApplication()
+        .replaceService(
+          AudioSystemService::class.java,
+          object : AudioSystemService() {
+            override fun getSourceDataLine(audioFormat: AudioFormat): SourceDataLine = recorder.createSourceDataLine()
+          },
+          serviceDisposable,
+        )
+      settings.redirectAudio = true
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      runBlocking { deviceController.getDisplayConfigurations() }
+
+      // Wait until the audio stream opens and delivers its first PCM frame so STREAM_MUSIC targets the active remote-submix route
+      // (on API 33 RemoteSubmixReader receives volume-scaled output whose default emulator index can be very low).
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { recorder.format != null }
+      val (currentVolume, maxVolume) = getMusicVolumeRange()
+      savedMusicVolume = currentVolume
+      setMusicVolume(maxVolume)
+
+      val toneHz = 480
+      runToneGenerator(toneHz) {
+        try {
+          waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { recorder.matchesTone(toneHz, toleranceHz = 25, minPeak = 1000) }
+        } catch (e: TimeoutException) {
+          throw AssertionError("Expected ${toneHz} Hz audio tone was not received (${recorder.summary()})", e)
+        }
+        val format = checkNotNull(recorder.format)
+        assertThat(format.sampleRate).isEqualTo(48_000f)
+        assertThat(format.channels).isEqualTo(2)
+        assertThat(format.sampleSizeInBits).isEqualTo(16)
+        assertThat(format.encoding).isEqualTo(AudioFormat.Encoding.PCM_SIGNED)
+
+        // Disabling audio redirection sends StopAudioStreamMessage and stops writing decoded PCM frames even while the tone keeps playing.
+        savedMusicVolume?.let {
+          setMusicVolume(it)
+          savedMusicVolume = null
+        }
+        settings.redirectAudio = false
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        runBlocking { deviceController.getDisplayConfigurations() }
+        val quietSince = TimeSource.Monotonic.markNow()
+        waitForCondition(SHORT_DEVICE_OPERATION_TIMEOUT) {
+          quietSince.elapsedNow() >= 500.milliseconds && recorder.elapsedSinceLastWrite() >= 500.milliseconds
+        }
+        assertThat(deviceView.isConnected).isTrue()
+      }
+      settings.redirectAudio = originalRedirectAudio
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      defaultRestored = true
+    } finally {
+      savedMusicVolume?.let { runCatching { setMusicVolume(it) } }
+      if (!defaultRestored) {
+        settings.redirectAudio = false
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        runCatching { runBlocking { deviceController.getDisplayConfigurations() } }
+        settings.redirectAudio = originalRedirectAudio
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      }
+      Disposer.dispose(serviceDisposable)
+    }
+  }
+
+  private fun runToneGenerator(frequencyHz: Int, block: () -> Unit) {
+    val pkg = "com.android.tools.tonegenerator"
+    val apk = getBinPath("tools/adt/idea/streaming/integration/tone-generator/tone-generator.apk")
+    if (Files.notExists(apk)) {
+      fail("$apk does not exist.")
+    }
+    executeWithRetries<InterruptedException>(3) {
+      adb.runCommand("install", "-r", apk.toString(), emulator = emulator) { waitForLog("Success", LONG_DEVICE_OPERATION_TIMEOUT) }
+    }
+    var primaryFailure: Throwable? = null
+    try {
+      adb.runCommand(
+        "shell",
+        "am start -n $pkg/.ToneGeneratorActivity --ei frequency_hz $frequencyHz",
+        emulator = emulator,
+      ) {
+        waitForLog("Starting: Intent .*", LONG_DEVICE_OPERATION_TIMEOUT)
+      }
+      block()
+    } catch (t: Throwable) {
+      primaryFailure = t
+      throw t
+    } finally {
+      val stopFailure = runCatching {
+        adb.runCommand("shell", "am force-stop $pkg", emulator = emulator) { waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT) }
+      }
+        .exceptionOrNull()
+      if (stopFailure != null) {
+        if (primaryFailure == null) throw stopFailure
+        primaryFailure.addSuppressed(stopFailure)
+      }
+    }
+  }
+
+  private fun getMusicVolumeRange(): Pair<Int, Int> {
+    lateinit var range: Pair<Int, Int>
+    adb.runCommand("shell", "cmd", "media_session", "volume", "--stream", "3", "--get", emulator = emulator) {
+      val matcher = waitForLog(".*volume is (\\d+) in range \\[\\d+\\.\\.(\\d+)]", SHORT_DEVICE_OPERATION_TIMEOUT)
+      range = matcher.group(1).toInt() to matcher.group(2).toInt()
+    }
+    return range
+  }
+
+  private fun setMusicVolume(volume: Int) {
+    adb.runCommand("shell", "cmd", "media_session", "volume", "--stream", "3", "--set", volume.toString(), emulator = emulator) {
+      waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+    }
+  }
+
   private fun getSetting(namespace: String, key: String): String {
     lateinit var value: String
     adb.runCommand("shell", $$"echo \"VAL:$(settings get $$namespace $$key)\"", emulator = emulator) {
@@ -1190,5 +1324,141 @@ class ScreenSharingAgentTest {
       (red - expected.red).absoluteValue <= tolerance &&
         (green - expected.green).absoluteValue <= tolerance &&
         (blue - expected.blue).absoluteValue <= tolerance
+  }
+}
+
+private const val MAX_RECORDED_AUDIO_BYTES = 192_000 // 1 s of 48 kHz 16-bit stereo PCM.
+
+private class RecordingAudioSink {
+  private val chunks = ArrayDeque<ByteArray>()
+  private var bufferedBytes = 0
+  private var totalBytes = 0L
+  private var open = false
+  private var lastWriteMark: TimeMark? = null
+  private var maxPeak = 0
+  private var lastEstimatedHz = "[]"
+
+  @get:Synchronized
+  var format: AudioFormat? = null
+    private set
+
+  fun createSourceDataLine(): SourceDataLine =
+    Proxy.newProxyInstance(SourceDataLine::class.java.classLoader, arrayOf(SourceDataLine::class.java)) { proxy, method, args ->
+      when (method.name) {
+        "open" -> {
+          open(args?.firstOrNull() as? AudioFormat)
+          null
+        }
+        "write" -> append(args[0] as ByteArray, args[1] as Int, args[2] as Int)
+        "close" -> {
+          close()
+          null
+        }
+        "isOpen" -> isOpen()
+        "getFormat" -> format
+        "start",
+        "stop",
+        "flush",
+        "drain" -> null
+        "toString" -> "RecordingSourceDataLine"
+        "hashCode" -> System.identityHashCode(proxy)
+        "equals" -> proxy === args[0]
+        else -> throw UnsupportedOperationException("Unexpected SourceDataLine call: ${method.name}")
+      }
+    } as SourceDataLine
+
+  @Synchronized fun elapsedSinceLastWrite(): Duration = lastWriteMark?.elapsedNow() ?: Duration.INFINITE
+
+  @Synchronized fun summary(): String = "totalBytes=$totalBytes, format=$format, maxPeak=$maxPeak, lastHz=$lastEstimatedHz"
+
+  @Synchronized
+  fun matchesTone(expectedHz: Int, toleranceHz: Int, minPeak: Int): Boolean {
+    val currentFormat = format ?: return false
+    val bytesPerSample = currentFormat.sampleSizeInBits / 8
+    val frameSize = currentFormat.channels * bytesPerSample
+    val windowFrames = (currentFormat.sampleRate / 5).toInt() // 200 ms window.
+    val windowBytes = windowFrames * frameSize
+    if (bytesPerSample != 2 || frameSize <= 0 || bufferedBytes < windowBytes) {
+      return false
+    }
+    val tail = ByteArray(windowBytes)
+    var remaining = windowBytes
+    for (chunk in chunks.asReversed()) {
+      val copyLen = minOf(remaining, chunk.size)
+      remaining -= copyLen
+      System.arraycopy(chunk, chunk.size - copyLen, tail, remaining, copyLen)
+      if (remaining == 0) break
+    }
+    val shorts = ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+    val channels = currentFormat.channels
+    val estimated = DoubleArray(channels)
+    var allMatch = true
+    for (ch in 0 until channels) {
+      var peak = 0
+      for (frame in 0 until windowFrames) {
+        val sample = shorts.get(frame * channels + ch).toInt().absoluteValue
+        if (sample > peak) peak = sample
+      }
+      if (peak > maxPeak) maxPeak = peak
+      if (peak < 16) {
+        estimated[ch] = 0.0
+        allMatch = false
+        continue
+      }
+      if (peak < minPeak) {
+        allMatch = false
+      }
+      val threshold = peak / 4
+      var crossings = 0
+      var state = 0
+      for (frame in 0 until windowFrames) {
+        val sample = shorts.get(frame * channels + ch).toInt()
+        when {
+          sample <= -threshold -> state = -1
+          sample >= threshold -> {
+            if (state == -1) crossings++
+            state = 1
+          }
+        }
+      }
+      val hz = crossings * currentFormat.sampleRate.toDouble() / windowFrames
+      estimated[ch] = hz
+      if ((hz - expectedHz).absoluteValue > toleranceHz) {
+        allMatch = false
+      }
+    }
+    lastEstimatedHz = estimated.joinToString(prefix = "[", postfix = "]") { "%.1f".format(it) }
+    return allMatch
+  }
+
+  @Synchronized
+  private fun open(audioFormat: AudioFormat?) {
+    if (audioFormat != null) {
+      format = audioFormat
+    }
+    chunks.clear()
+    bufferedBytes = 0
+    open = true
+  }
+
+  @Synchronized
+  private fun close() {
+    open = false
+  }
+
+  @Synchronized private fun isOpen(): Boolean = open
+
+  @Synchronized
+  private fun append(bytes: ByteArray, offset: Int, length: Int): Int {
+    if (length > 0) {
+      chunks.addLast(bytes.copyOfRange(offset, offset + length))
+      bufferedBytes += length
+      totalBytes += length
+      lastWriteMark = TimeSource.Monotonic.markNow()
+      while (bufferedBytes - chunks.first().size >= MAX_RECORDED_AUDIO_BYTES) {
+        bufferedBytes -= chunks.removeFirst().size
+      }
+    }
+    return length
   }
 }

@@ -33,7 +33,7 @@ CodecHandle::~CodecHandle() {
 
 bool CodecHandle::Start() {
   unique_lock lock(mutex_);
-  if (stopped_) {
+  if (stop_requested_) {
     return false;
   }
   media_status_t status = AMediaCodec_start(codec_);
@@ -45,9 +45,13 @@ bool CodecHandle::Start() {
   return true;
 }
 
+void CodecHandle::RequestStop() {
+  stop_requested_ = true;
+}
+
 void CodecHandle::Stop() {
+  stop_requested_ = true;
   unique_lock lock(mutex_);
-  stopped_ = true;
   if (running_) {
     Log::D("%sstopping codec", log_prefix_.c_str());
     AMediaCodec_stop(codec_);
@@ -55,9 +59,8 @@ void CodecHandle::Stop() {
   }
 }
 
-bool CodecHandle::IsStopped() {
-  unique_lock lock(mutex_);
-  return stopped_;
+bool CodecHandle::IsStopRequested() const {
+  return stop_requested_;
 }
 
 }  // namespace screensharing

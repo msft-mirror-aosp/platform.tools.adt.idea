@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <mutex>
 
 #include "common.h"
@@ -29,11 +30,16 @@ public:
   CodecHandle(MediaCodec&& codec, std::string&& log_prefix);
   ~CodecHandle();
 
-  // Starts the codec unless there is a pending stop request. Returns true if the codec was started.
+  // Starts the codec unless a stop has been requested. Returns true if the codec was started.
   [[nodiscard]] bool Start();
-  // Stops the codec if is is running. Otherwise creates a pending stop request.
+  // Signals the codec to stop without calling AMediaCodec_stop(). Safe to call from any thread
+  // while other threads may still be dequeuing or queuing buffers.
+  void RequestStop();
+  // Stops the codec if it is running. Must only be called after all threads have stopped calling
+  // AMediaCodec_* functions on codec().
   void Stop();
-  bool IsStopped();
+  // Returns true if RequestStop() or Stop() has been called.
+  [[nodiscard]] bool IsStopRequested() const;
 
   AMediaCodec* codec() { return codec_.Get(); }
 
@@ -42,7 +48,7 @@ private:
   std::recursive_mutex mutex_;
   MediaCodec codec_;  // GUARDED_BY(mutex_)
   bool running_ = false;  // GUARDED_BY(mutex_)
-  bool stopped_ = false;  // GUARDED_BY(mutex_)
+  std::atomic<bool> stop_requested_{false};
 
   DISALLOW_COPY_AND_ASSIGN(CodecHandle);
 };

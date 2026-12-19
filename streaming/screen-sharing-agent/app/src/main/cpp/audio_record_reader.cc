@@ -29,6 +29,7 @@ using namespace std;
 namespace {
 
 constexpr int MAX_SUBSEQUENT_ERRORS = 5;
+constexpr int64_t DEQUE_TIMEOUT_US = 20000;
 constexpr int BUF_SIZE = 1024;
 
 }  // namespace
@@ -58,19 +59,20 @@ bool AudioRecordReader::Start(CodecHandle* codec_handle) {
 
 void AudioRecordReader::Stop() {
   thread_handle_.Stop();
+  thread_handle_.Join();
 }
 
 void AudioRecordReader::Run() {
   Jni jni = Jvm::GetJni();
   consequent_queue_error_count_ = 0;
   ReadUntilStopped(jni);
-  codec_handle_->Stop();
+  codec_handle_->RequestStop();
   audio_record_.Stop(jni);
 }
 
 void AudioRecordReader::ReadUntilStopped(Jni jni) {
   JShortArray audio_data(jni, BUF_SIZE);
-  while (!thread_handle_.IsStopping()) {
+  while (!thread_handle_.IsStopping() && !codec_handle_->IsStopRequested()) {
     int32_t num_samples = audio_record_.Read(jni, &audio_data, BUF_SIZE);
     if (num_samples <= 0) {
       Log::E("Audio: error reading audio mix: %d", num_samples);
@@ -93,24 +95,31 @@ void AudioRecordReader::ReadUntilStopped(Jni jni) {
 
     int32_t offset = 0;
     while (offset < num_samples) {
+      if (thread_handle_.IsStopping() || codec_handle_->IsStopRequested()) {
+        return;
+      }
       CodecInputBuffer codec_input(codec_handle_->codec(), "Audio: ");
-      if (!codec_input.Deque(-1)) {
+      if (!codec_input.Deque(DEQUE_TIMEOUT_US)) {
+        if (codec_input.index == AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
+          continue;
+        }
         break;
       }
-      if (thread_handle_.IsStopping()) {
+      if (thread_handle_.IsStopping() || codec_handle_->IsStopRequested()) {
         return;
       }
       auto size = min(static_cast<size_t>(num_samples - offset), codec_input.size / sizeof(int16_t));
       audio_data.GetRegion(jni, offset, size, reinterpret_cast<int16_t*>(codec_input.buffer));
       bool queued_ok = codec_input.Queue(size * sizeof(int16_t), presentation_time_us, 0);
-      if (!queued_ok && ++consequent_queue_error_count_ >= MAX_SUBSEQUENT_ERRORS) {
+      if (queued_ok) {
+        consequent_queue_error_count_ = 0;
+      } else if (++consequent_queue_error_count_ >= MAX_SUBSEQUENT_ERRORS) {
         if (!thread_handle_.IsStopping()) {
           Log::E("Audio: streaming stopped due to repeated errors while queuing data");
           fprintf(stderr, "NOTIFICATION Audio streaming stopped due to repeated errors while queuing data\n");
         }
         return;
       }
-      consequent_queue_error_count_ = 0;
       offset += size;
     }
   }

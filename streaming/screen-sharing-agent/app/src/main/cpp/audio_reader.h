@@ -30,7 +30,7 @@ public:
 
   // Starts the reader. Returns true if the reader started successfully.
   virtual bool Start(CodecHandle* codec_handle) = 0;
-  // Stops the reader.
+  // Stops the reader and waits until it stops accessing the CodecHandle.
   virtual void Stop() = 0;
 
 protected:
