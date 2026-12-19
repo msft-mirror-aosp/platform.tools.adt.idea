@@ -141,8 +141,9 @@ bool SetDisplayPowerMode(Jni jni, JObject&& display_token, DisplayPowerMode powe
   return true;
 }
 
-bool IsMirrorableDisplay(const DisplayInfo& display_info) {
-  return display_info.IsValid() && display_info.IsOn() && (display_info.flags & DisplayInfo::FLAG_PRIVATE) == 0;
+bool IsMirrorableDisplay(int32_t display_id, const DisplayInfo& display_info) {
+  return display_info.IsValid() &&
+      (display_id == PRIMARY_DISPLAY_ID || (display_info.IsOn() && (display_info.flags & DisplayInfo::FLAG_PRIVATE) == 0));
 }
 
 int32_t hover_move_count = 0;
@@ -1220,7 +1221,7 @@ void Controller::SendPendingDisplayEvents() {
       }
     } else {
       DisplayInfo display_info = DisplayManager::GetDisplayInfo(jni_, display_id);
-      if (display_id == PRIMARY_DISPLAY_ID || IsMirrorableDisplay(display_info)) {
+      if (IsMirrorableDisplay(display_id, display_info)) {
         if ((Agent::flags() & TURN_OFF_DISPLAY_WHILE_MIRRORING) != 0 && display_info.IsOn()) {
           // Turn the display off if it was turned on for whatever reason.
           Log::D("Display %d turned on. Turning it off again.", display_id);
@@ -1238,7 +1239,7 @@ void Controller::SendPendingDisplayEvents() {
             Log::D("Sent %s", notification.ToDebugString().c_str());
           }
         }
-      } else if (current_displays_.erase(display_id) > 0) {
+      } else if (display_id != PRIMARY_DISPLAY_ID && current_displays_.erase(display_id) > 0) {
         SendControlMessage(DisplayRemovedNotification(display_id));
         Log::D("Sent DisplayRemovedNotification(%d)", display_id);
       }
@@ -1260,12 +1261,6 @@ void Controller::StopDisplayPolling() {
 
 void Controller::PollDisplays() {
   if (auto new_displays = GetDisplays()) {
-    auto primary_it = current_displays_.find(PRIMARY_DISPLAY_ID);
-    if (primary_it != current_displays_.end() && new_displays->find(PRIMARY_DISPLAY_ID) == new_displays->end()) {
-      // Never remove the primary display (e.g., while turned off or on a transient lookup failure).
-      DisplayInfo primary_info = DisplayManager::GetDisplayInfo(jni_, PRIMARY_DISPLAY_ID);
-      new_displays->emplace(PRIMARY_DISPLAY_ID, primary_info.IsValid() ? primary_info : primary_it->second);
-    }
     if (*new_displays != current_displays_) {
       Log::D("Controller::PollDisplays: displays: %s", DisplayInfo::ToDebugString(*new_displays).c_str());
       for (auto d1 = new_displays->begin(), d2 = current_displays_.begin();
@@ -1308,10 +1303,26 @@ optional<map<int32_t, DisplayInfo>> Controller::GetDisplays() {
     return nullopt;
   }
   map<int32_t, DisplayInfo> displays;
+  bool primary_queried = false;
   for (auto display_id: *display_ids) {
     DisplayInfo display_info = DisplayManager::GetDisplayInfo(jni_, display_id);
-    if (IsMirrorableDisplay(display_info)) {
+    if (display_id == PRIMARY_DISPLAY_ID) {
+      primary_queried = true;
+    }
+    if (IsMirrorableDisplay(display_id, display_info)) {
       displays[display_id] = display_info;
+    }
+  }
+  if (displays.find(PRIMARY_DISPLAY_ID) == displays.end()) {
+    // Always include the primary display (e.g., while turned off or omitted transiently from getDisplayIds()).
+    DisplayInfo primary_info = primary_queried ? DisplayInfo() : DisplayManager::GetDisplayInfo(jni_, PRIMARY_DISPLAY_ID);
+    if (primary_info.IsValid()) {
+      displays.emplace(PRIMARY_DISPLAY_ID, primary_info);
+    } else {
+      auto primary_it = current_displays_.find(PRIMARY_DISPLAY_ID);
+      if (primary_it != current_displays_.end()) {
+        displays.emplace(PRIMARY_DISPLAY_ID, primary_it->second);
+      }
     }
   }
   return displays;

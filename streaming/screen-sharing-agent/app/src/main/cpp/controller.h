@@ -142,6 +142,7 @@ private:
   void StartDisplayPolling();
   void StopDisplayPolling();
   void PollDisplays();
+  // Returns mirrorable displays plus the primary display (even when off).
   // Returns std::nullopt if DisplayManager::GetDisplayIds() fails.
   std::optional<std::map<int32_t, DisplayInfo>> GetDisplays();
 

@@ -215,6 +215,31 @@ iml_test(
 )
 
 iml_test(
+    name = "ScreenSharingAgentFoldableTest",
+    size = "large",  # Involves starting a foldable emulator and exercising device state transitions
+    data = [
+        "//prebuilts/studio/sdk:emulator_next",
+        "//prebuilts/studio/sdk:platform-tools",
+        "//prebuilts/studio/sdk:system_image_android-37.2_default",
+        "//tools/adt/idea/streaming/integration/event-logger",
+        "//tools/adt/idea/streaming/screen-sharing-agent",
+        "//tools/adt/idea/streaming/screen-sharing-agent:native/x86_64/libscreen-sharing-agent.so",
+    ],
+    jvm_flags = emulator_test_jvm_flags(
+        "//prebuilts/studio/sdk:system_image_android-37.2_default",
+        is_emu_next = True,
+    ),
+    module = ":intellij.android.streaming.integration",
+    tags = [
+        "noci:studio-win",
+    ],
+    tags_linux = ["block-network"],
+    tags_mac = ["manual"],
+    tags_windows = ["manual"],
+    test_class = "com.android.tools.idea.streaming.device.ScreenSharingAgentFoldableTestSuite",
+)
+
+iml_test(
     name = "EmulatorUiSettingsIntegrationTest",
     size = "large",  # Involves starting an emulator, and running a test on that emulator
     data = [

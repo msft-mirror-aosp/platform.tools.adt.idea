@@ -28,6 +28,7 @@ import com.android.tools.asdriver.tests.AndroidSystem
 import com.android.tools.asdriver.tests.Workspace
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.flags.StudioFlags
+import com.android.tools.idea.streaming.PIXEL_10_PRO_XL_AVD_CONFIG
 import com.android.tools.idea.streaming.core.DisplayType
 import com.android.tools.idea.streaming.startAdbAndWait
 import com.android.tools.idea.streaming.startEmulator
@@ -71,7 +72,11 @@ private const val EVENT_LOGGER_INSTALLATION_MAX_RETRIES = 3
  * Starts an emulator, creates a [DeviceView] that starts screen sharing on the emulator, and installs the event logger app. Intended to be
  * used as a class rule since starting an emulator is expensive. The test class using this rule has to be annotated with `@RunsInEdt`.
  */
-class ScreenSharingAgentRule(private val systemImage: Emulator.SystemImage = DEFAULT_SYSTEM_IMAGE) : TestRule {
+class ScreenSharingAgentRule(
+  private val systemImage: Emulator.SystemImage = DEFAULT_SYSTEM_IMAGE,
+  private val avdConfigOverrides: Map<String, String> = PIXEL_10_PRO_XL_AVD_CONFIG,
+  private val deviceModel: String = "Pixel 10 Pro XL",
+) : TestRule {
   val androidVersion: AndroidVersion by lazy { systemImage.androidVersion() }
 
   private val system: AndroidSystem = AndroidSystem.basic()
@@ -110,7 +115,7 @@ class ScreenSharingAgentRule(private val systemImage: Emulator.SystemImage = DEF
         icon = StudioIcons.DeviceExplorer.PHYSICAL_DEVICE_PHONE
         androidVersion = this@ScreenSharingAgentRule.androidVersion
         manufacturer = "Google"
-        model = "Pixel 10 Pro XL"
+        model = deviceModel
         isRemote = false
       }
     )
@@ -363,7 +368,7 @@ class ScreenSharingAgentRule(private val systemImage: Emulator.SystemImage = DEF
     StudioFlags.DEVICE_MIRRORING_TRACE_CLIPBOARD_SYNCHRONIZATION.overrideForTest(true, disposable)
 
     adb = system.startAdbAndWait(LONG_DEVICE_OPERATION_TIMEOUT)
-    emulator = system.startEmulator(adb, systemImage, adbTimeout = LONG_DEVICE_OPERATION_TIMEOUT)
+    emulator = system.startEmulator(adb, systemImage, adbTimeout = LONG_DEVICE_OPERATION_TIMEOUT, avdConfigOverrides = avdConfigOverrides)
 
     // Wait for post-boot broadcasts and resource overlays (e.g. device cutout overlay) to finish applying
     // so EventLoggingActivity isn't relaunched mid-test.

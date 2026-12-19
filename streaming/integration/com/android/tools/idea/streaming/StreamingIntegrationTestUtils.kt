@@ -34,7 +34,7 @@ internal const val PIXEL_10_PRO_XL_WIDTH = 1344
 internal const val PIXEL_10_PRO_XL_HEIGHT = 2992
 internal const val PIXEL_10_PRO_XL_DENSITY = 480
 
-private val PIXEL_10_PRO_XL_AVD_CONFIG =
+internal val PIXEL_10_PRO_XL_AVD_CONFIG =
   mapOf(
     "hw.audioInput" to "no",
     "hw.cpu.ncore" to "4",
@@ -45,6 +45,33 @@ private val PIXEL_10_PRO_XL_AVD_CONFIG =
     "hw.lcd.height" to PIXEL_10_PRO_XL_HEIGHT.toString(),
     "hw.lcd.width" to PIXEL_10_PRO_XL_WIDTH.toString(),
     "hw.ramSize" to "4096",
+  )
+
+internal val PIXEL_10_PRO_FOLD_AVD_CONFIG =
+  mapOf(
+    "hw.audioInput" to "no",
+    "hw.cpu.ncore" to "4",
+    "hw.device.manufacturer" to "Google",
+    "hw.device.name" to "pixel_10_pro_fold",
+    "hw.displayRegion.0.1.height" to "2364",
+    "hw.displayRegion.0.1.width" to "1080",
+    "hw.displayRegion.0.1.xOffset" to "0",
+    "hw.displayRegion.0.1.yOffset" to "0",
+    "hw.gps" to "no",
+    "hw.lcd.density" to "390",
+    "hw.lcd.height" to "2152",
+    "hw.lcd.width" to "2076",
+    "hw.ramSize" to "4096",
+    "hw.sensor.hinge" to "yes",
+    "hw.sensor.hinge.areas" to "1038-0-0-2152",
+    "hw.sensor.hinge.count" to "1",
+    "hw.sensor.hinge.defaults" to "180",
+    "hw.sensor.hinge.fold_to_displayRegion.0.1_at_posture" to "1",
+    "hw.sensor.hinge.ranges" to "0-180",
+    "hw.sensor.hinge.sub_type" to "1",
+    "hw.sensor.hinge.type" to "1",
+    "hw.sensor.hinge_angles_posture_definitions" to "0-30, 30-150, 150-180",
+    "hw.sensor.posture_list" to "1, 2, 3",
   )
 
 private fun isAdbPortListening(): Boolean =
@@ -79,8 +106,7 @@ internal fun Adb.stopAndWait(timeout: Duration = 30.seconds) {
 }
 
 /**
- * Starts an emulator with the given [systemImage] using a Pixel 10 Pro XL AVD configuration with extra CPU and memory, waits for boot
- * completion, and waits for ADB to see the device.
+ * Starts an emulator with the given [systemImage] and [avdConfigOverrides], waits for boot completion, and waits for ADB to see the device.
  */
 internal fun AndroidSystem.startEmulator(
   adb: Adb,
@@ -88,8 +114,9 @@ internal fun AndroidSystem.startEmulator(
   extraFlags: List<String> = emptyList(),
   bootTimeout: Duration = 3.minutes,
   adbTimeout: Duration = 60.seconds,
+  avdConfigOverrides: Map<String, String> = PIXEL_10_PRO_XL_AVD_CONFIG,
 ): Emulator {
-  val emulator = runEmulator(systemImage, extraFlags, PIXEL_10_PRO_XL_AVD_CONFIG)
+  val emulator = runEmulator(systemImage, extraFlags, avdConfigOverrides)
   try {
     emulator.waitForBoot(bootTimeout.inWholeSeconds, TimeUnit.SECONDS)
     adb.waitForDevice(emulator, adbTimeout)
