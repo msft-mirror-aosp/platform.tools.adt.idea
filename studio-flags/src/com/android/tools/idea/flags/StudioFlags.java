@@ -1452,6 +1452,13 @@ public final class StudioFlags {
     "by step, and code moved or duplicated across files is linked."
   );
 
+  public static final Flag<Boolean> EDITOR_ENABLE_SECOND_OPINION_CODE_REVIEW = new BooleanFlag(
+    EDITOR, "enable.second.opinion.code.review",
+    "Enable second-opinion code review.",
+    "If enabled, code review uses two AI models: the Change Reviewer model finds issues, and the agent of the Agent tool window " +
+    "analyzes each of them and asks what to do about it."
+  );
+
   public static final Flag<Boolean> EDITOR_ENHANCED_MARKDOWN_PREVIEW = new BooleanFlag(
     EDITOR, "enhanced.markdown.preview",
     "Enable enhanced Compose Markdown preview",
