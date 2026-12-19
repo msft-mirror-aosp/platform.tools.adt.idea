@@ -18,6 +18,8 @@ package com.android.tools.idea.common.surface
 import com.android.tools.adtui.ZoomController
 import com.android.tools.idea.DesignSurfaceTestUtil.createZoomControllerFake
 import com.android.tools.idea.common.editor.ActionManager
+import com.android.tools.idea.common.editor.DesignToolsSplitEditor
+import com.android.tools.idea.common.fixtures.ComponentDescriptor
 import com.android.tools.idea.common.fixtures.MouseEventBuilder
 import com.android.tools.idea.common.layout.LayoutManagerSwitcher
 import com.android.tools.idea.common.model.DnDTransferItem
@@ -27,9 +29,17 @@ import com.android.tools.idea.common.model.NlModel
 import com.android.tools.idea.common.scene.SceneManager
 import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.testing.AndroidProjectRule
+import com.android.tools.idea.uibuilder.NlModelBuilderUtil
 import com.android.tools.idea.uibuilder.scene.TestSceneManager
 import com.google.common.collect.ImmutableList
+import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.fileEditor.TextEditor
+import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import java.awt.Component
@@ -40,11 +50,19 @@ import java.awt.Toolkit
 import java.awt.event.MouseEvent
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.CoroutineScope
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.Mockito.mock
+import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.spy
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class InteractionHandlerTest {
 
@@ -97,6 +115,80 @@ class InteractionHandlerTest {
       listeners.forEach { it.eventDispatched(enterToSurfaceEvent) }
       assertTrue(toolbar.parent.isVisible)
     }
+  }
+
+  @Test
+  fun testNavigateToComponentOnEdtWithoutReadAction() {
+    val nlModel =
+      NlModelBuilderUtil.model(
+          rule,
+          "layout",
+          "layout.xml",
+          ComponentDescriptor("LinearLayout").children(ComponentDescriptor("TextView"), ComponentDescriptor("Button")),
+        )
+        .build()
+        .apply { Disposer.register(rule.testRootDisposable, this) }
+    val children = nlModel.treeReader.components.first().children
+    val textView = children[0]
+    val button = children[1]
+    val textViewOffset = runReadAction { textView.backend.tag!!.textOffset }
+    val buttonOffset = runReadAction { button.backend.tag!!.textOffset }
+    assertThat(textViewOffset).isGreaterThan(0)
+    assertThat(buttonOffset).isGreaterThan(textViewOffset)
+    assertThat(textView.navigatable).isNotNull()
+    assertThat(button.navigatable).isNotNull()
+
+    val fileEditorManager = FileEditorManager.getInstance(rule.project)
+    SwingUtilities.invokeAndWait {
+      assertFalse(ApplicationManager.getApplication().isReadAccessAllowed)
+      navigateToComponent(textView, false)
+      assertThat(fileEditorManager.selectedFiles).asList().contains(nlModel.virtualFile)
+      assertThat(fileEditorManager.selectedTextEditor?.caretModel?.offset).isEqualTo(textViewOffset)
+    }
+
+    SwingUtilities.invokeAndWait {
+      assertFalse(ApplicationManager.getApplication().isReadAccessAllowed)
+      navigateToComponent(button, true)
+      assertThat(fileEditorManager.selectedTextEditor?.caretModel?.offset).isEqualTo(buttonOffset)
+    }
+  }
+
+  @Test
+  fun testNavigateToComponentInDesignModeOnEdtWithoutReadAction() {
+    val nlModel =
+      NlModelBuilderUtil.model(
+          rule,
+          "layout",
+          "layout.xml",
+          ComponentDescriptor("LinearLayout").children(ComponentDescriptor("TextView")),
+        )
+        .build()
+        .apply { Disposer.register(rule.testRootDisposable, this) }
+    val textView = nlModel.treeReader.components.first().children.first()
+    val expectedOffset = runReadAction { textView.backend.tag!!.textOffset }
+    assertThat(expectedOffset).isGreaterThan(0)
+    assertThat(textView.navigatable).isNotNull()
+
+    val textEditor = mock(TextEditor::class.java)
+    whenever(textEditor.canNavigateTo(any())).thenReturn(true)
+    val splitEditor = mock(DesignToolsSplitEditor::class.java)
+    whenever(splitEditor.isDesignMode()).thenReturn(true)
+    whenever(splitEditor.file).thenReturn(nlModel.virtualFile)
+    whenever(splitEditor.textEditor).thenReturn(textEditor)
+
+    val fileEditorManager = spy(FileEditorManagerEx.getInstanceEx(rule.project))
+    doReturn(splitEditor).whenever(fileEditorManager).selectedEditor
+    rule.replaceProjectService(FileEditorManager::class.java, fileEditorManager)
+
+    SwingUtilities.invokeAndWait {
+      assertFalse(ApplicationManager.getApplication().isReadAccessAllowed)
+      navigateToComponent(textView, false)
+    }
+
+    val descriptorCaptor = argumentCaptor<OpenFileDescriptor>()
+    verify(textEditor).navigateTo(descriptorCaptor.capture())
+    assertThat(descriptorCaptor.firstValue.file).isEqualTo(nlModel.virtualFile)
+    assertThat(descriptorCaptor.firstValue.offset).isEqualTo(expectedOffset)
   }
 }
 

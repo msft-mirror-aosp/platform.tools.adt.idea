@@ -176,7 +176,7 @@ open class NlComponentBackendXml private constructor(private val myProject: Proj
   }
 
   override fun getDefaultNavigatable(): Navigatable? {
-    return runReadAction { tag }?.navigationElement as? Navigatable
+    return runReadAction { tag?.navigationElement as? Navigatable }
   }
 
   private fun getStackTrace(): String {

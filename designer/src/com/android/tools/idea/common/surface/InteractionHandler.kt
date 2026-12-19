@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.common.surface
 
+import com.android.annotations.concurrency.UiThread
 import com.android.tools.adtui.actions.ZoomType
 import com.android.tools.adtui.common.SwingCoordinate
 import com.android.tools.idea.common.annotations.InputEventMask
@@ -31,7 +32,7 @@ import com.android.tools.idea.uibuilder.model.NlDropEvent
 import com.android.tools.idea.uibuilder.surface.interaction.DragDropInteraction
 import com.android.tools.idea.uibuilder.surface.interaction.PanInteraction
 import com.intellij.ide.util.PsiNavigationSupport
-import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
@@ -322,22 +323,32 @@ abstract class InteractionHandlerBase(private val surface: DesignSurface<*>) : I
   }
 }
 
+/**
+ * Navigates to [component] in the editor. Must be called on the EDT.
+ *
+ * Uses [WriteIntentReadAction] rather than a plain read action because this can be invoked from raw Swing mouse listeners (which do not
+ * hold a read lock) and [Navigatable.navigate] both reads PSI to resolve the descriptor and performs editor navigation that requires
+ * write-intent access.
+ */
+@UiThread
 fun navigateToComponent(component: NlComponent, needsFocusEditor: Boolean) {
-  val navigatable = component.navigatable ?: return
-  if (needsFocusEditor) {
-    navigatable.navigate(true)
-    return
-  }
+  WriteIntentReadAction.run {
+    val navigatable = component.navigatable ?: return@run
+    if (needsFocusEditor) {
+      navigatable.navigate(true)
+      return@run
+    }
 
-  // When clicking on a component on the design surface in Design-only mode, update the text
-  // editor caret/scroll position directly to keep the editor in Design mode rather than
-  // routing through navigatable.navigate(), which would trigger DesignToolsSplitEditor.navigateTo
-  // and switch the editor to Split mode.
-  if (navigateToTextEditorInDesignMode(component, navigatable)) {
-    return
-  }
+    // When clicking on a component on the design surface in Design-only mode, update the text
+    // editor caret/scroll position directly to keep the editor in Design mode rather than
+    // routing through navigatable.navigate(), which would trigger DesignToolsSplitEditor.navigateTo
+    // and switch the editor to Split mode.
+    if (navigateToTextEditorInDesignMode(component, navigatable)) {
+      return@run
+    }
 
-  navigatable.navigate(false)
+    navigatable.navigate(false)
+  }
 }
 
 /**
@@ -352,7 +363,7 @@ private fun navigateToTextEditorInDesignMode(component: NlComponent, navigatable
     val descriptor =
       when (navigatable) {
         is OpenFileDescriptor -> navigatable
-        is PsiElement -> runReadAction { PsiNavigationSupport.getInstance().getDescriptor(navigatable) }
+        is PsiElement -> PsiNavigationSupport.getInstance().getDescriptor(navigatable)
         else -> null
       }
         as? OpenFileDescriptor

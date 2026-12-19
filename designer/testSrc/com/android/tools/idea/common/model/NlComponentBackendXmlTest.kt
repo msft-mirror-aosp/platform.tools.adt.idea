@@ -21,6 +21,7 @@ import com.android.tools.idea.common.command.NlWriteCommandActionUtil
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.onEdt
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.xml.XmlFile
@@ -31,6 +32,7 @@ import com.intellij.util.IncorrectOperationException
 import com.intellij.util.ThrowableRunnable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.swing.SwingUtilities
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -41,7 +43,6 @@ import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.kotlin.whenever
 
-@RunsInEdt
 class NlComponentBackendXmlTest {
   @get:Rule val projectRule = AndroidProjectRule.withSdk().onEdt()
 
@@ -58,6 +59,7 @@ class NlComponentBackendXmlTest {
   }
 
   @Test
+  @RunsInEdt
   fun testAffectedFileWriteAccess() {
     val editText =
       "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
@@ -76,6 +78,7 @@ class NlComponentBackendXmlTest {
   }
 
   @Test
+  @RunsInEdt
   fun testAffectedFileReadAccess() {
     val editText =
       "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
@@ -92,6 +95,7 @@ class NlComponentBackendXmlTest {
   }
 
   @Test
+  @RunsInEdt
   fun testAffectedFileWrongAccess() {
     val editText =
       "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
@@ -117,6 +121,7 @@ class NlComponentBackendXmlTest {
   }
 
   @Test
+  @RunsInEdt
   fun testGetAttributeReadPermittedThread() {
     val expected = "Hello World"
     val editText =
@@ -139,6 +144,7 @@ class NlComponentBackendXmlTest {
   }
 
   @Test
+  @RunsInEdt
   fun testGetAttributeReadNotPermittedThread() {
     val expected = "Hello World"
     val editText =
@@ -169,6 +175,7 @@ class NlComponentBackendXmlTest {
   }
 
   @Test
+  @RunsInEdt
   fun testSetAttributeWriteNotPermittedThread() {
     val expected = "Hello World"
     val changed = "Changed"
@@ -202,6 +209,7 @@ class NlComponentBackendXmlTest {
   }
 
   @Test
+  @RunsInEdt
   fun testSetAttributeWriteCommandAction() {
     val expected = "Hello World"
     val changed = "Changed"
@@ -233,6 +241,7 @@ class NlComponentBackendXmlTest {
   }
 
   @Test
+  @RunsInEdt
   fun testSetAttributeNlWriteCommandAction() {
     val model = mock(NlModel::class.java)
     whenever(model.project).thenReturn(projectRule.module.project)
@@ -269,6 +278,7 @@ class NlComponentBackendXmlTest {
   }
 
   @Test
+  @RunsInEdt
   fun testSetAttributeWritePermittedThread() {
     val expected = "Hello World"
     val changed = "Changed"
@@ -298,6 +308,7 @@ class NlComponentBackendXmlTest {
   }
 
   @Test
+  @RunsInEdt
   fun testReformat() {
     val editText =
       // language=xml
@@ -327,6 +338,26 @@ class NlComponentBackendXmlTest {
         .trimIndent(),
       xmlFile.text,
     )
+  }
+
+  @Test
+  fun testGetDefaultNavigatableOnEdtWithoutReadAction() {
+    val editText =
+      """
+        <?xml version="1.0" encoding="utf-8"?>
+        <TextView
+            xmlns:android="${ANDROID_URI}"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+      """
+        .trimIndent()
+    val xmlFile = fixture.addFileToProject("res/layout/layout.xml", editText) as XmlFile
+    val backend = runReadAction { createBackend(xmlFile.rootTag!!) }
+
+    SwingUtilities.invokeAndWait {
+      assertFalse(ApplicationManager.getApplication().isReadAccessAllowed)
+      assertNotNull(backend.getDefaultNavigatable())
+    }
   }
 
   private fun createBackend(tag: XmlTag): NlComponentBackendXml {
