@@ -50,7 +50,6 @@ import java.awt.image.BufferedImage
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeoutException
 import java.util.regex.Pattern
@@ -64,6 +63,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
 import org.junit.ClassRule
@@ -88,7 +88,9 @@ class ScreenSharingAgentTestSuite : IdeaTestSuiteBase() {
 /**
  * Tests the functionality of the Screen Sharing Agent.
  *
- * Works by starting an emulator and then creating a [DeviceView] that starts screen sharing on the emulator.
+ * Works by starting an emulator (or connecting to a physical device when `-Dscreen.sharing.agent.test.device.serial=<serial>` is set, e.g.
+ * via `bazel test //tools/adt/idea/streaming:ScreenSharingAgentDeviceTest --test_env=SCREEN_SHARING_AGENT_TEST_DEVICE_SERIAL=<serial>`) and
+ * then creating a [DeviceView] that starts screen sharing on it.
  *
  * To debug this test in IntelliJ, run `bazel run //tools/adt/idea/streaming:ScreenSharingAgentTest_linux` first to download the system
  * image into `bazel-out/../../../external`.
@@ -315,7 +317,7 @@ class ScreenSharingAgentTest {
       } finally {
         // Dismiss Android's ClipboardOverlay so it does not intercept subsequent touch/scroll tests.
         runCatching {
-          adb.runCommand("shell", "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS", emulator = emulator) {
+          runAdbCommand("shell", "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS") {
             waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
           }
         }
@@ -364,9 +366,10 @@ class ScreenSharingAgentTest {
       PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
       enableClipboardSyncAndWait("limit-10")
 
+      val agentPid = checkNotNull(agentRule.getAgentProcess()) { "Screen sharing agent is not running" }.first
       runEventLogger(setClipboard = "01234567890123456789") {
         // Wait for the agent to poll the oversized clip before overwriting it with "short-ok".
-        adb.runCommand("logcat", "-s", "studio.screen.sharing:D", emulator = emulator) {
+        runAdbCommand("logcat", "--pid=$agentPid", "-s", "studio.screen.sharing:D") {
           waitForLog(".*Controller::SendClipboardChangedNotification: text=\"01234567890123456789\".*", LONG_DEVICE_OPERATION_TIMEOUT)
         }
       }
@@ -378,7 +381,7 @@ class ScreenSharingAgentTest {
       // 3. Disabling clipboard sync sends StopClipboardSyncMessage and stops device-to-host updates.
       settings.synchronizeClipboard = false
       PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-      adb.runCommand("logcat", "-s", "studio.screen.sharing:D", emulator = emulator) {
+      runAdbCommand("logcat", "--pid=$agentPid", "-s", "studio.screen.sharing:D") {
         // Anchor after "short-ok" so we match Step 3's StopClipboardSync rather than Step 2's.
         waitForLog(".*Controller::SendClipboardChangedNotification: text=\"short-ok\".*", LONG_DEVICE_OPERATION_TIMEOUT)
         waitForLog(".*Controller::StopClipboardSync.*", LONG_DEVICE_OPERATION_TIMEOUT)
@@ -405,7 +408,7 @@ class ScreenSharingAgentTest {
       settings.synchronizeClipboard = originalSync
       PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
       runCatching {
-        adb.runCommand("shell", "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS", emulator = emulator) {
+        runAdbCommand("shell", "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS") {
           waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
         }
       }
@@ -418,7 +421,7 @@ class ScreenSharingAgentTest {
 
     val displays = runBlocking { deviceView.deviceController!!.getDisplayConfigurations() }
     lateinit var expectedSize: Dimension
-    adb.runCommand("shell", "wm", "size", emulator = emulator) {
+    runAdbCommand("shell", "wm", "size") {
       val match = waitForLog("Physical size: (\\d+)x(\\d+)", LONG_DEVICE_OPERATION_TIMEOUT)
       expectedSize = Dimension(match.group(1).toInt(), match.group(2).toInt())
     }
@@ -501,6 +504,7 @@ class ScreenSharingAgentTest {
 
   @Test
   fun lockScreenState() {
+    assumeFalse("Skipped on physical devices to avoid modifying lock screen state", agentRule.isPhysicalDevice)
     waitForFirstFrame()
     val deviceController = deviceView.deviceController!!
     val observedStates = CopyOnWriteArrayList<Boolean>()
@@ -518,11 +522,11 @@ class ScreenSharingAgentTest {
       assertThat(observedStates).containsExactly(false)
 
       var initiallyDisabled = false
-      adb.runCommand("shell", "locksettings", "get-disabled", emulator = emulator) {
+      runAdbCommand("shell", "locksettings", "get-disabled") {
         initiallyDisabled = waitForLog("\\b(true|false|null)\\b", SHORT_DEVICE_OPERATION_TIMEOUT).group(1).toBoolean()
       }
       if (initiallyDisabled) {
-        adb.runCommand("shell", "locksettings", "set-disabled", "false", emulator = emulator) {
+        runAdbCommand("shell", "locksettings", "set-disabled", "false") {
           waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
         }
         lockScreenEnabled = true
@@ -536,7 +540,7 @@ class ScreenSharingAgentTest {
       // notification after boot; waking and dismissing once dispatches false and resyncs the cache.
       val maxLockAttempts = if (agentRule.androidVersion.featureLevel < 37) 2 else 1
       for (attempt in 1..maxLockAttempts) {
-        adb.runCommand("shell", "input", "keyevent", "KEYCODE_SLEEP", emulator = emulator) {
+        runAdbCommand("shell", "input", "keyevent", "KEYCODE_SLEEP") {
           waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
         }
         waitForWakefulness("Asleep|Dozing")
@@ -546,12 +550,12 @@ class ScreenSharingAgentTest {
           break
         } catch (e: TimeoutException) {
           if (attempt == maxLockAttempts) throw e
-          adb.runCommand("shell", "input", "keyevent", "KEYCODE_WAKEUP", emulator = emulator) {
+          runAdbCommand("shell", "input", "keyevent", "KEYCODE_WAKEUP") {
             waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
           }
           waitForWakefulness("Awake")
           executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
-            adb.runCommand("shell", "wm", "dismiss-keyguard", emulator = emulator) {
+            runAdbCommand("shell", "wm", "dismiss-keyguard") {
               waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
             }
             waitForKeyguardHidden(5.seconds)
@@ -559,13 +563,13 @@ class ScreenSharingAgentTest {
           waitForCondition(SHORT_DEVICE_OPERATION_TIMEOUT) { !deviceController.isLockScreenActive }
         }
       }
-      adb.runCommand("shell", "input", "keyevent", "KEYCODE_WAKEUP", emulator = emulator) {
+      runAdbCommand("shell", "input", "keyevent", "KEYCODE_WAKEUP") {
         waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
       }
       waitForWakefulness("Awake")
 
       executeWithRetries<TimeoutException>(LONG_DEVICE_OPERATION_TIMEOUT) {
-        adb.runCommand("shell", "wm", "dismiss-keyguard", emulator = emulator) {
+        runAdbCommand("shell", "wm", "dismiss-keyguard") {
           waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
         }
         waitForCondition(5.seconds) { !deviceController.isLockScreenActive && observedStates.lastOrNull() == false }
@@ -578,7 +582,7 @@ class ScreenSharingAgentTest {
       assertThat(states.zipWithNext().all { (previous, current) -> previous != current }).isTrue()
     } finally {
       runCatching {
-        adb.runCommand("shell", "input", "keyevent", "KEYCODE_WAKEUP", emulator = emulator) {
+        runAdbCommand("shell", "input", "keyevent", "KEYCODE_WAKEUP") {
           waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
         }
         waitForWakefulness("Awake")
@@ -586,7 +590,7 @@ class ScreenSharingAgentTest {
       runCatching {
         if (deviceView.isConnected) {
           executeWithRetries<TimeoutException>(SHORT_DEVICE_OPERATION_TIMEOUT) {
-            adb.runCommand("shell", "wm", "dismiss-keyguard", emulator = emulator) {
+            runAdbCommand("shell", "wm", "dismiss-keyguard") {
               waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
             }
             waitForCondition(3.seconds) { !deviceController.isLockScreenActive }
@@ -595,7 +599,7 @@ class ScreenSharingAgentTest {
       }
       if (lockScreenEnabled) {
         runCatching {
-          adb.runCommand("shell", "locksettings", "set-disabled", "true", emulator = emulator) {
+          runAdbCommand("shell", "locksettings", "set-disabled", "true") {
             waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
           }
         }
@@ -605,35 +609,32 @@ class ScreenSharingAgentTest {
   }
 
   private fun waitForWakefulness(pattern: String) {
-    adb.runCommand(
+    runAdbCommand(
       "shell",
       $$"until out=$(dumpsys power); echo \"$out\" | grep -qE 'mWakefulness=($$pattern)' && " +
         $$"echo \"$out\" | grep -q 'mWakefulnessChanging=false'; do sleep 0.1; done && echo READY",
-      emulator = emulator,
     ) {
       waitForLog("READY", LONG_DEVICE_OPERATION_TIMEOUT)
     }
   }
 
   private fun waitForKeyguardHidden(timeout: Duration) {
-    adb.runCommand(
+    runAdbCommand(
       "shell",
       $$"until out=$(dumpsys window policy); echo \"$out\" | grep -qE '^[[:space:]]+showing=false$' && " +
         $$"echo \"$out\" | grep -qE '^[[:space:]]+mIsShowing=false$'; do sleep 0.1; done && echo READY",
-      emulator = emulator,
     ) {
       waitForLog("READY", timeout)
     }
   }
 
   private fun waitForDisplayHomeDrawn(displayId: Int) {
-    adb.runCommand(
+    runAdbCommand(
       "shell",
       "until dumpsys window windows | awk -v id=\"$displayId\" " +
         $$"'/^[[:space:]]*Window #/{d=0;b=0;s=0} match($0, \"mDisplayId=\" id \"([^0-9]|$)\"){d=1} " +
         "/ty=BASE_APPLICATION/{b=1} /mDrawState=HAS_DRAWN/{s=1} d&&b&&s{f=1;exit} END{exit !f}'; " +
         "do sleep 0.1; done && echo READY",
-      emulator = emulator,
     ) {
       waitForLog("READY", LONG_DEVICE_OPERATION_TIMEOUT)
     }
@@ -668,11 +669,10 @@ class ScreenSharingAgentTest {
       assertThat(restartedProcess!!.first).isNotEqualTo(initialProcess!!.first)
       assertThat(restartedProcess.second).contains("--codec=vp8")
       assertThat(getSetting("global", "stay_on_while_plugged_in")).isEqualTo("7")
-      adb.runCommand(
+      runAdbCommand(
         "shell",
         "if [ ! -e /data/local/tmp/.studio/screen-sharing-agent.jar ] && " +
           "[ ! -e /data/local/tmp/.studio/libscreen-sharing-agent.so ]; then echo CLEAN; else echo PRESENT; fi",
-        emulator = emulator,
       ) {
         assertThat(waitForLog("(CLEAN|PRESENT)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1)).isEqualTo("CLEAN")
       }
@@ -834,18 +834,14 @@ class ScreenSharingAgentTest {
   private fun runToneGenerator(frequencyHz: Int, block: () -> Unit) {
     val pkg = "com.android.tools.tonegenerator"
     val apk = getBinPath("tools/adt/idea/streaming/integration/tone-generator/tone-generator.apk")
-    if (Files.notExists(apk)) {
-      fail("$apk does not exist.")
-    }
-    executeWithRetries<InterruptedException>(3) {
-      adb.runCommand("install", "-r", apk.toString(), emulator = emulator) { waitForLog("Success", LONG_DEVICE_OPERATION_TIMEOUT) }
-    }
+    var installed = false
     var primaryFailure: Throwable? = null
     try {
-      adb.runCommand(
+      agentRule.installApk(apk, pkg)
+      installed = true
+      runAdbCommand(
         "shell",
         "am start -n $pkg/.ToneGeneratorActivity --ei frequency_hz $frequencyHz",
-        emulator = emulator,
       ) {
         waitForLog("Starting: Intent .*", LONG_DEVICE_OPERATION_TIMEOUT)
       }
@@ -854,20 +850,29 @@ class ScreenSharingAgentTest {
       primaryFailure = t
       throw t
     } finally {
-      val stopFailure = runCatching {
-        adb.runCommand("shell", "am force-stop $pkg", emulator = emulator) { waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT) }
+      val teardownFailures = mutableListOf<Throwable>()
+      if (installed) {
+        runCatching {
+            runAdbCommand("shell", "am force-stop $pkg") { waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT) }
+          }
+          .onFailure(teardownFailures::add)
+        if (agentRule.isPhysicalDevice) {
+          runCatching { agentRule.uninstallPackage(pkg) }.onFailure(teardownFailures::add)
+        }
       }
-        .exceptionOrNull()
-      if (stopFailure != null) {
-        if (primaryFailure == null) throw stopFailure
-        primaryFailure.addSuppressed(stopFailure)
+      if (primaryFailure != null) {
+        teardownFailures.forEach(primaryFailure::addSuppressed)
+      } else if (teardownFailures.isNotEmpty()) {
+        val first = teardownFailures.first()
+        teardownFailures.drop(1).forEach(first::addSuppressed)
+        throw first
       }
     }
   }
 
   private fun getMusicVolumeRange(): Pair<Int, Int> {
     lateinit var range: Pair<Int, Int>
-    adb.runCommand("shell", "cmd", "media_session", "volume", "--stream", "3", "--get", emulator = emulator) {
+    runAdbCommand("shell", "cmd", "media_session", "volume", "--stream", "3", "--get") {
       val matcher = waitForLog(".*volume is (\\d+) in range \\[\\d+\\.\\.(\\d+)]", SHORT_DEVICE_OPERATION_TIMEOUT)
       range = matcher.group(1).toInt() to matcher.group(2).toInt()
     }
@@ -875,33 +880,19 @@ class ScreenSharingAgentTest {
   }
 
   private fun setMusicVolume(volume: Int) {
-    adb.runCommand("shell", "cmd", "media_session", "volume", "--stream", "3", "--set", volume.toString(), emulator = emulator) {
+    runAdbCommand("shell", "cmd", "media_session", "volume", "--stream", "3", "--set", volume.toString()) {
       waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
     }
   }
 
-  private fun getSetting(namespace: String, key: String): String {
-    lateinit var value: String
-    adb.runCommand("shell", $$"echo \"VAL:$(settings get $$namespace $$key)\"", emulator = emulator) {
-      value = waitForLog("VAL:(.*)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1).trim()
-    }
-    return value
+  private fun getSetting(namespace: String, key: String): String = agentRule.getSetting(namespace, key)
+
+  private fun putSetting(namespace: String, key: String, value: String, timeout: Duration = SHORT_DEVICE_OPERATION_TIMEOUT) {
+    agentRule.putSetting(namespace, key, value, timeout)
   }
 
-  private fun putSetting(namespace: String, key: String, value: String) {
-    adb.runCommand("shell", "settings", "put", namespace, key, value, emulator = emulator) {
-      waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
-    }
-  }
-
-  private fun restoreSetting(namespace: String, key: String, value: String) {
-    if (value == "null") {
-      adb.runCommand("shell", "settings", "delete", namespace, key, emulator = emulator) {
-        waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
-      }
-    } else {
-      putSetting(namespace, key, value)
-    }
+  private fun restoreSetting(namespace: String, key: String, value: String, timeout: Duration = SHORT_DEVICE_OPERATION_TIMEOUT) {
+    agentRule.restoreSetting(namespace, key, value, timeout)
   }
 
   private fun withSecondaryOverlayDisplay(block: (DisplayDescriptor, DeviceView, FakeUi) -> Unit) {
@@ -921,15 +912,19 @@ class ScreenSharingAgentTest {
       }
     deviceController.addDisplayListener(displayListener)
     val secondaryDisposable = Disposer.newDisposable("secondaryOverlayDisplay")
-    var overlayConfigured = true
+    var savedOverlayDisplays: String? = null
+    var overlayConfigured = false
     var overlayDisplayId: Int? = null
     var secondaryViewCreated = false
     var secondaryDisposed = false
 
     try {
-      adb.runCommand("shell", "settings", "put", "global", "overlay_display_devices", "720x1280/320", emulator = emulator) {
-        waitForProcess(LONG_DEVICE_OPERATION_TIMEOUT)
-      }
+      val initialOverlayDisplays = getSetting("global", "overlay_display_devices").also { savedOverlayDisplays = it }
+      // Request system decorations so OverlayDisplayAdapter disables content-mode mirroring (canHostTasks=true) on devices with
+      // display content-mode management enabled.
+      val overlaySpec = if (agentRule.androidVersion.featureLevel >= 34) "720x1280/320,should_show_system_decorations" else "720x1280/320"
+      putSetting("global", "overlay_display_devices", overlaySpec, LONG_DEVICE_OPERATION_TIMEOUT)
+      overlayConfigured = true
 
       waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { addedDisplays.any { it.displayId != PRIMARY_DISPLAY_ID } }
       val overlayDisplay = addedDisplays.last { it.displayId != PRIMARY_DISPLAY_ID }
@@ -972,9 +967,7 @@ class ScreenSharingAgentTest {
       secondaryDisposed = true
       // Wait for the agent to finish StopVideoStream before removing the overlay display.
       runBlocking { deviceController.getDisplayConfigurations() }
-      adb.runCommand("shell", "settings", "delete", "global", "overlay_display_devices", emulator = emulator) {
-        waitForProcess(LONG_DEVICE_OPERATION_TIMEOUT)
-      }
+      restoreSetting("global", "overlay_display_devices", initialOverlayDisplays, LONG_DEVICE_OPERATION_TIMEOUT)
 
       waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { overlayDisplay.displayId in removedDisplayIds }
       overlayConfigured = false
@@ -989,9 +982,7 @@ class ScreenSharingAgentTest {
       }
       if (overlayConfigured) {
         runCatching {
-          adb.runCommand("shell", "settings", "delete", "global", "overlay_display_devices", emulator = emulator) {
-            waitForProcess(LONG_DEVICE_OPERATION_TIMEOUT)
-          }
+          savedOverlayDisplays?.let { restoreSetting("global", "overlay_display_devices", it, LONG_DEVICE_OPERATION_TIMEOUT) }
           if (deviceView.isConnected) {
             waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
               !deviceView.isConnected ||
@@ -1009,13 +1000,14 @@ class ScreenSharingAgentTest {
   @Test
   fun keyEvents_unicodeCharacters() {
     assumeTrue("Requires Gboard with WebDebugBridge silent Unicode composition (API 37+)", agentRule.androidVersion.featureLevel >= 37)
+    assumeTrue("Requires root to enable Gboard silent Unicode composition flag", agentRule.hasRoot)
     // Wait for the first frame so DeviceView transitions to CONNECTED and starts clipboard synchronization.
     waitForFirstFrame()
 
     // Enable Gboard's silent Unicode composition flag via WebDebugBridge (enabled by default in Gboard W / cl/978269688).
     // Wait for Gboard to persist the override to disk before restarting it so UnicodeInputModule picks up the flag.
     // This workaround won't be needed on API 38 and later system images.
-    adb.runCommand(
+    runAdbCommand(
       "shell",
       "su 0 content call" +
         " --uri content://com.google.android.inputmethod.latin.wdb/" +
@@ -1028,7 +1020,6 @@ class ScreenSharingAgentTest {
         " /data/user/0/com.google.android.inputmethod.latin/files/datastore/*" +
         " /data/user/0/com.google.android.inputmethod.latin/shared_prefs/* 2>/dev/null'; do sleep 0.1; done" +
         " && echo GBOARD_FLAG_PERSISTED",
-      emulator = emulator,
     ) {
       waitForLog("GBOARD_FLAG_PERSISTED", SHORT_DEVICE_OPERATION_TIMEOUT)
     }
@@ -1043,7 +1034,7 @@ class ScreenSharingAgentTest {
     // HardKeyTracker did not register Ctrl+Shift+Alt+U (lastModifier=4099, keyCodes=[49]) for the restarted Gboard PID.
     var completed = false
     for (attempt in 1..5) {
-      adb.runCommand("shell", "am force-stop com.google.android.inputmethod.latin", emulator = emulator) {
+      runAdbCommand("shell", "am force-stop com.google.android.inputmethod.latin") {
         waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
       }
 
@@ -1052,12 +1043,11 @@ class ScreenSharingAgentTest {
         waitForLog(".*: IME SHOWN", LONG_DEVICE_OPERATION_TIMEOUT)
         try {
           var silentUnicodeRegistered = false
-          adb.runCommand(
+          runAdbCommand(
             "shell",
             "pid=$(pidof com.google.android.inputmethod.latin)" +
               $$" && if logcat -d -s HardKeyTracker:I | grep -q \" $pid .*lastModifier=4099, keyCodes=\\[49\\]\"; then" +
               " echo REGISTERED; else echo NOT_REGISTERED; fi",
-            emulator = emulator,
           ) {
             silentUnicodeRegistered = waitForLog("(REGISTERED|NOT_REGISTERED)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1) == "REGISTERED"
           }
@@ -1088,10 +1078,9 @@ class ScreenSharingAgentTest {
         } finally {
           // Hide the soft keyboard and dismiss the system clipboard overlay so neither interferes with subsequent tests.
           runCatching {
-            adb.runCommand(
+            runAdbCommand(
               "shell",
               "input keyevent KEYCODE_BACK && am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS",
-              emulator = emulator,
             ) {
               waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
             }

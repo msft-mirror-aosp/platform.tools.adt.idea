@@ -131,6 +131,7 @@ iml_module(
     # do not sort: must match IML order
     test_deps = [
         "//tools/adt/idea/.idea/libraries:junit4",
+        "//tools/base/adblib-tools:studio.android.sdktools.adblib.tools",
         "//tools/base/device-provisioner:studio.android.sdktools.device-provisioner",
         "//tools/base/flags:studio.android.sdktools.flags",
         "//tools/base/testutils:studio.android.sdktools.testutils",
@@ -186,6 +187,32 @@ iml_test(
     tags_linux = ["block-network"],
     tags_mac = ["manual"],
     tags_windows = ["manual"],
+    test_class = "com.android.tools.idea.streaming.device.ScreenSharingAgentTestSuite",
+)
+
+iml_test(
+    name = "ScreenSharingAgentDeviceTest",
+    size = "large",  # Runs manually against a connected physical device via the host ADB server
+    data = [
+        "//prebuilts/studio/sdk:platform-tools",
+        "//tools/adt/idea/streaming/integration/event-logger",
+        "//tools/adt/idea/streaming/integration/tone-generator",
+        "//tools/adt/idea/streaming/screen-sharing-agent",
+        "//tools/adt/idea/streaming/screen-sharing-agent:native/arm64-v8a/libscreen-sharing-agent.so",
+        "//tools/adt/idea/streaming/screen-sharing-agent:native/armeabi-v7a/libscreen-sharing-agent.so",
+        "//tools/adt/idea/streaming/screen-sharing-agent:native/x86/libscreen-sharing-agent.so",
+        "//tools/adt/idea/streaming/screen-sharing-agent:native/x86_64/libscreen-sharing-agent.so",
+    ],
+    jvm_flags = [
+        # Pass --test_env=SCREEN_SHARING_AGENT_TEST_DEVICE_SERIAL=<serial> (or --jvmopt=-Dscreen.sharing.agent.test.device.serial=<serial>).
+        "-Dscreen.sharing.agent.test.device.required=true",
+    ],
+    module = ":intellij.android.streaming.integration",
+    tags = [
+        "local",
+        "manual",
+        "noci:studio-win",
+    ],
     test_class = "com.android.tools.idea.streaming.device.ScreenSharingAgentTestSuite",
 )
 

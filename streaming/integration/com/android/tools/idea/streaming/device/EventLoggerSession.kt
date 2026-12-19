@@ -16,7 +16,6 @@
 package com.android.tools.idea.streaming.device
 
 import com.android.tools.testlib.Adb
-import com.android.tools.testlib.Emulator
 import com.android.tools.testlib.TestLogger
 import java.io.BufferedReader
 import java.io.IOException
@@ -44,7 +43,8 @@ internal val LONG_DEVICE_OPERATION_TIMEOUT = 30.seconds
 internal val SHORT_DEVICE_OPERATION_TIMEOUT = 10.seconds
 
 /**
- * Starts the event logger app on the [emulator], runs [block] against the stream of events logged by the app, and then stops the app.
+ * Starts the event logger app on the device identified by [deviceSerial], runs [block] against the stream of events logged by the app, and
+ * then stops the app.
  *
  * @param textInput if true, the app shows a text field that has input focus, and logs the contents of the field every time it changes
  * @param colorQuadrants if true, the app paints four solid-color quadrants (red, green, blue, yellow) filling the screen
@@ -54,7 +54,7 @@ internal val SHORT_DEVICE_OPERATION_TIMEOUT = 10.seconds
  */
 internal fun runEventLogger(
   adb: Adb,
-  emulator: Emulator,
+  deviceSerial: String,
   textInput: Boolean = false,
   colorQuadrants: Boolean = false,
   logClipboard: Boolean = false,
@@ -73,7 +73,7 @@ internal fun runEventLogger(
   while (true) {
     var started = false
     try {
-      runEventLoggerOnce(adb, emulator, extras, displayId) {
+      runEventLoggerOnce(adb, deviceSerial, extras, displayId) {
         started = true
         block()
       }
@@ -101,7 +101,7 @@ internal fun runEventLogger(
 
 private fun runEventLoggerOnce(
   adb: Adb,
-  emulator: Emulator,
+  deviceSerial: String,
   extras: String,
   displayId: Int?,
   block: EventLogStream.() -> Unit,
@@ -109,16 +109,17 @@ private fun runEventLoggerOnce(
   EventLogStream().use { eventStream ->
     val hostPort = eventStream.port
     var devicePort = 0
-    adb.runCommand("reverse", "tcp:0", "tcp:$hostPort", emulator = emulator) {
+    adb.runCommand("-s", deviceSerial, "reverse", "tcp:0", "tcp:$hostPort") {
       devicePort = waitForLog("(\\d+)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1).toInt()
     }
     var primaryFailure: Throwable? = null
     try {
       val displayOption = if (displayId != null) "--display $displayId " else ""
       adb.runCommand(
+        "-s",
+        deviceSerial,
         "shell",
         "am start $displayOption-n $APP_PKG/.$ACTIVITY -f $NO_ANIMATIONS --ei port $devicePort$extras",
-        emulator = emulator,
       ) {
         val logLine = Pattern.quote("Starting: Intent { flg=0x${NO_ANIMATIONS.toString(16)} cmp=$APP_PKG/.$ACTIVITY (has extras) }")
         waitForLog(logLine, LONG_DEVICE_OPERATION_TIMEOUT)
@@ -133,11 +134,11 @@ private fun runEventLoggerOnce(
       throw t
     } finally {
       val stopFailure = runCatching {
-        adb.runCommand("shell", STOP_COMMAND, emulator = emulator) { waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT) }
+        adb.runCommand("-s", deviceSerial, "shell", STOP_COMMAND) { waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT) }
       }
         .exceptionOrNull()
       val reverseFailure = runCatching {
-        adb.runCommand("reverse", "--remove", "tcp:$devicePort", emulator = emulator) {
+        adb.runCommand("-s", deviceSerial, "reverse", "--remove", "tcp:$devicePort") {
           waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
         }
       }

@@ -28,7 +28,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-private const val ADB_SERVER_PORT = 5037
+internal const val ADB_SERVER_PORT = 5037
 
 internal const val PIXEL_10_PRO_XL_WIDTH = 1344
 internal const val PIXEL_10_PRO_XL_HEIGHT = 2992
@@ -74,12 +74,27 @@ internal val PIXEL_10_PRO_FOLD_AVD_CONFIG =
     "hw.sensor.posture_list" to "1, 2, 3",
   )
 
-private fun isAdbPortListening(): Boolean =
+internal fun isAdbPortListening(): Boolean =
   try {
     Socket(InetAddress.getLoopbackAddress(), ADB_SERVER_PORT).use { true }
   } catch (_: IOException) {
     false
   }
+
+/** Queries the numeric ADB server protocol version (e.g. 41) from the daemon listening on [ADB_SERVER_PORT]. */
+internal fun queryAdbServerProtocolVersion(): Int {
+  Socket(InetAddress.getLoopbackAddress(), ADB_SERVER_PORT).use { socket ->
+    socket.soTimeout = 5_000
+    val output = socket.getOutputStream()
+    output.write("000chost:version".toByteArray(Charsets.US_ASCII))
+    output.flush()
+    val input = socket.getInputStream()
+    val status = input.readNBytes(4).toString(Charsets.US_ASCII)
+    check(status == "OKAY") { "Unexpected ADB host:version response status: '$status'" }
+    val length = input.readNBytes(4).toString(Charsets.US_ASCII).toInt(16)
+    return input.readNBytes(length).toString(Charsets.US_ASCII).toInt(16)
+  }
+}
 
 /**
  * Starts the ADB server and waits for it to bind port 5037 and generate `~/.android/adbkey` so neither the emulator nor subsequent ADB

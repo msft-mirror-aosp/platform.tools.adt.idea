@@ -21,7 +21,6 @@ import com.android.tools.idea.streaming.actions.HardwareInputStateStorage
 import com.android.tools.idea.streaming.core.ANDROID_SCROLL_ADJUSTMENT_FACTOR
 import com.android.tools.idea.ui.DISPLAY_ID_KEY
 import com.android.tools.testlib.Adb
-import com.android.tools.testlib.Emulator
 import com.android.utils.executeWithRetries
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.actionSystem.ActionPlaces
@@ -75,21 +74,29 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
     val restarted = agentRule.setUInputEnabled(useUInput)
     if (restarted || !useUInput) {
       uinputVerified = false
+      uinputLockMeta = 0
     }
     if (useUInput && !uinputVerified) {
       val process = checkNotNull(agentRule.getAgentProcess()) { "Screen sharing agent is not running" }
       val flags = FLAGS_REGEX.find(process.second)?.groupValues?.get(1)?.toInt() ?: 0
       assertThat(flags and USE_UINPUT).isEqualTo(USE_UINPUT)
 
-      // Send a probe key until the app receives it so the first test doesn't race with asynchronous InputReader device registration.
+      // Send a probe key until the app receives it so the first test doesn't race with asynchronous InputReader device registration,
+      // and capture any persistent InputReader lock-key meta bits (e.g. AMETA_NUM_LOCK_ON on physical devices).
+      var detectedLockMeta = 0
       runEventLogger {
         fakeUi.keyboard.setFocus(deviceView)
         executeWithRetries<InterruptedException>(LONG_DEVICE_OPERATION_TIMEOUT) {
           fakeUi.keyboard.type(' '.code)
           PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-          waitForLogs(AKEYCODE_SPACE.downUp(), 3.seconds)
+          val downLine = waitForLogs(listOf(UINPUT_PROBE_DOWN_REGEX.pattern), 3.seconds).last()
+          val meta = checkNotNull(UINPUT_PROBE_DOWN_REGEX.matchEntire(downLine)).groupValues[1].toInt(16)
+          assertThat(meta and LOCK_META_MASK.inv()).isEqualTo(0)
+          waitForLog(".*: KEY UP: $AKEYCODE_SPACE meta=0x${meta.toString(16)}", 3.seconds)
+          detectedLockMeta = meta and LOCK_META_MASK
         }
       }
+      uinputLockMeta = detectedLockMeta
       uinputVerified = true
     }
   }
@@ -102,7 +109,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
         fakeUi.keyboard.type(char.code)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        waitForLogs(char.androidCode.downUp(), INPUT_TIMEOUT)
+        waitForLogs(char.androidCode.keyDownUp(), INPUT_TIMEOUT)
       }
     }
   }
@@ -115,7 +122,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
         fakeUi.keyboard.type(char.code)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        waitForLogs(char.androidCode.downUp(AKEYCODE_SHIFT_LEFT, includeSideMeta = true), INPUT_TIMEOUT)
+        waitForLogs(char.androidCode.keyDownUp(AKEYCODE_SHIFT_LEFT, includeSideMeta = true), INPUT_TIMEOUT)
       }
     }
   }
@@ -128,7 +135,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
         fakeUi.keyboard.type(char.code)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        waitForLogs(char.androidCode.downUp(), INPUT_TIMEOUT)
+        waitForLogs(char.androidCode.keyDownUp(), INPUT_TIMEOUT)
       }
     }
   }
@@ -157,7 +164,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
         fakeUi.keyboard.type(char.code)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        waitForLogs(androidKeyCode.downUp(), INPUT_TIMEOUT)
+        waitForLogs(androidKeyCode.keyDownUp(), INPUT_TIMEOUT)
       }
     }
   }
@@ -195,7 +202,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
         fakeUi.keyboard.type(char.code)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        waitForLogs(androidKeyCode.downUp(AKEYCODE_SHIFT_LEFT, includeSideMeta = true), INPUT_TIMEOUT)
+        waitForLogs(androidKeyCode.keyDownUp(AKEYCODE_SHIFT_LEFT, includeSideMeta = true), INPUT_TIMEOUT)
       }
     }
   }
@@ -205,18 +212,18 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
     val sideMeta = includeSideMetaForKeyEvents
     val shortcutCases =
       mapOf(
-        IdeActions.ACTION_COPY to AKEYCODE_COPY.downUp(),
-        IdeActions.ACTION_CUT to AKEYCODE_CUT.downUp(),
-        IdeActions.ACTION_PASTE to AKEYCODE_PASTE.downUp(),
-        IdeActions.ACTION_SELECT_ALL to AKEYCODE_A.downUp(AKEYCODE_CTRL_LEFT, includeSideMeta = sideMeta),
-        IdeActions.ACTION_UNDO to AKEYCODE_Z.downUp(AKEYCODE_CTRL_LEFT, includeSideMeta = sideMeta),
-        IdeActions.ACTION_REDO to AKEYCODE_Z.downUp(AKEYCODE_SHIFT_LEFT, AKEYCODE_CTRL_LEFT, includeSideMeta = sideMeta),
+        IdeActions.ACTION_COPY to AKEYCODE_COPY.keyDownUp(),
+        IdeActions.ACTION_CUT to AKEYCODE_CUT.keyDownUp(),
+        IdeActions.ACTION_PASTE to AKEYCODE_PASTE.keyDownUp(),
+        IdeActions.ACTION_SELECT_ALL to AKEYCODE_A.keyDownUp(AKEYCODE_CTRL_LEFT, includeSideMeta = sideMeta),
+        IdeActions.ACTION_UNDO to AKEYCODE_Z.keyDownUp(AKEYCODE_CTRL_LEFT, includeSideMeta = sideMeta),
+        IdeActions.ACTION_REDO to AKEYCODE_Z.keyDownUp(AKEYCODE_SHIFT_LEFT, AKEYCODE_CTRL_LEFT, includeSideMeta = sideMeta),
         IdeActions.ACTION_EDITOR_MOVE_CARET_LEFT_WITH_SELECTION to
-          AKEYCODE_DPAD_LEFT.downUp(AKEYCODE_SHIFT_LEFT, includeSideMeta = sideMeta),
-        IdeActions.ACTION_EDITOR_NEXT_WORD to AKEYCODE_DPAD_RIGHT.downUp(AKEYCODE_CTRL_LEFT, includeSideMeta = sideMeta),
+          AKEYCODE_DPAD_LEFT.keyDownUp(AKEYCODE_SHIFT_LEFT, includeSideMeta = sideMeta),
+        IdeActions.ACTION_EDITOR_NEXT_WORD to AKEYCODE_DPAD_RIGHT.keyDownUp(AKEYCODE_CTRL_LEFT, includeSideMeta = sideMeta),
         IdeActions.ACTION_EDITOR_NEXT_WORD_WITH_SELECTION to
-          AKEYCODE_DPAD_RIGHT.downUp(AKEYCODE_SHIFT_LEFT, AKEYCODE_CTRL_LEFT, includeSideMeta = sideMeta),
-        IdeActions.ACTION_EDITOR_TEXT_START to AKEYCODE_MOVE_HOME.downUp(AKEYCODE_CTRL_LEFT, includeSideMeta = sideMeta),
+          AKEYCODE_DPAD_RIGHT.keyDownUp(AKEYCODE_SHIFT_LEFT, AKEYCODE_CTRL_LEFT, includeSideMeta = sideMeta),
+        IdeActions.ACTION_EDITOR_TEXT_START to AKEYCODE_MOVE_HOME.keyDownUp(AKEYCODE_CTRL_LEFT, includeSideMeta = sideMeta),
       )
 
     runEventLogger {
@@ -256,7 +263,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
         fakeUi.keyboard.pressAndRelease(hostKeyStroke)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        waitForLogs(androidKeyCode.downUp(), INPUT_TIMEOUT)
+        waitForLogs(androidKeyCode.keyDownUp(), INPUT_TIMEOUT)
       }
     }
   }
@@ -278,7 +285,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
         fakeUi.keyboard.pressAndRelease(hostKeyStroke)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
 
-        waitForLogs(androidKeyCode.downUp(), INPUT_TIMEOUT)
+        waitForLogs(androidKeyCode.keyDownUp(), INPUT_TIMEOUT)
       }
     }
   }
@@ -287,14 +294,14 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
   fun hardwareButtons() {
     runEventLogger {
       executeDeviceAction("android.device.volume.up.button")
-      waitForLogs(AKEYCODE_VOLUME_UP.downUp(), INPUT_TIMEOUT)
+      waitForLogs(AKEYCODE_VOLUME_UP.keyDownUp(), INPUT_TIMEOUT)
 
       executeDeviceAction("android.device.volume.down.button")
-      waitForLogs(AKEYCODE_VOLUME_DOWN.downUp(), INPUT_TIMEOUT)
+      waitForLogs(AKEYCODE_VOLUME_DOWN.keyDownUp(), INPUT_TIMEOUT)
 
       // Predictive back delivers an OnBackInvokedCallback by default on API 36+; earlier APIs deliver AKEYCODE_BACK unless opted in.
       executeDeviceAction("android.device.back.button")
-      waitForLogs(expectedBackLogs(), INPUT_TIMEOUT)
+      waitForLogs(expectedBackLogs(if (useUInput) uinputLockMeta else 0), INPUT_TIMEOUT)
     }
   }
 
@@ -309,7 +316,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
 
         fakeUi.keyboard.pressAndRelease(KeyEvent.VK_A)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        waitForLogs(AKEYCODE_A.downUp(), INPUT_TIMEOUT)
+        waitForLogs(AKEYCODE_A.keyDownUp(), INPUT_TIMEOUT)
 
         fakeUi.keyboard.press(VK_SHIFT)
         try {
@@ -318,7 +325,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
           fakeUi.keyboard.release(VK_SHIFT)
         }
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        waitForLogs(AKEYCODE_A.downUp(AKEYCODE_SHIFT_LEFT, includeSideMeta = includeSideMetaForKeyEvents), INPUT_TIMEOUT)
+        waitForLogs(AKEYCODE_A.keyDownUp(AKEYCODE_SHIFT_LEFT, includeSideMeta = includeSideMetaForKeyEvents), INPUT_TIMEOUT)
 
         fakeUi.keyboard.press(VK_CONTROL)
         try {
@@ -327,7 +334,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
           fakeUi.keyboard.release(VK_CONTROL)
         }
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        waitForLogs(AKEYCODE_A.downUp(AKEYCODE_CTRL_LEFT, includeSideMeta = includeSideMetaForKeyEvents), INPUT_TIMEOUT)
+        waitForLogs(AKEYCODE_A.keyDownUp(AKEYCODE_CTRL_LEFT, includeSideMeta = includeSideMetaForKeyEvents), INPUT_TIMEOUT)
       } finally {
         hardwareInputStorage.setHardwareInputEnabled(deviceView.deviceId, false)
       }
@@ -413,7 +420,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
       fakeUi.keyboard.setFocus(deviceView)
       fakeUi.keyboard.type('0'.code)
       PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-      waitForNextLogs(AKEYCODE_0.downUp(), INPUT_TIMEOUT)
+      waitForNextLogs(AKEYCODE_0.keyDownUp(), INPUT_TIMEOUT)
     }
   }
 
@@ -491,7 +498,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
       fakeUi.keyboard.setFocus(deviceView)
       fakeUi.keyboard.type('0'.code)
       PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-      waitForNextLogs(AKEYCODE_0.downUp(), INPUT_TIMEOUT)
+      waitForNextLogs(AKEYCODE_0.keyDownUp(), INPUT_TIMEOUT)
     }
   }
 
@@ -679,14 +686,20 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
     }
   }
 
+  private fun Int.keyDownUp(vararg modifierKeyCodes: Int, includeSideMeta: Boolean = false): List<String> =
+    downUp(*modifierKeyCodes, includeSideMeta = includeSideMeta, baseMeta = if (useUInput) uinputLockMeta else 0)
+
   companion object {
+    private const val LOCK_META_MASK = AMETA_CAPS_LOCK_ON or AMETA_NUM_LOCK_ON or AMETA_SCROLL_LOCK_ON
     private val FLAGS_REGEX = Regex("--flags=(\\d+)")
+    private val UINPUT_PROBE_DOWN_REGEX = Regex(".*: KEY DOWN: $AKEYCODE_SPACE meta=0x([0-9a-f]+)")
 
     // VirtualTablet emits EV_REL wheel events, which InputReader dispatches as SOURCE_MOUSE at the virtual cursor position.
     private val CURSOR_SCROLL_REGEX =
       Regex(".*: MOTION EVENT: ACTION_SCROLL \\([0-9.]+,[0-9.]+\\) v=(-?[0-9.]+) h=(-?[0-9.]+) $MOUSE_METADATA")
 
     private var uinputVerified = false
+    private var uinputLockMeta = 0
 
     @get:ClassRule
     @get:JvmStatic
@@ -716,11 +729,9 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
 // Short timeout for quick operations like an app responding to an input
 internal val INPUT_TIMEOUT = 10.seconds
 
-internal val adb: Adb
-  get() = ScreenSharingAgentRule.shared.adb
-
-internal val emulator: Emulator
-  get() = ScreenSharingAgentRule.shared.emulator
+internal fun runAdbCommand(vararg command: String, block: Adb.() -> Unit) {
+  ScreenSharingAgentRule.shared.runAdbCommand(*command, block = block)
+}
 
 internal val deviceView: DeviceView
   get() = ScreenSharingAgentRule.shared.deviceView
@@ -736,7 +747,16 @@ internal fun runEventLogger(
   displayId: Int? = null,
   block: EventLogStream.() -> Unit,
 ) {
-  runEventLogger(adb, emulator, textInput, colorQuadrants, logClipboard, setClipboard, displayId, block)
+  runEventLogger(
+    ScreenSharingAgentRule.shared.adb,
+    ScreenSharingAgentRule.shared.deviceSerial,
+    textInput,
+    colorQuadrants,
+    logClipboard,
+    setClipboard,
+    displayId,
+    block,
+  )
 }
 
 /** Executes the given action the same way as if it was triggered by a keyboard shortcut while [view] was in focus. */
@@ -800,8 +820,8 @@ internal val Char.androidCode: Int
  *   `KeyCharacterMap` sets for shifted characters sent via `TextInputMessage` and `InputReader` sets for uinput virtual keyboard events,
  *   whereas `KeyEventMessage` injected via `InputManager` sets only generic modifier bits.
  */
-internal fun Int.downUp(vararg modifierKeyCodes: Int, includeSideMeta: Boolean = false): List<String> {
-  var meta = 0
+internal fun Int.downUp(vararg modifierKeyCodes: Int, includeSideMeta: Boolean = false, baseMeta: Int = 0): List<String> {
+  var meta = baseMeta
   val logs = mutableListOf<String>()
   for (modifier in modifierKeyCodes) {
     meta = meta or modifierMetaMask(modifier, includeSideMeta)
@@ -824,8 +844,9 @@ private fun modifierMetaMask(keyCode: Int, includeSideMeta: Boolean): Int =
     else -> throw IllegalArgumentException("Unsupported modifier key code: $keyCode")
   }
 
-internal fun expectedBackLogs(): List<String> =
-  if (ScreenSharingAgentRule.shared.androidVersion.featureLevel >= 36) listOf(".*: BACK INVOKED") else AKEYCODE_BACK.downUp()
+internal fun expectedBackLogs(baseMeta: Int = 0): List<String> =
+  if (ScreenSharingAgentRule.shared.androidVersion.featureLevel >= 36) listOf(".*: BACK INVOKED")
+  else AKEYCODE_BACK.downUp(baseMeta = baseMeta)
 
 internal fun waitForFirstFrame() {
   ScreenSharingAgentRule.shared.waitForFirstFrame()
