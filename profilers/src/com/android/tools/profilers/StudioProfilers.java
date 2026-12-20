@@ -1125,6 +1125,20 @@ public class StudioProfilers extends AspectModel<ProfilerAspect> implements Upda
   }
 
   /**
+   * Updates {@link #mySelectedSession} in place when an already-ended selected session receives a newer end timestamp
+   * (e.g., from a late duplicate end event), without re-triggering session selection or stage/task transitions.
+   */
+  public void updateEndedSelectedSession(@NotNull Common.Session session) {
+    if (!Common.Session.getDefaultInstance().equals(mySelectedSession) &&
+        mySelectedSession.getSessionId() == session.getSessionId() &&
+        !SessionsManager.isSessionAlive(mySelectedSession) &&
+        !SessionsManager.isSessionAlive(session) &&
+        session.getEndTimestamp() > mySelectedSession.getEndTimestamp()) {
+      mySelectedSession = session;
+    }
+  }
+
+  /**
    * @return map of task types to their respective task handlers.
    */
   public Map<ProfilerTaskType, ProfilerTaskHandler> getTaskHandlers() {

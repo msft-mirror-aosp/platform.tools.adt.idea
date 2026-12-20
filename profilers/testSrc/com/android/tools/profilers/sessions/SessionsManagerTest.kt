@@ -1182,6 +1182,234 @@ class SessionsManagerTest {
     assertThat(openTaskTabCalled).isTrue()
   }
 
+  @Test
+  fun testSessionWithDuplicateEndEventsIsEndedWithMaxTimestampAndSortedBeforeOngoing() {
+    val device = Common.Device.newBuilder().setDeviceId(1).setState(Common.Device.State.ONLINE).setFeatureLevel(34).build()
+    val process =
+      Common.Process.newBuilder()
+        .setDeviceId(device.deviceId)
+        .setPid(10)
+        .setState(Common.Process.State.ALIVE)
+        .setExposureLevel(Common.Process.ExposureLevel.PROFILEABLE)
+        .build()
+    myTransportService.addDevice(device)
+    myTransportService.addProcess(device, process)
+
+    fun addFullStart(sessionId: Long, ts: Long, epochMs: Long) {
+      val builder =
+        ProfilersTestData.generateSessionStartEvent(device.deviceId, sessionId, ts, Common.SessionData.SessionStarted.SessionType.FULL, 1)
+      builder.setPid(process.pid)
+      builder.sessionBuilder.sessionStartedBuilder
+        .setPid(process.pid)
+        .setStartTimestampEpochMs(epochMs)
+        .setTaskType(Common.ProfilerTaskType.LIVE_VIEW)
+      myTransportService.addEventToStream(device.deviceId, builder.build())
+    }
+
+    // Session 1 has duplicate isEnded events (0, 1, 1) with timestamps 20 and 50.
+    addFullStart(1L, 10L, 100L)
+    myTransportService.addEventToStream(
+      device.deviceId,
+      ProfilersTestData.generateSessionEndEvent(device.deviceId, 1L, 20L).setPid(process.pid).build(),
+    )
+    myTransportService.addEventToStream(
+      device.deviceId,
+      ProfilersTestData.generateSessionEndEvent(device.deviceId, 1L, 50L).setPid(process.pid).build(),
+    )
+
+    // Session 2 is a normal ended session (0, 1) with a later start epoch.
+    addFullStart(2L, 60L, 200L)
+    myTransportService.addEventToStream(
+      device.deviceId,
+      ProfilersTestData.generateSessionEndEvent(device.deviceId, 2L, 70L).setPid(process.pid).build(),
+    )
+
+    myManager.update()
+
+    val item1 = myManager.sessionItems.single { it.session.sessionId == 1L }
+    val item2 = myManager.sessionItems.single { it.session.sessionId == 2L }
+    assertThat(item1.isOngoing).isFalse()
+    assertThat(item1.session.endTimestamp).isEqualTo(50L)
+    assertThat(item2.isOngoing).isFalse()
+    assertThat(item2.session.endTimestamp).isEqualTo(70L)
+    assertThat(myManager.profilingSession).isEqualTo(Common.Session.getDefaultInstance())
+    assertThat(myManager.selectedSession).isEqualTo(Common.Session.getDefaultInstance())
+
+    // A late-arriving duplicate end event updates endTimestamp without re-firing ONGOING_SESSION_NEWLY_ENDED.
+    val endedCountBefore = myObserver.ongoingSessionEndedCount
+    myTransportService.addEventToStream(
+      device.deviceId,
+      ProfilersTestData.generateSessionEndEvent(device.deviceId, 1L, 55L).setPid(process.pid).build(),
+    )
+    myManager.update()
+    assertThat(myManager.sessionItems.single { it.session.sessionId == 1L }.session.endTimestamp).isEqualTo(55L)
+    assertThat(myObserver.ongoingSessionEndedCount).isEqualTo(endedCountBefore)
+
+    // With a truly ongoing session 3 (earlier epoch), session 3 is processed last and selected as profiling.
+    addFullStart(3L, 80L, 50L)
+    val reloadedProfilers = StudioProfilers(ProfilerClient(myGrpcChannel.channel), ideProfilerServices, myTimer)
+    val reloadedManager = reloadedProfilers.sessionsManager
+    reloadedProfilers.addTaskHandler(ProfilerTaskType.LIVE_VIEW, LiveTaskHandler(reloadedManager))
+    reloadedManager.update()
+
+    val reloaded1 = reloadedManager.sessionItems.single { it.session.sessionId == 1L }
+    assertThat(reloaded1.isOngoing).isFalse()
+    assertThat(reloaded1.session.endTimestamp).isEqualTo(55L)
+    assertThat(reloadedManager.profilingSession.sessionId).isEqualTo(3L)
+    assertThat(reloadedManager.selectedSession.sessionId).isEqualTo(3L)
+  }
+
+  @Test
+  fun testOrphanEndOnlySessionEventIsIgnored() {
+    myTransportService.addEventToStream(1L, ProfilersTestData.generateSessionEndEvent(1L, 99L, 50L).build())
+    myManager.update()
+    assertThat(myManager.sessionItems).isEmpty()
+    assertThat(myManager.profilingSession).isEqualTo(Common.Session.getDefaultInstance())
+    assertThat(myManager.selectedSession).isEqualTo(Common.Session.getDefaultInstance())
+  }
+
+  @Test
+  fun testLateDuplicateEndUpdatesSelectedSessionWithoutReselecting() {
+    val device = Common.Device.newBuilder().setDeviceId(1).setState(Common.Device.State.ONLINE).setFeatureLevel(34).build()
+    val process =
+      Common.Process.newBuilder()
+        .setDeviceId(device.deviceId)
+        .setPid(10)
+        .setState(Common.Process.State.ALIVE)
+        .setExposureLevel(Common.Process.ExposureLevel.PROFILEABLE)
+        .build()
+    myTransportService.addDevice(device)
+    myTransportService.addProcess(device, process)
+
+    val startBuilder =
+      ProfilersTestData.generateSessionStartEvent(device.deviceId, 1L, 10L, Common.SessionData.SessionStarted.SessionType.FULL, 1)
+    startBuilder.setPid(process.pid)
+    startBuilder.sessionBuilder.sessionStartedBuilder
+      .setPid(process.pid)
+      .setStartTimestampEpochMs(100L)
+      .setTaskType(Common.ProfilerTaskType.LIVE_VIEW)
+    myTransportService.addEventToStream(device.deviceId, startBuilder.build())
+    myTransportService.addEventToStream(
+      device.deviceId,
+      ProfilersTestData.generateSessionEndEvent(device.deviceId, 1L, 50L).setPid(process.pid).build(),
+    )
+    myManager.update()
+
+    val item = myManager.sessionItems.single { it.session.sessionId == 1L }
+    myManager.setSession(item.session)
+    assertThat(myManager.selectedSession.endTimestamp).isEqualTo(50L)
+    assertThat(myProfilers.session.endTimestamp).isEqualTo(50L)
+
+    val selectedCountBefore = myObserver.selectedSessionChangedCount
+    val endedCountBefore = myObserver.ongoingSessionEndedCount
+    myTransportService.addEventToStream(
+      device.deviceId,
+      ProfilersTestData.generateSessionEndEvent(device.deviceId, 1L, 55L).setPid(process.pid).build(),
+    )
+    myManager.update()
+
+    assertThat(myManager.sessionItems.single { it.session.sessionId == 1L }.session.endTimestamp).isEqualTo(55L)
+    assertThat(myManager.selectedSession.endTimestamp).isEqualTo(55L)
+    assertThat(myProfilers.session.endTimestamp).isEqualTo(55L)
+    assertThat(myObserver.selectedSessionChangedCount).isEqualTo(selectedCountBefore)
+    assertThat(myObserver.ongoingSessionEndedCount).isEqualTo(endedCountBefore)
+  }
+
+  @Test
+  fun testLateDuplicateEndDoesNotDivergeWhenSelectedSessionStillAlive() {
+    val device = Common.Device.newBuilder().setDeviceId(1).setState(Common.Device.State.ONLINE).setFeatureLevel(34).build()
+    val process =
+      Common.Process.newBuilder()
+        .setDeviceId(device.deviceId)
+        .setPid(10)
+        .setState(Common.Process.State.ALIVE)
+        .setExposureLevel(Common.Process.ExposureLevel.PROFILEABLE)
+        .build()
+    myTransportService.addDevice(device)
+    myTransportService.addProcess(device, process)
+
+    myManager.currentTaskType = ProfilerTaskType.LIVE_VIEW
+    val startBuilder =
+      ProfilersTestData.generateSessionStartEvent(device.deviceId, 1L, 10L, Common.SessionData.SessionStarted.SessionType.FULL, 1)
+    startBuilder.setPid(process.pid)
+    startBuilder.sessionBuilder.sessionStartedBuilder
+      .setPid(process.pid)
+      .setStartTimestampEpochMs(100L)
+      .setTaskType(Common.ProfilerTaskType.LIVE_VIEW)
+    myTransportService.addEventToStream(device.deviceId, startBuilder.build())
+    myManager.update()
+    assertThat(myManager.selectedSession.endTimestamp).isEqualTo(Long.MAX_VALUE)
+    assertThat(myProfilers.session.endTimestamp).isEqualTo(Long.MAX_VALUE)
+
+    // Simulate task switch resetting currentTaskType before the end events arrive.
+    myManager.currentTaskType = ProfilerTaskType.UNSPECIFIED
+    myTransportService.addEventToStream(
+      device.deviceId,
+      ProfilersTestData.generateSessionEndEvent(device.deviceId, 1L, 50L).setPid(process.pid).build(),
+    )
+    myManager.update()
+    assertThat(myManager.selectedSession.endTimestamp).isEqualTo(Long.MAX_VALUE)
+    assertThat(myProfilers.session.endTimestamp).isEqualTo(Long.MAX_VALUE)
+
+    // A late duplicate end must keep both selected session snapshots in sync (neither diverged).
+    myTransportService.addEventToStream(
+      device.deviceId,
+      ProfilersTestData.generateSessionEndEvent(device.deviceId, 1L, 55L).setPid(process.pid).build(),
+    )
+    myManager.update()
+    val updatedItem = myManager.sessionItems.single { it.session.sessionId == 1L }
+    assertThat(updatedItem.session.endTimestamp).isEqualTo(55L)
+    assertThat(myManager.selectedSession).isEqualTo(myProfilers.session)
+    assertThat(myManager.selectedSession.endTimestamp).isEqualTo(Long.MAX_VALUE)
+
+    // Explicit reselection still updates both snapshots to the ended session.
+    myManager.setSession(updatedItem.session)
+    assertThat(myManager.selectedSession.endTimestamp).isEqualTo(55L)
+    assertThat(myProfilers.session.endTimestamp).isEqualTo(55L)
+  }
+
+  @Test
+  fun testOutOfOrderSessionEndBeforeStartIsHandled() {
+    val device = Common.Device.newBuilder().setDeviceId(1).setState(Common.Device.State.ONLINE).setFeatureLevel(34).build()
+    val process =
+      Common.Process.newBuilder()
+        .setDeviceId(device.deviceId)
+        .setPid(10)
+        .setState(Common.Process.State.ALIVE)
+        .setExposureLevel(Common.Process.ExposureLevel.PROFILEABLE)
+        .build()
+    myTransportService.addDevice(device)
+    myTransportService.addProcess(device, process)
+
+    // Insert end event before start event so getEvents(0) is the ended event.
+    myTransportService.addEventToStream(
+      device.deviceId,
+      ProfilersTestData.generateSessionEndEvent(device.deviceId, 1L, 50L).setPid(process.pid).build(),
+    )
+    val startBuilder =
+      ProfilersTestData.generateSessionStartEvent(device.deviceId, 1L, 10L, Common.SessionData.SessionStarted.SessionType.FULL, 1)
+    startBuilder.setPid(process.pid)
+    startBuilder.sessionBuilder.sessionStartedBuilder
+      .setPid(process.pid)
+      .setStartTimestampEpochMs(200L)
+      .setTaskType(Common.ProfilerTaskType.LIVE_VIEW)
+    myTransportService.addEventToStream(device.deviceId, startBuilder.build())
+
+    // Also ensure a non-ended event without sessionStarted payload is ignored.
+    myTransportService.addEventToStream(
+      device.deviceId,
+      Common.Event.newBuilder().setKind(Common.Event.Kind.SESSION).setGroupId(2L).setPid(process.pid).setTimestamp(30L).build(),
+    )
+
+    myManager.update()
+
+    val item = myManager.sessionItems.single { it.session.sessionId == 1L }
+    assertThat(item.isOngoing).isFalse()
+    assertThat(item.session.startTimestamp).isEqualTo(10L)
+    assertThat(item.session.endTimestamp).isEqualTo(50L)
+    assertThat(myManager.sessionItems).hasSize(1)
+  }
+
   private fun beginSessionHelper(device: Common.Device, process: Common.Process) {
     beginSessionWithTaskHelper(device, process, Common.ProfilerTaskType.LIVE_VIEW)
   }

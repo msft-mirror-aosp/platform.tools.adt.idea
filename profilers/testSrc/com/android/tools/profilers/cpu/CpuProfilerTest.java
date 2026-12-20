@@ -25,6 +25,7 @@ import com.android.tools.idea.transport.TransportService;
 import com.android.tools.idea.transport.faketransport.FakeGrpcChannel;
 import com.android.tools.idea.transport.faketransport.FakeTransportService;
 import com.android.tools.idea.transport.faketransport.TransportServiceTestImpl;
+import com.android.tools.idea.transport.faketransport.commands.CommandHandler;
 import com.android.tools.idea.transport.faketransport.commands.StopTrace;
 import com.android.tools.profiler.proto.Commands;
 import com.android.tools.profiler.proto.Common;
@@ -49,6 +50,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.zip.GZIPInputStream;
+import org.jetbrains.annotations.NotNull;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -96,6 +98,14 @@ public final class CpuProfilerTest {
 
     myCpuProfiler.stopProfiling(FAKE_SESSION);
     StopTrace stopCpuTrace = (StopTrace)myTransportService.getRegisteredCommand(Commands.Command.CommandType.STOP_TRACE);
+    Boolean[] lastShouldEndSession = {null};
+    myTransportService.setCommandHandler(Commands.Command.CommandType.STOP_TRACE, new CommandHandler(myTimer) {
+      @Override
+      public void handleCommand(@NotNull Commands.Command command, @NotNull List<Common.Event> events) {
+        lastShouldEndSession[0] = command.getShouldEndSession();
+        stopCpuTrace.handleCommand(command, events);
+      }
+    });
     assertThat(stopCpuTrace.getLastTraceInfo()).isEqualTo(Trace.TraceInfo.getDefaultInstance());
 
     myTransportService.addEventToStream(
@@ -107,6 +117,7 @@ public final class CpuProfilerTest {
         .build());
     myCpuProfiler.stopProfiling(FAKE_SESSION);
     assertThat(stopCpuTrace.getLastTraceInfo()).isNotEqualTo(Trace.TraceInfo.getDefaultInstance());
+    assertThat(lastShouldEndSession[0]).isFalse();
   }
 
   @Test

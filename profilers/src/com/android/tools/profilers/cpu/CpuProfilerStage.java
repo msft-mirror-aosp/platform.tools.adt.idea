@@ -359,7 +359,7 @@ CpuProfilerStage extends StreamingStage implements InterimStage {
     Trace.TraceConfiguration traceConfiguration = myInProgressTraceInfo.getConfiguration();
     CpuProfiler.stopTracing(getStudioProfilers(), mySession, traceConfiguration,
                             status -> stopCapturingCallback(traceConfiguration, status),
-                            null, listener -> myListenerTracker.trackListener(listener, true));
+                            null, listener -> myListenerTracker.trackListener(listener, true), /* shouldEndSession= */ true);
   }
 
   private void stopCapturingCallback(@NotNull Trace.TraceConfiguration traceConfiguration, @NotNull Trace.TraceStopStatus status) {

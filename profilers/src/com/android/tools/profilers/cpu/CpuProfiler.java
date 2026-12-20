@@ -147,12 +147,15 @@ public class CpuProfiler implements StudioProfiler {
 
     TraceInfo mostRecentTrace = traces.isEmpty() ? null : traces.getLast();
     if (mostRecentTrace != null && mostRecentTrace.getToTimestamp() == -1) {
+      // Called during session teardown; END_SESSION is normally dispatched by
+      // endCurrentSession() (or the prior session was already ended by BeginSession).
       stopTracing(profilers,
                   session,
                   mostRecentTrace.getConfiguration(),
                   null,
                   null,
-                  listener -> {});
+                  listener -> {},
+                  /* shouldEndSession= */ false);
     }
   }
 
@@ -350,7 +353,8 @@ public class CpuProfiler implements StudioProfiler {
                                  @NotNull Trace.TraceConfiguration configuration,
                                  @Nullable Consumer<Trace.TraceStopStatus> statusResponseHandler,
                                  @Nullable Consumer<Trace.TraceInfo> cpuTraceResponseHandler,
-                                 @NotNull Consumer<TransportEventListener> listenerTracker) {
+                                 @NotNull Consumer<TransportEventListener> listenerTracker,
+                                 boolean shouldEndSession) {
     Executor poolExecutor = profilers.getIdeServices().getPoolExecutor();
     Commands.Command.Builder stopCommandBuilder = Commands.Command.newBuilder()
       .setStreamId(session.getStreamId())
@@ -361,7 +365,7 @@ public class CpuProfiler implements StudioProfiler {
                       .setProfilerType(Trace.ProfilerType.CPU)
                       .setConfiguration(configuration)
                       .setNeedTraceResponse(statusResponseHandler != null))
-      .setShouldEndSession(true);
+      .setShouldEndSession(shouldEndSession);
 
     Commands.Command stopCommand = stopCommandBuilder.build();
 

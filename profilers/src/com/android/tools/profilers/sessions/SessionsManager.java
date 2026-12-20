@@ -281,22 +281,29 @@ public class SessionsManager extends AspectModel<SessionAspect> {
     // If there are multiple groups being updated (e.g., one session ends and another one starts), we want to
     // process the new session at last. The last one being processed will be the selected session.
     List<EventGroup> sortedGroups = Lists.newArrayList(groups);
-    // Each group should have up to two events. The first event is the start event, and the second one is the end.
-    // So the new session should have one event, while completed sessions have two events. The order of completed
-    // sessions usually doesn't matter, but when a new project is loaded, every session is perceived as new and we
-    // want to select the last imported one.
-    Collections.sort(sortedGroups, Comparator.comparing(EventGroup::getEventsCount, Comparator.reverseOrder())
-      .thenComparingLong(g -> g.getEventsCount() > 0 ? g.getEvents(0).getSession().getSessionStarted().getStartTimestampEpochMs() : 0));
+    // Process completed sessions before ongoing sessions so the new/active session is processed and selected last.
+    // Within each bucket, sort ascending by start epoch timestamp so on project reload the latest imported session is last.
+    // Check explicit isEnded flags rather than exact event counts so legacy/duplicate end events still classify as ended.
+    Collections.sort(sortedGroups, Comparator.comparing((EventGroup g) -> findSessionEndTimestamp(g) != Long.MAX_VALUE,
+                                                        Comparator.reverseOrder())
+      .thenComparingLong(g -> {
+        Common.Event start = findSessionStartEvent(g);
+        return start != null ? start.getSession().getSessionStarted().getStartTimestampEpochMs() : 0;
+      }));
     sortedGroups.forEach(group -> {
       SessionItem sessionItem = mySessionItems.get(group.getGroupId());
       boolean newSessionFound = false;
       boolean sessionNewlyEnded = false;
-      Common.Event startEvent = group.getEvents(0);
+      Common.Event startEvent = findSessionStartEvent(group);
+      if (startEvent == null) {
+        return;
+      }
+      long endTimestamp = findSessionEndTimestamp(group);
       // For non-full sessions (e.g. import), we expect to receive both the BEGIN_SESSION and END_SESSION events first before
-      // processing them, otherwiser the profiler model might think that it is an ongoing session for a brief moment if all the events
+      // processing them, otherwise the profiler model might think that it is an ongoing session for a brief moment if all the events
       // have not been streamed to the database.
       if (startEvent.getSession().getSessionStarted().getType() != SessionData.SessionStarted.SessionType.FULL &&
-          group.getEventsCount() < 2) {
+          endTimestamp == Long.MAX_VALUE) {
         return;
       }
 
@@ -308,12 +315,24 @@ public class SessionsManager extends AspectModel<SessionAspect> {
                                       myProfilers.getSupportLevelForSession(sessionItem.getSession()));
       }
       // If we ended a session we process that end here.
-      if (group.getEventsCount() == 2 && sessionItem.isOngoing()) {
-        Common.Session session = sessionItem.getSession().toBuilder().setEndTimestamp(group.getEvents(1).getTimestamp()).build();
-        sessionItem.setSession(session);
-        sessionNewlyEnded = true;
-        LogUtils.log(this.getClass(), "Session stopped (" + sessionItem.getName() + "), support level =" +
-                                      myProfilers.getSupportLevelForSession(sessionItem.getSession()));
+      if (endTimestamp != Long.MAX_VALUE) {
+        if (sessionItem.isOngoing()) {
+          Common.Session session = sessionItem.getSession().toBuilder().setEndTimestamp(endTimestamp).build();
+          sessionItem.setSession(session);
+          sessionNewlyEnded = true;
+          LogUtils.log(this.getClass(), "Session stopped (" + sessionItem.getName() + "), support level =" +
+                                        myProfilers.getSupportLevelForSession(sessionItem.getSession()));
+        }
+        else if (endTimestamp > sessionItem.getSession().getEndTimestamp()) {
+          Common.Session session = sessionItem.getSession().toBuilder().setEndTimestamp(endTimestamp).build();
+          sessionItem.setSession(session);
+          if (!Common.Session.getDefaultInstance().equals(mySelectedSession) &&
+              mySelectedSession.getSessionId() == session.getSessionId() &&
+              !isSessionAlive(mySelectedSession)) {
+            mySelectedSession = session;
+            myProfilers.updateEndedSelectedSession(session);
+          }
+        }
       }
 
       boolean shouldSetSession = shouldAutoSelectSession(newSessionFound, sessionNewlyEnded, sessionItem.getSession());
@@ -388,6 +407,39 @@ public class SessionsManager extends AspectModel<SessionAspect> {
     return !isSessionImported(session) &&
            myCurrentTaskType != ProfilerTaskType.UNSPECIFIED &&
            ((newSessionFound && !sessionNewlyEnded) || isCurrentSessionEnding);
+  }
+
+  /**
+   * Returns the first non-ended event with {@link SessionData#hasSessionStarted()} in {@code group}, or {@code null} if none exists.
+   */
+  @Nullable
+  private static Common.Event findSessionStartEvent(@NotNull EventGroup group) {
+    for (int i = 0; i < group.getEventsCount(); i++) {
+      Common.Event event = group.getEvents(i);
+      if (!event.getIsEnded() && event.getSession().hasSessionStarted()) {
+        return event;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the maximum timestamp among ended events in {@code group}, or {@link Long#MAX_VALUE} if none exist.
+   * Using the maximum ensures {@link #deleteSession} covers any duplicate end events.
+   */
+  private static long findSessionEndTimestamp(@NotNull EventGroup group) {
+    long maxEndTimestamp = Long.MIN_VALUE;
+    boolean found = false;
+    for (int i = 0; i < group.getEventsCount(); i++) {
+      Common.Event event = group.getEvents(i);
+      if (event.getIsEnded()) {
+        if (!found || event.getTimestamp() > maxEndTimestamp) {
+          maxEndTimestamp = event.getTimestamp();
+          found = true;
+        }
+      }
+    }
+    return found ? maxEndTimestamp : Long.MAX_VALUE;
   }
 
   /**
