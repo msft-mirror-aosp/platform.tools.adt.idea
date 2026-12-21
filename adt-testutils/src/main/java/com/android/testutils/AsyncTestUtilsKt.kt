@@ -26,10 +26,10 @@ import java.util.concurrent.TimeoutException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.DurationUnit
 import kotlin.time.toDuration
 import kotlin.time.toDurationUnit
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -107,21 +107,31 @@ fun dispatchInvocationEventsFor(duration: Duration) {
  * Helper function that will loop until a [condition] is met or a [timeout] is exceeded. In each iteration, the function will delay for a
  * given time and then a given callback will be executed.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
+suspend inline fun delayUntilCondition(
+  timeout: Duration = 30.seconds,
+  delayPerIteration: Duration = (timeout / 100).coerceAtMost(1.seconds),
+  crossinline condition: suspend () -> Boolean,
+) {
+  // Use withContext and the Default dispatcher to avoid any possible test dispatcher skipping over this timeout.
+  withContext(Dispatchers.Default.limitedParallelism(1)) {
+    withTimeout(timeout) {
+      while (!condition()) {
+        delay(delayPerIteration)
+      }
+    }
+  }
+}
+
+/**
+ * Helper function that will loop until a [condition] is met or a [timeout] is exceeded. In each iteration, the function will delay for a
+ * given time and then a given callback will be executed.
+ */
 suspend inline fun delayUntilCondition(
   delayPerIterationMs: Long,
   timeout: Duration = 30.seconds,
   crossinline condition: suspend () -> Boolean,
 ) {
-  // Use withContext and the Default dispatcher to avoid any possible test
-  // dispatcher skipping over this timeout.
-  withContext(Dispatchers.Default.limitedParallelism(1)) {
-    withTimeout(timeout) {
-      while (!condition()) {
-        delay(delayPerIterationMs)
-      }
-    }
-  }
+  delayUntilCondition(timeout = timeout, delayPerIteration = delayPerIterationMs.toDuration(DurationUnit.MILLISECONDS), condition)
 }
 
 /**
