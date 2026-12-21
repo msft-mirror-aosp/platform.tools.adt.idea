@@ -53,9 +53,9 @@ class AndroidExtraModelProvider(private val syncOptions: SyncActionOptions, priv
     if (!cachedModels.shouldRunLegacyModelProviders || cachedModels.hasSyncError() || buildModels.isEmpty()) {
       return
     }
-    // Serve the models already fetched by the phased sync model providers from the cache instead of requesting them again.
+    // Attach resilient sync mode and deduplicate streamed failures across sync phases.
     @Suppress("NAME_SHADOWING")
-    val controller = controller.toCachingController(cachedModels, syncOptions.flags.studioResilientSyncIsEnabled)
+    val controller = controller.toResilientSyncController(cachedModels, syncOptions.flags.studioResilientSyncIsEnabled)
     for (buildModel in buildModels) {
       impl.populateProjectModels(controller, buildModel.projects, modelConsumer)
     }

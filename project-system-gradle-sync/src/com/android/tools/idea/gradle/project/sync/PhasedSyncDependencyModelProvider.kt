@@ -53,8 +53,8 @@ class PhasedSyncDependencyModelProvider(val syncOptions: SyncActionOptions, val 
       return
     }
     val isResilientSyncEnabled = syncOptions.flags.studioResilientSyncIsEnabled
-    // Cache the requested models so that the model providers running after this one don't need to request them again.
-    @Suppress("NAME_SHADOWING") val controller = controller.toCachingController(cachedData, isResilientSyncEnabled)
+    // Attach resilient sync mode and deduplicate streamed failures across sync phases.
+    @Suppress("NAME_SHADOWING") val controller = controller.toResilientSyncController(cachedData, isResilientSyncEnabled)
     // Synchronized because the nested actions below add to it in parallel.
     val exceptionsPerProject: MutableList<Pair<BasicGradleProject, Throwable>> = Collections.synchronizedList(mutableListOf())
     val unresolvedDependenciesPerProject = mutableMapOf<BasicGradleProject, List<IdeUnresolvedDependency>>()

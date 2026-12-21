@@ -22,6 +22,7 @@ import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFai
 import com.intellij.gradle.toolingExtension.impl.modelAction.GradleModelFetchFailureState
 import java.io.File
 import org.gradle.api.Action
+import org.gradle.tooling.BuildAction
 import org.gradle.tooling.BuildController
 import org.gradle.tooling.Failure
 import org.gradle.tooling.FetchModelResult
@@ -34,7 +35,7 @@ import org.gradle.tooling.model.gradle.GradleBuild
 
 // We extend BuildController directly instead of using IJ's GradleModelController because
 // GradleModelController is @NonExtendable and doesn't support custom multi-model parallel
-// BuildActions, CachingBuildController, or SyncActionRunner.
+// BuildActions, ResilientSyncBuildController, or SyncActionRunner.
 
 /**
  * Implemented by our [BuildController] wrappers so low-level fetch helpers know whether
@@ -45,6 +46,56 @@ internal interface ResilientSyncBuildController : BuildController {
 }
 
 internal fun BuildController.isResilientSyncEnabled(): Boolean = (this as? ResilientSyncBuildController)?.isResilientSyncEnabled == true
+
+/**
+ * Wraps this [BuildController] to expose [isResilientSyncEnabled] (including across nested [BuildController.run] actions) and deduplicate
+ * streamed [GradleModelFetchFailureState] failures across sync phases via [ModelProviderCachedData.reportedFailures].
+ */
+internal fun BuildController.toResilientSyncController(
+  cachedData: ModelProviderCachedData,
+  isResilientSyncEnabled: Boolean = false,
+): BuildController =
+  // If the action's controller is already a resilient controller then avoid double wrapping another time and keep the same controller.
+  if (this is ResilientSyncBuildControllerImpl && this.cachedData === cachedData && this.isResilientSyncEnabled == isResilientSyncEnabled) {
+    this
+  } else {
+    ResilientSyncBuildControllerImpl(this, cachedData, isResilientSyncEnabled)
+  }
+
+private class ResilientSyncBuildControllerImpl(
+  private val delegate: BuildController,
+  val cachedData: ModelProviderCachedData,
+  override val isResilientSyncEnabled: Boolean,
+) : BuildController by delegate, ResilientSyncBuildController {
+
+  override fun send(value: Any) {
+    check(isResilientSyncEnabled) { "BuildController.send is only expected during resilient model fetch" }
+    check(value is GradleModelFetchFailureState) { "Unexpected streamed value: ${value::class.java.name}" }
+    // Only send each unique failure per target once across all sync phases.
+    val targetPath = value.failureResult.targetPath
+    val newFailures =
+      value.failureResult.failures.filter { failure ->
+        cachedData.reportedFailures.add(ReportedModelFetchFailureKey(targetPath, failure))
+      }
+    if (newFailures.isEmpty()) return
+    if (newFailures.size == value.failureResult.failures.size) {
+      delegate.send(value)
+    } else {
+      delegate.send(GradleModelFetchFailureState(GradleModelFetchFailureResult(targetPath, newFailures)))
+    }
+  }
+
+  /** Nested build actions receive their own [BuildController], which needs to be wrapped as well. */
+  @Suppress("UnstableApiUsage")
+  override fun <T> run(actions: Collection<BuildAction<out T>>?): List<T> {
+    if (actions == null) return delegate.run(null)
+    return delegate.run(
+      actions.map { action ->
+        BuildAction { controller -> action.execute(controller.toResilientSyncController(cachedData, isResilientSyncEnabled)) }
+      }
+    )
+  }
+}
 
 // Gradle uses either the public or provider-internal UnknownModelException depending on code path.
 private val UNKNOWN_MODEL_EXCEPTION_CLASS_NAMES =

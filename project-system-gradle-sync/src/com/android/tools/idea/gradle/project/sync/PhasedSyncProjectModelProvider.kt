@@ -73,9 +73,9 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
     if (buildModels.isEmpty()) return
     recordCheckpointData(MeasurementCheckpoint.ANDROID_STARTED, syncOptions)
     // No need to worry about BuildSrc here for Gradle < 8.0 as JetBrains itself disabled PhasedSync for BuildSrc projects.
-    // Cache the requested models so that the model providers running after this one don't need to request them again.
+    // Attach resilient sync mode and deduplicate streamed failures across sync phases.
     @Suppress("NAME_SHADOWING")
-    val controller = controller.toCachingController(cachedModels, syncOptions.flags.studioResilientSyncIsEnabled)
+    val controller = controller.toResilientSyncController(cachedModels, syncOptions.flags.studioResilientSyncIsEnabled)
     // Synchronized because the nested actions below add to it in parallel.
     val exceptionsPerProject: MutableList<Pair<BasicGradleProject, Throwable>> = Collections.synchronizedList(mutableListOf())
     // .first call seems a bit silly, but it's what we do on the other side too
@@ -123,8 +123,8 @@ class PhasedSyncProjectModelProvider(val syncOptions: SyncActionOptions, val cac
       // providers would have finished fetching, we would have all the information needed to finish importing the project.
       cachedModels.markAllProjectsSupportedByPhasedSync()
     } else {
-      // No need to run Phased Sync for any project here and we should run legacy Providers only. Keep the cached models but clear Versions
-      // models.
+      // No need to run Phased Sync for any project here, and we should run legacy Providers only. Keep reportedFailures so legacy providers
+      // don't re-stream probe failures, but clear Versions.
       cachedModels.versions.clear()
       return
     }

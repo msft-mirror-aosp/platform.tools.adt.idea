@@ -40,9 +40,6 @@ class ModelProviderCachedData : Serializable {
 
   internal val exceptionsAndSyncIssues = ConcurrentHashMap<BasicGradleProject, IdeAndroidSyncIssuesAndExceptions>()
 
-  /** Models requested through [toCachingController], shared by all model providers of a sync. See [CachingBuildController]. */
-  internal val modelCache = ConcurrentHashMap<ModelCacheKey, Any>()
-
   // Tracks failures already streamed to the IDE so querying multiple models on the same broken
   // project across sync phases doesn't report duplicate Build Issues.
   internal val reportedFailures: MutableSet<ReportedModelFetchFailureKey> = ConcurrentHashMap.newKeySet()
@@ -71,12 +68,7 @@ class ModelProviderCachedData : Serializable {
     fetchedVariants.computeIfPresent(gradleProject) { _, variants -> variants.patchForKapt(kaptModel) }
   }
 
-  /**
-   * Only run legacy providers when there are Gradle subprojects that are not supported.
-   *
-   * Phased sync model providers always run (when enabled) and populate [modelCache], while legacy model providers run last and only when
-   * this property is true.
-   */
+  /** Only run legacy providers when Phased Sync is disabled or there are Gradle subprojects that are not supported by Phased Sync. */
   val shouldRunLegacyModelProviders: Boolean
     get() = !allProjectsSupportedByPhasedSync
 
@@ -95,7 +87,6 @@ class ModelProviderCachedData : Serializable {
     libraryTable = null
     kaptGradleModel.clear()
     exceptionsAndSyncIssues.clear()
-    modelCache.clear()
     reportedFailures.clear()
   }
 }

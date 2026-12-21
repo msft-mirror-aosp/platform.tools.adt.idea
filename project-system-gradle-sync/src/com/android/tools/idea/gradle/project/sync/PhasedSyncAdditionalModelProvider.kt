@@ -43,9 +43,9 @@ class PhasedSyncAdditionalModelProvider(val syncOptions: SyncActionOptions, val 
       return
     }
     try {
-      // Cache the requested models so that the model providers running after this one don't need to request them again.
+      // Attach resilient sync mode and deduplicate streamed failures across sync phases.
       val isResilientSyncEnabled = syncOptions.flags.studioResilientSyncIsEnabled
-      @Suppress("NAME_SHADOWING") val controller = controller.toCachingController(cachedModels, isResilientSyncEnabled)
+      @Suppress("NAME_SHADOWING") val controller = controller.toResilientSyncController(cachedModels, isResilientSyncEnabled)
       val actions = buildModels.flatMap { buildModel ->
         buildModel.projects.mapNotNull { gradleProject ->
           val data = cachedModels.data[gradleProject] ?: return@mapNotNull null
