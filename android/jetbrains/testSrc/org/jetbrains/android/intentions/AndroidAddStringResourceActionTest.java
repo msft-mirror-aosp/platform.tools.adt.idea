@@ -4,6 +4,7 @@ package org.jetbrains.android.intentions;
 import com.android.resources.ResourceType;
 import com.android.tools.idea.startup.ExternalAnnotationsSupport;
 import com.intellij.codeInsight.template.impl.TemplateManagerImpl;
+import com.intellij.ide.highlighter.JavaFileType;
 import com.intellij.openapi.actionSystem.IdeActions;
 import com.intellij.openapi.command.CommandProcessor;
 import com.intellij.openapi.projectRoots.Sdk;
@@ -11,8 +12,16 @@ import com.intellij.openapi.roots.ModuleRootManager;
 import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiFileFactory;
+import com.intellij.psi.PsiLiteralExpression;
+import com.intellij.psi.util.PsiTreeUtil;
+import com.intellij.testFramework.LoggedErrorProcessor;
 import com.intellij.util.IncorrectOperationException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 import org.jetbrains.android.AndroidTestCase;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
@@ -199,6 +208,53 @@ public class AndroidAddStringResourceActionTest extends AndroidTestCase {
 
   public void testDontUseResourceIdForArgWithoutStringResAnnotation() throws IOException {
     doTest();
+  }
+
+  public void testDoInvokeLogsErrorWhenElementIsNull() {
+    PsiFile emptyFile = myFixture.configureByText("Empty.java", "");
+    List<String> loggedErrors = captureLoggedErrors(() ->
+      AndroidAddStringResourceAction.doInvoke(getProject(), myFixture.getEditor(), emptyFile, "foo", ResourceType.STRING)
+    );
+    assertEquals(1, loggedErrors.size());
+    assertTrue(loggedErrors.get(0).contains("no PSI element at caret"));
+  }
+
+  public void testDoInvokeLogsErrorWhenValueIsNull() throws IOException {
+    createManifest();
+    VirtualFile file = myFixture.copyFileToProject(BASE_PATH + "fromLayout1.xml", "res/layout/layout.xml");
+    myFixture.configureFromExistingVirtualFile(file);
+    List<String> loggedErrors = captureLoggedErrors(() ->
+      AndroidAddStringResourceAction.doInvoke(getProject(), myFixture.getEditor(), myFixture.getFile(), "foo", ResourceType.STRING)
+    );
+    assertEquals(1, loggedErrors.size());
+    assertTrue(loggedErrors.get(0).contains("unable to resolve literal value"));
+  }
+
+  public void testDoInvokeLogsErrorWhenFacetIsNull() {
+    PsiFile detachedJavaFile = PsiFileFactory.getInstance(getProject())
+      .createFileFromText("Detached.java", JavaFileType.INSTANCE, "class Detached { String s = \"hello\"; }");
+    PsiLiteralExpression literal = PsiTreeUtil.findChildOfType(detachedJavaFile, PsiLiteralExpression.class);
+    assertNotNull(literal);
+    List<String> loggedErrors = captureLoggedErrors(() ->
+      AndroidAddStringResourceAction.doInvoke(getProject(), null, detachedJavaFile, "hello", literal, ResourceType.STRING)
+    );
+    assertEquals(1, loggedErrors.size());
+    assertTrue(loggedErrors.get(0).contains("no AndroidFacet found"));
+  }
+
+  private static List<String> captureLoggedErrors(Runnable runnable) {
+    List<String> messages = new ArrayList<>();
+    LoggedErrorProcessor.executeWith(new LoggedErrorProcessor() {
+      @Override
+      public @NotNull Set<Action> processError(@NotNull String category,
+                                               @NotNull String message,
+                                               String @NotNull [] details,
+                                               @Nullable Throwable t) {
+        messages.add(message);
+        return Action.NONE;
+      }
+    }, runnable::run);
+    return messages;
   }
 
   private void doTest() throws IOException {

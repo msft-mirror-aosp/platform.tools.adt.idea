@@ -116,7 +116,7 @@ class LintIssueProvider(_lintAnnotationsModel: LintAnnotationsModel) : IssueProv
         val endElement = issue.endElementPointer.element ?: return emptyList<Fix>().stream()
         val quickFixes = inspection.getQuickFixes(startElement, endElement, issue.incident)
         val intentions = inspection.getIntentions(startElement, endElement)
-        return quickFixes.mapNotNull { createQuickFixPair(it) }.plus(intentions.map { createQuickFixPair(it) }).stream()
+        return quickFixes.mapNotNull { createQuickFixPair(it) }.plus(intentions.mapNotNull { createQuickFixPair(it) }).stream()
       }
 
     override val suppresses: Stream<Suppress>
@@ -141,18 +141,28 @@ class LintIssueProvider(_lintAnnotationsModel: LintAnnotationsModel) : IssueProv
         is ModCommandLintQuickFix -> {
           val model = issue.component.model
           val intention = fix.asIntention(issue.issue, model.project)
-          if (intention.isAvailable(model.project, null, model.file)) {
-            createQuickFixPair(intention)
-          } else {
-            null
-          }
+          createQuickFixPair(intention)
         }
         is DefaultLintQuickFix -> return Fix("Fix", fix.name, createQuickFixRunnable(fix))
         else -> null
       }
     }
 
-    private fun createQuickFixPair(fix: IntentionAction) = Fix("Fix", fix.text, createQuickFixRunnable(fix))
+    /**
+     * Converts an [IntentionAction] into a [Fix] if it is currently available.
+     *
+     * Passes a `null` editor because [fixes] may be evaluated off the EDT or without an open text editor (matching
+     * [ModCommandLintQuickFix]); intentions returned by lint inspections must tolerate a `null` editor in [IntentionAction.isAvailable].
+     * Availability is re-checked with the live editor in [createQuickFixRunnable] before invoking the fix.
+     */
+    private fun createQuickFixPair(fix: IntentionAction): Fix? {
+      val model = issue.component.model
+      return if (fix.isAvailable(model.project, null, model.file)) {
+        Fix("Fix", fix.text, createQuickFixRunnable(fix))
+      } else {
+        null
+      }
+    }
 
     override fun equals(other: Any?): Boolean {
       if (other !is LintIssueWrapper) {
@@ -200,8 +210,10 @@ class LintIssueProvider(_lintAnnotationsModel: LintAnnotationsModel) : IssueProv
         val editor = PsiEditorUtil.findEditor(file)
         if (editor != null) {
           val project = model.project
-          CommandProcessor.getInstance()
-            .executeCommand(project, { fix.invoke(project, editor, model.file) }, EXECUTE_FIX + fix.familyName, null)
+          if (fix.isAvailable(project, editor, model.file)) {
+            CommandProcessor.getInstance()
+              .executeCommand(project, { fix.invoke(project, editor, model.file) }, EXECUTE_FIX + fix.familyName, null)
+          }
         }
       }
     }

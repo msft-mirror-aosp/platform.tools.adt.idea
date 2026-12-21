@@ -16,6 +16,7 @@
 package com.android.tools.idea.lint.intentions;
 
 import com.android.resources.ResourceType;
+import com.android.tools.idea.projectsystem.ProjectSystemService;
 import com.android.tools.idea.res.IdeResourcesUtil;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
@@ -25,6 +26,7 @@ import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.psi.xml.XmlAttribute;
 import com.intellij.psi.xml.XmlAttributeValue;
 import com.intellij.util.IncorrectOperationException;
+import org.jetbrains.android.facet.AndroidFacet;
 import org.jetbrains.android.intentions.AndroidAddStringResourceAction;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -38,7 +40,14 @@ public class AndroidAddStringResourceQuickFix extends AndroidAddStringResourceAc
 
   @Override
   public boolean isAvailable(@NotNull Project project, Editor editor, PsiFile file) {
-    if (!myStartElement.isValid()) {
+    if (file == null || !myStartElement.isValid()) {
+      return false;
+    }
+    AndroidFacet facet = AndroidFacet.getInstance(file);
+    if (facet == null) {
+      return false;
+    }
+    if (!ProjectSystemService.getInstance(project).getProjectSystem().getModuleSystem(facet.getModule()).getSupportsAndroidResources()) {
       return false;
     }
     final XmlAttributeValue value = getAttributeValue(myStartElement);
@@ -47,6 +56,9 @@ public class AndroidAddStringResourceQuickFix extends AndroidAddStringResourceAc
 
   @Override
   public void invoke(@NotNull Project project, Editor editor, PsiFile file) throws IncorrectOperationException {
+    if (file == null || !myStartElement.isValid()) {
+      return;
+    }
     String defaultName = null;
     final PsiElement parent = myStartElement.getParent();
     if (parent instanceof XmlAttribute) {
@@ -59,6 +71,9 @@ public class AndroidAddStringResourceQuickFix extends AndroidAddStringResourceAc
   }
 
   public void invokeIntention(Project project, Editor editor, PsiFile file, @Nullable String resName) {
+    if (!isAvailable(project, editor, file)) {
+      return;
+    }
     final XmlAttributeValue attributeValue = getAttributeValue(myStartElement);
     if (attributeValue != null) {
       doInvoke(project, editor, file, resName, attributeValue, ResourceType.STRING);

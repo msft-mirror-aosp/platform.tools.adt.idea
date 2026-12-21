@@ -53,6 +53,7 @@ import com.intellij.codeInsight.template.macro.VariableOfTypeMacro;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.command.undo.UndoUtil;
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.RangeMarker;
 import com.intellij.openapi.module.Module;
@@ -104,6 +105,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 public class AndroidAddStringResourceAction extends AbstractIntentionAction implements HighPriorityAction {
+  private static final Logger LOG = Logger.getInstance(AndroidAddStringResourceAction.class);
 
   @Override
   @NotNull
@@ -213,7 +215,10 @@ public class AndroidAddStringResourceAction extends AbstractIntentionAction impl
 
   static void doInvoke(Project project, Editor editor, PsiFile file, @Nullable String resName, ResourceType type) {
     final PsiElement element = getPsiElement(file, editor);
-    assert element != null;
+    if (element == null) {
+      LOG.error("Cannot extract " + type.getName() + " resource: no PSI element at caret in " + file.getName());
+      return;
+    }
 
     doInvoke(project, editor, file, resName, element, type);
   }
@@ -221,14 +226,21 @@ public class AndroidAddStringResourceAction extends AbstractIntentionAction impl
   protected static void doInvoke(Project project, Editor editor, PsiFile file, @Nullable String resName, PsiElement element,
                                  ResourceType type) {
     String value = getStringLiteralValue(project, element, file, type);
-    assert value != null;
+    if (value == null) {
+      LOG.error("Cannot extract " + type.getName() + " resource: unable to resolve literal value for " +
+                element.getClass().getSimpleName() + " in " + file.getName());
+      return;
+    }
 
     if (resName == null) {
       resName = IdeResourcesUtil.buildResourceNameFromStringValue(value);
     }
 
     final AndroidFacet facet = AndroidFacet.getInstance(file);
-    assert facet != null;
+    if (facet == null) {
+      LOG.error("Cannot extract " + type.getName() + " resource: no AndroidFacet found for " + file.getName());
+      return;
+    }
 
     final String aPackage = ProjectSystemUtil.getModuleSystem(facet).getPackageName();
     if (aPackage == null) {
@@ -390,7 +402,10 @@ public class AndroidAddStringResourceAction extends AbstractIntentionAction impl
     final String rJavaFieldName = IdeResourcesUtil.getRJavaFieldName(resName);
     final String field = aPackage + ".R." + resType.getName() + '.' + rJavaFieldName;
     final String methodName = getGetterNameForResourceType(resType, element);
-    assert methodName != null;
+    if (methodName == null) {
+      LOG.error("Cannot create Java resource reference: unsupported resource type " + resType.getName());
+      return;
+    }
     final TemplateImpl template;
     final boolean inStaticContext = CommonJavaRefactoringUtil.isInStaticContext(element, null);
     final Project project = module.getProject();
