@@ -21,8 +21,10 @@ import com.intellij.util.xml.Required;
 import com.intellij.util.xml.SubTagList;
 import java.util.List;
 import org.jetbrains.android.dom.AndroidAttributeValue;
+import org.jetbrains.android.dom.Styleable;
 import org.jetbrains.android.dom.converters.AndroidPermissionConverter;
 
+@Styleable("AndroidManifestUsesPermission")
 public interface UsesPermissionSdk23 extends ManifestElementWithName {
     @Attribute("name")
     @Required
