@@ -56,6 +56,17 @@ public class GradleSpecificInitializer implements AppLifecycleListener {
 
     useIdeGooglePlaySdkIndexInGradleDetector();
     initializePhasedSync();
+    initializeKotlinCompilerReferenceIndex();
+  }
+
+  @VisibleForTesting
+  public static void initializeKotlinCompilerReferenceIndex() {
+    // Use RegistryManager rather than static Registry.get() to avoid racing with RegistryManagerImpl.loadState().
+    // Gated off by default until KTIJ-41101 (missed usages in uncompiled source sets) and non-Kotlin module
+    // dirty-scope poisoning are resolved (b/532530080).
+    RegistryManager.getInstance()
+      .get("kotlin.cri.bta.support.enabled")
+      .setValue(StudioFlags.KOTLIN_COMPILER_REFERENCE_INDEX_ENABLED.get());
   }
 
   @VisibleForTesting

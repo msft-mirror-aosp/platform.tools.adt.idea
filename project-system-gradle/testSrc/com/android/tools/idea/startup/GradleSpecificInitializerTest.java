@@ -90,6 +90,33 @@ public class GradleSpecificInitializerTest {
   }
 
   @Test
+  public void testKotlinCompilerReferenceIndexFollowsStudioFlag() {
+    RegistryManager registryManager = RegistryManager.getInstance();
+    try {
+      registryManager.get("kotlin.cri.bta.support.enabled").resetToDefault();
+      assertThat(registryManager.get("kotlin.cri.bta.support.enabled").asBoolean()).isFalse();
+
+      StudioFlags.KOTLIN_COMPILER_REFERENCE_INDEX_ENABLED.clearOverride();
+      assertThat(StudioFlags.KOTLIN_COMPILER_REFERENCE_INDEX_ENABLED.get()).isFalse();
+      GradleSpecificInitializer.initializeKotlinCompilerReferenceIndex();
+      assertThat(registryManager.get("kotlin.cri.bta.support.enabled").asBoolean()).isFalse();
+
+      StudioFlags.KOTLIN_COMPILER_REFERENCE_INDEX_ENABLED.override(true);
+      GradleSpecificInitializer.initializeKotlinCompilerReferenceIndex();
+      assertThat(registryManager.get("kotlin.cri.bta.support.enabled").asBoolean()).isTrue();
+
+      StudioFlags.KOTLIN_COMPILER_REFERENCE_INDEX_ENABLED.override(false);
+      GradleSpecificInitializer.initializeKotlinCompilerReferenceIndex();
+      assertThat(registryManager.get("kotlin.cri.bta.support.enabled").asBoolean()).isFalse();
+    }
+    finally {
+      StudioFlags.KOTLIN_COMPILER_REFERENCE_INDEX_ENABLED.clearOverride();
+      registryManager.get("kotlin.cri.bta.support.enabled").resetToDefault();
+      GradleSpecificInitializer.initializeKotlinCompilerReferenceIndex();
+    }
+  }
+
+  @Test
   public void testResilientModelFetchRequiresPhasedSync() {
     RegistryManager registryManager = RegistryManager.getInstance();
     try {

@@ -1177,6 +1177,15 @@ public final class StudioFlags {
     "'org.gradle.parallel' flag is detected."
   );
 
+  public static final Flag<Boolean> KOTLIN_COMPILER_REFERENCE_INDEX_ENABLED = new BooleanFlag(
+    GRADLE_IDE,
+    "kotlin.compiler.reference.index.enabled",
+    "Enable Kotlin Compiler Reference Index (BTA)",
+    "Enables consumption of the Kotlin Build Tools API Compiler Reference Index produced by Gradle (KGP 2.5+). " +
+    "Disabled by default until KTIJ-41101 (missed usages in uncompiled Android test source sets) and dirty-scope " +
+    "poisoning from non-Kotlin modules are fixed."
+  );
+
   //endregion
 
   //region Gradle Phased Sync

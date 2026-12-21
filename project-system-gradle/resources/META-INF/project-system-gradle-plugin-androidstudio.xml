@@ -72,6 +72,8 @@
     <!-- Disabled by default; enabled via StudioFlags.RESILIENT_MODEL_FETCH_ENABLED in GradleSpecificInitializer. -->
     <registryKey key="gradle.use.resilient.model.fetch" defaultValue="false" description="Use gradle stable resilient model fetch API to resolve gradle models" overrides="true"/>
     <registryKey key="gradle.use.resilient.model.fetch.unstable" defaultValue="false" description="Use gradle unstable resilient model fetch API to resolve gradle models" overrides="true"/>
+    <!-- Disabled by default until KTIJ-41101 and non-Kotlin module dirty-scope poisoning are fixed (b/532530080); enabled via StudioFlags.KOTLIN_COMPILER_REFERENCE_INDEX_ENABLED in GradleSpecificInitializer. -->
+    <registryKey key="kotlin.cri.bta.support.enabled" defaultValue="false" restartRequired="false" description="Enable Kotlin Compiler Reference Index support for BTA-based builds (Gradle/Maven)" overrides="true"/>
     <!-- Disable phased sync as we've found it to be slower and there is currently no benefit for Android Studio. Context: b/360851078 -->
     <registryKey key="gradle.phased.sync.enabled" defaultValue="true" description="Enable the phased Gradle sync execution" overrides="true"/>
     <!-- Disable project widget status as it does not work (has no benefit) as expected in Android Studio. Discuss with JB about its benefits: b/378463994 -->
