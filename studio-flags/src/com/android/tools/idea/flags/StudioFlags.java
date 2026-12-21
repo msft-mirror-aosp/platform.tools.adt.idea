@@ -2649,6 +2649,12 @@ public final class StudioFlags {
                     "Allows forking an existing conversation (full or from a turn checkpoint) into a new conversation with the same or a " +
                     "different agent.");
 
+  public static final Flag<Boolean> STUDIOBOT_NESTED_TOOL_CALLS_ENABLED =
+    new BooleanFlag(STUDIOBOT, "nested.tool.calls.enabled",
+                    "Group consecutive tool calls in the agent timeline",
+                    "When enabled, intermediate tool calls and thoughts are grouped into collapsible summaries by default " +
+                    "(configurable via Chat > Conversation steps in Settings).");
+
   // endregion STUDIO_BOT
 
   // region EXPERIMENTAL_UI

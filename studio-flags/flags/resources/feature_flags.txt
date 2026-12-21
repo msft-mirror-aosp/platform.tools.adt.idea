@@ -234,6 +234,7 @@ studiobot.mcp.settings.enabled=COMPLETE:2025
 studiobot.mcp.ui.servers.enabled=INTERNAL
 studiobot.mermaid.rendering.enabled=COMPLETE:2026
 studiobot.model.manager.enabled=PREVIEW
+studiobot.nested.tool.calls.enabled=INTERNAL
 studiobot.new.project.agent.acp=PREVIEW
 studiobot.new.project.agent=COMPLETE:2026
 studiobot.new.subagent.mode=COMPLETE:2026
