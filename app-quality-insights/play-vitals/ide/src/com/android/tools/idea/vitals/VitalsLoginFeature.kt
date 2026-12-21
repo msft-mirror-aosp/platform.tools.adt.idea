@@ -20,6 +20,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import com.android.tools.idea.flags.StudioFlags
 import com.google.gct.login2.OAuthScope
 import com.google.gct.login2.ui.onboarding.LoginFeatureWithOnboarding
 import icons.StudioIllustrations
@@ -29,14 +30,42 @@ import org.jetbrains.jewel.ui.icon.IconKey
 
 class VitalsLoginFeature : LoginFeatureWithOnboarding {
   override val key: String = "Android Vitals"
-  override val title = "Android Vitals"
-  override val infoUrl = "https://play.google.com/console/developers/app/vitals/"
+  override val title: String
+    get() = if (isPlayPublishingEnabled) "Google Play" else "Android Vitals"
+
+  override val infoUrl: String
+    get() =
+      if (isPlayPublishingEnabled) {
+        "https://play.google.com/console/"
+      } else {
+        "https://play.google.com/console/developers/app/vitals/"
+      }
+
   override val infoUrlDisplayText = "Go to Play Console"
-  override val permissionInfoUrl = "https://d.android.com/r/studio-ui/app-quality-insights/permissions"
+  override val permissionInfoUrl: String
+    get() =
+      if (isPlayPublishingEnabled) {
+        "https://d.android.com/r/studio-ui/sign-in/permissions"
+      } else {
+        "https://d.android.com/r/studio-ui/app-quality-insights/permissions"
+      }
+
   override val settingsAction = null
-  override val description =
-    "See metrics and data about the apps in your Google Play Developer account. Used in " +
-      "Android Vitals integration in App Quality Insights."
+  override val description: String
+    get() =
+      if (isPlayPublishingEnabled) {
+        "See metrics and data about the apps in your Google Play Developer account, and publish releases. Used in " +
+          "Android Vitals integration in App Quality Insights and Publish to Google Play."
+      } else {
+        "See metrics and data about the apps in your Google Play Developer account. Used in " +
+          "Android Vitals integration in App Quality Insights."
+      }
+
+  private val isPlayPublishingEnabled: Boolean
+    get() =
+      StudioFlags.ENABLE_FSTS.get() &&
+        (StudioFlags.PLAY_PUBLISHING_WIZARD_INTEGRATION.get() || StudioFlags.PLAY_PUBLISHING_BUILD_MENU_ACTION.get())
+
   override val oAuthScopes = listOf(OAuthScope.PlayDeveloperReporting)
 
   override val onboardingWizardEntry: LoginFeatureWithOnboarding.OnboardingWizardEntry
