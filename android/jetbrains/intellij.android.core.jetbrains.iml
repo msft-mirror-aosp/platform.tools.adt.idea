@@ -62,6 +62,7 @@
     <orderEntry type="library" scope="TEST" name="studio-plugin-kotlin.fir.frontend-independent" level="project" />
     <orderEntry type="library" scope="TEST" name="studio-plugin-intellij.xml.analysis" level="project" />
     <orderEntry type="library" scope="TEST" name="studio-plugin-intellij.platform.credentialStore.impl" level="project" />
+    <orderEntry type="library" scope="TEST" name="studio-plugin-intellij.xml.impl" level="project" />
   </component>
   <component name="TestModuleProperties" production-module="intellij.android.core" />
 </module>

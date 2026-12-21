@@ -66,6 +66,7 @@ iml_module(
         "@intellij//:kotlin.fir.frontend-independent",
         "@intellij//:intellij.xml.analysis",
         "@intellij//:intellij.platform.credentialStore.impl",
+        "@intellij//:intellij.xml.impl",
     ],
     test_friends = ["//tools/adt/idea/android:intellij.android.core"],
     test_jvm_flags = [

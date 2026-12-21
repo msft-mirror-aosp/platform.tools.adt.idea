@@ -35,6 +35,7 @@ import com.android.SdkConstants;
 import com.android.resources.ResourceFolderType;
 import com.android.tools.idea.flags.StudioFlags;
 import com.android.tools.idea.res.IdeResourcesUtil;
+import com.intellij.ide.highlighter.XmlFileType;
 import com.intellij.lang.xml.XMLLanguage;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.module.Module;
@@ -80,6 +81,9 @@ public class AndroidXmlSchemaProvider extends XmlSchemaProvider {
   @Override
   public boolean isAvailable(@NotNull final XmlFile file) {
     if (!(file.getOriginalFile() instanceof XmlFile originalFile)) {
+      return false;
+    }
+    if (originalFile.getFileType() != XmlFileType.INSTANCE) {
       return false;
     }
 

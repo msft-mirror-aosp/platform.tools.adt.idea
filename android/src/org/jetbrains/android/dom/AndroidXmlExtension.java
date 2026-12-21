@@ -22,6 +22,7 @@ import com.android.SdkConstants;
 import com.android.resources.ResourceFolderType;
 import com.android.tools.idea.res.IdeResourcesUtil;
 import com.android.tools.lint.client.api.LintXmlConfiguration;
+import com.intellij.ide.highlighter.XmlFileType;
 import com.intellij.lang.ASTNode;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.util.Computable;
@@ -99,7 +100,7 @@ public class AndroidXmlExtension extends DefaultXmlExtension {
 
   @Override
   public boolean isAvailable(final PsiFile file) {
-    if (file instanceof XmlFile) {
+    if (file instanceof XmlFile && file.getFileType() == XmlFileType.INSTANCE) {
       return ApplicationManager.getApplication().runReadAction(new Computable<Boolean>() {
         @Override
         public Boolean compute() {
