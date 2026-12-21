@@ -81,21 +81,6 @@ internal fun isAdbPortListening(): Boolean =
     false
   }
 
-/** Queries the numeric ADB server protocol version (e.g. 41) from the daemon listening on [ADB_SERVER_PORT]. */
-internal fun queryAdbServerProtocolVersion(): Int {
-  Socket(InetAddress.getLoopbackAddress(), ADB_SERVER_PORT).use { socket ->
-    socket.soTimeout = 5_000
-    val output = socket.getOutputStream()
-    output.write("000chost:version".toByteArray(Charsets.US_ASCII))
-    output.flush()
-    val input = socket.getInputStream()
-    val status = input.readNBytes(4).toString(Charsets.US_ASCII)
-    check(status == "OKAY") { "Unexpected ADB host:version response status: '$status'" }
-    val length = input.readNBytes(4).toString(Charsets.US_ASCII).toInt(16)
-    return input.readNBytes(length).toString(Charsets.US_ASCII).toInt(16)
-  }
-}
-
 /**
  * Starts the ADB server and waits for it to bind port 5037 and generate `~/.android/adbkey` so neither the emulator nor subsequent ADB
  * client commands race with server startup.

@@ -194,7 +194,6 @@ iml_test(
     name = "ScreenSharingAgentDeviceTest",
     size = "large",  # Runs manually against a connected physical device via the host ADB server
     data = [
-        "//prebuilts/studio/sdk:platform-tools",
         "//tools/adt/idea/streaming/integration/event-logger",
         "//tools/adt/idea/streaming/integration/tone-generator",
         "//tools/adt/idea/streaming/screen-sharing-agent",

@@ -15,7 +15,10 @@
  */
 package com.android.tools.idea.streaming.device
 
-import com.android.tools.testlib.Adb
+import com.android.adblib.DeviceSelector
+import com.android.adblib.SocketSpec
+import com.android.adblib.withErrorTimeout
+import com.android.tools.idea.adblib.AdbLibApplicationService
 import com.android.tools.testlib.TestLogger
 import java.io.BufferedReader
 import java.io.IOException
@@ -25,10 +28,13 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.regex.Pattern
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlin.time.toJavaDuration
+import kotlinx.coroutines.runBlocking
 
 private const val APP_PKG = "com.android.tools.eventlogger"
 private const val ACTIVITY = "EventLoggingActivity"
@@ -53,7 +59,6 @@ internal val SHORT_DEVICE_OPERATION_TIMEOUT = 10.seconds
  * @param displayId if non-null, launches the activity on the specified display via `am start --display`
  */
 internal fun runEventLogger(
-  adb: Adb,
   deviceSerial: String,
   textInput: Boolean = false,
   colorQuadrants: Boolean = false,
@@ -68,17 +73,20 @@ internal fun runEventLogger(
     if (logClipboard) append(" --ez log_clipboard true")
     if (setClipboard != null) append(" --es set_clipboard '$setClipboard'")
   }
-  val priorFailures = mutableListOf<InterruptedException>()
+  val priorFailures = mutableListOf<Throwable>()
   var attempt = 1
   while (true) {
     var started = false
     try {
-      runEventLoggerOnce(adb, deviceSerial, extras, displayId) {
+      runEventLoggerOnce(deviceSerial, extras, displayId) {
         started = true
         block()
       }
       return
-    } catch (e: InterruptedException) {
+    } catch (e: Exception) {
+      if (e !is InterruptedException && e !is TimeoutException) {
+        throw e
+      }
       // Retry transient launch stalls (e.g. launching on a freshly added display while its home transition is still pending).
       if (started || attempt >= EVENT_LOGGER_START_MAX_RETRIES) {
         if (!started) {
@@ -100,29 +108,37 @@ internal fun runEventLogger(
 }
 
 private fun runEventLoggerOnce(
-  adb: Adb,
   deviceSerial: String,
   extras: String,
   displayId: Int?,
   block: EventLogStream.() -> Unit,
 ) {
   EventLogStream().use { eventStream ->
+    val session = AdbLibApplicationService.instance.session
+    val device = DeviceSelector.fromSerialNumber(deviceSerial)
     val hostPort = eventStream.port
-    var devicePort = 0
-    adb.runCommand("-s", deviceSerial, "reverse", "tcp:0", "tcp:$hostPort") {
-      devicePort = waitForLog("(\\d+)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1).toInt()
+    val devicePort = runBlocking {
+      session.withErrorTimeout(SHORT_DEVICE_OPERATION_TIMEOUT.toJavaDuration()) {
+        // Pass rebind = true (matching `adb reverse` without `--no-rebind`): the ADB host server keys reverse forwards by the literal
+        // "tcp:0" string, so a second `norebind` call skips allowlisting the new local port while adbd still opens it, crashing the server.
+        checkNotNull(session.deviceServices.reverseForward(device, SocketSpec.Tcp(0), SocketSpec.Tcp(hostPort), rebind = true)) {
+            "ADB reverse forward did not return a device port on $deviceSerial"
+          }
+          .toInt()
+      }
     }
     var primaryFailure: Throwable? = null
     try {
       val displayOption = if (displayId != null) "--display $displayId " else ""
-      adb.runCommand(
-        "-s",
-        deviceSerial,
-        "shell",
-        "am start $displayOption-n $APP_PKG/.$ACTIVITY -f $NO_ANIMATIONS --ei port $devicePort$extras",
-      ) {
-        val logLine = Pattern.quote("Starting: Intent { flg=0x${NO_ANIMATIONS.toString(16)} cmp=$APP_PKG/.$ACTIVITY (has extras) }")
-        waitForLog(logLine, LONG_DEVICE_OPERATION_TIMEOUT)
+      val expectedLine = "Starting: Intent { flg=0x${NO_ANIMATIONS.toString(16)} cmp=$APP_PKG/.$ACTIVITY (has extras) }"
+      val startOutput =
+        runCheckedAdbShellCommand(
+          deviceSerial,
+          "am start $displayOption-n $APP_PKG/.$ACTIVITY -f $NO_ANIMATIONS --ei port $devicePort$extras",
+          LONG_DEVICE_OPERATION_TIMEOUT,
+        )
+      check(startOutput.lineSequence().any { it.trim() == expectedLine }) {
+        "Unexpected 'am start' output for $APP_PKG/.$ACTIVITY on $deviceSerial: ${startOutput.trim()}"
       }
       if (displayId != null) {
         eventStream.waitForLog(".*: DISPLAY: $displayId", SHORT_DEVICE_OPERATION_TIMEOUT)
@@ -134,12 +150,14 @@ private fun runEventLoggerOnce(
       throw t
     } finally {
       val stopFailure = runCatching {
-        adb.runCommand("-s", deviceSerial, "shell", STOP_COMMAND) { waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT) }
+        runCheckedAdbShellCommand(deviceSerial, STOP_COMMAND, SHORT_DEVICE_OPERATION_TIMEOUT)
       }
         .exceptionOrNull()
       val reverseFailure = runCatching {
-        adb.runCommand("-s", deviceSerial, "reverse", "--remove", "tcp:$devicePort") {
-          waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
+        runBlocking {
+          session.withErrorTimeout(SHORT_DEVICE_OPERATION_TIMEOUT.toJavaDuration()) {
+            session.deviceServices.reverseKillForward(device, SocketSpec.Tcp(devicePort))
+          }
         }
       }
         .exceptionOrNull()

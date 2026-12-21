@@ -16,15 +16,21 @@
 package com.android.tools.idea.streaming.device
 
 import com.android.SdkConstants.PRIMARY_DISPLAY_ID
+import com.android.adblib.AdbFailResponseException
+import com.android.adblib.AdbSession
 import com.android.adblib.DeviceSelector
+import com.android.adblib.DeviceState
+import com.android.adblib.ShellCommandOutput
+import com.android.adblib.deviceProperties
+import com.android.adblib.packageManagerServices
 import com.android.adblib.shellAsText
 import com.android.adblib.tools.install
+import com.android.adblib.withErrorTimeout
 import com.android.sdklib.AndroidApiLevel
 import com.android.sdklib.AndroidVersion
 import com.android.sdklib.AndroidVersionUtil
 import com.android.sdklib.deviceprovisioner.DeviceId
 import com.android.sdklib.deviceprovisioner.DeviceProperties
-import com.android.testutils.TestUtils
 import com.android.testutils.TestUtils.getBinPath
 import com.android.testutils.waitForCondition
 import com.android.tools.adblib.testutils.InitAdbLibApplicationServiceRule
@@ -38,15 +44,11 @@ import com.android.tools.idea.streaming.ADB_SERVER_PORT
 import com.android.tools.idea.streaming.PIXEL_10_PRO_XL_AVD_CONFIG
 import com.android.tools.idea.streaming.core.DisplayType
 import com.android.tools.idea.streaming.isAdbPortListening
-import com.android.tools.idea.streaming.queryAdbServerProtocolVersion
 import com.android.tools.idea.streaming.startAdbAndWait
 import com.android.tools.idea.streaming.startEmulator
 import com.android.tools.idea.testing.flags.overrideForTest
 import com.android.tools.testlib.Adb
-import com.android.tools.testlib.AndroidSdk
 import com.android.tools.testlib.Emulator
-import com.android.tools.testlib.TestFileSystem
-import com.android.utils.PathUtils
 import com.android.utils.executeWithRetries
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
@@ -69,7 +71,6 @@ import java.util.Properties
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import java.util.regex.Pattern
 import javax.swing.JScrollPane
 import kotlin.test.fail
 import kotlin.time.Duration
@@ -89,8 +90,35 @@ private val PHYSICAL_APK_INSTALLATION_TIMEOUT = 3.minutes
 private const val EVENT_LOGGER_PACKAGE = "com.android.tools.eventlogger"
 private val MUTATED_GLOBAL_SETTINGS =
   listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale", "hide_error_dialogs")
+private val AGENT_PROCESS_REGEX = Regex("""^\s*(\d+)\s+((?:\S*/)?app_process(?:32|64)?\s.*com\.android\.tools\.screensharing\.Main.*)$""")
 
 private fun String.shellQuote(): String = "'${replace("'", "'\\''")}'"
+
+internal fun runAdbShellCommand(
+  deviceSerial: String,
+  command: String,
+  timeout: Duration = SHORT_DEVICE_OPERATION_TIMEOUT,
+): ShellCommandOutput {
+  val session = AdbLibApplicationService.instance.session
+  val device = DeviceSelector.fromSerialNumber(deviceSerial)
+  val javaTimeout = timeout.toJavaDuration()
+  return runBlocking {
+    session.withErrorTimeout(javaTimeout) { session.deviceServices.shellAsText(device, command, commandTimeout = javaTimeout) }
+  }
+}
+
+internal fun runCheckedAdbShellCommand(
+  deviceSerial: String,
+  command: String,
+  timeout: Duration = SHORT_DEVICE_OPERATION_TIMEOUT,
+): String {
+  val output = runAdbShellCommand(deviceSerial, command, timeout)
+  check(output.exitCode == 0) {
+    val detail = output.stderr.ifBlank { output.stdout }.trim()
+    "Command '$command' failed on $deviceSerial (exit ${output.exitCode}): $detail"
+  }
+  return output.stdout
+}
 
 /**
  * Starts an emulator (or connects to an already-authorized physical device via the host ADB server when [physicalDeviceSerial] is set),
@@ -122,9 +150,6 @@ class ScreenSharingAgentRule(
       RuleChain(projectRule, disposableRule, InitAdbLibApplicationServiceRule(), EdtRule())
     }
 
-  lateinit var adb: Adb
-    private set
-
   lateinit var deviceSerial: String
     private set
 
@@ -137,8 +162,14 @@ class ScreenSharingAgentRule(
   val project: Project
     get() = projectRule.project
 
+  private val adbSession: AdbSession
+    get() = AdbLibApplicationService.instance.session
+
+  private val deviceSelector: DeviceSelector
+    get() = DeviceSelector.fromSerialNumber(deviceSerial)
+
+  private var adb: Adb? = null
   private var emulator: Emulator? = null
-  private var physicalAdbRoot: Path? = null
   private val installedPackages = linkedSetOf<String>()
   private val savedGlobalSettings = mutableMapOf<String, String>()
   private lateinit var deviceAbi: String
@@ -359,10 +390,11 @@ class ScreenSharingAgentRule(
     waitForAgentExit()
   }
 
-  /** Runs an `adb -s [deviceSerial]` command and passes the running command handle to [block]. */
-  fun runAdbCommand(vararg command: String, block: Adb.() -> Unit) {
-    adb.runCommand("-s", deviceSerial, *command, block = block)
-  }
+  internal fun runShellCommand(command: String, timeout: Duration = SHORT_DEVICE_OPERATION_TIMEOUT): ShellCommandOutput =
+    runAdbShellCommand(deviceSerial, command, timeout)
+
+  internal fun runCheckedShellCommand(command: String, timeout: Duration = SHORT_DEVICE_OPERATION_TIMEOUT): String =
+    runCheckedAdbShellCommand(deviceSerial, command, timeout)
 
   internal fun installApk(apk: Path, packageName: String) {
     if (Files.notExists(apk)) {
@@ -376,39 +408,24 @@ class ScreenSharingAgentRule(
     // session committing on the device after the test finishes or uninstalls the package.
     val timeout = if (isPhysicalDevice) PHYSICAL_APK_INSTALLATION_TIMEOUT else LONG_DEVICE_OPERATION_TIMEOUT
     val maxRetries = if (isPhysicalDevice) 0 else APK_INSTALLATION_MAX_RETRIES
-    val deviceSelector = DeviceSelector.fromSerialNumber(deviceSerial)
     executeWithRetries<TimeoutException>(maxRetries) {
-      runBlocking {
-        AdbLibApplicationService.instance.session.deviceServices.install(
-          deviceSelector,
-          listOf(apk),
-          listOf("-r"),
-          timeout.toJavaDuration(),
-        )
-      }
+      runBlocking { adbSession.deviceServices.install(deviceSelector, listOf(apk), listOf("-r"), timeout.toJavaDuration()) }
     }
   }
 
   internal fun uninstallPackage(packageName: String) {
-    runAdbCommand(
-      "shell",
-      "if pm path $packageName >/dev/null 2>&1; then pm uninstall $packageName; else echo NOT_INSTALLED; fi",
-    ) {
-      val outcome = waitForLog("(Success|Failure .*|NOT_INSTALLED)", LONG_DEVICE_OPERATION_TIMEOUT).group(1)
-      check(outcome == "Success" || outcome == "NOT_INSTALLED") {
-        "Failed to uninstall $packageName from $deviceSerial: $outcome"
+    val output = runShellCommand("pm path ${packageName.shellQuote()}", LONG_DEVICE_OPERATION_TIMEOUT)
+    if (output.exitCode == 0 && output.stdout.isNotBlank()) {
+      runBlocking {
+        adbSession.withErrorTimeout(LONG_DEVICE_OPERATION_TIMEOUT.toJavaDuration()) {
+          adbSession.packageManagerServices.uninstall(deviceSelector, packageName)
+        }
       }
     }
     installedPackages.remove(packageName)
   }
 
-  internal fun getSetting(namespace: String, key: String): String {
-    lateinit var value: String
-    runAdbCommand("shell", $$"echo \"VAL:$(settings get $$namespace $$key)\"") {
-      value = waitForLog("VAL:(.*)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1).trim()
-    }
-    return value
-  }
+  internal fun getSetting(namespace: String, key: String): String = runCheckedShellCommand("settings get $namespace $key").trim()
 
   internal fun putSetting(namespace: String, key: String, value: String, timeout: Duration = SHORT_DEVICE_OPERATION_TIMEOUT) {
     runCheckedShellCommand("settings put $namespace $key ${value.shellQuote()}", timeout)
@@ -419,20 +436,6 @@ class ScreenSharingAgentRule(
       runCheckedShellCommand("settings delete $namespace $key", timeout)
     } else {
       putSetting(namespace, key, value, timeout)
-    }
-  }
-
-  private fun runCheckedShellCommand(command: String, timeout: Duration) {
-    val output = runBlocking {
-      AdbLibApplicationService.instance.session.deviceServices.shellAsText(
-        DeviceSelector.fromSerialNumber(deviceSerial),
-        command,
-        commandTimeout = timeout.toJavaDuration(),
-      )
-    }
-    check(output.exitCode == 0) {
-      val detail = output.stderr.ifBlank { output.stdout }.trim()
-      "Command '$command' failed on $deviceSerial (exit ${output.exitCode}): $detail"
     }
   }
 
@@ -448,30 +451,17 @@ class ScreenSharingAgentRule(
 
   /** Returns the `(pid, args)` of the running screen-sharing agent process, or null if none is running. */
   fun getAgentProcess(): Pair<Int, String>? {
-    var result: Pair<Int, String>? = null
-    runAdbCommand(
-      "shell",
-      "line=$(COLUMNS=4096 ps -A -o PID,ARGS | " +
-        "grep -m 1 -E '^[[:space:]]*[0-9]+[[:space:]]+([^[:space:]]*/)?app_process(32|64)?[[:space:]].*com\\.android\\.tools\\.screensharing\\.Main'); " +
-        $$"if [ -n \"$line\" ]; then echo \"AGENT:$line\"; else echo 'AGENT:NONE'; fi",
-    ) {
-      val value = waitForLog("AGENT:(.*)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1).trim()
-      if (value != "NONE") {
-        val parts = value.split(Regex("\\s+"), limit = 2)
-        result = parts[0].toInt() to parts[1]
-      }
+    return runCheckedShellCommand("COLUMNS=4096 ps -A -o PID,ARGS").lineSequence().firstNotNullOfOrNull { line ->
+      AGENT_PROCESS_REGEX.matchEntire(line.trimEnd('\r'))?.let { it.groupValues[1].toInt() to it.groupValues[2].trimEnd() }
     }
-    return result
   }
 
   /** Waits until no `com.android.tools.screensharing.Main` process is running on the device. */
   fun waitForAgentExit() {
-    runAdbCommand(
-      "shell",
-      "until ! COLUMNS=4096 ps -A -o ARGS | grep -q '[c]om.android.tools.screensharing.Main'; do sleep 0.1; done && echo EXITED",
-    ) {
-      waitForLog("EXITED", LONG_DEVICE_OPERATION_TIMEOUT)
-    }
+    runCheckedShellCommand(
+      "until ! COLUMNS=4096 ps -A -o ARGS | grep -q '[c]om.android.tools.screensharing.Main'; do sleep 0.1; done",
+      LONG_DEVICE_OPERATION_TIMEOUT,
+    )
   }
 
   private fun setUp() {
@@ -489,21 +479,21 @@ class ScreenSharingAgentRule(
 
     // Disable window/transition animations and error/ANR dialogs, and dismiss any system dialog
     // (e.g. a System UI ANR dialog from cold boot) that could steal window focus from the test app.
-    runAdbCommand(
-      "shell",
-      "settings put global window_animation_scale 0 && settings put global transition_animation_scale 0 && settings put global animator_duration_scale 0 && settings put global hide_error_dialogs 1 && am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS",
-    ) {
-      waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT)
-    }
+    runCheckedShellCommand(
+      "settings put global window_animation_scale 0 && settings put global transition_animation_scale 0 && " +
+        "settings put global animator_duration_scale 0 && settings put global hide_error_dialogs 1 && " +
+        "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS"
+    )
 
     if (!isPhysicalDevice) {
       // Disable input resampling on the emulator, because it may change our inputs and make them impossible to verify.
       // Skipped on physical devices because ro.* properties cannot be cleared until reboot and EventLoggingActivity requests unbuffered
       // dispatch (and user builds lack su).
-      runAdbCommand("shell", "su root setprop ro.input.resampling 0") { waitForProcess(SHORT_DEVICE_OPERATION_TIMEOUT) }
+      runCheckedShellCommand("su root setprop ro.input.resampling 0")
 
       // Don't bother starting the test if input resampling is still on.
-      runAdbCommand("shell", "su root getprop ro.input.resampling") { waitForLog("0", SHORT_DEVICE_OPERATION_TIMEOUT) }
+      val resampling = runCheckedShellCommand("su root getprop ro.input.resampling").trim()
+      check(resampling == "0") { "Failed to disable ro.input.resampling on $deviceSerial (got '$resampling')" }
     }
 
     startAgent()
@@ -515,9 +505,14 @@ class ScreenSharingAgentRule(
 
   private fun setUpEmulator() {
     val androidSystem = checkNotNull(system)
-    adb = androidSystem.startAdbAndWait(LONG_DEVICE_OPERATION_TIMEOUT)
+    val startedAdb = androidSystem.startAdbAndWait(LONG_DEVICE_OPERATION_TIMEOUT).also { adb = it }
     val startedEmulator =
-      androidSystem.startEmulator(adb, systemImage, adbTimeout = LONG_DEVICE_OPERATION_TIMEOUT, avdConfigOverrides = avdConfigOverrides)
+      androidSystem.startEmulator(
+        startedAdb,
+        systemImage,
+        adbTimeout = LONG_DEVICE_OPERATION_TIMEOUT,
+        avdConfigOverrides = avdConfigOverrides,
+      )
     emulator = startedEmulator
     deviceSerial = startedEmulator.serialNumber
     deviceAbi = "x86_64"
@@ -527,45 +522,41 @@ class ScreenSharingAgentRule(
 
     // Wait for post-boot broadcasts and resource overlays (e.g. device cutout overlay) to finish applying
     // so EventLoggingActivity isn't relaunched mid-test.
-    runAdbCommand("shell", "am wait-for-broadcast-idle") { waitForLog("All broadcast queues are idle!", 2.minutes) }
+    val broadcastOutput = runCheckedShellCommand("am wait-for-broadcast-idle", 2.minutes)
+    check("All broadcast queues are idle!" in broadcastOutput) {
+      "Unexpected output from 'am wait-for-broadcast-idle' on $deviceSerial: ${broadcastOutput.trim()}"
+    }
   }
 
   private fun setUpPhysicalDevice(serial: String) {
     deviceSerial = serial
-    val root = Files.createTempDirectory("screen-sharing-agent-adb").also { physicalAdbRoot = it }
-    val sdk = AndroidSdk(TestUtils.resolveWorkspacePath(TestUtils.getRelativeSdk()))
-    adb = Adb.start(sdk, TestFileSystem(root), false)
-    checkAdbProtocolVersionMatches(adb)
-
     val state =
       try {
-        var result = ""
-        runAdbCommand("get-state") {
-          result = waitForLog("(device|offline|unauthorized|recovery|sideload|bootloader)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1)
+        runBlocking {
+          adbSession.withErrorTimeout(SHORT_DEVICE_OPERATION_TIMEOUT.toJavaDuration()) { adbSession.hostServices.getState(deviceSelector) }
         }
-        result
-      } catch (e: InterruptedException) {
-        throw IllegalStateException("Device '$serial' is not connected or not in 'device' state (check 'adb devices').", e)
+      } catch (e: AdbFailResponseException) {
+        throw IllegalStateException("Device '$serial' is not connected or not in 'device' state (check 'adb devices'): ${e.message}", e)
       }
-    check(state == "device") { "Device '$serial' is in state '$state'; expected 'device' (connected and authorized)." }
+    check(state == DeviceState.ONLINE) { "Device '$serial' is in state '${state.state}'; expected 'device' (connected and authorized)." }
     check(getAgentProcess() == null) {
       "Screen sharing agent is already running on '$serial'; stop mirroring before running the test."
     }
 
-    val props =
-      getDeviceProperties(
-        "ro.product.cpu.abi",
-        "ro.build.version.sdk",
-        "ro.build.version.sdk_full",
-        "ro.build.version.preview_sdk",
-        "ro.build.version.codename",
-        "ro.product.manufacturer",
-        "ro.product.model",
-      )
+    val props = runBlocking {
+      adbSession.withErrorTimeout(SHORT_DEVICE_OPERATION_TIMEOUT.toJavaDuration()) {
+        adbSession.deviceServices.deviceProperties(deviceSelector).all()
+      }
+    }
+      .associate { it.name to it.value }
     deviceAbi = props["ro.product.cpu.abi"]?.takeIf { it.isNotEmpty() } ?: error("Failed to read ro.product.cpu.abi from '$serial'.")
+    val versionProps =
+      listOf("ro.build.version.sdk", "ro.build.version.sdk_full", "ro.build.version.preview_sdk", "ro.build.version.codename")
+        .mapNotNull { key -> props[key]?.takeIf { it.isNotEmpty() }?.let { key to it } }
+        .toMap()
     androidVersion =
-      AndroidVersionUtil.androidVersionFromDeviceProperties(props.filterValues { it.isNotEmpty() })
-        ?: error("Failed to determine AndroidVersion from '$serial' properties: $props")
+      AndroidVersionUtil.androidVersionFromDeviceProperties(versionProps)
+        ?: error("Failed to determine AndroidVersion from '$serial' properties: $versionProps")
     val manufacturer = props["ro.product.manufacturer"]?.ifEmpty { "Unknown" } ?: "Unknown"
     val model = props["ro.product.model"]?.ifEmpty { serial } ?: serial
     emptyDeviceConfiguration = createDeviceConfiguration(androidVersion, manufacturer, model)
@@ -577,38 +568,9 @@ class ScreenSharingAgentRule(
     }
   }
 
-  private fun checkAdbProtocolVersionMatches(adb: Adb) {
-    val serverVersion = queryAdbServerProtocolVersion()
-    var clientVersion: Int? = null
-    adb.runCommand("version") {
-      val match = waitForLog("Android Debug Bridge version \\d+\\.\\d+\\.(\\d+)", SHORT_DEVICE_OPERATION_TIMEOUT)
-      clientVersion = match.group(1).toInt()
-    }
-    check(clientVersion == serverVersion) {
-      "Host ADB server protocol version ($serverVersion) does not match bundled adb client version ($clientVersion). " +
-        "Restart the host ADB server with the workspace's platform-tools/adb to avoid losing device authorization."
-    }
-  }
-
-  private fun getDeviceProperties(vararg names: String): Map<String, String> {
-    val script = names.joinToString("; ") { name -> $$"echo \"PROP:$$name=$(getprop $$name)\"" } + "; echo PROPS_DONE"
-    val result = mutableMapOf<String, String>()
-    runAdbCommand("shell", script) {
-      val patterns = names.map { "PROP:${Pattern.quote(it)}=(.*)" } + "PROPS_DONE"
-      val matches = waitForLogs(patterns, SHORT_DEVICE_OPERATION_TIMEOUT)
-      for ((index, name) in names.withIndex()) {
-        result[name] = matches[index].group(1).trim()
-      }
-    }
-    return result
-  }
-
   private fun probeRootAccess(): Boolean {
-    var rooted = false
-    runAdbCommand("shell", "if su 0 id 2>/dev/null | grep -q 'uid=0'; then echo ROOT; else echo NO_ROOT; fi") {
-      rooted = waitForLog("(ROOT|NO_ROOT)", SHORT_DEVICE_OPERATION_TIMEOUT).group(1) == "ROOT"
-    }
-    return rooted
+    val output = runShellCommand("su 0 id")
+    return output.exitCode == 0 && "uid=0" in output.stdout
   }
 
   private fun tearDown() {
@@ -628,7 +590,7 @@ class ScreenSharingAgentRule(
       }
       .onFailure(failures::add)
     if (isPhysicalDevice) {
-      if (::adb.isInitialized) {
+      if (::deviceSerial.isInitialized) {
         runCatching { stopAgent() }.onFailure(failures::add)
         for (packageName in installedPackages.toList().asReversed()) {
           runCatching { uninstallPackage(packageName) }.onFailure(failures::add)
@@ -639,11 +601,6 @@ class ScreenSharingAgentRule(
         }
         savedGlobalSettings.clear()
       }
-      // Do not call adb.close(): Adb.close() runs `adb kill-server` when started with startServer = false.
-      physicalAdbRoot?.let {
-        physicalAdbRoot = null
-        runCatching { PathUtils.deleteRecursivelyIfExists(it) }.onFailure(failures::add)
-      }
     } else {
       emulator?.let {
         emulator = null
@@ -653,8 +610,9 @@ class ScreenSharingAgentRule(
       if (::deviceView.isInitialized && !deviceView.isDisposed) {
         runCatching { waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { !deviceView.isConnected } }.onFailure(failures::add)
       }
-      if (::adb.isInitialized) {
-        runCatching { adb.close() }.onFailure(failures::add)
+      adb?.let {
+        adb = null
+        runCatching { it.close() }.onFailure(failures::add)
       }
     }
     if (failures.isNotEmpty()) {

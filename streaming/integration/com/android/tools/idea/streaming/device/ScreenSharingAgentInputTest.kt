@@ -20,7 +20,6 @@ import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.idea.streaming.actions.HardwareInputStateStorage
 import com.android.tools.idea.streaming.core.ANDROID_SCROLL_ADJUSTMENT_FACTOR
 import com.android.tools.idea.ui.DISPLAY_ID_KEY
-import com.android.tools.testlib.Adb
 import com.android.utils.executeWithRetries
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.actionSystem.ActionPlaces
@@ -729,10 +728,6 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
 // Short timeout for quick operations like an app responding to an input
 internal val INPUT_TIMEOUT = 10.seconds
 
-internal fun runAdbCommand(vararg command: String, block: Adb.() -> Unit) {
-  ScreenSharingAgentRule.shared.runAdbCommand(*command, block = block)
-}
-
 internal val deviceView: DeviceView
   get() = ScreenSharingAgentRule.shared.deviceView
 
@@ -748,7 +743,6 @@ internal fun runEventLogger(
   block: EventLogStream.() -> Unit,
 ) {
   runEventLogger(
-    ScreenSharingAgentRule.shared.adb,
     ScreenSharingAgentRule.shared.deviceSerial,
     textInput,
     colorQuadrants,
