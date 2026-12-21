@@ -84,6 +84,30 @@ studio_data(
 )
 
 cc_test(
+    name = "display_info_test",
+    size = "small",
+    srcs = [
+        "app/src/main/cpp/accessors/display_info.cc",
+        "app/src/main/cpp/accessors/display_info.h",
+        "app/src/main/cpp/geom.h",
+        "app/src/main/cpp/string_printf.cc",
+        "app/src/main/cpp/string_printf.h",
+        "app/src/test/cpp/display_info_test.cc",
+    ],
+    copts = [
+        "-fexceptions",
+    ],
+    includes = [
+        "app/src/main/cpp",
+    ],
+    linkstatic = True,
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "socket_reader_test",
     size = "small",
     srcs = [

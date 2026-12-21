@@ -24,6 +24,7 @@
 
 #include "accessors/device_state_manager.h"
 #include "accessors/display_control.h"
+#include "accessors/display_info.h"
 #include "accessors/key_event.h"
 #include "accessors/motion_event.h"
 #include "accessors/surface_control.h"
@@ -139,11 +140,6 @@ bool SetDisplayPowerMode(Jni jni, JObject&& display_token, DisplayPowerMode powe
   }
   Log::I("Turned display %s", power_mode == DisplayPowerMode::POWER_MODE_OFF ? "off" : "on");
   return true;
-}
-
-bool IsMirrorableDisplay(int32_t display_id, const DisplayInfo& display_info) {
-  return display_info.IsValid() &&
-      (display_id == PRIMARY_DISPLAY_ID || (display_info.IsOn() && (display_info.flags & DisplayInfo::FLAG_PRIVATE) == 0));
 }
 
 int32_t hover_move_count = 0;
@@ -1302,30 +1298,8 @@ optional<map<int32_t, DisplayInfo>> Controller::GetDisplays() {
   if (!display_ids) {
     return nullopt;
   }
-  map<int32_t, DisplayInfo> displays;
-  bool primary_queried = false;
-  for (auto display_id: *display_ids) {
-    DisplayInfo display_info = DisplayManager::GetDisplayInfo(jni_, display_id);
-    if (display_id == PRIMARY_DISPLAY_ID) {
-      primary_queried = true;
-    }
-    if (IsMirrorableDisplay(display_id, display_info)) {
-      displays[display_id] = display_info;
-    }
-  }
-  if (displays.find(PRIMARY_DISPLAY_ID) == displays.end()) {
-    // Always include the primary display (e.g., while turned off or omitted transiently from getDisplayIds()).
-    DisplayInfo primary_info = primary_queried ? DisplayInfo() : DisplayManager::GetDisplayInfo(jni_, PRIMARY_DISPLAY_ID);
-    if (primary_info.IsValid()) {
-      displays.emplace(PRIMARY_DISPLAY_ID, primary_info);
-    } else {
-      auto primary_it = current_displays_.find(PRIMARY_DISPLAY_ID);
-      if (primary_it != current_displays_.end()) {
-        displays.emplace(PRIMARY_DISPLAY_ID, primary_it->second);
-      }
-    }
-  }
-  return displays;
+  return CollectDisplays(
+      *display_ids, current_displays_, [this](int32_t display_id) { return DisplayManager::GetDisplayInfo(jni_, display_id); });
 }
 
 }  // namespace screensharing

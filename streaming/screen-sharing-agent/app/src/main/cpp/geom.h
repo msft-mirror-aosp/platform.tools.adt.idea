@@ -16,7 +16,9 @@
 
 #pragma once
 
+#ifdef __ANDROID__
 #include <android/rect.h>
+#endif
 
 #include <cstdint>
 
@@ -37,6 +39,7 @@ struct Size {
     return rotation % 2 == 0 ? *this : Size(height, width);
   }
 
+#ifdef __ANDROID__
   [[nodiscard]] static Size ofRect(const ARect& rect) noexcept {
     return Size(rect.right - rect.left, rect.bottom - rect.top);
   }
@@ -44,6 +47,7 @@ struct Size {
   [[nodiscard]] ARect toRect() const noexcept {
     return ARect { 0, 0, width, height };
   }
+#endif
 
   int32_t width;
   int32_t height;

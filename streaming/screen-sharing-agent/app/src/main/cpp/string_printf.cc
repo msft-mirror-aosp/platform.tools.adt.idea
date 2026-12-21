@@ -16,7 +16,9 @@
 
 #include "string_printf.h"
 
-#include "log.h"
+#include <cstdio>
+#include <memory>
+#include <stdexcept>
 
 namespace screensharing {
 

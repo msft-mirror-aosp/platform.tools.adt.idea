@@ -17,12 +17,16 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "geom.h"
 
 namespace screensharing {
+
+constexpr int32_t PRIMARY_DISPLAY_ID = 0;
 
 // Native code analogue of the android.view.DisplayInfo class.
 struct DisplayInfo {
@@ -77,5 +81,17 @@ struct DisplayInfo {
   static constexpr int32_t TYPE_INTERNAL = 1;
   enum State { STATE_UNKNOWN = 0, STATE_OFF = 1, STATE_ON = 2, STATE_DOZE = 3, STATE_DOZE_SUSPEND = 4, STATE_VR = 5, STATE_ON_SUSPEND = 6 };
 };
+
+// Returns true if the display should be mirrored. The primary display is always mirrorable as long
+// as its dimensions are valid; secondary displays must also be on and non-private.
+[[nodiscard]] bool IsMirrorableDisplay(int32_t display_id, const DisplayInfo& display_info);
+
+// Collects mirrorable displays for `display_ids` using `get_display_info`. Always includes the
+// primary display when valid (querying it separately if omitted from `display_ids`), or falls back
+// to `current_displays` when its returned DisplayInfo is invalid.
+[[nodiscard]] std::map<int32_t, DisplayInfo> CollectDisplays(
+    const std::vector<int32_t>& display_ids,
+    const std::map<int32_t, DisplayInfo>& current_displays,
+    const std::function<DisplayInfo(int32_t)>& get_display_info);
 
 }  // namespace screensharing

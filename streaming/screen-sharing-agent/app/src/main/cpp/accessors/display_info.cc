@@ -53,4 +53,39 @@ string DisplayInfo::ToDebugString(const map<int, DisplayInfo>& displays) {
   return result;
 }
 
+bool IsMirrorableDisplay(int32_t display_id, const DisplayInfo& display_info) {
+  return display_info.IsValid() &&
+      (display_id == PRIMARY_DISPLAY_ID || (display_info.IsOn() && (display_info.flags & DisplayInfo::FLAG_PRIVATE) == 0));
+}
+
+map<int32_t, DisplayInfo> CollectDisplays(
+    const vector<int32_t>& display_ids,
+    const map<int32_t, DisplayInfo>& current_displays,
+    const function<DisplayInfo(int32_t)>& get_display_info) {
+  map<int32_t, DisplayInfo> displays;
+  bool primary_queried = false;
+  for (int32_t display_id : display_ids) {
+    DisplayInfo display_info = get_display_info(display_id);
+    if (display_id == PRIMARY_DISPLAY_ID) {
+      primary_queried = true;
+    }
+    if (IsMirrorableDisplay(display_id, display_info)) {
+      displays[display_id] = display_info;
+    }
+  }
+  if (displays.find(PRIMARY_DISPLAY_ID) == displays.end()) {
+    // Always include the primary display (e.g., while turned off or omitted transiently from getDisplayIds()).
+    DisplayInfo primary_info = primary_queried ? DisplayInfo() : get_display_info(PRIMARY_DISPLAY_ID);
+    if (primary_info.IsValid()) {
+      displays.emplace(PRIMARY_DISPLAY_ID, primary_info);
+    } else {
+      auto primary_it = current_displays.find(PRIMARY_DISPLAY_ID);
+      if (primary_it != current_displays.end()) {
+        displays.emplace(PRIMARY_DISPLAY_ID, primary_it->second);
+      }
+    }
+  }
+  return displays;
+}
+
 }  // namespace screensharing
