@@ -15,6 +15,9 @@
  */
 package com.android.tools.adtui.compose
 
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.awt.ComposePanel
+import androidx.compose.ui.window.WindowExceptionHandler
 import com.android.tools.adtui.fakefeature.FakeFeature
 import com.android.tools.adtui.fakefeature.FakeWizardFeature
 import com.google.common.truth.Truth.assertThat
@@ -22,12 +25,18 @@ import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.runInEdtAndGet
 import javax.swing.JComponent
 import javax.swing.JPanel
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 
 class StudioComposePanelTest {
   /** Creating a [StudioComposePanel] needs the IDE application. */
   @get:Rule val applicationRule = ApplicationRule()
+
+  @After
+  fun removeFailureListener() {
+    ComposePanelFailures.getInstance().listener = null
+  }
 
   @Test
   fun explicitNameIsFollowedByANumber() {
@@ -86,6 +95,38 @@ class StudioComposePanelTest {
   fun otherComponentsHaveNoInstanceId() {
     assertThat(runInEdtAndGet { JPanel().composePanelInstanceId }).isNull()
   }
+
+  @Test
+  @OptIn(ExperimentalComposeUiApi::class)
+  fun panelCreatedWhileThereIsAFailureListenerReportsItsErrors() {
+    val listener = RecordingListener()
+    ComposePanelFailures.getInstance().listener = listener
+    val (instanceId, exceptionHandler) =
+      runInEdtAndGet {
+        val panel = StudioComposePanel("avd.AddDeviceWizard") {}
+        panel.composePanelInstanceId to exceptionHandlerOf(panel)
+      }
+    val error = IllegalStateException("from the panel")
+
+    // What Compose does with an error that leaves the panel's code.
+    val passedOn = thrownBy { checkNotNull(exceptionHandler).onException(error) }
+
+    assertThat(passedOn).isSameAs(error)
+    assertThat(listener.errors).containsExactly(instanceId to error)
+  }
+
+  @Test
+  @OptIn(ExperimentalComposeUiApi::class)
+  fun panelCreatedWithoutFailureListenerHasNoExceptionHandler() {
+    val exceptionHandler = runInEdtAndGet { exceptionHandlerOf(StudioComposePanel("avd.AddDeviceWizard") {}) }
+
+    assertThat(exceptionHandler).isNull()
+  }
+
+  /** The exception handler of the Compose panel inside a panel that [StudioComposePanel] returned. */
+  @OptIn(ExperimentalComposeUiApi::class)
+  private fun exceptionHandlerOf(panel: JComponent): WindowExceptionHandler? =
+    panel.components.filterIsInstance<ComposePanel>().single().exceptionHandler
 
   /** Creates a panel on the EDT, the only thread Compose allows that on, and returns its instance ID. */
   private fun instanceIdOf(createPanel: () -> JComponent): String = runInEdtAndGet { checkNotNull(createPanel().composePanelInstanceId) }

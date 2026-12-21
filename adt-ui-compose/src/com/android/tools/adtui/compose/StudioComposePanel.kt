@@ -16,6 +16,8 @@
 package com.android.tools.adtui.compose
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.ExperimentalComposeUiApi
+import com.intellij.openapi.components.serviceOrNull
 import java.util.concurrent.atomic.AtomicLong
 import javax.swing.JComponent
 import org.jetbrains.jewel.bridge.JewelComposeNoThemePanel
@@ -29,18 +31,25 @@ import org.jetbrains.jewel.foundation.enableNewSwingCompositing
  * that no other panel gets in this Studio process, as in `avd.AddDeviceWizard#3`. While the panel is in a window, its Recomposer is in
  * [ComposePanelRecomposers] under that ID.
  *
+ * If the [ComposePanelFailures] of the application has a listener, that is told about the errors that leave the panel's Compose code, and
+ * when the panel stops updating.
+ *
  * @param panelId a name for what this panel shows, such as `avd.AddDeviceWizard`. It should be the same on every run and different for
  *   every panel a feature has. When null, the panel is named after the class that creates it, so several panels created by one class share
  *   a name.
  */
 @Suppress("FunctionName", "UnstableApiUsage")
-@OptIn(ExperimentalJewelApi::class)
+@OptIn(ExperimentalJewelApi::class, ExperimentalComposeUiApi::class)
 fun StudioComposePanel(panelId: String? = null, content: @Composable () -> Unit): JComponent {
   enableNewSwingCompositing()
   val instanceId = "${panelId ?: callerClassName()}#${panelCounter.incrementAndGet()}"
-  val panel = JewelComposeNoThemePanel(focusOnClickInside = true) { StudioTheme(content) }
+  val failures = serviceOrNull<ComposePanelFailures>()?.ofPanel(instanceId)
+  val panel =
+    JewelComposeNoThemePanel(focusOnClickInside = true, config = { if (failures != null) exceptionHandler = failures }) {
+      StudioTheme(content)
+    }
   panel.putClientProperty(INSTANCE_ID_KEY, instanceId)
-  ComposePanelRecomposers.track(panel, instanceId)
+  ComposePanelRecomposers.track(panel, instanceId, onDied = failures?.let { it::panelDied })
   return panel
 }
 
