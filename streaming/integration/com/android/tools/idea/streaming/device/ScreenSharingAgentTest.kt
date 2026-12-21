@@ -237,6 +237,7 @@ class ScreenSharingAgentTest {
 
   @Test
   fun deviceRotation() {
+    assumeTrue("Requires API 30+ for EventLoggingActivity rotation logging", agentRule.androidVersion.featureLevel >= 30)
     waitForFirstFrame()
     val deviceController = deviceView.deviceController!!
 
@@ -461,6 +462,7 @@ class ScreenSharingAgentTest {
 
   @Test
   fun secondaryDisplayInput() {
+    assumeTrue("Requires API 30+ for EventLoggingActivity display logging", agentRule.androidVersion.featureLevel >= 30)
     withSecondaryOverlayDisplay { overlayDisplay, secondaryView, secondaryUi ->
       val deviceController = deviceView.deviceController!!
       // Wait for the secondary display's home activity to finish its initial draw before `am start --display`; launching while its initial
@@ -749,6 +751,7 @@ class ScreenSharingAgentTest {
 
   @Test
   fun audioStreaming() {
+    assumeTrue("Requires API 31+ for audio streaming", deviceView.deviceClient.isAudioStreamingSupported())
     waitForFirstFrame()
     val settings = DeviceMirroringSettings.getInstance()
     val originalRedirectAudio = settings.redirectAudio

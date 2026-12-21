@@ -485,7 +485,7 @@ class DeviceClient(
     }
   }
 
-  private fun isAudioStreamingSupported(): Boolean = deviceConfig.featureLevel >= 31
+  internal fun isAudioStreamingSupported(): Boolean = deviceConfig.featureLevel >= 31
 
   private fun isAudioStreamingEnabled(): Boolean =
     isAudioStreamingSupported() && (DeviceMirroringSettings.getInstance().redirectAudio || isRemoteDevice())
