@@ -29,10 +29,12 @@ import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.res.RESOURCE_ICON_SIZE
 import com.android.tools.idea.res.resolveAsIcon
 import com.android.tools.idea.res.resolveColor
+import com.android.tools.idea.uibuilder.property.support.readViewHandlerEnumValues
 import com.android.tools.property.panel.api.PropertiesTable
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.project.DumbService
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.concurrency.annotations.RequiresReadLock
 import com.intellij.util.text.nullize
@@ -197,7 +199,20 @@ internal fun readValueSnapshotWithoutIcons(
       }
     }
   }
-  return PropertyValueSnapshot(components.toList(), values, namespaceResolver, hasResolver = resolver != null) to valueResolver
+  val model = firstProperty?.model
+  // A custom view handler is found with an index lookup. If it is not known now, read the values again when it is: when a lookup on
+  // another thread finds it, or when indexing finishes.
+  val viewHandlerEnumValues = readViewHandlerEnumValues(components) { model?.refreshValuesWhenSmart() }
+  if (model != null && DumbService.isDumb(model.project)) {
+    model.refreshValuesWhenSmart()
+  }
+  return PropertyValueSnapshot(
+    components.toList(),
+    values,
+    namespaceResolver,
+    hasResolver = resolver != null,
+    viewHandlerEnumValues = viewHandlerEnumValues,
+  ) to valueResolver
 }
 
 /**

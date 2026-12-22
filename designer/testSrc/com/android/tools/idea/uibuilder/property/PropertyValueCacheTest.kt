@@ -298,6 +298,63 @@ class PropertyValueCacheTest {
     assertThat(cache.validation(text)).isNull()
   }
 
+  @Test
+  fun testChangedViewHandlerEnumValuesNotifyValueListenerWithoutASeparateCallback() {
+    val textView = createTextView(xmlText = "FromXml")
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val properties = NlPropertiesProvider(facet).getProperties(NlPropertiesModel(projectRule.testRootDisposable, facet), listOf(textView))
+    val text = properties[ANDROID_URI, ATTR_TEXT]
+    var valueChanges = 0
+    val cache = PropertyValueCache(projectRule.testRootDisposable) { valueChanges++ }
+    val values = mapOf(text to CachedPropertyValue(rawValue = "FromXml"))
+    cache.show(PropertyValueSnapshot(listOf(textView), values, ResourceNamespace.Resolver.EMPTY_RESOLVER))
+
+    cache.refresh(properties) { components, _ ->
+      val enumValues = mapOf("layout_height" to mapOf("match_parent" to "match_parent"))
+      PropertyValueSnapshot(components, values, ResourceNamespace.Resolver.EMPTY_RESOLVER, viewHandlerEnumValues = enumValues) to null
+    }
+    waitForRefresh(cache)
+    assertThat(valueChanges).isEqualTo(1)
+  }
+
+  @Test
+  fun testChangedViewHandlerEnumValuesRecreateTheEditors() {
+    val textView = createTextView(xmlText = "FromXml")
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val properties = NlPropertiesProvider(facet).getProperties(NlPropertiesModel(projectRule.testRootDisposable, facet), listOf(textView))
+    val text = properties[ANDROID_URI, ATTR_TEXT]
+    val before = mapOf("layout_height" to mapOf("0dp" to "0dp (match constraint)"))
+    val after = mapOf("layout_height" to mapOf("match_parent" to "match_parent"))
+    var recreated = 0
+    var valueChanges = 0
+    val cache = PropertyValueCache(projectRule.testRootDisposable, onViewHandlerEnumValuesChanged = { recreated++ }) { valueChanges++ }
+    val values = mapOf(text to CachedPropertyValue(rawValue = "FromXml"))
+    cache.show(PropertyValueSnapshot(listOf(textView), values, ResourceNamespace.Resolver.EMPTY_RESOLVER, viewHandlerEnumValues = before))
+    assertThat(recreated).isEqualTo(0)
+
+    // Only the view handler enum values change, for example after the parent tag changed.
+    val readAfter = { components: List<NlComponent>, _: PropertiesTable<NlPropertyItem> ->
+      PropertyValueSnapshot(components, values, ResourceNamespace.Resolver.EMPTY_RESOLVER, viewHandlerEnumValues = after) to null
+    }
+    cache.refresh(properties, readSnapshot = readAfter)
+    waitForRefresh(cache)
+    assertThat(recreated).isEqualTo(1)
+    assertThat(valueChanges).isEqualTo(0)
+    assertThat(cache.viewHandlerEnumValues(listOf(textView))).isEqualTo(after)
+
+    // Unchanged values do not recreate the editors again.
+    cache.refresh(properties, readSnapshot = readAfter)
+    waitForRefresh(cache)
+    assertThat(recreated).isEqualTo(1)
+    assertThat(valueChanges).isEqualTo(0)
+  }
+
+  private fun waitForRefresh(cache: PropertyValueCache) {
+    val refresh = cache.lastRefresh!!
+    PlatformTestUtil.waitWithEventsDispatching("The refresh did not finish", { refresh.isDone }, 10)
+    PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+  }
+
   private fun snapshot(component: NlComponent, property: NlPropertyItem, value: String, resolvedValue: String? = null) =
     PropertyValueSnapshot(
       listOf(component),

@@ -41,6 +41,8 @@ import com.android.tools.property.panel.api.PropertiesModel
 import com.android.tools.property.panel.api.PropertiesModelListener
 import com.google.common.collect.HashBasedTable
 import com.google.common.collect.Table
+import com.intellij.util.concurrency.annotations.RequiresEdt
+import com.intellij.util.concurrency.annotations.RequiresReadLock
 import java.util.IdentityHashMap
 import org.jetbrains.android.dom.AndroidDomUtil
 import org.jetbrains.android.dom.navigation.NavigationSchema
@@ -48,7 +50,7 @@ import org.jetbrains.android.dom.navigation.NavigationSchema
 private const val TEXT_APPEARANCE_SUFFIX = "TextAppearance"
 
 /** Given a [NlPropertyItem] compute the [EnumSupport] of the attribute if applicable. */
-class NlEnumSupportProvider(model: NlPropertiesModel) : EnumSupportProvider<NlPropertyItem> {
+class NlEnumSupportProvider(private val model: NlPropertiesModel) : EnumSupportProvider<NlPropertyItem> {
   private val cachedEnumSupport: Table<String, String, CachedEnumSupport> = HashBasedTable.create()
 
   init {
@@ -65,7 +67,8 @@ class NlEnumSupportProvider(model: NlPropertiesModel) : EnumSupportProvider<NlPr
     )
   }
 
-  /** Return the [EnumSupport] for the given [actual] property or null if not applicable. */
+  /** Return the [EnumSupport] for the given [actual] property or null if not applicable. Must be called on the EDT. */
+  @RequiresEdt
   override fun invoke(actual: NlPropertyItem): EnumSupport? {
     val property = actual.delegate ?: actual
     val support =
@@ -90,36 +93,12 @@ class NlEnumSupportProvider(model: NlPropertiesModel) : EnumSupportProvider<NlPr
   private val actionBarNavModeEnumSupport: EnumSupport by lazy { EnumSupport.simple("standard", "list", "tabs") }
 
   private fun provideEnumSupportFromViewHandler(name: String, components: List<NlComponent>): EnumSupport? {
-    val isLayoutProperty = name.startsWith(ATTR_LAYOUT_RESOURCE_PREFIX)
-    val attrComponents = if (isLayoutProperty) getParentComponents(components) else components
-    if (attrComponents.isEmpty()) {
-      return null
-    }
-    var values: Map<String, String>? = null
-    for (component in attrComponents) {
-      val handler = component.getViewHandler {} ?: return null
-      val overrides = handler.getEnumPropertyValues(component).getOrDefault(name, null) ?: return null
-      if (values == null) {
-        values = overrides
-      } else if (overrides != values) {
-        return null
-      }
-    }
+    // This is called while painting the properties table, so the values from the view handlers are read on a background thread.
+    val values = model.getViewHandlerEnumValues(components)[name]
     if (values.isNullOrEmpty()) {
       return null
     }
-
-    val enumValues = mutableListOf<EnumValue>()
-    for ((value, display) in values.entries) {
-      enumValues.add(EnumValue.item(value, display))
-    }
-    return EnumSupport.simple(enumValues)
-  }
-
-  private fun getParentComponents(components: Collection<NlComponent>): Collection<NlComponent> {
-    val parents = IdentityHashMap<NlComponent, NlComponent>()
-    components.stream().map { it.parent }.forEach { if (it != null) parents[it] = it }
-    return parents.keys
+    return EnumSupport.simple(values.map { (value, display) -> EnumValue.item(value, display) })
   }
 
   private fun findNlModel(components: List<NlComponent>): NlModel {
@@ -167,4 +146,45 @@ class NlEnumSupportProvider(model: NlPropertiesModel) : EnumSupportProvider<NlPr
     val valuesAsList = definition.values.map { EnumValue.item(it) }
     return EnumSupport.simple(valuesAsList)
   }
+}
+
+/**
+ * Returns the enum values that the view handlers provide for [components], by attribute name.
+ *
+ * Layout attributes (`layout_*`) are provided by the view handlers of the parents, other attributes by the view handlers of [components].
+ * An attribute is only included if all view handlers agree on its values.
+ *
+ * Finding a view handler may read PSI (e.g. `tools:parentTag` of a `<merge>`), so this is read on a background thread with the other
+ * property values, and the properties table reads the result from [NlPropertiesModel] while painting.
+ *
+ * A view handler that is being looked up on another thread is not known yet, and its values are missing from the result. [handlerUpdated]
+ * is called on a background thread when that lookup finds the handler.
+ */
+@RequiresReadLock
+internal fun readViewHandlerEnumValues(
+  components: List<NlComponent>,
+  handlerUpdated: Runnable = Runnable {},
+): Map<String, Map<String, String>> {
+  if (components.isEmpty()) {
+    return emptyMap()
+  }
+  val parents = IdentityHashMap<NlComponent, NlComponent>()
+  components.forEach { component -> component.parent?.let { parents[it] = it } }
+  val ownValues = commonViewHandlerEnumValues(components, handlerUpdated).filterKeys { !it.startsWith(ATTR_LAYOUT_RESOURCE_PREFIX) }
+  val layoutValues = commonViewHandlerEnumValues(parents.keys, handlerUpdated).filterKeys { it.startsWith(ATTR_LAYOUT_RESOURCE_PREFIX) }
+  return ownValues + layoutValues
+}
+
+/** Returns the enum values that the view handlers of all [components] agree on, or an empty map if a view handler is not known. */
+private fun commonViewHandlerEnumValues(
+  components: Collection<NlComponent>,
+  handlerUpdated: Runnable,
+): Map<String, Map<String, String>> {
+  var common: Map<String, Map<String, String>>? = null
+  for (component in components) {
+    val handler = component.getViewHandler(handlerUpdated) ?: return emptyMap()
+    val values = handler.getEnumPropertyValues(component)
+    common = common?.filter { (name, value) -> values[name] == value } ?: values
+  }
+  return common.orEmpty().filterValues { it.isNotEmpty() }
 }

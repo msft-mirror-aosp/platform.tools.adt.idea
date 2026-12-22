@@ -37,6 +37,7 @@ import com.android.tools.idea.model.StudioAndroidModuleInfo
 import com.android.tools.idea.refactoring.rtl.RtlSupportProcessor
 import com.android.tools.idea.res.psi.ResourceRepositoryToPsiResolver
 import com.android.tools.idea.uibuilder.analytics.NlUsageTracker
+import com.android.tools.idea.uibuilder.property.support.readViewHandlerEnumValues
 import com.android.tools.property.panel.api.PropertiesModel
 import com.android.tools.property.panel.api.PropertiesModelListener
 import com.android.tools.property.panel.api.PropertiesTable
@@ -48,6 +49,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.pom.Navigatable
@@ -112,7 +114,8 @@ class NlPropertiesModel(
   @Volatile private var defaultValueProvider: DefaultPropertyValueProvider? = null
   private val liveComponents = mutableListOf<NlComponent>()
   private val liveChangeListener: ChangeListener = ChangeListener { firePropertyValueChangeIfNeeded() }
-  private val valueCache = PropertyValueCache(this) { firePropertyValueChanged() }
+  private val valueCache =
+    PropertyValueCache(this, onViewHandlerEnumValuesChanged = { firePropertiesGenerated() }) { firePropertyValueChanged() }
 
   /** [CoroutineScope] to be used by any operations constrained to the lifetime of the model. */
   internal val supervisorScope: CoroutineScope = AndroidCoroutineScope(this)
@@ -279,12 +282,7 @@ class NlPropertiesModel(
     if (property.components.isEmpty()) {
       return null
     }
-    val app = ApplicationManager.getApplication()
-    return when {
-      app.isDispatchThread -> valueCache.resolvedValue(property)
-      app.isReadAccessAllowed -> property.resolveValue(readLiveValue(property))
-      else -> runReadAction { property.resolveValue(readLiveValue(property)) }
-    }
+    return readFromCacheOnEdt(onEdt = { valueCache.resolvedValue(property) }) { property.resolveValue(readLiveValue(property)) }
   }
 
   /**
@@ -330,11 +328,33 @@ class NlPropertiesModel(
     if (property.components.isEmpty()) {
       return null
     }
+    return readFromCacheOnEdt(onEdt = { valueCache.value(property) }) { readLiveValue(property) }
+  }
+
+  /**
+   * Returns the cached enum values from the view handlers of [components] by attribute name (see [readViewHandlerEnumValues]), or an empty
+   * map if they are not cached. Must be called on the EDT: the properties panel asks for them while painting, where PSI must not be read.
+   */
+  @RequiresEdt
+  internal fun getViewHandlerEnumValues(components: List<NlComponent>): Map<String, Map<String, String>> =
+    if (components.isEmpty()) emptyMap() else valueCache.viewHandlerEnumValues(components) ?: emptyMap()
+
+  /** Re-reads the values of the shown properties (see [refreshValues]) once indexing has finished. Can be called on any thread. */
+  internal fun refreshValuesWhenSmart() {
+    ApplicationManager.getApplication()
+      .invokeLater({ DumbService.getInstance(project).runWhenSmart { if (!isDisposed) refreshValues() } }, { isDisposed })
+  }
+
+  /**
+   * Returns the result of [onEdt] on the EDT, which must read the [PropertyValueCache] and never PSI. On other threads returns the result
+   * of [read], under a read action if needed.
+   */
+  private inline fun <T> readFromCacheOnEdt(onEdt: () -> T, crossinline read: () -> T): T {
     val app = ApplicationManager.getApplication()
     return when {
-      app.isDispatchThread -> valueCache.value(property)
-      app.isReadAccessAllowed -> readLiveValue(property)
-      else -> runReadAction { readLiveValue(property) }
+      app.isDispatchThread -> onEdt()
+      app.isReadAccessAllowed -> read()
+      else -> runReadAction { read() }
     }
   }
 

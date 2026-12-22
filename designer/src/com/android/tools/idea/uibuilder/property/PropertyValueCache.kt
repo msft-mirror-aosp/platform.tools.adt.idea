@@ -46,12 +46,18 @@ internal data class CachedPropertyValue(
   val validation: Pair<EditingErrorCategory, String>? = null,
 )
 
-/** Property values, swatch icons, and XML namespace declarations read for [components] on a background thread. */
+/**
+ * Property values, swatch icons, XML namespace declarations, and view handler enum values read for [components] on a background thread.
+ *
+ * @property viewHandlerEnumValues the enum values from the view handlers of [components] (or of their parents for layout attributes), by
+ *   attribute name. See [readViewHandlerEnumValues].
+ */
 internal data class PropertyValueSnapshot(
   val components: List<NlComponent>,
   val values: Map<NlPropertyItem, CachedPropertyValue>,
   val namespaceResolver: ResourceNamespace.Resolver,
   val hasResolver: Boolean = false,
+  val viewHandlerEnumValues: Map<String, Map<String, String>> = emptyMap(),
 )
 
 /**
@@ -70,9 +76,15 @@ internal data class PropertyValueSnapshot(
  * [namespaceResolver] are only called on the EDT.
  *
  * @param parentDisposable cancels pending refreshes when disposed
+ * @param onViewHandlerEnumValuesChanged called on the EDT instead of [onValuesChanged] when a refresh found different view handler enum
+ *   values. Editors capture their EnumSupport when they are created, so they must be recreated. If null, [onValuesChanged] is called.
  * @param onValuesChanged called on the EDT when a refresh found different values
  */
-internal class PropertyValueCache(private val parentDisposable: Disposable, private val onValuesChanged: () -> Unit) {
+internal class PropertyValueCache(
+  private val parentDisposable: Disposable,
+  private val onViewHandlerEnumValuesChanged: (() -> Unit)? = null,
+  private val onValuesChanged: () -> Unit,
+) {
   /** A value that [NlPropertiesModel.setPropertyValue] accepted but has not written to the XML yet. */
   class PendingWrite(val properties: List<NlPropertyItem>, val components: List<NlComponent>, val value: String?)
 
@@ -243,6 +255,15 @@ internal class PropertyValueCache(private val parentDisposable: Disposable, priv
   fun namespaceResolver(component: NlComponent?): ResourceNamespace.Resolver? {
     ThreadingAssertions.assertEventDispatchThread()
     return snapshot?.takeIf { component != null && it.components.firstOrNull() == component }?.namespaceResolver
+  }
+
+  /**
+   * Returns the view handler enum values of [components] by attribute name, or null if they are not cached. Never reads PSI or takes a read
+   * lock. Must be called on the EDT.
+   */
+  fun viewHandlerEnumValues(components: List<NlComponent>): Map<String, Map<String, String>>? {
+    ThreadingAssertions.assertEventDispatchThread()
+    return snapshot?.takeIf { it.components == components }?.viewHandlerEnumValues
   }
 
   /**
@@ -477,6 +498,12 @@ internal class PropertyValueCache(private val parentDisposable: Disposable, priv
   private fun apply(newSnapshot: PropertyValueSnapshot) {
     val previous = snapshot
     snapshot = newSnapshot
+    if (previous != null && previous.viewHandlerEnumValues != newSnapshot.viewHandlerEnumValues) {
+      // Recreating the editors also shows the new values.
+      notifyPending = false
+      (onViewHandlerEnumValuesChanged ?: onValuesChanged)()
+      return
+    }
     val changed = previous?.values != newSnapshot.values || previous.namespaceResolver != newSnapshot.namespaceResolver
     if (changed || notifyPending) {
       notifyPending = false
