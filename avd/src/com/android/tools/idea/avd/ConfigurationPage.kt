@@ -59,9 +59,11 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.platform.ide.progress.ModalTaskOwner
 import com.intellij.platform.ide.progress.TaskCancellation
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
+import com.intellij.xml.util.XmlStringUtil
 import java.awt.Component
 import java.nio.file.FileSystem
 import java.nio.file.Files
@@ -322,6 +324,7 @@ internal interface ConfigurationPageContext {
     backgroundable: Boolean = false,
   ): DownloadResult
 
+  /** Prompts the user with a plain-text confirmation dialog. */
   fun promptYesNo(parent: Component, title: String, message: String): Boolean
 
   fun showError(parent: Component, message: String?, title: String)
@@ -344,7 +347,12 @@ internal object DefaultConfigurationPageContext : ConfigurationPageContext {
   }
 
   override fun promptYesNo(parent: Component, title: String, message: String): Boolean {
-    return MessageDialogBuilder.yesNo(title, message).ask(parent)
+    // MessageDialogBuilder renders messages as HTML unconditionally in AlertDialog and when
+    // prefixed with <html> in the legacy MessageDialog fallback (and in AlertDialog's accessible
+    // name). Escape and wrap so untrusted display names render literally without exposing raw
+    // entities like &amp; or &#39;.
+    val htmlMessage = XmlStringUtil.wrapInHtml(StringUtil.escapeXmlEntities(message))
+    return MessageDialogBuilder.yesNo(title, htmlMessage).ask(parent)
   }
 
   override fun showError(parent: Component, message: String?, title: String) {

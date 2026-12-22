@@ -51,12 +51,22 @@ import com.android.tools.idea.avdmanager.skincombobox.NoSkin
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.sdk.wizard.SdkQuickfixUtils.DownloadResult
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.util.ui.HTMLEditorKitBuilder
 import java.awt.Component
 import java.nio.file.Files
+import javax.swing.JEditorPane
 import javax.swing.JPanel
+import javax.swing.JTextPane
+import javax.swing.plaf.basic.BasicHTML
+import javax.swing.text.html.HTML
+import javax.swing.text.html.HTMLDocument
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -833,6 +843,81 @@ class ConfigurationPageTest {
       assertThat(context.recordedPrompts).containsExactly("Confirm Download" to "Download Emulator Preview and $remoteImage?")
       assertThat(context.recordedDownloadPaths).containsExactly("emulator_preview", remotePkg.path)
       assertThat(device.image).isEqualTo(remoteImage)
+    }
+  }
+
+  @Test
+  fun ensureNeededPackagesArePresent_escapesHtmlInConfirmDownloadPrompt() {
+    with(SdkFixture()) {
+      val imageDisplayName = "Google Play & APIs' \"Test\" <img src='file://attacker.test/x.png'><a href='https://attacker.test'>link</a>"
+      val remotePkg =
+        createRemoteSystemImage(
+          "google_apis",
+          listOf(SystemImageTags.GOOGLE_APIS_TAG),
+          AndroidVersion(34),
+          displayName = imageDisplayName,
+        )
+      repoPackages.setRemotePkgInfos(listOf(remotePkg))
+      val remoteImage = SystemImageSupplier(repoManager, sdkHandler.getSystemImageManager(FakeProgressIndicator())).get().first()
+      val extraRemotePkg = FakeRemotePackage("emulator_preview").apply { setDisplayName("<html><b>Emulator</b> & Preview (latest)") }
+      val pixel8 = readTestDevices().first { it.name == "Pixel 8" }
+      val device =
+        VirtualDevice(pixel8).apply {
+          initializeFromProfile()
+          image = remoteImage
+        }
+
+      val shownMessages = mutableListOf<String>()
+      val previousDialog =
+        TestDialogManager.setTestDialog(
+          TestDialog { message ->
+            shownMessages.add(message)
+            Messages.NO
+          }
+        )
+      val result =
+        try {
+          DefaultConfigurationPageContext.ensureNeededPackagesArePresent(sdkHandler, device, JPanel(), listOf(extraRemotePkg))
+        } finally {
+          TestDialogManager.setTestDialog(previousDialog)
+        }
+
+      assertThat(result).isFalse()
+      val prompt = shownMessages.single()
+      val expectedPlain = "Download <html><b>Emulator</b> & Preview and $remoteImage?"
+      val expectedEscapedImage =
+        "Google Play &amp; APIs&#39; &quot;Test&quot; " +
+          "&lt;img src=&#39;file://attacker.test/x.png&#39;&gt;" +
+          "&lt;a href=&#39;https://attacker.test&#39;&gt;link&lt;/a&gt;"
+      assertThat(BasicHTML.isHTMLString(prompt)).isTrue()
+      assertThat(prompt)
+        .isEqualTo(
+          "<html>Download &lt;html&gt;&lt;b&gt;Emulator&lt;/b&gt; &amp; Preview and " +
+            "${remoteImage.toString().replace(imageDisplayName, expectedEscapedImage)}?</html>"
+        )
+      assertThat(prompt).doesNotContain("<img")
+      assertThat(prompt).doesNotContain("<a ")
+      assertThat(prompt).doesNotContain("<b>")
+      assertThat(StringUtil.unescapeXmlEntities(StringUtil.stripHtml(prompt, " "))).isEqualTo(expectedPlain)
+
+      val alertPane =
+        JEditorPane().apply {
+          contentType = "text/html"
+          editorKit = HTMLEditorKitBuilder().withWordWrapViewFactory().build()
+          text = prompt
+        }
+      val alertDoc = alertPane.document as HTMLDocument
+      assertThat(alertDoc.getText(0, alertDoc.length).trim()).isEqualTo(expectedPlain)
+      assertThat(alertDoc.getIterator(HTML.Tag.IMG).isValid).isFalse()
+      assertThat(alertDoc.getIterator(HTML.Tag.A).isValid).isFalse()
+      assertThat(alertDoc.getIterator(HTML.Tag.B).isValid).isFalse()
+
+      val legacyPane = Messages.configureMessagePaneUi(JTextPane(), prompt)
+      val legacyDoc = legacyPane.document as HTMLDocument
+      assertThat(legacyDoc.getText(0, legacyDoc.length).trim()).isEqualTo(expectedPlain)
+      assertThat(legacyDoc.getIterator(HTML.Tag.IMG).isValid).isFalse()
+      assertThat(legacyDoc.getIterator(HTML.Tag.A).isValid).isFalse()
+      assertThat(legacyDoc.getIterator(HTML.Tag.B).isValid).isFalse()
     }
   }
 
