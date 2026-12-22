@@ -31,12 +31,16 @@ public:
   static const JObject& context() { return context_; }
   // Stops the main looper asynchronously.
   static void StopMainLooper();
+  // Waits for the main looper thread to terminate and destroys its handle. Must be called after StopMainLooper().
+  static void JoinMainLooper();
 
   AgentContext() = delete;
 
 private:
   static void CreateContext(std::promise<JObject>* context_promise);
-  static ThreadHandle main_looper_thread_;
+  // Heap-allocated so a forked child calling exit() (e.g. Android 8.1's NativeVerifySystemIdmaps() invoked from
+  // ActivityThread.systemMain() on MainLooper) does not run ~ThreadHandle() and self-join with EDEADLK.
+  static ThreadHandle* main_looper_thread_;
   static JObject context_;
 };
 

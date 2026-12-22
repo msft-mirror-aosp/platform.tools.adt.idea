@@ -25,7 +25,8 @@ using namespace std;
 
 void AgentContext::Initialize(Jni jni) {
   promise<JObject> context_promise;
-  main_looper_thread_.Start("MainLooper", [&context_promise]() { CreateContext(&context_promise); });
+  main_looper_thread_ = new ThreadHandle();
+  main_looper_thread_->Start("MainLooper", [&context_promise]() { CreateContext(&context_promise); });
   context_ = context_promise.get_future().get();
 }
 
@@ -55,11 +56,18 @@ void AgentContext::CreateContext(promise<JObject>* context_promise) {
 }
 
 void AgentContext::StopMainLooper() {
-  Log::D("AgentContext: Stopping main looper");
-  Looper::GetMainLooper(Jvm::GetJni()).Quit();
+  if (main_looper_thread_ != nullptr) {
+    Log::D("AgentContext: Stopping main looper");
+    Looper::GetMainLooper(Jvm::GetJni()).Quit();
+  }
 }
 
-ThreadHandle AgentContext::main_looper_thread_;
+void AgentContext::JoinMainLooper() {
+  delete main_looper_thread_;
+  main_looper_thread_ = nullptr;
+}
+
+ThreadHandle* AgentContext::main_looper_thread_ = nullptr;
 JObject AgentContext::context_;
 
 extern "C"

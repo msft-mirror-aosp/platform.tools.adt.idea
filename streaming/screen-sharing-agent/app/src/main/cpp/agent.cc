@@ -449,6 +449,7 @@ void Agent::Shutdown() {
         Log::D("Shutting down audio socket");
         shutdown(audio_socket_writer_->socket_fd(), SHUT_RDWR);
       }
+      AgentContext::JoinMainLooper();
     }
     Jvm::Exit(exit_code_);
   } else {
