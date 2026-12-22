@@ -143,6 +143,7 @@ iml_module(
         "@intellij//:com.intellij.java",
         "@intellij//:org.jetbrains.kotlin",
         "@intellij//:intellij.java.execution.impl",
+        "@intellij//:intellij.java",
     ],
 )
 
