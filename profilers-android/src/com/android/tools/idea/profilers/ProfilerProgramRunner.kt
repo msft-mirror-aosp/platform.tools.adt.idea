@@ -145,9 +145,10 @@ class ProfilerProgramRunner : AndroidConfigurationProgramRunner() {
     }
 
     // Prompt the user.
+    val unmetProjectRequirement = if (projectSupported) null else getProfileableBuildRequirement(environment.project)
     Messages.showErrorDialog(
       environment.project,
-      buildProfileableRequirementMessage(projectSupported, apiLevelSupported, systemSupported),
+      buildProfileableRequirementMessage(unmetProjectRequirement, apiLevelSupported, systemSupported),
       "Unsupported Device or Emulator",
     )
 
@@ -232,6 +233,14 @@ class ProfilerProgramRunner : AndroidConfigurationProgramRunner() {
       return token.isProfileableBuildSupported(projectSystem)
     }
 
+    /** Returns what [project] needs for profileable builds, to tell the user when [isProjectSupported] returns false. */
+    @VisibleForTesting
+    fun getProfileableBuildRequirement(project: Project): String {
+      val projectSystem = project.getProjectSystem()
+      val token = projectSystem.getTokenOrNull(ProfilerProgramRunnerToken.EP_NAME)
+      return token?.getProfileableBuildRequirement(projectSystem) ?: "a build system version that supports profileable builds"
+    }
+
     fun isApiLevelSupported(featureLevel: Int) = featureLevel >= (VersionCodes.Q)
 
     /** Overload that finds the target device in addition to checking the device's api level. */
@@ -259,13 +268,16 @@ class ProfilerProgramRunner : AndroidConfigurationProgramRunner() {
     }
 
     @VisibleForTesting
-    fun buildProfileableRequirementMessage(isProjectSupported: Boolean, isApiLevelSupported: Boolean, isSystemSupported: Boolean): String {
-      val PROJECT_CRITERIA = "Android Gradle Plugin 7.3 or higher"
+    fun buildProfileableRequirementMessage(
+      unmetProjectRequirement: String?,
+      isApiLevelSupported: Boolean,
+      isSystemSupported: Boolean,
+    ): String {
       val API_LEVEL_CRITERIA = "a device with API level 29 or higher"
       val NON_DEBUGGABLE_CRITERIA = "a system that is not debuggable. Example: A Google Play enabled emulator system image"
 
       var reasons = mutableListOf<String>()
-      if (!isProjectSupported) reasons.add(PROJECT_CRITERIA)
+      if (unmetProjectRequirement != null) reasons.add(unmetProjectRequirement)
       if (!isApiLevelSupported) reasons.add(API_LEVEL_CRITERIA)
       if (!isSystemSupported) reasons.add(NON_DEBUGGABLE_CRITERIA)
 

@@ -26,4 +26,10 @@ interface ProfilerProgramRunnerToken<P : AndroidProjectSystem> : Token {
   }
 
   fun isProfileableBuildSupported(projectSystem: P): Boolean
+
+  /**
+   * Returns what the project needs for profileable builds, e.g. "Android Gradle Plugin 7.3 or higher", or null to show a generic text.
+   * Shown after "it requires" in the error dialog when [isProfileableBuildSupported] returns false.
+   */
+  fun getProfileableBuildRequirement(projectSystem: P): String? = null
 }

@@ -15,10 +15,20 @@
  */
 package com.android.tools.idea.profilers
 
+import com.android.tools.idea.projectsystem.AndroidProjectSystem
 import com.google.common.truth.Truth.assertThat
+import com.intellij.testFramework.DisposableRule
+import com.intellij.testFramework.ExtensionTestUtil
+import com.intellij.testFramework.ProjectRule
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 
 class ProfilerProgramRunnerTest {
+
+  private val projectRule = ProjectRule()
+  private val disposableRule = DisposableRule()
+  @get:Rule val ruleChain: RuleChain = RuleChain.outerRule(projectRule).around(disposableRule)
 
   @Test
   fun `test buildProfileableRequirementMessage`() {
@@ -37,13 +47,33 @@ class ProfilerProgramRunnerTest {
     verifyProfileableRequirementMessage(true, true, true)
   }
 
+  @Test
+  fun `test getProfileableBuildRequirement returns a generic text if the build system does not provide one`() {
+    val token =
+      object : ProfilerProgramRunnerToken<AndroidProjectSystem> {
+        override fun isApplicable(projectSystem: AndroidProjectSystem) = true
+
+        override fun isProfileableBuildSupported(projectSystem: AndroidProjectSystem) = false
+      }
+    ExtensionTestUtil.maskExtensions(ProfilerProgramRunnerToken.EP_NAME, listOf(token), disposableRule.disposable)
+
+    assertThat(ProfilerProgramRunner.getProfileableBuildRequirement(projectRule.project))
+      .isEqualTo("a build system version that supports profileable builds")
+  }
+
   private fun verifyProfileableRequirementMessage(isProjectSupported: Boolean, isApiLevelSupported: Boolean, isSystemSupported: Boolean) {
-    val actual = ProfilerProgramRunner.buildProfileableRequirementMessage(isProjectSupported, isApiLevelSupported, isSystemSupported)
+    val projectRequirement = "Fake Build System 1.2 or higher"
+    val actual =
+      ProfilerProgramRunner.buildProfileableRequirementMessage(
+        if (isProjectSupported) null else projectRequirement,
+        isApiLevelSupported,
+        isSystemSupported,
+      )
 
     if (isProjectSupported) {
-      assertThat(actual).doesNotContain("Gradle")
+      assertThat(actual).doesNotContain(projectRequirement)
     } else {
-      assertThat(actual).contains("Gradle")
+      assertThat(actual).contains(projectRequirement)
     }
     if (isApiLevelSupported) assertThat(actual).doesNotContain("API") else assertThat(actual).contains("API")
     if (isSystemSupported) assertThat(actual).doesNotContain("a system that is not debuggable")

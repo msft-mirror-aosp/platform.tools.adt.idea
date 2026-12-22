@@ -26,4 +26,6 @@ class ProfilerProgramRunnerGradleToken : ProfilerProgramRunnerToken<GradleProjec
     val agpVersion = GradleProjectSystemUtil.getLastKnownAndroidGradlePluginVersion(project)?.let { AgpVersion.tryParse(it) }
     return agpVersion != null && agpVersion.isAtLeastIncludingPreviews(7, 3, 0)
   }
+
+  override fun getProfileableBuildRequirement(projectSystem: GradleProjectSystem): String = "Android Gradle Plugin 7.3 or higher"
 }
