@@ -2644,6 +2644,12 @@ public final class StudioFlags {
                     "When enabled, intermediate tool calls and thoughts are grouped into collapsible summaries by default " +
                     "(configurable via Chat > Conversation steps in Settings).");
 
+  public static final Flag<Boolean> STUDIOBOT_CONVERSATION_ARCHIVE_ENABLED =
+    new BooleanFlag(STUDIOBOT, "conversation.archive.enabled",
+                    "Enable conversation archiving",
+                    "Allows archiving conversations to hide them from the recent conversations menu and default history search, " +
+                    "with an opt-in auto-archive setting for inactive conversations.");
+
   // endregion STUDIO_BOT
 
   // region EXPERIMENTAL_UI
