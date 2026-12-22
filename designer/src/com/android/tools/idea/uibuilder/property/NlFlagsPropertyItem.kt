@@ -102,15 +102,26 @@ open class NlFlagsPropertyItem(
       if (result != null) {
         return result
       }
+      if (model.resolver == null) {
+        // If the resolver is not ready: The reference cannot be resolved to flags yet, so do not report errors.
+        return EDITOR_NO_ERROR
+      }
       flagsValue = resolveValue(flagsValue) ?: flagsValue
     }
-    val unknown = VALUE_SPLITTER.split(flagsValue).toSet().minus(children.map { it.name }).map { "'$it'" }
+    // Use the attribute definition rather than children: this is also called on a background thread when the values are read.
+    val unknown = VALUE_SPLITTER.split(flagsValue).toSet().minus(attrDefinition.values.toSet()).map { "'$it'" }
     return when {
       unknown.isEmpty() -> EDITOR_NO_ERROR
       unknown.size == 1 -> Pair(EditingErrorCategory.ERROR, "Invalid value: ${unknown.first()}")
       else -> Pair(EditingErrorCategory.ERROR, "Invalid values: ${Joiner.on(", ").join(unknown)}")
     }
   }
+
+  // Flags are validated without lint.
+  override fun validateWithoutLint(value: String): Pair<EditingErrorCategory, String> = validate(value)
+
+  // Also without lint when the validation is not cached.
+  override fun cachedValidation(): Pair<EditingErrorCategory, String> = model.getCachedValidation(this) ?: EDITOR_NO_ERROR
 
   fun isFlagSet(flag: NlFlagPropertyItem) = lastValues.contains(flag.name)
 
@@ -241,4 +252,9 @@ class NlFlagPropertyItem(override val flags: NlFlagsPropertyItem, name: String, 
 
   override val effectiveValue: Boolean
     get() = if (maskValue == 0) flags.maskValue == 0 else maskValue and flags.maskValue == maskValue
+
+  // A flag is a boolean checkbox whose name may match another attribute in the cache or in lint issues.
+  override fun cachedValidation(): Pair<EditingErrorCategory, String> = EDITOR_NO_ERROR
+
+  override fun validate(text: String?): Pair<EditingErrorCategory, String> = EDITOR_NO_ERROR
 }

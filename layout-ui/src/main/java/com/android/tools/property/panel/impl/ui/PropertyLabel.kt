@@ -54,7 +54,8 @@ class PropertyLabel(private val model: BasePropertyEditorModel) : JBLabel() {
     // Trick: Use the component from the event.source for tooltip in tables. See
     // TableEditor.getToolTip().
     val component = event.source as? JComponent ?: this
-    PropertyTooltip.setToolTip(component, model.property, forValue = true, text = model.property.value.orEmpty())
+    // Like updateOutline(): this label is never edited, so validate the saved value.
+    PropertyTooltip.setToolTip(component, model.property, forValue = true, text = null)
     return null
   }
 
@@ -84,7 +85,8 @@ class PropertyLabel(private val model: BasePropertyEditorModel) : JBLabel() {
     // If this label is a renderer in a complex edit control,
     // set the property on the nearest parent that has an error border (which may be this Label).
     val component = getComponentWithErrorBorder() ?: return
-    val (code, _) = model.property.editingSupport.validation(model.value)
+    // This label is never edited: validate the saved value (see EditingValidation).
+    val (code, _) = model.property.editingSupport.validation(null)
     val newOutline = code.outline
     val current = component.getClientProperty(OUTLINE_PROPERTY)
     if (current != newOutline) {

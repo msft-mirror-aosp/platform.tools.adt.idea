@@ -35,7 +35,7 @@ object PropertyTooltip {
     }
   }
 
-  fun setToolTip(component: JComponent, property: PropertyItem?, forValue: Boolean, text: String) {
+  fun setToolTip(component: JComponent, property: PropertyItem?, forValue: Boolean, text: String?) {
     if (property == null) {
       hideTooltip(component)
     } else {
@@ -43,7 +43,8 @@ object PropertyTooltip {
     }
   }
 
-  private fun createToolTip(component: JComponent, property: PropertyItem, forValue: Boolean, currentText: String) {
+  /** [currentText] is the text being edited, or null for the saved value (see EditingValidation). */
+  private fun createToolTip(component: JComponent, property: PropertyItem, forValue: Boolean, currentText: String?) {
     if (!forValue) {
       val text = property.tooltipForName.nullize()
       setToolTip(component, text)

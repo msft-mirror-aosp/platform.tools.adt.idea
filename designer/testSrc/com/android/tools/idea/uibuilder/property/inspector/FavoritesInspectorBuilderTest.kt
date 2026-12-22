@@ -46,6 +46,7 @@ import com.google.common.truth.Truth.assertThat
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.runReadAction
+import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.util.ui.UIUtil
 import java.awt.datatransfer.Clipboard
 import java.awt.datatransfer.StringSelection
@@ -227,11 +228,13 @@ class FavoritesInspectorBuilderTest {
     val tableLine = util.checkTable(1)
     val table: PTable = mock()
 
-    val styleEditor = tableLine.tableUI.tableCellEditorProvider(table, util.properties[ANDROID_URI, ATTR_TEXT_STYLE], PTableColumn.VALUE)
-    assertThat(UIUtil.findComponentOfType(styleEditor.editorComponent, ToggleButtonsWithDropDownEditor::class.java)).isNotNull()
+    runInEdtAndWait {
+      val styleEditor = tableLine.tableUI.tableCellEditorProvider(table, util.properties[ANDROID_URI, ATTR_TEXT_STYLE], PTableColumn.VALUE)
+      assertThat(UIUtil.findComponentOfType(styleEditor.editorComponent, ToggleButtonsWithDropDownEditor::class.java)).isNotNull()
 
-    val alignEditor =
-      tableLine.tableUI.tableCellEditorProvider(table, util.properties[ANDROID_URI, ATTR_TEXT_ALIGNMENT], PTableColumn.VALUE)
-    assertThat(UIUtil.findComponentOfType(alignEditor.editorComponent, ToggleButtonsWithDropDownEditor::class.java)).isNotNull()
+      val alignEditor =
+        tableLine.tableUI.tableCellEditorProvider(table, util.properties[ANDROID_URI, ATTR_TEXT_ALIGNMENT], PTableColumn.VALUE)
+      assertThat(UIUtil.findComponentOfType(alignEditor.editorComponent, ToggleButtonsWithDropDownEditor::class.java)).isNotNull()
+    }
   }
 }

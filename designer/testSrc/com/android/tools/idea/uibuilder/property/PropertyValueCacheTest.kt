@@ -22,12 +22,16 @@ import com.android.SdkConstants.FD_RES_LAYOUT
 import com.android.SdkConstants.LINEAR_LAYOUT
 import com.android.SdkConstants.TEXT_VIEW
 import com.android.ide.common.rendering.api.ResourceNamespace
+import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.uibuilder.NlModelBuilderUtil.model
 import com.android.tools.idea.uibuilder.property.testutils.ComponentUtil.component
+import com.android.tools.property.panel.api.PropertiesTable
+import com.google.common.collect.HashBasedTable
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.runReadAction
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
@@ -233,6 +237,65 @@ class PropertyValueCacheTest {
     cache.show(snapshot(textView, text, "Second"))
     PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
     assertThat(cache.value(text)).isEqualTo("Second")
+  }
+
+  @Test
+  fun testSnapshotIsReadWhenTheValidationOfAValueFails() {
+    val textView = createTextView(xmlText = "FromXml")
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val model = NlPropertiesModel(projectRule.testRootDisposable, facet)
+    val failing =
+      object : NlPropertyItem(ANDROID_URI, ATTR_TEXT, NlPropertyType.STRING, null, "", "", model, listOf(textView)) {
+        override fun validateWithoutLint(value: String): Pair<EditingErrorCategory, String>? = error("Validation failed")
+      }
+    val table = HashBasedTable.create<String, String, NlPropertyItem>()
+    table.put(ANDROID_URI, ATTR_TEXT, failing)
+
+    val (snapshot, _) = runReadAction { readValueSnapshotWithoutIcons(listOf(textView), PropertiesTable.create(table)) }
+
+    assertThat(snapshot.values[failing]?.rawValue).isEqualTo("FromXml")
+    assertThat(snapshot.values[failing]?.validation).isNull()
+  }
+
+  @Test
+  fun testValidationOfTheSavedValueIsCached() {
+    val textView = createTextView(xmlText = "@string/missing")
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val properties = NlPropertiesProvider(facet).getProperties(NlPropertiesModel(projectRule.testRootDisposable, facet), listOf(textView))
+    val text = properties[ANDROID_URI, ATTR_TEXT]
+    val error = Pair(EditingErrorCategory.ERROR, "Cannot resolve symbol: 'missing'")
+    val cache = PropertyValueCache(projectRule.testRootDisposable) {}
+    cache.show(
+      PropertyValueSnapshot(
+        listOf(textView),
+        mapOf(text to CachedPropertyValue(rawValue = "@string/missing", validation = error)),
+        ResourceNamespace.Resolver.EMPTY_RESOLVER,
+      )
+    )
+    assertThat(cache.validation(text)).isEqualTo(error)
+
+    // The cached validation does not apply while an attribute transaction changes the value.
+    val transaction = textView.startAttributeTransaction()
+    transaction.setAttribute(ANDROID_URI, ATTR_TEXT, "@string/other")
+    assertThat(cache.validation(text)).isNull()
+    transaction.rollback()
+    assertThat(cache.validation(text)).isEqualTo(error)
+
+    // The cached validation does not apply while a value is written, and is kept if the write fails.
+    val failedWrite = cache.beginWrite(listOf(text), listOf(textView), "@string/other")
+    assertThat(cache.validation(text)).isNull()
+    cache.endWrite(failedWrite, written = false)
+    assertThat(cache.validation(text)).isEqualTo(error)
+
+    // Writing the same value keeps the cached validation.
+    val sameWrite = cache.beginWrite(listOf(text), listOf(textView), "@string/missing")
+    cache.endWrite(sameWrite, written = true)
+    assertThat(cache.validation(text)).isEqualTo(error)
+
+    // A new value is validated on the next refresh.
+    val write = cache.beginWrite(listOf(text), listOf(textView), "@string/other")
+    cache.endWrite(write, written = true)
+    assertThat(cache.validation(text)).isNull()
   }
 
   private fun snapshot(component: NlComponent, property: NlPropertyItem, value: String, resolvedValue: String? = null) =

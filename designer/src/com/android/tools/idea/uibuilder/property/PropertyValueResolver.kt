@@ -24,16 +24,21 @@ import com.android.ide.common.resources.ResourceResolver
 import com.android.ide.common.resources.parseColor
 import com.android.resources.ResourceType
 import com.android.resources.ResourceUrl
+import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.res.RESOURCE_ICON_SIZE
 import com.android.tools.idea.res.resolveAsIcon
 import com.android.tools.idea.res.resolveColor
 import com.android.tools.property.panel.api.PropertiesTable
+import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.concurrency.annotations.RequiresReadLock
+import com.intellij.util.text.nullize
 import com.intellij.util.ui.ColorIcon
 import java.awt.Color
+import java.util.concurrent.CancellationException
 import javax.swing.Icon
 import org.jetbrains.android.facet.AndroidFacet
 
@@ -186,12 +191,30 @@ internal fun readValueSnapshotWithoutIcons(
       val resolvedValue = rawValue?.let { valueResolver?.resolveValue(it) }
       if (rawValue != null || defaultValue != null) {
         val colorIcon = if (property.colorButton != null) parseLiteralColorIcon(rawValue ?: defaultValue) else null
-        put(property, CachedPropertyValue(rawValue, resolvedValue, defaultValue, colorIcon))
+        // Validate here, where PSI can be read, so the panel can show the result without reading PSI while painting.
+        val validation = rawValue?.nullize()?.let { validateForSnapshot(property, it) }
+        put(property, CachedPropertyValue(rawValue, resolvedValue, defaultValue, colorIcon, validation))
       }
     }
   }
   return PropertyValueSnapshot(components.toList(), values, namespaceResolver, hasResolver = resolver != null) to valueResolver
 }
+
+/**
+ * Validates the saved [value] of [property] for a snapshot. A failure is logged and gives no validation result: it must not fail the
+ * snapshot, which would leave the properties panel without the values of all properties.
+ */
+private fun validateForSnapshot(property: NlPropertyItem, value: String): Pair<EditingErrorCategory, String>? =
+  try {
+    property.validateWithoutLint(value)
+  } catch (e: ProcessCanceledException) {
+    throw e
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Logger.getInstance(PropertyValueSnapshot::class.java).warn("Failed to validate the value of ${property.name}", e)
+    null
+  }
 
 /** Returns true if [snapshot] contains any color/drawable reference property whose swatch icon needs asynchronous resolution. */
 internal fun hasUnresolvedColorIcons(snapshot: PropertyValueSnapshot): Boolean =

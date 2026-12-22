@@ -82,7 +82,8 @@ class PropertyTextField(editorModel: TextFieldPropertyEditorModel) :
     // Trick: Use the component from the event.source for tooltip in tables. See
     // TableEditor.getToolTip().
     val component = event.source as? JComponent ?: this
-    PropertyTooltip.setToolTip(component, editorModel.property, editorModel.editingValue, text = text.orEmpty())
+    // Validate the same text as the outline: the edited text, or the saved value (null) if the field shows it.
+    PropertyTooltip.setToolTip(component, editorModel.property, editorModel.editingValue, text = editedText)
     return null
   }
 

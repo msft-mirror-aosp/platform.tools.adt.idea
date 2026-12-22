@@ -345,7 +345,8 @@ private class WrappedComboBox(model: ComboBoxPropertyEditorModel, private val co
     // Trick: Use the component from the event.source for tooltip in tables. See
     // TableEditor.getToolTip().
     val component = event.source as? JComponent ?: textField
-    PropertyTooltip.setToolTip(component, model.property, forValue = true, text = textField.text)
+    // Validate the same text as the outline: the edited text, or the saved value (null) if the field shows it.
+    PropertyTooltip.setToolTip(component, model.property, forValue = true, text = textField.editedText)
     return null
   }
 

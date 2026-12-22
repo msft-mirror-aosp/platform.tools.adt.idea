@@ -52,6 +52,13 @@ open class CommonTextField<out M : CommonTextFieldModel>(val editorModel: M) : J
   val lookup: Lookup<M>?
     get() = _lookup
 
+  /**
+   * The text to validate: the text in this field if it differs from the model value (the user edited it), or null if the field shows the
+   * model value. Validation with null validates the saved value without slow work or locks (see EditingValidation).
+   */
+  val editedText: String?
+    get() = text.takeIf { it != editorModel.value }
+
   init {
     if (editorModel.editingSupport.completion != EDITOR_NO_COMPLETIONS) {
       @Suppress("LeakingThis") val myLookup = Lookup(this)
@@ -127,15 +134,17 @@ open class CommonTextField<out M : CommonTextFieldModel>(val editorModel: M) : J
         // If the user is actively editing, we should not take a new text value from the model,
         // since that would remove the users work. Instead, set the model value to the edited value.
         editorModel.text = text
+        updateOutline()
       } else {
         // The user is not actively editing, take a new text value from the model.
         lastModelValue = editorModel.value
         text = lastModelValue
+        // The text is the model value: validate the saved value without reading the model value again.
+        updateOutline(textToValidate = null)
       }
       isEnabled = editorModel.enabled
       isEditable = editorModel.editable
       emptyText.text = editorModel.placeHolderValue
-      updateOutline()
     } finally {
       updatingFromModel = false
     }
@@ -202,13 +211,13 @@ open class CommonTextField<out M : CommonTextFieldModel>(val editorModel: M) : J
 
   // Update the outline property on component such that the Darcula border will
   // be able to indicate an error by painting a red border.
-  private fun updateOutline() {
+  private fun updateOutline(textToValidate: String? = editedText) {
     // If this text field is an editor in a ComboBox or another complex edit control,
     // set the property on the nearest parent that has an error border (which may be this
     // TextField).
     val component = getComponentWithErrorBorder() ?: return
     val current = component.getClientProperty(OUTLINE_PROPERTY)
-    val (code, _) = editorModel.editingSupport.validation(text)
+    val (code, _) = editorModel.editingSupport.validation(textToValidate)
     val newOutline = code.outline
     if (current != newOutline) {
       component.putClientProperty(OUTLINE_PROPERTY, newOutline)

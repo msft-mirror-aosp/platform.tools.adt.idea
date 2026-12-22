@@ -81,6 +81,8 @@ class NlNewPropertyItem(
 
   override fun validate(text: String?): Pair<EditingErrorCategory, String> = delegate?.validate(text) ?: super.validate(text)
 
+  override fun cachedValidation(): Pair<EditingErrorCategory, String> = delegate?.cachedValidation() ?: EDITOR_NO_ERROR
+
   override fun getCompletionValues(): List<String> = delegate?.getCompletionValues() ?: super.getCompletionValues()
 
   override fun isSameProperty(qualifiedName: String): Boolean {
@@ -105,7 +107,8 @@ class NlNewPropertyItem(
     object : EditingSupport {
       override val completion: EditorCompletion = { getPropertyNamesWithPrefix() }
       override val allowCustomValues = false
-      override val validation = { text: String? -> validateName(text) }
+      // A null text means the saved name (see EditingValidation), which is what the name field shows when the user is not editing.
+      override val validation = { text: String? -> validateName(text ?: name) }
     }
 
   override var value: String?

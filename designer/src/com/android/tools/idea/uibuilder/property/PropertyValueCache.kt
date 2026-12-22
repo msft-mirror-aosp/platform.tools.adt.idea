@@ -16,6 +16,7 @@
 package com.android.tools.idea.uibuilder.property
 
 import com.android.ide.common.rendering.api.ResourceNamespace
+import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.common.model.NlModel
 import com.android.tools.property.panel.api.PropertiesTable
@@ -35,12 +36,14 @@ import org.jetbrains.annotations.TestOnly
 import org.jetbrains.concurrency.AsyncPromise
 import org.jetbrains.concurrency.CancellablePromise
 
-/** Values and swatch icon of a single [NlPropertyItem] read on a background thread for EDT painting. */
+/** Values, swatch icon, and validation of a single [NlPropertyItem] read on a background thread for EDT painting. */
 internal data class CachedPropertyValue(
   val rawValue: String? = null,
   val resolvedValue: String? = null,
   val defaultValue: String? = null,
   val colorIcon: Icon? = null,
+  /** The result of [NlPropertyItem.validateWithoutLint] for [rawValue]: null if the value is valid and lint issues decide. */
+  val validation: Pair<EditingErrorCategory, String>? = null,
 )
 
 /** Property values, swatch icons, and XML namespace declarations read for [components] on a background thread. */
@@ -62,8 +65,9 @@ internal data class PropertyValueSnapshot(
  * [NlPropertiesModel.setPropertyValue], and on explicit [NlPropertiesModel.refreshValues] calls.
  *
  * Every method except [clear] must be called on the EDT. Background threads read the live component value directly (see [readLiveValue])
- * and never use this class. [value], [resolvedValue], [defaultValue], [colorIcon], and [namespaceResolver] check the thread at run time
- * instead of using `@RequiresEdt`: their callers also run on background threads and only use this class on the EDT, which lint cannot see.
+ * and never use this class. [value], [resolvedValue], [defaultValue], and [colorIcon] check the thread at run time instead of using
+ * `@RequiresEdt`: their callers also run on background threads and only use this class on the EDT, which lint cannot see. [validation] and
+ * [namespaceResolver] are only called on the EDT.
  *
  * @param parentDisposable cancels pending refreshes when disposed
  * @param onValuesChanged called on the EDT when a refresh found different values
@@ -217,6 +221,24 @@ internal class PropertyValueCache(private val parentDisposable: Disposable, priv
     return parseLiteralColorIcon(readValueWithoutPsi(property))
   }
 
+  /**
+   * Returns the cached validation (without lint) of the saved value of [property], or null if the value is valid and lint issues decide, or
+   * if it is not known: before the first snapshot for the components of [property], while a value is being written, or while an attribute
+   * transaction changes the value. Never reads PSI or takes a read lock.
+   */
+  fun validation(property: NlPropertyItem): Pair<EditingErrorCategory, String>? {
+    ThreadingAssertions.assertEventDispatchThread()
+    if (pendingWrites.containsKey(property to property.components)) {
+      return null
+    }
+    val snapshot = snapshot
+    if (snapshot == null || snapshot.components != property.components) {
+      return null
+    }
+    val entry = snapshot.values[property] ?: return null
+    return if (applyPendingValues(property, entry.rawValue) == entry.rawValue) entry.validation else null
+  }
+
   /** Returns the XML namespace declarations visible from [component], or null if they are not cached. Must be called on the EDT. */
   fun namespaceResolver(component: NlComponent?): ResourceNamespace.Resolver? {
     ThreadingAssertions.assertEventDispatchThread()
@@ -254,6 +276,8 @@ internal class PropertyValueCache(private val parentDisposable: Disposable, priv
             resolvedValue = null,
             defaultValue = previous?.defaultValue,
             colorIcon = newColorIcon,
+            // The written value is validated on the next refresh.
+            validation = if (write.value == previous?.rawValue) previous?.validation else null,
           )
         if (updated.rawValue != null || updated.defaultValue != null) {
           values[property] = updated

@@ -20,19 +20,27 @@ import com.android.SdkConstants.ANDROID_URI
 import com.android.SdkConstants.ATTR_CONTEXT
 import com.android.SdkConstants.ATTR_GRAVITY
 import com.android.SdkConstants.ATTR_ID
+import com.android.SdkConstants.ATTR_INPUT_TYPE
 import com.android.SdkConstants.ATTR_TEXT
 import com.android.SdkConstants.ATTR_TEXT_APPEARANCE
+import com.android.SdkConstants.ATTR_TEXT_COLOR
 import com.android.SdkConstants.BUTTON
+import com.android.SdkConstants.EDIT_TEXT
 import com.android.SdkConstants.IMAGE_VIEW
 import com.android.SdkConstants.LINEAR_LAYOUT
 import com.android.SdkConstants.TEXT_VIEW
 import com.android.SdkConstants.TOOLS_URI
 import com.android.ide.common.rendering.api.ResourceNamespace
+import com.android.ide.common.rendering.api.ResourceReference
 import com.android.testutils.waitForCondition
+import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
+import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.adtui.stdui.CommonTextField
 import com.android.tools.adtui.swing.FakeKeyboardFocusManager
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.idea.common.SyncNlModel
+import com.android.tools.idea.common.lint.AttributeKey
+import com.android.tools.idea.common.lint.LintAnnotationsModel
 import com.android.tools.idea.common.model.ChangeType
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.common.model.NlModel
@@ -42,12 +50,14 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.uibuilder.NlModelBuilderUtil.model
 import com.android.tools.idea.uibuilder.property.testutils.ComponentUtil.component
 import com.android.tools.idea.uibuilder.scene.SyncLayoutlibSceneManager
+import com.android.tools.lint.detector.api.Incident
 import com.android.tools.property.panel.api.PropertiesModel
 import com.android.tools.property.panel.api.PropertiesModelListener
 import com.android.tools.property.panel.impl.model.TextFieldPropertyEditorModel
 import com.google.common.collect.ImmutableList
 import com.google.common.collect.ImmutableSet
 import com.google.common.truth.Truth.assertThat
+import com.intellij.codeHighlighting.HighlightDisplayLevel
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.command.WriteCommandAction
@@ -58,6 +68,7 @@ import com.intellij.util.ui.update.MergingUpdateQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.jetbrains.android.facet.AndroidFacet
+import org.jetbrains.android.resourceManagers.ModuleResourceManagers
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -574,6 +585,167 @@ class NlPropertiesModelTest {
     waitForValueRefresh(model)
     assertThat(model.properties[ANDROID_URI, ATTR_TEXT].value).isEqualTo("AfterReattach")
   }
+
+  @Test
+  fun testValidationOfTheSavedValueIsReadFromTheCache() {
+    val model = createModel()
+    val nlModel = createNlModelWithTextView(ATTR_TEXT_COLOR, "?android:attr/no_such_attr")
+    val textView = nlModel.treeReader.find("textView")!!
+    selectAndWait(model, nlModel, textView)
+    waitForResolverAndRefresh(model)
+    val textColor = model.properties[ANDROID_URI, ATTR_TEXT_COLOR]
+    val error = Pair(EditingErrorCategory.ERROR, "Cannot resolve theme reference: 'android:attr/no_such_attr'")
+
+    // An item equal to textColor (same namespace, name, and components) that counts the live validations.
+    var validations = 0
+    val counting =
+      object :
+        NlPropertyItem(
+          textColor.namespace,
+          textColor.name,
+          textColor.type,
+          textColor.definition,
+          textColor.componentName,
+          textColor.libraryName,
+          model,
+          textColor.components,
+        ) {
+        override fun validate(text: String?): Pair<EditingErrorCategory, String> {
+          validations++
+          return super.validate(text)
+        }
+      }
+
+    // Validating the saved value (null) reads the cache, which is safe while painting.
+    assertThat(counting.editingSupport.validation(null)).isEqualTo(error)
+    assertThat(validations).isEqualTo(0)
+
+    // Validating text always validates it.
+    assertThat(counting.editingSupport.validation("?android:attr/no_such_attr")).isEqualTo(error)
+    assertThat(counting.editingSupport.validation("?android:attr/textColorPrimary")).isEqualTo(EDITOR_NO_ERROR)
+    assertThat(validations).isEqualTo(2)
+
+    // Without cached values, validating the saved value still does not validate live.
+    model.deactivate()
+    assertThat(counting.editingSupport.validation(null)).isEqualTo(EDITOR_NO_ERROR)
+    assertThat(validations).isEqualTo(2)
+  }
+
+  @Test
+  fun testValidationOfTheSavedValueIncludesLintIssuesFoundLater() {
+    val model = createModel()
+    val nlModel = createNlModelWithTextView(ATTR_TEXT, "Hardcoded")
+    val textView = nlModel.treeReader.find("textView")!!
+    selectAndWait(model, nlModel, textView)
+    waitForResolverAndRefresh(model)
+    val text = model.properties[ANDROID_URI, ATTR_TEXT]
+    assertThat(text.editingSupport.validation(null)).isEqualTo(EDITOR_NO_ERROR)
+
+    // Lint issues are found after rendering, which does not refresh the cached values.
+    val lintModel = LintAnnotationsModel()
+    nlModel.lintAnnotationsModel = lintModel
+    lintModel.addIssue(
+      textView,
+      AttributeKey(textView, ANDROID_URI, ATTR_TEXT),
+      Incident(),
+      mock(),
+      "Hardcoded string",
+      mock(),
+      HighlightDisplayLevel.WARNING,
+      mock(),
+      mock(),
+      mock(),
+    )
+    assertThat(text.editingSupport.validation(null)).isEqualTo(Pair(EditingErrorCategory.WARNING, "Hardcoded string"))
+
+    // A refresh does not cache the lint issue, so the warning disappears when lint no longer reports it.
+    model.refreshValues()
+    waitForValueRefresh(model)
+    assertThat(text.editingSupport.validation(null)).isEqualTo(Pair(EditingErrorCategory.WARNING, "Hardcoded string"))
+    nlModel.lintAnnotationsModel = LintAnnotationsModel()
+    assertThat(text.editingSupport.validation(null)).isEqualTo(EDITOR_NO_ERROR)
+  }
+
+  @Test
+  fun testFlagDoesNotUseTheCachedValidationOfAnAttributeWithTheSameName() {
+    val model = createModel()
+    val nlModel =
+      model(
+          projectRule,
+          SdkConstants.FD_RES_LAYOUT,
+          "edit.xml",
+          component(LINEAR_LAYOUT)
+            .withBounds(0, 0, 1000, 1500)
+            .matchParentWidth()
+            .matchParentHeight()
+            .children(
+              component(EDIT_TEXT)
+                .withBounds(100, 100, 100, 100)
+                .id("@+id/edit")
+                .width("wrap_content")
+                .height("wrap_content")
+                .withAttribute(ANDROID_URI, ATTR_TEXT, "@string/missing")
+                .withAttribute(ANDROID_URI, ATTR_INPUT_TYPE, "text")
+            ),
+        )
+        .build()
+    val edit = nlModel.treeReader.find("edit")!!
+    selectAndWait(model, nlModel, edit)
+    waitForResolverAndRefresh(model)
+    val text = model.properties[ANDROID_URI, ATTR_TEXT]
+    assertThat(text.editingSupport.validation(null)).isEqualTo(Pair(EditingErrorCategory.ERROR, "Cannot resolve symbol: 'missing'"))
+
+    // The "text" flag of android:inputType has the same namespace and name as android:text. inputType is created directly, because the
+    // test project has a min SDK below the API level of android:inputType.
+    val definition =
+      ModuleResourceManagers.getInstance(model.facet)
+        .frameworkResourceManager!!
+        .attributeDefinitions!!
+        .getAttrDefinition(ResourceReference.attr(ResourceNamespace.ANDROID, ATTR_INPUT_TYPE))!!
+    val inputType = InputTypePropertyItem(ANDROID_URI, ATTR_INPUT_TYPE, NlPropertyType.FLAGS, definition, "", "", model, listOf(edit))
+    val textFlag = inputType.flag("text")
+    assertThat(textFlag).isEqualTo(text)
+    assertThat(textFlag.editingSupport.validation(null)).isEqualTo(EDITOR_NO_ERROR)
+  }
+
+  @Test
+  fun testValidationOfTheSavedValueIsUpdatedWhenTheResolverIsLoaded() {
+    val model = createModel()
+    val nlModel = createNlModelWithTextView(ATTR_TEXT_COLOR, "?android:attr/no_such_attr")
+    val textView = nlModel.treeReader.find("textView")!!
+    // Read the values before the resolver is loaded: unresolved references are not reported yet.
+    model.setPropertiesInTest(NlPropertiesProvider(model.facet).getProperties(model, listOf(textView)))
+    val textColor = model.properties[ANDROID_URI, ATTR_TEXT_COLOR]
+    assertThat(model.hasResolverSnapshot).isFalse()
+    assertThat(textColor.editingSupport.validation(null)).isEqualTo(EDITOR_NO_ERROR)
+
+    model.setResolver(nlModel.configuration.resourceResolver)
+    // setResolver() does not refresh the values (only a resolver loaded by the model does), so refresh explicitly.
+    model.refreshValues()
+    waitForResolverAndRefresh(model)
+    assertThat(textColor.editingSupport.validation(null))
+      .isEqualTo(Pair(EditingErrorCategory.ERROR, "Cannot resolve theme reference: 'android:attr/no_such_attr'"))
+  }
+
+  private fun createNlModelWithTextView(attribute: String, value: String): SyncNlModel =
+    model(
+        projectRule,
+        SdkConstants.FD_RES_LAYOUT,
+        "text_view.xml",
+        component(LINEAR_LAYOUT)
+          .withBounds(0, 0, 1000, 1500)
+          .matchParentWidth()
+          .matchParentHeight()
+          .children(
+            component(TEXT_VIEW)
+              .withBounds(100, 100, 100, 100)
+              .id("@+id/textView")
+              .width("wrap_content")
+              .height("wrap_content")
+              .withAttribute(ANDROID_URI, attribute, value)
+          ),
+      )
+      .build()
 
   private fun refreshesOnChange(model: NlPropertiesModel, nlModel: NlModel): Boolean {
     val before = model.lastValueRefresh

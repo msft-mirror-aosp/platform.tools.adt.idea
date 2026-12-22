@@ -29,11 +29,15 @@ import com.android.ide.common.rendering.api.ResourceNamespace
 import com.android.ide.common.rendering.api.ResourceReference
 import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
 import com.android.tools.adtui.model.stdui.EditingErrorCategory
+import com.android.tools.idea.common.lint.AttributeKey
+import com.android.tools.idea.common.lint.LintAnnotationsModel
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.uibuilder.property.testutils.ComponentUtil.component
 import com.android.tools.idea.uibuilder.property.testutils.ComponentUtil.createComponents
+import com.android.tools.lint.detector.api.Incident
 import com.google.common.truth.Truth.assertThat
+import com.intellij.codeHighlighting.HighlightDisplayLevel
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
@@ -43,6 +47,7 @@ import org.jetbrains.android.resourceManagers.ModuleResourceManagers
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
+import org.mockito.kotlin.mock
 
 @RunsInEdt
 class NlFlagsPropertyItemTest {
@@ -135,14 +140,60 @@ class NlFlagsPropertyItemTest {
       .isEqualTo(Pair(EditingErrorCategory.ERROR, "Invalid value: 'wednesday'"))
   }
 
-  private fun createFlagsPropertyItem(attrName: String, type: NlPropertyType, components: List<NlComponent>): NlFlagsPropertyItem {
+  @Test
+  fun testCachedValidationDoesNotShowLintIssues() {
+    val components = createComponents(projectRule, component(TEXT_VIEW).withAttribute(ANDROID_URI, ATTR_GRAVITY, GRAVITY_VALUE_CENTER))
+    val property = createFlagsPropertyItem(ATTR_GRAVITY, NlPropertyType.STRING, components)
+    val component = components.first()
+    val lintModel = LintAnnotationsModel()
+    component.model.lintAnnotationsModel = lintModel
+    lintModel.addIssue(
+      component,
+      AttributeKey(component, ANDROID_URI, ATTR_GRAVITY),
+      Incident(),
+      mock(),
+      "Lint issue",
+      mock(),
+      HighlightDisplayLevel.WARNING,
+      mock(),
+      mock(),
+      mock(),
+    )
+
+    // Flags are validated without lint, also when nothing is cached (as here, where the values were not read).
+    assertThat(property.editingSupport.validation(null)).isEqualTo(EDITOR_NO_ERROR)
+  }
+
+  @Test
+  fun testValidateResourceReferenceBeforeTheResolverIsLoaded() {
+    projectRule.fixture.addFileToProject("res/values/values.xml", VALUE_RESOURCES)
+    val components = createComponents(projectRule, component(TEXT_VIEW).withAttribute(ANDROID_URI, ATTR_GRAVITY, GRAVITY_VALUE_CENTER))
+    val property = createFlagsPropertyItem(ATTR_GRAVITY, NlPropertyType.STRING, components, withResolver = false)
+    assertThat(property.model.resolver).isNull()
+
+    // The reference cannot be resolved to flags yet: do not report the reference itself as an invalid flag.
+    assertThat(property.validate("@string/myGravity")).isEqualTo(EDITOR_NO_ERROR)
+    assertThat(property.validate("@string/errGravity")).isEqualTo(EDITOR_NO_ERROR)
+    // Errors that do not need the resolver are still reported.
+    assertThat(property.validate("@bool/useBorder"))
+      .isEqualTo(Pair(EditingErrorCategory.ERROR, "Unexpected resource type: 'bool' expected: string"))
+  }
+
+  private fun createFlagsPropertyItem(
+    attrName: String,
+    type: NlPropertyType,
+    components: List<NlComponent>,
+    withResolver: Boolean = true,
+  ): NlFlagsPropertyItem {
     val facet = AndroidFacet.getInstance(projectRule.module)!!
     val model = NlPropertiesModel(projectRule.testRootDisposable, facet)
     val resourceManagers = ModuleResourceManagers.getInstance(facet)
     val frameworkResourceManager = resourceManagers.frameworkResourceManager
     val definition =
       frameworkResourceManager?.attributeDefinitions?.getAttrDefinition(ResourceReference.attr(ResourceNamespace.ANDROID, attrName))
-    model.setResolver(components.first().model.configuration.resourceResolver)
+    if (withResolver) {
+      model.setResolver(components.first().model.configuration.resourceResolver)
+    }
     return NlFlagsPropertyItem(ANDROID_URI, attrName, type, definition!!, "", "", model, components)
   }
 

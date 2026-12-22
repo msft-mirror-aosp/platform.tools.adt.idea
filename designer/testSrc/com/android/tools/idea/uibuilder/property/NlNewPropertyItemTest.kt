@@ -257,6 +257,10 @@ class NlNewPropertyItemTest {
     assertThat(property.nameEditingSupport.validation("android:xyz")).isEqualTo(Pair(ERROR, "No property found by the name: 'android:xyz'"))
     assertThat(property.nameEditingSupport.validation("android:text"))
       .isEqualTo(Pair(ERROR, "A property by the name: 'android:text' is already specified"))
+
+    // When the user is not editing, the name field validates the saved name, which is passed as null.
+    property.name = "android:xyz"
+    assertThat(property.nameEditingSupport.validation(null)).isEqualTo(Pair(ERROR, "No property found by the name: 'xyz'"))
   }
 
   @Test

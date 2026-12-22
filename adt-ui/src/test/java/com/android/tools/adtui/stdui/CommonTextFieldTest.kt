@@ -15,6 +15,10 @@
  */
 package com.android.tools.adtui.stdui
 
+import com.android.tools.adtui.model.stdui.DefaultCommonTextFieldModel
+import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
+import com.android.tools.adtui.model.stdui.EditingSupport
+import com.android.tools.adtui.model.stdui.EditingValidation
 import com.android.tools.adtui.swing.FakeKeyboardFocusManager
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.adtui.swing.popup.JBPopupRule
@@ -114,6 +118,56 @@ class CommonTextFieldTest {
 
     // Verify that the model value has not changed:
     assertThat(model.value).isEqualTo("FixedValue")
+  }
+
+  @Test
+  fun testValidationIsCalledWithNullUnlessEditing() {
+    val validated = mutableListOf<String?>()
+    val recordingModel =
+      object : DefaultCommonTextFieldModel("") {
+        override val editingSupport =
+          object : EditingSupport {
+            override val validation: EditingValidation = { text ->
+              validated.add(text)
+              EDITOR_NO_ERROR
+            }
+          }
+      }
+    val recordingField = CommonTextField(recordingModel)
+    recordingField.setUI(DarculaTextFieldUI())
+    recordingField.border = DarculaEditorTextFieldBorder()
+
+    // Not editing: validate the saved value, which is indicated by null.
+    validated.clear()
+    recordingModel.value = "Saved"
+    assertThat(validated).isNotEmpty()
+    assertThat(validated.all { it == null }).isTrue()
+
+    // Editing: validate the edited text. setText replaces the text with a removal followed by an insertion.
+    (KeyboardFocusManager.getCurrentKeyboardFocusManager() as FakeKeyboardFocusManager).focusOwner = recordingField
+    validated.clear()
+    recordingField.text = "Edited"
+    assertThat(validated.last()).isEqualTo("Edited")
+    assertThat(validated).doesNotContain(null)
+
+    // A model update while editing keeps the edited text, and validates it.
+    validated.clear()
+    recordingModel.value = "SavedAgain"
+    assertThat(validated).contains("Edited")
+    assertThat(validated).doesNotContain(null)
+    assertThat(recordingField.editedText).isEqualTo("Edited")
+
+    // After the edited text is committed (the model value equals the text), the saved value is validated, even with focus.
+    validated.clear()
+    recordingModel.value = "Edited"
+    assertThat(recordingField.editedText).isNull()
+    assertThat(validated).isNotEmpty()
+    assertThat(validated.all { it == null }).isTrue()
+
+    // Text that was edited but not committed is still validated after focus leaves the field (e.g. for the tooltip).
+    recordingField.text = "Uncommitted"
+    (KeyboardFocusManager.getCurrentKeyboardFocusManager() as FakeKeyboardFocusManager).focusOwner = null
+    assertThat(recordingField.editedText).isEqualTo("Uncommitted")
   }
 
   @Test

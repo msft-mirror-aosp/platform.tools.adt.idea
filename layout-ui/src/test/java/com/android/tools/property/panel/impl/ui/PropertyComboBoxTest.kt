@@ -18,6 +18,9 @@ package com.android.tools.property.panel.impl.ui
 import com.android.SdkConstants.ANDROID_URI
 import com.android.SdkConstants.ATTR_VISIBILITY
 import com.android.tools.adtui.model.stdui.CommonElementSelectability
+import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
+import com.android.tools.adtui.model.stdui.EditingSupport
+import com.android.tools.adtui.model.stdui.EditingValidation
 import com.android.tools.adtui.stdui.CommonComboBox
 import com.android.tools.adtui.stdui.KeyStrokes
 import com.android.tools.adtui.stdui.registerActionKey
@@ -42,6 +45,7 @@ import com.intellij.util.ui.UIUtil
 import java.awt.Dimension
 import java.awt.Rectangle
 import java.awt.event.KeyEvent
+import java.awt.event.MouseEvent
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JTextField
@@ -330,6 +334,34 @@ class PropertyComboBoxTest {
         "6.7\" Horizontal Fold-in",
       )
       .inOrder()
+  }
+
+  @RunsInEdt
+  @Test
+  fun testToolTipValidatesTheSavedValueWhenNotEditing() {
+    val validated = mutableListOf<String?>()
+    val editingSupport =
+      object : EditingSupport {
+        override val validation: EditingValidation = { text ->
+          validated.add(text)
+          EDITOR_NO_ERROR
+        }
+      }
+    val property = FakePropertyItem(ANDROID_URI, ATTR_VISIBILITY, "visible", editingSupport = editingSupport)
+    val enumSupport = FakeEnumSupport("visible", "invisible", "gone")
+    for (context in listOf(EditorContext.TABLE_RENDERER, EditorContext.TABLE_EDITOR)) {
+      val comboBox = PropertyComboBox(ComboBoxPropertyEditorModel(property, enumSupport, editable = true), context)
+      val wrapped = getWrappedComboBox(comboBox)
+      validated.clear()
+      wrapped.getToolTipText(MouseEvent(wrapped, MouseEvent.MOUSE_MOVED, 0, 0, 1, 1, 0, false))
+      assertThat(validated).containsExactly(null)
+
+      // Edited text that differs from the value is validated, like the outline.
+      comboBox.editor.text = "bogus"
+      validated.clear()
+      wrapped.getToolTipText(MouseEvent(wrapped, MouseEvent.MOUSE_MOVED, 0, 0, 1, 1, 0, false))
+      assertThat(validated).containsExactly("bogus")
+    }
   }
 
   @RunsInEdt

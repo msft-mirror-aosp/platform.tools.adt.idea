@@ -24,6 +24,7 @@ import com.android.SdkConstants.ATTR_PARENT_TAG
 import com.android.SdkConstants.TOOLS_URI
 import com.android.ide.common.rendering.api.ResourceNamespace
 import com.android.ide.common.resources.ResourceResolver
+import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.idea.common.command.NlWriteCommandActionUtil
 import com.android.tools.idea.common.model.ModelListener
 import com.android.tools.idea.common.model.NlComponent
@@ -55,6 +56,7 @@ import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiTreeAnyChangeAbstractAdapter
 import com.intellij.util.Alarm
 import com.intellij.util.concurrency.AppExecutorUtil
+import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.update.MergingUpdateQueue
 import com.intellij.util.ui.update.Update
 import java.util.Collections
@@ -335,6 +337,13 @@ class NlPropertiesModel(
       else -> runReadAction { readLiveValue(property) }
     }
   }
+
+  /**
+   * Returns the cached validation of the saved value of [property] without lint (see [NlPropertyItem.validateWithoutLint]), or null if it
+   * is not cached or lint issues decide. Must be called on the EDT.
+   */
+  @RequiresEdt
+  internal fun getCachedValidation(property: NlPropertyItem): Pair<EditingErrorCategory, String>? = valueCache.validation(property)
 
   /** Returns the cached XML namespace declarations visible from [component], or null if they are not cached. Must be called on the EDT. */
   internal fun getCachedNamespaceResolver(component: NlComponent?): ResourceNamespace.Resolver? = valueCache.namespaceResolver(component)

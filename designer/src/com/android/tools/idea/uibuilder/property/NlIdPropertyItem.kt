@@ -106,6 +106,9 @@ class NlIdPropertyItem(
     return lintValidation(text) ?: EDITOR_NO_ERROR
   }
 
+  // An ID is only validated by lint.
+  override fun validateWithoutLint(value: String): Pair<EditingErrorCategory, String>? = null
+
   /**
    * Refactor the id value.
    *

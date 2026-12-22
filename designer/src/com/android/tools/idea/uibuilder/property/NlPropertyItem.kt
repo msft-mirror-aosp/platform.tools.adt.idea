@@ -65,6 +65,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.xml.XmlTag
+import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.text.nullize
 import icons.StudioIcons
 import java.awt.Color
@@ -217,7 +218,7 @@ internal constructor(
       override val allowCustomValues: Boolean
         get() = type.allowCustomValues
 
-      override val validation = { text: String? -> validate(text) }
+      override val validation = { text: String? -> if (text == null) cachedValidation() else validate(text) }
       override val execution = { runnable: Runnable -> ApplicationManager.getApplication().executeOnPooledThread(runnable) }
       override val uiExecution = { runnable: Runnable -> ApplicationManager.getApplication().invokeLater(runnable) }
     }
@@ -364,10 +365,33 @@ internal constructor(
     return values
   }
 
+  /**
+   * Returns the validation of the saved value, computed on a background thread when the property values were read.
+   *
+   * This is used when painting, where PSI must not be read. Must be called on the EDT: the result comes from [PropertyValueCache]. Lint
+   * issues are always looked up live (in memory), since they may arrive or disappear after the values were read.
+   */
+  @RequiresEdt
+  open fun cachedValidation(): Pair<EditingErrorCategory, String> {
+    val currentValue = rawValue.nullize() ?: return EDITOR_NO_ERROR
+    return model.getCachedValidation(this) ?: lintValidation(currentValue) ?: EDITOR_NO_ERROR
+  }
+
+  /**
+   * Validates [text], or the saved value if [text] is null.
+   *
+   * This may read PSI and resolve resources, so it must not be called while painting. Use [cachedValidation] instead.
+   */
   open fun validate(text: String?): Pair<EditingErrorCategory, String> {
     val value = (text ?: rawValue).nullize() ?: return EDITOR_NO_ERROR
-    return validateEditedValue(value) ?: lintValidation(value) ?: EDITOR_NO_ERROR
+    return validateWithoutLint(value) ?: lintValidation(value) ?: EDITOR_NO_ERROR
   }
+
+  /**
+   * Validates [value] without lint: returns an error or warning, [EDITOR_NO_ERROR] if the value is valid and lint issues should not be
+   * shown, or null if lint issues decide. This is the part of [validate] that is cached, since it may read PSI.
+   */
+  internal open fun validateWithoutLint(value: String): Pair<EditingErrorCategory, String>? = validateEditedValue(value)
 
   private fun validateEditedValue(text: String): Pair<EditingErrorCategory, String>? {
     return when {
@@ -388,7 +412,8 @@ internal constructor(
     if (error != null) {
       return Pair(EditingErrorCategory.ERROR, error)
     }
-    val parsedType = parsed.type!!
+    // Only the exact text "@null" is a null reference. With a package (e.g. "@android:null") it is invalid, but has no error message.
+    val parsedType = parsed.type ?: return Pair(EditingErrorCategory.ERROR, "Invalid syntax")
     if (parsedType == ResourceType.SAMPLE_DATA) {
       // TODO: Check the syntax and type of the sample data
       return EDITOR_NO_ERROR
@@ -417,6 +442,10 @@ internal constructor(
   }
 
   private fun validateThemeReference(text: String): Pair<EditingErrorCategory, String>? {
+    if (model.resolver == null) {
+      // If the resolver is not ready: Do not report unresolved symbols.
+      return null
+    }
     val value = asResourceValue(text)
     return if (value == null) Pair(EditingErrorCategory.ERROR, "Cannot resolve theme reference: '${text.substring(1)}'") else null
   }

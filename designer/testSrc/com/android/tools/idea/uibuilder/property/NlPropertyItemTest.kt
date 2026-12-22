@@ -179,6 +179,21 @@ class NlPropertyItemTest {
     assertThat(property.tooltipForValue).isEqualTo("\"@string/evil\" = \"<html><b>bold text</b> evil</html>\" ($toggleKeyStroke)")
   }
 
+  @RunsInEdt
+  @Test
+  fun testLintIssueOfTheIdIsShownForTheSavedValue() {
+    val util = SupportTestUtil(projectRule, createTextView().id("@+id/text"))
+    val property = util.makeIdProperty()
+    val message = "Duplicate id"
+    util.addIssue(property, HighlightDisplayLevel.WARNING, message)
+    // The ID is shown without its prefix, so the text of the editor never equals the saved value.
+    assertThat(property.rawValue).isEqualTo("@+id/text")
+    assertThat(property.value).isEqualTo("text")
+    assertThat(property.editingSupport.validation(null)).isEqualTo(Pair(WARNING, message))
+    // The lint issue is about the saved value, so it is not shown for an edited value.
+    assertThat(property.editingSupport.validation("other")).isEqualTo(EDITOR_NO_ERROR)
+  }
+
   @Test
   fun testUnboundTextProperty() {
     val util = SupportTestUtil(projectRule, createTextViewWithHardcodedValue())
@@ -555,6 +570,7 @@ class NlPropertyItemTest {
     assertThat(color.editingSupport.validation("#FF00FF")).isEqualTo(EDITOR_NO_ERROR)
     assertThat(color.editingSupport.validation("?android:attr/colorPrimary")).isEqualTo(EDITOR_NO_ERROR)
     assertThat(color.editingSupport.validation("@null")).isEqualTo(EDITOR_NO_ERROR)
+    assertThat(color.editingSupport.validation("@android:null")).isEqualTo(Pair(ERROR, "Invalid syntax"))
     assertThat(color.editingSupport.validation("@android:color/holo_blue_bright")).isEqualTo(EDITOR_NO_ERROR)
     assertThat(color.editingSupport.validation("@color/translucentRed")).isEqualTo(EDITOR_NO_ERROR)
     assertThat(color.editingSupport.validation("@android:drawable/btn_minus"))

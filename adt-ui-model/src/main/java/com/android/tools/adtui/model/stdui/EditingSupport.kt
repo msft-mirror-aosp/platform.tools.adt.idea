@@ -81,7 +81,8 @@ enum class EditingErrorCategory(val outline: String?) {
 /**
  * A validation method for a text editor
  *
- * An editor should pass the string being edited or null if the editor doesn't have focus.
+ * An editor should pass the string being edited, or null if the user is not editing. A null value means: validate the current saved value.
+ * Validation with null may happen while painting (for example in a table cell renderer), so it must not do slow work or take locks.
  */
 typealias EditingValidation = (editedValue: String?) -> Pair<EditingErrorCategory, String>
 

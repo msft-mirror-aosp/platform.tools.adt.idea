@@ -17,7 +17,11 @@ package com.android.tools.property.panel.impl.ui
 
 import com.android.SdkConstants.ANDROID_URI
 import com.android.SdkConstants.ATTR_ID
+import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
+import com.android.tools.adtui.model.stdui.EditingSupport
+import com.android.tools.adtui.model.stdui.EditingValidation
 import com.android.tools.adtui.stdui.CommonHyperLinkLabel
+import com.android.tools.adtui.stdui.CommonTextBorder
 import com.android.tools.property.panel.api.TableExpansionState
 import com.android.tools.property.panel.impl.model.LinkPropertyEditorModel
 import com.android.tools.property.panel.impl.model.TextFieldPropertyEditorModel
@@ -29,11 +33,38 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.ui.components.JBLabel
 import java.awt.BorderLayout
+import java.awt.event.MouseEvent
 import org.junit.Rule
 import org.junit.Test
 
 class PropertyLabelAndLinkTest {
   @get:Rule val rule = ApplicationRule()
+
+  @Test
+  fun testPropertyLabelValidatesTheSavedValue() {
+    val validated = mutableListOf<String?>()
+    val editingSupport =
+      object : EditingSupport {
+        override val validation: EditingValidation = { text ->
+          validated.add(text)
+          EDITOR_NO_ERROR
+        }
+      }
+    val property = FakePropertyItem(ANDROID_URI, ATTR_ID, "saved", editingSupport = editingSupport)
+    val model = TextFieldPropertyEditorModel(property, editable = false)
+    val label = PropertyLabel(model)
+    label.border = CommonTextBorder()
+
+    // The label is a renderer that is never edited: it must ask for the validation of the saved value, which may happen while painting.
+    model.refresh()
+    assertThat(validated).isNotEmpty()
+    assertThat(validated.all { it == null }).isTrue()
+
+    // The tooltip shows the same validation as the outline.
+    validated.clear()
+    label.getToolTipText(MouseEvent(label, MouseEvent.MOUSE_MOVED, 0, 0, 1, 1, 0, false))
+    assertThat(validated).containsExactly(null)
+  }
 
   @Test
   fun testPropertyLabelHtmlDisabling() {
