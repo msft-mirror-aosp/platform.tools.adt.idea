@@ -109,7 +109,7 @@
     <action id="Blaze.SwitchActiveWorkspace"
             class="com.google.idea.blaze.base.workspace.actions.SwitchActiveWorkspaceAction"
             text="Switch Active Workspace..."
-            icon="AllIcons.Actions.Move">
+            icon="AllIcons.Actions.SwapPanels">
     </action>
 
 
