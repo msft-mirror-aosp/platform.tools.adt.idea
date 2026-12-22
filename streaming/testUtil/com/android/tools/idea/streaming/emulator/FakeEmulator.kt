@@ -23,13 +23,26 @@ import com.android.emulation.control.incubating.Call
 import com.android.emulation.control.incubating.CarEvent
 import com.android.emulation.control.incubating.CarServiceGrpc
 import com.android.emulation.control.incubating.CellInfo
+import com.android.emulation.control.incubating.GetAllVehiclePropertiesRequest
+import com.android.emulation.control.incubating.GetAllVehiclePropertiesResponse
+import com.android.emulation.control.incubating.GetVehiclePropertyMetadataRequest
+import com.android.emulation.control.incubating.GetVehiclePropertyMetadataResponse
+import com.android.emulation.control.incubating.GetVehiclePropertyRequest
+import com.android.emulation.control.incubating.ListVehiclePropertyConfigsRequest
+import com.android.emulation.control.incubating.ListVehiclePropertyConfigsResponse
 import com.android.emulation.control.incubating.ModemGrpc
 import com.android.emulation.control.incubating.PhoneEvent
 import com.android.emulation.control.incubating.Poster
 import com.android.emulation.control.incubating.PosterList
 import com.android.emulation.control.incubating.ReloadEnvironmentRequest
 import com.android.emulation.control.incubating.ReloadEnvironmentResponse
+import com.android.emulation.control.incubating.SetVehiclePropertiesRequest
+import com.android.emulation.control.incubating.SetVehiclePropertiesResponse
 import com.android.emulation.control.incubating.SmsMessage as ModemSmsMessage
+import com.android.emulation.control.incubating.VehicleEvent
+import com.android.emulation.control.incubating.VehiclePropConfig as VehicleServicePropConfig
+import com.android.emulation.control.incubating.VehiclePropValue as VehicleServicePropValue
+import com.android.emulation.control.incubating.VehicleServiceGrpc
 import com.android.emulation.control.incubating.VirtualSceneServiceGrpc
 import com.android.emulation.control.incubating.vhal.MsgType
 import com.android.emulation.control.incubating.vhal.Status as VhalStatus
@@ -189,6 +202,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Predicate
 import javax.imageio.ImageIO
@@ -239,12 +253,18 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
   @Volatile var carEventStreamEnabled: Boolean = true
   @Volatile var deferCarEventStreamRegistration: Boolean = false
   @Volatile var carEventMessageHandler: ((VehicleHalMessage) -> Boolean)? = null
+  @Volatile private var vehicleEventStreamObserver: StreamObserver<VehicleEvent>? = null
+  /** Host-side VHAL metadata returned by `VehicleService.getVehiclePropertyMetadata`. */
+  @Volatile var vehiclePropertyMetadata: GetVehiclePropertyMetadataResponse = GetVehiclePropertyMetadataResponse.getDefaultInstance()
   @Volatile var classicQemu: Boolean = false
   val hasPhoneEventStream: Boolean
     get() = phoneEventStreamObserver != null
 
   val hasCarEventStream: Boolean
     get() = carEventStreamObserver != null
+
+  val hasVehicleEventStream: Boolean
+    get() = vehicleEventStreamObserver != null
 
   private val vehicleProperties =
     ConcurrentHashMap<Pair<Int, Int>, VehiclePropValue>().apply {
@@ -577,6 +597,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
     carEventStreamObserver = null
     pendingCarEventStreamObserver = null
     nextRawCarEventFrame.set(null)
+    vehicleEventStreamObserver = null
   }
 
   /** Adds, removes, updates secondary displays. */
@@ -671,6 +692,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       .addService(ServerInterceptors.intercept(ModemService(executor), LoggingInterceptor()))
       .addService(ServerInterceptors.intercept(VirtualSceneService(executor), LoggingInterceptor()))
       .addService(ServerInterceptors.intercept(createCarServiceDefinition(CarService(executor)), LoggingInterceptor()))
+      .addService(ServerInterceptors.intercept(VehicleService(executor), LoggingInterceptor()))
       .build()
       .start()
   }
@@ -1729,15 +1751,23 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
 
   /** Simulates a VHAL property update originating on the guest device and notifies active stream listeners. */
   fun setVehiclePropertyOnDevice(propValue: VehiclePropValue) {
-    executor
-      .submit {
-        val stored = if (propValue.hasStatus()) propValue else propValue.toBuilder().setStatus(VehiclePropStatus.AVAILABLE).build()
-        vehicleProperties[stored.prop to stored.areaId] = stored
-        sendCarEventMessage(
-          VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_ASYNC).setStatus(VhalStatus.RESULT_OK).addValue(stored).build()
-        )
-      }
-      .get()
+    executor.submit { updateVehicleProperty(propValue) }.get()
+  }
+
+  /** Stores the given VHAL property value and notifies active stream listeners. */
+  private fun updateVehicleProperty(propValue: VehiclePropValue) {
+    val stored = if (propValue.hasStatus()) propValue else propValue.toBuilder().setStatus(VehiclePropStatus.AVAILABLE).build()
+    vehicleProperties[stored.prop to stored.areaId] = stored
+    sendCarEventMessage(
+      VehicleHalMessage.newBuilder().setMsgType(MsgType.SET_PROPERTY_ASYNC).setStatus(VhalStatus.RESULT_OK).addValue(stored).build()
+    )
+    sendVehicleEvent(stored)
+  }
+
+  private fun sendVehicleEvent(propValue: VehiclePropValue) {
+    vehicleEventStreamObserver?.sendStreamingResponse(
+      VehicleEvent.newBuilder().setPropertyChangeEvent(propValue.toVehicleServicePropValue()).build()
+    )
   }
 
   /** Completes registration of a deferred car event stream, if any. */
@@ -1800,9 +1830,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
       .submit {
         if (carEventStreamEnabled) {
           @Suppress("DEPRECATION")
-          carEventStreamObserver?.sendStreamingResponse(
-            CarEvent.newBuilder().setData(emulatorMessage.toByteString()).build()
-          )
+          carEventStreamObserver?.sendStreamingResponse(CarEvent.newBuilder().setData(emulatorMessage.toByteString()).build())
         }
       }
       .get()
@@ -1840,8 +1868,7 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
         @Suppress("UNCHECKED_CAST")
         builder.addMethod(customReceiveMethod, methodDef.serverCallHandler as ServerCallHandler<Empty, CarEvent>)
       } else {
-        @Suppress("UNCHECKED_CAST")
-        builder.addMethod(methodDef as ServerMethodDefinition<Any, Any>)
+        @Suppress("UNCHECKED_CAST") builder.addMethod(methodDef as ServerMethodDefinition<Any, Any>)
       }
     }
     return builder.build()
@@ -1960,9 +1987,145 @@ class FakeEmulator(val avdFolder: Path, val grpcPort: Int, val registrationDirec
                 .addAllValue(updatedValues)
                 .build()
             )
+            updatedValues.forEach(::sendVehicleEvent)
           }
         }
         else -> {}
+      }
+    }
+  }
+
+  private inner class VehicleService(private val executor: ExecutorService) : VehicleServiceGrpc.VehicleServiceImplBase() {
+
+    override fun setVehicleProperty(request: VehicleServicePropValue, responseObserver: StreamObserver<Empty>) {
+      executor.execute {
+        updateVehicleProperty(request.toVhalPropValue())
+        sendEmptyResponse(responseObserver)
+      }
+    }
+
+    override fun getVehicleProperty(request: GetVehiclePropertyRequest, responseObserver: StreamObserver<VehicleServicePropValue>) {
+      executor.execute {
+        val address = request.address
+        val propValue = vehicleProperties[address.propId to address.areaId]
+        if (propValue == null) {
+          responseObserver.onError(
+            Status.NOT_FOUND.withDescription("Property ${address.propId} is not available for area ${address.areaId}").asRuntimeException()
+          )
+        } else {
+          sendResponse(responseObserver, propValue.toVehicleServicePropValue())
+        }
+      }
+    }
+
+    override fun streamVehicleEvents(request: Empty, responseObserver: StreamObserver<VehicleEvent>) {
+      val serverObserver = responseObserver as? ServerCallStreamObserver<VehicleEvent>
+      serverObserver?.setOnCancelHandler {
+        executor.execute {
+          if (vehicleEventStreamObserver === responseObserver) {
+            vehicleEventStreamObserver = null
+          }
+        }
+      }
+      executor.execute {
+        if (serverObserver?.isCancelled != true) {
+          vehicleEventStreamObserver = responseObserver
+        }
+      }
+    }
+
+    override fun listVehiclePropertyConfigs(
+      request: ListVehiclePropertyConfigsRequest,
+      responseObserver: StreamObserver<ListVehiclePropertyConfigsResponse>,
+    ) {
+      executor.execute {
+        val requestedPropIds = request.propIdsList.toSet()
+        val configs =
+          vehicleProperties.keys
+            .map { (propId, _) -> propId }
+            .distinct()
+            .filter { requestedPropIds.isEmpty() || it in requestedPropIds }
+            .sorted()
+            .map { propId ->
+              VehicleServicePropConfig.newBuilder()
+                .setProp(propId)
+                .setAccess(VehicleServicePropConfig.Access.ACCESS_READ_WRITE)
+                .setValueTypeValue(propId and 0x00ff0000)
+                .build()
+            }
+        sendResponse(responseObserver, ListVehiclePropertyConfigsResponse.newBuilder().addAllConfigs(configs).build())
+      }
+    }
+
+    override fun getAllVehicleProperties(
+      request: GetAllVehiclePropertiesRequest,
+      responseObserver: StreamObserver<GetAllVehiclePropertiesResponse>,
+    ) {
+      executor.execute {
+        val requestedPropIds = request.propIdsList.toSet()
+        val values =
+          vehicleProperties.values
+            .filter { requestedPropIds.isEmpty() || it.prop in requestedPropIds }
+            .sortedWith(compareBy({ it.prop }, { it.areaId }))
+            .map { it.toVehicleServicePropValue() }
+        sendResponse(responseObserver, GetAllVehiclePropertiesResponse.newBuilder().addAllValues(values).build())
+      }
+    }
+
+    override fun getVehiclePropertyMetadata(
+      request: GetVehiclePropertyMetadataRequest,
+      responseObserver: StreamObserver<GetVehiclePropertyMetadataResponse>,
+    ) {
+      executor.execute {
+        val metadata = vehiclePropertyMetadata
+        val requestedPropIds = request.propIdsList.toSet()
+        val response =
+          if (requestedPropIds.isEmpty()) {
+            metadata
+          } else {
+            val properties = metadata.propertiesList.filter { it.prop in requestedPropIds }
+            val enumNames = properties.flatMapTo(HashSet()) { it.dataEnumsList }
+            metadata
+              .toBuilder()
+              .clearProperties()
+              .addAllProperties(properties)
+              .clearEnums()
+              .addAllEnums(metadata.enumsList.filter { it.name in enumNames })
+              .build()
+          }
+        sendResponse(responseObserver, response)
+      }
+    }
+
+    override fun setVehicleProperties(
+      request: SetVehiclePropertiesRequest,
+      responseObserver: StreamObserver<SetVehiclePropertiesResponse>,
+    ) {
+      executor.execute {
+        for (propValue in request.valuesList) {
+          updateVehicleProperty(propValue.toVhalPropValue())
+        }
+        sendResponse(responseObserver, SetVehiclePropertiesResponse.newBuilder().setAppliedCount(request.valuesCount).build())
+      }
+    }
+
+    override fun streamVehicleProperties(
+      responseObserver: StreamObserver<SetVehiclePropertiesResponse>
+    ): StreamObserver<VehicleServicePropValue> {
+      val appliedCount = AtomicInteger()
+      return object : EmptyStreamObserver<VehicleServicePropValue>() {
+        override fun onNext(message: VehicleServicePropValue) {
+          executor.execute {
+            updateVehicleProperty(message.toVhalPropValue())
+            appliedCount.incrementAndGet()
+          }
+        }
+
+        override fun onCompleted() {
+          executor.execute {
+            sendResponse(responseObserver, SetVehiclePropertiesResponse.newBuilder().setAppliedCount(appliedCount.get()).build())
+          }
+        }
       }
     }
   }
@@ -3901,3 +4064,53 @@ private val COLOR_SCHEMES =
   )
 
 private const val DEVICE_ART_RESOURCES_DIR = "tools/adt/idea/artwork/resources/device-art-resources"
+
+/** Converts a property value used by `CarService` to its `VehicleService` equivalent. */
+private fun VehiclePropValue.toVehicleServicePropValue(): VehicleServicePropValue {
+  val builder =
+    VehicleServicePropValue.newBuilder()
+      .setProp(prop)
+      .setAreaId(areaId)
+      .setTimestamp(timestamp)
+      .setStatus(
+        when (status) {
+          VehiclePropStatus.AVAILABLE -> VehicleServicePropValue.Status.AVAILABLE
+          VehiclePropStatus.ERROR -> VehicleServicePropValue.Status.ERROR
+          else -> VehicleServicePropValue.Status.NOT_AVAILABLE_GENERAL
+        }
+      )
+      .addAllInt32Values(int32ValuesList)
+      .addAllInt64Values(int64ValuesList)
+      .addAllFloatValues(floatValuesList)
+      .setByteValues(bytesValue)
+      .setStringValue(stringValue)
+  return builder.build()
+}
+
+/** Converts a property value used by `VehicleService` to its `CarService` equivalent. */
+private fun VehicleServicePropValue.toVhalPropValue(): VehiclePropValue {
+  val builder =
+    VehiclePropValue.newBuilder()
+      .setProp(prop)
+      .setAreaId(areaId)
+      .setStatus(
+        when (status) {
+          VehicleServicePropValue.Status.AVAILABLE -> VehiclePropStatus.AVAILABLE
+          VehicleServicePropValue.Status.ERROR -> VehiclePropStatus.ERROR
+          else -> VehiclePropStatus.UNAVAILABLE
+        }
+      )
+      .addAllInt32Values(int32ValuesList)
+      .addAllInt64Values(int64ValuesList)
+      .addAllFloatValues(floatValuesList)
+  if (timestamp != 0L) {
+    builder.setTimestamp(timestamp)
+  }
+  if (!byteValues.isEmpty) {
+    builder.setBytesValue(byteValues)
+  }
+  if (stringValue.isNotEmpty()) {
+    builder.setStringValue(stringValue)
+  }
+  return builder.build()
+}

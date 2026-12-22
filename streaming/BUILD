@@ -392,6 +392,7 @@ android_java_proto_library(
         "@aemu//protos/services/incubating/car:VehicleHalProto.proto",
         "@aemu//protos/services/incubating/car:car_service.proto",
         "@aemu//protos/services/incubating/car:sensor_session.proto",
+        "@aemu//protos/services/incubating/car:vehicle_service.proto",
         "@aemu//protos/services/incubating/modem:modem_service.proto",
         "@aemu//protos/services/incubating/virtualscene:virtual_scene_service.proto",
         "@aemu//protos/services/snapshot:snapshot.proto",

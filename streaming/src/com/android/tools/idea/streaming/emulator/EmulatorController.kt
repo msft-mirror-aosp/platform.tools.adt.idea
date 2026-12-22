@@ -29,6 +29,7 @@ import com.android.emulation.control.incubating.PhoneEvent
 import com.android.emulation.control.incubating.Poster
 import com.android.emulation.control.incubating.PosterList
 import com.android.emulation.control.incubating.SmsMessage
+import com.android.emulation.control.incubating.VehicleServiceGrpc
 import com.android.emulation.control.incubating.VirtualSceneServiceGrpc
 import com.android.emulator.control.AnimationState
 import com.android.emulator.control.AnimationStateTarget
@@ -194,6 +195,9 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
   private val carServiceStub: CarServiceGrpc.CarServiceStub
     get() = connectionReference.get()?.carServiceStub ?: throwNotYetConnected()
 
+  private val vehicleServiceStub: VehicleServiceGrpc.VehicleServiceStub
+    get() = connectionReference.get()?.vehicleServiceStub ?: throwNotYetConnected()
+
   @get:TestOnly
   internal val maxInboundMessageSize: Int
     get() = connectionReference.get()?.maxInboundMessageSize ?: 0
@@ -338,6 +342,7 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
     val modemStub: ModemGrpc.ModemStub
     val virtualSceneStub: VirtualSceneServiceGrpc.VirtualSceneServiceStub
     val carServiceStub: CarServiceGrpc.CarServiceStub
+    val vehicleServiceStub: VehicleServiceGrpc.VehicleServiceStub
     val token = emulatorId.grpcToken
     if (token == null) {
       emulatorControllerStub = EmulatorControllerGrpc.newStub(channel)
@@ -346,6 +351,7 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
       modemStub = ModemGrpc.newStub(channel)
       virtualSceneStub = VirtualSceneServiceGrpc.newStub(channel)
       carServiceStub = CarServiceGrpc.newStub(channel)
+      vehicleServiceStub = VehicleServiceGrpc.newStub(channel)
     } else {
       val credentials = TokenCallCredentials(token)
       emulatorControllerStub = EmulatorControllerGrpc.newStub(channel).withCallCredentials(credentials)
@@ -354,6 +360,7 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
       modemStub = ModemGrpc.newStub(channel).withCallCredentials(credentials)
       virtualSceneStub = VirtualSceneServiceGrpc.newStub(channel).withCallCredentials(credentials)
       carServiceStub = CarServiceGrpc.newStub(channel).withCallCredentials(credentials)
+      vehicleServiceStub = VehicleServiceGrpc.newStub(channel).withCallCredentials(credentials)
     }
 
     val connection =
@@ -366,6 +373,7 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
         modemStub,
         virtualSceneStub,
         carServiceStub,
+        vehicleServiceStub,
       )
 
     val connectivityStateWatcher =
@@ -1710,6 +1718,7 @@ class EmulatorController(val emulatorId: EmulatorId, parentDisposable: Disposabl
     val modemStub: ModemGrpc.ModemStub,
     val virtualSceneStub: VirtualSceneServiceGrpc.VirtualSceneServiceStub,
     val carServiceStub: CarServiceGrpc.CarServiceStub,
+    val vehicleServiceStub: VehicleServiceGrpc.VehicleServiceStub,
   )
 
   /** The state of the [EmulatorController]. */
@@ -1988,9 +1997,8 @@ private class ImageResponseMarshaller : Marshaller<Image> {
 }
 
 /**
- * Tolerant [CarEvent] response marshaller that converts malformed protobuf payloads (such as
- * invalid `CarEvent.message` payloads on field 2) into an empty [CarEvent] instead of terminating
- * the `receiveCarEvents` stream with `Status.INTERNAL`.
+ * Tolerant [CarEvent] response marshaller that converts malformed protobuf payloads (such as invalid `CarEvent.message` payloads on
+ * field 2) into an empty [CarEvent] instead of terminating the `receiveCarEvents` stream with `Status.INTERNAL`.
  */
 private class CarEventResponseMarshaller(
   private val delegate: Marshaller<CarEvent>,
