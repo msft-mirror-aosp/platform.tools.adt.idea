@@ -36,6 +36,9 @@
       "hit": "Context Compression"
     },
     {
+      "hit": "Follow-up Messages"
+    },
+    {
       "hit": "Gemini requires a signed-in Google account."
     },
     {
@@ -49,6 +52,9 @@
     },
     {
       "hit": "Tokens:"
+    },
+    {
+      "hit": "When sending while agent is running:"
     }
   ]
 }
