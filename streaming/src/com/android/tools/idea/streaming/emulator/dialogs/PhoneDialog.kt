@@ -74,6 +74,9 @@ internal class PhoneDialog(emulator: EmulatorController) :
   private lateinit var smsMessageArea: Cell<JBTextArea>
   private lateinit var sendSmsButton: Cell<JButton>
 
+  private val isSmsSupported: Boolean
+    get() = emulator.emulatorConfig.deviceType != DeviceType.AUTOMOTIVE
+
   private val currentPhoneNumberText: String
     get() {
       if (!::numberComboBox.isInitialized) return numberComboBoxModel.selectedItem as? String ?: DEFAULT_PHONE_NUMBERS[0]
@@ -161,7 +164,8 @@ internal class PhoneDialog(emulator: EmulatorController) :
   }
 
   private fun normalizeCall(call: Call): Call {
-    // TODO: Workaround for b/594381519: classic QEMU never transitions incoming calls to CALL_STATE_ACTIVE when answered.
+    // Workaround for b/594381519: classic QEMU never transitions incoming calls to CALL_STATE_ACTIVE when answered.
+    // TODO: Remove this workaround together with PhoneDialogTest.testClassicQemuWorkaroundForB594381519 when b/594381519 is fixed.
     return if (emulator.emulatorId.isClassicQemu && call.state == CallState.CALL_STATE_INCOMING) {
       call.toBuilder().setState(CallState.CALL_STATE_ACTIVE).build()
     } else {
@@ -171,7 +175,6 @@ internal class PhoneDialog(emulator: EmulatorController) :
 
   /** Creates contents of the dialog. */
   override fun createPanel(): DialogPanel {
-    val isAutomotive = emulator.emulatorConfig.deviceType == DeviceType.AUTOMOTIVE
     val inputChangeListener =
       object : DocumentAdapter() {
         override fun textChanged(e: DocumentEvent) {
@@ -237,7 +240,7 @@ internal class PhoneDialog(emulator: EmulatorController) :
                 text = DEFAULT_SMS_MESSAGE
                 lineWrap = true
                 wrapStyleWord = true
-                val smsAllowed = callsInitialized && !isAutomotive
+                val smsAllowed = callsInitialized && isSmsSupported
                 isEditable = smsAllowed
                 isEnabled = smsAllowed
                 background = JBTextField().background
@@ -249,12 +252,12 @@ internal class PhoneDialog(emulator: EmulatorController) :
         .resizableRow()
 
       row {
-          @Suppress("UnstableApiUsage") placeholder().resizableColumn()
+          placeholder().resizableColumn()
 
           sendSmsButton =
             cell(EqualWidthButton(message("phone.dialog.button.send.message"))).align(AlignX.FILL).resizableColumn().applyToComponent {
               name = "sendSmsButton"
-              isEnabled = callsInitialized && !isAutomotive
+              isEnabled = callsInitialized && isSmsSupported
               addActionListener { sendSms() }
             }
         }
@@ -266,7 +269,13 @@ internal class PhoneDialog(emulator: EmulatorController) :
   private fun ValidationInfoBuilder.validatePhoneNumber(comboBox: ComboBox<String>): ValidationInfo? {
     if (!comboBox.isEnabled) return null
     val rawNumber = getComboBoxText(comboBox).trim()
-    return if (!isValidPhoneNumber(rawNumber)) error(message("phone.dialog.error.invalid.number")) else null
+    // The field is shared by calls and SMS messages. It is flagged only when its contents cannot be used for either of them.
+    // A value that is valid only as an SMS sender disables the Call Device button, which then explains why in its tooltip.
+    return when {
+      !isSmsSupported -> if (isValidCallNumber(rawNumber)) null else error(message("phone.dialog.error.invalid.number"))
+      isValidSmsSender(rawNumber) -> null
+      else -> error(message("phone.dialog.error.invalid.sender"))
+    }
   }
 
   private fun ValidationInfoBuilder.validateSmsMessage(textArea: JBTextArea): ValidationInfo? {
@@ -284,7 +293,7 @@ internal class PhoneDialog(emulator: EmulatorController) :
     clearError()
     if (activeCall.state == CallState.CALL_STATE_UNSPECIFIED) {
       val rawNumber = currentPhoneNumberText.trim()
-      if (!isValidPhoneNumber(rawNumber)) {
+      if (!isValidCallNumber(rawNumber)) {
         showError(message("phone.dialog.error.invalid.number"))
         return
       }
@@ -366,8 +375,8 @@ internal class PhoneDialog(emulator: EmulatorController) :
   private fun sendSms() {
     clearError()
     val rawNumber = currentPhoneNumberText.trim()
-    if (!isValidPhoneNumber(rawNumber)) {
-      showError(message("phone.dialog.error.invalid.number"))
+    if (!isValidSmsSender(rawNumber)) {
+      showError(message("phone.dialog.error.invalid.sender"))
       return
     }
     val messageText = if (::smsMessageArea.isInitialized) smsMessageArea.component.text else ""
@@ -407,7 +416,9 @@ internal class PhoneDialog(emulator: EmulatorController) :
 
   private fun updateUiFromState() {
     val state = activeCall.state
-    val isNumberValid = isValidPhoneNumber(currentPhoneNumberText.trim())
+    val numberText = currentPhoneNumberText.trim()
+    val isCallNumberValid = isValidCallNumber(numberText)
+    val isSmsSenderValid = isValidSmsSender(numberText)
     val callControlsEnabled = callsInitialized && !callOperationInProgress
     if (::numberComboBox.isInitialized) {
       val numberComponent = numberComboBox.component
@@ -427,7 +438,13 @@ internal class PhoneDialog(emulator: EmulatorController) :
         }
     }
     if (::callButton.isInitialized) {
-      callButton.component.isEnabled = callControlsEnabled && (state != CallState.CALL_STATE_UNSPECIFIED || isNumberValid)
+      callButton.component.isEnabled = callControlsEnabled && (state != CallState.CALL_STATE_UNSPECIFIED || isCallNumberValid)
+      callButton.component.toolTipText =
+        if (state == CallState.CALL_STATE_UNSPECIFIED && !isCallNumberValid && isSmsSenderValid && isSmsSupported) {
+          message("phone.dialog.tooltip.call.requires.number")
+        } else {
+          null
+        }
       callButton.component.text =
         if (state == CallState.CALL_STATE_UNSPECIFIED) {
           message("phone.dialog.button.call.device")
@@ -436,12 +453,12 @@ internal class PhoneDialog(emulator: EmulatorController) :
         }
     }
     if (::sendSmsButton.isInitialized && ::smsMessageArea.isInitialized) {
-      val smsAllowed = callsInitialized && emulator.emulatorConfig.deviceType != DeviceType.AUTOMOTIVE
+      val smsAllowed = callsInitialized && isSmsSupported
       smsMessageArea.component.isEditable = smsAllowed
       smsMessageArea.component.isEnabled = smsAllowed
       val messageText = smsMessageArea.component.text
       val isMessageValid = messageText.isNotEmpty() && messageText.toByteArray(Charsets.UTF_8).size <= MAX_SMS_MSG_SIZE
-      sendSmsButton.component.isEnabled = smsAllowed && isNumberValid && isMessageValid
+      sendSmsButton.component.isEnabled = smsAllowed && isSmsSenderValid && isMessageValid
     }
   }
 
@@ -473,7 +490,8 @@ internal class PhoneDialog(emulator: EmulatorController) :
     private const val MAX_DIGITAL_LENGTH = 31
     private const val MAX_ALPHANUMERIC_LENGTH = 11
     private const val ACCEPTABLE_NON_DIGITS = "-.()/ +"
-    private const val GSM_DEFAULT_ALPHABET_SPECIAL_CHARS = "@_ !\"#%&'()*+,-./:;<=>?"
+    /** Non-alphanumeric characters that the emulator is able to encode in an alphanumeric SMS sender address. */
+    private const val SENDER_ID_SPECIAL_CHARS = "@_ !\"#%&'()*+,-./:;<=>?"
     private val NON_DIGIT_OR_PLUS_REGEX = Regex("[^+0-9]")
 
     @NonNls private val DEFAULT_PHONE_NUMBERS = arrayOf("(650) 555-1212", "+1 650 555-6789")
@@ -491,8 +509,17 @@ internal class PhoneDialog(emulator: EmulatorController) :
         ?: ""
     }
 
-    /** Validates a telephone number or alphanumeric sender address according to emulator telephony rules. */
-    internal fun isValidPhoneNumber(input: String): Boolean = isValidDigitalNumber(input) || isValidAlphanumericNumber(input)
+    /**
+     * Checks if the given string can be used as the number of an incoming call. A caller is always identified by a telephone number: up to
+     * [MAX_DIGITS] digits, optionally preceded by '+' and interspersed with formatting punctuation.
+     */
+    internal fun isValidCallNumber(input: String): Boolean = isValidDigitalNumber(input)
+
+    /**
+     * Checks if the given string can be used as the sender of an incoming SMS message. Unlike a caller, the sender of an SMS message may be
+     * identified either by a telephone number or by an alphanumeric sender ID, e.g. "Google".
+     */
+    internal fun isValidSmsSender(input: String): Boolean = isValidDigitalNumber(input) || isValidAlphanumericSenderId(input)
 
     private fun isValidDigitalNumber(input: String): Boolean {
       if (input.isEmpty() || input.length > MAX_DIGITAL_LENGTH) {
@@ -515,11 +542,16 @@ internal class PhoneDialog(emulator: EmulatorController) :
       return numDigits > 0
     }
 
-    private fun isValidAlphanumericNumber(input: String): Boolean =
-      !(input.isEmpty() || input.length > MAX_ALPHANUMERIC_LENGTH) && input.all { isInGsmDefaultAlphabet(it) }
+    /**
+     * An alphanumeric sender ID is a name consisting of up to [MAX_ALPHANUMERIC_LENGTH] characters supported by the emulator. It has to
+     * contain at least one letter, otherwise it is either a malformed telephone number or a meaningless string of punctuation.
+     */
+    private fun isValidAlphanumericSenderId(input: String): Boolean =
+      input.length <= MAX_ALPHANUMERIC_LENGTH && input.any { isAsciiLetter(it) } && input.all { isSenderIdChar(it) }
 
-    private fun isInGsmDefaultAlphabet(c: Char): Boolean =
-      c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in GSM_DEFAULT_ALPHABET_SPECIAL_CHARS
+    private fun isAsciiLetter(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z'
+
+    private fun isSenderIdChar(c: Char): Boolean = isAsciiLetter(c) || c in '0'..'9' || c in SENDER_ID_SPECIAL_CHARS
 
     /** Strips formatting punctuation from digital phone numbers while preserving alphanumeric sender IDs. */
     internal fun cleanPhoneNumber(input: String): String =

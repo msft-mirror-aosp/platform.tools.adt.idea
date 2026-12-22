@@ -65,7 +65,8 @@ class PhoneDialogTest {
 
   @Before
   fun setUp() {
-    PropertiesComponent.getInstance().unsetValue(PhoneDialog.RECENT_NUMBERS_PROPERTY)
+    // The recent numbers are stored as a list, which is not cleared by PropertiesComponent.unsetValue.
+    PropertiesComponent.getInstance().setList(PhoneDialog.RECENT_NUMBERS_PROPERTY, null)
     createAndStartEmulator { FakeEmulator.createPhoneAvd(it) }
   }
 
@@ -451,10 +452,24 @@ class PhoneDialogTest {
     numberBox.editor.item = "123+456$%^"
     assertThat(callButton.isEnabled).isFalse()
     assertThat(sendSmsButton.isEnabled).isFalse()
+    assertThat(callButton.toolTipText).isNull()
+
+    // A string of punctuation is neither a phone number nor a sender ID.
+    numberBox.editor.item = "@#!%&*"
+    assertThat(callButton.isEnabled).isFalse()
+    assertThat(sendSmsButton.isEnabled).isFalse()
+    assertThat(callButton.toolTipText).isNull()
+
+    // An alphanumeric sender ID is accepted for SMS messages but not for calls.
+    numberBox.editor.item = "Android"
+    assertThat(callButton.isEnabled).isFalse()
+    assertThat(callButton.toolTipText).isEqualTo("A call requires a phone number. Sender IDs can be used only for SMS messages.")
+    assertThat(sendSmsButton.isEnabled).isTrue()
 
     // Fix phone number and test empty SMS message disables Send Message button.
     numberBox.editor.item = "(650) 555-1212"
     assertThat(callButton.isEnabled).isTrue()
+    assertThat(callButton.toolTipText).isNull()
     assertThat(sendSmsButton.isEnabled).isTrue()
 
     smsMessageArea.text = ""
@@ -481,6 +496,7 @@ class PhoneDialogTest {
     val rootPane = dialog.rootPane
     val ui = FakeUi(rootPane)
 
+    val numberBox = ui.getComponent<ComboBox<*>> { it.name == "numberComboBox" }
     val callButton = ui.getComponent<JButton> { it.name == "callButton" }
     val smsMessageArea = ui.getComponent<JBTextArea> { it.name == "smsMessageArea" }
     val sendSmsButton = ui.getComponent<JButton> { it.name == "sendSmsButton" }
@@ -490,20 +506,47 @@ class PhoneDialogTest {
     assertThat(smsMessageArea.isEnabled).isFalse()
     assertThat(sendSmsButton.isEnabled).isFalse()
 
+    // A sender ID is not usable without SMS support, and the Call Device button doesn't refer to SMS messages in its tooltip.
+    numberBox.editor.item = "Android"
+    assertThat(callButton.isEnabled).isFalse()
+    assertThat(callButton.toolTipText).isNull()
+    assertThat(sendSmsButton.isEnabled).isFalse()
+
+    numberBox.editor.item = "(650) 555-1212"
+    assertThat(callButton.isEnabled).isTrue()
+    assertThat(callButton.toolTipText).isNull()
+
     ui.clickOn(ui.getComponent<JButton> { it.text == "Close" })
     assertThat(dialog.isShowing).isFalse()
   }
 
   @Test
   fun testPhoneNumberValidationAndCleaning() {
-    assertThat(PhoneDialog.isValidPhoneNumber("(650) 555-1212")).isTrue()
-    assertThat(PhoneDialog.isValidPhoneNumber("+1 650 555-6789")).isTrue()
-    assertThat(PhoneDialog.isValidPhoneNumber("1234567890123456")).isTrue()
-    assertThat(PhoneDialog.isValidPhoneNumber("12345678901234567")).isFalse() // > 16 digits
-    assertThat(PhoneDialog.isValidPhoneNumber("Android")).isTrue()
-    assertThat(PhoneDialog.isValidPhoneNumber("TooLongAlpha")).isFalse() // > 11 chars
-    assertThat(PhoneDialog.isValidPhoneNumber("")).isFalse()
-    assertThat(PhoneDialog.isValidPhoneNumber("123$456")).isFalse()
+    assertThat(PhoneDialog.isValidCallNumber("(650) 555-1212")).isTrue()
+    assertThat(PhoneDialog.isValidCallNumber("+1 650 555-6789")).isTrue()
+    assertThat(PhoneDialog.isValidCallNumber("1234567890123456")).isTrue()
+    assertThat(PhoneDialog.isValidCallNumber("12345678901234567")).isFalse() // > 16 digits
+    assertThat(PhoneDialog.isValidCallNumber("1+650")).isFalse() // '+' not at the beginning
+    assertThat(PhoneDialog.isValidCallNumber("()")).isFalse() // No digits
+    assertThat(PhoneDialog.isValidCallNumber("Android")).isFalse() // Sender IDs are not accepted for calls
+    assertThat(PhoneDialog.isValidCallNumber("@#!%&*")).isFalse()
+    assertThat(PhoneDialog.isValidCallNumber("")).isFalse()
+    assertThat(PhoneDialog.isValidCallNumber("123$456")).isFalse()
+
+    assertThat(PhoneDialog.isValidSmsSender("(650) 555-1212")).isTrue()
+    assertThat(PhoneDialog.isValidSmsSender("+1 650 555-6789")).isTrue()
+    assertThat(PhoneDialog.isValidSmsSender("1234567890123456")).isTrue()
+    assertThat(PhoneDialog.isValidSmsSender("12345678901234567")).isFalse() // > 16 digits
+    assertThat(PhoneDialog.isValidSmsSender("1+650")).isFalse() // Neither a phone number nor a sender ID
+    assertThat(PhoneDialog.isValidSmsSender("Android")).isTrue()
+    assertThat(PhoneDialog.isValidSmsSender("AT&T")).isTrue()
+    assertThat(PhoneDialog.isValidSmsSender("Bank 24/7")).isTrue()
+    assertThat(PhoneDialog.isValidSmsSender("TooLongAlpha")).isFalse() // > 11 chars
+    assertThat(PhoneDialog.isValidSmsSender("@#!%&*")).isFalse() // No letters
+    assertThat(PhoneDialog.isValidSmsSender("Cash$")).isFalse() // Unsupported character
+    assertThat(PhoneDialog.isValidSmsSender("A^B")).isFalse() // Unsupported character
+    assertThat(PhoneDialog.isValidSmsSender("")).isFalse()
+    assertThat(PhoneDialog.isValidSmsSender("123$456")).isFalse()
 
     assertThat(PhoneDialog.cleanPhoneNumber("(650) 555-1212")).isEqualTo("6505551212")
     assertThat(PhoneDialog.cleanPhoneNumber("+1 650 555-6789")).isEqualTo("+16505556789")
@@ -619,8 +662,9 @@ class PhoneDialogTest {
     assertThat(dialog.isShowing).isFalse()
   }
 
+  // TODO: Remove this test together with the workaround in PhoneDialog.normalizeCall when b/594381519 is fixed.
   @Test
-  fun testClassicQemuEnablesHoldWhileIncoming() {
+  fun testClassicQemuWorkaroundForB594381519() {
     createAndStartEmulator(classicQemu = true) { FakeEmulator.createPhoneAvd(it) }
     assertThat(emulatorController.emulatorId.isClassicQemu).isTrue()
 
