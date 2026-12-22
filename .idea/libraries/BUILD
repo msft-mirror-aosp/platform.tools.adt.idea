@@ -249,13 +249,6 @@ jvm_import(
 
 # managed by go/iml_to_build
 jvm_import(
-    name = "cloudresourcemanager",
-    jars = ["//prebuilts/tools/common/m2:cloudresourcemanager_files"],
-    visibility = ["//visibility:public"],
-)
-
-# managed by go/iml_to_build
-jvm_import(
     name = "google-api-client",
     jars = ["//prebuilts/tools/common/m2:google-api-client_files"],
     visibility = ["//visibility:public"],

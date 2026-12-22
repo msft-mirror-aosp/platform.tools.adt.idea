@@ -29,7 +29,6 @@ iml_module(
         "//tools/analytics-library/tracker:analytics-tracker",
         "//tools/adt/idea/artwork:intellij.android.artwork",
         "//tools/adt/idea/.idea/libraries:studio-analytics-proto",
-        "//tools/adt/idea/.idea/libraries:cloudresourcemanager",
         "//tools/vendor/google/firebase",
         "//tools/adt/idea/analytics",
         "//tools/adt/idea/.idea/libraries:google-api-client",

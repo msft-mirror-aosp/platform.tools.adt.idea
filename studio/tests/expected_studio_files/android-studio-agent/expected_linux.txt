@@ -2766,7 +2766,6 @@ android-studio/plugins/firebase/lib/firebase.jar
 android-studio/plugins/firebase/lib/firebase.so.jar
 android-studio/plugins/firebase/lib/firebase_kt_proto.jar
 android-studio/plugins/firebase/lib/firebase_provisioning_kt_proto.jar
-android-studio/plugins/firebase/lib/google-api-services-cloudresourcemanager-v3-rev20230416-2.0.0.jar
 android-studio/plugins/firebase/lib/grpc-google-common-protos-2.51.0.jar
 android-studio/plugins/firebase/lib/protobuf-java-util-3.25.5.jar
 android-studio/plugins/gemini-google/lib/gemini-plugin.jar
