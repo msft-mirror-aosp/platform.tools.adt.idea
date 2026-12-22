@@ -55,13 +55,18 @@ interface GeminiPluginApi {
     agentId: String? = null,
   ) {}
 
-  /** Launches the Import Project agent with the given prompt in the given project, which should already contain at least a skeleton. */
+  /**
+   * Launches the Import Project agent with the given prompt in the given project, which should already contain at least a skeleton. It runs
+   * on the ACP agent [agentId] if set, otherwise on the built-in agent with [modelId]. If neither is set, it runs on the agent last picked
+   * in the agent selector.
+   */
   fun launchImportProjectAgent(
     project: Project,
     prompt: String,
     imageAttachments: Collection<VirtualFile>,
     displayText: String?,
     modelId: String?,
+    agentId: String?,
   ) {}
 
   companion object {

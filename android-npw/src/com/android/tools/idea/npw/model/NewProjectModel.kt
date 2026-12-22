@@ -140,7 +140,7 @@ class NewProjectModel : WizardModel(), ProjectModelData {
   override val multiTemplateRenderer = MultiTemplateRenderer(::runRenderer)
   override val prompt = StringValueProperty("")
   override val modelId = StringValueProperty("")
-  /** The ACP agent the New Project agent runs on, or blank for the built-in agent with [modelId]. */
+  /** The ACP agent the New Project or Import Project agent runs on, or blank for the built-in agent with [modelId]. */
   val agentId = StringValueProperty("")
   override val displayText = StringValueProperty("")
   override val imageAttachments: ObjectValueProperty<List<VirtualFile>> = ObjectValueProperty(listOf())
@@ -166,6 +166,25 @@ class NewProjectModel : WizardModel(), ProjectModelData {
         project,
         prompt.get(),
         imageAttachments.get(),
+        modelId = modelId.get().takeIf { it.isNotBlank() },
+        agentId = agentId.get().takeIf { it.isNotBlank() },
+      )
+  }
+
+  /** Launches the Import Project agent on [project] if the wizard imports an existing project, otherwise the New Project agent. */
+  @VisibleForTesting
+  fun launchAgent(project: Project) {
+    val config = migrationImportConfig.valueOrNull
+    if (config == null || config.importSourcePath.isEmpty()) {
+      launchNewProjectAgent(project)
+      return
+    }
+    GeminiPluginApi.getInstance()
+      .launchImportProjectAgent(
+        project,
+        prompt.get(),
+        imageAttachments.get(),
+        displayText.get().takeIf { it.isNotBlank() },
         modelId = modelId.get().takeIf { it.isNotBlank() },
         agentId = agentId.get().takeIf { it.isNotBlank() },
       )
@@ -212,19 +231,7 @@ class NewProjectModel : WizardModel(), ProjectModelData {
               // ExternalToolWindowManager). We want the Gemini window to be shown instead, so
               // delay opening the Gemini window until after Gradle has finished.
               ToolWindowManager.getInstance(newProject).invokeLater {
-                val config = migrationImportConfig.valueOrNull
-                if (config != null && config.importSourcePath.isNotEmpty()) {
-                  GeminiPluginApi.getInstance()
-                    .launchImportProjectAgent(
-                      newProject,
-                      prompt.get(),
-                      imageAttachments.get(),
-                      displayText.get().takeIf { it.isNotBlank() },
-                      modelId = modelId.get().takeIf { it.isNotBlank() },
-                    )
-                } else {
-                  launchNewProjectAgent(newProject)
-                }
+                launchAgent(newProject)
               }
             }
 
@@ -280,19 +287,7 @@ class NewProjectModel : WizardModel(), ProjectModelData {
 
             if (StudioFlags.GEMINI_NEW_PROJECT_AGENT.get() && !prompt.isEmpty.get()) {
               ToolWindowManager.getInstance(newProject).invokeLater {
-                val config = migrationImportConfig.valueOrNull
-                if (config != null && config.importSourcePath.isNotEmpty()) {
-                  GeminiPluginApi.getInstance()
-                    .launchImportProjectAgent(
-                      newProject,
-                      prompt.get(),
-                      imageAttachments.get(),
-                      displayText.get().takeIf { it.isNotBlank() },
-                      modelId = modelId.get().takeIf { it.isNotBlank() },
-                    )
-                } else {
-                  launchNewProjectAgent(newProject)
-                }
+                launchAgent(newProject)
               }
             }
           }

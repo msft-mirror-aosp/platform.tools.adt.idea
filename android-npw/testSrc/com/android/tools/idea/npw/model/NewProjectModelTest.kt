@@ -21,6 +21,8 @@ import com.android.sdklib.AndroidVersion
 import com.android.tools.adtui.workbench.PropertiesComponentMock
 import com.android.tools.analytics.UsageTrackerRule
 import com.android.tools.idea.gemini.GeminiPluginApi
+import com.android.tools.idea.gemini.SourceProjectType
+import com.android.tools.idea.gemini.TargetProjectType
 import com.android.tools.idea.gradle.plugin.AgpVersions
 import com.android.tools.idea.npw.model.NewProjectModel.Companion.PROPERTIES_ANDROID_PACKAGE_KEY
 import com.android.tools.idea.npw.model.NewProjectModel.Companion.PROPERTIES_KOTLIN_SUPPORT_KEY
@@ -155,6 +157,41 @@ class NewProjectModelTest {
 
     verify(geminiPluginApi)
       .launchNewProjectAgent(project, "Build a notes app", emptyList(), modelId = "gemini-model", agentId = "claude-acp")
+  }
+
+  @Test
+  fun launchAgent_withMigrationImport_passesPickedModelAndAgentToImportAgent() {
+    ExtensionTestUtil.maskExtensions(GeminiPluginApi.EP_NAME, listOf(geminiPluginApi), disposableRule.disposable)
+    val model =
+      NewProjectModel().apply {
+        prompt.set("Migration instructions")
+        displayText.set("Port project")
+        modelId.set("gemini-model")
+        agentId.set("claude-acp")
+        migrationImportConfig.value = MigrationImportConfig(SourceProjectType.FLUTTER, TargetProjectType.ANDROID, "/flutter")
+      }
+
+    model.launchAgent(project)
+
+    verify(geminiPluginApi)
+      .launchImportProjectAgent(
+        project,
+        "Migration instructions",
+        emptyList(),
+        "Port project",
+        modelId = "gemini-model",
+        agentId = "claude-acp",
+      )
+  }
+
+  @Test
+  fun launchAgent_withoutMigrationImport_launchesNewProjectAgent() {
+    ExtensionTestUtil.maskExtensions(GeminiPluginApi.EP_NAME, listOf(geminiPluginApi), disposableRule.disposable)
+    val model = NewProjectModel().apply { prompt.set("Build a notes app") }
+
+    model.launchAgent(project)
+
+    verify(geminiPluginApi).launchNewProjectAgent(project, "Build a notes app", emptyList(), modelId = null, agentId = null)
   }
 
   @Test
