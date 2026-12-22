@@ -237,14 +237,22 @@ private constructor(val serialNumber: String, val deviceType: DeviceType, val de
 
     private val skinHome: Path? = DeviceArtDescriptor.getBundledDescriptorsFolder()?.toPath()
 
-    private val Device.skinFolder: Path?
+    internal val Device.skinFolder: Path?
       get() {
-        var skinFolder = defaultHardware.skinFile?.toPath() ?: return null
+        val skinFile = defaultHardware.skinFile ?: return null
+        if (!SkinUtils.isValidSkinPath(skinFile.path)) {
+          return null
+        }
+        var skinFolder = skinFile.toPath()
         if (skinFolder == SkinUtils.noSkin()) {
           return null
         }
         if (!skinFolder.isAbsolute) {
-          skinFolder = skinHome?.resolve(skinFolder) ?: return null
+          val base = skinHome?.normalize() ?: return null
+          skinFolder = base.resolve(skinFolder).normalize()
+          if (skinFolder == base || !skinFolder.startsWith(base)) {
+            return null
+          }
         }
         if (!Files.exists(skinFolder.resolve("layout")) && !Files.exists(skinFolder.resolve("default/layout"))) {
           return null

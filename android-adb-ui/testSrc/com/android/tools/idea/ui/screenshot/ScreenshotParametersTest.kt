@@ -20,6 +20,8 @@ import com.android.adblib.DevicePropertyNames
 import com.android.sdklib.deviceprovisioner.DeviceProperties
 import com.android.sdklib.deviceprovisioner.DeviceType
 import com.android.sdklib.deviceprovisioner.DeviceType.HANDHELD
+import com.android.sdklib.devices.Device
+import com.android.sdklib.devices.Hardware
 import com.android.sdklib.internal.avd.AvdInfo
 import com.android.testutils.ImageDiffUtil.assertImageSimilar
 import com.android.testutils.TestUtils
@@ -27,6 +29,7 @@ import com.android.tools.adtui.ImageUtils.scale
 import com.android.tools.adtui.device.DeviceArtDescriptor
 import com.android.tools.adtui.webp.WebpMetadata
 import com.android.tools.idea.avdmanager.AvdManagerConnection
+import com.android.utils.PathUtils
 import com.google.common.truth.Truth.assertThat
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.RuleChain
@@ -35,6 +38,8 @@ import java.awt.Color
 import java.awt.Color.WHITE
 import java.awt.Dimension
 import java.awt.image.BufferedImage
+import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.coroutines.Dispatchers
 import org.junit.Before
@@ -204,6 +209,41 @@ class ScreenshotParametersTest {
     val framingOptions = screenshotParameters.getFramingOptions(createScreenshot())
     assertThat(framingOptions).containsExactly(DeviceFramingOption("Show Device Frame", Path.of("/skins/my-skin")))
     assertThat(screenshotParameters.getDefaultFramingOption()).isEqualTo(0)
+  }
+
+  @Test
+  fun skinFolderRejectsUncTraversalAndNulAndAllowsValidCustomSkins() {
+    val tempDir = Files.createTempDirectory("screenshot-skin-test")
+    try {
+      val customSkin = tempDir.resolve("my-skin")
+      Files.createDirectories(customSkin)
+      Files.createFile(customSkin.resolve("layout"))
+
+      with(ScreenshotParameters) {
+        assertThat(deviceWithSkin(File("pixel_4_xl")).skinFolder).isEqualTo(SKIN_FOLDER.resolve("pixel_4_xl"))
+        assertThat(deviceWithSkin(customSkin.toFile()).skinFolder).isEqualTo(customSkin)
+        assertThat(deviceWithSkin(File("../${SKIN_FOLDER.fileName}/pixel_4_xl")).skinFolder).isNull()
+        assertThat(deviceWithSkin(File("..\\${SKIN_FOLDER.fileName}\\pixel_4_xl")).skinFolder).isNull()
+        assertThat(deviceWithSkin(File(customSkin.toString() + "/../my-skin")).skinFolder).isNull()
+        assertThat(deviceWithSkin(File("\\\\server\\share")).skinFolder).isNull()
+        assertThat(deviceWithSkin(File("C:")).skinFolder).isNull()
+        assertThat(deviceWithSkin(File("C:..\\foo")).skinFolder).isNull()
+        assertThat(deviceWithSkin(File("/C:..")).skinFolder).isNull()
+        assertThat(deviceWithSkin(File(".")).skinFolder).isNull()
+        assertThat(deviceWithSkin(File("./.")).skinFolder).isNull()
+        assertThat(deviceWithSkin(File("pixel_4_xl\u0000")).skinFolder).isNull()
+      }
+    } finally {
+      PathUtils.deleteRecursivelyIfExists(tempDir)
+    }
+  }
+
+  private fun deviceWithSkin(skinFile: File): Device {
+    val hardware = mock<Hardware>()
+    whenever(hardware.skinFile).thenReturn(skinFile)
+    val device = mock<Device>()
+    whenever(device.defaultHardware).thenReturn(hardware)
+    return device
   }
 
   private fun getGoldenFile(name: String): Path = TestUtils.resolveWorkspacePathUnchecked("$GOLDEN_FILE_PATH/$name.png")

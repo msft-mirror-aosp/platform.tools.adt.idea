@@ -30,13 +30,22 @@ internal object DeviceSkinResolver {
    * @param deviceArtResources the device-art-resources subdirectory, under the Android Studio application directory, containing the skins
    *   shipped with Studio
    * @return an absolute path if imageSkins, sdk, and deviceArtResources are absolute. Returns deviceSkin as is if it's already absolute,
-   *   the empty path, _no_skin, or if both sdk and deviceArtResources are null.
+   *   the empty path, _no_skin, or if both sdk and deviceArtResources are null. Returns _no_skin if deviceSkin fails
+   *   [SkinUtils.isValidSkinPath], has no file name, or resolves to or outside the target skins directory.
    */
   fun resolve(deviceSkin: Path, imageSkins: Iterable<Path>, sdk: Path?, deviceArtResources: Path?): Path {
+    val fileSystem = deviceSkin.fileSystem
+    val noSkin = SkinUtils.noSkin(fileSystem)
+    if (!SkinUtils.isValidSkinPath(deviceSkin.toString())) {
+      return noSkin
+    }
+    val emptyPath = fileSystem.getPath("")
     when {
+      deviceSkin.fileName == null -> return noSkin
       deviceSkin.isAbsolute -> return deviceSkin
-      deviceSkin == Path.of("") -> return deviceSkin
-      deviceSkin == SkinUtils.noSkin() -> return deviceSkin
+      deviceSkin == emptyPath -> return deviceSkin
+      deviceSkin == noSkin -> return deviceSkin
+      deviceSkin.normalize() == emptyPath -> return noSkin
     }
 
     val imageSkin = imageSkins.find { it.endsWith(deviceSkin) }
@@ -46,18 +55,24 @@ internal object DeviceSkinResolver {
     }
 
     return when {
-      sdk != null -> sdk.resolve("skins").resolve(deviceSkin)
-      deviceArtResources != null -> deviceArtResources.resolve(convertWearOsFileName(deviceSkin))
+      sdk != null -> resolveWithin(sdk.resolve("skins"), deviceSkin.toString()) ?: noSkin
+      deviceArtResources != null -> convertWearOsFileName(deviceSkin)?.let { resolveWithin(deviceArtResources, it) } ?: noSkin
       else -> deviceSkin
     }
   }
 
-  private fun convertWearOsFileName(deviceSkin: Path): Path =
-    when (deviceSkin.fileName) {
-      Path.of("WearLargeRound") -> Path.of("wearos_large_round")
-      Path.of("WearRect") -> Path.of("wearos_rect")
-      Path.of("WearSmallRound") -> Path.of("wearos_small_round")
-      Path.of("WearSquare") -> Path.of("wearos_square")
-      else -> deviceSkin.fileName
+  private fun resolveWithin(baseDir: Path, relative: String): Path? {
+    val normalizedBase = baseDir.normalize()
+    val resolved = normalizedBase.resolve(relative).normalize()
+    return resolved.takeIf { it != normalizedBase && it.startsWith(normalizedBase) }
+  }
+
+  private fun convertWearOsFileName(deviceSkin: Path): String? =
+    when (val fileName = deviceSkin.fileName?.toString()) {
+      "WearLargeRound" -> "wearos_large_round"
+      "WearRect" -> "wearos_rect"
+      "WearSmallRound" -> "wearos_small_round"
+      "WearSquare" -> "wearos_square"
+      else -> fileName
     }
 }
