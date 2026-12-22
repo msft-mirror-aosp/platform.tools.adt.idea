@@ -53,9 +53,10 @@ import org.junit.runners.Parameterized.Parameters
 class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
   /**
    * Whether `KeyEventMessage` modifier keys are expected to carry side-specific meta bits (e.g. [AMETA_CTRL_LEFT_ON]). Android's
-   * `InputReader` sets them for uinput virtual keyboard events, whereas direct `InputManager` injection only sets the generic bits.
+   * `InputReader` sets them for uinput virtual keyboard events, whereas direct `InputManager` injection only sets the generic bits. The
+   * agent restricts `VirtualKeyboard` to `feature_level >= 29` (`controller.cc`).
    */
-  private val includeSideMetaForKeyEvents: Boolean = useUInput
+  private val includeSideMetaForKeyEvents: Boolean = useUInput && agentRule.androidVersion.featureLevel >= 29
 
   /**
    * Whether pointer events go through `VirtualTablet` rather than `InputManager`. The agent restricts `VirtualTablet` to `feature_level >
@@ -393,7 +394,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
         waitForLogs(
           listOf(
             ".*: TOUCH EVENT: ACTION_MOVE ${outsideRight.clampedCoordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
-            ".*: TOUCH EVENT: ACTION_UP ${outsideRight.clampedCoordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
+            ".*: TOUCH EVENT: ACTION_UP ${outsideRight.clampedCoordinates} p=${actionUpPressurePattern()} t=$touchToolType $TOUCH_METADATA",
           ),
           INPUT_TIMEOUT,
         )
@@ -548,7 +549,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
         waitForLogs(
           listOf(
             ".*: TOUCH EVENT: ACTION_POINTER_UP\\(0\\) ${p2.coordinates} p=1\\.0 t=$touchToolType ${p2.mirroredCoordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
-            ".*: TOUCH EVENT: ACTION_UP ${p2.mirroredCoordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
+            ".*: TOUCH EVENT: ACTION_UP ${p2.mirroredCoordinates} p=${actionUpPressurePattern()} t=$touchToolType $TOUCH_METADATA",
           ),
           INPUT_TIMEOUT,
         )
@@ -556,7 +557,7 @@ class ScreenSharingAgentInputTest(private val useUInput: Boolean) {
         waitForLogs(
           listOf(
             ".*: TOUCH EVENT: ACTION_POINTER_UP\\(1\\) ${p2.coordinates} p=1\\.0 t=$touchToolType ${p2.mirroredCoordinates} p=0\\.0 t=$touchToolType $TOUCH_METADATA",
-            ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=1\\.0 t=$touchToolType $TOUCH_METADATA",
+            ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=${actionUpPressurePattern()} t=$touchToolType $TOUCH_METADATA",
           ),
           INPUT_TIMEOUT,
         )
@@ -794,8 +795,13 @@ internal fun Point.releaseLog(view: DeviceView = deviceView, toolType: Int = TOO
 internal fun Point.dragToLog(view: DeviceView = deviceView, toolType: Int = TOOL_TYPE_FINGER): String =
   logForTouchEventAction("ACTION_MOVE", view, toolType)
 
-private fun Point.logForTouchEventAction(action: String, view: DeviceView, toolType: Int): String =
-  ".*: TOUCH EVENT: $action ${coordinatesOn(view)} p=1\\.0 t=$toolType $TOUCH_METADATA"
+// Some OEM input pipelines (e.g. Fujitsu) rewrite injected ACTION_UP pressure from 1.0 (e.g. to 0.1) before delivering the event.
+internal fun actionUpPressurePattern(): String = if (ScreenSharingAgentRule.shared.isPhysicalDevice) """(?:0\.\d+|1\.0)""" else """1\.0"""
+
+private fun Point.logForTouchEventAction(action: String, view: DeviceView, toolType: Int): String {
+  val pressure = if (action == "ACTION_UP") actionUpPressurePattern() else """1\.0"""
+  return ".*: TOUCH EVENT: $action ${coordinatesOn(view)} p=$pressure t=$toolType $TOUCH_METADATA"
+}
 
 internal val Char.androidCode: Int
   get() {

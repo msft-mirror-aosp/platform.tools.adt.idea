@@ -307,6 +307,21 @@ class ScreenSharingAgentRule(
    * session, and waits until the agent connects.
    */
   fun startAgent(overrideFlags: (Disposable) -> Unit = {}) {
+    startAgentOrReturnExitCode(overrideFlags)?.let { exitCode ->
+      error("Screen sharing agent terminated with code $exitCode before connecting")
+    }
+  }
+
+  /**
+   * Stops the current agent session (if running) and tries to start a new one with [overrideFlags]. Returns `null` if the agent connected,
+   * or the agent's exit code if it terminated before connecting (leaving no active session).
+   */
+  fun tryRestartAgent(overrideFlags: (Disposable) -> Unit = {}): Int? {
+    stopAgent()
+    return startAgentOrReturnExitCode(overrideFlags)
+  }
+
+  private fun startAgentOrReturnExitCode(overrideFlags: (Disposable) -> Unit): Int? {
     check(sessionDisposable == null) { "An agent session is already running; call stopAgent() first" }
     val disposable = Disposer.newDisposable("ScreenSharingAgentSession")
     Disposer.register(disposableRule.disposable, disposable)
@@ -316,13 +331,31 @@ class ScreenSharingAgentRule(
       distinctFramesRendered = 0
       lastRenderedFrameNumber = 0u
 
+      val exitCodeRef = AtomicReference<Int>()
+      val disconnected = AtomicBoolean(false)
       val deviceClient = createDeviceClient(disposable)
+      deviceClient.addAgentTerminationListener(
+        object : DeviceClient.AgentTerminationListener {
+          override fun agentTerminated(exitCode: Int) {
+            exitCodeRef.compareAndSet(null, exitCode)
+          }
+
+          override fun deviceDisconnected() {
+            disconnected.set(true)
+          }
+        }
+      )
       deviceView = DeviceView(disposable, deviceClient, projectRule.project, PRIMARY_DISPLAY_ID, DisplayType.INTERNAL, Dimension(), 0)
 
       fakeUi = FakeUi(deviceView.wrapInScrollPane(200, 300))
       fakeUi.render()
 
-      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { deviceView.isConnected }
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) { deviceView.isConnected || exitCodeRef.get() != null || disconnected.get() }
+      if (!deviceView.isConnected) {
+        val exitCode = checkNotNull(exitCodeRef.get()) { "Device disconnected before screen sharing agent connected" }
+        stopAgent()
+        return exitCode
+      }
 
       // The frame listener is called every time the view is painted, even when the video frame hasn't changed.
       deviceView.addFrameListener { frameNumber, _, _, _ ->
@@ -331,6 +364,7 @@ class ScreenSharingAgentRule(
           distinctFramesRendered++
         }
       }
+      return null
     } catch (t: Throwable) {
       runCatching { stopAgent() }.onFailure(t::addSuppressed)
       throw t

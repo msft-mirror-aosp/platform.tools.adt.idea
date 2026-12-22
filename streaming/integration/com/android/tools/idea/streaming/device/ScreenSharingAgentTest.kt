@@ -32,6 +32,7 @@ import com.android.tools.idea.testing.flags.overrideForTest
 import com.android.tools.tests.IdeaTestSuiteBase
 import com.android.utils.executeWithRetries
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.ide.CopyPasteManager
@@ -199,8 +200,11 @@ class ScreenSharingAgentTest {
       val displaySize = deviceView.deviceDisplaySize
       val expectedAspectRatio = displaySize.width.toDouble() / displaySize.height
 
-      // Enlarge the view to trigger SetMaxVideoResolutionMessage and verify the decoded frame grows while preserving aspect ratio.
-      fakeUi.root.setSize(originalRootSize.width * 2, originalRootSize.height * 2)
+      // Enlarge the view by 3x (not 2x) to trigger SetMaxVideoResolutionMessage and verify the decoded frame grows while preserving aspect
+      // ratio. ComputeVideoSize doubles max_video_resolution when either dimension is below half of min(display_size,
+      // codec.max_resolution), so a 2x resize that crosses that threshold (e.g. 200x300 -> 400x600 on a 720x1280 display with a 1920x1088
+      // codec) yields the exact same encoded video size.
+      fakeUi.root.setSize(originalRootSize.width * 3, originalRootSize.height * 3)
       fakeUi.layoutAndDispatchEvents()
       PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
       waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
@@ -284,7 +288,7 @@ class ScreenSharingAgentTest {
             waitForLogs(
               listOf(
                 ".*: TOUCH EVENT: ACTION_DOWN $expectedCoords p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA",
-                ".*: TOUCH EVENT: ACTION_UP $expectedCoords p=1\\.0 t=$TOOL_TYPE_FINGER $TOUCH_METADATA",
+                ".*: TOUCH EVENT: ACTION_UP $expectedCoords p=${actionUpPressurePattern()} t=$TOOL_TYPE_FINGER $TOUCH_METADATA",
               ),
               INPUT_TIMEOUT,
             )
@@ -447,6 +451,7 @@ class ScreenSharingAgentTest {
 
   @Test
   fun secondaryOverlayDisplay() {
+    assumeTrue("Requires API 29+ for secondary display notifications", agentRule.androidVersion.featureLevel >= 29)
     withSecondaryOverlayDisplay { overlayDisplay, secondaryView, _ ->
       assertThat(overlayDisplay.size).isEqualTo(Dimension(720, 1280))
       assertThat(overlayDisplay.type).isEqualTo(DisplayType.OVERLAY)
@@ -719,7 +724,16 @@ class ScreenSharingAgentTest {
         if (agentRule.androidVersion.featureLevel >= 34) add("av01")
       }
       for (codec in codecs) {
-        agentRule.restartAgent { StudioFlags.DEVICE_MIRRORING_VIDEO_CODEC.overrideForTest(codec, it) }
+        val overrideFlags: (Disposable) -> Unit = { StudioFlags.DEVICE_MIRRORING_VIDEO_CODEC.overrideForTest(codec, it) }
+        if (agentRule.isPhysicalDevice && codec != "vp8") {
+          val exitCode = agentRule.tryRestartAgent(overrideFlags)
+          if (exitCode == AGENT_VIDEO_ENCODER_NOT_FOUND) {
+            continue
+          }
+          check(exitCode == null) { "Screen sharing agent terminated with code $exitCode for codec $codec" }
+        } else {
+          agentRule.restartAgent(overrideFlags)
+        }
         val process = checkNotNull(agentRule.getAgentProcess()) { "Screen sharing agent is not running for codec $codec" }
         assertThat(process.second).contains("--codec=$codec")
         waitForFirstFrame()
@@ -1245,7 +1259,7 @@ class ScreenSharingAgentTest {
         waitForLogs(
           listOf(
             ".*: MOTION EVENT: ACTION_BUTTON_RELEASE ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x0 abtn=0x1",
-            ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x0 abtn=0x0",
+            ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=${actionUpPressurePattern()} t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x0 abtn=0x0",
           ),
           INPUT_TIMEOUT,
         )
@@ -1267,7 +1281,7 @@ class ScreenSharingAgentTest {
         waitForLogs(
           listOf(
             ".*: MOTION EVENT: ACTION_BUTTON_RELEASE ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x0 abtn=0x2",
-            ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=1\\.0 t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x0 abtn=0x0",
+            ".*: TOUCH EVENT: ACTION_UP ${p2.coordinates} p=${actionUpPressurePattern()} t=$TOOL_TYPE_STYLUS src=0x2002 btn=0x0 abtn=0x0",
           ),
           INPUT_TIMEOUT,
         )
