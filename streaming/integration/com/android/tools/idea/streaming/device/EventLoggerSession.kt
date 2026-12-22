@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.streaming.device
 
+import com.android.adblib.AdbFailResponseException
 import com.android.adblib.DeviceSelector
 import com.android.adblib.SocketSpec
 import com.android.adblib.withErrorTimeout
@@ -57,6 +58,8 @@ internal val SHORT_DEVICE_OPERATION_TIMEOUT = 10.seconds
  * @param logClipboard if true, the app logs clipboard text whenever the device clipboard changes while the app is focused
  * @param setClipboard if non-null, the app writes this text to the device clipboard once focused
  * @param displayId if non-null, launches the activity on the specified display via `am start --display`
+ * @param useExplicitReversePort if true, passes the host's ephemeral port instead of `tcp:0` as the device-side reverse-forward port
+ *   (Direct Access's `adb-proxy` `ReverseForwardStream` echoes `"0"` for `tcp:0` instead of the port assigned by `ServerSocket(0)`)
  */
 internal fun runEventLogger(
   deviceSerial: String,
@@ -65,6 +68,7 @@ internal fun runEventLogger(
   logClipboard: Boolean = false,
   setClipboard: String? = null,
   displayId: Int? = null,
+  useExplicitReversePort: Boolean = false,
   block: EventLogStream.() -> Unit,
 ) {
   val extras = buildString {
@@ -78,30 +82,34 @@ internal fun runEventLogger(
   while (true) {
     var started = false
     try {
-      runEventLoggerOnce(deviceSerial, extras, displayId) {
+      runEventLoggerOnce(deviceSerial, extras, displayId, useExplicitReversePort) {
         started = true
         block()
       }
       return
     } catch (e: Exception) {
-      if (e !is InterruptedException && e !is TimeoutException) {
-        throw e
-      }
+      val failure =
+        when (e) {
+          is InterruptedException,
+          is TimeoutException -> e
+          is ReverseForwardSetupException -> e.cause
+          else -> throw e
+        }
       // Retry transient launch stalls (e.g. launching on a freshly added display while its home transition is still pending).
       if (started || attempt >= EVENT_LOGGER_START_MAX_RETRIES) {
         if (!started) {
-          priorFailures.forEach(e::addSuppressed)
+          priorFailures.forEach(failure::addSuppressed)
         }
-        throw e
+        throw failure
       }
       TestLogger.log(
         "EventLogger start attempt %d/%d failed (displayId=%s): %s",
         attempt,
         EVENT_LOGGER_START_MAX_RETRIES,
         displayId,
-        e.message,
+        failure.message,
       )
-      priorFailures.add(e)
+      priorFailures.add(failure)
       attempt++
     }
   }
@@ -111,6 +119,7 @@ private fun runEventLoggerOnce(
   deviceSerial: String,
   extras: String,
   displayId: Int?,
+  useExplicitReversePort: Boolean,
   block: EventLogStream.() -> Unit,
 ) {
   EventLogStream().use { eventStream ->
@@ -119,12 +128,34 @@ private fun runEventLoggerOnce(
     val hostPort = eventStream.port
     val devicePort = runBlocking {
       session.withErrorTimeout(SHORT_DEVICE_OPERATION_TIMEOUT.toJavaDuration()) {
-        // Pass rebind = true (matching `adb reverse` without `--no-rebind`): the ADB host server keys reverse forwards by the literal
-        // "tcp:0" string, so a second `norebind` call skips allowlisting the new local port while adbd still opens it, crashing the server.
-        checkNotNull(session.deviceServices.reverseForward(device, SocketSpec.Tcp(0), SocketSpec.Tcp(hostPort), rebind = true)) {
-            "ADB reverse forward did not return a device port on $deviceSerial"
+        if (useExplicitReversePort) {
+          // Direct Access's adb-proxy ReverseForwardStream binds tcp:0 but echoes "0" instead of the assigned port. Pass the host's
+          // ephemeral port explicitly; retries in runEventLogger allocate a fresh hostPort if it happens to be busy.
+          val returned =
+            try {
+              session.deviceServices.reverseForward(device, SocketSpec.Tcp(hostPort), SocketSpec.Tcp(hostPort), rebind = true)
+            } catch (e: AdbFailResponseException) {
+              throw ReverseForwardSetupException(e)
+            }
+          check(returned == null || returned == hostPort.toString()) {
+            "Unexpected ADB reverse forward port '$returned' for requested port $hostPort on $deviceSerial"
           }
-          .toInt()
+          hostPort
+        } else {
+          // Pass rebind = true (matching `adb reverse` without `--no-rebind`): the ADB host server keys reverse forwards by the literal
+          // "tcp:0" string, so a second `norebind` call skips allowlisting the new local port while adbd still opens it, crashing the
+          // server.
+          val returned =
+            checkNotNull(session.deviceServices.reverseForward(device, SocketSpec.Tcp(0), SocketSpec.Tcp(hostPort), rebind = true)) {
+              "ADB reverse forward did not return a device port on $deviceSerial"
+            }
+          val port = returned.toIntOrNull()
+          check(port != null && port in 1..65535) {
+            "ADB reverse forward returned invalid device port '$returned' on $deviceSerial " +
+              "(if targeting a remote device, use SCREEN_SHARING_AGENT_TEST_REMOTE_DEVICE or SCREEN_SHARING_AGENT_TEST_REMOTE_RESERVATION)."
+          }
+          port
+        }
       }
     }
     var primaryFailure: Throwable? = null
@@ -172,6 +203,8 @@ private fun runEventLoggerOnce(
     }
   }
 }
+
+private class ReverseForwardSetupException(override val cause: AdbFailResponseException) : Exception(cause)
 
 /** Receives events logged by the event logger app through a loopback TCP socket. */
 internal class EventLogStream : AutoCloseable {

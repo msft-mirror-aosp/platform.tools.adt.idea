@@ -52,6 +52,7 @@ import com.android.tools.testlib.Emulator
 import com.android.utils.executeWithRetries
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.DisposableRule
@@ -59,18 +60,22 @@ import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.RuleChain
+import com.intellij.testFramework.replaceService
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.EDT
 import icons.StudioIcons
 import java.awt.Component
 import java.awt.Dimension
 import java.io.IOException
+import java.lang.reflect.Proxy
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import javax.sound.sampled.AudioFormat
+import javax.sound.sampled.SourceDataLine
 import javax.swing.JScrollPane
 import kotlin.test.fail
 import kotlin.time.Duration
@@ -120,18 +125,56 @@ internal fun runCheckedAdbShellCommand(
   return output.stdout
 }
 
+private fun createNoOpSourceDataLine(): SourceDataLine {
+  var open = false
+  var format: AudioFormat? = null
+  return Proxy.newProxyInstance(SourceDataLine::class.java.classLoader, arrayOf(SourceDataLine::class.java)) { proxy, method, args ->
+    when (method.name) {
+      "open" -> {
+        format = args?.firstOrNull() as? AudioFormat
+        open = true
+        null
+      }
+      "write" -> args[2] as Int
+      "close" -> {
+        open = false
+        null
+      }
+      "isOpen" -> open
+      "getFormat" -> format
+      "start",
+      "stop",
+      "flush",
+      "drain" -> null
+      "toString" -> "NoOpSourceDataLine"
+      "hashCode" -> System.identityHashCode(proxy)
+      "equals" -> proxy === args[0]
+      else -> throw UnsupportedOperationException("Unexpected SourceDataLine call: ${method.name}")
+    }
+  } as SourceDataLine
+}
+
 /**
- * Starts an emulator (or connects to an already-authorized physical device via the host ADB server when [physicalDeviceSerial] is set),
- * creates a [DeviceView] that starts screen sharing on it, and installs the event logger app. Intended to be used as a class rule since
- * starting an emulator is expensive. The test class using this rule has to be annotated with `@RunsInEdt`.
+ * Starts an emulator (or connects to an already-authorized physical device via the host ADB server when [physicalDeviceSerial] is set, or
+ * reserves/connects a remote physical device via `android device remote` when [remoteDeviceSpec] is set), creates a [DeviceView] that
+ * starts screen sharing on it, and installs the event logger app. Intended to be used as a class rule since starting an emulator or
+ * reserving a remote device is expensive. The test class using this rule has to be annotated with `@RunsInEdt`.
  */
 class ScreenSharingAgentRule(
   private val systemImage: Emulator.SystemImage = DEFAULT_SYSTEM_IMAGE,
   private val avdConfigOverrides: Map<String, String> = PIXEL_10_PRO_XL_AVD_CONFIG,
   private val deviceModel: String = "Pixel 10 Pro XL",
   private val physicalDeviceSerial: String? = null,
+  private val remoteDeviceSpec: RemoteDeviceSpec? = null,
 ) : TestRule {
-  val isPhysicalDevice: Boolean = physicalDeviceSerial != null
+  init {
+    require(physicalDeviceSerial == null || remoteDeviceSpec == null) {
+      "Specify either physicalDeviceSerial or remoteDeviceSpec, not both."
+    }
+  }
+
+  val isRemoteDevice: Boolean = remoteDeviceSpec != null
+  val isPhysicalDevice: Boolean = physicalDeviceSerial != null || isRemoteDevice
 
   lateinit var androidVersion: AndroidVersion
     private set
@@ -170,6 +213,7 @@ class ScreenSharingAgentRule(
 
   private var adb: Adb? = null
   private var emulator: Emulator? = null
+  private var remoteDeviceConnection: RemoteDeviceConnection? = null
   private val installedPackages = linkedSetOf<String>()
   private val savedGlobalSettings = mutableMapOf<String, String>()
   private lateinit var deviceAbi: String
@@ -177,6 +221,7 @@ class ScreenSharingAgentRule(
   private var distinctFramesRendered = 0
   private var lastRenderedFrameNumber = 0u
   private var flagDisposable: Disposable? = null
+  private var audioServiceDisposable: Disposable? = null
   private var uinputFlagDisposable: Disposable? = null
   private var sessionDisposable: Disposable? = null
   private var refCount = 0
@@ -441,7 +486,7 @@ class ScreenSharingAgentRule(
 
   private fun createDeviceClient(disposable: Disposable): DeviceClient {
     return DeviceClient(
-        DeviceId("PhysicalDevice", false, "serial=$deviceSerial"),
+        DeviceId("PhysicalDevice", isRemoteDevice, "serial=$deviceSerial"),
         deviceSerial,
         emptyDeviceConfiguration,
         deviceAbi,
@@ -471,10 +516,24 @@ class ScreenSharingAgentRule(
     StudioFlags.DEVICE_MIRRORING_AGENT_LOG_LEVEL.overrideForTest("debug", disposable)
     StudioFlags.DEVICE_MIRRORING_TRACE_CLIPBOARD_SYNCHRONIZATION.overrideForTest(true, disposable)
 
-    if (physicalDeviceSerial != null) {
-      setUpPhysicalDevice(physicalDeviceSerial)
-    } else {
-      setUpEmulator()
+    if (isRemoteDevice) {
+      // Remote devices start audio streaming unconditionally on connect; replace AudioSystemService with a no-op sink so headless hosts do
+      // not fail opening a hardware output line (audioStreaming() temporarily overrides it with its own recording sink).
+      val audioDisposable = Disposer.newDisposable("ScreenSharingAgentAudioService").also { audioServiceDisposable = it }
+      ApplicationManager.getApplication()
+        .replaceService(
+          AudioSystemService::class.java,
+          object : AudioSystemService() {
+            override fun getSourceDataLine(audioFormat: AudioFormat): SourceDataLine = createNoOpSourceDataLine()
+          },
+          audioDisposable,
+        )
+    }
+
+    when {
+      physicalDeviceSerial != null -> setUpPhysicalDevice(physicalDeviceSerial)
+      remoteDeviceSpec != null -> setUpRemoteDevice(remoteDeviceSpec)
+      else -> setUpEmulator()
     }
 
     // Disable window/transition animations and error/ANR dialogs, and dismiss any system dialog
@@ -528,17 +587,26 @@ class ScreenSharingAgentRule(
     }
   }
 
-  private fun setUpPhysicalDevice(serial: String) {
+  private fun setUpRemoteDevice(spec: RemoteDeviceSpec) {
+    val connection = RemoteDeviceConnection(spec).also { remoteDeviceConnection = it }
+    val serial = connection.connect()
+    check(isAdbPortListening()) { "No ADB server is listening on port $ADB_SERVER_PORT after connecting remote device '$serial'." }
+    setUpPhysicalDevice(serial, waitForOnline = true)
+  }
+
+  private fun setUpPhysicalDevice(serial: String, waitForOnline: Boolean = false) {
     deviceSerial = serial
-    val state =
-      try {
-        runBlocking {
-          adbSession.withErrorTimeout(SHORT_DEVICE_OPERATION_TIMEOUT.toJavaDuration()) { adbSession.hostServices.getState(deviceSelector) }
+    if (waitForOnline) {
+      waitForDeviceOnline(serial)
+    } else {
+      val state =
+        try {
+          queryDeviceState()
+        } catch (e: AdbFailResponseException) {
+          throw IllegalStateException("Device '$serial' is not connected or not in 'device' state (check 'adb devices'): ${e.message}", e)
         }
-      } catch (e: AdbFailResponseException) {
-        throw IllegalStateException("Device '$serial' is not connected or not in 'device' state (check 'adb devices'): ${e.message}", e)
-      }
-    check(state == DeviceState.ONLINE) { "Device '$serial' is in state '${state.state}'; expected 'device' (connected and authorized)." }
+      check(state == DeviceState.ONLINE) { "Device '$serial' is in state '${state.state}'; expected 'device' (connected and authorized)." }
+    }
     check(getAgentProcess() == null) {
       "Screen sharing agent is already running on '$serial'; stop mirroring before running the test."
     }
@@ -559,12 +627,40 @@ class ScreenSharingAgentRule(
         ?: error("Failed to determine AndroidVersion from '$serial' properties: $versionProps")
     val manufacturer = props["ro.product.manufacturer"]?.ifEmpty { "Unknown" } ?: "Unknown"
     val model = props["ro.product.model"]?.ifEmpty { serial } ?: serial
-    emptyDeviceConfiguration = createDeviceConfiguration(androidVersion, manufacturer, model)
+    emptyDeviceConfiguration = createDeviceConfiguration(androidVersion, manufacturer, model, isRemote = isRemoteDevice)
     hasRoot = probeRootAccess()
 
     savedGlobalSettings.clear()
     for (key in MUTATED_GLOBAL_SETTINGS) {
       savedGlobalSettings[key] = getSetting("global", key)
+    }
+  }
+
+  private fun queryDeviceState(): DeviceState = runBlocking {
+    adbSession.withErrorTimeout(SHORT_DEVICE_OPERATION_TIMEOUT.toJavaDuration()) { adbSession.hostServices.getState(deviceSelector) }
+  }
+
+  private fun waitForDeviceOnline(serial: String) {
+    var lastStatus = "unknown"
+    try {
+      waitForCondition(LONG_DEVICE_OPERATION_TIMEOUT) {
+        try {
+          val state = queryDeviceState()
+          lastStatus = "state '${state.state}'"
+          state == DeviceState.ONLINE
+        } catch (e: IOException) {
+          lastStatus = e.message ?: e.javaClass.simpleName
+          false
+        } catch (e: TimeoutException) {
+          lastStatus = e.message ?: e.javaClass.simpleName
+          false
+        }
+      }
+    } catch (e: TimeoutException) {
+      throw IllegalStateException(
+        "Remote device '$serial' did not reach 'device' state within $LONG_DEVICE_OPERATION_TIMEOUT (last: $lastStatus).",
+        e,
+      )
     }
   }
 
@@ -601,6 +697,17 @@ class ScreenSharingAgentRule(
         }
         savedGlobalSettings.clear()
       }
+      runCatching {
+          audioServiceDisposable?.let {
+            audioServiceDisposable = null
+            Disposer.dispose(it)
+          }
+        }
+        .onFailure(failures::add)
+      remoteDeviceConnection?.let {
+        remoteDeviceConnection = null
+        runCatching { it.close() }.onFailure(failures::add)
+      }
     } else {
       emulator?.let {
         emulator = null
@@ -633,36 +740,78 @@ class ScreenSharingAgentRule(
   companion object {
     /**
      * Shared rule instance so multiple test classes in [ScreenSharingAgentTestSuite] reuse one emulator (or connected physical device when
-     * `screen.sharing.agent.test.device.serial` or `SCREEN_SHARING_AGENT_TEST_DEVICE_SERIAL` is set) while remaining runnable standalone.
+     * `screen.sharing.agent.test.device.serial` / `SCREEN_SHARING_AGENT_TEST_DEVICE_SERIAL` is set, or remote device via `android device
+     * remote` when `screen.sharing.agent.test.remote.device` / `SCREEN_SHARING_AGENT_TEST_REMOTE_DEVICE` or
+     * `screen.sharing.agent.test.remote.reservation` / `SCREEN_SHARING_AGENT_TEST_REMOTE_RESERVATION` is set) while remaining runnable
+     * standalone.
      */
     val shared: ScreenSharingAgentRule by lazy {
-      val serial =
-        System.getProperty(DEVICE_SERIAL_PROPERTY)?.trim()?.takeIf { it.isNotEmpty() }
-          ?: System.getenv(DEVICE_SERIAL_ENV)?.trim()?.takeIf { it.isNotEmpty() }
-      if (serial != null) {
-        ScreenSharingAgentRule(physicalDeviceSerial = serial)
-      } else {
-        check(!java.lang.Boolean.getBoolean(DEVICE_REQUIRED_PROPERTY)) {
-          "Specify a connected device serial via --test_env=$DEVICE_SERIAL_ENV=<serial> or --jvmopt=-D$DEVICE_SERIAL_PROPERTY=<serial>."
+      val serial = readConfig(DEVICE_SERIAL_PROPERTY, DEVICE_SERIAL_ENV)
+      val remoteDevice = readConfig(REMOTE_DEVICE_PROPERTY, REMOTE_DEVICE_ENV)
+      val remoteReservation = readConfig(REMOTE_RESERVATION_PROPERTY, REMOTE_RESERVATION_ENV)
+      val remoteProject = readConfig(REMOTE_PROJECT_PROPERTY, REMOTE_PROJECT_ENV)
+      val androidCli = readConfig(ANDROID_CLI_PROPERTY, ANDROID_CLI_ENV)
+      val selectedTargets = listOfNotNull(serial, remoteDevice, remoteReservation)
+      check(selectedTargets.size <= 1) {
+        "Specify at most one of $DEVICE_SERIAL_ENV, $REMOTE_DEVICE_ENV, or $REMOTE_RESERVATION_ENV."
+      }
+      val hasRemoteTarget = remoteDevice != null || remoteReservation != null
+      check(hasRemoteTarget || (remoteProject == null && androidCli == null)) {
+        "$REMOTE_PROJECT_ENV and $ANDROID_CLI_ENV require $REMOTE_DEVICE_ENV or $REMOTE_RESERVATION_ENV."
+      }
+      when {
+        serial != null -> ScreenSharingAgentRule(physicalDeviceSerial = serial)
+        hasRemoteTarget ->
+          ScreenSharingAgentRule(
+            remoteDeviceSpec =
+              RemoteDeviceSpec(
+                device = remoteDevice,
+                reservationId = remoteReservation,
+                project = remoteProject,
+                androidCliPath = androidCli ?: "android",
+              )
+          )
+        else -> {
+          check(!java.lang.Boolean.getBoolean(DEVICE_REQUIRED_PROPERTY)) {
+            "Specify a device via --test_env=$DEVICE_SERIAL_ENV=<serial>, --test_env=$REMOTE_DEVICE_ENV=<codename>/<api>, or " +
+              "--test_env=$REMOTE_RESERVATION_ENV=<id> (or the matching -D$DEVICE_SERIAL_PROPERTY / -D$REMOTE_DEVICE_PROPERTY / " +
+              "-D$REMOTE_RESERVATION_PROPERTY JVM flags)."
+          }
+          val image = System.getProperty(SYSTEM_IMAGE_PROPERTY)?.let(Emulator.SystemImage::valueOf) ?: DEFAULT_SYSTEM_IMAGE
+          ScreenSharingAgentRule(image)
         }
-        val image = System.getProperty(SYSTEM_IMAGE_PROPERTY)?.let(Emulator.SystemImage::valueOf) ?: DEFAULT_SYSTEM_IMAGE
-        ScreenSharingAgentRule(image)
       }
     }
 
     private const val DEVICE_REQUIRED_PROPERTY = "screen.sharing.agent.test.device.required"
     private const val DEVICE_SERIAL_ENV = "SCREEN_SHARING_AGENT_TEST_DEVICE_SERIAL"
     private const val DEVICE_SERIAL_PROPERTY = "screen.sharing.agent.test.device.serial"
+    private const val REMOTE_DEVICE_ENV = "SCREEN_SHARING_AGENT_TEST_REMOTE_DEVICE"
+    private const val REMOTE_DEVICE_PROPERTY = "screen.sharing.agent.test.remote.device"
+    private const val REMOTE_RESERVATION_ENV = "SCREEN_SHARING_AGENT_TEST_REMOTE_RESERVATION"
+    private const val REMOTE_RESERVATION_PROPERTY = "screen.sharing.agent.test.remote.reservation"
+    private const val REMOTE_PROJECT_ENV = "SCREEN_SHARING_AGENT_TEST_REMOTE_PROJECT"
+    private const val REMOTE_PROJECT_PROPERTY = "screen.sharing.agent.test.remote.project"
+    private const val ANDROID_CLI_ENV = "SCREEN_SHARING_AGENT_TEST_ANDROID_CLI"
+    private const val ANDROID_CLI_PROPERTY = "screen.sharing.agent.test.android.cli"
     private const val SYSTEM_IMAGE_PROPERTY = "screen.sharing.agent.test.system.image"
 
-    private fun createDeviceConfiguration(androidVersion: AndroidVersion, manufacturer: String, model: String): DeviceConfiguration =
+    private fun readConfig(property: String, env: String): String? =
+      System.getProperty(property)?.trim()?.takeIf { it.isNotEmpty() } ?: System.getenv(env)?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun createDeviceConfiguration(
+      androidVersion: AndroidVersion,
+      manufacturer: String,
+      model: String,
+      isRemote: Boolean = false,
+    ): DeviceConfiguration =
       DeviceConfiguration(
         DeviceProperties.buildForTest {
           icon = StudioIcons.DeviceExplorer.PHYSICAL_DEVICE_PHONE
           this.androidVersion = androidVersion
           this.manufacturer = manufacturer
           this.model = model
-          isRemote = false
+          this.isRemote = isRemote
         }
       )
 

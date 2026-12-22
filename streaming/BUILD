@@ -192,7 +192,7 @@ iml_test(
 
 iml_test(
     name = "ScreenSharingAgentDeviceTest",
-    size = "large",  # Runs manually against a connected physical device via the host ADB server
+    size = "large",  # Runs manually against a local or remote physical device. Remote devices are connected to via `android device remote`.
     data = [
         "//tools/adt/idea/streaming/integration/event-logger",
         "//tools/adt/idea/streaming/integration/tone-generator",
@@ -203,7 +203,12 @@ iml_test(
         "//tools/adt/idea/streaming/screen-sharing-agent:native/x86_64/libscreen-sharing-agent.so",
     ],
     jvm_flags = [
-        # Pass --test_env=SCREEN_SHARING_AGENT_TEST_DEVICE_SERIAL=<serial> (or --jvmopt=-Dscreen.sharing.agent.test.device.serial=<serial>).
+        # Local physical device: --test_env=SCREEN_SHARING_AGENT_TEST_DEVICE_SERIAL=<serial>
+        # Remote device (via `android device remote`): --test_env=HOME
+        #   and --test_env=SCREEN_SHARING_AGENT_TEST_REMOTE_DEVICE=<codename>/<api>
+        #   or --test_env=SCREEN_SHARING_AGENT_TEST_REMOTE_RESERVATION=<id>
+        #   (optional: SCREEN_SHARING_AGENT_TEST_REMOTE_PROJECT=<project>, SCREEN_SHARING_AGENT_TEST_ANDROID_CLI=<path>)
+        # Matching JVM flags (-Dscreen.sharing.agent.test.*) are also supported.
         "-Dscreen.sharing.agent.test.device.required=true",
     ],
     module = ":intellij.android.streaming.integration",
@@ -213,6 +218,18 @@ iml_test(
         "noci:studio-win",
     ],
     test_class = "com.android.tools.idea.streaming.device.ScreenSharingAgentTestSuite",
+)
+
+iml_test(
+    name = "RemoteDeviceConnectionTest",
+    size = "small",
+    module = ":intellij.android.streaming.integration",
+    tags = [
+        "noci:studio-win",
+    ],
+    tags_linux = ["block-network"],
+    tags_windows = ["manual"],
+    test_class = "com.android.tools.idea.streaming.device.RemoteDeviceConnectionTest",
 )
 
 iml_test(

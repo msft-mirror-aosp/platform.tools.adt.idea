@@ -749,6 +749,7 @@ internal fun runEventLogger(
     logClipboard,
     setClipboard,
     displayId,
+    useExplicitReversePort = ScreenSharingAgentRule.shared.isRemoteDevice,
     block,
   )
 }

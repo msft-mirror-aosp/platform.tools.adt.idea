@@ -90,9 +90,10 @@ class ScreenSharingAgentTestSuite : IdeaTestSuiteBase() {
 /**
  * Tests the functionality of the Screen Sharing Agent.
  *
- * Works by starting an emulator (or connecting to a physical device when `-Dscreen.sharing.agent.test.device.serial=<serial>` is set, e.g.
- * via `bazel test //tools/adt/idea/streaming:ScreenSharingAgentDeviceTest --test_env=SCREEN_SHARING_AGENT_TEST_DEVICE_SERIAL=<serial>`) and
- * then creating a [DeviceView] that starts screen sharing on it.
+ * Works by starting an emulator (or connecting to a physical device via `SCREEN_SHARING_AGENT_TEST_DEVICE_SERIAL`, or reserving/connecting
+ * a remote device via `android device remote` using `SCREEN_SHARING_AGENT_TEST_REMOTE_DEVICE` or
+ * `SCREEN_SHARING_AGENT_TEST_REMOTE_RESERVATION`, e.g. via `bazel test //tools/adt/idea/streaming:ScreenSharingAgentDeviceTest
+ * --test_env=SCREEN_SHARING_AGENT_TEST_DEVICE_SERIAL=<serial>`) and then creating a [DeviceView] that starts screen sharing on it.
  *
  * To debug this test in IntelliJ, run `bazel run //tools/adt/idea/streaming:ScreenSharingAgentTest_linux` first to download the system
  * image into `bazel-out/../../../external`.
@@ -752,15 +753,23 @@ class ScreenSharingAgentTest {
   @Test
   fun audioStreaming() {
     assumeTrue("Requires API 31+ for audio streaming", deviceView.deviceClient.isAudioStreamingSupported())
-    waitForFirstFrame()
+    val isRemote = agentRule.isRemoteDevice
+    if (!isRemote) {
+      waitForFirstFrame()
+    }
     val settings = DeviceMirroringSettings.getInstance()
     val originalRedirectAudio = settings.redirectAudio
-    val deviceController = checkNotNull(deviceView.deviceController)
+    var deviceController: DeviceController? = if (isRemote) null else checkNotNull(deviceView.deviceController)
     val recorder = RecordingAudioSink()
     val serviceDisposable = Disposer.newDisposable("audioStreaming")
     var savedMusicVolume: Int? = null
     var defaultRestored = false
+    var primaryFailure: Throwable? = null
     try {
+      if (isRemote) {
+        // Stop before replacing AudioSystemService so the outgoing AudioDecoder stops before the test sink is installed.
+        agentRule.stopAgent()
+      }
       ApplicationManager.getApplication()
         .replaceService(
           AudioSystemService::class.java,
@@ -769,9 +778,16 @@ class ScreenSharingAgentTest {
           },
           serviceDisposable,
         )
-      settings.redirectAudio = true
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-      runBlocking { deviceController.getDisplayConfigurations() }
+      if (isRemote) {
+        // Remote devices start audio streaming unconditionally on connect, so start a fresh session to bind the replacement sink.
+        agentRule.startAgent()
+        waitForFirstFrame()
+        deviceController = checkNotNull(deviceView.deviceController)
+      } else {
+        settings.redirectAudio = true
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        runBlocking { checkNotNull(deviceController).getDisplayConfigurations() }
+      }
 
       // Wait until the audio stream opens and delivers its first PCM frame so STREAM_MUSIC targets the active remote-submix route
       // (on API 33 RemoteSubmixReader receives volume-scaled output whose default emulator index can be very low).
@@ -793,33 +809,56 @@ class ScreenSharingAgentTest {
         assertThat(format.sampleSizeInBits).isEqualTo(16)
         assertThat(format.encoding).isEqualTo(AudioFormat.Encoding.PCM_SIGNED)
 
-        // Disabling audio redirection sends StopAudioStreamMessage and stops writing decoded PCM frames even while the tone keeps playing.
-        savedMusicVolume?.let {
-          setMusicVolume(it)
-          savedMusicVolume = null
+        if (!isRemote) {
+          // Disabling audio redirection sends StopAudioStreamMessage and stops writing decoded PCM frames even while the tone keeps
+          // playing. Remote devices ignore DeviceMirroringSettings.redirectAudio and keep audio streaming enabled while connected.
+          savedMusicVolume?.let {
+            setMusicVolume(it)
+            savedMusicVolume = null
+          }
+          settings.redirectAudio = false
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          runBlocking { checkNotNull(deviceController).getDisplayConfigurations() }
+          val quietSince = TimeSource.Monotonic.markNow()
+          waitForCondition(SHORT_DEVICE_OPERATION_TIMEOUT) {
+            quietSince.elapsedNow() >= 500.milliseconds && recorder.elapsedSinceLastWrite() >= 500.milliseconds
+          }
+          assertThat(deviceView.isConnected).isTrue()
         }
-        settings.redirectAudio = false
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        runBlocking { deviceController.getDisplayConfigurations() }
-        val quietSince = TimeSource.Monotonic.markNow()
-        waitForCondition(SHORT_DEVICE_OPERATION_TIMEOUT) {
-          quietSince.elapsedNow() >= 500.milliseconds && recorder.elapsedSinceLastWrite() >= 500.milliseconds
-        }
-        assertThat(deviceView.isConnected).isTrue()
       }
-      settings.redirectAudio = originalRedirectAudio
-      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-      defaultRestored = true
-    } finally {
-      savedMusicVolume?.let { runCatching { setMusicVolume(it) } }
-      if (!defaultRestored) {
-        settings.redirectAudio = false
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        runCatching { runBlocking { deviceController.getDisplayConfigurations() } }
+      if (!isRemote) {
         settings.redirectAudio = originalRedirectAudio
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        defaultRestored = true
       }
-      Disposer.dispose(serviceDisposable)
+    } catch (t: Throwable) {
+      primaryFailure = t
+      throw t
+    } finally {
+      val teardownFailures = mutableListOf<Throwable>()
+      savedMusicVolume?.let { runCatching { setMusicVolume(it) }.onFailure(teardownFailures::add) }
+      if (isRemote) {
+        // Stop before restoring AudioSystemService so AudioDecoder stops referencing the test sink, then restart for subsequent tests.
+        runCatching { agentRule.stopAgent() }.onFailure(teardownFailures::add)
+        runCatching { Disposer.dispose(serviceDisposable) }.onFailure(teardownFailures::add)
+        runCatching { agentRule.startAgent() }.onFailure(teardownFailures::add)
+      } else {
+        if (!defaultRestored) {
+          settings.redirectAudio = false
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+          deviceController?.let { controller -> runCatching { runBlocking { controller.getDisplayConfigurations() } } }
+          settings.redirectAudio = originalRedirectAudio
+          PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        }
+        runCatching { Disposer.dispose(serviceDisposable) }.onFailure(teardownFailures::add)
+      }
+      if (primaryFailure != null) {
+        teardownFailures.forEach(primaryFailure::addSuppressed)
+      } else if (teardownFailures.isNotEmpty()) {
+        val first = teardownFailures.first()
+        teardownFailures.drop(1).forEach(first::addSuppressed)
+        throw first
+      }
     }
   }
 
