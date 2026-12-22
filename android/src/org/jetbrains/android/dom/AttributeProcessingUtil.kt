@@ -727,6 +727,24 @@ object AttributeProcessingUtil {
     }
   }
 
+  /**
+   * Returns true if [element] is inside an `AndroidManifest.xml` and declares a `@Styleable` whose attribute definitions actually resolve
+   * in [facet].
+   */
+  @JvmStatic
+  fun hasResolvedManifestStyleable(element: AndroidDomElement, facet: AndroidFacet): Boolean {
+    if (element.getParentOfType(Manifest::class.java, false) == null) return false
+    val styleableAnnotation = element.getAnnotation(Styleable::class.java) ?: return false
+    val isSystem = styleableAnnotation.packageName == ANDROID_PKG
+    val definitions =
+      if (isSystem) {
+        ModuleResourceManagers.getInstance(facet).getFrameworkResourceManager()?.getAttributeDefinitions() ?: return false
+      } else {
+        ModuleResourceManagers.getInstance(facet).getLocalResourceManager().attributeDefinitions
+      }
+    return styleableAnnotation.value.isNotEmpty() && styleableAnnotation.value.all { definitions.getStyleableByName(it) != null }
+  }
+
   private fun registerExistingAttributes(
     facet: AndroidFacet,
     tag: XmlTag,
@@ -734,11 +752,21 @@ object AttributeProcessingUtil {
     callback: AttributeProcessor,
   ): MutableSet<XmlName> {
     val result: MutableSet<XmlName> = mutableSetOf()
+    // Manifest elements with a resolved @Styleable have a closed framework attribute schema;
+    // only register tools: attributes here so invalid android: attributes (such as
+    // android:required on <uses-permission> or skippedAttributes on <queries><intent><data>)
+    // fall through to AndroidAnyAttributeDescriptor and are flagged by
+    // AndroidUnknownAttributeInspection.
+    val restrictToToolsNamespace = hasResolvedManifestStyleable(element, facet)
 
     for (attr in tag.attributes) {
       val localName = attr.localName
 
-      if (!localName.endsWith(CompletionUtil.DUMMY_IDENTIFIER_TRIMMED) && attr.namespacePrefix != "xmlns") {
+      if (
+        !localName.endsWith(CompletionUtil.DUMMY_IDENTIFIER_TRIMMED) &&
+          attr.namespacePrefix != "xmlns" &&
+          (!restrictToToolsNamespace || attr.namespace == TOOLS_URI)
+      ) {
         val attrDef = AndroidDomUtil.getAttributeDefinition(facet, attr)
 
         if (attrDef != null) {

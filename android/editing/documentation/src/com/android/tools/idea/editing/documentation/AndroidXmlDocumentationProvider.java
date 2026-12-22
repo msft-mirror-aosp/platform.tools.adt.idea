@@ -32,6 +32,7 @@ import com.intellij.lang.documentation.DocumentationProvider;
 import com.intellij.lang.xml.XMLLanguage;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.ModuleUtilCore;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.Ref;
 import com.intellij.openapi.util.text.StringUtil;
@@ -75,6 +76,7 @@ import org.jetbrains.android.util.AndroidUtils;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 public class AndroidXmlDocumentationProvider implements DocumentationProvider {
   private static final Key<SoftReference<Map<XmlName, CachedValue<String>>>> ANDROID_ATTRIBUTE_DOCUMENTATION_CACHE_KEY =
@@ -292,9 +294,11 @@ public class AndroidXmlDocumentationProvider implements DocumentationProvider {
 
       CachedValue<String> cachedValue = CachedValuesManager.getManager(originalElement.getProject()).createCachedValue(
         () -> {
-          Pair<AttributeDefinition, String> pair = findAttributeDefinition(originalElement, facet, finalNamespace, localName);
-          String doc = pair != null ? generateDocForXmlAttribute(pair.getFirst(), pair.getSecond()) : null;
-          return CachedValueProvider.Result.create(doc, PsiModificationTracker.MODIFICATION_COUNT);
+          String doc = generateDocForAttribute(originalElement, facet, finalNamespace, localName);
+          return CachedValueProvider.Result.create(
+            doc,
+            PsiModificationTracker.MODIFICATION_COUNT,
+            DumbService.getInstance(originalElement.getProject()).getModificationTracker());
         }, false);
       if (cachedDocsMap == null) {
         cachedDocsMap = new HashMap<>();
@@ -304,6 +308,16 @@ public class AndroidXmlDocumentationProvider implements DocumentationProvider {
       return cachedValue.getValue();
     }
     return null;
+  }
+
+  @VisibleForTesting
+  @Nullable
+  static String generateDocForAttribute(@NotNull PsiElement originalElement,
+                                        @NotNull AndroidFacet facet,
+                                        @NotNull String namespace,
+                                        @NotNull String localName) {
+    Pair<AttributeDefinition, String> pair = findAttributeDefinition(originalElement, facet, namespace, localName);
+    return pair != null ? generateDocForXmlAttribute(pair.getFirst(), pair.getSecond()) : null;
   }
 
   @Nullable
@@ -342,6 +356,10 @@ public class AndroidXmlDocumentationProvider implements DocumentationProvider {
 
     if (pair != null) {
       return pair;
+    }
+    if (!DumbService.isDumb(facet.getModule().getProject()) &&
+        AttributeProcessingUtil.hasResolvedManifestStyleable((AndroidDomElement)parentDomElement, facet)) {
+      return null;
     }
     AttributeDefinition attrDef = findAttributeDefinitionGlobally(facet, namespace, localName);
     return attrDef != null ? Pair.of(attrDef, (String)null) : null;

@@ -955,4 +955,80 @@ public class AndroidManifestDomTest extends AndroidDomTestCase {
       "strict"
     );
   }
+
+  public void testUsesPermissionRequiredAttributeIsUnknown() {
+    VirtualFile file = myFixture.addFileToProject(
+      "AndroidManifest.xml",
+      //language=XML
+      "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+      "          package=\"p1.p2\">\n" +
+      "  <uses-permission android:name=\"android.permission.CAMERA\" <warning>android:required</warning>=\"false\"/>\n" +
+      "  <uses-permission-sdk-23 android:name=\"android.permission.CAMERA\" <warning>android:required</warning>=\"false\"/>\n" +
+      "  <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\"/>\n" +
+      "</manifest>").getVirtualFile();
+
+    myFixture.configureFromExistingVirtualFile(file);
+    myFixture.checkHighlighting();
+  }
+
+  public void testManifestToolsAttributesAllowedOnStyleableElements() {
+    VirtualFile file = myFixture.addFileToProject(
+      "AndroidManifest.xml",
+      //language=XML
+      "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+      "          xmlns:tools=\"http://schemas.android.com/tools\"\n" +
+      "          package=\"p1.p2\">\n" +
+      "  <uses-permission android:name=\"android.permission.CAMERA\" tools:ignore=\"ProtectedPermissions\"/>\n" +
+      "  <uses-sdk android:minSdkVersion=\"21\" tools:overrideLibrary=\"com.example\"/>\n" +
+      "</manifest>").getVirtualFile();
+
+    myFixture.configureFromExistingVirtualFile(file);
+    myFixture.checkHighlighting();
+  }
+
+  public void testUsesSdkUnknownAttribute() {
+    VirtualFile file = myFixture.addFileToProject(
+      "AndroidManifest.xml",
+      //language=XML
+      "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+      "          package=\"p1.p2\">\n" +
+      "  <uses-sdk android:minSdkVersion=\"21\" <warning>android:required</warning>=\"false\"/>\n" +
+      "</manifest>").getVirtualFile();
+
+    myFixture.configureFromExistingVirtualFile(file);
+    myFixture.checkHighlighting();
+  }
+
+  public void testQueriesIntentDataSkippedAttributeIsUnknown() {
+    VirtualFile file = myFixture.addFileToProject(
+      "AndroidManifest.xml",
+      //language=XML
+      "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+      "          package=\"p1.p2\">\n" +
+      "  <queries>\n" +
+      "    <intent>\n" +
+      "      <action android:name=\"android.intent.action.VIEW\"/>\n" +
+      "      <data android:mimeType=\"text/plain\" <warning>android:path</warning>=\"/foo\"/>\n" +
+      "    </intent>\n" +
+      "  </queries>\n" +
+      "</manifest>").getVirtualFile();
+
+    myFixture.configureFromExistingVirtualFile(file);
+    myFixture.checkHighlighting();
+  }
+
+  public void testUnresolvedManifestStyleablePreservesExistingAttributes() {
+    VirtualFile file = myFixture.addFileToProject(
+      "AndroidManifest.xml",
+      //language=XML
+      "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n" +
+      "          package=\"p1.p2\">\n" +
+      "  <uses-permission android:name=\"android.permission.CAMERA\">\n" +
+      "    <purpose android:name=\"foo\" android:label=\"bar\"/>\n" +
+      "  </uses-permission>\n" +
+      "</manifest>").getVirtualFile();
+
+    myFixture.configureFromExistingVirtualFile(file);
+    myFixture.checkHighlighting();
+  }
 }

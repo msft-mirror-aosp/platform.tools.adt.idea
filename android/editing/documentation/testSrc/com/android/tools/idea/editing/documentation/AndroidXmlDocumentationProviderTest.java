@@ -15,6 +15,8 @@
  */
 package com.android.tools.idea.editing.documentation;
 
+import static com.android.SdkConstants.ANDROID_URI;
+import static com.android.SdkConstants.TOOLS_URI;
 import static com.google.common.truth.Truth.assertThat;
 
 import com.android.testutils.TestUtils;
@@ -29,6 +31,7 @@ import com.intellij.psi.PsiReference;
 import com.intellij.testFramework.fixtures.CodeInsightTestFixture;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.psi.xml.XmlAttributeValue;
+import org.jetbrains.android.facet.AndroidFacet;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -184,6 +187,55 @@ public class AndroidXmlDocumentationProviderTest {
       assertThat(docElement).isNotNull();
       String doc = documentationProvider.generateDoc(docElement, null);
       assertThat(doc).isEqualTo("Test description with &lt;b&gt;bold&lt;/b&gt; and &lt;script&gt;alert(1)&lt;/script&gt; tags");
+    });
+  }
+
+  @Test
+  public void usesPermissionRequiredAttributeHasNoDocumentation() {
+    final VirtualFile manifest = myFixture.addFileToProject(
+      "AndroidManifest.xml",
+      "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+      "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"p1.p2\">\n" +
+      "  <uses-permission android:name=\"android.permission.CAMERA\" android:req<caret>uired=\"false\"/>\n" +
+      "  <uses-feature android:name=\"android.hardware.camera\" android:required=\"false\"/>\n" +
+      "</manifest>").getVirtualFile();
+    myFixture.configureFromExistingVirtualFile(manifest);
+
+    ApplicationManager.getApplication().runReadAction(() -> {
+      PsiElement element = myFixture.getFile().findElementAt(myFixture.getEditor().getCaretModel().getOffset());
+      assertThat(element).isNotNull();
+      AndroidFacet facet = AndroidFacet.getInstance(element);
+      assertThat(facet).isNotNull();
+      assertThat(AndroidXmlDocumentationProvider.generateDocForAttribute(element, facet, ANDROID_URI, "required")).isNull();
+      assertThat(AndroidXmlDocumentationProvider.generateDocForAttribute(element, facet, TOOLS_URI, "required")).isNull();
+
+      PsiElement docTargetElement = DocumentationManager.getInstance(myFixture.getProject()).findTargetElement(
+        myFixture.getEditor(), myFixture.getFile(), element);
+      DocumentationProvider documentationProvider = DocumentationManager.getProviderFromElement(docTargetElement);
+      String doc = documentationProvider != null ? documentationProvider.generateDoc(docTargetElement, element) : null;
+      assertThat(doc).isNull();
+    });
+  }
+
+  @Test
+  public void usesFeatureRequiredAttributeHasDocumentation() {
+    final VirtualFile manifest = myFixture.addFileToProject(
+      "AndroidManifest.xml",
+      "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+      "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"p1.p2\">\n" +
+      "  <uses-feature android:name=\"android.hardware.camera\" android:req<caret>uired=\"false\"/>\n" +
+      "</manifest>").getVirtualFile();
+    myFixture.configureFromExistingVirtualFile(manifest);
+
+    ApplicationManager.getApplication().runReadAction(() -> {
+      PsiElement element = myFixture.getFile().findElementAt(myFixture.getEditor().getCaretModel().getOffset());
+      assertThat(element).isNotNull();
+      PsiElement docTargetElement = DocumentationManager.getInstance(myFixture.getProject()).findTargetElement(
+        myFixture.getEditor(), myFixture.getFile(), element);
+      DocumentationProvider documentationProvider = DocumentationManager.getProviderFromElement(docTargetElement);
+      assertThat(documentationProvider).isNotNull();
+      String doc = documentationProvider.generateDoc(docTargetElement, element);
+      assertThat(doc).contains("boolean");
     });
   }
 }
