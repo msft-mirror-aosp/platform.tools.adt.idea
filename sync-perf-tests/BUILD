@@ -29,6 +29,11 @@ iml_module(
             "test_filter": "com.android.tools.idea.gradle.project.sync.perf.DolphinPerfTestV2",
             "tags": SYNC_PERFGATE_TAGS,
         },
+        "TestProjectDependencyVersions": {
+            "test_filter": "com.android.tools.idea.gradle.project.sync.perf.TestProjectDependencyVersionsTest",
+            "timeout": "moderate",
+            "tags": SYNC_SMOKE_TAGS,
+        },
         # This split test target contains AveragePerfTest, and other unspecified tests if
         # they exist. Additional targets should be made if this one begins taking a long time.
         "other": {
