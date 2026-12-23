@@ -84,7 +84,19 @@ fun LeakCanaryScreen(leakCanaryModel: LeakCanaryModel, ideProfilerComponents: Id
   val outdatedLibraryVersion by leakCanaryModel.outdatedLibraryVersion.collectAsState()
   val canOpenBuildFile by leakCanaryModel.canOpenBuildFile.collectAsState()
   val traceNodes = selectedLeak?.displayedLeakTrace?.getOrNull(selectedLeakOccurrenceIndex)?.nodes ?: emptyList()
-  var openStates by remember(selectedLeak, selectedLeakOccurrenceIndex) { mutableStateOf(List(traceNodes.size) { false }) }
+  // Keep Expand All / Collapse All choice across occurrences of the same leak.
+  var isExpandedAll by remember(selectedLeak) { mutableStateOf(false) }
+  var openStates by remember(selectedLeak, selectedLeakOccurrenceIndex) { mutableStateOf(List(traceNodes.size) { isExpandedAll }) }
+  val onExpandAll = {
+    isExpandedAll = true
+    openStates = List(traceNodes.size) { true }
+    leakCanaryModel.trackUiAction(LeakCanaryUiAction.EXPAND_ALL_NODES_CLICKED)
+  }
+  val onCollapseAll = {
+    isExpandedAll = false
+    openStates = List(traceNodes.size) { false }
+    leakCanaryModel.trackUiAction(LeakCanaryUiAction.COLLAPSE_ALL_NODES_CLICKED)
+  }
 
   val focusRequester = remember { FocusRequester() }
 
@@ -114,14 +126,12 @@ fun LeakCanaryScreen(leakCanaryModel: LeakCanaryModel, ideProfilerComponents: Id
             Key.Plus,
             Key.NumPadAdd,
             Key.Equals -> {
-              openStates = List(traceNodes.size) { true }
-              leakCanaryModel.trackUiAction(LeakCanaryUiAction.EXPAND_ALL_NODES_CLICKED)
+              onExpandAll()
               true
             }
             Key.NumPadSubtract,
             Key.Minus -> {
-              openStates = List(traceNodes.size) { false }
-              leakCanaryModel.trackUiAction(LeakCanaryUiAction.COLLAPSE_ALL_NODES_CLICKED)
+              onCollapseAll()
               true
             }
             else -> false
@@ -194,8 +204,9 @@ fun LeakCanaryScreen(leakCanaryModel: LeakCanaryModel, ideProfilerComponents: Id
               isDeclarationAvailableAsync = leakCanaryModel::isDeclarationAvailableAsync,
               openStates = openStates,
               onOpenStatesChange = { newStates -> openStates = newStates },
+              onExpandAll = onExpandAll,
+              onCollapseAll = onCollapseAll,
               onCopy = { leakCanaryModel.trackUiAction(LeakCanaryUiAction.COPY_TRACE_CLICKED) },
-              trackUiAction = leakCanaryModel::trackUiAction,
             )
           }
 

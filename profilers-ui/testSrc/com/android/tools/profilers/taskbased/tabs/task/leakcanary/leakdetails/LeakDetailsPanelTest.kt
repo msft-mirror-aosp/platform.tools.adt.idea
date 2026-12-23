@@ -117,6 +117,8 @@ class LeakDetailsPanelTest : WithFakeTimer {
         isDeclarationAvailableAsync = leakCanaryModel::isDeclarationAvailableAsync,
         openStates = openStates,
         onOpenStatesChange = { openStates = it },
+        onExpandAll = {},
+        onCollapseAll = {},
         onCopy = {},
       )
     }
@@ -151,6 +153,8 @@ class LeakDetailsPanelTest : WithFakeTimer {
         isDeclarationAvailableAsync = leakCanaryModel::isDeclarationAvailableAsync,
         openStates = openStates,
         onOpenStatesChange = { openStates = it },
+        onExpandAll = {},
+        onCollapseAll = {},
         onCopy = {},
       )
     }
@@ -202,6 +206,8 @@ class LeakDetailsPanelTest : WithFakeTimer {
         isDeclarationAvailableAsync = mockLeakCanaryModel::isDeclarationAvailableAsync,
         openStates = openStates,
         onOpenStatesChange = { openStates = it },
+        onExpandAll = {},
+        onCollapseAll = {},
         onCopy = {},
       )
     }
@@ -247,6 +253,8 @@ class LeakDetailsPanelTest : WithFakeTimer {
         isDeclarationAvailableAsync = leakCanaryModel::isDeclarationAvailableAsync,
         openStates = emptyList(),
         onOpenStatesChange = {},
+        onExpandAll = {},
+        onCollapseAll = {},
         onCopy = {},
       )
     }
@@ -264,6 +272,8 @@ class LeakDetailsPanelTest : WithFakeTimer {
         isDeclarationAvailableAsync = leakCanaryModel::isDeclarationAvailableAsync,
         openStates = emptyList(),
         onOpenStatesChange = {},
+        onExpandAll = {},
+        onCollapseAll = {},
         onCopy = {},
       )
     }
@@ -323,6 +333,8 @@ class LeakDetailsPanelTest : WithFakeTimer {
         isDeclarationAvailableAsync = mockLeakCanaryModel::isDeclarationAvailableAsync,
         openStates = openStates,
         onOpenStatesChange = { openStates = it },
+        onExpandAll = {},
+        onCollapseAll = {},
         onCopy = {},
       )
     }
@@ -371,6 +383,8 @@ class LeakDetailsPanelTest : WithFakeTimer {
         isDeclarationAvailableAsync = leakCanaryModel::isDeclarationAvailableAsync,
         openStates = openStates,
         onOpenStatesChange = { openStates = it },
+        onExpandAll = {},
+        onCollapseAll = {},
         onCopy = {},
       )
     }
@@ -393,6 +407,8 @@ class LeakDetailsPanelTest : WithFakeTimer {
         isDeclarationAvailableAsync = leakCanaryModel::isDeclarationAvailableAsync,
         openStates = emptyList(),
         onOpenStatesChange = {},
+        onExpandAll = {},
+        onCollapseAll = {},
         onCopy = {},
       )
     }
@@ -445,6 +461,8 @@ class LeakDetailsPanelTest : WithFakeTimer {
         isDeclarationAvailableAsync = leakCanaryModel::isDeclarationAvailableAsync,
         openStates = emptyList(),
         onOpenStatesChange = {},
+        onExpandAll = {},
+        onCollapseAll = {},
         onCopy = {},
       )
     }
@@ -497,6 +515,8 @@ class LeakDetailsPanelTest : WithFakeTimer {
         isDeclarationAvailableAsync = leakCanaryModel::isDeclarationAvailableAsync,
         openStates = emptyList(),
         onOpenStatesChange = {},
+        onExpandAll = {},
+        onCollapseAll = {},
         onCopy = {},
       )
     }
@@ -525,6 +545,8 @@ class LeakDetailsPanelTest : WithFakeTimer {
         isDeclarationAvailableAsync = leakCanaryModel::isDeclarationAvailableAsync,
         openStates = emptyList(),
         onOpenStatesChange = {},
+        onExpandAll = {},
+        onCollapseAll = {},
         onCopy = {},
       )
     }

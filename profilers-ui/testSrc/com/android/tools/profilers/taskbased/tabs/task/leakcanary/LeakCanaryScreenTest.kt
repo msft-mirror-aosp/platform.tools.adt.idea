@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -39,6 +40,13 @@ import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
 import com.android.tools.idea.transport.faketransport.FakeTransportService
 import com.android.tools.leakcanarylib.data.Analysis
 import com.android.tools.leakcanarylib.data.AnalysisSuccess
+import com.android.tools.leakcanarylib.data.GcRootType
+import com.android.tools.leakcanarylib.data.Leak
+import com.android.tools.leakcanarylib.data.LeakTrace
+import com.android.tools.leakcanarylib.data.LeakTraceNodeType
+import com.android.tools.leakcanarylib.data.LeakType
+import com.android.tools.leakcanarylib.data.LeakingStatus
+import com.android.tools.leakcanarylib.data.Node
 import com.android.tools.profiler.proto.Commands
 import com.android.tools.profilers.FakeIdeProfilerComponents
 import com.android.tools.profilers.FakeIdeProfilerServices
@@ -562,5 +570,199 @@ class LeakCanaryScreenTest : WithFakeTimer {
     val model = checkNotNull(capturedModel)
     Truth.assertThat(model.profilingConfiguration).isInstanceOf(UnspecifiedConfiguration::class.java)
     Truth.assertThat(model.taskProfilingConfigurations).isNotEmpty()
+  }
+
+  private fun createNode(className: String, notes: List<String> = emptyList()): Node =
+    Node(LeakTraceNodeType.INSTANCE, className, LeakingStatus.YES, "Reason for $className", null, null, notes, null)
+
+  private fun createMultiOccurrenceLeak(
+    signature: String = "same-sig",
+    type: LeakType = LeakType.APPLICATION_LEAKS,
+    traces: List<LeakTrace>,
+  ): Leak = Leak(type, 1024, signature, traces.size, traces)
+
+  @Test
+  fun `test expand all via button persists across occurrences of different lengths`() {
+    val leak =
+      createMultiOccurrenceLeak(
+        traces =
+          listOf(
+            LeakTrace(GcRootType.NATIVE_STACK, listOf(createNode("Occ1Node1"), createNode("Occ1Node2"))),
+            LeakTrace(GcRootType.NATIVE_STACK, listOf(createNode("Occ2Node1"), createNode("Occ2Node2"), createNode("Occ2Node3"))),
+          )
+      )
+    leakCanaryModel.addLeaks(listOf(leak))
+    leakCanaryModel.onLeakSelection(leak)
+    composeTestRule.setContent { LeakCanaryScreen(leakCanaryModel = leakCanaryModel, ideProfilerComponents = mock()) }
+
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_CLOSE).assertCountEquals(2)
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_EXPAND_ALL).performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(2)
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_CLOSE).assertCountEquals(0)
+
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_NEXT_OCCURRENCE).performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(3)
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_CLOSE).assertCountEquals(0)
+
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_PREVIOUS_OCCURRENCE).performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(2)
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_CLOSE).assertCountEquals(0)
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun `test expand all via shortcut persists across occurrences and collapse all resets`() {
+    val leak =
+      createMultiOccurrenceLeak(
+        traces =
+          listOf(
+            LeakTrace(GcRootType.NATIVE_STACK, listOf(createNode("Occ1Node1"), createNode("Occ1Node2"))),
+            LeakTrace(GcRootType.NATIVE_STACK, listOf(createNode("Occ2Node1"), createNode("Occ2Node2"), createNode("Occ2Node3"))),
+          )
+      )
+    leakCanaryModel.addLeaks(listOf(leak))
+    leakCanaryModel.onLeakSelection(leak)
+    composeTestRule.setContent { LeakCanaryScreen(leakCanaryModel = leakCanaryModel, ideProfilerComponents = mock()) }
+
+    val focusNode = composeTestRule.onNodeWithText(TaskBasedUxStrings.LEAKCANARY_LEAK_HEADER_TEXT)
+    focusNode.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.NumPadAdd) } }
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(2)
+
+    focusNode.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.DirectionRight) } }
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(3)
+
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_COLLAPSE_ALL).performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_CLOSE).assertCountEquals(3)
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(0)
+
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_PREVIOUS_OCCURRENCE).performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_CLOSE).assertCountEquals(2)
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(0)
+  }
+
+  @Test
+  fun `test manual row toggles do not persist across occurrences`() {
+    val leak =
+      createMultiOccurrenceLeak(
+        traces =
+          listOf(
+            LeakTrace(GcRootType.NATIVE_STACK, listOf(createNode("Occ1Node1"), createNode("Occ1Node2"))),
+            LeakTrace(GcRootType.NATIVE_STACK, listOf(createNode("Occ2Node1"), createNode("Occ2Node2"))),
+          )
+      )
+    leakCanaryModel.addLeaks(listOf(leak))
+    leakCanaryModel.onLeakSelection(leak)
+    composeTestRule.setContent { LeakCanaryScreen(leakCanaryModel = leakCanaryModel, ideProfilerComponents = mock()) }
+
+    composeTestRule.onNodeWithTag("Occ1Node1").performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(1)
+
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_NEXT_OCCURRENCE).performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(0)
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_CLOSE).assertCountEquals(2)
+
+    // Opening every row by hand still should not count as Expand All.
+    composeTestRule.onNodeWithTag("Occ2Node1").performClick()
+    composeTestRule.onNodeWithTag("Occ2Node2").performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(2)
+
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_PREVIOUS_OCCURRENCE).performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(0)
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_CLOSE).assertCountEquals(2)
+
+    // Closing rows by hand after Expand All still keeps the next occurrence expanded.
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_EXPAND_ALL).performClick()
+    composeTestRule.onNodeWithTag("Occ1Node1").performClick()
+    composeTestRule.onNodeWithTag("Occ1Node2").performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(0)
+
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_NEXT_OCCURRENCE).performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(2)
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_CLOSE).assertCountEquals(0)
+  }
+
+  @Test
+  fun `test expand all again reopens a manually collapsed row`() {
+    val leak =
+      createMultiOccurrenceLeak(traces = listOf(LeakTrace(GcRootType.NATIVE_STACK, listOf(createNode("Node1"), createNode("Node2")))))
+    leakCanaryModel.addLeaks(listOf(leak))
+    leakCanaryModel.onLeakSelection(leak)
+    composeTestRule.setContent { LeakCanaryScreen(leakCanaryModel = leakCanaryModel, ideProfilerComponents = mock()) }
+
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_EXPAND_ALL).performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(2)
+
+    composeTestRule.onNodeWithTag("Node1").performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(1)
+
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_EXPAND_ALL).performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(2)
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_CLOSE).assertCountEquals(0)
+  }
+
+  @Test
+  fun `test expand all resets when switching to another leak with same signature`() {
+    val appLeak =
+      createMultiOccurrenceLeak(
+        signature = "shared-sig",
+        type = LeakType.APPLICATION_LEAKS,
+        traces = listOf(LeakTrace(GcRootType.NATIVE_STACK, listOf(createNode("AppNode1"), createNode("AppNode2")))),
+      )
+    val libLeak =
+      createMultiOccurrenceLeak(
+        signature = "shared-sig",
+        type = LeakType.LIBRARY_LEAKS,
+        traces = listOf(LeakTrace(GcRootType.NATIVE_STACK, listOf(createNode("LibNode1"), createNode("LibNode2")))),
+      )
+    leakCanaryModel.addLeaks(listOf(appLeak, libLeak))
+    leakCanaryModel.onLeakSelection(appLeak)
+    composeTestRule.setContent { LeakCanaryScreen(leakCanaryModel = leakCanaryModel, ideProfilerComponents = mock()) }
+
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_EXPAND_ALL).performClick()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(2)
+
+    composeTestRule.onAllNodesWithTag("leakListRow", useUnmergedTree = true)[1].performClick()
+    composeTestRule.onNodeWithTag("LibNode1").assertIsDisplayed()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(0)
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_CLOSE).assertCountEquals(2)
+
+    composeTestRule.onAllNodesWithTag("leakListRow", useUnmergedTree = true)[0].performClick()
+    composeTestRule.onNodeWithTag("AppNode1").assertIsDisplayed()
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_OPEN).assertCountEquals(0)
+    composeTestRule.onAllNodesWithContentDescription(TaskBasedUxStrings.LEAKCANARY_CLOSE).assertCountEquals(2)
+  }
+
+  @Test
+  fun `test collapsing more info does not carry over to next occurrence`() {
+    val sharedNode = createNode("SharedNode", notes = listOf("Shared note"))
+    val leak =
+      createMultiOccurrenceLeak(
+        traces =
+          listOf(
+            LeakTrace(GcRootType.NATIVE_STACK, listOf(sharedNode)),
+            LeakTrace(GcRootType.NATIVE_STACK, listOf(sharedNode.copy())),
+            LeakTrace(GcRootType.NATIVE_STACK, listOf(createNode("Occ3Node", notes = listOf("Note from occurrence 3")))),
+          )
+      )
+    leakCanaryModel.addLeaks(listOf(leak))
+    leakCanaryModel.onLeakSelection(leak)
+    composeTestRule.setContent { LeakCanaryScreen(leakCanaryModel = leakCanaryModel, ideProfilerComponents = mock()) }
+
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_EXPAND_ALL).performClick()
+    composeTestRule.onNodeWithText("Shared note").assertIsDisplayed()
+
+    composeTestRule.onNodeWithText(TaskBasedUxStrings.LEAKCANARY_MORE_INFO).performClick()
+    composeTestRule.onNodeWithText("Shared note").assertDoesNotExist()
+
+    // Structurally equal node in the next occurrence resets "More info" to expanded.
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_NEXT_OCCURRENCE).performClick()
+    composeTestRule.onNodeWithText("Shared note").assertIsDisplayed()
+
+    composeTestRule.onNodeWithText(TaskBasedUxStrings.LEAKCANARY_MORE_INFO).performClick()
+    composeTestRule.onNodeWithText("Shared note").assertDoesNotExist()
+
+    // Different node in the next occurrence also starts with "More info" expanded.
+    composeTestRule.onNodeWithContentDescription(TaskBasedUxStrings.LEAKCANARY_NEXT_OCCURRENCE).performClick()
+    composeTestRule.onNodeWithText("Note from occurrence 3").assertIsDisplayed()
   }
 }

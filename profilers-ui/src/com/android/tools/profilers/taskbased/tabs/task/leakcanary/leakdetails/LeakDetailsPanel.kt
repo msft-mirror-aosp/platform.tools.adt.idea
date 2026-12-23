@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,7 +71,6 @@ import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedU
 import com.android.tools.profilers.taskbased.common.dividers.ToolWindowHorizontalDivider
 import com.android.tools.profilers.taskbased.common.text.EllipsisText
 import com.android.tools.profilers.taskbased.tabs.taskgridandbars.taskbars.notifications.NotificationWithTooltip
-import com.android.tools.profilers.tasks.analytics.LeakCanaryUiAction
 import icons.StudioIconsCompose
 import java.util.concurrent.CompletableFuture
 import org.jetbrains.jewel.ui.component.Icon
@@ -99,18 +99,11 @@ fun LeakDetailsPanel(
   isDeclarationAvailableAsync: (Node) -> CompletableFuture<Boolean>,
   openStates: List<Boolean>,
   onOpenStatesChange: (List<Boolean>) -> Unit,
+  onExpandAll: () -> Unit,
+  onCollapseAll: () -> Unit,
   onCopy: () -> Unit,
-  trackUiAction: (LeakCanaryUiAction) -> Unit = {},
 ) {
   val traceNodes = selectedLeak?.displayedLeakTrace?.getOrNull(selectedLeakOccurrenceIndex)?.nodes ?: emptyList()
-  val onExpandAll = {
-    trackUiAction(LeakCanaryUiAction.EXPAND_ALL_NODES_CLICKED)
-    onOpenStatesChange(List(traceNodes.size) { true })
-  }
-  val onCollapseAll = {
-    trackUiAction(LeakCanaryUiAction.COLLAPSE_ALL_NODES_CLICKED)
-    onOpenStatesChange(List(traceNodes.size) { false })
-  }
 
   if (selectedLeak == null) {
     if (!hasActiveFilter && isRecording) {
@@ -140,6 +133,7 @@ fun LeakDetailsPanel(
           if (traceNodes.isNotEmpty()) {
             selectedLeak.displayedLeakTrace.getOrNull(selectedLeakOccurrenceIndex)?.let { GcRootNodeView(it) }
           }
+          val detailsKey = selectedLeak to selectedLeakOccurrenceIndex
           traceNodes.forEachIndexed { index, currNode ->
             LeakTraceNodeView(
               node = currNode,
@@ -153,6 +147,7 @@ fun LeakDetailsPanel(
                 onOpenStatesChange(newStates)
               },
               isDeclarationAvailableAsync = isDeclarationAvailableAsync,
+              detailsKey = detailsKey,
             )
           }
         }
@@ -197,6 +192,8 @@ fun GcRootNodeView(leakTrace: LeakTrace) {
  * @param previousNode The previous node in the trace, if any.
  * @param gotoDeclaration GotoDeclaration action for the given node.
  * @param nextNode The next node in the trace, if any.
+ * @param detailsKey Keys [LeakNodeDetails] (not the whole row) so detail state resets on change without re-running
+ *   [isDeclarationAvailableAsync].
  */
 @Composable
 fun LeakTraceNodeView(
@@ -207,6 +204,7 @@ fun LeakTraceNodeView(
   isOpen: Boolean = false,
   onClickNode: () -> Unit,
   isDeclarationAvailableAsync: (Node) -> CompletableFuture<Boolean>,
+  detailsKey: Any? = null,
 ) {
   val interactionSource = remember { MutableInteractionSource() }
   val isFocused by interactionSource.collectIsFocusedAsState()
@@ -270,7 +268,8 @@ fun LeakTraceNodeView(
         }
         if (isOpen) {
           Spacer(Modifier.height(15.dp))
-          LeakNodeDetails(node)
+          // Reset row-detail state (such as "More info") when switching occurrences, even for equal nodes.
+          key(detailsKey) { LeakNodeDetails(node) }
         }
         Spacer(Modifier.height(10.dp))
       }

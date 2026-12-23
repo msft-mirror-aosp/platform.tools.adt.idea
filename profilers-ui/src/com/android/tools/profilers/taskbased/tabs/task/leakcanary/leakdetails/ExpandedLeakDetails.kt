@@ -62,7 +62,7 @@ private fun String.stripLeakCanaryAscii(): String {
 
 @Composable
 fun LeakNodeDetails(node: Node, modifier: Modifier = Modifier) {
-  var showMoreInfo by remember { mutableStateOf(true) }
+  var showMoreInfo by remember(node) { mutableStateOf(true) }
   val rowClickableModifier =
     Modifier.clickable(
         onClick = { showMoreInfo = !showMoreInfo },
