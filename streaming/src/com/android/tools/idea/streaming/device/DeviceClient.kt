@@ -80,10 +80,12 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.android.facet.AndroidFacet
+import org.jetbrains.annotations.TestOnly
 
 internal const val SCREEN_SHARING_AGENT_JAR_NAME = "screen-sharing-agent.jar"
 internal const val SCREEN_SHARING_AGENT_SO_NAME = "libscreen-sharing-agent.so"
@@ -209,6 +211,12 @@ class DeviceClient(
     connectionHolder.get()?.established?.await()
   }
 
+  /** Waits for all coroutines of this client, including the ones stopping audio playback, to finish after the client has been disposed. */
+  @TestOnly
+  internal suspend fun awaitTermination() {
+    clientScope.coroutineContext.job.join()
+  }
+
   /** Starts the screen sharing agent and connects to it. */
   private suspend fun startAgentAndConnect(
     connection: Connection,
@@ -231,13 +239,23 @@ class DeviceClient(
     val asyncChannel = AsynchronousServerSocketChannel.open().bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
     val port = (asyncChannel.localAddress as InetSocketAddress).port
     logger.debug("Using port $port")
+    val streamAudio = isAudioStreamingEnabled()
     var channels: Channels? = null
     SuspendingServerSocketChannel(asyncChannel).use { serverSocketChannel ->
       val socketName = "screen-sharing-agent-$port"
       ClosableReverseForwarding(deviceSelector, adbSession, SocketSpec.LocalAbstract(socketName), SocketSpec.Tcp(port)).use {
         it.startForwarding()
         agentPushed.await()
-        startAgent(connection, deviceSelector, adbSession, socketName, maxVideoSize, initialDisplayOrientation, startVideoStream)
+        startAgent(
+          connection,
+          deviceSelector,
+          adbSession,
+          socketName,
+          maxVideoSize,
+          initialDisplayOrientation,
+          startVideoStream,
+          streamAudio,
+        )
         channels = connectChannels(connection, serverSocketChannel)
         // Port forwarding can be removed since the already established connections will continue to work without it.
       }
@@ -252,7 +270,13 @@ class DeviceClient(
         VideoDecoder(channels.videoChannel, clientScope, deviceConfig.deviceProperties, streamingSessionTracker).apply {
           start(startVideoStream)
         }
-      connection.audioDecoder = channels.audioChannel?.let { AudioDecoder(it, clientScope).apply { start(isAudioStreamingEnabled()) } }
+      channels.audioChannel?.let { channel ->
+        // The initial audio state must match the state the agent was launched with.
+        connection.audioDecoder = AudioDecoder(channel, clientScope).apply { start(streamAudio) }
+        if (!isRemoteDevice()) {
+          updateAudioStreaming() // Apply setting changes made while connecting.
+        }
+      }
     }
   }
 
@@ -426,6 +450,7 @@ class DeviceClient(
     maxVideoSize: Dimension,
     initialDisplayOrientation: Int,
     startVideoStream: Boolean,
+    streamAudio: Boolean,
   ) {
     val maxSizeArg =
       if (maxVideoSize.width > 0 && maxVideoSize.height > 0) " --max_size=${maxVideoSize.width},${maxVideoSize.height}" else ""
@@ -433,7 +458,7 @@ class DeviceClient(
     val flags =
       CLIPBOARD_SYNC_GENERATION or
         (if (startVideoStream) START_VIDEO_STREAM else 0) or
-        (if (isAudioStreamingEnabled()) STREAM_AUDIO else 0) or
+        (if (streamAudio) STREAM_AUDIO else 0) or
         (if (shouldTurnOffDisplay()) TURN_OFF_DISPLAY_WHILE_MIRRORING else 0) or
         (if (StudioFlags.DEVICE_MIRRORING_USE_UINPUT.get()) USE_UINPUT else 0) or
         (if (deviceConfig.deviceType == DeviceType.XR_HEADSET) DEVICE_IS_XR else 0) or // Workaround for b/406870742 and b/408280128.
@@ -473,6 +498,8 @@ class DeviceClient(
     }
   }
 
+  /** Synchronized so that the last call applies the latest setting and control messages are sent in the right order. */
+  @Synchronized
   private fun updateAudioStreaming() {
     if (DeviceMirroringSettings.getInstance().redirectAudio) {
       if (audioDecoder?.unmute() == true) {
@@ -809,7 +836,9 @@ class DeviceClient(
       Disposer.register(disposableParent, this)
     }
 
-    override fun dispose() {}
+    override fun dispose() {
+      audioDecoder?.mute()
+    }
   }
 }
 

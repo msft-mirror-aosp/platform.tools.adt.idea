@@ -84,6 +84,7 @@ import kotlin.time.toJavaDuration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.jetbrains.android.sdk.AndroidSdkUtils
 import org.junit.rules.TestRule
 import org.junit.runner.Description
@@ -224,6 +225,7 @@ class ScreenSharingAgentRule(
   private var audioServiceDisposable: Disposable? = null
   private var uinputFlagDisposable: Disposable? = null
   private var sessionDisposable: Disposable? = null
+  private var sessionDeviceClient: DeviceClient? = null
   private var refCount = 0
 
   private val isAgentRunning: Boolean
@@ -334,6 +336,7 @@ class ScreenSharingAgentRule(
       val exitCodeRef = AtomicReference<Int>()
       val disconnected = AtomicBoolean(false)
       val deviceClient = createDeviceClient(disposable)
+      sessionDeviceClient = deviceClient
       deviceClient.addAgentTerminationListener(
         object : DeviceClient.AgentTerminationListener {
           override fun agentTerminated(exitCode: Int) {
@@ -374,8 +377,10 @@ class ScreenSharingAgentRule(
   /** Disposes the current agent session (if running) and waits until the agent process exits on the device. */
   fun stopAgent() {
     val disposable = sessionDisposable ?: return
+    val deviceClient = sessionDeviceClient
     sessionDisposable = null
-    disposeSession(disposable)
+    sessionDeviceClient = null
+    disposeSession(disposable, deviceClient)
   }
 
   /** Stops the current agent session (if running) and starts a new one with the given [overrideFlags]. */
@@ -421,11 +426,13 @@ class ScreenSharingAgentRule(
     val exitCodeRef = AtomicReference<Int>()
     val disconnected = AtomicBoolean(false)
     val connectionFailure = AtomicReference<Throwable>()
+    var deviceClient: DeviceClient? = null
     val exitCode =
       try {
         overrideFlags(disposable)
-        val deviceClient = createDeviceClient(disposable)
-        deviceClient.addAgentTerminationListener(
+        val client = createDeviceClient(disposable)
+        deviceClient = client
+        client.addAgentTerminationListener(
           object : DeviceClient.AgentTerminationListener {
             override fun agentTerminated(exitCode: Int) {
               exitCodeRef.set(exitCode)
@@ -438,7 +445,7 @@ class ScreenSharingAgentRule(
         )
         disposable.createCoroutineScope().launch {
           try {
-            deviceClient.establishAgentConnection(Dimension(), 0, false, projectRule.project)
+            client.establishAgentConnection(Dimension(), 0, false, projectRule.project)
           } catch (e: CancellationException) {
             throw e
           } catch (_: IOException) {
@@ -456,16 +463,22 @@ class ScreenSharingAgentRule(
         }
         checkNotNull(exitCodeRef.get())
       } catch (t: Throwable) {
-        runCatching { disposeSession(disposable) }.onFailure(t::addSuppressed)
+        runCatching { disposeSession(disposable, deviceClient) }.onFailure(t::addSuppressed)
         throw t
       }
-    disposeSession(disposable)
+    disposeSession(disposable, deviceClient)
     return exitCode
   }
 
-  private fun disposeSession(disposable: Disposable) {
+  private fun disposeSession(disposable: Disposable, deviceClient: DeviceClient?) {
     Disposer.dispose(disposable)
     PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    try {
+      deviceClient?.let { client -> runBlocking { withTimeout(SHORT_DEVICE_OPERATION_TIMEOUT) { client.awaitTermination() } } }
+    } catch (t: Throwable) {
+      runCatching { waitForAgentExit() }.onFailure(t::addSuppressed)
+      throw t
+    }
     waitForAgentExit()
   }
 

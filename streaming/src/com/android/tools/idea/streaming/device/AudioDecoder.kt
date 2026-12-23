@@ -16,7 +16,7 @@
 package com.android.tools.idea.streaming.device
 
 import com.android.annotations.concurrency.GuardedBy
-import com.intellij.openapi.application.ApplicationManager
+import com.google.common.util.concurrent.Uninterruptibles
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.thisLogger
 import java.io.EOFException
@@ -25,9 +25,14 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder.LITTLE_ENDIAN
 import java.nio.channels.ClosedChannelException
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.TimeUnit
 import javax.sound.sampled.AudioFormat
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.bytedeco.ffmpeg.avcodec.AVCodecContext
 import org.bytedeco.ffmpeg.avcodec.AVCodecParserContext
@@ -66,27 +71,44 @@ import org.bytedeco.javacpp.IntPointer
 import org.bytedeco.javacpp.Pointer
 import org.bytedeco.javacpp.Pointer.memcpy
 
+@OptIn(DelicateCoroutinesApi::class) // For CoroutineStart.ATOMIC.
 internal class AudioDecoder(private val audioChannel: SuspendingSocketChannel, private val decoderScope: CoroutineScope) {
 
-  private val decodingContext = AtomicReference<DecodingContext?>()
+  @Volatile private var decodingContext: DecodingContext? = null // Modified only under synchronization.
   @Volatile private var endOfAudioStream = false
 
-  /** Deactivated audio playback if it is active. Returns true if audio playback was not already active. */
-  fun mute(): Boolean = decodingContext.getAndSet(null)?.closeAsynchronously() != null
+  /** Deactivates audio playback if it is active. Returns true if audio playback was deactivated. */
+  @Synchronized
+  fun mute(): Boolean {
+    val context = decodingContext ?: return false
+    decodingContext = null
+    // CoroutineStart.ATOMIC guarantees that the context is closed even if decoderScope has been cancelled.
+    decoderScope.launch(Dispatchers.IO, CoroutineStart.ATOMIC) { context.close() }
+    return true
+  }
 
-  /** Activates audio playback unless it is already active. Returns true if audio playback was not already inactive. */
-  fun unmute(): Boolean = decodingContext.getAndUpdate { context -> context ?: DecodingContext() } == null
+  /** Activates audio playback unless it is already active or the decoder has stopped. Returns true if audio playback was activated. */
+  @Synchronized
+  fun unmute(): Boolean {
+    if (decodingContext != null || endOfAudioStream || !decoderScope.isActive) return false
+    decodingContext = DecodingContext()
+    return true
+  }
 
   /**
    * Starts reading the audio channel and returns. The decoder will continue to run until the audio channel is disconnected or
-   * [decoderScope] is cancelled. The value of the [playAudio] parameter determines whether audio playback will be enabled or not.
+   * [decoderScope] is cancelled. The value of the [playAudio] parameter determines whether audio playback will be enabled or not. Does
+   * nothing if [decoderScope] is not active.
    */
   fun start(playAudio: Boolean) {
+    if (!decoderScope.isActive) return
     if (playAudio) {
-      decodingContext.set(DecodingContext())
+      unmute()
     }
 
-    decoderScope.launch {
+    // CoroutineStart.ATOMIC guarantees that the cleanup is performed even if decoderScope gets cancelled before the coroutine starts.
+    // Dispatchers.IO is used because processPacket may block in AudioPlayer.getBuffer and AudioPlayer.stop.
+    decoderScope.launch(Dispatchers.IO, CoroutineStart.ATOMIC) {
       val packetReader = PacketReader()
       try {
         while (true) {
@@ -94,7 +116,7 @@ internal class AudioDecoder(private val audioChannel: SuspendingSocketChannel, p
         }
       } catch (_: ClosedChannelException) {} catch (_: EOFException) {} finally {
         endOfAudioStream = true
-        decodingContext.getAndSet(null)?.close()
+        mute()
         packetReader.close()
       }
     }
@@ -121,7 +143,7 @@ internal class AudioDecoder(private val audioChannel: SuspendingSocketChannel, p
         audioChannel.readFully(packet.data().asByteBufferOfSize(packetSize))
 
         packet.pts(if (header.isConfig) AV_NOPTS_VALUE else 0)
-        decodingContext.get()?.processPacket(packet)
+        decodingContext?.processPacket(packet)
       } catch (e: AudioDecoderException) {
         thisLogger().error(e)
       } finally {
@@ -134,16 +156,19 @@ internal class AudioDecoder(private val audioChannel: SuspendingSocketChannel, p
     }
   }
 
-  private inner class DecodingContext : AutoCloseable {
+  private class DecodingContext : AutoCloseable {
 
+    // Captured when playback is enabled so that a delayed AudioPlayer thread cannot pick up a service installed later.
+    private val audioSystemService: AudioSystemService = service()
     @GuardedBy("this") private var codecContext: AVCodecContext
-    @GuardedBy("this") private val decodingFrame: AVFrame = av_frame_alloc()
-    @GuardedBy("this") private val outFrame: AVFrame = av_frame_alloc()
+    @GuardedBy("this") private val decodingFrame: AVFrame
+    @GuardedBy("this") private val outFrame: AVFrame
     @GuardedBy("this") private var parserContext: AVCodecParserContext
-    @GuardedBy("this") private val pendingPacket: AVPacket = av_packet_alloc()
+    @GuardedBy("this") private val pendingPacket: AVPacket
     @GuardedBy("this") private var hasPendingPacket = false
     @GuardedBy("this") private var swrContext = SwrContext()
-    @GuardedBy("this") private var player: AudioPlayer? = null
+    @Volatile private var player: AudioPlayer? = null // Modified only under synchronization.
+    @Volatile private var closed = false
 
     init {
       val codec = avcodec_find_decoder(AV_CODEC_ID_OPUS) ?: throw AudioDecoderException("Opus decoder not found")
@@ -169,14 +194,20 @@ internal class AudioDecoder(private val audioChannel: SuspendingSocketChannel, p
 
       this.codecContext = codecContext
       this.parserContext = parserContext
+      // Allocated last to avoid leaking native memory if the initialization above fails.
+      decodingFrame = av_frame_alloc()
+      outFrame = av_frame_alloc()
+      pendingPacket = av_packet_alloc()
     }
 
-    fun closeAsynchronously() {
-      ApplicationManager.getApplication().executeOnPooledThread { close() }
+    override fun close() {
+      closed = true
+      player?.markStopped() // Unblocks processPacket if it is waiting for an audio buffer while holding the lock.
+      releaseResources()
     }
 
     @Synchronized
-    override fun close() {
+    private fun releaseResources() {
       player?.stop()
       if (!swrContext.isNull) {
         swr_free(swrContext)
@@ -190,6 +221,7 @@ internal class AudioDecoder(private val audioChannel: SuspendingSocketChannel, p
 
     @Synchronized
     fun processPacket(packet: AVPacket) {
+      if (closed) return
       val isConfig = packet.pts() == AV_NOPTS_VALUE
 
       var packetToProcess = packet
@@ -282,11 +314,11 @@ internal class AudioDecoder(private val audioChannel: SuspendingSocketChannel, p
       var player = player
       if (player == null || numChannels != player.numChannels || sampleRate != player.sampleRate || bufferSize != player.bufferSize) {
         player?.stop()
-        player = AudioPlayer(numChannels, sampleRate, bufferSize).also { this.player = it }
+        player = AudioPlayer(numChannels, sampleRate, bufferSize, audioSystemService).also { this.player = it }
         player.start()
       }
 
-      val buffer = player.getBuffer()
+      val buffer = player.getBuffer() ?: return
       outFrame.extended_data(0).get(buffer)
       player.play(buffer)
     }
@@ -316,10 +348,18 @@ internal class AudioDecoder(private val audioChannel: SuspendingSocketChannel, p
     }
   }
 
-  private class AudioPlayer(val numChannels: Int, val sampleRate: Int, val bufferSize: Int) : Runnable {
+  internal class AudioPlayer(
+    val numChannels: Int,
+    val sampleRate: Int,
+    val bufferSize: Int,
+    private val audioSystemService: AudioSystemService,
+  ) {
     private val playQueue = ArrayBlockingQueue<ByteArray>(NUM_BUFFERS)
     private val recycleBin = ArrayBlockingQueue<ByteArray>(NUM_BUFFERS)
-    @Volatile var stopped = false
+    private val thread = thread(start = false, isDaemon = true, name = javaClass.simpleName) { playAudio() }
+    @Volatile
+    var stopped = false
+      private set
 
     init {
       for (i in 0 until NUM_BUFFERS) {
@@ -328,7 +368,7 @@ internal class AudioDecoder(private val audioChannel: SuspendingSocketChannel, p
     }
 
     fun start() {
-      Thread(this, javaClass.simpleName).start()
+      thread.start()
     }
 
     /** Puts an audio buffer in the player's queue. */
@@ -336,29 +376,53 @@ internal class AudioDecoder(private val audioChannel: SuspendingSocketChannel, p
       playQueue.put(data)
     }
 
+    /** Stops playback and waits for the player's thread to terminate. */
     fun stop() {
+      markStopped()
+      thread.interrupt()
+      Uninterruptibles.joinUninterruptibly(thread, PLAYER_STOP_TIMEOUT_SEC, TimeUnit.SECONDS)
+      if (thread.isAlive) {
+        thisLogger().warn("AudioPlayer thread did not terminate within $PLAYER_STOP_TIMEOUT_SEC seconds")
+      }
+    }
+
+    /** Returns a buffer for audio data, or null if the player has been stopped. */
+    fun getBuffer(): ByteArray? = if (stopped) null else recycleBin.take().takeUnless { stopped }
+
+    /**
+     * Marks the player as stopped and unblocks [getBuffer]. Since the player's thread holds at most one of the [NUM_BUFFERS] buffers, a
+     * blocked [getBuffer] call implies that there is a buffer in [playQueue].
+     */
+    fun markStopped() {
       stopped = true
       playQueue.drainTo(recycleBin)
     }
 
-    fun getBuffer(): ByteArray {
-      return recycleBin.take()
-    }
-
-    override fun run() {
-      val audioFormat = AudioFormat(sampleRate.toFloat(), 16, numChannels, true, false)
-      val sourceLine = service<AudioSystemService>().getSourceDataLine(audioFormat)
-      sourceLine.open(audioFormat)
-      sourceLine.start()
-
-      while (!stopped) {
-        val buffer = playQueue.take()
-        sourceLine.write(buffer, 0, buffer.size)
-        recycleBin.put(buffer)
+    private fun playAudio() {
+      try {
+        if (stopped) return
+        val audioFormat = AudioFormat(sampleRate.toFloat(), 16, numChannels, true, false)
+        val sourceLine = audioSystemService.getSourceDataLine(audioFormat)
+        if (stopped) return
+        sourceLine.open(audioFormat)
+        try {
+          sourceLine.start()
+          while (!stopped) {
+            val buffer = playQueue.take()
+            sourceLine.write(buffer, 0, buffer.size)
+            recycleBin.put(buffer)
+          }
+        } finally {
+          sourceLine.flush()
+          sourceLine.close()
+        }
+      } catch (_: InterruptedException) {
+        // Expected when the player is stopped while waiting for a buffer.
+      } catch (e: Exception) {
+        thisLogger().warn("Audio playback failed", e)
+      } finally {
+        markStopped()
       }
-
-      sourceLine.flush()
-      sourceLine.close()
     }
   }
 
@@ -395,3 +459,4 @@ private fun AVPacket.toDebugString(): String =
 
 private const val NUM_BUFFERS = 2
 private const val BYTES_PER_SAMPLE_FMT_S16 = 2
+private const val PLAYER_STOP_TIMEOUT_SEC = 5L

@@ -804,6 +804,40 @@ class DeviceToolWindowPanelTest {
   }
 
   @Test
+  fun testAudioEnabledWhileConnecting() {
+    checkRedirectAudioChangeWhileConnecting(initialValue = false, expectedMessage = StartAudioStreamMessage())
+  }
+
+  @Test
+  fun testAudioDisabledWhileConnecting() {
+    checkRedirectAudioChangeWhileConnecting(initialValue = true, expectedMessage = StopAudioStreamMessage())
+  }
+
+  private fun checkRedirectAudioChangeWhileConnecting(initialValue: Boolean, expectedMessage: ControlMessage) {
+    val testDataLine = TestDataLine()
+    val testAudioSystemService =
+      object : AudioSystemService() {
+        override fun getSourceDataLine(audioFormat: AudioFormat): SourceDataLine = testDataLine
+      }
+    ApplicationManager.getApplication().replaceService(AudioSystemService::class.java, testAudioSystemService, testRootDisposable)
+    DeviceMirroringSettings.getInstance()::redirectAudio.override(initialValue, testRootDisposable)
+
+    device = agentRule.connectDevice("Pixel 7 Pro", 33, Dimension(1440, 3120))
+    agent.startDelay = 1.seconds
+    panel.createContent(false)
+    fakeUi.layoutAndDispatchEvents()
+
+    // Change the setting after the agent has been launched but before its channels are connected.
+    waitForCondition(10.seconds) { agent.commandLine != null }
+    DeviceMirroringSettings.getInstance().redirectAudio = !initialValue
+
+    waitForCondition(10.seconds) { agent.isRunning && panel.isConnected }
+    val filter = defaultControlMessageFilter.or(SetMaxVideoResolutionMessage.TYPE)
+    assertThat(agent.getNextControlMessage(2.seconds, filter)).isEqualTo(expectedMessage)
+    waitForCondition(2.seconds) { agent.audioStreamActive == !initialValue }
+  }
+
+  @Test
   fun testFloatingToolbarOrientation() {
     val toolbarState = FloatingToolbarState.getInstance()
     toolbarState::zoomToolbarHorizontal.override(false, testRootDisposable)
