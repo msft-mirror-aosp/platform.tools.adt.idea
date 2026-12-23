@@ -46,7 +46,6 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.module.Module
-import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.ModificationTracker
 import com.intellij.openapi.vfs.VirtualFile
@@ -54,11 +53,14 @@ import com.intellij.psi.PsiManager
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import net.jcip.annotations.ThreadSafe
 import org.jetbrains.android.augment.AndroidLightClassBase
 import org.jetbrains.android.facet.AndroidFacet
+import org.jetbrains.annotations.VisibleForTesting
 
 /**
  * Key used to mark the [VirtualFile]s backing any light classes created in this cache, so that they can be recognized elsewhere and
@@ -70,6 +72,8 @@ private val BACKING_FILE_MARKER: Key<Any> = Key("LIGHT_BINDING_CLASS_BACKING_FIL
 class LayoutBindingModuleCache(val module: Module) : Disposable {
   companion object {
     @JvmStatic fun getInstance(facet: AndroidFacet): LayoutBindingModuleCache = facet.module.service()
+
+    private val missingRepositoryCounter = AtomicLong()
   }
 
   /** Value to be stored with [BACKING_FILE_MARKER], unique to this module. */
@@ -207,46 +211,35 @@ class LayoutBindingModuleCache(val module: Module) : Disposable {
     ApplicationManager.getApplication().assertReadAccessAllowed()
 
     val project = module.project
-    val moduleResources = StudioResourceRepositoryManager.getModuleResources(facet)
-    val moduleModificationTracker = ModuleResourceModificationTracker(moduleResources)
 
     return CachedValuesManager.getManager(project).getCachedValue(facet) {
+      val moduleResources = StudioResourceRepositoryManager.getModuleResources(facet)
       val groupsWithClasses =
-        getBindingLayoutGroups(project, facet, moduleResources, moduleModificationTracker).associateWith {
+        getBindingLayoutGroups(facet, moduleResources).associateWith {
           createLightBindingClasses(facet, it)
         }
-      CachedValueProvider.Result(groupsWithClasses, moduleModificationTracker, BindingXmlIndexModificationTracker.getInstance(project))
+      CachedValueProvider.Result(
+        groupsWithClasses,
+        ModuleResourceModificationTracker(facet, moduleResources),
+        BindingXmlIndexModificationTracker.getInstance(project),
+      )
     }
   }
 
   private fun getBindingLayoutGroups(
-    project: Project,
     facet: AndroidFacet,
     moduleResources: LocalResourceRepository<VirtualFile>,
-    moduleModificationTracker: ModificationTracker,
   ): Set<BindingLayoutGroup> {
-    return CachedValuesManager.getManager(project).getCachedValue(facet) {
-      val bindingLayoutGroups =
-        getLayoutResources(project, facet, moduleResources, moduleModificationTracker)
-          .values()
-          .mapNotNull { resource -> BindingLayout.tryCreate(facet, resource) }
-          .groupBy { info -> info.file.name }
-          .map { entry -> BindingLayoutGroup(entry.value) }
-          .toSet()
-      CachedValueProvider.Result(bindingLayoutGroups, moduleModificationTracker, BindingXmlIndexModificationTracker.getInstance(project))
-    }
+    return getLayoutResources(moduleResources)
+      .values()
+      .mapNotNull { resource -> BindingLayout.tryCreate(facet, resource) }
+      .groupBy { info -> info.file.name }
+      .map { entry -> BindingLayoutGroup(entry.value) }
+      .toSet()
   }
 
-  private fun getLayoutResources(
-    project: Project,
-    facet: AndroidFacet,
-    moduleResources: LocalResourceRepository<VirtualFile>,
-    moduleModificationTracker: ModificationTracker,
-  ): ListMultimap<String, ResourceItem> {
-    return CachedValuesManager.getManager(project).getCachedValue(facet) {
-      val layoutResources = moduleResources.getResources(ResourceNamespace.RES_AUTO, ResourceType.LAYOUT)
-      CachedValueProvider.Result(layoutResources, moduleModificationTracker, BindingXmlIndexModificationTracker.getInstance(project))
-    }
+  private fun getLayoutResources(moduleResources: LocalResourceRepository<VirtualFile>): ListMultimap<String, ResourceItem> {
+    return moduleResources.getResources(ResourceNamespace.RES_AUTO, ResourceType.LAYOUT)
   }
 
   /**
@@ -305,7 +298,21 @@ class LayoutBindingModuleCache(val module: Module) : Disposable {
     override fun isSearchInLibraries() = false
   }
 
-  private data class ModuleResourceModificationTracker(private val repository: CacheableResourceRepository) : ModificationTracker {
-    override fun getModificationCount() = repository.modificationCount
+  @VisibleForTesting
+  class ModuleResourceModificationTracker(
+    private val facet: AndroidFacet,
+    observedRepository: CacheableResourceRepository,
+  ) : ModificationTracker {
+    private val observedRepositoryRef = WeakReference(observedRepository)
+
+    override fun getModificationCount(): Long {
+      val observed = observedRepositoryRef.get()
+      val cachedResources = StudioResourceRepositoryManager.getInstanceIfCreated(facet)?.cachedModuleResources
+      return if (observed != null && cachedResources === observed) {
+        observed.modificationCount
+      } else {
+        -missingRepositoryCounter.incrementAndGet()
+      }
+    }
   }
 }

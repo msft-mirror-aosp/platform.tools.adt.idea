@@ -17,9 +17,12 @@ package com.android.tools.idea.databinding
 
 import com.android.tools.idea.databinding.module.LayoutBindingModuleCache
 import com.android.tools.idea.projectsystem.AndroidProjectSystem
+import com.android.tools.idea.res.StudioResourceRepositoryManager
+import com.android.tools.idea.testing.AndroidProjectBuilder
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.util.androidFacet
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.module.Module
 import com.intellij.testFramework.ExtensionTestUtil
 import kotlin.test.assertNotNull
@@ -30,7 +33,7 @@ import org.junit.runners.JUnit4
 
 @RunWith(JUnit4::class)
 class LayoutBindingModuleCacheTest {
-  @get:Rule val projectRule = AndroidProjectRule.inMemory()
+  @get:Rule val projectRule = AndroidProjectRule.withAndroidModel(AndroidProjectBuilder(namespace = { "com.example.test" }))
 
   @Test
   fun ensureSearchScopeDoesNotRecurseInfinitely() {
@@ -53,5 +56,66 @@ class LayoutBindingModuleCacheTest {
     // Simply invoking `lightBindingClassSearchScope` is enough to ensure it doesn't enter an
     // infinite recursion.
     assertThat(moduleCache.lightBindingClassSearchScope).isNotNull()
+  }
+
+  @Test
+  fun getLightBindingClassesAfterResourceRepositoryReset() {
+    // Regression test for b/599866181
+    val androidFacet = assertNotNull(projectRule.module.androidFacet)
+    val moduleCache = LayoutBindingModuleCache.getInstance(androidFacet)
+    moduleCache.dataBindingMode = DataBindingMode.ANDROIDX
+    val repositoryManager = StudioResourceRepositoryManager.getInstance(androidFacet)
+
+    assertThat(runReadAction { moduleCache.getLightBindingClasses() }).isEmpty()
+    val initialRepository = assertNotNull(repositoryManager.cachedModuleResources)
+
+    repositoryManager.resetResources()
+    assertThat(repositoryManager.cachedModuleResources).isNull()
+
+    // Re-querying after resetResources() must invalidate the cached value, rebuild from the new
+    // module resource repository, and pass CachedValueStabilityChecker without PluginException.
+    assertThat(runReadAction { moduleCache.getLightBindingClasses() }).isEmpty()
+    val repositoryAfterReset = assertNotNull(repositoryManager.cachedModuleResources)
+    assertThat(repositoryAfterReset).isNotSameAs(initialRepository)
+
+    // Also verify that after a reset and adding a new layout, the rebuilt cache picks up the
+    // new light binding class without triggering CachedValueStabilityChecker.
+    repositoryManager.resetResources()
+    projectRule.fixture.addFileToProject(
+      "src/main/res/layout/activity_main.xml",
+      """
+      <?xml version="1.0" encoding="utf-8"?>
+      <layout xmlns:android="http://schemas.android.com/apk/res/android">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"/>
+      </layout>
+      """
+        .trimIndent(),
+    )
+
+    val classesAfterReset = runReadAction { moduleCache.getLightBindingClasses() }
+    assertThat(classesAfterReset.map { it.qualifiedName }).containsExactly("com.example.test.databinding.ActivityMainBinding")
+    val repositoryAfterSecondReset = assertNotNull(repositoryManager.cachedModuleResources)
+    assertThat(repositoryAfterSecondReset).isNotSameAs(repositoryAfterReset)
+  }
+
+  @Test
+  fun modificationTrackerInvalidatesWhenObservedRepositoryIsReplaced() {
+    val androidFacet = assertNotNull(projectRule.module.androidFacet)
+    val repositoryManager = StudioResourceRepositoryManager.getInstance(androidFacet)
+    val observedRepository = repositoryManager.moduleResources
+    val tracker = LayoutBindingModuleCache.ModuleResourceModificationTracker(androidFacet, observedRepository)
+
+    assertThat(tracker.modificationCount).isEqualTo(observedRepository.modificationCount)
+
+    // Simulate a concurrent resetResources() followed by another thread recreating moduleResources
+    // before CachedValuesManager stamps or checks the tracker.
+    repositoryManager.resetResources()
+    val replacementRepository = repositoryManager.moduleResources
+    assertThat(replacementRepository).isNotSameAs(observedRepository)
+
+    val countAfterReplacement1 = tracker.modificationCount
+    val countAfterReplacement2 = tracker.modificationCount
+    assertThat(countAfterReplacement1).isNotEqualTo(replacementRepository.modificationCount)
+    assertThat(countAfterReplacement2).isNotEqualTo(countAfterReplacement1)
   }
 }
