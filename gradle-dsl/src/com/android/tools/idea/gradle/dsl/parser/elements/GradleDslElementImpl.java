@@ -414,19 +414,24 @@ public abstract class GradleDslElementImpl implements GradleDslElement, Modifica
     // Get Ext properties from the GradleDslFile, and the EXT properties from the buildscript.
     if (currentElement instanceof GradleBuildFile) {
       GradleBuildFile file = (GradleBuildFile)currentElement;
+      // Properties from gradle.properties are not in scope as bare identifiers in Kotlin DSL
+      // (delegates like `by project` are also deprecated in Gradle 9 / removed in Gradle 10).
+      boolean includePropertiesFile = currentElement.getDslFile().getParser().getKind() != Kind.KOTLIN;
       while (file != null) {
         ExtDslElement ext = file.getPropertyElement(ExtDslElement.EXT);
         if (ext != null) {
           results.putAll(ext.getPropertyElements());
         }
         // Add properties files properties
-        GradleDslFile propertiesFile = file.getPropertiesFile();
-        if (propertiesFile != null) {
-          // Only properties with no qualifier are picked up by build scripts.
-          Map<String, GradleDslElement> filteredProperties =
-            propertiesFile.getPropertyElements().entrySet().stream().filter(entry -> !entry.getKey().contains("."))
-              .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-          results.putAll(filteredProperties);
+        if (includePropertiesFile) {
+          GradleDslFile propertiesFile = file.getPropertiesFile();
+          if (propertiesFile != null) {
+            // Only properties with no qualifier are picked up by build scripts.
+            Map<String, GradleDslElement> filteredProperties =
+              propertiesFile.getPropertyElements().entrySet().stream().filter(entry -> !entry.getKey().contains("."))
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+            results.putAll(filteredProperties);
+          }
         }
         // Add BuildScriptExt properties.
         BuildScriptDslElement buildScriptElement = file.getPropertyElement(BUILDSCRIPT);

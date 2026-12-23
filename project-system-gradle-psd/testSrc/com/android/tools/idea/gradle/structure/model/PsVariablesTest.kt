@@ -22,6 +22,7 @@ import com.android.tools.idea.gradle.structure.model.android.PsAndroidModule
 import com.android.tools.idea.gradle.structure.model.android.asParsed
 import com.android.tools.idea.gradle.structure.model.android.psTestWithProject
 import com.android.tools.idea.gradle.structure.model.helpers.booleanValues
+import com.android.tools.idea.gradle.structure.model.meta.DslText
 import com.android.tools.idea.gradle.structure.model.meta.ParsedValue
 import com.android.tools.idea.gradle.structure.model.meta.annotated
 import com.android.tools.idea.testing.AndroidProjectRule
@@ -417,6 +418,30 @@ class PsVariablesTest {
 
       val updatedContent = VfsUtil.loadText(projectVFile.findChild("build.gradle")!!)
       assertThat(updatedContent.trim(), equalTo("ext.version2 = '1.0'"))
+    }
+  }
+
+  @Test
+  fun testGetAvailableVariablesExcludesGradlePropertiesInKotlinDsl() {
+    val preparedProject = projectRule.prepareTestProject(AndroidCoreTestProject.PSD_SAMPLE_KOTLIN)
+    val projectDir = preparedProject.root
+
+    preparedProject.open { project ->
+      val projectVFile = projectDir.toVirtualFile()!!
+      runWriteCommandAction(project) {
+        val propertiesFile = projectVFile.findChild("gradle.properties")!!
+        VfsUtil.saveText(propertiesFile, "gradlePropVersion=9.9.9\n")
+      }
+
+      val psProject = PsProjectImpl(project)
+      val psAppModule = psProject.findModuleByName("app") as PsAndroidModule
+      val availableNames =
+        psAppModule.variables.getAvailableVariablesFor(TestModelPropertyContext()).mapNotNull {
+          (it.value.dslText as? DslText.Reference)?.text
+        }.toSet()
+
+      assertThat(availableNames.contains("dependencyVersion"), equalTo(true))
+      assertThat(availableNames.contains("gradlePropVersion"), equalTo(false))
     }
   }
 }

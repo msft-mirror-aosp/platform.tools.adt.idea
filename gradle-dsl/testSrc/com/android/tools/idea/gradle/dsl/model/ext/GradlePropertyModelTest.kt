@@ -3972,6 +3972,38 @@ class GradlePropertyModelTest : GradleFileModelTestCase() {
     }
   }
 
+  @Test
+  fun testInScopePropertiesExcludesPropertiesFileInKotlinScript() {
+    writeToBuildFile(if (isKotlinScript) "extra[\"rootExtProp\"] = \"root\"" else "ext.rootExtProp = 'root'")
+    writeToSubModuleBuildFile(if (isKotlinScript) "extra[\"subExtProp\"] = \"sub\"" else "ext.subExtProp = 'sub'")
+    writeToSettingsFile(subModuleSettingsText)
+    writeToPropertiesFile("rootProp = 1.0\nqualified.prop = ignored")
+    writeToSubModulePropertiesFile("subProp = 2.0")
+
+    val buildModel = subModuleGradleBuildModel
+    val inScope = buildModel.ext().inScopeProperties
+
+    assertTrue("rootExtProp" in inScope)
+    assertTrue("subExtProp" in inScope)
+    assertFalse("qualified.prop" in inScope)
+    if (isKotlinScript) {
+      assertFalse("rootProp" in inScope)
+      assertFalse("subProp" in inScope)
+    } else {
+      verifyPropertyModel(inScope["rootProp"], STRING_TYPE, "1.0", STRING, PROPERTIES_FILE, 0)
+      verifyPropertyModel(inScope["subProp"], STRING_TYPE, "2.0", STRING, PROPERTIES_FILE, 0)
+    }
+    // Reading gradle.properties via propertiesModel remains unaffected in both DSLs.
+    verifyPropertyModel(
+      buildModel.propertiesModel!!.declaredProperties.single { it.name == "subProp" },
+      STRING_TYPE,
+      "2.0",
+      STRING,
+      PROPERTIES_FILE,
+      0,
+    )
+  }
+
   fun assertSize(expectedSize: Int, list: MutableList<*>?) {
     UsefulTestCase.assertSize(expectedSize, list!!) // second param is @NotNull as of commit 8bd1b49
   }
