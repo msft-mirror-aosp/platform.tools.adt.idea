@@ -95,7 +95,8 @@ internal open class PsiCallParameterPropertyItem(
     // We do not support editing property names.
     set(_) {}
 
-  override val editingSupport: EditingSupport = PsiEditingSupport(validation)
+  // A null text means the saved value (see EditingValidation).
+  override val editingSupport: EditingSupport = PsiEditingSupport { validation(it ?: value) }
 
   private var cachedValue: String? = initialValue
   private var isCachedValueValid = initialValue != null || argumentExpression == null

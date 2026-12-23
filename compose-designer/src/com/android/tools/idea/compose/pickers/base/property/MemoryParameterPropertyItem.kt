@@ -28,5 +28,6 @@ open class MemoryParameterPropertyItem(
 ) : PsiPropertyItem {
   override var value: String? = null
 
-  override val editingSupport: EditingSupport = PsiEditingSupport(inputValidation)
+  // A null text means the saved value (see EditingValidation).
+  override val editingSupport: EditingSupport = PsiEditingSupport { inputValidation(it ?: value) }
 }
