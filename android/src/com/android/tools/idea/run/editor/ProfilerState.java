@@ -47,9 +47,6 @@ public class ProfilerState {
   public int NATIVE_MEMORY_SAMPLE_RATE_BYTES = DEFAULT_NATIVE_MEMORY_SAMPLE_RATE_BYTES;
   public static final String NATIVE_MEMORY_SAMPLE_RATE_NAME = "android.profiler.native.memory.rate";
 
-  private boolean PROFILING_OKHTTP_ENABLED = true;
-  public static final String ENABLE_ADVANCED_OKHTTP_PROFILING_NAME = "android.profiler.okhttp.enabled";
-
   public static final String ENABLE_KEYBOARD_EVENT_NAME = "android.profiler.keyboard.event.enabled";
 
   /**
@@ -78,7 +75,6 @@ public class ProfilerState {
     Properties result = new Properties();
     result.setProperty(ENABLE_ADVANCED_PROFILING_NAME, String.valueOf(ADVANCED_PROFILING_ENABLED));
     result.setProperty(ENABLE_STARTUP_PROFILING_NAME, String.valueOf(STARTUP_PROFILING_ENABLED));
-    result.setProperty(ENABLE_ADVANCED_OKHTTP_PROFILING_NAME, String.valueOf(PROFILING_OKHTTP_ENABLED));
     result.setProperty(STARTUP_MEMORY_PROFILING_NAME, String.valueOf(STARTUP_NATIVE_MEMORY_PROFILING_ENABLED));
     result.setProperty(NATIVE_MEMORY_SAMPLE_RATE_NAME, String.valueOf(NATIVE_MEMORY_SAMPLE_RATE_BYTES));
     return result;
