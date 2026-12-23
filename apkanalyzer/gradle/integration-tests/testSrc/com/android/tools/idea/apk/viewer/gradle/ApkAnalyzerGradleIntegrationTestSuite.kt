@@ -22,6 +22,7 @@ import org.junit.ClassRule
 import org.junit.runner.RunWith
 
 @RunWith(JarTestSuiteRunner::class)
+@JarTestSuiteRunner.ExcludeClasses(TestProjectDependencyVersionsTest::class)
 class ApkAnalyzerGradleIntegrationTestSuite : IdeaTestSuiteBase() {
   companion object {
     @get:ClassRule @get:JvmStatic val mavenRepos: MavenRepoRule = MavenRepoRule.fromTestSuiteSystemProperty()

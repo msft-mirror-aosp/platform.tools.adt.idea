@@ -15,12 +15,13 @@ load(
     "GRADLE_8_2",
     "GRADLE_DISTRIBUTIONS",
 )
-load("//tools/base/bazel:bazel.bzl", "iml_module")
+load("//tools/base/bazel:bazel.bzl", "iml_module", "iml_test")
 
 # managed by go/iml_to_build
 iml_module(
     name = "intellij.android.apkanalyzer.gradle.integration-tests",
     iml_files = ["intellij.android.apkanalyzer.gradle.integration-tests.iml"],
+    test_data = [":projects"],
     # do not sort: must match IML order
     test_deps = [
         "@intellij//:intellij-sdk",
@@ -40,6 +41,25 @@ iml_module(
     test_srcs = ["testSrc"],
     test_tags = ["manual"],
     visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "projects",
+    srcs = glob(
+        ["projects/**"],
+        allow_empty = True,
+    ) + [
+        "//tools/adt/idea/apkanalyzer/gradle/integration-tests/projects/simpleApplication",
+    ],
+)
+
+iml_test(
+    name = "TestProjectDependencyVersionsTest",
+    timeout = "short",
+    data = [":projects"],
+    module = ":intellij.android.apkanalyzer.gradle.integration-tests",
+    tags = ["block-network"],
+    test_class = "com.android.tools.idea.apk.viewer.gradle.TestProjectDependencyVersionsTest",
 )
 
 generate_old_agp_tests_from_list(
