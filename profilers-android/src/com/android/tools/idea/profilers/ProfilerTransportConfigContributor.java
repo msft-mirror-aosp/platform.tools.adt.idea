@@ -102,9 +102,6 @@ public class ProfilerTransportConfigContributor implements TransportConfigContri
   @Override
   public void customizeDaemonConfig(@NotNull Transport.DaemonConfig.Builder configBuilder) {
     configBuilder
-      .setCommon(
-        configBuilder.getCommonBuilder()
-          .setProfilerUnifiedPipeline(true))
       .setCpu(
         Transport.DaemonConfig.CpuConfig.newBuilder()
           .setArtStopTimeoutSec(CpuProfilerStage.CPU_ART_STOP_TIMEOUT_SEC)
@@ -119,9 +116,6 @@ public class ProfilerTransportConfigContributor implements TransportConfigContri
     // tracking mode by default.
     final int liveAllocationSamplingRate = MainMemoryProfilerStage.LiveAllocationSamplingMode.FULL.getValue();
     configBuilder
-      .setCommon(
-        configBuilder.getCommonBuilder()
-          .setProfilerUnifiedPipeline(true))
       .setMem(
         Agent.AgentConfig.MemoryConfig.newBuilder()
           .setMaxStackDepth(LIVE_ALLOCATION_STACK_DEPTH)

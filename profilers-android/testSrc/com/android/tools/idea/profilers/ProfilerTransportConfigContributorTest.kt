@@ -69,7 +69,6 @@ class ProfilerTransportConfigContributorTest : HeavyPlatformTestCase() {
 
   fun testCustomizeDaemonConfig() {
     val configBuilder = getCustomizeDaemonConfig()
-    assertThat(configBuilder.hasCommon()).isTrue()
     assertThat(configBuilder.hasCpu()).isTrue()
   }
 
@@ -94,7 +93,6 @@ class ProfilerTransportConfigContributorTest : HeavyPlatformTestCase() {
   fun testCustomizeAgentConfigNoRunConfig() {
     val configBuilder = Agent.AgentConfig.newBuilder()
     ProfilerTransportConfigContributor().customizeAgentConfig(configBuilder, null)
-    assertThat(configBuilder.hasCommon()).isTrue()
     assertThat(configBuilder.hasMem()).isTrue()
   }
 
