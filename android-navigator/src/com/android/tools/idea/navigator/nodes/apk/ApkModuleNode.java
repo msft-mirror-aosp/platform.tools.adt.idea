@@ -112,7 +112,7 @@ public class ApkModuleNode extends ProjectViewModuleNode {
     if (isNotEmpty(apkPath)) {
       File apkFilePath = new File(toSystemDependentName(apkPath));
       if (apkFilePath.isFile()) {
-        VirtualFile apkFile = findFileByIoFile(apkFilePath, true);
+        VirtualFile apkFile = findFileByIoFile(apkFilePath, false /* do not refresh file system */);
         if (apkFile != null) {
           assert myProject != null;
           return PsiManager.getInstance(myProject).findFile(apkFile);
