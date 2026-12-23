@@ -19,28 +19,21 @@ import com.android.tools.datastore.DataStoreService;
 import com.android.tools.datastore.ServicePassThrough;
 import com.android.tools.datastore.TaskDatabaseManager;
 import com.android.tools.datastore.database.DataStoreTable;
-import com.android.tools.datastore.database.DeviceProcessTable;
 import com.android.tools.datastore.database.UnifiedEventsTable;
 import com.android.tools.datastore.poller.UnifiedEventsDataPoller;
 import com.android.tools.profiler.proto.Commands;
 import com.android.tools.profiler.proto.Common;
-import com.android.tools.profiler.proto.Common.AgentData;
 import com.android.tools.profiler.proto.Common.Event;
 import com.android.tools.profiler.proto.Common.Stream;
 import com.android.tools.profiler.proto.Common.StreamData;
 import com.android.tools.profiler.proto.Transport;
-import com.android.tools.profiler.proto.Transport.AgentStatusRequest;
 import com.android.tools.profiler.proto.Transport.BytesRequest;
 import com.android.tools.profiler.proto.Transport.FileResponse;
 import com.android.tools.profiler.proto.Transport.EventGroup;
 import com.android.tools.profiler.proto.Transport.ExecuteRequest;
 import com.android.tools.profiler.proto.Transport.ExecuteResponse;
-import com.android.tools.profiler.proto.Transport.GetDevicesRequest;
-import com.android.tools.profiler.proto.Transport.GetDevicesResponse;
 import com.android.tools.profiler.proto.Transport.GetEventGroupsRequest;
 import com.android.tools.profiler.proto.Transport.GetEventGroupsResponse;
-import com.android.tools.profiler.proto.Transport.GetProcessesRequest;
-import com.android.tools.profiler.proto.Transport.GetProcessesResponse;
 import com.android.tools.profiler.proto.Transport.TimeRequest;
 import com.android.tools.profiler.proto.Transport.TimeResponse;
 import com.android.tools.profiler.proto.Transport.VersionRequest;
@@ -73,8 +66,7 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * Datastore layer of the unified event rpc pipeline, responsible for forwarding commands to the device and handling generic event
- * queries to the database. It currently also houses the legacy APIs for querying for devices and processes. e.g.
- * {@link #getDevices(GetDevicesRequest, StreamObserver)}, {@link #getProcesses(GetProcessesRequest, StreamObserver)}, etc.
+ * queries to the database.
  */
 public class TransportService extends TransportServiceGrpc.TransportServiceImplBase implements ServicePassThrough {
   private static final Logger LOG = Logger.getInstance(TransportService.class);
@@ -147,7 +139,6 @@ public class TransportService extends TransportServiceGrpc.TransportServiceImplB
 
   private final Consumer<Runnable> myFetchExecutor;
   @NotNull private final UnifiedEventsTable myTable;
-  @NotNull private final DeviceProcessTable myLegacyTable;
   @NotNull private final DataStoreService myService;
 
   /**
@@ -167,7 +158,6 @@ public class TransportService extends TransportServiceGrpc.TransportServiceImplB
     myService = service;
     myFetchExecutor = fetchExecutor;
     myTable = unifiedTable;
-    myLegacyTable = new DeviceProcessTable();
   }
 
   @NotNull
@@ -337,26 +327,6 @@ public class TransportService extends TransportServiceGrpc.TransportServiceImplB
     if (client != null) {
       observer.onNext(client.getVersion(request));
     }
-    observer.onCompleted();
-  }
-
-  @Override
-  public void getDevices(GetDevicesRequest request, StreamObserver<GetDevicesResponse> observer) {
-    GetDevicesResponse response = myLegacyTable.getDevices();
-    observer.onNext(response);
-    observer.onCompleted();
-  }
-
-  @Override
-  public void getProcesses(GetProcessesRequest request, StreamObserver<GetProcessesResponse> observer) {
-    GetProcessesResponse response = myLegacyTable.getProcesses(request);
-    observer.onNext(response);
-    observer.onCompleted();
-  }
-
-  @Override
-  public void getAgentStatus(AgentStatusRequest request, StreamObserver<AgentData> observer) {
-    observer.onNext(myLegacyTable.getAgentStatus(request));
     observer.onCompleted();
   }
 

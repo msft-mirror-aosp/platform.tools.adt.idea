@@ -22,17 +22,13 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import com.android.tools.datastore.DataStoreService.BackingNamespace;
-import com.android.tools.datastore.database.DeviceProcessTable;
 import com.android.tools.datastore.database.UnifiedEventsTable;
-import com.android.tools.datastore.service.ProfilerService;
 import com.android.tools.datastore.service.TransportService;
 import com.android.tools.profiler.proto.Common;
-import com.android.tools.profiler.proto.Common.AgentData;
-import com.android.tools.profiler.proto.EventServiceGrpc;
-import com.android.tools.profiler.proto.ProfilerServiceGrpc;
-import com.android.tools.profiler.proto.Transport.AgentStatusRequest;
 import com.android.tools.profiler.proto.Transport.GetDevicesRequest;
 import com.android.tools.profiler.proto.Transport.GetDevicesResponse;
+import com.android.tools.profiler.proto.Transport.GetEventGroupsRequest;
+import com.android.tools.profiler.proto.Transport.GetEventGroupsResponse;
 import com.android.tools.profiler.proto.Transport.GetProcessesRequest;
 import com.android.tools.profiler.proto.Transport.GetProcessesResponse;
 import com.android.tools.profiler.proto.Transport.TimeRequest;
@@ -87,8 +83,6 @@ public class DataStoreServiceTest extends DataStorePollerTest {
     myService = InProcessServerBuilder
       .forName(myServicePath)
       .addService(new FakeTransportService().bindService())
-      .addService(new ProfilerServiceStub().bindService())
-      .addService(new EventServiceStub().bindService())
       .build();
     myService.start();
   }
@@ -102,14 +96,13 @@ public class DataStoreServiceTest extends DataStorePollerTest {
   @Test
   public void testServiceSetupWithExpectedName() {
     ManagedChannel channel = InProcessChannelBuilder.forName(myServicePath).build();
-    ProfilerServiceGrpc.newBlockingStub(channel);
+    TransportServiceGrpc.newBlockingStub(channel);
   }
 
   @Test
   public void testProperServicesSetup() {
     Set<Class> expectedServices = new HashSet<>();
     expectedServices.add(TransportService.class);
-    expectedServices.add(ProfilerService.class);
 
     List<ServicePassThrough> services = myDataStore.getRegisteredServices();
     for (ServicePassThrough service : services) {
@@ -162,12 +155,12 @@ public class DataStoreServiceTest extends DataStorePollerTest {
       .newBlockingStub(InProcessChannelBuilder.forName("testSQLFailureCallsbackToExceptionHandler").usePlaintext().build());
 
     // Test that a normal RPC call does not trigger an exception
-    stub.getAgentStatus(AgentStatusRequest.getDefaultInstance());
+    stub.getEventGroups(GetEventGroupsRequest.getDefaultInstance());
     assertThat(expectedException[0]).isNull();
 
     // Close the connection then test that we get the expected SQLException
     dataStoreService.getPassThrough().dropTransportTable();
-    stub.getAgentStatus(AgentStatusRequest.getDefaultInstance());
+    stub.getEventGroups(GetEventGroupsRequest.getDefaultInstance());
     assertThat(expectedException[0]).isInstanceOf(SQLException.class);
 
     // Because we throw an error connection closes in the middle of the test, trying to call shutdown on the service will log an exception.
@@ -232,12 +225,6 @@ public class DataStoreServiceTest extends DataStorePollerTest {
     assertThat(mapping).isNotNull();
     assertThat(mapping.realStreamId()).isEqualTo(realStreamId);
     assertThat(mapping.realPid()).isEqualTo(realPid);
-  }
-
-  private static class EventServiceStub extends EventServiceGrpc.EventServiceImplBase {
-  }
-
-  private static class ProfilerServiceStub extends ProfilerServiceGrpc.ProfilerServiceImplBase {
   }
 
   private static class FakeTransportService extends TransportServiceGrpc.TransportServiceImplBase {
@@ -324,7 +311,6 @@ public class DataStoreServiceTest extends DataStorePollerTest {
     @NotNull private final Map<BackingNamespace, Connection> myReceivedBackingStores = new HashMap<>();
 
     @NotNull private final UnifiedEventsTable myTable = new UnifiedEventsTable();
-    @NotNull private final DeviceProcessTable myLegacyTable = new DeviceProcessTable();
 
     private Connection myConnection;
 
@@ -340,19 +326,18 @@ public class DataStoreServiceTest extends DataStorePollerTest {
         .containsValue(connection);
       myReceivedBackingStores.put(namespace, connection);
       myTable.initialize(connection);
-      myLegacyTable.initialize(connection);
       myConnection = connection;
     }
 
     @Override
-    public void getAgentStatus(AgentStatusRequest request, StreamObserver<AgentData> responseObserver) {
-      responseObserver.onNext(myLegacyTable.getAgentStatus(request));
+    public void getEventGroups(GetEventGroupsRequest request, StreamObserver<GetEventGroupsResponse> responseObserver) {
+      responseObserver.onNext(GetEventGroupsResponse.newBuilder().addAllGroups(myTable.queryUnifiedEventGroups(request)).build());
       responseObserver.onCompleted();
     }
 
     public void dropTransportTable() {
       try (Statement stmt = myConnection.createStatement()) {
-        stmt.execute("DROP TABLE ProcessesTable");
+        stmt.execute("DROP TABLE UnifiedEventsTable");
       }
       catch (SQLException ex) {
         // do nothing

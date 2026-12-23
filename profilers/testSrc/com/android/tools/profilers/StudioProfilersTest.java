@@ -488,7 +488,6 @@ public final class StudioProfilersTest {
     Common.Process process2 = createProcess(device1.getDeviceId(), 21, "FakeProcess2", Common.Process.State.ALIVE);
     myTransportService.addDevice(device1);
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    assertThat(myGrpcServer.getProfiledProcessCount()).isEqualTo(0);
     myTransportService.addProcess(device1, process1);
     myTransportService.addProcess(device1, process2);
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
@@ -496,13 +495,11 @@ public final class StudioProfilersTest {
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
 
     assertThat(myProfilers.getProcess()).isEqualTo(process1);
-    assertThat(myGrpcServer.getProfiledProcessCount()).isEqualTo(0);
 
     // Switch to another process.
     myProfilers.setProcess(device1, process2);
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
 
-    assertThat(myGrpcServer.getProfiledProcessCount()).isEqualTo(0);
     assertThat(myProfilers.getProcess()).isEqualTo(process2);
 
     // Connect a new device with a process.
@@ -515,7 +512,6 @@ public final class StudioProfilersTest {
     // Switch to the new device + process
     myProfilers.setProcess(device2, process3);
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    assertThat(myGrpcServer.getProfiledProcessCount()).isEqualTo(0);
     assertThat(myProfilers.getProcess()).isEqualTo(process3);
 
     // Update device2 state to disconnect
@@ -524,12 +520,10 @@ public final class StudioProfilersTest {
       .build();
     myTransportService.updateDevice(device2, disconnectedDevice2);
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    assertThat(myGrpcServer.getProfiledProcessCount()).isEqualTo(0);
 
     // Switch back to the first device.
     myProfilers.setProcess(device1, process1);
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    assertThat(myGrpcServer.getProfiledProcessCount()).isEqualTo(0);
 
     // Update device1 state to disconnect
     Common.Device disconnectedDevice = device1.toBuilder()
@@ -537,7 +531,6 @@ public final class StudioProfilersTest {
       .build();
     myTransportService.updateDevice(device1, disconnectedDevice);
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
-    assertThat(myGrpcServer.getProfiledProcessCount()).isEqualTo(0);
   }
 
   @Test

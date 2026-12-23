@@ -20,10 +20,8 @@ import static com.android.tools.datastore.DataStoreDatabase.Characteristic.DURAB
 import com.android.tools.analytics.UsageTracker;
 import com.android.tools.datastore.database.DataStoreTable;
 import com.android.tools.datastore.database.UnifiedEventsTable;
-import com.android.tools.datastore.service.ProfilerService;
 import com.android.tools.datastore.service.TransportService;
 import com.android.tools.profiler.proto.Common;
-import com.android.tools.profiler.proto.ProfilerServiceGrpc;
 import com.android.tools.profiler.proto.Transport;
 import com.android.tools.profiler.proto.TransportServiceGrpc;
 import com.google.common.annotations.VisibleForTesting;
@@ -188,7 +186,6 @@ public class DataStoreService implements DataStoreTable.DataStoreTableErrorCallb
     UnifiedEventsTable unifiedTable = new UnifiedEventsTable();
     myTransportService = new TransportService(this, unifiedTable, myFetchExecutor);
     registerService(myTransportService);
-    registerService(new ProfilerService(this, myLogService));
   }
 
   @VisibleForTesting
@@ -289,10 +286,6 @@ public class DataStoreService implements DataStoreTable.DataStoreTableErrorCallb
     return myServices;
   }
 
-  public ProfilerServiceGrpc.ProfilerServiceBlockingStub getProfilerClient(long streamId) {
-    return myConnectedClients.containsKey(streamId) ? myConnectedClients.get(streamId).getProfilerClient() : null;
-  }
-
   public TransportServiceGrpc.TransportServiceBlockingStub getTransportClient(long streamId) {
     return myConnectedClients.containsKey(streamId) ? myConnectedClients.get(streamId).getTransportClient() : null;
   }
@@ -328,12 +321,6 @@ public class DataStoreService implements DataStoreTable.DataStoreTableErrorCallb
     public TransportServiceGrpc.TransportServiceBlockingStub getTransportClient() {
       return myTransportClient;
     }
-
-    @Nullable
-    public ProfilerServiceGrpc.ProfilerServiceBlockingStub getProfilerClient() {
-      return null;
-    }
-
   }
 
   private final class ReportTimerTask extends TimerTask {
