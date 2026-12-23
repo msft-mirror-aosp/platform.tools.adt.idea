@@ -16,6 +16,7 @@ import com.intellij.execution.configurations.SimpleConfigurationType
 import com.intellij.execution.impl.ExecutionManagerImpl
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.testFramework.registerOrReplaceServiceInstance
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.concurrent.CancellationException
 import javax.swing.JPanel
@@ -25,6 +26,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 
 class UtilsKtTest {
@@ -87,5 +89,24 @@ class UtilsKtTest {
       }
     assertThat(thrown).hasCauseThat().isSameAs(cause)
     assertThat(thrown).hasMessageThat().isEqualTo("Failed to restore app from backup on device device1\nboom")
+  }
+
+  @Test
+  fun restoreAppFromFile_wrapsInvalidPathExceptionInExecutionException() = runTest {
+    val device = mock<IDevice>()
+    whenever(device.name).thenReturn("device1")
+    val backupManager = mock<BackupManager>()
+    projectRule.project.registerOrReplaceServiceInstance(BackupManager::class.java, backupManager, projectRule.testRootDisposable)
+    val invalidPath = "app\u0000.backup"
+
+    val thrown =
+      assertFailsWith<ExecutionException> {
+        restoreAppFromFile(projectRule.project, device, invalidPath, RunStats(projectRule.project))
+      }
+    assertThat(thrown).hasCauseThat().isInstanceOf(InvalidPathException::class.java)
+    assertThat(thrown)
+      .hasMessageThat()
+      .isEqualTo("Failed to restore app from backup on device device1\nInvalid backup file path: $invalidPath")
+    verifyNoInteractions(backupManager)
   }
 }

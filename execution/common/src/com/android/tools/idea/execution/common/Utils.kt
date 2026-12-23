@@ -29,6 +29,7 @@ import com.intellij.execution.impl.isOfSameType
 import com.intellij.execution.process.ProcessHandler
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
+import java.nio.file.InvalidPathException
 import java.util.concurrent.CancellationException
 import org.jetbrains.kotlin.tools.projectWizard.core.asPath
 
@@ -67,8 +68,15 @@ fun clearAppStorage(project: Project, device: IDevice, packageName: String, stat
 
 suspend fun restoreAppFromFile(project: Project, device: IDevice, backupFile: String, stats: RunStats) {
   stats.track("RESTORE_APP") {
+    val backupPath =
+      try {
+        backupFile.asPath()
+      } catch (e: InvalidPathException) {
+        val message = "Failed to restore app from backup on device ${device.name}\nInvalid backup file path: $backupFile"
+        throw ExecutionException(message, e)
+      }
     val backupManager = BackupManager.getInstance(project)
-    val result = backupManager.restore(device.serialNumber, backupFile.asPath(), RUN_CONFIG, notify = false)
+    val result = backupManager.restore(device.serialNumber, backupPath, RUN_CONFIG, notify = false)
     if (result is Error) {
       if (result.throwable is CancellationException) {
         // Rethrow cancellation unwrapped so callers abort instead of continuing after cancellation.
