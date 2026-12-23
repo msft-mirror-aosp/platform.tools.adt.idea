@@ -196,14 +196,10 @@ public final class StudioFeatureTracker implements FeatureTracker {
            CpuCaptureMetadata.CpuProfilerEntryPoint.CPU_MONITOR)
       .put(com.android.tools.profilers.cpu.CpuCaptureMetadata.CpuProfilerEntryPoint.STARTUP_PROFILING,
            CpuCaptureMetadata.CpuProfilerEntryPoint.STARTUP_PROFILING)
-      .put(com.android.tools.profilers.cpu.CpuCaptureMetadata.CpuProfilerEntryPoint.ENERGY_DEPRECATION_LINK,
-           CpuCaptureMetadata.CpuProfilerEntryPoint.ENERGY_DEPRECATION_LINK)
       .put(com.android.tools.profilers.cpu.CpuCaptureMetadata.CpuProfilerEntryPoint.ONGOING_SESSION_SELECTION,
            CpuCaptureMetadata.CpuProfilerEntryPoint.ONGOING_SESSION_SELECTION)
       .put(com.android.tools.profilers.cpu.CpuCaptureMetadata.CpuProfilerEntryPoint.CHILD_STAGE_BACK_BTN_OR_FAILURE,
            CpuCaptureMetadata.CpuProfilerEntryPoint.CHILD_STAGE_BACK_BTN_OR_FAILURE)
-      .put(com.android.tools.profilers.cpu.CpuCaptureMetadata.CpuProfilerEntryPoint.ENERGY_TASK,
-           CpuCaptureMetadata.CpuProfilerEntryPoint.ENERGY_TASK)
       .build();
 
   private final ImmutableMap<Class<? extends CaptureObjectInstanceFilter>, MemoryInstanceFilterMetadata.FilterType>

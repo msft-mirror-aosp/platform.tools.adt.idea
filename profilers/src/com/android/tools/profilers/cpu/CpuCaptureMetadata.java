@@ -124,14 +124,10 @@ public class CpuCaptureMetadata {
     CPU_MONITOR,
     /** User enters the CpuProfilerStage by performing a startup trace */
     STARTUP_PROFILING,
-    /** User enters the CpuProfilerStage via the Energy Profiler deprecation panel hyperlink */
-    ENERGY_DEPRECATION_LINK,
     /** User selects an ongoing session performing a capture */
     ONGOING_SESSION_SELECTION,
     /** User navigates back to parent stage or the child stage fails to load */
-    CHILD_STAGE_BACK_BTN_OR_FAILURE,
-    /** User enters the CpuProfilerStage via an Energy Task */
-    ENERGY_TASK;
+    CHILD_STAGE_BACK_BTN_OR_FAILURE;
   }
 
   /**
