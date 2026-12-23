@@ -15,8 +15,6 @@
  */
 package com.android.tools.profilers;
 
-import static com.android.tools.profiler.proto.Common.Event.EventGroupIds.NETWORK_RX_VALUE;
-import static com.android.tools.profiler.proto.Common.Event.EventGroupIds.NETWORK_TX_VALUE;
 import static com.android.tools.profilers.memory.adapters.CaptureObject.DEFAULT_HEAP_ID;
 import static java.util.concurrent.TimeUnit.SECONDS;
 
@@ -32,7 +30,6 @@ import com.android.tools.profiler.proto.Memory.BatchAllocationContexts;
 import com.android.tools.profiler.proto.Memory.BatchAllocationEvents;
 import com.android.tools.profiler.proto.Memory.BatchJNIGlobalRefEvent;
 import com.android.tools.profiler.proto.Memory.JNIGlobalReferenceEvent;
-import com.android.tools.profiler.proto.Network;
 import com.android.tools.profiler.proto.Trace;
 import com.android.tools.profilers.cpu.config.ImportedConfiguration;
 import com.android.tools.profilers.cpu.config.ProfilingConfiguration;
@@ -143,24 +140,6 @@ public final class ProfilersTestData {
   @NotNull
   public static Common.Event.Builder generateSessionEndEvent(long streamId, long sessionId, long timestampNs) {
     return Common.Event.newBuilder().setTimestamp(timestampNs).setGroupId(sessionId).setKind(Common.Event.Kind.SESSION).setIsEnded(true);
-  }
-
-  @NotNull
-  public static Common.Event.Builder generateNetworkTxEvent(long timestampUs, int throughput) {
-    return Common.Event.newBuilder()
-      .setTimestamp(TimeUnit.MICROSECONDS.toNanos(timestampUs))
-      .setKind(Common.Event.Kind.NETWORK_SPEED)
-      .setGroupId(NETWORK_TX_VALUE)
-      .setNetworkSpeed(Network.NetworkSpeedData.newBuilder().setThroughput(throughput));
-  }
-
-  @NotNull
-  public static Common.Event.Builder generateNetworkRxEvent(long timestampUs, int throughput) {
-    return Common.Event.newBuilder()
-      .setTimestamp(TimeUnit.MICROSECONDS.toNanos(timestampUs))
-      .setKind(Common.Event.Kind.NETWORK_SPEED)
-      .setGroupId(NETWORK_RX_VALUE)
-      .setNetworkSpeed(Network.NetworkSpeedData.newBuilder().setThroughput(throughput));
   }
 
   @NotNull

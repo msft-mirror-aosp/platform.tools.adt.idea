@@ -26,8 +26,6 @@ class FilterMetadata {
     MEMORY_PACKAGE,
     MEMORY_CLASS,
     MEMORY_CALLSTACK,
-    NETWORK_THREADS,
-    NETWORK_CONNECTIONS,
   }
 
   var view = View.UNKNOWN_FILTER_VIEW

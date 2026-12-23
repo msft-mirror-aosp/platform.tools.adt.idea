@@ -178,27 +178,6 @@ interface FeatureTracker {
   /** Track the user selecting a heap in the memory heap combobox. */
   fun trackSelectMemoryHeap(heapName: String)
 
-  /** Track the user selecting a row from a table of connections. */
-  fun trackSelectNetworkRequest()
-
-  /** Track the user opening up the "Overview" tab in the network details view. */
-  fun trackSelectNetworkDetailsOverview()
-
-  /** Track the user opening up the "Response" tab in the network details view. */
-  fun trackSelectNetworkDetailsResponse()
-
-  /** Track the user opening up the "Request" tab in the network details view. */
-  fun trackSelectNetworkDetailsRequest()
-
-  /** Track the user opening up the "Trace" tab in the network details view. */
-  fun trackSelectNetworkDetailsStack()
-
-  /** Track the user selecting the "Connections View" tab. */
-  fun trackSelectNetworkConnectionsView()
-
-  /** Track the user selecting the "Threads View" tab. */
-  fun trackSelectNetworkThreadsView()
-
   /** Track when the profiler tool window is created successfully. */
   fun trackProfilerToolWindowCreated()
 
@@ -310,10 +289,6 @@ interface FeatureTracker {
    * @param trackCount number fo tracks included in the selection.
    */
   fun trackSelectBox(durationUs: Long, trackCount: Int)
-
-  // TODO(b/188695273): to be removed.
-  /** Tracks when the user clicks on the network profiler migration dialog. */
-  fun trackNetworkMigrationDialogSelected()
 
   /** Tracks when the user has performed this many frame selections within one session viewing a trace */
   fun trackFrameSelectionPerTrace(count: Int)

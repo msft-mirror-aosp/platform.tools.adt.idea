@@ -65,7 +65,6 @@ import com.google.wireless.android.sdk.stats.AdtUiBoxSelectionMetadata;
 import com.google.wireless.android.sdk.stats.AdtUiTrackGroupMetadata;
 import com.google.wireless.android.sdk.stats.AndroidProfilerEvent;
 import com.google.wireless.android.sdk.stats.AndroidStudioEvent;
-import com.google.wireless.android.sdk.stats.AppInspectionEvent;
 import com.google.wireless.android.sdk.stats.CpuApiTracingMetadata;
 import com.google.wireless.android.sdk.stats.CpuCaptureMetadata;
 import com.google.wireless.android.sdk.stats.CpuImportTraceMetadata;
@@ -506,41 +505,6 @@ public final class StudioFeatureTracker implements FeatureTracker {
   }
 
   @Override
-  public void trackSelectNetworkRequest() {
-    track(AndroidProfilerEvent.Type.SELECT_CONNECTION);
-  }
-
-  @Override
-  public void trackSelectNetworkDetailsOverview() {
-    track(AndroidProfilerEvent.Type.SELECT_DETAILS_OVERVIEW);
-  }
-
-  @Override
-  public void trackSelectNetworkDetailsResponse() {
-    track(AndroidProfilerEvent.Type.SELECT_DETAILS_RESPONSE);
-  }
-
-  @Override
-  public void trackSelectNetworkDetailsRequest() {
-    track(AndroidProfilerEvent.Type.SELECT_DETAILS_REQUEST);
-  }
-
-  @Override
-  public void trackSelectNetworkDetailsStack() {
-    track(AndroidProfilerEvent.Type.SELECT_DETAILS_STACK);
-  }
-
-  @Override
-  public void trackSelectNetworkConnectionsView() {
-    track(AndroidProfilerEvent.Type.SELECT_CONNECTIONS_CONNECTION_VIEW);
-  }
-
-  @Override
-  public void trackSelectNetworkThreadsView() {
-    track(AndroidProfilerEvent.Type.SELECT_CONNECTIONS_THREADS_VIEW);
-  }
-
-  @Override
   public void trackProfilerToolWindowCreated() {
     track(AndroidProfilerEvent.Type.PROFILER_TOOL_WINDOW_CREATED);
   }
@@ -686,25 +650,6 @@ public final class StudioFeatureTracker implements FeatureTracker {
   @Override
   public void trackLifecycleTogglingPerTrace(int count) {
     newTracker(AndroidProfilerEvent.Type.TOGGLE_LIFECYCLE).setEventCount(count).track();
-  }
-
-  @Override
-  public void trackNetworkMigrationDialogSelected() {
-    UsageTracker.log(
-      UsageTrackerUtils.withProjectId(
-        AndroidStudioEvent.newBuilder()
-          .setKind(AndroidStudioEvent.EventKind.APP_INSPECTION)
-          .setAppInspectionEvent(
-            AppInspectionEvent.newBuilder()
-              .setType(AppInspectionEvent.Type.INSPECTOR_EVENT)
-              .setNetworkInspectorEvent(
-                AppInspectionEvent.NetworkInspectorEvent.newBuilder()
-                  .setType(AppInspectionEvent.NetworkInspectorEvent.Type.MIGRATION_LINK_SELECTED)
-              )
-          ),
-        myTrackingProject
-      )
-    );
   }
 
   @Override
@@ -1299,12 +1244,6 @@ public final class StudioFeatureTracker implements FeatureTracker {
             break;
           case MEMORY_CLASS:
             filterMetadata.setActiveView(FilterMetadata.View.MEMORY_CLASS);
-            break;
-          case NETWORK_CONNECTIONS:
-            filterMetadata.setActiveView(FilterMetadata.View.NETWORK_CONNECTIONS);
-            break;
-          case NETWORK_THREADS:
-            filterMetadata.setActiveView(FilterMetadata.View.NETWORK_THREADS);
             break;
         }
         profilerEvent.setFilterMetadata(filterMetadata);

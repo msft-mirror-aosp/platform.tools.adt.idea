@@ -360,41 +360,6 @@ public final class FakeFeatureTracker implements FeatureTracker {
   }
 
   @Override
-  public void trackSelectNetworkRequest() {
-
-  }
-
-  @Override
-  public void trackSelectNetworkDetailsOverview() {
-
-  }
-
-  @Override
-  public void trackSelectNetworkDetailsResponse() {
-
-  }
-
-  @Override
-  public void trackSelectNetworkDetailsRequest() {
-
-  }
-
-  @Override
-  public void trackSelectNetworkDetailsStack() {
-
-  }
-
-  @Override
-  public void trackSelectNetworkConnectionsView() {
-
-  }
-
-  @Override
-  public void trackSelectNetworkThreadsView() {
-
-  }
-
-  @Override
   public void trackProfilerToolWindowCreated() {
 
   }
@@ -513,9 +478,6 @@ public final class FakeFeatureTracker implements FeatureTracker {
 
   @Override
   public void trackLoading(AndroidProfilerEvent.Loading loading) { }
-
-  @Override
-  public void trackNetworkMigrationDialogSelected() { }
 
   @NotNull
   public List<Pair<AndroidProfilerEvent.Type, TraceProcessorDaemonQueryStats>> getTraceProcessorQueryMetrics() {

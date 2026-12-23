@@ -25,12 +25,6 @@ class DataGeneratorManager(connection: Connection, performantDb: Boolean) {
   private var myProperties: GeneratorProperties? = null
   private var myGenerators: MutableList<DataGenerator> = ArrayList()
 
-  init {
-    if (!performantDb) {
-      myGenerators.add(NetworkGenerator(connection))
-    }
-  }
-
   /**
    * Should be called before {@link :generateData} and {@link :endSession}. This function is responsible for generating the properties used
    * in data generation as well as setting up the session.
