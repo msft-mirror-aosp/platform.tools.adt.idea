@@ -95,6 +95,8 @@ iml_module(
         "//tools/adt/idea/android-adb:intellij.android.adb.testUtil",
         "//tools/base/adblib:studio.android.sdktools.adblib.tests",
         "@intellij//:intellij.platform.debugger",
+        "//tools/base/backup:studio.android.sdktools.backup",
+        "//tools/adt/idea/backup:intellij.android.backup.api",
     ],
     test_friends = ["//tools/adt/idea/execution/common:intellij.android.execution.common"],
     test_srcs = ["testSrc"],

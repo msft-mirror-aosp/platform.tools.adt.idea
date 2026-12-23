@@ -69,7 +69,11 @@ suspend fun restoreAppFromFile(project: Project, device: IDevice, backupFile: St
   stats.track("RESTORE_APP") {
     val backupManager = BackupManager.getInstance(project)
     val result = backupManager.restore(device.serialNumber, backupFile.asPath(), RUN_CONFIG, notify = false)
-    if (result is Error && result.throwable !is CancellationException) {
+    if (result is Error) {
+      if (result.throwable is CancellationException) {
+        // Rethrow cancellation unwrapped so callers abort instead of continuing after cancellation.
+        throw result.throwable
+      }
       val message = "Failed to restore app from backup on device ${device.name}\n${result.throwable.message}"
       throw ExecutionException(message, result.throwable)
     }
