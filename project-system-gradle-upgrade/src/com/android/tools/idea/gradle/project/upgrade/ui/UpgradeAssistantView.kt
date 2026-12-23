@@ -150,6 +150,13 @@ class UpgradeAssistantView(val model: UpgradeAssistantWindowModel, contentManage
             placeHolderValue = "Select new version"
           }
 
+          // The saved value is the selected version, which changes when a version is committed.
+          override var value: String
+            get() = model.selectedVersion?.toString() ?: ""
+            set(value) {
+              super.value = value
+            }
+
           // Given the ComponentValidator installation below, one might expect this not to be necessary,
           // but the outline highlighting does not work without it.
           // This is happening because not specifying validation here does not remove validation but just using default 'accept all' one.
@@ -157,7 +164,8 @@ class UpgradeAssistantView(val model: UpgradeAssistantWindowModel, contentManage
           // The solution would be either add support of the tooltip to this component validation logic or use a different component.
           override val editingSupport =
             object : EditingSupport {
-              override val validation: EditingValidation = model::editingValidation
+              // A null text means the saved value (see EditingValidation).
+              override val validation: EditingValidation = { text -> this@UpgradeAssistantView.model.editingValidation(text ?: value) }
               override val completion: EditorCompletion = { model.suggestedVersions.getValueOr(emptyList()).map { it.toString() } }
             }
         }

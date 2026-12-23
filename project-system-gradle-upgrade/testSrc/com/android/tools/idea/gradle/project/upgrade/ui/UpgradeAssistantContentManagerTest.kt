@@ -20,6 +20,7 @@ import com.android.ide.common.repository.AgpVersion
 import com.android.testutils.ignore.IgnoreTestRule
 import com.android.tools.adtui.HtmlLabel
 import com.android.tools.adtui.TreeWalker
+import com.android.tools.adtui.model.stdui.CommonComboBoxModel
 import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.idea.gradle.project.build.BuildContext
 import com.android.tools.idea.gradle.project.build.BuildStatus
@@ -881,6 +882,41 @@ class UpgradeAssistantContentManagerTest {
     assertThat(view.previewButton.isEnabled).isFalse()
     assertThat(view.refreshButton.isEnabled).isTrue()
     assertThat(view.versionTextField.isEnabled).isTrue()
+  }
+
+  @Test
+  fun testVersionComboValidatesTheSelectedVersionAsTheSavedValue() {
+    addMinimalBuildGradleToProject()
+    // Registers the tool window.
+    ContentManagerImpl(project)
+    val toolWindow = ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)!!
+    val model =
+      UpgradeAssistantWindowModel(
+        project,
+        { supportedAgpVersion },
+        newProjectVersion = supportedAgpVersion,
+        latestKnownVersion = latestAgpVersion,
+      ) {
+        setOf()
+      }
+    val view = UpgradeAssistantView(model, toolWindow.contentManager)
+    val comboModel = view.versionTextField.model as CommonComboBoxModel<*>
+    val selected = latestAgpVersion.toString()
+    assertThat(comboModel.value).isEqualTo(selected)
+    assertThat(comboModel.editingSupport.validation(null).first).isEqualTo(EditingErrorCategory.NONE)
+
+    // An invalid commit clears the selected version. The saved value must follow, so that the text field validates a valid version
+    // typed afterwards as text, instead of validating the missing selected version.
+    model.versionComboTextChanged()
+    model.newVersionCommit("bogus")
+    assertThat(comboModel.value).isEmpty()
+    assertThat(comboModel.editingSupport.validation(null).first).isEqualTo(EditingErrorCategory.ERROR)
+    assertThat(comboModel.editingSupport.validation(selected).first).isEqualTo(EditingErrorCategory.NONE)
+
+    model.versionComboTextChanged()
+    model.newVersionCommit(selected)
+    assertThat(comboModel.value).isEqualTo(selected)
+    assertThat(comboModel.editingSupport.validation(null).first).isEqualTo(EditingErrorCategory.NONE)
   }
 
   @Test
