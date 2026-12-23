@@ -105,12 +105,14 @@ class LeakCanaryHeapDumper(private val profilers: StudioProfilers) {
   /** Sends a HEAP_DUMP command and returns its ID. */
   private fun sendHeapDumpCommand(): Int {
     logger.info("Host analysis triggered. Initiating heap dump.")
+    val heapDumpOptions = Commands.HeapDumpOptions.newBuilder().setExcludeBitmapPixels(true).build()
     val dumpCommand =
       Commands.Command.newBuilder()
         .setStreamId(profilers.session.streamId)
         .setPid(profilers.session.pid)
         .setSessionId(profilers.session.sessionId)
         .setType(Commands.Command.CommandType.HEAP_DUMP)
+        .setHeapDump(heapDumpOptions)
         .setShouldEndSession(false)
         .build()
     try {

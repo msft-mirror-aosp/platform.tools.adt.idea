@@ -30,6 +30,7 @@ import com.android.tools.profilers.WithFakeTimer
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -88,10 +89,12 @@ class LeakCanaryHeapDumperTest : WithFakeTimer {
   @Test
   fun `test successful state machine`() {
     val heapDumpStartTime = 12345L
+    val capturedCommand = AtomicReference<Commands.Command>()
     transportService.setCommandHandler(
       Commands.Command.CommandType.HEAP_DUMP,
       object : CommandHandler(timer) {
         override fun handleCommand(command: Commands.Command, events: MutableList<Common.Event>) {
+          capturedCommand.set(command)
           events.add(
             Common.Event.newBuilder()
               .setPid(command.pid)
@@ -144,6 +147,7 @@ class LeakCanaryHeapDumperTest : WithFakeTimer {
       assertThat(triggered).isTrue()
     }
 
+    assertThat(capturedCommand.get()?.heapDump?.excludeBitmapPixels).isTrue()
     assertThat(hostAnalysisFinishedCalled).isTrue()
     assertThat(resetRetainedObjectCountCalled).isTrue()
     assertThat(onFatalErrorCalled).isFalse()
