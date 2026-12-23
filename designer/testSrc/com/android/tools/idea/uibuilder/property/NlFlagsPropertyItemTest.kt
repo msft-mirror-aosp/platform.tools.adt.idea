@@ -27,6 +27,7 @@ import com.android.SdkConstants.VALUE_FALSE
 import com.android.SdkConstants.VALUE_TRUE
 import com.android.ide.common.rendering.api.ResourceNamespace
 import com.android.ide.common.rendering.api.ResourceReference
+import com.android.ide.common.resources.ResourceResolver
 import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
 import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.idea.common.lint.AttributeKey
@@ -36,8 +37,11 @@ import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.uibuilder.property.testutils.ComponentUtil.component
 import com.android.tools.idea.uibuilder.property.testutils.ComponentUtil.createComponents
 import com.android.tools.lint.detector.api.Incident
+import com.android.tools.property.panel.api.PropertiesTable
+import com.google.common.collect.HashBasedTable
 import com.google.common.truth.Truth.assertThat
 import com.intellij.codeHighlighting.HighlightDisplayLevel
+import com.intellij.openapi.application.runReadAction
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
@@ -177,6 +181,33 @@ class NlFlagsPropertyItemTest {
     // Errors that do not need the resolver are still reported.
     assertThat(property.validate("@bool/useBorder"))
       .isEqualTo(Pair(EditingErrorCategory.ERROR, "Unexpected resource type: 'bool' expected: string"))
+  }
+
+  @Test
+  fun testSnapshotValidationUsesTheSnapshotResolver() {
+    projectRule.fixture.addFileToProject("res/values/values.xml", VALUE_RESOURCES)
+    val components = createComponents(projectRule, component(TEXT_VIEW).withAttribute(ANDROID_URI, ATTR_GRAVITY, "@string/errGravity"))
+    val resolver = components.first().model.configuration.resourceResolver
+
+    // The model has a resolver, but the snapshot was started without one: the reference cannot be resolved to flags.
+    val property1 = createFlagsPropertyItem(ATTR_GRAVITY, NlPropertyType.STRING, components)
+    assertThat(readValidation(property1, components, resolver = null)).isEqualTo(EDITOR_NO_ERROR)
+
+    // The model has no resolver, but the snapshot was started with one: the error can only come from the snapshot resolver.
+    val property2 = createFlagsPropertyItem(ATTR_GRAVITY, NlPropertyType.STRING, components, withResolver = false)
+    assertThat(property2.model.resolver).isNull()
+    assertThat(readValidation(property2, components, resolver)).isEqualTo(Pair(EditingErrorCategory.ERROR, "Invalid value: 'wednesday'"))
+  }
+
+  private fun readValidation(
+    property: NlFlagsPropertyItem,
+    components: List<NlComponent>,
+    resolver: ResourceResolver?,
+  ): Pair<EditingErrorCategory, String>? {
+    val table = HashBasedTable.create<String, String, NlPropertyItem>()
+    table.put(property.namespace, property.name, property)
+    val (snapshot, _) = runReadAction { readValueSnapshotWithoutIcons(components, PropertiesTable.create(table), resolver = resolver) }
+    return snapshot.values[property]?.validation
   }
 
   private fun createFlagsPropertyItem(

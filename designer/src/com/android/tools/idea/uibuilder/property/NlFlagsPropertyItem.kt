@@ -95,18 +95,22 @@ open class NlFlagsPropertyItem(
     return children.find { it.name == itemName } ?: throw IllegalArgumentException(itemName)
   }
 
-  override fun validate(text: String?): Pair<EditingErrorCategory, String> {
+  override fun validate(text: String?): Pair<EditingErrorCategory, String> = validateFlags(text) { createValueResolver() }
+
+  private fun validateFlags(text: String?, valueResolverProvider: () -> PropertyValueResolver): Pair<EditingErrorCategory, String> {
     var flagsValue = (text ?: rawValue).nullize() ?: return EDITOR_NO_ERROR
     if (flagsValue.startsWith("@")) {
-      val result = validateResourceReference(flagsValue)
+      // Use the same resolver for the reference and for its value.
+      val valueResolver by lazy(LazyThreadSafetyMode.NONE, valueResolverProvider)
+      val result = validateResourceReference(flagsValue) { valueResolver }
       if (result != null) {
         return result
       }
-      if (model.resolver == null) {
+      if (!valueResolver.hasResolver) {
         // If the resolver is not ready: The reference cannot be resolved to flags yet, so do not report errors.
         return EDITOR_NO_ERROR
       }
-      flagsValue = resolveValue(flagsValue) ?: flagsValue
+      flagsValue = valueResolver.resolveValue(flagsValue) ?: flagsValue
     }
     // Use the attribute definition rather than children: this is also called on a background thread when the values are read.
     val unknown = VALUE_SPLITTER.split(flagsValue).toSet().minus(attrDefinition.values.toSet()).map { "'$it'" }
@@ -118,7 +122,8 @@ open class NlFlagsPropertyItem(
   }
 
   // Flags are validated without lint.
-  override fun validateWithoutLint(value: String): Pair<EditingErrorCategory, String> = validate(value)
+  override fun validateWithoutLint(value: String, valueResolverProvider: () -> PropertyValueResolver): Pair<EditingErrorCategory, String> =
+    validateFlags(value, valueResolverProvider)
 
   // Also without lint when the validation is not cached.
   override fun cachedValidation(): Pair<EditingErrorCategory, String> = model.getCachedValidation(this) ?: EDITOR_NO_ERROR

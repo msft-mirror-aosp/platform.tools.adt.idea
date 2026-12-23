@@ -244,8 +244,6 @@ internal constructor(
 
   fun resolveValueAsColor(value: String?): Color? = createValueResolver().resolveValueAsColor(value)
 
-  private fun asResourceValue(value: String?): ResourceValue? = createValueResolver().asResourceValue(value)
-
   fun getFolderConfiguration(): FolderConfiguration? {
     return nlModel?.configuration?.fullConfig
   }
@@ -384,24 +382,32 @@ internal constructor(
    */
   open fun validate(text: String?): Pair<EditingErrorCategory, String> {
     val value = (text ?: rawValue).nullize() ?: return EDITOR_NO_ERROR
-    return validateWithoutLint(value) ?: lintValidation(value) ?: EDITOR_NO_ERROR
+    return validateWithoutLint(value) { createValueResolver() } ?: lintValidation(value) ?: EDITOR_NO_ERROR
   }
 
   /**
    * Validates [value] without lint: returns an error or warning, [EDITOR_NO_ERROR] if the value is valid and lint issues should not be
    * shown, or null if lint issues decide. This is the part of [validate] that is cached, since it may read PSI.
+   *
+   * [valueResolverProvider] provides the resolver for references, and is only called if [value] must be resolved. Unresolved references are
+   * not reported if that resolver has no resources yet. When reading a snapshot, it must provide the resolver of the snapshot rather than a
+   * new one from [createValueResolver]: the resources of the model may be loaded or reset while the snapshot is read.
    */
-  internal open fun validateWithoutLint(value: String): Pair<EditingErrorCategory, String>? = validateEditedValue(value)
-
-  private fun validateEditedValue(text: String): Pair<EditingErrorCategory, String>? {
-    return when {
-      text.startsWith("@") -> validateResourceReference(text)
-      text.startsWith("?") -> validateThemeReference(text)
-      else -> validateExplicitValue(text)
+  internal open fun validateWithoutLint(
+    value: String,
+    valueResolverProvider: () -> PropertyValueResolver,
+  ): Pair<EditingErrorCategory, String>? =
+    when {
+      value.startsWith("@") -> validateResourceReference(value, valueResolverProvider)
+      value.startsWith("?") -> validateThemeReference(value, valueResolverProvider())
+      else -> validateExplicitValue(value)
     }
-  }
 
-  protected fun validateResourceReference(text: String): Pair<EditingErrorCategory, String>? {
+  /** Validates the resource reference [text]. See [validateWithoutLint] for [valueResolverProvider]. */
+  internal fun validateResourceReference(
+    text: String,
+    valueResolverProvider: () -> PropertyValueResolver,
+  ): Pair<EditingErrorCategory, String>? {
     if (text == NULL_RESOURCE) {
       return EDITOR_NO_ERROR
     }
@@ -433,20 +439,21 @@ internal constructor(
         }
       return Pair(EditingErrorCategory.ERROR, message)
     }
-    if (model.resolver == null) {
+    val valueResolver = valueResolverProvider()
+    if (!valueResolver.hasResolver) {
       // If the resolver is not ready: Do not report unresolved symbols.
       return null
     }
-    val value = asResourceValue(text)
+    val value = valueResolver.asResourceValue(text)
     return if (value == null) Pair(EditingErrorCategory.ERROR, "Cannot resolve symbol: '${parsed.resourceName}'") else null
   }
 
-  private fun validateThemeReference(text: String): Pair<EditingErrorCategory, String>? {
-    if (model.resolver == null) {
+  private fun validateThemeReference(text: String, valueResolver: PropertyValueResolver): Pair<EditingErrorCategory, String>? {
+    if (!valueResolver.hasResolver) {
       // If the resolver is not ready: Do not report unresolved symbols.
       return null
     }
-    val value = asResourceValue(text)
+    val value = valueResolver.asResourceValue(text)
     return if (value == null) Pair(EditingErrorCategory.ERROR, "Cannot resolve theme reference: '${text.substring(1)}'") else null
   }
 

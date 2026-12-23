@@ -18,11 +18,15 @@ package com.android.tools.idea.uibuilder.property
 import com.android.SdkConstants.ANDROID_URI
 import com.android.SdkConstants.ATTR_TEXT
 import com.android.SdkConstants.ATTR_TEXT_COLOR
+import com.android.SdkConstants.ATTR_TEXT_COLOR_HINT
+import com.android.SdkConstants.ATTR_THEME
 import com.android.SdkConstants.FD_RES_LAYOUT
 import com.android.SdkConstants.LINEAR_LAYOUT
 import com.android.SdkConstants.TEXT_VIEW
 import com.android.ide.common.rendering.api.ResourceNamespace
+import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
 import com.android.tools.adtui.model.stdui.EditingErrorCategory
+import com.android.tools.idea.common.fixtures.ComponentDescriptor
 import com.android.tools.idea.common.model.NlComponent
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.uibuilder.NlModelBuilderUtil.model
@@ -36,6 +40,7 @@ import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.RunsInEdt
 import java.util.concurrent.TimeUnit
+import org.intellij.lang.annotations.Language
 import org.jetbrains.android.facet.AndroidFacet
 import org.junit.Rule
 import org.junit.Test
@@ -246,7 +251,10 @@ class PropertyValueCacheTest {
     val model = NlPropertiesModel(projectRule.testRootDisposable, facet)
     val failing =
       object : NlPropertyItem(ANDROID_URI, ATTR_TEXT, NlPropertyType.STRING, null, "", "", model, listOf(textView)) {
-        override fun validateWithoutLint(value: String): Pair<EditingErrorCategory, String>? = error("Validation failed")
+        override fun validateWithoutLint(
+          value: String,
+          valueResolverProvider: () -> PropertyValueResolver,
+        ): Pair<EditingErrorCategory, String>? = error("Validation failed")
       }
     val table = HashBasedTable.create<String, String, NlPropertyItem>()
     table.put(ANDROID_URI, ATTR_TEXT, failing)
@@ -349,6 +357,96 @@ class PropertyValueCacheTest {
     assertThat(valueChanges).isEqualTo(0)
   }
 
+  @Test
+  fun testSnapshotValidationOfResourceReferenceUsesTheSnapshotResolver() {
+    checkSnapshotValidationUsesTheSnapshotResolver("@string/missing", "Cannot resolve symbol: 'missing'")
+  }
+
+  @Test
+  fun testSnapshotValidationOfThemeReferenceUsesTheSnapshotResolver() {
+    checkSnapshotValidationUsesTheSnapshotResolver("?attr/missing", "Cannot resolve theme reference: 'attr/missing'")
+  }
+
+  private fun checkSnapshotValidationUsesTheSnapshotResolver(xmlText: String, expectedError: String) {
+    val textView = createTextView(xmlText)
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val resolver = textView.model.configuration.resourceResolver
+
+    // The resolver of the model was loaded after the snapshot was started without one: nothing can be resolved in the snapshot.
+    val modelWithResolver = NlPropertiesModel(projectRule.testRootDisposable, facet)
+    modelWithResolver.setResolver(resolver)
+    val properties1 = NlPropertiesProvider(facet).getProperties(modelWithResolver, listOf(textView))
+    val (withoutResolver, _) = runReadAction { readValueSnapshotWithoutIcons(listOf(textView), properties1, resolver = null) }
+    assertThat(withoutResolver.values[properties1[ANDROID_URI, ATTR_TEXT]]?.rawValue).isEqualTo(xmlText)
+    assertThat(withoutResolver.values[properties1[ANDROID_URI, ATTR_TEXT]]?.validation).isNull()
+
+    // The resolver of the model was reset after the snapshot was started with one: the error can only come from the snapshot resolver.
+    val modelWithoutResolver = NlPropertiesModel(projectRule.testRootDisposable, facet)
+    assertThat(modelWithoutResolver.resolver).isNull()
+    val properties2 = NlPropertiesProvider(facet).getProperties(modelWithoutResolver, listOf(textView))
+    val (withResolver, _) = runReadAction { readValueSnapshotWithoutIcons(listOf(textView), properties2, resolver = resolver) }
+    assertThat(withResolver.values[properties2[ANDROID_URI, ATTR_TEXT]]?.validation)
+      .isEqualTo(Pair(EditingErrorCategory.ERROR, expectedError))
+  }
+
+  @Test
+  fun testSnapshotResolvesThemeReferencesFromTheThemeOverlay() {
+    projectRule.fixture.addFileToProject("res/values/styles.xml", OVERLAY_STYLES)
+    val textView =
+      createTextView(xmlText = "text") {
+        withAttribute(ANDROID_URI, ATTR_THEME, "@style/ThemeOverlay.Overlay")
+          .withAttribute(ANDROID_URI, ATTR_TEXT_COLOR, "?attr/overlayTextColor")
+          .withAttribute(ANDROID_URI, ATTR_TEXT_COLOR_HINT, "?attr/overlayHintColor")
+      }
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val properties = NlPropertiesProvider(facet).getProperties(NlPropertiesModel(projectRule.testRootDisposable, facet), listOf(textView))
+    val resolver = textView.model.configuration.resourceResolver
+
+    val (snapshot, _) = runReadAction { readValueSnapshotWithoutIcons(listOf(textView), properties, resolver = resolver) }
+
+    val textColor = snapshot.values[properties[ANDROID_URI, ATTR_TEXT_COLOR]]!!
+    assertThat(textColor.resolvedValue).isEqualTo("#123456")
+    assertThat(textColor.validation).isNull()
+    val hintColor = snapshot.values[properties[ANDROID_URI, ATTR_TEXT_COLOR_HINT]]!!
+    assertThat(hintColor.resolvedValue).isEqualTo("#ABCDEF")
+    assertThat(hintColor.validation).isNull()
+  }
+
+  @Test
+  fun testThemeOverlayIsOnlyLookedUpOnce() {
+    projectRule.fixture.addFileToProject("res/values/styles.xml", OVERLAY_STYLES)
+    val textView = createTextView(xmlText = "text")
+    var lookups = 0
+    val valueResolver =
+      PropertyValueResolver.forComponent(
+        component = textView,
+        facet = AndroidFacet.getInstance(projectRule.module)!!,
+        namespaceResolver = ResourceNamespace.Resolver.EMPTY_RESOLVER,
+        resolver = textView.model.configuration.resourceResolver,
+        themeOverlayAttribute = {
+          lookups++
+          "@style/ThemeOverlay.Overlay"
+        },
+      )
+    assertThat(valueResolver.resolveValue("?attr/overlayTextColor")).isEqualTo("#123456")
+    assertThat(valueResolver.resolveValue("?attr/overlayHintColor")).isEqualTo("#ABCDEF")
+    assertThat(lookups).isEqualTo(1)
+  }
+
+  @Test
+  fun testResolverIsNotCreatedForValuesThatAreNotResolved() {
+    val textView = createTextView(xmlText = "text")
+    val facet = AndroidFacet.getInstance(projectRule.module)!!
+    val properties = NlPropertiesProvider(facet).getProperties(NlPropertiesModel(projectRule.testRootDisposable, facet), listOf(textView))
+    val text = properties[ANDROID_URI, ATTR_TEXT]
+    val unexpected: () -> PropertyValueResolver = { error("The value does not need a resolver") }
+
+    assertThat(text.validateWithoutLint("literal", unexpected)).isNull()
+    assertThat(text.validateWithoutLint("@null", unexpected)).isEqualTo(EDITOR_NO_ERROR)
+    assertThat(text.validateWithoutLint("@sample/data", unexpected)).isEqualTo(EDITOR_NO_ERROR)
+    assertThat(text.validateWithoutLint("@layout/activity", unexpected)?.first).isEqualTo(EditingErrorCategory.ERROR)
+  }
+
   private fun waitForRefresh(cache: PropertyValueCache) {
     val refresh = cache.lastRefresh!!
     PlatformTestUtil.waitWithEventsDispatching("The refresh did not finish", { refresh.isDone }, 10)
@@ -362,7 +460,7 @@ class PropertyValueCacheTest {
       ResourceNamespace.Resolver.EMPTY_RESOLVER,
     )
 
-  private fun createTextView(xmlText: String): NlComponent {
+  private fun createTextView(xmlText: String, configure: ComponentDescriptor.() -> ComponentDescriptor = { this }): NlComponent {
     val nlModel =
       model(
           projectRule,
@@ -379,9 +477,23 @@ class PropertyValueCacheTest {
                 .width("wrap_content")
                 .height("wrap_content")
                 .withAttribute(ANDROID_URI, ATTR_TEXT, xmlText)
+                .configure()
             ),
         )
         .build()
     return nlModel.treeReader.find("textView")!!
   }
+
+  @Language("XML")
+  private val OVERLAY_STYLES =
+    """<?xml version="1.0" encoding="utf-8"?>
+    <resources>
+      <attr name="overlayTextColor" format="color" />
+      <attr name="overlayHintColor" format="color" />
+      <style name="ThemeOverlay.Overlay" parent="">
+        <item name="overlayTextColor">#123456</item>
+        <item name="overlayHintColor">#ABCDEF</item>
+      </style>
+    </resources>
+    """
 }

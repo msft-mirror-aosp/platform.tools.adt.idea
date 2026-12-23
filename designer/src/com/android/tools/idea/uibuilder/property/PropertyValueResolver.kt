@@ -20,6 +20,7 @@ import com.android.SdkConstants.ATTR_THEME
 import com.android.ide.common.rendering.api.ResourceNamespace
 import com.android.ide.common.rendering.api.ResourceReference
 import com.android.ide.common.rendering.api.ResourceValue
+import com.android.ide.common.rendering.api.StyleResourceValue
 import com.android.ide.common.resources.ResourceResolver
 import com.android.ide.common.resources.parseColor
 import com.android.resources.ResourceType
@@ -54,6 +55,30 @@ internal class PropertyValueResolver(
   private val facet: AndroidFacet,
   private val themeOverlayAttribute: () -> String?,
 ) {
+  /** Whether the resources are loaded. If not, no reference can be resolved. */
+  val hasResolver: Boolean
+    get() = resolver != null
+
+  /**
+   * The style of the `android:theme` overlay, or null if references are resolved without an overlay: there is no `android:theme`, it is not
+   * a valid reference, or its style is not found (which includes having no [resolver]).
+   *
+   * This is computed once. That is safe while this instance is in use, also on other threads: [resolver] never changes, so a new
+   * [PropertyValueResolver] is created when the resources or the theme change.
+   */
+  private val themeOverlayStyle: StyleResourceValue? by lazy {
+    val themeOverlayUrl = themeOverlayAttribute()?.let { ResourceUrl.parse(it) } ?: return@lazy null
+    val namespace =
+      ResourceNamespace.fromNamespacePrefix(
+        themeOverlayUrl.namespace,
+        ResourceNamespace.RES_AUTO,
+        ResourceNamespace.Resolver.EMPTY_RESOLVER,
+      )
+    val themeReference =
+      themeOverlayUrl.resolve(namespace ?: ResourceNamespace.RES_AUTO, ResourceNamespace.Resolver.EMPTY_RESOLVER) ?: return@lazy null
+    resolver?.getStyle(themeReference)
+  }
+
   fun resolveValue(value: String?): String? = resolveValue(asResourceValue(value)) ?: value
 
   fun resolveDefaultValue(defValue: ResourceValue?): String? = resolveValue(asResourceValue(defValue?.reference) ?: defValue)
@@ -87,17 +112,8 @@ internal class PropertyValueResolver(
   /** Resolves [reference] from a theme overlay if the component declares one via `android:theme`. Returns null if there is no overlay. */
   private fun asResourceValueFromOverlay(reference: ResourceReference?): ResourceValue? {
     if (reference?.resourceType != ResourceType.ATTR) return null
-    val themeOverlayUrl = themeOverlayAttribute()?.let { ResourceUrl.parse(it) } ?: return null
-    val namespace =
-      ResourceNamespace.fromNamespacePrefix(
-        themeOverlayUrl.namespace,
-        ResourceNamespace.RES_AUTO,
-        ResourceNamespace.Resolver.EMPTY_RESOLVER,
-      )
-    val themeReference =
-      themeOverlayUrl.resolve(namespace ?: ResourceNamespace.RES_AUTO, ResourceNamespace.Resolver.EMPTY_RESOLVER) ?: return null
-    val themeOverlayStyle = resolver?.getStyle(themeReference) ?: return null
-    return resolver.findItemInStyle(themeOverlayStyle, reference)
+    val style = themeOverlayStyle ?: return null
+    return resolver?.findItemInStyle(style, reference)
   }
 
   private fun asResourceValue(reference: ResourceReference?): ResourceValue? {
@@ -174,36 +190,37 @@ internal fun readValueSnapshotWithoutIcons(
   }
   val firstComponent = components.first()
   val namespaceResolver = readNamespaceResolver(firstComponent)
-  val firstProperty = properties.first
-  val valueResolver = firstProperty?.let {
-    val themeOverlay = readThemeOverlay(firstComponent)
+  val firstProperty =
+    properties.first
+      ?: return PropertyValueSnapshot(components.toList(), emptyMap(), namespaceResolver, hasResolver = resolver != null) to null
+  val model = firstProperty.model
+  val themeOverlay = readThemeOverlay(firstComponent)
+  val valueResolver =
     PropertyValueResolver.forComponent(
       component = firstComponent,
-      facet = it.model.facet,
+      facet = model.facet,
       namespaceResolver = namespaceResolver,
       resolver = resolver,
       themeOverlayAttribute = { themeOverlay },
     )
-  }
   val values = buildMap {
     for (property in properties.values) {
       ProgressManager.checkCanceled()
       val rawValue = readXmlValue(property)
-      val defaultValue = defaultValueProvider?.provideDefaultValue(property) { valueResolver?.resolveDefaultValue(it) }
-      val resolvedValue = rawValue?.let { valueResolver?.resolveValue(it) }
+      val defaultValue = defaultValueProvider?.provideDefaultValue(property) { valueResolver.resolveDefaultValue(it) }
+      val resolvedValue = rawValue?.let { valueResolver.resolveValue(it) }
       if (rawValue != null || defaultValue != null) {
         val colorIcon = if (property.colorButton != null) parseLiteralColorIcon(rawValue ?: defaultValue) else null
         // Validate here, where PSI can be read, so the panel can show the result without reading PSI while painting.
-        val validation = rawValue?.nullize()?.let { validateForSnapshot(property, it) }
+        val validation = rawValue?.nullize()?.let { validateForSnapshot(property, it, valueResolver) }
         put(property, CachedPropertyValue(rawValue, resolvedValue, defaultValue, colorIcon, validation))
       }
     }
   }
-  val model = firstProperty?.model
   // A custom view handler is found with an index lookup. If it is not known now, read the values again when it is: when a lookup on
   // another thread finds it, or when indexing finishes.
-  val viewHandlerEnumValues = readViewHandlerEnumValues(components) { model?.refreshValuesWhenSmart() }
-  if (model != null && DumbService.isDumb(model.project)) {
+  val viewHandlerEnumValues = readViewHandlerEnumValues(components) { model.refreshValuesWhenSmart() }
+  if (DumbService.isDumb(model.project)) {
     model.refreshValuesWhenSmart()
   }
   return PropertyValueSnapshot(
@@ -219,9 +236,13 @@ internal fun readValueSnapshotWithoutIcons(
  * Validates the saved [value] of [property] for a snapshot. A failure is logged and gives no validation result: it must not fail the
  * snapshot, which would leave the properties panel without the values of all properties.
  */
-private fun validateForSnapshot(property: NlPropertyItem, value: String): Pair<EditingErrorCategory, String>? =
+private fun validateForSnapshot(
+  property: NlPropertyItem,
+  value: String,
+  valueResolver: PropertyValueResolver,
+): Pair<EditingErrorCategory, String>? =
   try {
-    property.validateWithoutLint(value)
+    property.validateWithoutLint(value) { valueResolver }
   } catch (e: ProcessCanceledException) {
     throw e
   } catch (e: CancellationException) {
