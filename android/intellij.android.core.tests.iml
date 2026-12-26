@@ -128,6 +128,7 @@
     <orderEntry type="library" scope="TEST" name="studio-plugin-intellij.libraries.kotlinc.analysis.api.platform.interface" level="project" />
     <orderEntry type="library" scope="TEST" name="studio-plugin-intellij.platform.externalSystem" level="project" />
     <orderEntry type="library" scope="TEST" name="studio-plugin-org.intellij.plugins.markdown" level="project" />
+    <orderEntry type="module" module-name="intellij.android.markdown" scope="TEST" />
   </component>
   <component name="TestModuleProperties" production-module="intellij.android.core" />
 </module>

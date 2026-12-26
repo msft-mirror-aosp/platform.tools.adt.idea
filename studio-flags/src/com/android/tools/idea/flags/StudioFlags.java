@@ -1452,6 +1452,19 @@ public final class StudioFlags {
     "by step, and code moved or duplicated across files is linked."
   );
 
+  public static final Flag<Boolean> EDITOR_ENHANCED_MARKDOWN_PREVIEW = new BooleanFlag(
+    EDITOR, "enhanced.markdown.preview",
+    "Enable enhanced Compose Markdown preview",
+    "If enabled, Android Studio's enhanced Compose Markdown preview provider is used (Mermaid diagrams, math symbols, link icons, " +
+    "task lists, copy buttons, rich IDE navigation, and in-preview search). Disable to use JetBrains' Compose Markdown preview."
+  );
+
+  public static final Flag<Boolean> EDITOR_MARKDOWN_WEB_FAVICONS = new BooleanFlag(
+    EDITOR, "markdown.web.favicons",
+    "Show web favicons on Markdown preview links",
+    "If enabled, the enhanced Markdown preview fetches and displays favicons next to http/https links."
+  );
+
   //endregion
 
   //region Testing

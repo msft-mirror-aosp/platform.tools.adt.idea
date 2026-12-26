@@ -44,7 +44,9 @@
     <registryKey overrides="true" key="terminal.agent.predefined.actions.enabled" defaultValue="false"
                  description="Show AI agent actions in the terminal title and predefined terminal sessions"/>
 
-    <!-- Enable Compose-based Markdown preview renderer in Android Studio since JCEF is not bundled (b/588514732). Tested by AndroidStudioMarkdownPreviewTest. -->
+    <!-- Enable JetBrains' Compose-based Markdown preview renderer in Android Studio since JCEF is not bundled (b/588514732).
+         When StudioFlags.EDITOR_ENHANCED_MARKDOWN_PREVIEW is enabled, StudioMarkdownHtmlPanelProvider (order="first") takes precedence.
+         Tested by AndroidStudioMarkdownPreviewTest. -->
     <registryKey overrides="true" key="enable.markdown.compose.preview.renderer.choice" defaultValue="true"
                  description="Add possibility to render Markdown Preview using Compose instead of JCEF (experimental feature, many inlines are unsupported yet)."/>
 

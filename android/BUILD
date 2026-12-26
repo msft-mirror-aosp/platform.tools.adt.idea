@@ -294,6 +294,7 @@ iml_module(
         "@intellij//:intellij.libraries.kotlinc.analysis.api.platform.interface",
         "@intellij//:intellij.platform.externalSystem",
         "@intellij//:org.intellij.plugins.markdown",
+        "//tools/adt/idea/markdown:intellij.android.markdown",
     ],
     test_friends = ["//tools/adt/idea/android:intellij.android.core"],
     test_jvm_flags = [

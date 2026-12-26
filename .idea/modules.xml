@@ -558,6 +558,8 @@
       <module fileurl="file://$PROJECT_DIR$/logcat/gradle/intellij.android.logcat.gradle.iml" filepath="$PROJECT_DIR$/logcat/gradle/intellij.android.logcat.gradle.iml" />
       <module fileurl="file://$PROJECT_DIR$/logcat/gradle/integration-tests/intellij.android.logcat.gradle.integration-tests.iml" filepath="$PROJECT_DIR$/logcat/gradle/integration-tests/intellij.android.logcat.gradle.integration-tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/logcat/intellij.android.logcat.tests.iml" filepath="$PROJECT_DIR$/logcat/intellij.android.logcat.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/markdown/intellij.android.markdown.iml" filepath="$PROJECT_DIR$/markdown/intellij.android.markdown.iml" />
+      <module fileurl="file://$PROJECT_DIR$/markdown/intellij.android.markdown.tests.iml" filepath="$PROJECT_DIR$/markdown/intellij.android.markdown.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/aiplugin-lightbuild/intellij.android.lightbuild.aiplugin.iml" filepath="$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/aiplugin-lightbuild/intellij.android.lightbuild.aiplugin.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/aiplugin-lightbuild/intellij.android.lightbuild.aiplugin.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/aiplugin-lightbuild/intellij.android.lightbuild.aiplugin.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lightbuild-plugin/aiplugin/lightbuild.aiplugin.iml" filepath="$PROJECT_DIR$/../../vendor/google/lightbuild-plugin/aiplugin/lightbuild.aiplugin.iml" />
