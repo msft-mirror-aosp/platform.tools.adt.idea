@@ -1327,7 +1327,6 @@ android-studio/plugins/aiplugin/lib/okhttp-4.12.0.jar
 android-studio/plugins/aiplugin/lib/openai-java-client-okhttp-4.32.0.jar
 android-studio/plugins/aiplugin/lib/openai-java-core-4.32.0.jar
 android-studio/plugins/aiplugin/lib/pdfbox-2.0.31.jar
-android-studio/plugins/aiplugin/lib/pele-kotlin-1.12.0.1.jar
 android-studio/plugins/aiplugin/resources/kb_zip/dac.zip
 android-studio/plugins/aiplugin/resources/llamacpp/LICENSE
 android-studio/plugins/aiplugin/resources/llamacpp/ggml-base.dll

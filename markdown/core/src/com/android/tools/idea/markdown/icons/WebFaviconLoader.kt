@@ -138,7 +138,7 @@ private val INTERNAL_GOOGLE_SUBDOMAINS =
 private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 
 /** Returns true if [url] is an `http://` or `https://` URL with a valid host. */
-internal fun isWebUrl(url: String): Boolean = extractOrigin(url) != null
+fun isWebUrl(url: String): Boolean = extractOrigin(url) != null
 
 private fun hostOf(url: String): String? = runCatching { URI(url).host?.lowercase() }.getOrNull()
 
@@ -243,7 +243,7 @@ internal fun buildGoogleFaviconServiceUrl(origin: String): String {
  * `scheme://authority` prefix (before `/`, `?`, or `#`) is parsed so unescaped characters in the path, query, or fragment do not prevent
  * origin extraction.
  */
-internal fun extractOrigin(url: String): String? {
+fun extractOrigin(url: String): String? {
   val trimmed = url.trim()
   val schemeEnd =
     when {

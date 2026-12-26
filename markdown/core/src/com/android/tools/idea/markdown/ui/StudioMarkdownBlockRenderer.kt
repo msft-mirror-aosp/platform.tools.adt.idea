@@ -39,6 +39,7 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
@@ -91,7 +92,9 @@ import com.android.tools.idea.markdown.icons.FaviconState
 import com.android.tools.idea.markdown.icons.LocalWebFaviconLoader
 import com.android.tools.idea.markdown.icons.MarkdownLinkIcon
 import com.android.tools.idea.markdown.icons.MarkdownLinkIconView
+import com.android.tools.idea.markdown.icons.extractOrigin
 import com.android.tools.idea.markdown.icons.iconCount
+import com.android.tools.idea.markdown.icons.isWebUrl
 import com.android.tools.idea.markdown.mermaid.MermaidFencedCodeBlock
 import com.android.tools.idea.markdown.mermaid.asMermaidSourceStyling
 import com.android.tools.idea.markdown.mermaid.copyCodeToClipboard as copyTextToClipboard
@@ -133,14 +136,39 @@ fun copyCodeToClipboard(code: String) {
 /** Syntax-highlighted code block using [LocalCodeHighlighter]. */
 @Composable
 fun CodeBlock(code: String, language: String?, modifier: Modifier = Modifier) {
+  CodeBlock(AnnotatedString(code), language, modifier)
+}
+
+/** Syntax-highlighted code block preserving any pre-applied span styles (e.g. search highlights) in [code]. */
+@Composable
+fun CodeBlock(
+  code: AnnotatedString,
+  language: String?,
+  modifier: Modifier = Modifier,
+  onTextLayout: (TextLayoutResult) -> Unit = {},
+) {
   val codeHighlighter = LocalCodeHighlighter.current
-  val annotatedCodeFlow = remember(code, language, codeHighlighter) { codeHighlighter.highlight(code, language.orEmpty()) }
-  val annotatedCode by annotatedCodeFlow.collectAsState(AnnotatedString(code))
+  val annotatedCodeFlow = remember(code.text, language, codeHighlighter) { codeHighlighter.highlight(code.text, language.orEmpty()) }
+  val annotatedCode by annotatedCodeFlow.collectAsState(null)
   Text(
-    text = if (annotatedCode.text != code) AnnotatedString(code) else annotatedCode,
+    text = annotatedCode?.takeIf { it.text == code.text }?.mergeSpanStylesWith(code) ?: code,
     style = JewelTheme.editorTextStyle,
+    onTextLayout = onTextLayout,
     modifier = modifier.focusProperties { canFocus = false }.pointerHoverIcon(PointerIcon.Default, overrideDescendants = true),
   )
+}
+
+private fun AnnotatedString.mergeSpanStylesWith(other: AnnotatedString): AnnotatedString {
+  if (other.spanStyles.isEmpty()) return this
+  val maxLen = length
+  return buildAnnotatedString {
+    append(this@mergeSpanStylesWith)
+    other.spanStyles.forEach {
+      val start = it.start.coerceIn(0, maxLen)
+      val end = it.end.coerceIn(start, maxLen)
+      if (start < end) addStyle(it.item, start, end)
+    }
+  }
 }
 
 /**
@@ -459,8 +487,6 @@ object LinkIconInlineRenderer {
     return images ?: emptyList()
   }
 
-  private fun isWebUrl(url: String): Boolean = url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
-
   private fun InlineMarkdown.containsCustomInline(
     iconsByDestination: Map<String, MarkdownLinkIcon>,
     enableWebFavicons: Boolean,
@@ -480,20 +506,28 @@ object LinkIconInlineRenderer {
 @Composable
 private fun WebFaviconInlineIcon(url: String) {
   val loader = LocalWebFaviconLoader.current
-  val faviconFlow = remember(loader, url) { loader?.faviconFor(url) }
-  val state = faviconFlow?.collectAsState()?.value
+  val origin = remember(url) { extractOrigin(url) }
+  var state by remember(loader, origin) { mutableStateOf(origin?.let { loader?.cachedFaviconFor(it) } ?: FaviconState.Unavailable) }
+  LaunchedEffect(loader, origin) {
+    if (loader == null || origin == null) {
+      state = FaviconState.Unavailable
+    } else {
+      loader.faviconFor(origin).collect { state = it }
+    }
+  }
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-    when (state) {
+    when (val currentState = state) {
       is FaviconState.Loaded ->
         MarkdownLinkIconView(
-          icon = MarkdownLinkIcon.Bitmap(state.bitmap),
-          modifier = Modifier.size(13.dp).clip(RoundedCornerShape(2.dp)).testTag("WebFaviconIcon"),
+          icon = MarkdownLinkIcon.Bitmap(currentState.bitmap),
+          modifier = Modifier.size(12.dp).clip(RoundedCornerShape(2.dp)).testTag("WebLinkFavicon"),
         )
-      else ->
+      FaviconState.Loading,
+      FaviconState.Unavailable ->
         Icon(
           key = AllIconsKeys.General.Web,
           contentDescription = null,
-          modifier = Modifier.size(13.dp).testTag("WebFallbackIcon"),
+          modifier = Modifier.size(14.dp).testTag("WebLinkFallbackIcon"),
         )
     }
   }
@@ -1192,7 +1226,15 @@ private fun ScalableInlineText(
       object : MeasurePolicy {
         override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
           val placeable = measurables.firstOrNull()?.measure(constraints)
-          return layout(placeable?.width ?: constraints.minWidth, placeable?.height ?: constraints.minHeight) {
+          return layout(
+            width = placeable?.width ?: constraints.minWidth,
+            height = placeable?.height ?: constraints.minHeight,
+            alignmentLines =
+              buildMap {
+                placeable?.get(FirstBaseline)?.takeIf { it != AlignmentLine.Unspecified }?.let { put(FirstBaseline, it) }
+                placeable?.get(LastBaseline)?.takeIf { it != AlignmentLine.Unspecified }?.let { put(LastBaseline, it) }
+              },
+          ) {
             placeable?.place(0, 0)
           }
         }
@@ -1263,7 +1305,7 @@ internal fun scaleInlineContentForWidth(
   var changed = false
   val scaled = content.mapValues { (_, inlineContent) ->
     val placeholder = inlineContent.placeholder
-    if (placeholder.width.type != TextUnitType.Sp) return@mapValues inlineContent
+    if (placeholder.width.type != TextUnitType.Sp || placeholder.height.type != TextUnitType.Sp) return@mapValues inlineContent
     val widthPx = with(density) { placeholder.width.roundToPx() }
     if (widthPx <= 0 || availableWidthPx >= widthPx) {
       inlineContent

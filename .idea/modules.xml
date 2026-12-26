@@ -98,8 +98,6 @@
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/kb/aiplugin.rag.kb.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/kb/aiplugin.rag.kb.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/lucene/aiplugin.rag.lucene.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/rag/lucene/aiplugin.rag.lucene.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/alt-lang/ios-lang/ios-lang.iml" filepath="$PROJECT_DIR$/../../vendor/google/alt-lang/ios-lang/ios-lang.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/mermaid/aiplugin.ui.mermaid.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/mermaid/aiplugin.ui.mermaid.iml" />
-      <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/mermaid-tests/aiplugin.ui.mermaid-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/mermaid-tests/aiplugin.ui.mermaid-tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-catalog/aiplugin.ui.openui-catalog.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-catalog/aiplugin.ui.openui-catalog.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-catalog-tests/aiplugin.ui.openui-catalog-tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-catalog-tests/aiplugin.ui.openui-catalog-tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-lang/aiplugin.ui.openui-lang.iml" filepath="$PROJECT_DIR$/../../vendor/google/ml/aiplugin/ui/openui-lang/aiplugin.ui.openui-lang.iml" />
@@ -560,6 +558,8 @@
       <module fileurl="file://$PROJECT_DIR$/logcat/intellij.android.logcat.tests.iml" filepath="$PROJECT_DIR$/logcat/intellij.android.logcat.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/markdown/intellij.android.markdown.iml" filepath="$PROJECT_DIR$/markdown/intellij.android.markdown.iml" />
       <module fileurl="file://$PROJECT_DIR$/markdown/intellij.android.markdown.tests.iml" filepath="$PROJECT_DIR$/markdown/intellij.android.markdown.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/markdown/core/intellij.android.markdown.core.iml" filepath="$PROJECT_DIR$/markdown/core/intellij.android.markdown.core.iml" />
+      <module fileurl="file://$PROJECT_DIR$/markdown/core/intellij.android.markdown.core.tests.iml" filepath="$PROJECT_DIR$/markdown/core/intellij.android.markdown.core.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/aiplugin-lightbuild/intellij.android.lightbuild.aiplugin.iml" filepath="$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/aiplugin-lightbuild/intellij.android.lightbuild.aiplugin.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/aiplugin-lightbuild/intellij.android.lightbuild.aiplugin.tests.iml" filepath="$PROJECT_DIR$/../../vendor/google/lume-release/project-system-lightbuild/aiplugin-lightbuild/intellij.android.lightbuild.aiplugin.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/../../vendor/google/lightbuild-plugin/aiplugin/lightbuild.aiplugin.iml" filepath="$PROJECT_DIR$/../../vendor/google/lightbuild-plugin/aiplugin/lightbuild.aiplugin.iml" />

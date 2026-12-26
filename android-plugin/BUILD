@@ -86,6 +86,7 @@ iml_module(
         "//tools/adt/idea/cli-server/server:cli-server.server",
         "//tools/adt/idea/cli-server/command-handler:cli-server.command-handler",
         "//tools/adt/idea/markdown:intellij.android.markdown",
+        "//tools/adt/idea/markdown/core:intellij.android.markdown.core",
     ],
     # do not sort: must match IML order
     deps = [

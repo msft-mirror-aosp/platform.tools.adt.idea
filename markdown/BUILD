@@ -8,9 +8,11 @@ iml_module(
     kotlin_use_compose = True,
     resources = ["resources"],
     visibility = ["//visibility:public"],
+    exports = ["//tools/adt/idea/markdown/core:intellij.android.markdown.core"],
     # do not sort: must match IML order
     deps = [
         "@intellij//:intellij-sdk",
+        "//tools/adt/idea/markdown/core:intellij.android.markdown.core",
         "//tools/adt/idea/adt-ui-compose:intellij.android.adt.ui.compose",
         "//tools/adt/idea/android-common:intellij.android.common",
         "//tools/adt/idea/studio-flags",
@@ -21,7 +23,6 @@ iml_module(
         "@intellij//:intellij.platform.jewel.markdown.extensions.gfmStrikethrough",
         "@intellij//:intellij.platform.jewel.markdown.extensions.images",
         "@intellij//:org.intellij.plugins.markdown",
-        "//prebuilts/tools/common/pele",
     ],
 )
 

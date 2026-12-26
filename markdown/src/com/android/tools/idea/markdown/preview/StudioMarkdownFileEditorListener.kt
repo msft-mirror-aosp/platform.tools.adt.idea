@@ -19,8 +19,6 @@ import com.android.tools.idea.IdeInfo
 import com.android.tools.idea.flags.StudioFlags
 import com.android.tools.idea.markdown.extensions.StudioMarkdownFileLayoutProvider
 import com.intellij.ide.util.PropertiesComponent
-import com.intellij.openapi.diagnostic.ControlFlowException
-import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
@@ -31,12 +29,10 @@ import com.intellij.openapi.util.Key
 import com.intellij.openapi.vfs.VirtualFile
 import java.util.Collections
 import java.util.WeakHashMap
-import kotlinx.coroutines.CancellationException
 import org.intellij.plugins.markdown.lang.MarkdownFileType
 import org.intellij.plugins.markdown.settings.MarkdownSettings
 import org.intellij.plugins.markdown.ui.preview.MarkdownEditorWithPreview
 
-private val INITIAL_LAYOUT_APPLIED_KEY = Key.create<Boolean>("StudioMarkdownFileEditorListener.initialLayoutApplied")
 private val FILES_WITH_SAVED_HISTORY_KEY = Key.create<MutableSet<VirtualFile>>("StudioMarkdownFileEditorListener.filesWithSavedHistory")
 internal const val ENHANCED_PROVIDER_SELECTED_KEY = "studio.markdown.enhanced.provider.selected"
 internal const val JETBRAINS_COMPOSE_PROVIDER_CLASS = "com.intellij.markdown.compose.preview.ComposePanelProvider"
@@ -93,17 +89,12 @@ internal class StudioMarkdownBeforeFileOpenedListener : FileEditorManagerListene
 }
 
 /**
- * Applies preferred initial [TextEditorWithPreview.Layout] hints contributed by [StudioMarkdownFileLayoutProvider] extensions (for example,
- * opening agent-written `.md` files in [TextEditorWithPreview.Layout.SHOW_PREVIEW]).
- *
- * Uses [TextEditorWithPreview.setState] rather than [TextEditorWithPreview.setLayout] so the preferred layout applies only to the opened
- * editor without overwriting the user's global Markdown split-layout preference in `PropertiesComponent`.
+ * Applies preferred initial [TextEditorWithPreview.Layout] hints contributed by [StudioMarkdownFileLayoutProvider] extensions when a
+ * Markdown file opens for the first time via [FileEditorManager].
  */
 internal class StudioMarkdownFileEditorListener(private val layoutProviders: () -> List<StudioMarkdownFileLayoutProvider>) :
   FileEditorManagerListener {
-  constructor() : this({ StudioMarkdownFileLayoutProvider.EP_NAME.extensionList })
-
-  private val logger = thisLogger()
+  constructor() : this({ StudioMarkdownFileLayoutProvider.EP_NAME.extensionsIfPointIsRegistered })
 
   override fun fileOpened(source: FileEditorManager, file: VirtualFile) {
     if (!IdeInfo.getInstance().isAndroidStudio || !StudioFlags.EDITOR_ENHANCED_MARKDOWN_PREVIEW.get()) return
@@ -113,40 +104,11 @@ internal class StudioMarkdownFileEditorListener(private val layoutProviders: () 
   }
 
   internal fun applyPreferredInitialLayout(project: Project, file: VirtualFile, editors: Array<FileEditor>) {
-    val markdownEditors =
-      editors.filterIsInstance<MarkdownEditorWithPreview>().filter { it.getUserData(INITIAL_LAYOUT_APPLIED_KEY) != true }
+    val markdownEditors = editors.filterIsInstance<MarkdownEditorWithPreview>()
     if (markdownEditors.isEmpty()) return
-
-    val preferredLayout = resolvePreferredLayout(project, file) ?: return
+    val providers = layoutProviders()
     for (editor in markdownEditors) {
-      editor.putUserData(INITIAL_LAYOUT_APPLIED_KEY, true)
-      editor.setState(
-        TextEditorWithPreview.MyFileEditorState(
-          splitLayout = preferredLayout,
-          firstState = null,
-          secondState = null,
-          isVerticalSplit = editor.isVerticalSplit(),
-        )
-      )
+      StudioMarkdownFileLayoutProvider.applyPreferredInitialLayout(project, file, editor) { providers }
     }
-  }
-
-  private fun resolvePreferredLayout(
-    project: Project,
-    file: VirtualFile,
-  ): TextEditorWithPreview.Layout? {
-    if (project.isDisposed) return null
-    for (provider in layoutProviders()) {
-      val layout =
-        try {
-          provider.getPreferredInitialLayout(project, file)
-        } catch (e: Exception) {
-          if (e is CancellationException || e is ControlFlowException) throw e
-          logger.warn("StudioMarkdownFileLayoutProvider failed for '${file.path}'", e)
-          null
-        }
-      if (layout != null) return layout
-    }
-    return null
   }
 }

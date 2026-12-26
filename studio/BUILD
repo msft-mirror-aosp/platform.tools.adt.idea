@@ -250,6 +250,7 @@ studio_plugin(
             "//tools/adt/idea/intellij.android.compose-common:intellij.android.compose-common",
             "//tools/adt/idea/avd:intellij.android.avd",
             "//tools/adt/idea/markdown:intellij.android.markdown",
+            "//tools/adt/idea/markdown/core:intellij.android.markdown.core",
             "//tools/adt/idea/intellij.android.device",
             "//tools/adt/idea/android:intellij.android.core",
             "//tools/adt/idea/android/editing/documentation:intellij.android.core.editing.documentation",

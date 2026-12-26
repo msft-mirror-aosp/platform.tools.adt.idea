@@ -142,7 +142,7 @@ object MarkdownMathRewriter : MarkdownRewriter {
 }
 
 /** Maps elements of the list using the provided transform, preserving reference identity if no elements are altered. */
-internal inline fun <T> List<T>.mapPreservingIdentity(transform: (T) -> T): List<T> {
+inline fun <T> List<T>.mapPreservingIdentity(transform: (T) -> T): List<T> {
   var rewritten: MutableList<T>? = null
   for (i in indices) {
     val item = this[i]

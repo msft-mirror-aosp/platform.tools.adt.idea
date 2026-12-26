@@ -30,6 +30,7 @@
     <orderEntry type="inheritedJdk" />
     <orderEntry type="sourceFolder" forTests="false" />
     <orderEntry type="library" name="studio-sdk" level="project" />
+    <orderEntry type="module" module-name="intellij.android.markdown.core" exported="" />
     <orderEntry type="module" module-name="intellij.android.adt.ui.compose" />
     <orderEntry type="module" module-name="intellij.android.common" />
     <orderEntry type="module" module-name="studio-flags" />
@@ -40,16 +41,5 @@
     <orderEntry type="library" name="studio-plugin-intellij.platform.jewel.markdown.extensions.gfmStrikethrough" level="project" />
     <orderEntry type="library" name="studio-plugin-intellij.platform.jewel.markdown.extensions.images" level="project" />
     <orderEntry type="library" name="studio-plugin-org.intellij.plugins.markdown" level="project" />
-    <orderEntry type="module-library">
-      <library name="pele">
-        <CLASSES>
-          <root url="jar://$MODULE_DIR$/../../../../prebuilts/tools/common/pele/pele-kotlin-1.12.0.1.jar!/" />
-        </CLASSES>
-        <JAVADOC />
-        <SOURCES>
-          <root url="jar://$MODULE_DIR$/../../../../prebuilts/tools/common/pele/pele-kotlin-1.12.0.1-sources.jar!/" />
-        </SOURCES>
-      </library>
-    </orderEntry>
   </component>
 </module>

@@ -1330,7 +1330,6 @@
 +++Android Studio Nightly.app/Contents/plugins/aiplugin/lib/openai-java-client-okhttp-4.32.0.jar
 +++Android Studio Nightly.app/Contents/plugins/aiplugin/lib/openai-java-core-4.32.0.jar
 +++Android Studio Nightly.app/Contents/plugins/aiplugin/lib/pdfbox-2.0.31.jar
-+++Android Studio Nightly.app/Contents/plugins/aiplugin/lib/pele-kotlin-1.12.0.1.jar
 +++Android Studio Nightly.app/Contents/plugins/aiplugin/resources/kb_zip/dac.zip
 +++Android Studio Nightly.app/Contents/plugins/aiplugin/resources/llamacpp/LICENSE
 +++Android Studio Nightly.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-base.0.15.1.dylib
@@ -5410,7 +5409,6 @@
 ---Android Studio Preview.app/Contents/plugins/aiplugin/lib/openai-java-client-okhttp-4.32.0.jar
 ---Android Studio Preview.app/Contents/plugins/aiplugin/lib/openai-java-core-4.32.0.jar
 ---Android Studio Preview.app/Contents/plugins/aiplugin/lib/pdfbox-2.0.31.jar
----Android Studio Preview.app/Contents/plugins/aiplugin/lib/pele-kotlin-1.12.0.1.jar
 ---Android Studio Preview.app/Contents/plugins/aiplugin/resources/kb_zip/dac.zip
 ---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/LICENSE
 ---Android Studio Preview.app/Contents/plugins/aiplugin/resources/llamacpp/libggml-base.0.15.1.dylib
