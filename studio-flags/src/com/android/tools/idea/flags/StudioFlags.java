@@ -2589,6 +2589,12 @@ public final class StudioFlags {
                     "Enable Task Progress UI in general chat",
                     "When enabled, the Task Progress UI tool will be added for the general chat. Requires studiobot.task.progressui.enabled.");
 
+  public static final Flag<Boolean> STUDIOBOT_TASK_PROGRESS_UI_INLINE_ENABLED =
+    new BooleanFlag(STUDIOBOT, "task.progressui.inline.enabled",
+                    "Enable inline Task Progress UI checklist in chat",
+                    "When enabled, active task progress displays as a compact checklist inline in the chat timeline, falling back to " +
+                    "the bottom status bar when scrolled out of view. Requires studiobot.task.progressui.enabled.");
+
   public static final Flag<Boolean> STUDIOBOT_TEXT_SHIMMER_ENABLED =
     new BooleanFlag(STUDIOBOT, "text.shimmer.enabled",
                     "Shimmer the text of active agent timeline lines",
