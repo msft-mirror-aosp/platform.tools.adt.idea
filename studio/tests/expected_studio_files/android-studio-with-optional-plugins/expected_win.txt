@@ -2116,7 +2116,7 @@ android-studio/plugins/android/lib/org.eclipse.elk.core-0.3.0.jar
 android-studio/plugins/android/lib/org.eclipse.elk.graph-0.3.0.jar
 android-studio/plugins/android/lib/org.eclipse.emf.common-2.12.0.jar
 android-studio/plugins/android/lib/org.eclipse.emf.ecore-2.12.0.jar
-android-studio/plugins/android/lib/pele-kotlin-1.12.0.1.jar
+android-studio/plugins/android/lib/pele.jar
 android-studio/plugins/android/lib/perfetto-protos.jar
 android-studio/plugins/android/lib/perfetto_android_protos.jar
 android-studio/plugins/android/lib/pixelprobe.jar
