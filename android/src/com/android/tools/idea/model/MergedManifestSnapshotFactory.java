@@ -161,6 +161,15 @@ public class MergedManifestSnapshotFactory {
         exception instanceof MergedManifestException mergedManifestException ? mergedManifestException.getLoggingRecords() : null;
       mergedManifestInfo = MergedManifestInfo.createEmpty(facet, loggingRecords);
     }
+    return createEmptyMergedManifestSnapshot(module, mergedManifestInfo, exception);
+  }
+
+  @NotNull
+  private static MergedManifestSnapshot createEmptyMergedManifestSnapshot(
+    @NotNull Module module,
+    @Nullable MergedManifestInfo mergedManifestInfo,
+    @Nullable Exception exception
+  ) {
     return new MergedManifestSnapshot(module,
                                       null,
                                       null,
@@ -196,6 +205,10 @@ public class MergedManifestSnapshotFactory {
       Document document = mergedManifestInfo.getXmlDocument();
       Element root = document == null ? null : document.getDocumentElement();
       if (root == null) {
+        if (!mergedManifestInfo.hasPrimaryManifest()) {
+          // Modules without an AndroidManifest.xml (e.g. KMP androidMain libraries) are valid and have no merged manifest.
+          return createEmptyMergedManifestSnapshot(facet.getModule(), mergedManifestInfo, null);
+        }
         throw new MergedManifestException.MissingElement(TAG_MANIFEST, mergedManifestInfo);
       }
 

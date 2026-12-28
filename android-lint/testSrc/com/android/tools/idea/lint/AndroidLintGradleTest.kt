@@ -30,8 +30,10 @@ import com.android.tools.idea.lint.inspections.AndroidLintDuplicateActivityInspe
 import com.android.tools.idea.lint.inspections.AndroidLintMinSdkTooLowInspection
 import com.android.tools.idea.lint.inspections.AndroidLintMockLocationInspection
 import com.android.tools.idea.lint.inspections.AndroidLintNewApiInspection
+import com.android.tools.idea.lint.inspections.AndroidLintProviderReadPermissionOnlyInspection
 import com.android.tools.idea.lint.inspections.AndroidLintSdCardPathInspection
 import com.android.tools.idea.lint.inspections.AndroidLintUnusedResourcesInspection
+import com.android.tools.idea.model.MergedManifestManager
 import com.android.tools.idea.testing.AgpVersionSoftwareEnvironmentDescriptor
 import com.android.tools.idea.testing.AndroidGradleProjectRule
 import com.android.tools.idea.testing.TestProjectPaths
@@ -47,6 +49,7 @@ import com.intellij.codeInspection.ex.GlobalInspectionToolWrapper
 import com.intellij.codeInspection.reference.RefEntity
 import com.intellij.codeInspection.ui.util.SynchronizedBidiMultiMap
 import com.intellij.lang.annotation.HighlightSeverity
+import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.project.guessProjectDir
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
@@ -59,10 +62,14 @@ import com.intellij.testFramework.createGlobalContextForTool
 import com.intellij.testFramework.fixtures.CodeInsightTestFixture
 import java.io.File
 import java.util.Locale
+import java.util.logging.Handler
+import java.util.logging.LogRecord
 import org.jetbrains.android.AndroidTestBase
 import org.jetbrains.android.AndroidTestBase.getAndroidPluginHome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
@@ -392,6 +399,57 @@ class AndroidLintGradleTest {
         No warnings.
         """
           .trimIndent(),
+    )
+  }
+
+  @Test
+  fun `test provider permission lint on KMP Android library without manifest`() {
+    // Regression test for b/594591434: kmpSecondLib is a KMP Android library module with no
+    // AndroidManifest.xml. Running in-IDE Lint (ProviderPermissionDetector) on a Kotlin file in
+    // androidMain should not throw or log MergedManifestException$MissingElement.
+    projectRule.loadProject(
+      TestProjectPaths.ANDROID_KOTLIN_MULTIPLATFORM,
+      preLoad = { root ->
+        root
+          .resolve("settings.gradle")
+          .writeText(
+            """
+            rootProject.name = "Kotlin Multiplatform"
+            include ':kmpSecondLib'
+            """
+              .trimIndent()
+          )
+      },
+    )
+    assertNull(project.guessProjectDir()!!.findFileByRelativePath("kmpSecondLib/src/androidMain/AndroidManifest.xml"))
+    val file = fixture.loadFile("kmpSecondLib/src/androidMain/kotlin/com/example/kmpsecondlib/KmpAndroidSecondLibClass.kt")
+    val module = ModuleUtilCore.findModuleForPsiElement(file)!!
+    val logger = java.util.logging.Logger.getLogger("#${MergedManifestManager::class.java.name}")
+    val loggedThrowables = mutableListOf<Throwable>()
+    val handler =
+      object : Handler() {
+        override fun publish(record: LogRecord) {
+          record.thrown?.let { loggedThrowables.add(it) }
+        }
+
+        override fun flush() {}
+
+        override fun close() {}
+      }
+    logger.addHandler(handler)
+    try {
+      fixture.checkLint(
+        file,
+        AndroidLintProviderReadPermissionOnlyInspection(),
+        "class |KmpAndroidSecondLibClass",
+        "No warnings.",
+      )
+    } finally {
+      logger.removeHandler(handler)
+    }
+    assertTrue(
+      "Expected no MergedManifestException logged for ${module.name}, got: $loggedThrowables",
+      loggedThrowables.isEmpty(),
     )
   }
 

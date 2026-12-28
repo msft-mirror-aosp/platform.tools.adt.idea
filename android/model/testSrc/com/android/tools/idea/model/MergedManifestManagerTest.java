@@ -54,6 +54,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.intellij.lang.annotations.Language;
 import org.jetbrains.android.AndroidTestCase;
 import org.jetbrains.annotations.NotNull;
@@ -508,6 +511,52 @@ public class MergedManifestManagerTest extends AndroidTestCase {
 
     assertEquals("Error parsing the merged manifest for module \"" + myModule.getName() + "\": Missing element \"manifest\"",
                  exception.getMessage());
+  }
+
+  public void testMissingPrimaryManifestDoesNotRecordOrLogMissingElement() throws Exception {
+    // Regression test for b/594591434: modules without an AndroidManifest.xml (e.g. KMP androidMain)
+    // should return an empty snapshot without throwing/logging MergedManifestException$MissingElement.
+    final VirtualFile manifest = myFixture.findFileInTempDir(FN_ANDROID_MANIFEST_XML);
+    assertNotNull(manifest);
+    ApplicationManager.getApplication().runWriteAction(() -> {
+      try {
+        manifest.delete(this);
+      }
+      catch (IOException e) {
+        fail("Could not delete manifest");
+      }
+    });
+
+    Logger logger = Logger.getLogger("#" + MergedManifestManager.class.getName());
+    List<Throwable> loggedThrowables = Collections.synchronizedList(new ArrayList<>());
+    Handler handler = new Handler() {
+      @Override
+      public void publish(LogRecord record) {
+        if (record.getThrown() != null) {
+          loggedThrowables.add(record.getThrown());
+        }
+      }
+
+      @Override
+      public void flush() {}
+
+      @Override
+      public void close() {}
+    };
+    logger.addHandler(handler);
+    MergedManifestSnapshot snapshot;
+    try {
+      snapshot = MergedManifestManager.getMergedManifestSupplier(myModule).get().get();
+    }
+    finally {
+      logger.removeHandler(handler);
+    }
+
+    assertNotNull(snapshot);
+    assertNull(snapshot.getDocument());
+    assertNull("Expected no exception when primary manifest is absent, got: " + snapshot.getException(),
+               snapshot.getException());
+    assertEmpty(loggedThrowables);
   }
 
   public void testEmptySnapshotWithoutMergeResultHasNoLoggingRecords() throws Exception {

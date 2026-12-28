@@ -85,6 +85,7 @@ final class MergedManifestInfo {
    * find or parse the primary manifest, then myDomDocument will be null.
    */
   @Nullable private final Document myDomDocument;
+  private final boolean myHasPrimaryManifest;
   @NotNull private final ModificationStamps myModificationStamps;
   private final long mySyncModificationCount;
   @Nullable private final ImmutableList<MergingReport.Record> myLoggingRecords;
@@ -185,12 +186,14 @@ final class MergedManifestInfo {
 
   private MergedManifestInfo(@NotNull AndroidFacet facet,
                              @Nullable Document domDocument,
+                             boolean hasPrimaryManifest,
                              @NotNull ModificationStamps modificationStamps,
                              long syncModificationCount,
                              @Nullable ImmutableList<MergingReport.Record> loggingRecords,
                              @Nullable Actions actions) {
     myFacet = facet;
     myDomDocument = domDocument;
+    myHasPrimaryManifest = hasPrimaryManifest;
     myModificationStamps = modificationStamps;
     mySyncModificationCount = syncModificationCount;
     myLoggingRecords = loggingRecords;
@@ -223,7 +226,7 @@ final class MergedManifestInfo {
       actions = result.actions;
     }
 
-    return new MergedManifestInfo(facet, document, modificationStamps, syncModificationCount, loggingRecords, actions);
+    return new MergedManifestInfo(facet, document, contributors.primaryManifest != null, modificationStamps, syncModificationCount, loggingRecords, actions);
   }
 
   @NotNull
@@ -244,7 +247,7 @@ final class MergedManifestInfo {
     ModificationStamps modificationStamps = ModificationStamps.forFiles(project, contributors.allFiles);
     long syncModificationCount = ProjectSyncModificationTracker.getInstance(project).getModificationCount();
 
-    return new MergedManifestInfo(facet, null, modificationStamps, syncModificationCount, loggingRecords, null);
+    return new MergedManifestInfo(facet, null, contributors.primaryManifest != null, modificationStamps, syncModificationCount, loggingRecords, null);
   }
 
   @Slow
@@ -316,6 +319,10 @@ final class MergedManifestInfo {
   @Nullable
   public Document getXmlDocument() {
     return myDomDocument;
+  }
+
+  public boolean hasPrimaryManifest() {
+    return myHasPrimaryManifest;
   }
 
   @NotNull
