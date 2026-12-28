@@ -24,18 +24,25 @@ import com.android.tools.idea.concurrency.createCoroutineScope
 import com.android.tools.idea.testing.disposable
 import com.android.tools.idea.ui.save.PostSaveAction
 import com.google.common.truth.Truth.assertThat
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.backgroundWriteAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.DialogWrapper.CANCEL_EXIT_CODE
 import com.intellij.openapi.ui.DialogWrapper.CLOSE_EXIT_CODE
+import com.intellij.openapi.ui.DialogWrapper.IdeModalityType
+import com.intellij.openapi.ui.DialogWrapperPeerFactory
 import com.intellij.openapi.ui.TestDialogManager
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.use
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue
 import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.RuleChain
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.TemporaryDirectory
+import com.intellij.testFramework.replaceService
 import java.awt.EventQueue
 import java.io.IOException
 import java.nio.file.Path
@@ -56,6 +63,13 @@ import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doThrow
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.spy
+import org.mockito.kotlin.whenever
 
 /** Tests for [ScreenRecorder]. */
 @RunsInEdt
@@ -221,6 +235,81 @@ class ScreenRecorderTest {
     assertThat(findModelessDialog<ScreenRecorderDialog>()).isNull()
   }
 
+  @Test
+  fun recordScreen_coroutineCancelledBeforeDialogIsShown_cancelsRecording() {
+    val provider = FakeRecordingProvider()
+    val recorder = ScreenRecorder(project, provider, "Pixel 6")
+
+    // Without parallelism, the dispatcher runs its tasks in the order they were dispatched.
+    val dispatcher = Dispatchers.Default.limitedParallelism(1)
+    val recordingJob = coroutineScope.async(dispatcher) { recorder.recordScreen(300) }
+    // Wait until the coroutine has started recording. It cannot show the dialog while this method occupies the EDT.
+    runBlocking(dispatcher) {}
+    assertThat(provider.startRecordingCalled).isTrue()
+
+    recordingJob.cancel()
+    waitForCondition(10.seconds) { recordingJob.isCompleted }
+
+    assertThat(provider.cancelRecordingCalled).isTrue()
+    assertThat(findModelessDialog<ScreenRecorderDialog>()).isNull()
+  }
+
+  @Test
+  fun recordScreen_coroutineCancelledRightAfterDialogIsShown_cancelsRecordingAndClosesDialog() {
+    val provider = FakeRecordingProvider()
+    val recorder = ScreenRecorder(project, provider, "Pixel 6")
+
+    // Without parallelism, the dispatcher runs its tasks in the order they were dispatched.
+    val dispatcher = Dispatchers.Default.limitedParallelism(1)
+    val recordingJob = coroutineScope.async(dispatcher) { recorder.recordScreen(300) }
+    // Occupy the dispatcher, so that the coroutine cannot proceed after showing the dialog.
+    val dispatcherReleased = CountDownLatch(1)
+    coroutineScope.launch(dispatcher) { dispatcherReleased.await() }
+    try {
+      waitForCondition(10.seconds) { findModelessDialog<ScreenRecorderDialog>() != null }
+      recordingJob.cancel()
+    } finally {
+      dispatcherReleased.countDown()
+    }
+    waitForCondition(10.seconds) { recordingJob.isCompleted }
+
+    assertThat(findModelessDialog<ScreenRecorderDialog>()).isNull()
+    assertThat(provider.cancelRecordingCalled).isTrue()
+  }
+
+  @Test
+  fun recordScreen_showingDialogFails_cancelsRecordingAndShowsErrorDialog() {
+    val headlessPeerFactory = DialogWrapperPeerFactory.getInstance()
+    val failingPeerFactory =
+      mock<DialogWrapperPeerFactory> {
+        on { createPeer(any(), anyOrNull<Project>(), any(), any()) } doAnswer
+          { invocation ->
+            val peer =
+              headlessPeerFactory.createPeer(
+                invocation.getArgument<DialogWrapper>(0),
+                invocation.getArgument<Project?>(1),
+                invocation.getArgument<Boolean>(2),
+                invocation.getArgument<IdeModalityType>(3),
+              )
+            spy(peer).also { doThrow(RuntimeException("Unable to show dialog")).whenever(it).show() }
+          }
+      }
+    val provider = FakeRecordingProvider()
+    val recorder = ScreenRecorder(project, provider, "Pixel 6")
+
+    // The original factory has to be restored before HeadlessDialogRule is finished because the rule replaces the factory too.
+    val recordingJob =
+      Disposer.newDisposable().use { disposable ->
+        ApplicationManager.getApplication().replaceService(DialogWrapperPeerFactory::class.java, failingPeerFactory, disposable)
+        coroutineScope.async { recorder.recordScreen(300) }.also { dispatchAllEventsInIdeEventQueue() }
+      }
+
+    assertThat(recordingJob.isCompleted).isTrue()
+    assertThat(displayedErrorMessage).isEqualTo("Failed to record the screen - Unable to show dialog")
+    assertThat(provider.cancelRecordingCalled).isTrue()
+    assertThat(provider.pulledRecordingPath).isNull()
+  }
+
   /** Regression test for b/601224848. */
   @Test
   fun recordScreen_coroutineCancelledDuringWriteAction_cancelsRecordingAndClosesDialog() {
@@ -268,6 +357,7 @@ class ScreenRecorderTest {
     assertThat(provider.pulledRecordingPath).isNull()
     assertThat(settings.recordingCount).isEqualTo(0)
     assertThat(displayedErrorMessage).isEqualTo("Failed to record the screen - Device disconnected")
+    assertThat(provider.cancelRecordingCalled).isFalse()
   }
 
   @Test
@@ -361,11 +451,15 @@ class ScreenRecorderTest {
     private val recordingDeferred = CompletableDeferred<Unit>()
     var recordingExists = true
     var pulledRecordingPath: Path? = null
+    var startRecordingCalled = false
     var stopRecordingCalled = false
     var cancelRecordingCalled = false
     var pullException: Throwable? = null
 
-    override suspend fun startRecording(): Deferred<Unit> = recordingDeferred
+    override suspend fun startRecording(): Deferred<Unit> {
+      startRecordingCalled = true
+      return recordingDeferred
+    }
 
     override fun stopRecording() {
       stopRecordingCalled = true

@@ -66,31 +66,35 @@ internal class ScreenRecorder(private val project: Project, private val recordin
 
     recordingTimestamp = Instant.now()
     val recordingHandle = recordingProvider.startRecording()
-    val dialog: ScreenRecorderDialog
-
-    withContext(Dispatchers.EDT) {
-      dialog = ScreenRecorderDialog(dialogTitle, project, timeLimitSec * 1000 - ADVANCE_NOTICE_MILLIS, recordingProvider::stopRecording)
-      Disposer.register(dialog.disposable) {
-        if (dialog.exitCode == CANCEL_EXIT_CODE) {
-          recordingHandle.cancel()
-        }
-      }
-      dialog.show()
-    }
+    var dialog: ScreenRecorderDialog? = null
 
     try {
+      // This has to be inside the try block because the coroutine may be cancelled before the dialog is shown or right after that.
+      withContext(Dispatchers.EDT) {
+        val recorderDialog =
+          ScreenRecorderDialog(dialogTitle, project, timeLimitSec * 1000 - ADVANCE_NOTICE_MILLIS, recordingProvider::stopRecording)
+        dialog = recorderDialog
+        Disposer.register(recorderDialog.disposable) {
+          if (recorderDialog.exitCode == CANCEL_EXIT_CODE) {
+            recordingHandle.cancel()
+          }
+        }
+        recorderDialog.show()
+      }
       recordingHandle.await()
       closeDialog(dialog)
     } catch (e: CancellationException) {
       closeDialog(dialog)
-      try {
-        recordingProvider.cancelRecording()
-      } catch (e: Throwable) {
-        thisLogger().warn(message("screenrecord.error.cancelling"), e)
-      }
+      cancelRecording()
       throw e
     } catch (e: Throwable) {
+      // If the recording is still in progress, it was the dialog that failed. This has to be checked before closing the dialog because
+      // closing it cancels recordingHandle.
+      val isRecording = !recordingHandle.isCompleted
       closeDialog(dialog)
+      if (isRecording) {
+        cancelRecording()
+      }
       thisLogger().warn("Screen recording failed", e)
       val message =
         when (val cause = e.message) {
@@ -102,6 +106,14 @@ internal class ScreenRecorder(private val project: Project, private val recordin
     }
 
     pullRecording()
+  }
+
+  private fun cancelRecording() {
+    try {
+      recordingProvider.cancelRecording()
+    } catch (e: Throwable) {
+      thisLogger().warn(message("screenrecord.error.cancelling"), e)
+    }
   }
 
   private suspend fun pullRecording() {
@@ -143,13 +155,16 @@ internal class ScreenRecorder(private val project: Project, private val recordin
   }
 
   /**
-   * Closes the dialog even if the calling coroutine is cancelled.
+   * Closes the dialog, if there is one, even if the calling coroutine is cancelled.
    *
    * [DialogWrapper.close] acquires the write-intent lock. If it has to wait for the lock in the context of a cancelled job, it throws a
    * [CancellationException] and leaves the dialog open. [NonCancellable] prevents that. It is applied separately from the dispatcher
    * because `withContext` that changes the dispatcher throws a [CancellationException] on return if the outer job is cancelled.
    */
-  private suspend fun closeDialog(dialog: DialogWrapper) {
+  private suspend fun closeDialog(dialog: DialogWrapper?) {
+    if (dialog == null) {
+      return
+    }
     withContext(NonCancellable) {
       withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
         if (!dialog.isDisposed) {
