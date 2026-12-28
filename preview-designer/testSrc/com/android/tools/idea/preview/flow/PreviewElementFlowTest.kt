@@ -26,8 +26,13 @@ import com.android.tools.idea.testing.moveCaretToEnd
 import com.android.tools.idea.ui.ApplicationUtils
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
+import com.intellij.psi.PsiInvalidElementAccessException
 import com.intellij.testFramework.fixtures.CodeInsightTestFixture
 import com.intellij.testFramework.waitUntil
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -35,6 +40,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -111,6 +117,52 @@ class PreviewElementFlowTest {
 
       // Terminate the flow
       flowScope.cancel()
+    }
+  }
+
+  /** Regression test for b/601299211. */
+  @Test
+  fun `test flow keeps updating after a search fails because the file was edited`(): Unit = runBlocking {
+    val psiFile = projectRule.fixture.addFileToProject("src/TestFile.kt", "fun method() {}")
+    val firstPreviewElements = listOf(PsiTestPreviewElement())
+    val secondPreviewElements = listOf(PsiTestPreviewElement(), PsiTestPreviewElement())
+    val failedSearch = CompletableDeferred<Unit>()
+
+    val search = AtomicReference { firstPreviewElements.asSequence() }
+    val previewElementProvider =
+      object : PreviewElementProvider<PsiTestPreviewElement> {
+        override suspend fun previewElements() = search.get().invoke()
+      }
+
+    // All the preview elements from the flow, to check that a failed search does not remove the existing previews.
+    val updates = CopyOnWriteArrayList<List<PsiTestPreviewElement>>()
+    val flowScope = createChildScope()
+    try {
+      val flow = previewElementsOnFileChangesFlow(projectRule.project) { previewElementProvider }
+      flowScope.launch { flow.collect { updates += it.asCollection().toList() } }
+      waitUntil { updates.isNotEmpty() }
+      withContext(Dispatchers.EDT) { projectRule.fixture.openFileInEditor(psiFile.virtualFile) }
+
+      search.set {
+        failedSearch.complete(Unit)
+        throw PsiInvalidElementAccessException(psiFile)
+      }
+      editFile("// First change")
+      withTimeout(10.seconds) { failedSearch.await() }
+
+      search.set { secondPreviewElements.asSequence() }
+      editFile("// Second change")
+      waitUntil { updates.last() == secondPreviewElements }
+      assertEquals(listOf(firstPreviewElements, secondPreviewElements), updates)
+    } finally {
+      flowScope.cancel()
+    }
+  }
+
+  private fun editFile(text: String) {
+    ApplicationUtils.invokeWriteActionAndWait(ModalityState.defaultModalityState()) {
+      projectRule.fixture.editor.moveCaretToEnd()
+      projectRule.fixture.editor.executeAndSave { insertText("\n$text\n") }
     }
   }
 }

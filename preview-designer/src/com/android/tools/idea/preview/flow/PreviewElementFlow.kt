@@ -21,10 +21,12 @@ import com.android.tools.idea.preview.find.PreviewElementProvider
 import com.android.tools.preview.PreviewElement
 import com.intellij.lang.Language
 import com.intellij.lang.java.JavaLanguage
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ModuleRootEvent
 import com.intellij.openapi.roots.ModuleRootListener
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiInvalidElementAccessException
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.util.PsiModificationTracker
 import kotlinx.coroutines.FlowPreview
@@ -98,7 +100,14 @@ fun <T : PreviewElement<SmartPsiElementPointer<PsiElement>>> previewElementsOnFi
           // debounce to avoid many equality comparisons of the set
           .debounce(250)
       languageChangeFlow.collectLatest {
-        val previews = previewElementProvider().previewElements().toSet()
+        val previews =
+          try {
+            previewElementProvider().previewElements().toSet()
+          } catch (e: PsiInvalidElementAccessException) {
+            // The file was edited during the search. That edit will trigger a new search, so skip this one.
+            Logger.getInstance("PreviewElementFlow").debug("Skipped a preview search because of invalid PSI", e)
+            return@collectLatest
+          }
         send(FlowableCollection.Present(previews))
       }
     }
