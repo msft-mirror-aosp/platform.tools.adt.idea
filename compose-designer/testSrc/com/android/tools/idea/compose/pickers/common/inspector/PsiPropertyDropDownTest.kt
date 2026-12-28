@@ -15,6 +15,9 @@
  */
 package com.android.tools.idea.compose.pickers.common.inspector
 
+import com.android.tools.adtui.model.stdui.EditingErrorCategory
+import com.android.tools.adtui.model.stdui.EditingSupport
+import com.android.tools.adtui.model.stdui.EditingValidation
 import com.android.tools.adtui.stdui.CommonComboBox
 import com.android.tools.adtui.stdui.KeyStrokes
 import com.android.tools.adtui.stdui.registerActionKey
@@ -26,14 +29,20 @@ import com.android.tools.property.panel.api.EnumSupport
 import com.android.tools.property.panel.api.EnumValue
 import com.android.tools.property.panel.impl.model.util.FakeComboBoxUI
 import com.android.tools.property.panel.impl.model.util.FakeEnumSupport
+import com.intellij.ide.HelpTooltip
+import com.intellij.openapi.util.text.HtmlChunk
 import com.intellij.testFramework.ApplicationRule
 import com.intellij.testFramework.EdtRule
+import java.awt.AWTEvent
+import java.awt.Toolkit
+import java.awt.event.AWTEventListener
 import java.awt.event.KeyEvent.VK_DOWN
 import java.awt.event.KeyEvent.VK_ENTER
 import java.awt.event.KeyEvent.VK_ESCAPE
 import java.awt.event.KeyEvent.VK_SHIFT
 import java.awt.event.KeyEvent.VK_TAB
 import java.awt.event.KeyEvent.VK_UP
+import java.awt.event.MouseEvent
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.event.ListDataEvent
@@ -204,6 +213,36 @@ internal class PsiPropertyDropDownTest {
     // Index is updated once the full list is loaded
     assertEquals("invisible", wrappedComboBox.selectedItem?.toString())
     assertEquals(1, wrappedComboBox.selectedIndex)
+  }
+
+  @Test
+  fun testErrorTooltip() {
+    val property =
+      object : PsiPropertyItem by FakePsiProperty("prop", "39") {
+        override val editingSupport =
+          object : EditingSupport {
+            override val validation: EditingValidation = { Pair(EditingErrorCategory.ERROR, "Bad value: $it") }
+          }
+      }
+    val dropDown = createDropDown(property, FakeEnumSupport("35", "36"))
+    dropDown.setSize(200, 30)
+    val ui = FakeUi(dropDown)
+    withTooltips { ui.mouse.moveTo(10, 10) }
+
+    val expected = HelpTooltip().setPlainTextTitle("Error").setDescription(HtmlChunk.text("Bad value: 39"))
+    assertEquals(expected, HelpTooltip.getTooltipFor(getWrappedComboBox(dropDown)))
+  }
+
+  /** Requests the tooltip of the component under the mouse during [action], like the IdeTooltipManager does. */
+  private fun withTooltips(action: () -> Unit) {
+    val listener = AWTEventListener { event -> (event.source as? JComponent)?.getToolTipText(event as MouseEvent) }
+    val toolkit = Toolkit.getDefaultToolkit()
+    toolkit.addAWTEventListener(listener, AWTEvent.MOUSE_MOTION_EVENT_MASK)
+    try {
+      action()
+    } finally {
+      toolkit.removeAWTEventListener(listener)
+    }
   }
 
   private fun createFakeUiForComboBoxWrapper(comboBox: PsiPropertyDropDown): FakeUi {

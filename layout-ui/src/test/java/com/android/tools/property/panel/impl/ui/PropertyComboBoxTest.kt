@@ -19,10 +19,12 @@ import com.android.SdkConstants.ANDROID_URI
 import com.android.SdkConstants.ATTR_VISIBILITY
 import com.android.tools.adtui.model.stdui.CommonElementSelectability
 import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
+import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.adtui.model.stdui.EditingSupport
 import com.android.tools.adtui.model.stdui.EditingValidation
 import com.android.tools.adtui.stdui.CommonComboBox
 import com.android.tools.adtui.stdui.KeyStrokes
+import com.android.tools.adtui.stdui.OUTLINE_PROPERTY
 import com.android.tools.adtui.stdui.registerActionKey
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.property.panel.api.EditorContext
@@ -334,6 +336,45 @@ class PropertyComboBoxTest {
         "6.7\" Horizontal Fold-in",
       )
       .inOrder()
+  }
+
+  /** Regression test for b/601247154. */
+  @RunsInEdt
+  @Test
+  fun testInvalidValueHasErrorOutlineInNewStandaloneEditor() {
+    val comboBox = createComboBoxWithInvalidValue(EditorContext.STAND_ALONE_EDITOR)
+    assertThat(comboBox.editor.text).isEqualTo("bogus")
+    assertThat(getWrappedComboBox(comboBox).getClientProperty(OUTLINE_PROPERTY)).isEqualTo("error")
+    assertThat(comboBox.getClientProperty(OUTLINE_PROPERTY)).isNull()
+  }
+
+  @RunsInEdt
+  @Test
+  fun testInvalidValueHasErrorOutlineInNewTableEditorAndRenderer() {
+    for (context in listOf(EditorContext.TABLE_EDITOR, EditorContext.TABLE_RENDERER)) {
+      // In a table the border is on the PropertyComboBox instead of the wrapped ComboBox.
+      val comboBox = createComboBoxWithInvalidValue(context)
+      assertThat(comboBox.editor.text).isEqualTo("bogus")
+      assertThat(comboBox.getClientProperty(OUTLINE_PROPERTY)).isEqualTo("error")
+      assertThat(getWrappedComboBox(comboBox).getClientProperty(OUTLINE_PROPERTY)).isNull()
+    }
+  }
+
+  private fun createComboBoxWithInvalidValue(context: EditorContext): PropertyComboBox {
+    val editingSupport =
+      object : EditingSupport {
+        override val validation: EditingValidation = { Pair(EditingErrorCategory.ERROR, "Invalid value") }
+      }
+    val property = FakePropertyItem(ANDROID_URI, ATTR_VISIBILITY, "bogus", editingSupport = editingSupport)
+    val model = ComboBoxPropertyEditorModel(property, FakeEnumSupport("visible", "invisible", "gone"), editable = true)
+    val previousComboBoxUi = UIManager.get("ComboBoxUI")
+    // Only the Darcula UI supplies a border that shows the outline.
+    UIManager.put("ComboBoxUI", DarculaComboBoxUI::class.java.name)
+    try {
+      return PropertyComboBox(model, context)
+    } finally {
+      UIManager.put("ComboBoxUI", previousComboBoxUi)
+    }
   }
 
   @RunsInEdt

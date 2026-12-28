@@ -15,7 +15,6 @@
  */
 package com.android.tools.idea.compose.preview
 
-import com.android.sdklib.SdkVersionInfo
 import com.android.tools.compose.COMPOSABLE_ANNOTATION_FQ_NAME
 import com.android.tools.compose.COMPOSE_PREVIEW_ANNOTATION_FQN
 import com.android.tools.compose.COMPOSE_PREVIEW_PARAMETER_ANNOTATION_FQN
@@ -26,14 +25,13 @@ import com.android.tools.compose.inspection.PreviewDimensionRespectsLimit
 import com.android.tools.compose.inspection.PreviewMustBeTopLevelFunction
 import com.android.tools.compose.inspection.PreviewNeedsComposableAnnotationInspection
 import com.android.tools.compose.inspection.PreviewNotSupportedInUnitTestFiles
-import com.android.tools.idea.configurations.ConfigurationManager
+import com.android.tools.idea.compose.preview.util.getSupportedApiLevels
 import com.android.tools.idea.kotlin.evaluateConstant
 import com.android.tools.idea.kotlin.findValueArgument
 import com.android.tools.idea.kotlin.fqNameMatches
 import com.android.tools.idea.preview.find.anyAnnotationInGraphSync
 import com.android.tools.idea.preview.find.findAllAnnotationsInGraphSync
 import com.android.tools.idea.util.androidFacet
-import com.android.tools.layoutlib.isLayoutLibTarget
 import com.android.tools.preview.MAX_DIMENSION_DP
 import com.android.tools.preview.MIN_DIMENSION_DP
 import com.android.tools.preview.config.PARAMETER_API_LEVEL
@@ -364,25 +362,16 @@ open class PreviewApiLevelMustBeValid : BasePreviewAnnotationInspection(composeP
     // the Previews
     if (!isPreview(previewAnnotation)) return
 
-    val supportedApiLevels =
-      previewAnnotation.module?.let { module ->
-        ConfigurationManager.findExistingInstance(module)
-          ?.targets
-          ?.filter { it.isLayoutLibTarget }
-          ?.map { it.version.apiLevel }
-          ?.takeIf { it.isNotEmpty() }
-      } ?: listOf(SdkVersionInfo.LOWEST_COMPILE_SDK_VERSION, SdkVersionInfo.HIGHEST_SUPPORTED_API)
-
-    val (min, max) = supportedApiLevels.minOrNull()!! to supportedApiLevels.maxOrNull()!!
+    val supportedApiLevels = getSupportedApiLevels(previewAnnotation.module)
 
     previewAnnotation.findValueArgument(PARAMETER_API_LEVEL)?.let {
       val argumentExpression = it.getArgumentExpression() ?: return
       val apiLevel = argumentExpression.evaluateConstant<Int>() ?: return
 
-      if (apiLevel < min || apiLevel > max) {
+      if (apiLevel !in supportedApiLevels) {
         holder.registerProblem(
           it.psiOrParent as PsiElement,
-          message("inspection.preview.api.level.description", min, max),
+          message("inspection.preview.api.level.description", supportedApiLevels.first, supportedApiLevels.last),
           ProblemHighlightType.ERROR,
         )
       }
@@ -416,10 +405,9 @@ class PreviewShouldNotBeCalledRecursively : AbstractKotlinInspection() {
           }
         }
 
-        private fun KtNamedFunction.isComposablePreviewFunction() =
-          annotationEntries.any {
-            it.fqNameMatches(COMPOSE_PREVIEW_ANNOTATION_FQN) || (it.toUElement() as? UAnnotation).isMultiPreviewAnnotation()
-          }
+        private fun KtNamedFunction.isComposablePreviewFunction() = annotationEntries.any {
+          it.fqNameMatches(COMPOSE_PREVIEW_ANNOTATION_FQN) || (it.toUElement() as? UAnnotation).isMultiPreviewAnnotation()
+        }
 
         private fun KtCallExpression.calleeFunctionName() =
           analyze(this) {

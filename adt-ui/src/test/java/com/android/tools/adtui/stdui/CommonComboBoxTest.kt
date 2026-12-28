@@ -23,6 +23,7 @@ import java.awt.KeyboardFocusManager
 import java.awt.event.KeyEvent
 import javax.swing.JComboBox
 import javax.swing.JList
+import javax.swing.UIManager
 import javax.swing.plaf.basic.BasicComboBoxUI
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -84,6 +85,57 @@ class CommonComboBoxTest {
       KeyboardFocusManager.setCurrentKeyboardFocusManager(oldManager)
     }
   }
+
+  /** Regression test for b/601247154. */
+  @Test
+  fun testErrorStateIsSetOnNewComboBox() {
+    // Only the Darcula UI supplies a ErrorBorderCapable border.
+    val previousUi = UIManager.get("ComboBoxUI")
+    UIManager.put("ComboBoxUI", DarculaComboBoxUI::class.java.name)
+    try {
+      assertThat(createComboBoxWithValue("Error").getClientProperty(OUTLINE_PROPERTY)).isEqualTo(ERROR_VALUE)
+      assertThat(createComboBoxWithValue("Warning").getClientProperty(OUTLINE_PROPERTY)).isEqualTo(WARNING_VALUE)
+      assertThat(createComboBoxWithValue("t").getClientProperty(OUTLINE_PROPERTY)).isNull()
+    } finally {
+      UIManager.put("ComboBoxUI", previousUi)
+    }
+  }
+
+  @Test
+  fun testErrorStateIsSetWhenComboBoxBecomesEditable() {
+    val model = TestCommonComboBoxModel("Error", listOf("Error", "one", "two")).apply { editable = false }
+    val comboBox = CommonComboBox(model)
+    // Only the Darcula UI supplies a ErrorBorderCapable border.
+    comboBox.setUI(DarculaComboBoxUI())
+    assertThat(comboBox.isEditable).isFalse()
+
+    model.editable = true
+    assertThat(comboBox.isEditable).isTrue()
+    assertThat(comboBox.getClientProperty(OUTLINE_PROPERTY)).isEqualTo(ERROR_VALUE)
+  }
+
+  @Test
+  fun testErrorStateIsSetOnNonEditableComboBox() {
+    // Only the Darcula UI supplies a ErrorBorderCapable border.
+    val previousUi = UIManager.get("ComboBoxUI")
+    UIManager.put("ComboBoxUI", DarculaComboBoxUI::class.java.name)
+    try {
+      val model = TestCommonComboBoxModel("Error", listOf("Error", "one", "two")).apply { editable = false }
+      val comboBox = CommonComboBox(model)
+      assertThat(comboBox.isEditable).isFalse()
+      assertThat(comboBox.getClientProperty(OUTLINE_PROPERTY)).isEqualTo(ERROR_VALUE)
+
+      model.value = "one"
+      assertThat(comboBox.getClientProperty(OUTLINE_PROPERTY)).isNull()
+      model.value = "Warning"
+      assertThat(comboBox.getClientProperty(OUTLINE_PROPERTY)).isEqualTo(WARNING_VALUE)
+    } finally {
+      UIManager.put("ComboBoxUI", previousUi)
+    }
+  }
+
+  // The first element is selected initially, and is shown in the editor.
+  private fun createComboBoxWithValue(value: String) = CommonComboBox(TestCommonComboBoxModel(value, listOf(value, "one", "two")))
 
   @Test
   fun testKeyboardNavigationWithAction() {

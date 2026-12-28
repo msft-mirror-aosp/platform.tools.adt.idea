@@ -16,6 +16,7 @@
 package com.android.tools.idea.compose.pickers.preview
 
 import com.android.sdklib.devices.Device
+import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
 import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.idea.compose.ComposeProjectRule
 import com.android.tools.idea.compose.PsiComposePreviewElement
@@ -1066,6 +1067,36 @@ class PreviewPickerTests {
     assertValidationError("11")
     assertValidationError("Infinity")
     assertValidationError("NaN")
+  }
+
+  @Test
+  fun apiLevelValidation() = runBlocking {
+    @Language("kotlin")
+    val fileContent =
+      """
+      import $COMPOSABLE_ANNOTATION_FQN
+      import $PREVIEW_TOOLING_PACKAGE.Preview
+
+      @Composable
+      @Preview(apiLevel = 1000)
+      fun PreviewWithUnsupportedApiLevel() {
+      }
+      """
+        .trimIndent()
+
+    Sdks.addLatestAndroidSdk(fixture.projectDisposable, module)
+    val apiLevelProperty = getFirstModel(fileContent).properties["", "apiLevel"]
+    val validation = apiLevelProperty.editingSupport.validation
+
+    // Only the default API level is installed, which makes it the only supported API level.
+    // The error is the same as the error from the PreviewApiLevelMustBeValid inspection in the code editor.
+    val installed = apiLevelProperty.defaultValue!!.toInt()
+    val expectedError = Pair(EditingErrorCategory.ERROR, "Preview apiLevel must be set to an integer between $installed and $installed")
+    assertEquals("1000", apiLevelProperty.value)
+    assertEquals(expectedError, validation(apiLevelProperty.value))
+    assertEquals(expectedError, validation("${installed - 1}"))
+    assertEquals(expectedError, validation("${installed + 1}"))
+    assertEquals(EDITOR_NO_ERROR, validation("$installed"))
   }
 
   @Test

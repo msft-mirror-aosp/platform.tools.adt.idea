@@ -24,7 +24,7 @@ import com.android.tools.idea.compose.pickers.base.property.PsiPropertyItem
 import com.android.tools.idea.compose.pickers.base.tracking.ComposePickerTracker
 import com.android.tools.idea.compose.pickers.common.editingsupport.FloatValidator
 import com.android.tools.idea.compose.pickers.common.editingsupport.IntegerNormalValidator
-import com.android.tools.idea.compose.pickers.common.editingsupport.IntegerStrictValidator
+import com.android.tools.idea.compose.pickers.common.editingsupport.createApiLevelValidator
 import com.android.tools.idea.compose.pickers.common.property.BooleanPsiCallParameter
 import com.android.tools.idea.compose.pickers.common.property.ClassPsiCallParameter
 import com.android.tools.idea.compose.pickers.common.property.ColorPsiCallParameter
@@ -37,6 +37,7 @@ import com.android.tools.idea.compose.pickers.preview.inspector.PreviewPropertie
 import com.android.tools.idea.compose.pickers.preview.property.DeviceParameterPropertyItem
 import com.android.tools.idea.compose.pickers.preview.utils.addNewValueArgument
 import com.android.tools.idea.compose.pickers.preview.utils.getArgumentForParameter
+import com.android.tools.idea.compose.preview.util.getSupportedApiLevels
 import com.android.tools.idea.configurations.ConfigurationManager
 import com.android.tools.idea.kotlin.tryEvaluateConstantAsText
 import com.android.tools.idea.preview.find.findPreviewDefaultValues
@@ -172,7 +173,7 @@ private constructor(
         project = project,
         module = module,
         ktFile = annotationEntry?.containingKtFile!!,
-        psiPropertiesProvider = PreviewPropertiesProvider(defaultValues, annotationEntry),
+        psiPropertiesProvider = PreviewPropertiesProvider(defaultValues, annotationEntry, getSupportedApiLevels(module)),
         tracker = tracker,
         valuesProvider = valuesProvider,
         supportedDeviceSpecParameters = supportedDeviceSpecParameters,
@@ -186,8 +187,11 @@ private constructor(
 }
 
 /** [PsiPropertiesProvider] for the Preview annotation. Provides specific implementations for known parameters of the annotation. */
-private class PreviewPropertiesProvider(private val defaultValues: Map<String, String?>, private val annotationEntry: KtAnnotationEntry) :
-  PsiPropertiesProvider {
+private class PreviewPropertiesProvider(
+  private val defaultValues: Map<String, String?>,
+  private val annotationEntry: KtAnnotationEntry,
+  private val supportedApiLevels: IntRange,
+) : PsiPropertiesProvider {
 
   override fun invoke(project: Project, model: PsiCallPropertiesModel): Collection<PsiPropertyItem> {
     val properties = mutableListOf<PsiPropertyItem>()
@@ -258,7 +262,7 @@ private class PreviewPropertiesProvider(private val defaultValues: Map<String, S
           parameterTypeNameIfStandard,
           argumentExpression,
           defaultValue,
-          IntegerStrictValidator,
+          createApiLevelValidator(supportedApiLevels),
           initialValue,
         )
       PARAMETER_DEVICE -> { // Note that DeviceParameterPropertyItem sets its own name to

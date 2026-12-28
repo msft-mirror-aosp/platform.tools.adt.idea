@@ -23,6 +23,7 @@ import com.android.tools.adtui.stdui.registerActionKey
 import com.android.tools.property.panel.api.EditorContext
 import com.android.tools.property.panel.api.EnumValue
 import com.android.tools.property.panel.impl.support.HelpSupportBinding
+import com.android.tools.property.panel.impl.ui.PropertyTooltip
 import com.intellij.ide.actions.UndoRedoAction
 import com.intellij.ide.ui.laf.darcula.DarculaUIUtil
 import com.intellij.ide.ui.laf.darcula.ui.DarculaJBPopupComboPopup.USE_LIVE_UPDATE_MODEL
@@ -31,6 +32,8 @@ import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.event.KeyEvent
+import java.awt.event.MouseEvent
+import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.KeyStroke
 import javax.swing.ListCellRenderer
@@ -156,6 +159,13 @@ private class WrappedComboBox(model: PsiDropDownModel, context: EditorContext, r
         inSetup = false
       }
     }
+  }
+
+  override fun getToolTipText(event: MouseEvent?): String? {
+    // Trick: Use the component from the event.source for tooltip in tables. See TableEditor.getToolTip().
+    val component = event?.source as? JComponent ?: this
+    PropertyTooltip.setToolTip(component, model.property, forValue = true, text = textField.text)
+    return null
   }
 
   override fun setForeground(color: Color?) {

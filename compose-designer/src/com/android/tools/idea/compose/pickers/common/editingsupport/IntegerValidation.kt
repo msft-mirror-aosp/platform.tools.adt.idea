@@ -26,17 +26,24 @@ val IntegerNormalValidator = createIntegerValidator(IntegerValidatorType.NORMAL)
 /** Validates for positive (>0) integers. */
 val IntegerStrictValidator = createIntegerValidator(IntegerValidatorType.STRICT)
 
+/** Creates an [EditingValidation] instance that validates for one of the [supportedApiLevels]. */
+fun createApiLevelValidator(supportedApiLevels: IntRange): EditingValidation = validator@{ editedValue: String? ->
+  if (editedValue.isNullOrBlank()) return@validator EDITOR_NO_ERROR
+  val apiLevel = editedValue.parseInteger() ?: return@validator ERROR_NOT_AN_INTEGER
+
+  if (apiLevel !in supportedApiLevels) {
+    return@validator Pair(
+      EditingErrorCategory.ERROR,
+      message("inspection.preview.api.level.description", supportedApiLevels.first, supportedApiLevels.last),
+    )
+  }
+  EDITOR_NO_ERROR
+}
+
 /** Creates an [EditingValidation] instance that validates for positive (>0) integer numbers. */
 private fun createIntegerValidator(type: IntegerValidatorType): EditingValidation = validator@{ editedValue: String? ->
   if (editedValue.isNullOrBlank()) return@validator EDITOR_NO_ERROR
-  val trimmedValue = editedValue.trim()
-
-  val numberValue =
-    if (trimmedValue.isHex()) {
-      trimmedValue.replace("0x", "", true).toIntOrNull(16)
-    } else {
-      trimmedValue.toIntOrNull()
-    } ?: return@validator Pair(EditingErrorCategory.ERROR, message("picker.preview.input.validation.integer.nan"))
+  val numberValue = editedValue.parseInteger() ?: return@validator ERROR_NOT_AN_INTEGER
 
   if (numberValue < 0) {
     return@validator Pair(EditingErrorCategory.ERROR, message("picker.preview.input.validation.positive.value"))
@@ -52,6 +59,15 @@ private fun createIntegerValidator(type: IntegerValidatorType): EditingValidatio
     )
   }
   EDITOR_NO_ERROR
+}
+
+private val ERROR_NOT_AN_INTEGER
+  get() = Pair(EditingErrorCategory.ERROR, message("picker.preview.input.validation.integer.nan"))
+
+/** Parses a decimal or hexadecimal integer, returns null if this is not an integer. */
+private fun String.parseInteger(): Int? {
+  val trimmedValue = trim()
+  return if (trimmedValue.isHex()) trimmedValue.replace("0x", "", true).toIntOrNull(16) else trimmedValue.toIntOrNull()
 }
 
 private fun String.isHex() = contains("0x", true) // First character may be a sign (-) character

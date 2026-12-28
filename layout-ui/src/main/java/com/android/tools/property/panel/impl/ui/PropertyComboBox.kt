@@ -20,6 +20,7 @@ import com.android.tools.adtui.stdui.CommonTextBorder
 import com.android.tools.adtui.stdui.CommonTextField
 import com.android.tools.adtui.stdui.HIDE_RIGHT_BORDER
 import com.android.tools.adtui.stdui.KeyStrokes
+import com.android.tools.adtui.stdui.OUTLINE_PROPERTY
 import com.android.tools.adtui.stdui.registerActionKey
 import com.android.tools.property.panel.api.EditorContext
 import com.android.tools.property.panel.api.EnumValue
@@ -83,6 +84,8 @@ class PropertyComboBox(private val model: ComboBoxPropertyEditorModel, private v
     initialized = true
     updateUI()
     updateFromModel()
+    // In a table this component has the error border, which was not known when the ComboBox was created.
+    comboBox.updateOutline()
   }
 
   var renderer: ListCellRenderer<in EnumValue>
@@ -167,8 +170,9 @@ private class WrappedComboBox(model: ComboBoxPropertyEditorModel, private val co
     if (context != EditorContext.STAND_ALONE_EDITOR) {
       putClientProperty(IS_TABLE_CELL_EDITOR_PROPERTY, true)
       // A table cell renderer and editor has a border on the parent PropertyComboBox. Remove the
-      // border from the ComboBox itself:
+      // border and the outline from the ComboBox itself:
       border = JBUI.Borders.empty()
+      putClientProperty(OUTLINE_PROPERTY, null)
     }
 
     // Register key stroke navigation for dropdowns (textField is editable)

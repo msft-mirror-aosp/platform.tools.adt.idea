@@ -24,6 +24,7 @@ import com.intellij.util.ui.JBUI
 import java.awt.event.MouseEvent
 import javax.swing.DefaultListSelectionModel
 import javax.swing.JComboBox
+import javax.swing.JComponent
 import javax.swing.JTextField
 import javax.swing.ListModel
 import javax.swing.UIManager
@@ -77,12 +78,24 @@ open class CommonComboBox<E, out M : CommonComboBoxModel<E>>(model: M) : ComboBo
 
     setFromModel()
 
+    // The text field was validated in its constructor, before it knew about this ComboBox. Now set the outline on the ComboBox.
+    updateOutline()
+
     model.addListener(
       ValueChangedListener {
         updateFromModel()
         repaint()
       }
     )
+  }
+
+  /**
+   * Sets the error outline on this ComboBox, or on the nearest parent with an error border if this ComboBox has none.
+   *
+   * The outline is updated when the model or the text changes. Call this if the component with the error border changed.
+   */
+  fun updateOutline() {
+    textField?.updateOutline()
   }
 
   protected open fun updateFromModel() {
@@ -198,6 +211,10 @@ open class CommonComboBox<E, out M : CommonComboBoxModel<E>>(model: M) : ComboBo
 
   private class TextFieldForComboBox<E, out M : CommonTextFieldModel>(model: M, private val comboBox: JComboBox<E>) :
     CommonTextField<M>(model) {
+    // The text field is only a child of the ComboBox when the ComboBox is editable, but the outline is needed in both cases.
+    override val outlineParent: JComponent?
+      get() = comboBox
+
     override fun getToolTipText(): String? {
       return comboBox.toolTipText
     }

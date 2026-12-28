@@ -211,7 +211,7 @@ open class CommonTextField<out M : CommonTextFieldModel>(val editorModel: M) : J
 
   // Update the outline property on component such that the Darcula border will
   // be able to indicate an error by painting a red border.
-  private fun updateOutline(textToValidate: String? = editedText) {
+  internal fun updateOutline(textToValidate: String? = editedText) {
     // If this text field is an editor in a ComboBox or another complex edit control,
     // set the property on the nearest parent that has an error border (which may be this
     // TextField).
@@ -228,8 +228,12 @@ open class CommonTextField<out M : CommonTextFieldModel>(val editorModel: M) : J
   private fun getComponentWithErrorBorder(): JComponent? {
     var component: JComponent? = this
     while (component != null && component.border !is ErrorBorderCapable) {
-      component = component.parent as? JComponent
+      component = if (component === this) outlineParent else component.parent as? JComponent
     }
     return component
   }
+
+  /** The component to set the outline on if this text field doesn't have an error border. */
+  protected open val outlineParent: JComponent?
+    get() = parent as? JComponent
 }

@@ -15,7 +15,9 @@
  */
 package com.android.tools.idea.compose.pickers.common.editingsupport
 
+import com.android.sdklib.SdkVersionInfo
 import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
+import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.adtui.model.stdui.EditingValidation
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -42,6 +44,24 @@ class IntegerValidationTest {
     assertEquals(ERROR_GREATER_THAN_ZERO, validator("0X0"))
     assertEquals(ERROR_GREATER_THAN_ZERO, validator("-0X0"))
     checkCommonCases()
+  }
+
+  @Test
+  fun testApiLevelValidator() {
+    val lowest = SdkVersionInfo.LOWEST_COMPILE_SDK_VERSION
+    val highest = SdkVersionInfo.HIGHEST_SUPPORTED_API
+    validator = createApiLevelValidator(lowest..highest)
+    val outOfRange = Pair(EditingErrorCategory.ERROR, "Preview apiLevel must be set to an integer between $lowest and $highest")
+    assertEquals(EDITOR_NO_ERROR, validator(null))
+    assertEquals(EDITOR_NO_ERROR, validator(""))
+    assertEquals(EDITOR_NO_ERROR, validator("$lowest"))
+    assertEquals(EDITOR_NO_ERROR, validator(" $highest "))
+    assertEquals(EDITOR_NO_ERROR, validator("0x${highest.toString(16)}"))
+    assertEquals(outOfRange, validator("${lowest - 1}"))
+    assertEquals(outOfRange, validator("${highest + 1}"))
+    assertEquals(outOfRange, validator("0"))
+    assertEquals(outOfRange, validator("-1"))
+    assertEquals(ERROR_NOT_INTEGER, validator("Test"))
   }
 
   private fun checkCommonCases() {
