@@ -346,6 +346,10 @@
       "path": "ActionManager"
     },
     {
+      "hit": "Attach files or folders to the agent prompt",
+      "path": "ActionManager"
+    },
+    {
       "hit": "Browse, install and configure ACP agents",
       "path": "ActionManager"
     },
@@ -395,6 +399,10 @@
     },
     {
       "hit": "Generate Preview for Composable",
+      "path": "ActionManager"
+    },
+    {
+      "hit": "Import Files and Folders",
       "path": "ActionManager"
     },
     {
