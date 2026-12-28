@@ -15,6 +15,7 @@
  */
 package com.android.tools.idea.ui.screenrecording
 
+import com.android.testutils.waitForCondition
 import com.android.tools.adtui.swing.FakeUi
 import com.android.tools.adtui.swing.HeadlessDialogRule
 import com.android.tools.adtui.swing.PortableUiFontRule
@@ -24,6 +25,7 @@ import com.android.tools.idea.testing.disposable
 import com.android.tools.idea.ui.save.PostSaveAction
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.backgroundWriteAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper.CANCEL_EXIT_CODE
 import com.intellij.openapi.ui.DialogWrapper.CLOSE_EXIT_CODE
@@ -34,15 +36,20 @@ import com.intellij.testFramework.ProjectRule
 import com.intellij.testFramework.RuleChain
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.TemporaryDirectory
+import java.awt.EventQueue
 import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.swing.JButton
 import javax.swing.JLabel
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertThrows
@@ -192,6 +199,57 @@ class ScreenRecorderTest {
     assertThat(findModelessDialog<ScreenRecorderDialog>()).isNull()
     assertThat(provider.pulledRecordingPath).isNull()
     assertThat(settings.recordingCount).isEqualTo(0)
+  }
+
+  /** Cancels a coroutine that runs on a background dispatcher, like the one that [ScreenRecorderAction] launches. */
+  @Test
+  fun recordScreen_coroutineCancelledOnBackgroundDispatcher_cancelsRecordingAndClosesDialog() {
+    val provider = FakeRecordingProvider()
+    val recorder = ScreenRecorder(project, provider, "Pixel 6")
+
+    // Without parallelism, the dispatcher runs its tasks in the order they were dispatched.
+    val dispatcher = Dispatchers.Default.limitedParallelism(1)
+    val recordingJob = coroutineScope.async(dispatcher) { recorder.recordScreen(300) }
+    waitForCondition(10.seconds) { findModelessDialog<ScreenRecorderDialog>() != null }
+    // Wait until the coroutine that has shown the dialog starts waiting for the recording to finish.
+    runBlocking(dispatcher) {}
+
+    recordingJob.cancel()
+    waitForCondition(10.seconds) { recordingJob.isCompleted }
+
+    assertThat(provider.cancelRecordingCalled).isTrue()
+    assertThat(findModelessDialog<ScreenRecorderDialog>()).isNull()
+  }
+
+  /** Regression test for b/601224848. */
+  @Test
+  fun recordScreen_coroutineCancelledDuringWriteAction_cancelsRecordingAndClosesDialog() {
+    val provider = FakeRecordingProvider()
+    val recorder = ScreenRecorder(project, provider, "Pixel 6")
+
+    val recordingJob = coroutineScope.async { recorder.recordScreen(300) }
+    dispatchAllEventsInIdeEventQueue()
+
+    assertThat(findModelessDialog<ScreenRecorderDialog>()).isNotNull()
+
+    // Make sure that a background write action is in progress when the cancelled coroutine closes the dialog.
+    val writeActionStarted = CountDownLatch(1)
+    var startedInTime = false
+    EventQueue.invokeLater {
+      coroutineScope.launch(Dispatchers.Default) {
+        backgroundWriteAction {
+          writeActionStarted.countDown()
+          Thread.sleep(200)
+        }
+      }
+      startedInTime = writeActionStarted.await(10, TimeUnit.SECONDS)
+    }
+    recordingJob.cancel()
+    dispatchAllEventsInIdeEventQueue()
+
+    assertThat(startedInTime).isTrue()
+    assertThat(provider.cancelRecordingCalled).isTrue()
+    assertThat(findModelessDialog<ScreenRecorderDialog>()).isNull()
   }
 
   @Test

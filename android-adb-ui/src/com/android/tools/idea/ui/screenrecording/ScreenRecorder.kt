@@ -21,6 +21,8 @@ import com.android.tools.idea.ui.save.SaveConfigurationResolver
 import com.intellij.ide.actions.RevealFileAction.openFile
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.fileChooser.FileChooserFactory
@@ -45,6 +47,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 private const val SAVE_PATH_KEY = "ScreenRecorder.SavePath"
@@ -139,10 +142,19 @@ internal class ScreenRecorder(private val project: Project, private val recordin
     }
   }
 
-  private fun closeDialog(dialog: DialogWrapper) {
-    UIUtil.invokeLaterIfNeeded {
-      if (!dialog.isDisposed) {
-        dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
+  /**
+   * Closes the dialog even if the calling coroutine is cancelled.
+   *
+   * [DialogWrapper.close] acquires the write-intent lock. If it has to wait for the lock in the context of a cancelled job, it throws a
+   * [CancellationException] and leaves the dialog open. [NonCancellable] prevents that. It is applied separately from the dispatcher
+   * because `withContext` that changes the dispatcher throws a [CancellationException] on return if the outer job is cancelled.
+   */
+  private suspend fun closeDialog(dialog: DialogWrapper) {
+    withContext(NonCancellable) {
+      withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
+        if (!dialog.isDisposed) {
+          dialog.close(DialogWrapper.CLOSE_EXIT_CODE)
+        }
       }
     }
   }
