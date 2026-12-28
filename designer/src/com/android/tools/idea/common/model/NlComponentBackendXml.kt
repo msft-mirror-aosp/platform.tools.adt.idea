@@ -46,12 +46,15 @@ open class NlComponentBackendXml private constructor(private val myProject: Proj
 
   internal constructor(project: Project, tag: XmlTag) : this(project) {
     myTag = tag
-    myTagName = tag.name
     val application = ApplicationManager.getApplication()
     if (application.isReadAccessAllowed) {
+      myTagName = tag.name
       myTagPointer = SmartPointerManager.getInstance(myProject).createSmartPsiElementPointer(myTag)
     } else {
-      application.runReadAction { myTagPointer = SmartPointerManager.getInstance(myProject).createSmartPsiElementPointer(myTag) }
+      application.runReadAction {
+        myTagName = tag.name
+        myTagPointer = SmartPointerManager.getInstance(myProject).createSmartPsiElementPointer(myTag)
+      }
     }
   }
 

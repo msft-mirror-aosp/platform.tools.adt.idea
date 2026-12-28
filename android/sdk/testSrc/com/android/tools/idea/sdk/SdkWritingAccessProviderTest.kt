@@ -19,10 +19,13 @@ import com.android.sdklib.AndroidVersion
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.google.common.truth.Truth.assertThat
 import com.intellij.ide.highlighter.JavaFileType
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.vfs.ReadonlyStatusHandler
 import com.intellij.openapi.vfs.WritingAccessProvider
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.testFramework.runInEdtAndWait
 import org.junit.Rule
 import org.junit.Test
 
@@ -68,5 +71,50 @@ class SdkWritingAccessProviderTest {
     assertThat(sdkWritingAccessProvider.requestWriting(listOf(nonSdkFile))).isEmpty()
 
     assertThat(ReadonlyStatusHandler.ensureFilesWritable(fixture.project, nonSdkFile)).isTrue()
+  }
+
+  @Test
+  fun testSdkFilesAreReadOnlyWithoutWriteIntent() {
+    val fixture = projectRule.fixture
+    val sdkFile = runReadActionBlocking { fixture.findClass("android.view.View").navigationElement.containingFile.virtualFile }
+    val sdkWritingAccessProvider = WritingAccessProvider.EP.findExtensionOrFail(SdkWritingAccessProvider::class.java, fixture.project)
+
+    runInEdtAndWait(writeIntent = false) {
+      assertThat(ApplicationManager.getApplication().isReadAccessAllowed).isFalse()
+      assertThat(sdkWritingAccessProvider.isPotentiallyWritable(sdkFile)).isFalse()
+      assertThat(sdkWritingAccessProvider.requestWriting(listOf(sdkFile))).containsExactly(sdkFile)
+      assertThat(ReadonlyStatusHandler.ensureFilesWritable(fixture.project, sdkFile)).isFalse()
+    }
+  }
+
+  @Test
+  fun testNonSdkFileWithoutWriteIntent() {
+    val fixture = projectRule.fixture
+    val nonSdkFile = fixture.addFileToProject("src/Test.kt", "fun main() {}").virtualFile
+    val sdkWritingAccessProvider = WritingAccessProvider.EP.findExtensionOrFail(SdkWritingAccessProvider::class.java, fixture.project)
+
+    runInEdtAndWait(writeIntent = false) {
+      assertThat(ApplicationManager.getApplication().isReadAccessAllowed).isFalse()
+      assertThat(sdkWritingAccessProvider.isPotentiallyWritable(nonSdkFile)).isTrue()
+      assertThat(sdkWritingAccessProvider.requestWriting(listOf(nonSdkFile))).isEmpty()
+      assertThat(ReadonlyStatusHandler.ensureFilesWritable(fixture.project, nonSdkFile)).isTrue()
+    }
+  }
+
+  @Test
+  fun testSdkAndNonSdkFilesOffEdt() {
+    val fixture = projectRule.fixture
+    val sdkFile = runReadActionBlocking { fixture.findClass("android.view.View").navigationElement.containingFile.virtualFile }
+    val nonSdkFile = fixture.addFileToProject("src/OffEdtTest.kt", "fun main() {}").virtualFile
+    val sdkWritingAccessProvider = WritingAccessProvider.EP.findExtensionOrFail(SdkWritingAccessProvider::class.java, fixture.project)
+
+    assertThat(ApplicationManager.getApplication().isDispatchThread).isFalse()
+    assertThat(ApplicationManager.getApplication().isReadAccessAllowed).isFalse()
+
+    assertThat(sdkWritingAccessProvider.isPotentiallyWritable(sdkFile)).isFalse()
+    assertThat(sdkWritingAccessProvider.requestWriting(listOf(sdkFile))).containsExactly(sdkFile)
+
+    assertThat(sdkWritingAccessProvider.isPotentiallyWritable(nonSdkFile)).isTrue()
+    assertThat(sdkWritingAccessProvider.requestWriting(listOf(nonSdkFile))).isEmpty()
   }
 }

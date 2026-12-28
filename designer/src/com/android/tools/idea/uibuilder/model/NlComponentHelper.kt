@@ -59,6 +59,7 @@ import com.google.common.annotations.VisibleForTesting
 import com.google.common.collect.ImmutableSet
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.psi.xml.XmlTag
 import icons.StudioIcons
 import java.util.function.Consumer
@@ -517,7 +518,7 @@ class NlComponentMixin(component: NlComponent) : NlComponent.XmlModelComponentMi
   override fun getDependencies(): Set<GoogleMavenArtifactId> {
     val artifacts = mutableSetOf<GoogleMavenArtifactId>()
     val handler = component.getViewHandler {} ?: return emptySet()
-    val artifactId = handler.getGradleCoordinateId(component.tagDeprecated.name)
+    val artifactId = handler.getGradleCoordinateId(component.tagName)
     if (artifactId != null) {
       artifacts.add(artifactId)
     }
@@ -543,21 +544,29 @@ class NlComponentMixin(component: NlComponent) : NlComponent.XmlModelComponentMi
 
   /** Adds layout attributes to the given tag. */
   private fun addLayoutAttributes(parent: NlComponent?, realTag: XmlTag) {
-    if (parent != null) {
-      // Required attribute for all views; drop handlers can adjust as necessary
-      if (realTag.getAttribute(ATTR_LAYOUT_WIDTH, ANDROID_URI) == null) {
-        WriteAction.run<Throwable> { realTag.setAttribute(ATTR_LAYOUT_WIDTH, ANDROID_URI, VALUE_WRAP_CONTENT) }
+    // Required attributes for all views; drop handlers can adjust as necessary.
+    // Without a parent there is no namespace yet: use the default prefix instead.
+    fun isMissing(name: String): Boolean =
+      if (parent != null) {
+        realTag.getAttribute(name, ANDROID_URI) == null
+      } else {
+        realTag.getAttribute(ANDROID_NS_NAME_PREFIX + name) == null
       }
-      if (realTag.getAttribute(ATTR_LAYOUT_HEIGHT, ANDROID_URI) == null) {
-        WriteAction.run<Throwable> { realTag.setAttribute(ATTR_LAYOUT_HEIGHT, ANDROID_URI, VALUE_WRAP_CONTENT) }
+
+    fun addIfMissing(name: String) {
+      if (!isMissing(name)) return
+      if (parent != null) {
+        realTag.setAttribute(name, ANDROID_URI, VALUE_WRAP_CONTENT)
+      } else {
+        realTag.setAttribute(ANDROID_NS_NAME_PREFIX + name, VALUE_WRAP_CONTENT)
       }
-    } else {
-      // No namespace yet: use the default prefix instead
-      if (realTag.getAttribute(ANDROID_NS_NAME_PREFIX + ATTR_LAYOUT_WIDTH) == null) {
-        WriteAction.run<Throwable> { realTag.setAttribute(ANDROID_NS_NAME_PREFIX + ATTR_LAYOUT_WIDTH, VALUE_WRAP_CONTENT) }
-      }
-      if (realTag.getAttribute(ANDROID_NS_NAME_PREFIX + ATTR_LAYOUT_HEIGHT) == null) {
-        WriteAction.run<Throwable> { realTag.setAttribute(ANDROID_NS_NAME_PREFIX + ATTR_LAYOUT_HEIGHT, VALUE_WRAP_CONTENT) }
+    }
+
+    val needsUpdate = runReadActionBlocking { isMissing(ATTR_LAYOUT_WIDTH) || isMissing(ATTR_LAYOUT_HEIGHT) }
+    if (needsUpdate) {
+      WriteAction.run<Throwable> {
+        addIfMissing(ATTR_LAYOUT_WIDTH)
+        addIfMissing(ATTR_LAYOUT_HEIGHT)
       }
     }
   }

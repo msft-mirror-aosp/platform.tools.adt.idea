@@ -23,11 +23,13 @@ import com.android.tools.idea.testing.onEdt
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.xml.XmlFile
 import com.intellij.psi.xml.XmlTag
 import com.intellij.testFramework.RunsInEdt
 import com.intellij.testFramework.UsefulTestCase.assertThrows
+import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.util.IncorrectOperationException
 import com.intellij.util.ThrowableRunnable
 import java.util.concurrent.CountDownLatch
@@ -40,7 +42,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.spy
 import org.mockito.kotlin.whenever
 
 class NlComponentBackendXmlTest {
@@ -357,6 +361,26 @@ class NlComponentBackendXmlTest {
     SwingUtilities.invokeAndWait {
       assertFalse(ApplicationManager.getApplication().isReadAccessAllowed)
       assertNotNull(backend.getDefaultNavigatable())
+    }
+  }
+
+  @Test
+  fun testConstructorReadsTagNameInsideReadActionOnEdt() {
+    val tag = mock(XmlTag::class.java)
+    whenever(tag.name).thenAnswer {
+      ApplicationManager.getApplication().assertReadAccessAllowed()
+      "TextView"
+    }
+    val pointer = createTagPointer(tag)
+    // A spy, not a mock: the platform casts this service to SmartPointerManagerEx.
+    val smartPointerManager = spy(SmartPointerManager.getInstance(project))
+    doReturn(pointer).whenever(smartPointerManager).createSmartPsiElementPointer(tag)
+    projectRule.projectRule.replaceProjectService(SmartPointerManager::class.java, smartPointerManager)
+
+    runInEdtAndWait(writeIntent = false) {
+      assertFalse(ApplicationManager.getApplication().isReadAccessAllowed)
+      val backend = NlComponentBackendXml(project, tag)
+      assertEquals("TextView", backend.getTagName())
     }
   }
 

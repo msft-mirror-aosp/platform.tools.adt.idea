@@ -371,7 +371,7 @@ public class NlComponent implements NlAttributesHolder {
   }
 
   public boolean isRoot() {
-    return !(getTagDeprecated().getParent() instanceof XmlTag);
+    return ReadAction.computeBlocking(() -> !(getTagDeprecated().getParent() instanceof XmlTag));
   }
 
   @NotNull
