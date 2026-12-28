@@ -22,7 +22,7 @@ import com.android.tools.idea.compose.pickers.base.model.PsiPropertiesProvider
 import com.android.tools.idea.compose.pickers.base.property.PsiCallParameterPropertyItem
 import com.android.tools.idea.compose.pickers.base.property.PsiPropertyItem
 import com.android.tools.idea.compose.pickers.base.tracking.ComposePickerTracker
-import com.android.tools.idea.compose.pickers.common.editingsupport.FloatValidator
+import com.android.tools.idea.compose.pickers.common.editingsupport.FontScaleValidator
 import com.android.tools.idea.compose.pickers.common.editingsupport.IntegerNormalValidator
 import com.android.tools.idea.compose.pickers.common.editingsupport.createApiLevelValidator
 import com.android.tools.idea.compose.pickers.common.property.BooleanPsiCallParameter
@@ -43,7 +43,6 @@ import com.android.tools.idea.kotlin.tryEvaluateConstantAsText
 import com.android.tools.idea.preview.find.findPreviewDefaultValues
 import com.android.tools.idea.preview.util.AvailableDevicesKey
 import com.android.tools.idea.preview.util.getSdkDevices
-import com.android.tools.preview.MAX_FONT_SCALE
 import com.android.tools.preview.UNDEFINED_API_LEVEL
 import com.android.tools.preview.UNDEFINED_DIMENSION
 import com.android.tools.preview.config.PARAMETER_API_LEVEL
@@ -225,7 +224,7 @@ private class PreviewPropertiesProvider(
           argumentExpression,
           defaultValue,
           initialValue,
-          FloatValidator(maxValueAllowed = MAX_FONT_SCALE),
+          FontScaleValidator(),
         )
       PARAMETER_BACKGROUND_COLOR ->
         ColorPsiCallParameter(

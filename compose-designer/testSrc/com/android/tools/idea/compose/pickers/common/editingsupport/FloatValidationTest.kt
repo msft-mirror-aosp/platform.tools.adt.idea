@@ -16,6 +16,7 @@
 package com.android.tools.idea.compose.pickers.common.editingsupport
 
 import com.android.tools.adtui.model.stdui.EDITOR_NO_ERROR
+import com.android.tools.adtui.model.stdui.EditingErrorCategory
 import com.android.tools.adtui.model.stdui.EditingValidation
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -82,10 +83,23 @@ class FloatValidationTest {
   }
 
   @Test
-  fun testValidatorWithMaxValue() {
-    val validator = FloatValidator(maxValueAllowed = 5.0f)
-    assertEquals(EDITOR_NO_ERROR, validator("4.9"))
-    assertEquals(EDITOR_NO_ERROR, validator("5.0"))
-    assertEquals(ERROR_TOO_BIG(5), validator("5.1"))
+  fun testFontScaleValidator() {
+    val validator = FontScaleValidator()
+    val limitWarning =
+      Pair(
+        EditingErrorCategory.WARNING,
+        "Preview fontScale is limited to at most 10, setting a higher number will not change the preview",
+      )
+    assertEquals(EDITOR_NO_ERROR, validator(null))
+    assertEquals(EDITOR_NO_ERROR, validator(""))
+    assertEquals(EDITOR_NO_ERROR, validator("9.9"))
+    assertEquals(EDITOR_NO_ERROR, validator("10.0"))
+    assertEquals(WARN_FORMAT, validator("1."))
+    assertEquals(limitWarning, validator("10.1"))
+    assertEquals(limitWarning, validator(" 11f "))
+    assertEquals(limitWarning, validator("11."))
+    assertEquals(ERROR_GREATER_THAN_ZERO, validator("0"))
+    assertEquals(ERROR_NOT_FLOAT, validator("NaN"))
+    assertEquals(ERROR_NOT_FLOAT, validator("Test"))
   }
 }

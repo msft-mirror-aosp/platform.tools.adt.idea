@@ -1063,8 +1063,18 @@ class PreviewPickerTests {
       assertEquals(EditingErrorCategory.ERROR, result.first)
     }
 
-    assertValidationError("123456789012345678901234567890")
-    assertValidationError("11")
+    // The same warning as from the inspection in the code editor:
+    fun assertLimitWarning(value: String) {
+      val expected = "Preview fontScale is limited to at most 10, setting a higher number will not change the preview"
+      assertEquals(Pair(EditingErrorCategory.WARNING, expected), fontScaleProperty.editingSupport.validation(value))
+    }
+
+    assertEquals(EDITOR_NO_ERROR, fontScaleProperty.editingSupport.validation("10f"))
+    assertLimitWarning("10.1f")
+    assertLimitWarning("11")
+    assertLimitWarning("123456789012345678901234567890")
+    assertValidationError("0")
+    assertValidationError("-1")
     assertValidationError("Infinity")
     assertValidationError("NaN")
   }

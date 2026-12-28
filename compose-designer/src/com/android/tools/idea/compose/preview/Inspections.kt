@@ -33,6 +33,7 @@ import com.android.tools.idea.preview.find.anyAnnotationInGraphSync
 import com.android.tools.idea.preview.find.findAllAnnotationsInGraphSync
 import com.android.tools.idea.util.androidFacet
 import com.android.tools.preview.MAX_DIMENSION_DP
+import com.android.tools.preview.MAX_FONT_SCALE
 import com.android.tools.preview.MIN_DIMENSION_DP
 import com.android.tools.preview.config.PARAMETER_API_LEVEL
 import com.android.tools.preview.config.PARAMETER_DEVICE
@@ -314,18 +315,24 @@ open class ComposePreviewDimensionRespectsLimit :
     ComposePreviewAnnotationChecker,
   )
 
-/** Inspection that checks if `@Preview` fontScale parameter is not positive. */
+/**
+ * Inspection that checks if `@Preview` fontScale is positive and at most [MAX_FONT_SCALE].
+ *
+ * A higher value is only a warning, since the preview is still shown with [MAX_FONT_SCALE].
+ *
+ * The class name is the ID of the inspection. Keep it, since it is used in inspection profiles and suppressions.
+ */
 open class PreviewFontScaleMustBeGreaterThanZero :
   BasePreviewAnnotationInspection(composePreviewGroupDisplayName, ComposePreviewAnnotationChecker) {
   override fun visitPreviewAnnotation(holder: ProblemsHolder, function: KtNamedFunction, previewAnnotation: KtAnnotationEntry) {
-    checkMinFontScale(holder, previewAnnotation)
+    checkFontScaleIsValid(holder, previewAnnotation)
   }
 
   override fun visitPreviewAnnotation(holder: ProblemsHolder, annotationClass: KtClass, previewAnnotation: KtAnnotationEntry) {
-    checkMinFontScale(holder, previewAnnotation)
+    checkFontScaleIsValid(holder, previewAnnotation)
   }
 
-  private fun checkMinFontScale(holder: ProblemsHolder, previewAnnotation: KtAnnotationEntry) {
+  private fun checkFontScaleIsValid(holder: ProblemsHolder, previewAnnotation: KtAnnotationEntry) {
     // If it's not a preview, it must be a MultiPreview, and MultiPreview parameters don't affect
     // the Previews
     if (!isPreview(previewAnnotation)) return
@@ -334,17 +341,23 @@ open class PreviewFontScaleMustBeGreaterThanZero :
       val argumentExpression = it.getArgumentExpression() ?: return
       val fontScale = argumentExpression.evaluateConstant<Float>() ?: return
 
-      if (fontScale <= 0) {
+      if (fontScale.isNaN() || fontScale <= 0) {
         holder.registerProblem(
           it.psiOrParent as PsiElement,
           message("inspection.preview.font.scale.description"),
           ProblemHighlightType.ERROR,
         )
+      } else if (fontScale > MAX_FONT_SCALE) {
+        holder.registerProblem(
+          it.psiOrParent as PsiElement,
+          message("inspection.preview.font.scale.limit.description", MAX_FONT_SCALE),
+          ProblemHighlightType.WARNING,
+        )
       }
     }
   }
 
-  override fun getStaticDescription() = message("inspection.preview.font.scale.description")
+  override fun getStaticDescription() = message("inspection.preview.font.scale.static.description", MAX_FONT_SCALE)
 }
 
 /** Inspection that checks if `@Preview` apiLevel is valid. */

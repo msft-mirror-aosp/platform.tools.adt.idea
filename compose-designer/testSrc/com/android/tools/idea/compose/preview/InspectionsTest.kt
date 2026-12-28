@@ -969,7 +969,7 @@ class InspectionsTest {
   }
 
   @Test
-  fun testNonPositiveFontScale() {
+  fun testInvalidFontScale() {
     fixture.enableInspections(PreviewFontScaleMustBeGreaterThanZero() as InspectionProfileEntry)
 
     @Suppress("TestFunctionName")
@@ -1000,23 +1000,41 @@ class InspectionsTest {
       @Preview(name = "Preview 2", fontScale = -2f) // error
       fun Preview2() {
       }
+
+      @Composable
+      @Preview(name = "Preview 3", fontScale = 10f)
+      fun Preview3() {
+      }
+
+      @Composable
+      @Preview(name = "Preview 4", fontScale = 10.1f) // warning
+      fun Preview4() {
+      }
+
+      @Composable
+      @Preview(name = "Preview 5", fontScale = Float.NaN) // error
+      fun Preview5() {
+      }
     """
         .trimIndent()
 
     fixture.configureByText("Test.kt", fileContent)
-    val inspections =
-      fixture
-        .doHighlighting(HighlightSeverity.ERROR)
-        .sortedByDescending { -it.startOffset }
-        .joinToString("\n") { it.descriptionWithLineNumber() }
+    val highlights = fixture.doHighlighting(HighlightSeverity.WARNING).sortedBy { it.startOffset }
+    fun descriptions(severity: HighlightSeverity) =
+      highlights.filter { it.severity == severity }.joinToString("\n") { it.descriptionWithLineNumber() }
 
     assertEquals(
       """
       |7: Preview fontScale value must be greater than zero
       |21: Preview fontScale value must be greater than zero
+      |36: Preview fontScale value must be greater than zero
       """
         .trimMargin(),
-      inspections,
+      descriptions(HighlightSeverity.ERROR),
+    )
+    assertEquals(
+      "31: Preview fontScale is limited to at most 10, setting a higher number will not change the preview",
+      descriptions(HighlightSeverity.WARNING),
     )
   }
 
