@@ -20,12 +20,9 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 
 /**
- * [GeminiPluginApi] is a gateway from the android plugin to access functionality provided by the Gemini plugin. There are a few things to
- * note when using this API:
- * 1. The gemini plugin itself may be disabled by some users, and many users may not have logged in to Gemini. Use [isAvailable] to check if
- *    the gemini plugin is in a usable state.
- * 2. The Gemini plugin provides a gitignore-style `.aiexclude` file that allows users to opt files out of being shared with Gemini. Use
- *    [isFileExcluded] to check whether a given file is impacted.
+ * [GeminiPluginApi] is a gateway from the android plugin to access functionality provided by the Gemini plugin. Note that the gemini plugin
+ * itself may be disabled by some users, and many users may not have logged in to Gemini. Use [isAvailable] to check if the gemini plugin is
+ * in a usable state.
  */
 interface GeminiPluginApi {
   /**
@@ -36,12 +33,6 @@ interface GeminiPluginApi {
 
   /** Returns whether Gemini is available (user has logged in and onboarded). */
   fun isAvailable(): Boolean = false
-
-  /**
-   * Returns `true` if one or more `.aiexclude` files in [project] block [file], if [file] is not part of [project], or if the file's
-   * exclusion cannot currently be ruled out.
-   */
-  fun isFileExcluded(project: Project, file: VirtualFile): Boolean = true
 
   /**
    * Launches the New Project agent with the given prompt in the given project, which should already contain at least a skeleton. It runs on

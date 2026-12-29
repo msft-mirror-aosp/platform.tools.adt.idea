@@ -159,9 +159,6 @@
       "hit": "\nBlocked shell commands (none)"
     },
     {
-      "hit": "Access gitignored files"
-    },
-    {
       "hit": "Access sensitive files"
     },
     {

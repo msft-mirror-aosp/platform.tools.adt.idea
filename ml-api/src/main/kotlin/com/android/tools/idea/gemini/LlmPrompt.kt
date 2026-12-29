@@ -17,7 +17,6 @@ package com.android.tools.idea.gemini
 
 import com.android.tools.idea.gemini.LlmPrompt.Role
 import com.intellij.lang.Language
-import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 
@@ -82,8 +81,6 @@ interface LlmPromptBuilder {
  *      )
  *    }
  * }
- *
- * If the prompt contains any snippets taken from user code, the files must not be excluded via `.aiexclude`.
  * ```
  */
 fun buildLlmPrompt(project: Project, builder: LlmPromptBuilder.() -> Unit): LlmPrompt {
@@ -105,7 +102,6 @@ internal class LlmPromptBuilderImpl(private val project: Project) : LlmPromptBui
     override fun code(code: String, language: Language, filesUsed: Collection<VirtualFile>) = content(mdFormat(code, language), filesUsed)
 
     private fun content(text: String, filesUsed: Collection<VirtualFile>) {
-      assertAiExcludeSafe(filesUsed)
       sb.appendLine()
       sb.append(text)
       files.addAll(filesUsed)
@@ -118,18 +114,6 @@ internal class LlmPromptBuilderImpl(private val project: Project) : LlmPromptBui
         |```
       """
         .trimMargin()
-
-    private fun assertAiExcludeSafe(files: Collection<VirtualFile>) {
-      // Check aiexclude rules *in smart mode* so that we don't run into
-      // ExclusionStatus.INDETERMINATE
-      val excludedFiles =
-        DumbService.getInstance(project).runReadActionInSmartMode<List<VirtualFile>> {
-          files.filter { GeminiPluginApi.getInstance().isFileExcluded(project, it) }
-        }
-      if (excludedFiles.isNotEmpty()) {
-        throw AiExcludeException(excludedFiles)
-      }
-    }
 
     fun build(role: Role): LlmPrompt.Message = LlmPrompt.Message(role, sb.toString(), files)
   }
@@ -150,6 +134,3 @@ internal class LlmPromptBuilderImpl(private val project: Project) : LlmPromptBui
     messages.add(MessageBuilderImpl(project).apply(builder).build(role))
   }
 }
-
-class AiExcludeException(problemFiles: Collection<VirtualFile>) :
-  RuntimeException("One or more files are blocked by aiexclude: $problemFiles")

@@ -17,8 +17,6 @@ package com.android.tools.idea.gemini
 
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.registerExtension
 import org.jetbrains.kotlin.idea.KotlinLanguage
@@ -28,11 +26,7 @@ import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 
 private class FakeGeminiPluginApi : GeminiPluginApi {
-  var fileExcluded = false
-
   override val MAX_QUERY_CHARS = Int.MAX_VALUE
-
-  override fun isFileExcluded(project: Project, file: VirtualFile) = fileExcluded
 }
 
 @RunWith(JUnit4::class)
@@ -119,19 +113,5 @@ class LlmPromptBuilderTest : BasePlatformTestCase() {
           .trimMargin()
           .trim()
       )
-  }
-
-  @Test
-  fun buildLlmPrompt_enforcesAiExclude() {
-    val f1 = myFixture.addFileToProject("file1.txt", "hi").virtualFile
-    geminiPluginApi.fileExcluded = true
-
-    try {
-      buildLlmPrompt(project) { userMessage { text("hi", listOf(f1)) } }
-      fail("buildLlmPrompt should've failed since file f1 is aiexcluded")
-    } catch (e: Exception) {
-      assertThat(e).isInstanceOf(AiExcludeException::class.java)
-      assertThat(e.message).contains("file1.txt")
-    }
   }
 }

@@ -16,16 +16,11 @@
 package com.android.tools.idea.insights.ai
 
 import com.android.tools.idea.gemini.GeminiPluginApi
-import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.VirtualFile
 
 class FakeGeminiPluginApi : GeminiPluginApi {
   var available = true
-  var excludedFilePaths = setOf<String>()
 
   override var MAX_QUERY_CHARS = Int.MAX_VALUE
 
   override fun isAvailable() = available
-
-  override fun isFileExcluded(project: Project, file: VirtualFile) = excludedFilePaths.contains(file.path)
 }
