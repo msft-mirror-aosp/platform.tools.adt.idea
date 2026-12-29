@@ -24,7 +24,9 @@ import com.android.tools.idea.testing.AndroidProjectRule;
 import com.intellij.codeInsight.documentation.DocumentationManager;
 import com.intellij.codeInsight.navigation.CtrlMouseHandler;
 import com.intellij.lang.documentation.DocumentationProvider;
+import com.intellij.lang.documentation.psi.UtilKt;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiReference;
@@ -187,6 +189,58 @@ public class AndroidXmlDocumentationProviderTest {
       assertThat(docElement).isNotNull();
       String doc = documentationProvider.generateDoc(docElement, null);
       assertThat(doc).isEqualTo("Test description with &lt;b&gt;bold&lt;/b&gt; and &lt;script&gt;alert(1)&lt;/script&gt; tags");
+    });
+  }
+
+  @Test
+  public void lookupItemPresentationForResourceReference() {
+    assertThat(getLookupItemPresentableText("@string/myString")).isEqualTo("@string/myString");
+  }
+
+  @Test
+  public void lookupItemPresentationForValueWithDocumentation() {
+    assertThat(getLookupItemPresentableText("documented")).isEqualTo("documented");
+  }
+
+  @Test
+  public void lookupItemPresentationForValueWithoutDocumentation() {
+    assertThat(getLookupItemPresentableText("undocumented")).isEqualTo("undocumented");
+  }
+
+  /** Returns the title the platform computes for the quick documentation of the given completion item. */
+  private String getLookupItemPresentableText(String lookupString) {
+    myFixture.addFileToProject("res/values/attrs.xml",
+                              """
+                                <?xml version="1.0" encoding="utf-8"?>
+                                <resources>
+                                  <declare-styleable name="MyView">
+                                    <attr name="myAttr" format="reference">
+                                      <!-- Test description -->
+                                      <enum name="documented" value="0"/>
+                                      <enum name="undocumented" value="1"/>
+                                    </attr>
+                                  </declare-styleable>
+                                </resources>
+                                """);
+    VirtualFile layout = myFixture.addFileToProject("res/layout/test.xml",
+                                                    """
+                                                      <?xml version="1.0" encoding="utf-8"?>
+                                                      <FrameLayout
+                                                          xmlns:android="http://schemas.android.com/apk/res/android"
+                                                          xmlns:app="http://schemas.android.com/apk/res-auto"
+                                                          android:layout_width="match_parent"
+                                                          android:layout_height="wrap_content"
+                                                          app:myAttr="d<caret>" />
+                                                      """).getVirtualFile();
+    myFixture.configureFromExistingVirtualFile(layout);
+
+    return ReadAction.compute(() -> {
+      PsiElement element = myFixture.getFile().findElementAt(myFixture.getCaretOffset() - 1);
+      assertThat(element).isNotNull();
+      PsiElement docElement = new AndroidXmlDocumentationProvider().getDocumentationElementForLookupItem(
+        myFixture.getPsiManager(), lookupString, element);
+      assertThat(docElement).isNotNull();
+      return UtilKt.createPsiDocumentationTarget(docElement, element).computePresentation().getPresentableText();
     });
   }
 

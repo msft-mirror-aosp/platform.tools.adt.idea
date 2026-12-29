@@ -523,6 +523,12 @@ public class AndroidXmlDocumentationProvider implements DocumentationProvider {
       return myParent;
     }
 
+    /** Used as the title of the documentation popup. */
+    @Override
+    public String getName() {
+      return myValue;
+    }
+
     @Override
     public @Nullable @NonNls String getText() {
       return getDocumentation();
@@ -550,6 +556,12 @@ public class AndroidXmlDocumentationProvider implements DocumentationProvider {
     }
 
     public String getResource() {
+      return myResource;
+    }
+
+    /** Used as the title of the documentation popup. */
+    @Override
+    public String getName() {
       return myResource;
     }
 
