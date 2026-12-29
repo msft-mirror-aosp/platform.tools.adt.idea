@@ -79,6 +79,8 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.XmlElementFactory
 import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.RunsInEdt
+import com.intellij.testFramework.runInEdtAndGet
+import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.ui.UiInterceptors
 import com.intellij.ui.UiInterceptors.UiInterceptor
 import com.intellij.ui.components.JBLabel
@@ -318,6 +320,29 @@ class NlComponentTreeDefinitionTest {
         """
           .trimIndent()
       )
+  }
+
+  /** Regression test for b/601547674. */
+  @Test
+  fun testCreateTransferableWithoutWriteIntent() {
+    val (tableModel, textA) =
+      runInEdtAndGet {
+        val content = createToolContent()
+        val model = createFlowModel()
+        val table = attach(content, model)
+        table.tableModel to model.treeReader.find("a")!!
+      }
+
+    var data: ItemTransferable? = null
+    runInEdtAndWait(writeIntent = false) {
+      assertThat(ApplicationManager.getApplication().isReadAccessAllowed).isFalse()
+      data = tableModel.createTransferable(textA) as? ItemTransferable
+    }
+    val transferable = data!!
+    assertThat(transferable.isDataFlavorSupported(ItemTransferable.DESIGNER_FLAVOR)).isTrue()
+    val item = DnDTransferItem.getTransferItem(transferable, true)!!
+    assertThat(item.components).hasSize(1)
+    assertThat(item.components.single().representation).contains("<TextView")
   }
 
   @RunsInEdt

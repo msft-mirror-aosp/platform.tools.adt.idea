@@ -66,6 +66,7 @@ import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.invokeLater
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.psi.util.PsiModificationTracker
@@ -462,7 +463,7 @@ private class ComponentTreePanel(val project: Project, isPassThroughQueue: Boole
     }
 
     override fun createTransferable(node: NlComponent): Transferable? {
-      val text = node.tag?.text ?: return null
+      val text = runReadActionBlocking { node.tag?.text } ?: return null
       val component = DnDTransferComponent(node.tagName, text, node.w, node.h)
       return ItemTransferable(DnDTransferItem(model?.treeWriter?.id ?: 0, ImmutableList.of(component)))
     }
