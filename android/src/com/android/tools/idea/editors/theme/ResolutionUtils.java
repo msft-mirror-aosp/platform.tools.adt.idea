@@ -106,16 +106,16 @@ public class ResolutionUtils {
     AttributeDefinitions definitions;
 
     if (name.startsWith(ANDROID_NS_NAME_PREFIX)) {
-      IAndroidTarget target;
-      if (configuration == null) {
+      IAndroidTarget target = configuration != null ? configuration.getRealTarget() : null;
+      if (target == null) {
+        // Fall back to the default target when no real target is available (e.g. uninstalled API level).
         AndroidFacet facet = AndroidFacet.getInstance(module);
         assert facet != null;
         target = ConfigurationManager.getOrCreateInstance(module).getDefaultTarget(); // same as getHighestApiTarget();
       }
-      else {
-        target = configuration.getRealTarget();
+      if (target == null) {
+        return null;
       }
-      assert target != null;
 
       AndroidTargetData androidTargetData = AndroidTargetData.getTargetData(target, AndroidPlatforms.getInstance(module));
       assert androidTargetData != null;

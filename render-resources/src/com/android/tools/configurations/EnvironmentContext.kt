@@ -132,7 +132,7 @@ class EnvironmentContext(private val context: Context) {
   val realTarget: IAndroidTarget?
     get() {
       val currentTarget = this.target
-      return (currentTarget as? CompatibilityRenderTarget)?.realTarget ?: currentTarget
+      return if (currentTarget is CompatibilityRenderTarget) currentTarget.realTarget else currentTarget
     }
 
   /**
@@ -141,7 +141,7 @@ class EnvironmentContext(private val context: Context) {
    * @return A bitmask containing [ConfigurationListener.CFG_TARGET] if changed, else 0.
    */
   fun setTarget(target: IAndroidTarget?): Int {
-    if (_target !== target && realTarget !== target) {
+    if (_target !== target && (target == null || realTarget !== target)) {
       _target = context.getTargetForRendering(target)
       return ConfigurationListener.CFG_TARGET
     }

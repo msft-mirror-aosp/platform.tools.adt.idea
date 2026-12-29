@@ -305,6 +305,7 @@ public class Configuration {
   /**
    * Returns the configuration target. This will be different of {#getTarget} when using newer targets to render on screen.
    * This method can be used to obtain a target that can be used for attribute resolution.
+   * Returns {@code null} when no target is set or when the simulated target is not installed.
    */
   @Nullable
   public IAndroidTarget getRealTarget() {

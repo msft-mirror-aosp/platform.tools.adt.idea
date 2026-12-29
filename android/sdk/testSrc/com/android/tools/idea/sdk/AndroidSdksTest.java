@@ -38,6 +38,8 @@ import com.android.sdklib.repository.generated.common.v1.LibraryType;
 import com.android.tools.idea.IdeInfo;
 import com.android.tools.idea.testing.Sdks;
 import com.android.tools.sdk.Annotations;
+import com.android.tools.sdk.CompatibilityRenderTarget;
+import com.android.tools.sdk.EmbeddedRenderTarget;
 import com.intellij.openapi.projectRoots.Sdk;
 import com.intellij.openapi.roots.OrderRootType;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -284,5 +286,18 @@ public class AndroidSdksTest extends HeavyPlatformTestCase {
     AndroidSdkData data = mock(AndroidSdkData.class);
     myAndroidSdks.setSdkData(data);
     assertSame(data, myAndroidSdks.tryToChooseAndroidSdk());
+  }
+
+  public void testFindPlatformSources() {
+    IAndroidTarget api33Target = findAndroidTarget(mySdkPath, new AndroidVersion(33));
+    File expectedSources = myAndroidSdks.findPlatformSources(api33Target);
+    assertNotNull(expectedSources);
+
+    EmbeddedRenderTarget embeddedTarget = mock(EmbeddedRenderTarget.class);
+    when(embeddedTarget.getPath(IAndroidTarget.SOURCES)).thenThrow(new AssertionError("EmbeddedRenderTarget does not support SOURCES"));
+
+    assertNull(myAndroidSdks.findPlatformSources(embeddedTarget));
+    assertNull(myAndroidSdks.findPlatformSources(new CompatibilityRenderTarget(embeddedTarget, 39, null)));
+    assertEquals(expectedSources, myAndroidSdks.findPlatformSources(new CompatibilityRenderTarget(embeddedTarget, 33, api33Target)));
   }
 }

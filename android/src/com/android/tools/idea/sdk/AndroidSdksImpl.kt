@@ -27,6 +27,8 @@ import com.android.tools.idea.progress.StudioLoggerProgressIndicator
 import com.android.tools.idea.sdk.AndroidSdks.PreparedSdk
 import com.android.tools.idea.startup.ExternalAnnotationsSupport
 import com.android.tools.sdk.AndroidSdkData
+import com.android.tools.sdk.CompatibilityRenderTarget
+import com.android.tools.sdk.EmbeddedRenderTarget
 import com.android.tools.sdk.needsAnnotationsJarInClasspath
 import com.google.common.annotations.VisibleForTesting
 import com.intellij.openapi.application.ReadAction
@@ -188,8 +190,13 @@ open class AndroidSdksImpl @NonInjectable @VisibleForTesting constructor(private
     }
   }
 
-  override fun findPlatformSources(target: IAndroidTarget): File? =
-    File(target.getPath(IAndroidTarget.SOURCES).toString()).takeIf { it.isDirectory }
+  override fun findPlatformSources(target: IAndroidTarget): File? {
+    val realTarget = if (target is CompatibilityRenderTarget) target.realTarget else target
+    if (realTarget == null || realTarget is EmbeddedRenderTarget) {
+      return null
+    }
+    return File(realTarget.getPath(IAndroidTarget.SOURCES).toString()).takeIf { it.isDirectory }
+  }
 
   override fun getLibraryRootsForTarget(target: IAndroidTarget, sdkPath: File?, addPlatformAndAddOnJars: Boolean): List<OrderRoot> {
     val result = mutableListOf<OrderRoot>()

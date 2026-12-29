@@ -32,6 +32,8 @@ import com.android.tools.rendering.RenderResult
 import com.android.tools.rendering.RenderTask
 import com.android.tools.rendering.classloading.TooManyAllocationsException
 import com.android.tools.rendering.security.RenderSecurityException
+import com.android.tools.sdk.CompatibilityRenderTarget
+import com.android.tools.sdk.EmbeddedRenderTarget
 import com.google.common.truth.Truth
 import com.google.common.util.concurrent.Futures
 import com.intellij.icons.AllIcons
@@ -53,6 +55,7 @@ import org.jetbrains.android.sdk.getInstance
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -95,7 +98,12 @@ class RenderErrorContributorImplTest {
    * @param logOperation optional [LogOperation] to intercept rendering errors
    * @param useDumbMode when true, the render error model will be generated using the IntelliJ [com.intellij.openapi.project.DumbService]
    */
-  private fun getRenderOutput(file: VirtualFile, logOperation: LogOperation?, useDumbMode: Boolean = false): List<RenderErrorModel.Issue?> {
+  private fun getRenderOutput(
+    file: VirtualFile,
+    logOperation: LogOperation?,
+    useDumbMode: Boolean = false,
+    configureTarget: ((Configuration, IAndroidTarget) -> Unit)? = null,
+  ): List<RenderErrorModel.Issue?> {
     val facet = AndroidFacet.getInstance(module)
     assertNotNull(facet)
     val configurationManager = ConfigurationManager.getOrCreateInstance(module)
@@ -103,7 +111,11 @@ class RenderErrorContributorImplTest {
     assertNotNull(target)
     configurationManager.target = target
     val configuration: Configuration = configurationManager.getConfiguration(file)
-    assertSame(target, configuration.getRealTarget())
+    if (configureTarget != null) {
+      configureTarget(configuration, target!!)
+    } else {
+      assertSame(target, configuration.getRealTarget())
+    }
 
     val logger = RenderLogger(module.project)
     val issues: MutableList<RenderErrorModel.Issue?> = ArrayList<RenderErrorModel.Issue?>()
@@ -1015,6 +1027,41 @@ class RenderErrorContributorImplTest {
     Truth.assertThat(brokenClassHtml).contains("PluginClassLoader.kt:149")
     Truth.assertThat(brokenClassHtml).doesNotContain("NativeConstructorAccessorImpl")
     Truth.assertThat(brokenClassHtml).contains("open:com.example.myapplication.MyButton#%3Cinit%3E;MyButton.java:14")
+  }
+
+  /** Regression test for b/601289115. */
+  @Test
+  fun testThrowableWithFrameworkFramesAndNullRealTarget() {
+    val operation = LogOperation { logger: RenderLogger, _: RenderResult ->
+      val throwable =
+        ExceptionTestUtils.createExceptionFromDesc(
+          "java.lang.IllegalStateException: Preview failed\n" +
+            "\tat com.example.myapplication.MyCustomView.<init>(MyCustomView.java:13)\n" +
+            "\tat android.view.LayoutInflater.inflate(LayoutInflater.java:492)\n" +
+            "\tat com.android.layoutlib.bridge.impl.RenderSessionImpl.inflate(RenderSessionImpl.java:365)\n"
+        )
+      logger.error(null, null, throwable, null, null)
+    }
+
+    val issues =
+      getRenderOutput(
+        fixture.copyFileToProject(BASE_PATH + "layout2.xml", "res/layout/layout_null_real_target.xml"),
+        operation,
+        configureTarget = { configuration, target ->
+          configuration.target = CompatibilityRenderTarget(target, 39, null)
+          val compatTarget = configuration.target as CompatibilityRenderTarget
+          assertTrue(compatTarget.renderTarget is EmbeddedRenderTarget)
+          assertNull(configuration.getRealTarget())
+        },
+      )
+
+    val errorIssues = issues.filterNotNull().filter { it.severity == HighlightSeverity.ERROR }
+    assertSize(1, errorIssues)
+    val html = errorIssues[0].htmlContent
+    Truth.assertThat(html).contains("java.lang.IllegalStateException: Preview failed")
+    Truth.assertThat(html).contains("open:com.example.myapplication.MyCustomView#%3Cinit%3E;MyCustomView.java:13")
+    Truth.assertThat(html).contains("android.view.LayoutInflater.inflate(LayoutInflater.java:492)")
+    Truth.assertThat(html).doesNotContain("file://")
   }
 
   private fun stripSdkHome(html: String): String {

@@ -17,6 +17,9 @@ package com.android.tools.idea.editors.theme;
 
 import static com.android.tools.idea.testing.AndroidProjectRuleKt.onEdt;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.android.ide.common.rendering.api.ResourceNamespace;
 import com.android.ide.common.rendering.api.ResourceReference;
@@ -25,6 +28,7 @@ import com.android.ide.common.rendering.api.StyleResourceValueImpl;
 import com.android.ide.common.resources.ResourceResolver;
 import com.android.resources.ResourceType;
 import com.android.tools.configurations.Configuration;
+import com.android.tools.dom.attrs.AttributeDefinition;
 import com.android.tools.idea.configurations.ConfigurationManager;
 import com.android.tools.idea.testing.AndroidProjectRule;
 import com.android.tools.idea.testing.EdtAndroidProjectRule;
@@ -77,5 +81,15 @@ public class ResolutionUtilsTest {
     assertEquals(1, ResolutionUtils.getOriginalApiLevel("@android:color/black", projectRule.getProject()));
     assertEquals(-1, ResolutionUtils.getOriginalApiLevel("?attr/colorAccent", projectRule.getProject()));
     assertEquals(-1, ResolutionUtils.getOriginalApiLevel("@color/holo_green_dark", projectRule.getProject()));
+  }
+
+  @Test
+  public void testGetAttributeDefinitionFallsBackWhenRealTargetIsNull() {
+    Configuration configuration = mock(Configuration.class);
+    when(configuration.getRealTarget()).thenReturn(null);
+
+    AttributeDefinition expected = ResolutionUtils.getAttributeDefinition(projectRule.getModule(), null, "android:text");
+    assertNotNull(expected);
+    assertEquals(expected, ResolutionUtils.getAttributeDefinition(projectRule.getModule(), configuration, "android:text"));
   }
 }

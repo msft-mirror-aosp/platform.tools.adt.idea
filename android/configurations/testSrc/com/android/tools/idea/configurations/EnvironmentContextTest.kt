@@ -16,6 +16,7 @@
 package com.android.tools.idea.configurations
 
 import com.android.ide.common.resources.configuration.FolderConfiguration
+import com.android.sdklib.AndroidVersion
 import com.android.sdklib.IAndroidTarget
 import com.android.tools.configurations.ConfigurationListener
 import com.android.tools.configurations.ConfigurationSettings
@@ -129,5 +130,42 @@ class EnvironmentContextTest {
     env.setTarget(target1)
     val flags = env.setTarget(target2)
     assertEquals("Should return CFG_TARGET when target actually changes", ConfigurationListener.CFG_TARGET, flags)
+  }
+
+  @Test
+  fun testRealTargetUnwrapsCompatibilityTarget() {
+    val delegate = Mockito.mock(IAndroidTarget::class.java)
+    val realTarget = Mockito.mock(IAndroidTarget::class.java)
+    `when`(realTarget.version).thenReturn(AndroidVersion(34))
+    val wrapperWithRealTarget = CompatibilityRenderTarget(delegate, 34, realTarget)
+    val wrapperWithNullRealTarget = CompatibilityRenderTarget(delegate, 39, null)
+    val context = StubContext()
+    val env = EnvironmentContext(context)
+
+    assertEquals(context.mockDefaultTarget, env.realTarget)
+
+    env.setTarget(wrapperWithRealTarget)
+    assertEquals(wrapperWithRealTarget, env.target)
+    assertEquals(realTarget, env.realTarget)
+
+    env.setTarget(wrapperWithNullRealTarget)
+    assertEquals(wrapperWithNullRealTarget, env.target)
+    assertNull(env.realTarget)
+  }
+
+  @Test
+  fun testSetTargetNullClearsCompatibilityTargetWithNullRealTarget() {
+    val wrapper = CompatibilityRenderTarget(Mockito.mock(IAndroidTarget::class.java), 39, null)
+    val context = StubContext()
+    val env = EnvironmentContext(context)
+
+    env.setTarget(wrapper)
+    assertEquals(wrapper, env.target)
+    assertNull(env.realTarget)
+
+    val flags = env.setTarget(null)
+    assertEquals("Setting target to null should clear a target whose realTarget is null", ConfigurationListener.CFG_TARGET, flags)
+    assertEquals(context.mockDefaultTarget, env.target)
+    assertEquals(0, env.setTarget(null))
   }
 }
