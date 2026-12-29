@@ -20,7 +20,9 @@ import com.android.tools.idea.gradle.dsl.parser.apply.ApplyDslElement;
 import com.google.common.collect.ImmutableList;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -44,6 +46,20 @@ abstract public class GradleScriptFile extends GradleDslFile {
   @NotNull
   public List<GradleScriptFile> getApplyDslElement() {
     return myApplyDslElement == null ? ImmutableList.of() : myApplyDslElement.getAppliedDslFiles();
+  }
+
+  /** Returns whether {@code target} is this script or is applied directly or indirectly by it. */
+  public boolean transitivelyApplies(@NotNull GradleScriptFile target) {
+    return transitivelyApplies(target, new HashSet<>());
+  }
+
+  public boolean transitivelyApplies(@NotNull GradleScriptFile target, @NotNull Set<GradleScriptFile> seen) {
+    if (equals(target)) return true;
+    if (!seen.add(this)) return false;
+    for (GradleScriptFile file : getApplyDslElement()) {
+      if (file.transitivelyApplies(target, seen)) return true;
+    }
+    return false;
   }
 
   @Override

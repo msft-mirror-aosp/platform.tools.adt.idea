@@ -125,17 +125,6 @@ internal fun KtCallExpression.isBlockElement(converter: GradleDslNameConverter, 
   return zeroOrOneClosures && (namedDomainBlockReference || knownBlockForParent)
 }
 
-internal fun GradleScriptFile.transitivelyApplies(file: GradleScriptFile, seen: MutableSet<GradleScriptFile> = mutableSetOf()): Boolean {
-  return when {
-    file == this -> true
-    seen.contains(this) -> false
-    else -> {
-      seen.add(this)
-      this.applyDslElement.any { it.transitivelyApplies(file, seen) }
-    }
-  }
-}
-
 fun convertToExternalTextValue(
   context: GradleDslSimpleExpression,
   applyContext: GradleDslFile,
