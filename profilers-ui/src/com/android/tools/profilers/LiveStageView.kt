@@ -31,6 +31,7 @@ import com.android.tools.profilers.event.UserEventTooltip
 import com.android.tools.profilers.event.UserEventTooltipView
 import com.android.tools.profilers.memory.LiveMemoryFootprintModel
 import com.android.tools.profilers.memory.LiveMemoryFootprintView
+import com.android.tools.profilers.sessions.SessionAspect
 import com.android.tools.profilers.taskbased.common.constants.strings.TaskBasedUxStrings
 import com.android.tools.profilers.taskbased.task.interim.RecordingScreenModel
 import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
@@ -194,7 +195,17 @@ class LiveStageView(profilersView: StudioProfilersView, liveStage: LiveStage) : 
       updateSeparatorVisibility()
     }
 
-    stage.timeline.dataRange.addDependency(this).onChange(Range.Aspect.RANGE, ::updateTimer)
+    if (isLiveRecordingOngoing) {
+      stage.timeline.dataRange.addDependency(this).onChange(Range.Aspect.RANGE, ::updateTimer)
+      val sessionsManager = stage.studioProfilers.sessionsManager
+      sessionsManager.addDependency(this).onChange(SessionAspect.SELECTED_SESSION) {
+        if (!sessionsManager.isSessionAlive) {
+          hideRecordingControls()
+          sessionsManager.removeDependencies(this)
+          stage.timeline.dataRange.removeDependencies(this)
+        }
+      }
+    }
     updateTimer()
   }
 
@@ -207,17 +218,21 @@ class LiveStageView(profilersView: StudioProfilersView, liveStage: LiveStage) : 
 
   private var isStopping = false
 
-  private fun onStopRecordingClick() {
-    isStopping = true
-    stage.stopTask.invoke()
+  private fun hideRecordingControls() {
     stopRecordingButton.isVisible = false
     recordingTimerLabel.isVisible = false
     recordingTimerLabel.text = ""
     recordingTimerLabel.icon = null
     updateSeparatorVisibility()
 
-    // Live model icons in toolbar is set to invisible on stop recording button click
+    // Live model icons in toolbar are set to invisible once recording stops.
     liveStageToolbarItems.forEach { it.isVisible = false }
+  }
+
+  private fun onStopRecordingClick() {
+    isStopping = true
+    stage.stopTask.invoke()
+    hideRecordingControls()
   }
 
   private fun createStopRecordingButton(): JButton {

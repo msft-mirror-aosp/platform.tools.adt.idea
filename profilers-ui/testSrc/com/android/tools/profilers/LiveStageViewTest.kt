@@ -19,6 +19,7 @@ import com.android.sdklib.AndroidVersion
 import com.android.tools.adtui.AxisComponent
 import com.android.tools.adtui.RangeTooltipComponent
 import com.android.tools.adtui.TreeWalker
+import com.android.tools.adtui.flat.FlatSeparator
 import com.android.tools.adtui.model.FakeTimer
 import com.android.tools.adtui.stdui.TimelineScrollbar
 import com.android.tools.idea.transport.faketransport.FakeGrpcChannel
@@ -270,6 +271,47 @@ class LiveStageViewTest {
     val timerLabels = TreeWalker(stageToolbar).descendants().filterIsInstance(JBLabel::class.java)
     val recordingTimer = timerLabels.find { it.text.contains("Recording") }
     assertThat(recordingTimer).isNull()
+  }
+
+  @Test
+  fun testToolbarControlsHiddenWhenSessionEnds() {
+    val profilers = StudioProfilers(ProfilerClient(myGrpcChannel.channel), myIdeServices, myTimer)
+    val profilersView = TaskProfilersView(profilers, myComponents, disposableRule.disposable)
+    Utils.startSessionOnFakeProcess(profilers, myTimer)
+    assertThat(profilers.sessionsManager.isSessionAlive).isTrue()
+
+    var stopTaskCalled = false
+    val stage = LiveStage(profilers) { stopTaskCalled = true }
+    stage.enter()
+    val stageView = LiveStageView(profilersView, stage)
+    stageView.addLeftToolbarComponent(JPanel())
+    val toolbar = stageView.toolbar
+
+    val buttons = TreeWalker(toolbar).descendants().filterIsInstance(JButton::class.java)
+    val gcButton = buttons.single { it.text == GarbageCollectionComponent.FORCE_GC_TEXT }
+    val stopRecordingButton = buttons.single { it.toolTipText == "Stop Recording" }
+    val separator = TreeWalker(toolbar).descendants().filterIsInstance(FlatSeparator::class.java).single()
+
+    assertThat(gcButton.isVisible).isTrue()
+    assertThat(stopRecordingButton.isVisible).isTrue()
+    assertThat(stageView.recordingTimerLabel.isVisible).isTrue()
+    assertThat(stageView.recordingTimerLabel.text).contains("Recording")
+    assertThat(stageView.recordingTimerLabel.icon).isNotNull()
+    assertThat(separator.isVisible).isTrue()
+    val dependencyCount = stageView.dependencies.size
+
+    myTransportService.stopProcess(profilers.device!!, profilers.process!!)
+    myTimer.tick(FakeTimer.ONE_SECOND_IN_NS)
+    assertThat(profilers.sessionsManager.isSessionAlive).isFalse()
+
+    assertThat(gcButton.isVisible).isFalse()
+    assertThat(stopRecordingButton.isVisible).isFalse()
+    assertThat(stageView.recordingTimerLabel.isVisible).isFalse()
+    assertThat(stageView.recordingTimerLabel.text).isEmpty()
+    assertThat(stageView.recordingTimerLabel.icon).isNull()
+    assertThat(separator.isVisible).isFalse()
+    assertThat(stopTaskCalled).isFalse()
+    assertThat(stageView.dependencies).hasSize(dependencyCount - 2)
   }
 
   @Test
