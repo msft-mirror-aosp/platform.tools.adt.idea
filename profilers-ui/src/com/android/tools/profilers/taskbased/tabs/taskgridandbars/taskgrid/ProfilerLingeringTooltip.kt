@@ -275,7 +275,8 @@ fun ProfilerLingeringTooltipArea(
                 when (event.type) {
                   PointerEventType.Enter,
                   PointerEventType.Move -> {
-                    event.changes.forEach { e -> e.consume() }
+                    // Leave pressed events unconsumed so child clickables (e.g. LinkAnnotation) aren't canceled on Move in the Final pass.
+                    event.changes.forEach { e -> if (!e.pressed) e.consume() }
                     if (!jobIsShowing) {
                       job?.cancel()
                       job = null
