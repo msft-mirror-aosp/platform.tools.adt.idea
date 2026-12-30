@@ -18,6 +18,7 @@ package com.android.tools.idea.gradle.dsl.model.java;
 import static com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.BIG_DECIMAL_TYPE;
 import static com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.INTEGER_TYPE;
 import static com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.STRING_TYPE;
+import static com.android.tools.idea.gradle.dsl.api.ext.GradlePropertyModel.ValueType.CUSTOM;
 
 import com.android.tools.idea.gradle.dsl.TestFileName;
 import com.android.tools.idea.gradle.dsl.api.GradleBuildModel;
@@ -268,6 +269,23 @@ public class JavaModelTest extends GradleFileModelTestCase {
     applyChangesAndReparse(buildModel);
     verifyFileContents(myBuildFile, TestFile.ADD_AFTER_PLUGINS_EXPECTED);
     assertEquals(LanguageLevel.JDK_1_8, buildModel.java().sourceCompatibility().toLanguageLevel());
+  }
+
+  @Test
+  public void testReadJavaVersions21And25() throws IOException {
+    writeToBuildFile(
+      "java {\n" +
+      "  sourceCompatibility = JavaVersion.VERSION_21\n" +
+      "  targetCompatibility = JavaVersion.VERSION_25\n" +
+      "}\n"
+    );
+    JavaModel java = getGradleBuildModel().java();
+    assertEquals(CUSTOM, java.sourceCompatibility().getValueType());
+    assertEquals(CUSTOM, java.targetCompatibility().getValueType());
+    assertEquals(LanguageLevel.JDK_21, java.sourceCompatibility().toLanguageLevel());
+    assertEquals(LanguageLevel.JDK_25, java.targetCompatibility().toLanguageLevel());
+    assertEquals("JavaVersion.VERSION_21", java.sourceCompatibility().getValue(STRING_TYPE));
+    assertEquals("JavaVersion.VERSION_25", java.targetCompatibility().getValue(STRING_TYPE));
   }
 
   enum TestFile implements TestFileName {

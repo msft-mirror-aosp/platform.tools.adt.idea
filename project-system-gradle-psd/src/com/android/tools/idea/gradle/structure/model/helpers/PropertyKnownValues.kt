@@ -19,7 +19,9 @@ package com.android.tools.idea.gradle.structure.model.helpers
 
 import com.android.ide.common.gradle.Version
 import com.android.ide.common.repository.AgpVersion
+import com.android.sdklib.AndroidTargetHash
 import com.android.sdklib.AndroidVersion.VersionCodes
+import com.android.tools.idea.concurrency.executeOnPooledThread
 import com.android.tools.idea.concurrency.readOnPooledThread
 import com.android.tools.idea.concurrency.transformNullable
 import com.android.tools.idea.gradle.plugin.AgpVersions
@@ -47,9 +49,13 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.Futures.immediateFuture
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors.directExecutor
+import com.intellij.gradle.toolingExtension.util.GradleVersionUtil
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.pom.java.LanguageLevel
 import com.intellij.psi.search.FilenameIndex
 import java.io.File
+import org.gradle.util.GradleVersion
+import org.jetbrains.plugins.gradle.jvmcompat.GradleJvmSupportMatrix
 
 fun booleanValues(model: Any?): ListenableFuture<List<ValueDescriptor<Boolean>>> =
   immediateFuture(listOf(ValueDescriptor(value = false), ValueDescriptor(value = true)))
@@ -80,21 +86,52 @@ fun PsAndroidModule.agpVersion(): AgpVersion? =
     ?: resolvedModel?.agpVersion
     ?: parent.parsedModel.context.agpVersion?.let { AgpVersion.tryParse(it.toString()) }
 
+private val BASE_LANGUAGE_LEVELS =
+  listOf(
+    ValueDescriptor(value = LanguageLevel.JDK_1_6, description = "Java 6"),
+    ValueDescriptor(value = LanguageLevel.JDK_1_7, description = "Java 7"),
+    ValueDescriptor(value = LanguageLevel.JDK_1_8, description = "Java 8"),
+    ValueDescriptor(value = LanguageLevel.JDK_11, description = "Java 11"),
+  )
+
+private val NEWER_LTS_LANGUAGE_LEVELS =
+  listOf(
+    LanguageLevel.JDK_17 to "Java 17",
+    LanguageLevel.JDK_21 to "Java 21",
+    LanguageLevel.JDK_25 to "Java 25",
+  )
+
+private fun PsAndroidModule.compileSdkApiLevel(): Int? {
+  val compileSdk = compileSdkVersion.maybeValue ?: resolvedModel?.androidProject?.compileTarget ?: return null
+  return AndroidTargetHash.getPlatformVersion(compileSdk)?.featureLevel
+}
+
+private fun PsAndroidModule.gradleVersion(): GradleVersion? =
+  parent.getGradleVersionValue(notApplied = true)?.let { runCatching { GradleVersion.version(it) }.getOrNull() }
+
+private fun LanguageLevel.isSupportedByGradle(gradleVersion: GradleVersion?): Boolean {
+  if (gradleVersion == null || ApplicationManager.getApplication() == null) return true
+  val minGradleVersion = GradleJvmSupportMatrix.suggestOldestSupportedGradleVersion(toJavaVersion()) ?: return true
+  return GradleVersionUtil.isGradleAtLeast(gradleVersion, minGradleVersion.version)
+}
+
 fun languageLevels(model: PsAndroidModule): ListenableFuture<List<ValueDescriptor<LanguageLevel>>> {
-  val languageLevels =
-    mutableListOf(
-      ValueDescriptor(value = LanguageLevel.JDK_1_6, description = "Java 6"),
-      ValueDescriptor(value = LanguageLevel.JDK_1_7, description = "Java 7"),
-      ValueDescriptor(value = LanguageLevel.JDK_1_8, description = "Java 8"),
-      ValueDescriptor(value = LanguageLevel.JDK_11, description = "Java 11"),
-    )
-  model.compileSdkVersion.maybeValue?.toIntOrNull()?.let { compileSdkVersion ->
-    // API 34 supports Java 17 https://developer.android.com/build/jdks
-    if (compileSdkVersion >= VersionCodes.UPSIDE_DOWN_CAKE) {
-      languageLevels.add(ValueDescriptor(value = LanguageLevel.JDK_17, description = "Java 17"))
-    }
+  val compileSdkApiLevel = model.compileSdkApiLevel()
+  // API 34+ supports Java 17+ https://developer.android.com/build/jdks
+  if (compileSdkApiLevel == null || compileSdkApiLevel < VersionCodes.UPSIDE_DOWN_CAKE) {
+    return immediateFuture(BASE_LANGUAGE_LEVELS)
   }
-  return immediateFuture(languageLevels)
+  if (ApplicationManager.getApplication() == null) {
+    return immediateFuture(
+      BASE_LANGUAGE_LEVELS + NEWER_LTS_LANGUAGE_LEVELS.map { (level, description) -> ValueDescriptor(level, description) }
+    )
+  }
+  return executeOnPooledThread {
+    val gradleVersion = model.gradleVersion()
+    BASE_LANGUAGE_LEVELS +
+      NEWER_LTS_LANGUAGE_LEVELS.filter { (level, _) -> level.isSupportedByGradle(gradleVersion) }
+        .map { (level, description) -> ValueDescriptor(value = level, description = description) }
+  }
 }
 
 fun signingConfigs(module: PsAndroidModule): ListenableFuture<List<ValueDescriptor<Unit>>> =

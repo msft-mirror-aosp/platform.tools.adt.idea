@@ -116,7 +116,10 @@ public abstract class GradleDslFile extends GradlePropertiesDslElement {
 
     // org.gradle.api.JavaVersion
     ImmutableMap.Builder<String,String> builder = ImmutableMap.builder();
-    Arrays.asList("1_1", "1_2", "1_3", "1_4", "1_5", "1_6", "1_7", "1_8", "1_9", "1_10", "11", "12", "13", "HIGHER")
+    Arrays.asList(
+      "1_1", "1_2", "1_3", "1_4", "1_5", "1_6", "1_7", "1_8", "1_9", "1_10",
+      "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "HIGHER"
+    )
       .forEach(s -> builder.put("VERSION_" + s, "JavaVersion.VERSION_" + s));
     Map<String,String> javaVersionValues = builder.build();
     GradleDslElement javaVersion = new GradleDslElementEnum(this, GradleNameElement.fake("JavaVersion"), javaVersionValues);

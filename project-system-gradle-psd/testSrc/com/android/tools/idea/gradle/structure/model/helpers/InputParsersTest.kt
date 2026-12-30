@@ -191,6 +191,12 @@ class InputParsersTest {
     assertEquals(parseLanguageLevel("1.8"), ParsedValue.Set.Parsed(LanguageLevel.JDK_1_8, DslText.Literal).annotated())
     assertEquals(parseLanguageLevel("VERSION_1_7"), ParsedValue.Set.Parsed(LanguageLevel.JDK_1_7, DslText.Literal).annotated())
     assertEquals(parseLanguageLevel("JavaVersion.VERSION_1_6"), ParsedValue.Set.Parsed(LanguageLevel.JDK_1_6, DslText.Literal).annotated())
+    assertEquals(parseLanguageLevel("21"), ParsedValue.Set.Parsed(LanguageLevel.JDK_21, DslText.Literal).annotated())
+    assertEquals(parseLanguageLevel("JavaVersion.VERSION_21"), ParsedValue.Set.Parsed(LanguageLevel.JDK_21, DslText.Literal).annotated())
+    assertEquals(parseLanguageLevel("25"), ParsedValue.Set.Parsed(LanguageLevel.JDK_25, DslText.Literal).annotated())
+    assertEquals(parseLanguageLevel("JavaVersion.VERSION_25"), ParsedValue.Set.Parsed(LanguageLevel.JDK_25, DslText.Literal).annotated())
+    assertEquals("21", formatLanguageLevel(LanguageLevel.JDK_21))
+    assertEquals("25", formatLanguageLevel(LanguageLevel.JDK_25))
   }
 
   @Test

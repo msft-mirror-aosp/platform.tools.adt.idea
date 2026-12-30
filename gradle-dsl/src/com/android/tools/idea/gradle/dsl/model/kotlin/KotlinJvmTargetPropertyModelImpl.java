@@ -15,31 +15,16 @@
  */
 package com.android.tools.idea.gradle.dsl.model.kotlin;
 
-import static com.android.tools.idea.gradle.dsl.api.util.LanguageLevelUtil.convertToGradleString;
-import static com.android.tools.idea.gradle.dsl.api.util.LanguageLevelUtil.parseFromGradleString;
-
 import com.android.tools.idea.gradle.dsl.api.ext.RawText;
-import com.android.tools.idea.gradle.dsl.api.java.LanguageLevelPropertyModel;
-import com.android.tools.idea.gradle.dsl.api.util.LanguageLevelUtil;
 import com.android.tools.idea.gradle.dsl.model.ext.GradlePropertyModelImpl;
-import com.android.tools.idea.gradle.dsl.model.ext.ResolvedPropertyModelImpl;
+import com.android.tools.idea.gradle.dsl.model.java.LanguageLevelPropertyModelImpl;
 import com.intellij.pom.java.LanguageLevel;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
-import org.jetbrains.annotations.TestOnly;
 
-public class KotlinJvmTargetPropertyModelImpl extends ResolvedPropertyModelImpl implements LanguageLevelPropertyModel {
+public class KotlinJvmTargetPropertyModelImpl extends LanguageLevelPropertyModelImpl {
 
   public KotlinJvmTargetPropertyModelImpl(@NotNull GradlePropertyModelImpl realModel) {
     super(realModel);
-  }
-
-  @TestOnly
-  @Nullable
-  @Override
-  public LanguageLevel toLanguageLevel() {
-    String stringToParse = LanguageLevelUtil.getStringToParse(this);
-    return stringToParse == null ? null : parseFromGradleString(stringToParse);
   }
 
   @Override

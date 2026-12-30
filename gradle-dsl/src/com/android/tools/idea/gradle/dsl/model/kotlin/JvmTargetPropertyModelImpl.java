@@ -15,20 +15,14 @@
  */
 package com.android.tools.idea.gradle.dsl.model.kotlin;
 
-import static com.android.tools.idea.gradle.dsl.api.util.LanguageLevelUtil.parseFromGradleString;
-
-import com.android.tools.idea.gradle.dsl.api.java.LanguageLevelPropertyModel;
-import com.android.tools.idea.gradle.dsl.api.util.LanguageLevelUtil;
 import com.android.tools.idea.gradle.dsl.model.ext.GradlePropertyModelImpl;
-import com.android.tools.idea.gradle.dsl.model.ext.ResolvedPropertyModelImpl;
+import com.android.tools.idea.gradle.dsl.model.java.LanguageLevelPropertyModelImpl;
 import com.google.common.collect.ImmutableMap;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.pom.java.LanguageLevel;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
-import org.jetbrains.annotations.TestOnly;
 
-public class JvmTargetPropertyModelImpl extends ResolvedPropertyModelImpl implements LanguageLevelPropertyModel {
+public class JvmTargetPropertyModelImpl extends LanguageLevelPropertyModelImpl {
   private static final Logger LOG = Logger.getInstance(JvmTargetPropertyModelImpl.class);
 
   private static final String docLink = "https://kotlinlang.org/docs/gradle-compiler-options.html#attributes-specific-to-jvm";
@@ -49,18 +43,13 @@ public class JvmTargetPropertyModelImpl extends ResolvedPropertyModelImpl implem
     .put(20, "20")
     .put(21, "21")
     .put(22, "22")
+    .put(23, "23")
+    .put(24, "24")
+    .put(25, "25")
     .build();
 
   public JvmTargetPropertyModelImpl(@NotNull GradlePropertyModelImpl realModel) {
     super(realModel);
-  }
-
-  @TestOnly
-  @Nullable
-  @Override
-  public LanguageLevel toLanguageLevel() {
-    String stringToParse = LanguageLevelUtil.getStringToParse(this);
-    return stringToParse == null ? null : parseFromGradleString(stringToParse);
   }
 
   @Override

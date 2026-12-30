@@ -20,6 +20,7 @@ import com.android.ide.common.repository.AgpVersion
 import com.android.tools.idea.gradle.dsl.api.ProjectBuildModel
 import com.android.tools.idea.gradle.dsl.model.BuildModelContext
 import com.android.tools.idea.gradle.dsl.parser.semantics.AndroidGradlePluginVersion
+import com.android.tools.idea.gradle.model.IdeAndroidProject
 import com.android.tools.idea.gradle.plugin.AgpVersions
 import com.android.tools.idea.gradle.project.model.GradleAndroidDependencyModelImpl
 import com.android.tools.idea.gradle.project.sync.snapshots.AndroidCoreTestProject
@@ -40,6 +41,8 @@ import com.android.tools.idea.gradle.structure.model.meta.ValueDescriptor
 import com.android.tools.idea.testing.AndroidProjectRule
 import com.android.tools.idea.testing.IntegrationTestEnvironmentRule
 import com.google.common.util.concurrent.Futures
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.pom.java.LanguageLevel
 import com.intellij.testFramework.RunsInEdt
 import org.hamcrest.CoreMatchers.equalTo
 import org.hamcrest.core.IsEqual
@@ -184,5 +187,121 @@ class PropertyKnownValuesKtTest {
     whenever(psProject.parsedModel).thenReturn(parsedModel)
 
     assertThat(module.agpVersion(), equalTo(AgpVersion.parse("8.6.0")))
+  }
+
+  private fun mockModuleForLanguageLevels(
+    compileSdkVersion: ParsedValue<String>,
+    gradleVersion: String?,
+    resolvedCompileTarget: String? = null,
+  ): PsAndroidModule {
+    val psProject = mock<PsProject>()
+    whenever(psProject.getGradleVersionValue(true)).thenReturn(gradleVersion)
+    val module = mock<PsAndroidModule>()
+    whenever(module.parent).thenReturn(psProject)
+    whenever(module.compileSdkVersion).thenReturn(compileSdkVersion)
+    if (resolvedCompileTarget != null) {
+      val androidProject = mock<IdeAndroidProject>()
+      whenever(androidProject.compileTarget).thenReturn(resolvedCompileTarget)
+      val resolvedModel = mock<GradleAndroidDependencyModelImpl>()
+      whenever(resolvedModel.androidProject).thenReturn(androidProject)
+      whenever(module.resolvedModel).thenReturn(resolvedModel)
+    }
+    return module
+  }
+
+  @Test
+  fun testLanguageLevelsBelowApi34() {
+    val module = mockModuleForLanguageLevels(compileSdkVersion = "33".asParsed(), gradleVersion = "9.3")
+    assertThat(
+      languageLevels(module).get(),
+      equalTo(
+        listOf(
+          ValueDescriptor(LanguageLevel.JDK_1_6, "Java 6"),
+          ValueDescriptor(LanguageLevel.JDK_1_7, "Java 7"),
+          ValueDescriptor(LanguageLevel.JDK_1_8, "Java 8"),
+          ValueDescriptor(LanguageLevel.JDK_11, "Java 11"),
+        )
+      ),
+    )
+  }
+
+  @Test
+  fun testLanguageLevelsFilteredByGradleVersion() {
+    val base =
+      listOf(
+        ValueDescriptor(LanguageLevel.JDK_1_6, "Java 6"),
+        ValueDescriptor(LanguageLevel.JDK_1_7, "Java 7"),
+        ValueDescriptor(LanguageLevel.JDK_1_8, "Java 8"),
+        ValueDescriptor(LanguageLevel.JDK_11, "Java 11"),
+      )
+    val java17 = ValueDescriptor(LanguageLevel.JDK_17, "Java 17")
+    val java21 = ValueDescriptor(LanguageLevel.JDK_21, "Java 21")
+    val java25 = ValueDescriptor(LanguageLevel.JDK_25, "Java 25")
+
+    val gradle84 = mockModuleForLanguageLevels(compileSdkVersion = "34".asParsed(), gradleVersion = "8.4")
+    assertThat(languageLevels(gradle84).get(), equalTo(base + java17))
+
+    val gradle87 = mockModuleForLanguageLevels(compileSdkVersion = "35".asParsed(), gradleVersion = "8.7")
+    assertThat(languageLevels(gradle87).get(), equalTo(base + java17 + java21))
+
+    val gradle90 = mockModuleForLanguageLevels(compileSdkVersion = "37".asParsed(), gradleVersion = "9.0.0")
+    assertThat(languageLevels(gradle90).get(), equalTo(base + java17 + java21))
+
+    val gradle91Rc = mockModuleForLanguageLevels(compileSdkVersion = "37".asParsed(), gradleVersion = "9.1.0-rc-1")
+    assertThat(languageLevels(gradle91Rc).get(), equalTo(base + java17 + java21 + java25))
+
+    val gradle910 = mockModuleForLanguageLevels(compileSdkVersion = "37".asParsed(), gradleVersion = "9.1.0")
+    assertThat(languageLevels(gradle910).get(), equalTo(base + java17 + java21 + java25))
+
+    val unknownGradle = mockModuleForLanguageLevels(compileSdkVersion = "37".asParsed(), gradleVersion = null)
+    assertThat(languageLevels(unknownGradle).get(), equalTo(base + java17 + java21 + java25))
+  }
+
+  @Test
+  fun testLanguageLevelsCompileSdkHashAndResolvedFallback() {
+    val expected =
+      listOf(
+        ValueDescriptor(LanguageLevel.JDK_1_6, "Java 6"),
+        ValueDescriptor(LanguageLevel.JDK_1_7, "Java 7"),
+        ValueDescriptor(LanguageLevel.JDK_1_8, "Java 8"),
+        ValueDescriptor(LanguageLevel.JDK_11, "Java 11"),
+        ValueDescriptor(LanguageLevel.JDK_17, "Java 17"),
+        ValueDescriptor(LanguageLevel.JDK_21, "Java 21"),
+        ValueDescriptor(LanguageLevel.JDK_25, "Java 25"),
+      )
+
+    for (compileSdk in listOf("android-36.1", "android-37.1-beta2", "android-36-ext2")) {
+      val module = mockModuleForLanguageLevels(compileSdkVersion = compileSdk.asParsed(), gradleVersion = "9.3")
+      assertThat(languageLevels(module).get(), equalTo(expected))
+    }
+
+    val resolvedFallback =
+      mockModuleForLanguageLevels(
+        compileSdkVersion = ParsedValue.NotSet,
+        gradleVersion = "9.3",
+        resolvedCompileTarget = "android-37",
+      )
+    assertThat(languageLevels(resolvedFallback).get(), equalTo(expected))
+  }
+
+  @Test
+  fun testLanguageLevelsReadsGradleVersionOffEdtWithoutReadLock() {
+    var invokedOnEdt: Boolean? = null
+    var invokedWithReadAccess: Boolean? = null
+    val psProject = mock<PsProject>()
+    whenever(psProject.getGradleVersionValue(true)).thenAnswer {
+      val app = ApplicationManager.getApplication()
+      invokedOnEdt = app.isDispatchThread
+      invokedWithReadAccess = app.isReadAccessAllowed
+      "9.3"
+    }
+    val module = mock<PsAndroidModule>()
+    whenever(module.parent).thenReturn(psProject)
+    whenever(module.compileSdkVersion).thenReturn("37".asParsed())
+
+    val values = languageLevels(module).get()
+    assertThat(invokedOnEdt, equalTo(false))
+    assertThat(invokedWithReadAccess, equalTo(false))
+    assertThat(values.last(), equalTo(ValueDescriptor(LanguageLevel.JDK_25, "Java 25")))
   }
 }
