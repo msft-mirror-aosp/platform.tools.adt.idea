@@ -146,8 +146,8 @@ public abstract class NewKeyForm {
     if (!findNonEmptyCertificateField()) {
       throw new CommitStepException(AndroidBundle.message("android.export.package.specify.certificate.field.error"));
     }
-    String countryCode = myCountryCodeField.getText().trim();
-    if (!countryCode.isEmpty() && countryCode.length() != 2) {
+    String rawCountryCode = myCountryCodeField.getText();
+    if (!rawCountryCode.isEmpty() && rawCountryCode.trim().length() != 2) {
       throw new CommitStepException(AndroidBundle.message("android.export.package.invalid.country.code.error"));
     }
     doCreateKey();

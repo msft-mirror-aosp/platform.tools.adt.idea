@@ -188,12 +188,49 @@ class NewKeyFormTest {
   }
 
   @Test
-  fun createKeyWithBlankCountryCodeSucceeds() {
-    val keystoreFile = File(tempFolder.root, "blank_country.jks")
+  fun createKeyWithWhitespaceCountryCodeThrowsCommitStepException() {
+    val expectedMessage = AndroidBundle.message("android.export.package.invalid.country.code.error")
+
+    for ((index, whitespaceCountryCode) in listOf(" ", "  ", "   ", "\t").withIndex()) {
+      val keystoreFile = File(tempFolder.root, "whitespace_$index.jks")
+      val form = createForm(keystoreFile)
+      form.setKeySize(2048)
+      form.setKeyFieldsForTesting("key0", "keypass123", "Test Developer")
+      form.setCountryCodeForTesting(whitespaceCountryCode)
+
+      val error = assertThrows(CommitStepException::class.java) { form.createKey() }
+      assertThat(error).hasMessageThat().isEqualTo(expectedMessage)
+      assertThat(keystoreFile.exists()).isFalse()
+      assertThat(form.certificate).isNull()
+      assertThat(form.privateKey).isNull()
+      assertThat(form.keyStore).isNull()
+    }
+  }
+
+  @Test
+  fun createKeyWithOnlyWhitespaceCountryCodeThrowsCertificateFieldError() {
+    val expectedMessage = AndroidBundle.message("android.export.package.specify.certificate.field.error")
+    val keystoreFile = File(tempFolder.root, "only_whitespace_country.jks")
+    val form = createForm(keystoreFile)
+    form.setKeySize(2048)
+    form.setKeyFieldsForTesting("key0", "keypass123", "")
+    form.setCountryCodeForTesting("  ")
+
+    val error = assertThrows(CommitStepException::class.java) { form.createKey() }
+    assertThat(error).hasMessageThat().isEqualTo(expectedMessage)
+    assertThat(keystoreFile.exists()).isFalse()
+    assertThat(form.certificate).isNull()
+    assertThat(form.privateKey).isNull()
+    assertThat(form.keyStore).isNull()
+  }
+
+  @Test
+  fun createKeyWithEmptyCountryCodeSucceeds() {
+    val keystoreFile = File(tempFolder.root, "empty_country.jks")
     val form = createForm(keystoreFile)
     form.setKeySize(2048)
     form.setKeyFieldsForTesting("key0", "keypass123", "Test Developer")
-    form.setCountryCodeForTesting("   ")
+    form.setCountryCodeForTesting("")
 
     form.createKey()
 
