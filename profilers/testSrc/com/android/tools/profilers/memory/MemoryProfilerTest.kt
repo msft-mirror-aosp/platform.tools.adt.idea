@@ -35,7 +35,6 @@ import com.android.tools.profilers.LiveStage
 import com.android.tools.profilers.ProfilerAspect
 import com.android.tools.profilers.ProfilerClient
 import com.android.tools.profilers.ProfilersTestData
-import com.android.tools.profilers.ProfilersTestData.DEFAULT_AGENT_ATTACHED_RESPONSE
 import com.android.tools.profilers.ProfilersTestData.DEFAULT_AGENT_UNATTACHABLE_RESPONSE
 import com.android.tools.profilers.StudioProfilers
 import com.android.tools.profilers.Utils
@@ -237,7 +236,6 @@ class MemoryProfilerTest {
     assertThat(allocTrackingHandler.lastInfo).isEqualTo(Memory.AllocationsInfo.getDefaultInstance())
 
     // Advance the timer to select the device + process
-    myTransportService.setAgentStatus(DEFAULT_AGENT_ATTACHED_RESPONSE)
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS)
     assertThat(myStudioProfiler.isAgentAttached).isTrue()
     // We call stop tracking after agent is attached when the session starts, not starting tracking without explicit operations.
@@ -253,7 +251,6 @@ class MemoryProfilerTest {
   fun liveAllocationTrackingDidNotStartIfAgentIsNotAttached() {
     setupODeviceAndProcess()
 
-    myTransportService.setAgentStatus(DEFAULT_AGENT_ATTACHED_RESPONSE)
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS)
     assertThat(myStudioProfiler.isAgentAttached).isTrue()
 

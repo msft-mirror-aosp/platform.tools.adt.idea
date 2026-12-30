@@ -46,8 +46,6 @@ import com.android.tools.profiler.proto.Transport.ExecuteRequest
 import com.android.tools.profiler.proto.Transport.ExecuteResponse
 import com.android.tools.profiler.proto.Transport.FileResponse
 import com.android.tools.profiler.proto.Transport.GetEventsRequest
-import com.android.tools.profiler.proto.Transport.GetProcessesRequest
-import com.android.tools.profiler.proto.Transport.GetProcessesResponse
 import com.android.tools.profiler.proto.Transport.TimeRequest
 import com.android.tools.profiler.proto.Transport.TimeResponse
 import com.android.tools.profiler.proto.Transport.VersionRequest
@@ -276,11 +274,6 @@ class TransportServiceProxy(
     responseObserver.onLast(response)
   }
 
-  private fun getProcesses(request: GetProcessesRequest, responseObserver: StreamObserver<GetProcessesResponse>) =
-    responseObserver.onLast(
-      GetProcessesResponse.newBuilder().addAllProcess(synchronized(cachedProcesses) { cachedProcesses.values }).build()
-    )
-
   @VisibleForTesting
   fun execute(request: ExecuteRequest, responseObserver: StreamObserver<ExecuteResponse>) =
     request.command.let { command ->
@@ -336,7 +329,6 @@ class TransportServiceProxy(
     val overrides =
       mapOf<MethodDescriptor<*, *>, ServerCallHandler<*, *>>(
         TransportServiceGrpc.getGetVersionMethod() to ::getVersion,
-        TransportServiceGrpc.getGetProcessesMethod() to ::getProcesses,
         TransportServiceGrpc.getGetCurrentTimeMethod() to ::getCurrentTime,
         TransportServiceGrpc.getGetEventsMethod() to ::getEvents,
         TransportServiceGrpc.getGetFileMethod() to ::getFile,

@@ -95,8 +95,6 @@ public class FakeTransportService extends TransportServiceGrpc.TransportServiceI
   private final Map<Long, Integer> myEventPositionMarkMap;
   private final Map<Long, EventStreamServer> myStreamServerMap;
   private final FakeTimer myTimer;
-  private boolean myThrowErrorOnGetDevices;
-  private Common.AgentData myAgentStatus;
   private final AtomicInteger myNextCommandId = new AtomicInteger();
   @Nullable
   private Transport.SetTaskDbRequest myLastSetTaskDbRequest;
@@ -315,34 +313,6 @@ public class FakeTransportService extends TransportServiceGrpc.TransportServiceI
   }
 
   @Override
-  public void getDevices(Transport.GetDevicesRequest request, StreamObserver<Transport.GetDevicesResponse> responseObserver) {
-    if (myThrowErrorOnGetDevices) {
-      responseObserver.onError(new RuntimeException("Server error"));
-      return;
-    }
-    Transport.GetDevicesResponse.Builder response = Transport.GetDevicesResponse.newBuilder();
-    for (Common.Device device : myDevices.values()) {
-      response.addDevice(device);
-    }
-
-    responseObserver.onNext(response.build());
-    responseObserver.onCompleted();
-  }
-
-  @Override
-  public void getProcesses(Transport.GetProcessesRequest request, StreamObserver<Transport.GetProcessesResponse> responseObserver) {
-    Transport.GetProcessesResponse.Builder response = Transport.GetProcessesResponse.newBuilder();
-    Common.Device device = myDevices.get(request.getDeviceId());
-    if (device != null) {
-      for (Common.Process process : myProcesses.get(device)) {
-        response.addProcess(process);
-      }
-    }
-    responseObserver.onNext(response.build());
-    responseObserver.onCompleted();
-  }
-
-  @Override
   public void getCurrentTime(Transport.TimeRequest request, StreamObserver<Transport.TimeResponse> responseObserver) {
     Transport.TimeResponse.Builder response = Transport.TimeResponse.newBuilder();
     response.setTimestampNs(myTimer.getCurrentTimeNs());
@@ -365,20 +335,6 @@ public class FakeTransportService extends TransportServiceGrpc.TransportServiceI
     }
     responseObserver.onNext(builder.build());
     responseObserver.onCompleted();
-  }
-
-  @Override
-  public void getAgentStatus(Transport.AgentStatusRequest request, StreamObserver<Common.AgentData> responseObserver) {
-    responseObserver.onNext(myAgentStatus != null ? myAgentStatus : Common.AgentData.getDefaultInstance());
-    responseObserver.onCompleted();
-  }
-
-  public void setAgentStatus(@NotNull Common.AgentData status) {
-    myAgentStatus = status;
-  }
-
-  public void setThrowErrorOnGetDevices(boolean throwErrorOnGetDevices) {
-    myThrowErrorOnGetDevices = throwErrorOnGetDevices;
   }
 
   public boolean getAgentAttachCalled() {
@@ -448,11 +404,6 @@ public class FakeTransportService extends TransportServiceGrpc.TransportServiceI
 
   @Override
   public void getEventGroups(Transport.GetEventGroupsRequest request, StreamObserver<Transport.GetEventGroupsResponse> responseObserver) {
-    if (myThrowErrorOnGetDevices) {
-      responseObserver.onError(new RuntimeException("Server error"));
-      return;
-    }
-
     // Drain all stream servers' event queue and insert the events as if they were inserted to the datastore.
     myStreamServerMap.forEach((streamId, streamServer) -> {
       while (!streamServer.getEventDeque().isEmpty()) {

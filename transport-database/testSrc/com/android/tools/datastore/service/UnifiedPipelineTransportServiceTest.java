@@ -29,7 +29,6 @@ import com.android.tools.profiler.proto.Commands.Command;
 import com.android.tools.profiler.proto.Common;
 import com.android.tools.profiler.proto.Common.Event;
 import com.android.tools.profiler.proto.Common.Stream;
-import com.android.tools.profiler.proto.Transport;
 import com.android.tools.profiler.proto.Transport.EventGroup;
 import com.android.tools.profiler.proto.Transport.ExecuteRequest;
 import com.android.tools.profiler.proto.Transport.ExecuteResponse;
@@ -188,19 +187,6 @@ public class UnifiedPipelineTransportServiceTest extends DataStorePollerTest {
     @Override
     public void getVersion(VersionRequest request, StreamObserver<VersionResponse> responseObserver) {
       responseObserver.onNext(VersionResponse.getDefaultInstance());
-      responseObserver.onCompleted();
-    }
-
-
-    @Override
-    public void getDevices(Transport.GetDevicesRequest request, StreamObserver<Transport.GetDevicesResponse> responseObserver) {
-      responseObserver.onNext(Transport.GetDevicesResponse.getDefaultInstance());
-      responseObserver.onCompleted();
-    }
-
-    @Override
-    public void getProcesses(Transport.GetProcessesRequest request, StreamObserver<Transport.GetProcessesResponse> responseObserver) {
-      responseObserver.onNext(Transport.GetProcessesResponse.getDefaultInstance());
       responseObserver.onCompleted();
     }
 

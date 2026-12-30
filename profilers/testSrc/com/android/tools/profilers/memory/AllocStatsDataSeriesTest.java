@@ -15,7 +15,6 @@
  */
 package com.android.tools.profilers.memory;
 
-import static com.android.tools.profilers.ProfilersTestData.DEFAULT_AGENT_ATTACHED_RESPONSE;
 import static org.junit.Assert.assertEquals;
 
 import com.android.tools.adtui.model.FakeTimer;
@@ -44,7 +43,6 @@ public final class AllocStatsDataSeriesTest {
 
   @Test
   public void testGetDataForXRange() {
-    myTransportService.setAgentStatus(DEFAULT_AGENT_ATTACHED_RESPONSE);
     StudioProfilers studioProfilers =
       new StudioProfilers(new ProfilerClient(myGrpcChannel.getChannel()), myIdeProfilerServices, myTimer);
     Utils.startSessionOnFakeProcess(studioProfilers, myTimer);

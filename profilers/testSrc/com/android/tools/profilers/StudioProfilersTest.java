@@ -320,9 +320,8 @@ public final class StudioProfilersTest {
     assertThat(myProfilers.getAgentData()).isEqualTo(AgentData.getDefaultInstance());
     assertThat(observer.getAgentStatusChangedCount()).isEqualTo(0);
 
-    // Test that status changes if no process is selected does nothing
+    // Test that status does not change if no process is selected
     AgentData attachedResponse = AgentData.newBuilder().setStatus(AgentData.Status.ATTACHED).build();
-    myTransportService.setAgentStatus(attachedResponse);
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
     assertThat(myProfilers.getProcess()).isNull();
     assertThat(myProfilers.getAgentData()).isEqualTo(AgentData.getDefaultInstance());
@@ -348,9 +347,7 @@ public final class StudioProfilersTest {
     assertThat(myProfilers.getAgentData()).isEqualTo(attachedResponse);
     assertThat(observer.getAgentStatusChangedCount()).isEqualTo(2);
 
-    // Setting the same agent status should not trigger an aspect change.
-    attachedResponse = AgentData.newBuilder().setStatus(AgentData.Status.ATTACHED).build();
-    myTransportService.setAgentStatus(attachedResponse);
+    // Another tick with the same agent status should not trigger an aspect change.
     myTimer.tick(FakeTimer.ONE_SECOND_IN_NS);
     assertThat(myProfilers.getAgentData()).isEqualTo(attachedResponse);
     assertThat(observer.getAgentStatusChangedCount()).isEqualTo(2);
@@ -570,8 +567,6 @@ public final class StudioProfilersTest {
    */
   @Test
   public void testAttachAgentEvenIfAlreadyAttached() {
-    AgentData attachedResponse = AgentData.newBuilder().setStatus(AgentData.Status.ATTACHED).build();
-    myTransportService.setAgentStatus(attachedResponse);
     Common.Device device = createDevice(AndroidVersion.VersionCodes.O, "FakeDevice", Common.Device.State.ONLINE);
     Common.Process process1 = createProcess(device.getDeviceId(), 1, "FakeProcess1", Common.Process.State.ALIVE);
     myTransportService.addDevice(device);

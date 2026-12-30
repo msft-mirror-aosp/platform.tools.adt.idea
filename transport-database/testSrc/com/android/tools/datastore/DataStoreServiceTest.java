@@ -25,12 +25,8 @@ import com.android.tools.datastore.DataStoreService.BackingNamespace;
 import com.android.tools.datastore.database.UnifiedEventsTable;
 import com.android.tools.datastore.service.TransportService;
 import com.android.tools.profiler.proto.Common;
-import com.android.tools.profiler.proto.Transport.GetDevicesRequest;
-import com.android.tools.profiler.proto.Transport.GetDevicesResponse;
 import com.android.tools.profiler.proto.Transport.GetEventGroupsRequest;
 import com.android.tools.profiler.proto.Transport.GetEventGroupsResponse;
-import com.android.tools.profiler.proto.Transport.GetProcessesRequest;
-import com.android.tools.profiler.proto.Transport.GetProcessesResponse;
 import com.android.tools.profiler.proto.Transport.TimeRequest;
 import com.android.tools.profiler.proto.Transport.TimeResponse;
 import com.android.tools.profiler.proto.Transport.VersionRequest;
@@ -237,18 +233,6 @@ public class DataStoreServiceTest extends DataStorePollerTest {
     @Override
     public void getCurrentTime(TimeRequest request, StreamObserver<TimeResponse> responseObserver) {
       responseObserver.onNext(TimeResponse.getDefaultInstance());
-      responseObserver.onCompleted();
-    }
-
-    @Override
-    public void getDevices(GetDevicesRequest request, StreamObserver<GetDevicesResponse> responseObserver) {
-      responseObserver.onNext(GetDevicesResponse.newBuilder().addDevice(DEVICE).build());
-      responseObserver.onCompleted();
-    }
-
-    @Override
-    public void getProcesses(GetProcessesRequest request, StreamObserver<GetProcessesResponse> responseObserver) {
-      responseObserver.onNext(GetProcessesResponse.getDefaultInstance());
       responseObserver.onCompleted();
     }
   }

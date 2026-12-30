@@ -183,8 +183,7 @@ class AllocationStageViewTest(private val isLive: Boolean) {
       ProfilersTestData.generateMemoryAllocSamplingData(process.pid, 10, FULL.value).build(),
     )
 
-    // Set up the correct agent and session state so that the MemoryProfilerStageView can be initialized properly.
-    transportService.setAgentStatus(Common.AgentData.newBuilder().setStatus(Common.AgentData.Status.ATTACHED).build())
+    // Set up the correct session state so that the MemoryProfilerStageView can be initialized properly.
     startSessionHelper(device, process)
 
     // Reset the timeline so that both data range and view range stays at (0,10) on the next tick.
@@ -369,8 +368,6 @@ class AllocationStageViewTest(private val isLive: Boolean) {
         .setIsEmulator(isEmulator)
         .build()
     val process = Common.Process.newBuilder().setDeviceId(1).setPid(2).setState(Common.Process.State.ALIVE).build()
-    // Set agent status unattachable
-    transportService.setAgentStatus(Common.AgentData.newBuilder().setStatus(Common.AgentData.Status.UNATTACHABLE).build())
     profilers.setProcess(device, process)
     stage.stopTrackingDueToUnattachableAgent()
     val subComponentsOfView = stageView.component.components
