@@ -37,6 +37,25 @@ class StudioAndroidModuleInfoDisposalTest {
   @get:Rule val projectRule = AndroidProjectRule.inMemory()
 
   @Test
+  fun getInstanceIfCreatedDoesNotInstantiateBeforeFirstGetInstance() {
+    val facet = projectRule.module.androidFacet!!
+    assertThat(StudioAndroidModuleInfo.getInstanceIfCreated(facet)).isNull()
+
+    val info = StudioAndroidModuleInfo.getInstance(facet)
+    assertThat(StudioAndroidModuleInfo.getInstanceIfCreated(facet)).isSameAs(info)
+  }
+
+  @Test
+  fun getInstanceIfCreatedReturnsNullAfterFacetDisposal() {
+    val facet = projectRule.module.androidFacet!!
+    val info = StudioAndroidModuleInfo.getInstance(facet)
+    assertThat(StudioAndroidModuleInfo.getInstanceIfCreated(facet)).isSameAs(info)
+    Disposer.dispose(facet)
+
+    assertThat(StudioAndroidModuleInfo.getInstanceIfCreated(facet)).isNull()
+  }
+
+  @Test
   fun sdkVersionsReturnDefaultAfterFacetDisposal() {
     val facet = projectRule.module.androidFacet!!
     val moduleInfo = StudioAndroidModuleInfo.getInstance(facet)

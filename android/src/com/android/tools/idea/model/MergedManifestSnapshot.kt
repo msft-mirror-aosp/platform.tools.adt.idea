@@ -27,10 +27,14 @@ import com.android.sdklib.devices.Device
 import com.android.tools.dom.ActivityAttributesSnapshot
 import com.android.tools.idea.configurations.getDeviceDefaultTheme
 import com.android.tools.idea.run.activity.ActivityLocatorUtils
+import com.android.tools.module.AndroidModuleInfo
 import com.android.xml.AndroidManifest
 import com.google.common.collect.ImmutableList
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.module.Module
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
+import org.jetbrains.android.facet.AndroidFacet
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
@@ -78,8 +82,37 @@ internal constructor(
       } else activity]
   }
 
-  fun getDefaultTheme(renderingTarget: IAndroidTarget?, screenSize: ScreenSize?, device: Device?): String =
-    manifestTheme ?: module.getDeviceDefaultTheme(renderingTarget, screenSize, device)
+  fun getDefaultTheme(renderingTarget: IAndroidTarget?, screenSize: ScreenSize?, device: Device?): String {
+    manifestTheme?.let {
+      return it
+    }
+    var customModuleInfo: AndroidModuleInfo? = null
+    var hasValidFacet = false
+    // Guard disposal checks and facet/model reads with a read action so module/facet disposal
+    // (which runs under a write action) cannot race between the check and use. Reading
+    // getInstanceIfCreated also avoids instantiating/registering StudioAndroidModuleInfo on facet.
+    val androidModel = runReadAction {
+      if (module.isDisposed || module.project.isDisposed) {
+        return@runReadAction null
+      }
+      val facet = AndroidFacet.getInstance(module)
+      if (facet == null || facet.isDisposed || Disposer.isDisposed(facet)) {
+        return@runReadAction null
+      }
+      hasValidFacet = true
+      customModuleInfo = StudioAndroidModuleInfo.getInstanceIfCreated(facet)?.takeIf { it !is StudioAndroidModuleInfo }
+      if (customModuleInfo != null) null else AndroidModel.get(facet)
+    }
+    if (!hasValidFacet) {
+      return getDeviceDefaultTheme(null, renderingTarget, screenSize, device)
+    }
+    customModuleInfo?.let {
+      return getDeviceDefaultTheme(it, renderingTarget, screenSize, device)
+    }
+    val effectiveMinSdk = androidModel?.minSdkVersion ?: minSdkVersion.takeIf { isValid }
+    val effectiveTargetSdk = androidModel?.targetSdkVersion ?: targetSdkVersion.takeIf { isValid }
+    return getDeviceDefaultTheme(effectiveMinSdk?.apiLevel, effectiveTargetSdk?.apiLevel, renderingTarget, screenSize, device)
+  }
 
   fun findUsedFeature(name: String): Element? =
     generateSequence(document?.documentElement?.firstChild, Node::getNextSibling).filterIsInstance<Element>().find {

@@ -251,6 +251,32 @@ fun getDeviceDefaultTheme(
   screenSize: ScreenSize?,
   device: Device?,
 ): String {
+  if (moduleInfo == null || (device != null && (Device.isWear(device) || Device.isTv(device)))) {
+    return getDeviceDefaultTheme(
+      minSdkApiLevel = null,
+      targetSdkApiLevel = null,
+      renderingTarget = renderingTarget,
+      screenSize = screenSize,
+      device = device,
+    )
+  }
+
+  return getDeviceDefaultTheme(
+    minSdkApiLevel = moduleInfo.minSdkVersion.apiLevel,
+    targetSdkApiLevel = moduleInfo.targetSdkVersion.apiLevel,
+    renderingTarget = renderingTarget,
+    screenSize = screenSize,
+    device = device,
+  )
+}
+
+fun getDeviceDefaultTheme(
+  minSdkApiLevel: Int?,
+  targetSdkApiLevel: Int?,
+  renderingTarget: IAndroidTarget?,
+  screenSize: ScreenSize?,
+  device: Device?,
+): String {
   // For Android Wear and Android TV, the defaults differ
   if (device != null) {
     if (Device.isWear(device)) {
@@ -260,13 +286,15 @@ fun getDeviceDefaultTheme(
     }
   }
 
-  if (moduleInfo == null) {
-    return SdkConstants.ANDROID_STYLE_RESOURCE_PREFIX + "Theme.Material.Light.NoActionBar"
-  }
-
   // From manifest theme documentation: "If that attribute is also not set, the default system theme is used."
   // We do use a max between targetSdk and minSdk because when targetSdk is not defined, targetSdkVersion.apiLevel is set to 1.
-  val targetOrMinSdk = max(moduleInfo.targetSdkVersion.apiLevel, moduleInfo.minSdkVersion.apiLevel)
+  val targetOrMinSdk =
+    when {
+      minSdkApiLevel != null && targetSdkApiLevel != null -> max(targetSdkApiLevel, minSdkApiLevel)
+      minSdkApiLevel != null -> minSdkApiLevel
+      targetSdkApiLevel != null -> targetSdkApiLevel
+      else -> return SdkConstants.ANDROID_STYLE_RESOURCE_PREFIX + "Theme.Material.Light.NoActionBar"
+    }
 
   val renderingTargetSdk = renderingTarget?.version?.apiLevel ?: targetOrMinSdk
 
