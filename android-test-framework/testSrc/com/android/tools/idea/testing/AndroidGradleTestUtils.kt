@@ -1630,6 +1630,7 @@ fun updateTestProjectFromAndroidModel(project: Project, rootProjectBasePath: Fil
     skipPhasedSync = true, // always skip phased sync when updating the existing project
   )
   GradleSyncStateHolder.getInstance(project).syncSkipped(null)
+  AndroidGradleTests.waitForCreateRunConfigurations(project)
   PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
 }
 
