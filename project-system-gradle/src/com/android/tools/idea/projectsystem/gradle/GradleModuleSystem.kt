@@ -84,7 +84,7 @@ import com.google.wireless.android.sdk.stats.TestLibraries
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.module.Module
-import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
@@ -237,8 +237,7 @@ class GradleModuleSystem(
       ?.toList() ?: emptyList()
   }
 
-  override fun getDirectResourceModuleDependents(): List<Module> =
-    ModuleManager.getInstance(module.project).getModuleDependentModules(module)
+  override fun getDirectResourceModuleDependents(): List<Module> = ModuleUtilCore.getAllDependentModules(module)
 
   override fun getAndroidLibraryDependencies(scope: DependencyScopeType): Collection<ExternalAndroidLibrary> {
     // TODO: b/129297171 When this bug is resolved we may not need getResolvedLibraryDependencies(Module)

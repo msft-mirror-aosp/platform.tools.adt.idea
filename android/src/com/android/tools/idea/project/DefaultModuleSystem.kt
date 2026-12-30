@@ -55,7 +55,7 @@ import com.intellij.openapi.editor.Document
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.impl.LoadTextUtil.getTextByBinaryPresentation
 import com.intellij.openapi.module.Module
-import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.DumbService
@@ -98,8 +98,7 @@ class DefaultModuleSystem(override val module: Module) :
   override fun getResourceModuleDependencies() =
     AndroidDependenciesCache.getAllAndroidDependencies(module, true).map(AndroidFacet::getModule)
 
-  override fun getDirectResourceModuleDependents(): List<Module> =
-    ModuleManager.getInstance(module.project).getModuleDependentModules(module)
+  override fun getDirectResourceModuleDependents(): List<Module> = ModuleUtilCore.getAllDependentModules(module)
 
   override fun getAndroidLibraryDependencies(scope: DependencyScopeType): Collection<ExternalAndroidLibrary> {
     val libraries = mutableListOf<ExternalAndroidLibrary>()

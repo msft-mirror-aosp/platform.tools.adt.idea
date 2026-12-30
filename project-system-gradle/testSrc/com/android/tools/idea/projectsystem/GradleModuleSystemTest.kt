@@ -53,6 +53,9 @@ import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.module.JavaModuleType
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.roots.DependencyScope
+import com.intellij.openapi.roots.ModuleOrderEntry
+import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.platform.backend.workspace.WorkspaceModel
 import com.intellij.platform.workspace.jps.entities.ModuleId
 import com.intellij.platform.workspace.jps.entities.modifyModuleEntity
@@ -320,6 +323,52 @@ class GradleModuleSystemTest {
         ModuleManager.getInstance(project).disposeModule(mainModule)
         ModuleManager.getInstance(project).disposeModule(holderModule)
       }
+    }
+  }
+
+  @Test
+  fun testGetDirectResourceModuleDependents() {
+    val moduleManager = ModuleManager.getInstance(project)
+    val libModule = runWriteAction {
+      moduleManager.newModule(project.basePath + "/direct.deps.lib.iml", JavaModuleType.getModuleType().id)
+    }
+    val compileDependent = runWriteAction {
+      moduleManager.newModule(project.basePath + "/direct.deps.compile.iml", JavaModuleType.getModuleType().id)
+    }
+    val testDependent = runWriteAction {
+      moduleManager.newModule(project.basePath + "/direct.deps.test.iml", JavaModuleType.getModuleType().id)
+    }
+    val transitiveDependent = runWriteAction {
+      moduleManager.newModule(project.basePath + "/direct.deps.transitive.iml", JavaModuleType.getModuleType().id)
+    }
+    val unrelatedModule = runWriteAction {
+      moduleManager.newModule(project.basePath + "/direct.deps.unrelated.iml", JavaModuleType.getModuleType().id)
+    }
+    val createdModules = listOf(unrelatedModule, transitiveDependent, testDependent, compileDependent, libModule)
+    try {
+      val libModuleSystem = GradleModuleSystem(libModule, ProjectBuildModelHandler(project), moduleHierarchyProviderStub)
+      assertThat(libModuleSystem.getDirectResourceModuleDependents()).isEmpty()
+
+      // Direct COMPILE + duplicate TEST entry on the same module, TEST-only dependent, and transitive-only dependent.
+      ModuleRootModificationUtil.addDependency(compileDependent, libModule, DependencyScope.COMPILE, false)
+      ModuleRootModificationUtil.addDependency(compileDependent, libModule, DependencyScope.TEST, false)
+      ModuleRootModificationUtil.addDependency(testDependent, libModule, DependencyScope.TEST, false)
+      ModuleRootModificationUtil.addDependency(transitiveDependent, compileDependent, DependencyScope.COMPILE, false)
+      assertThat(libModuleSystem.getDirectResourceModuleDependents()).containsExactly(compileDependent, testDependent)
+
+      // Cached module graph reflects removals, additions, and dependent module disposal.
+      ModuleRootModificationUtil.updateModel(compileDependent) { model ->
+        model.orderEntries.filterIsInstance<ModuleOrderEntry>().filter { it.module == libModule }.forEach(model::removeOrderEntry)
+      }
+      assertThat(libModuleSystem.getDirectResourceModuleDependents()).containsExactly(testDependent)
+
+      ModuleRootModificationUtil.addDependency(unrelatedModule, libModule, DependencyScope.COMPILE, false)
+      assertThat(libModuleSystem.getDirectResourceModuleDependents()).containsExactly(testDependent, unrelatedModule)
+
+      runWriteAction { moduleManager.disposeModule(testDependent) }
+      assertThat(libModuleSystem.getDirectResourceModuleDependents()).containsExactly(unrelatedModule)
+    } finally {
+      runWriteAction { createdModules.filter { !it.isDisposed }.forEach(moduleManager::disposeModule) }
     }
   }
 

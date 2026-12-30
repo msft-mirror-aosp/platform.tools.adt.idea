@@ -21,8 +21,14 @@ import com.android.tools.idea.projectsystem.getModuleSystem
 import com.google.common.truth.Truth.assertThat
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.module.EmptyModuleType
+import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.roots.DependencyScope
+import com.intellij.openapi.roots.ModuleOrderEntry
+import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.testFramework.DumbModeTestUtils
 import java.io.IOException
@@ -147,5 +153,48 @@ class DefaultModuleSystemTest : AndroidTestCase() {
     }
     assertThat(absentPackageName).isNull()
     assertThat(createdPackageName).isEqualTo("com.example.created")
+  }
+
+  fun testGetDirectResourceModuleDependents() {
+    val moduleManager = ModuleManager.getInstance(project)
+    val libModule = runWriteAction {
+      moduleManager.newModule(project.basePath + "/default.deps.lib.iml", EmptyModuleType.EMPTY_MODULE)
+    }
+    val compileDependent = runWriteAction {
+      moduleManager.newModule(project.basePath + "/default.deps.compile.iml", EmptyModuleType.EMPTY_MODULE)
+    }
+    val testDependent = runWriteAction {
+      moduleManager.newModule(project.basePath + "/default.deps.test.iml", EmptyModuleType.EMPTY_MODULE)
+    }
+    val transitiveDependent = runWriteAction {
+      moduleManager.newModule(project.basePath + "/default.deps.transitive.iml", EmptyModuleType.EMPTY_MODULE)
+    }
+    val unrelatedModule = runWriteAction {
+      moduleManager.newModule(project.basePath + "/default.deps.unrelated.iml", EmptyModuleType.EMPTY_MODULE)
+    }
+    val createdModules = listOf(unrelatedModule, transitiveDependent, testDependent, compileDependent, libModule)
+    try {
+      val libModuleSystem = DefaultModuleSystem(libModule)
+      assertThat(libModuleSystem.getDirectResourceModuleDependents()).isEmpty()
+
+      ModuleRootModificationUtil.addDependency(compileDependent, libModule, DependencyScope.COMPILE, false)
+      ModuleRootModificationUtil.addDependency(compileDependent, libModule, DependencyScope.TEST, false)
+      ModuleRootModificationUtil.addDependency(testDependent, libModule, DependencyScope.TEST, false)
+      ModuleRootModificationUtil.addDependency(transitiveDependent, compileDependent, DependencyScope.COMPILE, false)
+      assertThat(libModuleSystem.getDirectResourceModuleDependents()).containsExactly(compileDependent, testDependent)
+
+      ModuleRootModificationUtil.updateModel(compileDependent) { model ->
+        model.orderEntries.filterIsInstance<ModuleOrderEntry>().filter { it.module == libModule }.forEach(model::removeOrderEntry)
+      }
+      assertThat(libModuleSystem.getDirectResourceModuleDependents()).containsExactly(testDependent)
+
+      ModuleRootModificationUtil.addDependency(unrelatedModule, libModule, DependencyScope.COMPILE, false)
+      assertThat(libModuleSystem.getDirectResourceModuleDependents()).containsExactly(testDependent, unrelatedModule)
+
+      runWriteAction { moduleManager.disposeModule(testDependent) }
+      assertThat(libModuleSystem.getDirectResourceModuleDependents()).containsExactly(unrelatedModule)
+    } finally {
+      runWriteAction { createdModules.filter { !it.isDisposed }.forEach(moduleManager::disposeModule) }
+    }
   }
 }
