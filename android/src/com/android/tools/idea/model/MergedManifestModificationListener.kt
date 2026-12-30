@@ -25,8 +25,8 @@ import com.android.tools.idea.util.PoliteAndroidVirtualFileListener
 import com.android.tools.idea.util.listenUntilNextSync
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.impl.TestOnlyThreading
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.runInEdt
-import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.components.ProjectComponent
 import com.intellij.openapi.components.Service
@@ -36,6 +36,8 @@ import com.intellij.openapi.editor.event.DocumentListener
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileDocumentManagerListener
 import com.intellij.openapi.module.Module
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.progress.runBlockingMaybeCancellable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.openapi.vfs.VfsUtilCore
@@ -156,20 +158,31 @@ class MergedManifestModificationListener(project: Project) :
 
       // Modules are only disposed in write actions (e.g. when a project sync replaces modules), so the disposal checks and
       // all uses of the modules below must happen under the same read action to avoid a time-of-check to time-of-use race.
+      // Use a cancellable read action so pending EDT write actions are not starved while traversing transitive dependents.
       // Note: this read action must not be taken while holding the pendingFacets lock, since fileChanged may acquire that
       // lock from within a write action.
-      val affectedModules = runReadAction {
-        if (project.isDisposed) return@runReadAction emptyList()
-        facets
-          .asSequence()
-          .filter { !it.isDisposed && !it.module.isDisposed }
-          .map { it.module }
-          .toList()
-          .getTransitiveResourceDependents()
-          .filter { !it.isDisposed }
-          .toList()
-          .onEach { MergedManifestModificationTracker.getInstance(it).manifestChanged() }
-      }
+      val affectedModules =
+        @Suppress("UnstableApiUsage")
+        runBlockingMaybeCancellable {
+          readAction {
+            if (project.isDisposed) return@readAction emptyList()
+            val modules =
+              facets
+                .asSequence()
+                .filter { !it.isDisposed && !it.module.isDisposed }
+                .map { it.module }
+                .toList()
+                .getTransitiveResourceDependents()
+                .filter { !it.isDisposed }
+                .toList()
+            // Resolve trackers first, then increment in a non-cancelable section so cancellation retries
+            // cannot partially or double-increment trackers while keeping disposal checks under the read lock.
+            val trackers = modules.map { MergedManifestModificationTracker.getInstance(it) }
+            ProgressManager.checkCanceled()
+            ProgressManager.getInstance().executeNonCancelableSection { trackers.forEach { it.manifestChanged() } }
+            modules
+          }
+        }
       if (affectedModules.isEmpty()) return
 
       runInEdt {
@@ -237,4 +250,7 @@ class MergedManifestModificationListener(project: Project) :
 }
 
 private fun Iterable<Module>.getTransitiveResourceDependents() =
-  TreeTraversal.PLAIN_BFS.unique().traversal<Module>(this) { it.getModuleSystem().getDirectResourceModuleDependents() }
+  TreeTraversal.PLAIN_BFS.unique().traversal<Module>(this) {
+    ProgressManager.checkCanceled()
+    it.getModuleSystem().getDirectResourceModuleDependents()
+  }
