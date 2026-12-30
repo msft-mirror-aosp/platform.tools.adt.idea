@@ -168,7 +168,7 @@ class LegacyCpuTraceCommandHandler(
               .build()
           legacyProfilingRecord.remove(pid)
           sendStartStatusEvent(command, status)
-          getLogger().error("Exception while CpuServiceProxy startProfilingAppDdms: $e")
+          getLogger().error("Exception in LegacyCpuTraceCommandHandler.startTrace", e)
         }
       }
     }
@@ -229,7 +229,7 @@ class LegacyCpuTraceCommandHandler(
               }
               .build()
           sendStopStatusEvent(command, status)
-          getLogger().error("Exception while CpuServiceProxy stopProfilingApp: $e")
+          getLogger().error("Exception in LegacyCpuTraceCommandHandler.stopTrace", e)
         }
       }
     }

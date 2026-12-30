@@ -51,7 +51,7 @@ import org.junit.rules.TestName;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
-public class UnifiedPipelineTransportServiceTest extends DataStorePollerTest {
+public class TransportServiceTest extends DataStorePollerTest {
   private DataStoreService myDataStore = mock(DataStoreService.class);
 
   private TransportService myTransportService = new TransportService(myDataStore, new UnifiedEventsTable(), getPollTicker()::run);
@@ -60,7 +60,7 @@ public class UnifiedPipelineTransportServiceTest extends DataStorePollerTest {
   private Channel myChannel;
   private TestName myTestName = new TestName();
   private TestGrpcService myService =
-    new TestGrpcService(UnifiedPipelineTransportServiceTest.class, myTestName, myTransportService, myFakeService);
+    new TestGrpcService(TransportServiceTest.class, myTestName, myTransportService, myFakeService);
 
   @Rule
   public RuleChain myChain = RuleChain.outerRule(myTestName).around(myService);

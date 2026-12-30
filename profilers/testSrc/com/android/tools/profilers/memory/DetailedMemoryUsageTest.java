@@ -43,7 +43,6 @@ public class DetailedMemoryUsageTest {
 
   private final FakeTimer myTimer = new FakeTimer();
   private final FakeTransportService myService = new FakeTransportService(myTimer);
-  // FakeMemoryService needed only for legacy pipeline.
   @Rule public FakeGrpcChannel myGrpcChannel = new FakeGrpcChannel("MemoryUsageTEst", myService);
   private FakeIdeProfilerServices myIdeProfilerServices;
   private StudioProfilers myProfilers;

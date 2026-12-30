@@ -89,7 +89,7 @@ interface IdeProfilerServices {
 
   /**
    * Returns a symbolizer wrapper that can be used for converting a module offset to a
-   * [com.android.tools.profiler.proto.MemoryProfiler.NativeCallStack].
+   * [com.android.tools.profiler.proto.Memory.NativeCallStack].
    */
   val nativeFrameSymbolizer: NativeFrameSymbolizer
 
@@ -193,9 +193,7 @@ interface IdeProfilerServices {
    */
   val traceProcessorService: TraceProcessorService
 
-  /**
-   * Returns the legacy Trace Processor Daemon [TraceProcessorService] for the deprecated in-profiler System Trace parser.
-   */
+  /** Returns the legacy Trace Processor Daemon [TraceProcessorService] for the deprecated in-profiler System Trace parser. */
   val legacyTraceProcessorService: TraceProcessorService
     get() = traceProcessorService
 

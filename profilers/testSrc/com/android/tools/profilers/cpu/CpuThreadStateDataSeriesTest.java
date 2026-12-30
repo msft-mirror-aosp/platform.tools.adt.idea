@@ -62,7 +62,7 @@ public class CpuThreadStateDataSeriesTest {
 
   @Test
   public void nonEmptyRange() {
-    // Range of the threads from FakeCpuService#buildThreads
+    // Range of the threads from ProfilersTestData#populateThreadData
     Range range = new Range(TimeUnit.SECONDS.toMicros(1), TimeUnit.SECONDS.toMicros(15));
     // Create a series with the range that contains both thread1 and thread2 and thread2 tid
     DataSeries<ThreadState> series = createThreadSeries(2);
